@@ -10,6 +10,7 @@ import { useAskStore } from "../../lib/ask/store";
 
 const h = vi.hoisted(() => ({
   key: null as string | null,
+  deleteFails: false,
   setKey: vi.fn(),
   run: vi.fn(),
   live: { docId: "doc-1", path: "Launch.md", text: "The beta opens to fifty teams.\n", selection: "", caret: 4 },
@@ -22,6 +23,7 @@ vi.mock("../../lib/ipc", () => ({
     h.key = v;
   }),
   keychainDelete: vi.fn(async () => {
+    if (h.deleteFails) throw new Error("keychain locked");
     h.key = null;
   }),
   resolveWikilink: vi.fn(async (name: string) => ({ id: "x", path: `${name}.md` })),
@@ -145,6 +147,17 @@ describe("AskPanel", () => {
     await act(async () => button("Insert at cursor as a suggestion").click());
     const [p] = useAskStore.getState().proposals;
     expect(p).toMatchObject({ docId: "doc-1", kind: "insert", from: 4, after: "Rollout owner: TBD", state: "pending" });
+  });
+
+  it("Forget key says so when the keychain refuses, and keeps the panel connected", async () => {
+    h.deleteFails = true;
+    await render();
+    await act(async () => button("Forget key").click());
+    expect(container.textContent).toContain("Couldn't remove the key from the system keychain");
+    expect(container.textContent).not.toContain("Connect Claude");
+    h.deleteFails = false;
+    await act(async () => button("Forget key").click());
+    expect(container.textContent).toContain("Connect Claude");
   });
 
   it("shows a failed request on the card", async () => {

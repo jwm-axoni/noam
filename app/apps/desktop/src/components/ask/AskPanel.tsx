@@ -429,7 +429,10 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
           type="button"
           className="ask-link-quiet"
           onClick={() => {
-            void askKey.clear().then(() => setKeyState("missing"));
+            askKey.clear().then(
+              () => setKeyState("missing"),
+              () => useAskStore.setState({ notice: "Couldn't remove the key from the system keychain. It is still stored; try again." }),
+            );
           }}
         >
           Forget key
