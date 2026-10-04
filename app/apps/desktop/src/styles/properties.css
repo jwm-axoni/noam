@@ -36,8 +36,8 @@
 
 .properties-inspector-section {
   min-width: 0;
-  padding-block: var(--sp-3);
-  border-top: calc(var(--sp-1) / 4) solid var(--border);
+  padding-block: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--border);
 }
 
 .properties-inspector-section:first-child {
@@ -52,7 +52,12 @@
   gap: var(--sp-2);
   min-height: 28px;
   padding-inline: var(--sp-1);
-  color: var(--text-secondary);
+  color: var(--text-primary);
+  font-size: var(--type-caption-size);
+}
+
+.properties-inspector-heading h2 {
+  font-weight: var(--type-weight-semibold);
 }
 
 .properties-inspector-heading h2,
@@ -106,7 +111,6 @@
   padding: var(--sp-1);
   color: var(--text-tertiary);
   font-size: var(--type-caption-size);
-  text-transform: uppercase;
 }
 
 .properties-inspector-load-more {
@@ -204,18 +208,23 @@
   gap: var(--sp-2);
   width: 100%;
   min-width: 0;
-  min-height: 36px;
+  min-height: 32px;
   padding: var(--sp-1);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-primary);
   font: inherit;
+  font-size: var(--type-caption-size);
   text-align: left;
 }
 
 .properties-inspector-row.is-action {
   cursor: pointer;
+}
+
+.properties-inspector-row.is-action .properties-inspector-row-title {
+  color: var(--link);
 }
 
 .properties-inspector-row.is-action:hover {
@@ -287,12 +296,17 @@
   margin: 0;
 }
 
+.properties-inspector-facts {
+  font-size: var(--type-caption-size);
+}
+
+/* Label left, value right: reads as a spec sheet, not a form. */
 .properties-inspector-facts > div {
   display: grid;
-  grid-template-columns: minmax(5rem, 38%) minmax(0, 1fr);
-  gap: var(--sp-2);
+  grid-template-columns: minmax(5rem, auto) minmax(0, 1fr);
+  gap: var(--sp-3);
   min-width: 0;
-  padding: var(--sp-1);
+  padding: 2px var(--sp-1);
 }
 
 .properties-inspector-facts dt {
@@ -302,7 +316,8 @@
 .properties-inspector-facts dd {
   min-width: 0;
   margin: 0;
-  color: var(--text-secondary);
+  color: var(--text-primary);
+  text-align: right;
   overflow-wrap: anywhere;
 }
 
@@ -315,17 +330,18 @@
 .properties-relationship-add {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  justify-content: flex-start;
   gap: var(--sp-2);
   width: calc(100% - (2 * var(--sp-1)));
-  min-height: 36px;
-  margin: var(--sp-3) var(--sp-1) 0;
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px dashed var(--border);
+  min-height: 32px;
+  margin: var(--sp-2) var(--sp-1) 0;
+  padding: var(--sp-1) var(--sp-1);
+  border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
+  font-size: var(--type-caption-size);
   cursor: pointer;
 }
 
@@ -482,32 +498,43 @@
     gap: calc(var(--sp-1) / 2);
   }
 
+  .properties-inspector-facts dd {
+    text-align: left;
+  }
+
   .properties-relationship-composer-head {
     grid-template-columns: minmax(0, 1fr) 32px;
   }
 }
 
 .prop-panel .prop-panel-header {
-  display: flex;
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-2);
-  width: 100%;
-  min-height: 28px;
-  padding: var(--sp-1);
+  justify-content: flex-start;
+  gap: var(--sp-1);
+  min-height: 24px;
+  padding: 2px var(--sp-1);
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
-  color: var(--text-secondary);
+  color: var(--text-tertiary);
   font: inherit;
-  font-weight: var(--type-weight-medium);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-regular);
   text-align: left;
   cursor: pointer;
 }
 
+/* "▾ Properties · 5": the chevron leads, like a disclosure, not a menu. */
+.prop-panel .prop-panel-header > .prop-panel-chevron {
+  order: -1;
+  width: 1em;
+  text-align: center;
+}
+
 .prop-panel .prop-panel-header:hover {
   background: var(--bg-hover);
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
 .prop-panel .prop-panel-header:active {
@@ -533,15 +560,16 @@
   align-items: center;
   gap: var(--sp-2);
   min-width: 0;
-  min-height: 28px;
+  min-height: 36px;
+  font-size: var(--type-ui-size);
 }
 
 .prop-panel .prop-type-trigger {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
+  width: 26px;
+  height: 26px;
   flex: 0 0 auto;
   padding: 0;
   border: 0;
@@ -558,7 +586,7 @@
 }
 
 .prop-panel .prop-type-trigger:hover:not(:disabled) {
-  background: var(--bg-subtle);
+  background: var(--bg-hover);
   color: var(--text-secondary);
 }
 
@@ -571,8 +599,8 @@
 }
 
 .prop-panel .prop-name {
-  flex: 0 1 9rem;
-  width: 9rem;
+  flex: 0 1 140px;
+  width: 140px;
   min-width: 6rem;
   border: 0;
   outline: none;
@@ -604,13 +632,13 @@
 .prop-panel .prop-label-input {
   border: 1px solid color-mix(
     in srgb,
-    var(--prop-chip-color, var(--accent)) 36%,
+    var(--prop-chip-color, transparent) 36%,
     transparent
   );
   background: color-mix(
     in srgb,
-    var(--prop-chip-color, var(--accent)) 18%,
-    var(--bg-subtle)
+    var(--prop-chip-color, var(--bg-hover)) 18%,
+    var(--bg-hover)
   );
 }
 
@@ -634,7 +662,7 @@
 .prop-panel .prop-name:focus,
 .prop-panel .prop-input:focus,
 .prop-panel .prop-chip-input:focus {
-  background: var(--bg-subtle);
+  background: var(--bg-hover);
 }
 
 .prop-panel .prop-chips {
@@ -645,25 +673,30 @@
   min-width: 0;
 }
 
+/* A chip is a quiet grey pill. A label with its own colour (presentation
+   `--prop-chip-color`) still tints it; with none, both mixes collapse to the
+   neutral fill and an invisible border, so colour only appears when it means
+   something. */
 .prop-panel .prop-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--sp-1);
   max-width: 100%;
   min-width: 0;
-  padding: 1px var(--sp-2);
-  border-radius: var(--radius-sm);
+  padding: 2px var(--sp-2);
+  border-radius: var(--radius-pill);
   background: color-mix(
     in srgb,
-    var(--prop-chip-color, var(--accent)) 18%,
-    var(--bg-subtle)
+    var(--prop-chip-color, var(--bg-hover)) 18%,
+    var(--bg-hover)
   );
   border: 1px solid color-mix(
     in srgb,
-    var(--prop-chip-color, var(--accent)) 36%,
+    var(--prop-chip-color, transparent) 36%,
     transparent
   );
   color: var(--text-primary);
+  font-size: var(--type-caption-size);
   overflow-wrap: anywhere;
   white-space: normal;
 }
@@ -693,14 +726,20 @@
   border-radius: var(--radius-sm);
   background: transparent;
   cursor: pointer;
-  color: var(--text-tertiary);
-  opacity: 0;
-  padding: 0 var(--sp-1);
+  color: var(--text-faint);
+  font-size: 15px;
+  line-height: 1;
+  opacity: 0.6;
+  padding: var(--sp-1);
 }
 
 .prop-panel .prop-row:hover .prop-remove,
 .prop-panel .prop-remove:focus-visible {
   opacity: 1;
+}
+
+.prop-panel .prop-remove:hover {
+  color: var(--text-secondary);
 }
 
 .prop-panel .prop-note {
@@ -727,7 +766,10 @@
   box-shadow: var(--focus-ring);
 }
 
+/* Lines up with the name column: 26px type button + the row gap. */
 .prop-panel .prop-add {
+  margin-top: var(--sp-1);
+  margin-left: calc(26px + var(--sp-2));
   border: 0;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -742,11 +784,12 @@
 }
 
 /* A dock can make the document column narrower than the normal reading
-   measure. Stack the value under its label before any control can overflow. */
-@container (max-width: 420px) {
+   measure. Stack the value under its label before any control can overflow.
+   300px keeps the side-by-side row in a standard 340px inspector dock. */
+@container (max-width: 300px) {
   .prop-panel .prop-row {
     display: grid;
-    grid-template-columns: 24px minmax(0, 1fr) 24px;
+    grid-template-columns: 26px minmax(0, 1fr) 24px;
     align-items: center;
     padding-block: var(--sp-1);
   }
@@ -764,4 +807,22 @@
     grid-column: 3;
     grid-row: 1;
   }
+
+  .prop-panel .prop-add {
+    margin-left: 0;
+  }
+}
+
+/* The type menu is portalled out of .prop-panel (MenuSelect), so it is
+   scoped by its own class: a compact floating list, the only shadowed piece. */
+.prop-type-menu {
+  min-width: 200px;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+}
+
+.prop-type-menu button {
+  min-height: 32px;
+  border-radius: var(--radius-sm);
+  font-size: var(--type-chrome-size);
 }
