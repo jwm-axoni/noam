@@ -89,6 +89,19 @@ describe("ask()", () => {
     expect(useAskStore.getState().turns[1].dropped).toEqual(['"Fewer" was skipped: it was written for a note that is no longer open.']);
   });
 
+  it("drops an answer that lands after the chat was reset (Clear chat or another vault)", async () => {
+    const backend: AskBackend = {
+      run: async () => {
+        useAskStore.getState().reset();
+        return { text: "old vault answer", proposals: [{ title: "t", anchor: "fifty", replacement: "twenty", mode: "replace" }], rejectedCalls: 0, stopReason: "tool_use" };
+      },
+    };
+    await ask("Tighten", "suggest", deps(backend));
+    expect(useAskStore.getState().turns).toEqual([]);
+    expect(useAskStore.getState().proposals).toEqual([]);
+    expect(useAskStore.getState().busy).toBe(false);
+  });
+
   it("reports a failure on the turn instead of throwing", async () => {
     const backend: AskBackend = { run: async () => { throw new AskKeyMissingError(); } };
     await ask("Hi", "ask", deps(backend));

@@ -59,15 +59,22 @@ export async function ask(question: string, mode: AskMode, deps: AskDeps): Promi
   store.pushTurn({ id: turnId(), role: "user", text: trimmed, status: "done" });
   const answerId = turnId();
   store.pushTurn({ id: answerId, role: "assistant", text: "", status: "streaming", mode, question: trimmed });
-  controller = new AbortController();
-  const patch = (p: Partial<AskTurn>) => useAskStore.getState().patchTurn(answerId, p);
+  const own = new AbortController();
+  controller = own;
+  // A reset (Clear chat, or another vault opening) while this request is in
+  // flight bumps the generation: whatever comes back afterwards is dropped.
+  const generation = useAskStore.getState().generation;
+  const current = () => useAskStore.getState().generation === generation;
+  const patch = (p: Partial<AskTurn>) => current() && useAskStore.getState().patchTurn(answerId, p);
   try {
     const context = await deps.gatherContext(trimmed);
+    if (!current()) return;
     patch({ readCount: context.related.length + (context.note ? 1 : 0) });
     const result = await deps.backend.run(
-      { mode, history, question: trimmed, context, signal: controller.signal },
+      { mode, history, question: trimmed, context, signal: own.signal },
       (snapshot) => patch({ text: snapshot }),
     );
+    if (!current()) return;
     const proposals: AskProposal[] = [];
     const dropped: string[] = [];
     if (result.proposals.length) {
@@ -96,7 +103,7 @@ export async function ask(question: string, mode: AskMode, deps: AskDeps): Promi
   } catch (err) {
     patch({ text: describeAskError(err), status: "error" });
   } finally {
-    controller = null;
-    useAskStore.getState().setBusy(false);
+    if (controller === own) controller = null;
+    if (current()) useAskStore.getState().setBusy(false);
   }
 }

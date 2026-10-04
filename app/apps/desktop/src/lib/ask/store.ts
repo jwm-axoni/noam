@@ -56,6 +56,8 @@ interface AskStore {
   revealer: ProposalRevealer;
   /** A line for the panel when the last accept could not go through. */
   notice: string | null;
+  /** Bumped by `reset`, so an answer still in flight from before is dropped. */
+  generation: number;
 
   setMode: (mode: AskMode) => void;
   setDraft: (draft: string) => void;
@@ -86,6 +88,7 @@ export const useAskStore = create<AskStore>((set, get) => ({
   applier: unavailable,
   revealer: noReveal,
   notice: null,
+  generation: 0,
 
   setMode: (mode) => set({ mode }),
   setDraft: (draft) => set({ draft }),
@@ -131,7 +134,7 @@ export const useAskStore = create<AskStore>((set, get) => ({
     })),
 
   clearNotice: () => set({ notice: null }),
-  reset: () => set({ turns: [], proposals: [], busy: false, notice: null }),
+  reset: () => set((s) => ({ turns: [], proposals: [], busy: false, notice: null, generation: s.generation + 1 })),
 }));
 
 /** Pending proposals for one note, in the order they were made. */

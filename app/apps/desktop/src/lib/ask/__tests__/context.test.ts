@@ -5,27 +5,54 @@ const h = vi.hoisted(() => ({
   epoch: 1,
   readNote: vi.fn(),
   searchNotes: vi.fn(),
+  getBacklinks: vi.fn(),
+  listeners: [] as ((s: unknown) => void)[],
 }));
 
-vi.mock("../../ipc", () => ({ readNote: h.readNote, searchNotes: h.searchNotes, keychainGet: vi.fn() }));
-vi.mock("../../editor/activeView", () => ({ getActiveNote: () => null }));
+const view = {
+  state: {
+    doc: { toString: () => "Open note body" },
+    selection: { main: { empty: true, from: 0, to: 0 } },
+    sliceDoc: () => "",
+  },
+};
+
+vi.mock("../../ipc", () => ({
+  readNote: h.readNote,
+  searchNotes: h.searchNotes,
+  getBacklinks: h.getBacklinks,
+  keychainGet: vi.fn(),
+}));
+vi.mock("../../editor/activeView", () => ({ getActiveNote: () => ({ path: "open.md", editorView: view }) }));
 vi.mock("../../../store", () => ({
-  useStore: { getState: () => ({ vault: { epoch: h.epoch }, backlinks: [{ path: "a.md" }, { path: "b.md" }], openNote: null }) },
+  useStore: {
+    getState: () => ({
+      vault: { epoch: h.epoch },
+      // A stale cache from the previously open note: must never be used.
+      backlinks: [{ path: "stale.md" }],
+      openNote: { id: "doc-open", path: "open.md" },
+    }),
+    subscribe: (fn: (s: unknown) => void) => h.listeners.push(fn),
+  },
 }));
 
-const { gatherAskContext } = await import("../context");
+const { gatherAskContext, watchVaultForAsk } = await import("../context");
 
 beforeEach(() => {
   h.epoch = 1;
   h.readNote.mockReset();
   h.searchNotes.mockReset();
   h.searchNotes.mockResolvedValue([]);
+  h.getBacklinks.mockReset();
+  h.getBacklinks.mockResolvedValue([{ path: "a.md" }, { path: "b.md" }]);
 });
 
 describe("gatherAskContext", () => {
-  it("pins every read to the vault the question was asked in", async () => {
+  it("reads backlinks for the live note, not the store's cache, and pins reads to the vault", async () => {
     h.readNote.mockImplementation(async (path: string) => `body of ${path}`);
     const ctx = await gatherAskContext("pricing");
+    expect(h.getBacklinks).toHaveBeenCalledWith("doc-open");
+    expect(ctx.note).toEqual({ path: "open.md", text: "Open note body" });
     expect(ctx.related.map((n) => n.path)).toEqual(["a.md", "b.md"]);
     for (const call of h.readNote.mock.calls) expect(call[1]).toBe(1);
   });
@@ -46,5 +73,18 @@ describe("gatherAskContext", () => {
     });
     await expect(gatherAskContext("pricing questions")).rejects.toBeInstanceOf(AskVaultChangedError);
     expect(h.readNote).not.toHaveBeenCalled();
+  });
+});
+
+describe("watchVaultForAsk", () => {
+  it("fires when the vault epoch changes, not on other store updates", () => {
+    const onChange = vi.fn();
+    watchVaultForAsk(onChange);
+    watchVaultForAsk(onChange); // idempotent
+    expect(h.listeners).toHaveLength(1);
+    h.listeners[0]({ vault: { epoch: 1 } });
+    expect(onChange).not.toHaveBeenCalled();
+    h.listeners[0]({ vault: { epoch: 2 } });
+    expect(onChange).toHaveBeenCalledTimes(1);
   });
 });

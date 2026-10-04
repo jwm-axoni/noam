@@ -77,9 +77,15 @@ export async function gatherAskContext(question: string): Promise<AskContext> {
     if ((useStore.getState().vault?.epoch ?? null) !== epoch) throw new AskVaultChangedError();
   };
   const live = liveEditorNote();
-  const backlinks = useStore.getState().backlinks;
   const terms = searchTermsFor(question);
-  const hits = rankHits(await Promise.all(terms.map((t) => ipc.searchNotes(t).catch(() => []))));
+  // Backlinks are fetched for THIS note's doc_id rather than read from the
+  // store's cache, which can still hold the previous note's list while a
+  // refresh is in flight.
+  const [backlinks, ...lists] = await Promise.all([
+    live ? ipc.getBacklinks(live.docId).catch(() => []) : Promise.resolve([]),
+    ...terms.map((t) => ipc.searchNotes(t).catch(() => [])),
+  ]);
+  const hits = rankHits(lists);
   pinned();
   const paths = pickRelated(live?.path ?? null, backlinks, hits);
   const related: ContextNote[] = [];
@@ -93,4 +99,25 @@ export async function gatherAskContext(question: string): Promise<AskContext> {
     selection: live?.selection || undefined,
     related,
   };
+}
+
+let watching = false;
+
+/**
+ * A conversation belongs to the vault it was had in: when another vault opens,
+ * the request in flight is stopped and the turns and proposals are cleared, so
+ * nothing from one vault is ever sent as history alongside another's notes.
+ * Called once when the Ask panel module loads (nothing reaches the Ask store
+ * before then).
+ */
+export function watchVaultForAsk(onChange: () => void): void {
+  if (watching) return;
+  watching = true;
+  let epoch = useStore.getState().vault?.epoch ?? null;
+  useStore.subscribe((s) => {
+    const next = s.vault?.epoch ?? null;
+    if (next === epoch) return;
+    epoch = next;
+    onChange();
+  });
 }

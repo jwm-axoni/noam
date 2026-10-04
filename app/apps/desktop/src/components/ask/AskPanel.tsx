@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { PanelBodyProps } from "../../layout/panelRegistry";
 import { askKey, createAnthropicBackend } from "../../lib/ask/backend";
-import { gatherAskContext, liveEditorNote } from "../../lib/ask/context";
+import { gatherAskContext, liveEditorNote, watchVaultForAsk } from "../../lib/ask/context";
 import { splitWikilinks, type AskMode } from "../../lib/ask/prompt";
 import { caretProposal, type AskProposal } from "../../lib/ask/proposals";
 import { openReviewPanel } from "../../lib/ask/open";
@@ -28,6 +28,11 @@ export const STARTERS: readonly { label: string; prompt: string; mode: AskMode }
   { label: "Summarize backlinks", prompt: "Summarize what the notes linking here say about this note.", mode: "ask" },
   { label: "Draft from outline", prompt: "Draft prose under each heading of this outline, as suggestions.", mode: "suggest" },
 ];
+
+watchVaultForAsk(() => {
+  stopAsking();
+  useAskStore.getState().reset();
+});
 
 const backend = createAnthropicBackend();
 const askDeps = {
