@@ -12,8 +12,8 @@ const h = vi.hoisted(() => ({
 const view = {
   state: {
     doc: { toString: () => "Open note body" },
-    selection: { main: { empty: true, from: 0, to: 0 } },
-    sliceDoc: () => "",
+    selection: { main: { empty: true, from: 0, to: 0, head: 0 } },
+    sliceDoc: (from: number, to: number) => "Open note body".slice(from, to),
   },
 };
 
@@ -36,7 +36,7 @@ vi.mock("../../../store", () => ({
   },
 }));
 
-const { gatherAskContext, watchVaultForAsk } = await import("../context");
+const { gatherAskContext, liveEditorNote, watchVaultForAsk } = await import("../context");
 
 beforeEach(() => {
   h.epoch = 1;
@@ -73,6 +73,14 @@ describe("gatherAskContext", () => {
     });
     await expect(gatherAskContext("pricing questions")).rejects.toBeInstanceOf(AskVaultChangedError);
     expect(h.readNote).not.toHaveBeenCalled();
+  });
+});
+
+describe("liveEditorNote", () => {
+  it("puts the caret where the cursor is, even for a backward selection", () => {
+    view.state.selection.main = { empty: false, from: 5, to: 9, head: 5 }; // dragged right-to-left
+    expect(liveEditorNote()).toMatchObject({ selection: "note", caret: 5 });
+    view.state.selection.main = { empty: true, from: 0, to: 0, head: 0 };
   });
 });
 

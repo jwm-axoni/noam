@@ -61,7 +61,8 @@ export function liveEditorNote(): { docId: string; path: string; text: string; s
     path: active.path,
     text: view.state.doc.toString(),
     selection: range.empty ? "" : view.state.sliceDoc(range.from, range.to),
-    caret: range.to,
+    // The end the cursor is actually on: a backward selection's head is its `from`.
+    caret: range.head,
   };
 }
 

@@ -393,3 +393,24 @@
   .review-card,
   .review-progress i { transition: none; }
 }
+
+/* An Ask accept that did not reach the note (stale text, no editable editor). */
+.review-panel-stack {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+.review-panel-stack > .review-surface { flex: 1; min-height: 0; }
+.review-accept-failure {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  margin: var(--sp-2) var(--sp-3) 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--warning-soft);
+  color: var(--text-primary);
+  font-size: var(--type-chrome-size);
+}

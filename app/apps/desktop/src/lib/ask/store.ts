@@ -56,6 +56,12 @@ interface AskStore {
   revealer: ProposalRevealer;
   /** A line for the panel when the last accept could not go through. */
   notice: string | null;
+  /**
+   * Why the last accept did NOT change the note. Review shows it as an alert,
+   * because its own surface has already settled and announced the card as
+   * accepted by the time the outcome is known.
+   */
+  acceptFailure: string | null;
   /** Bumped by `reset`, so an answer still in flight from before is dropped. */
   generation: number;
   /** The proposal Review should make active ("Open in Review" on one pill). */
@@ -93,6 +99,7 @@ export const useAskStore = create<AskStore>((set, get) => ({
   applier: unavailable,
   revealer: noReveal,
   notice: null,
+  acceptFailure: null,
   generation: 0,
   reviewRequest: null,
 
@@ -119,11 +126,12 @@ export const useAskStore = create<AskStore>((set, get) => ({
     if (outcome === "unavailable") {
       // A fresh array so a surface that optimistically marked it decided
       // (the review reducer does) reloads and shows it pending again.
-      set((s) => ({ notice: UNAVAILABLE_TEXT, proposals: [...s.proposals] }));
+      set((s) => ({ notice: UNAVAILABLE_TEXT, acceptFailure: `Not applied. ${UNAVAILABLE_TEXT}`, proposals: [...s.proposals] }));
       return outcome;
     }
     set((s) => ({
       notice: outcome === "stale" ? STALE_TEXT : null,
+      acceptFailure: outcome === "stale" ? `Not applied. ${STALE_TEXT}` : null,
       proposals: s.proposals.map((x) =>
         x.id !== id
           ? x
@@ -140,9 +148,9 @@ export const useAskStore = create<AskStore>((set, get) => ({
       proposals: s.proposals.map((x) => (x.id === id && x.state === "pending" ? { ...x, state: "rejected" } : x)),
     })),
 
-  clearNotice: () => set({ notice: null }),
+  clearNotice: () => set({ notice: null, acceptFailure: null }),
   reset: () =>
-    set((s) => ({ turns: [], proposals: [], busy: false, notice: null, reviewRequest: null, generation: s.generation + 1 })),
+    set((s) => ({ turns: [], proposals: [], busy: false, notice: null, acceptFailure: null, reviewRequest: null, generation: s.generation + 1 })),
   resetForVault: () => {
     get().reset();
     set({ draft: "" });

@@ -52,7 +52,9 @@ export function ReviewPanel(_props: PanelBodyProps) {
   const reject = useAskStore((s) => s.reject);
   const reveal = useAskStore((s) => s.reveal);
   const reviewRequest = useAskStore((s) => s.reviewRequest);
-  return (
+  const acceptFailure = useAskStore((s) => s.acceptFailure);
+  const clearNotice = useAskStore((s) => s.clearNotice);
+  const surface = (
     <ReviewSurface
       suggestions={suggestions}
       me={me}
@@ -64,5 +66,17 @@ export function ReviewPanel(_props: PanelBodyProps) {
       onResolveConflict={noop}
       selectRequest={live ? reviewRequest : null}
     />
+  );
+  if (!acceptFailure) return surface;
+  return (
+    <div className="review-panel-stack">
+      <p className="review-accept-failure" role="alert">
+        <span>{acceptFailure}</span>
+        <button type="button" className="review-btn review-btn--ghost" onClick={clearNotice}>
+          Dismiss
+        </button>
+      </p>
+      {surface}
+    </div>
   );
 }

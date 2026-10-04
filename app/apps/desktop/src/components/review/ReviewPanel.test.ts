@@ -80,6 +80,27 @@ describe("ReviewPanel", () => {
     useAskStore.getState().bindEditor(null);
   });
 
+  it("an accept that did not reach the note says so in Review", async () => {
+    const p = resolveProposal("The beta opens to fifty teams.", "doc-1", {
+      title: "Fewer teams", anchor: "fifty", replacement: "twenty", mode: "replace",
+    }) as AskProposal;
+    useAskStore.getState().reset();
+    useAskStore.getState().bindEditor({ applier: () => "stale", revealer: () => true });
+    useAskStore.getState().addProposals([p]);
+    useStore.setState({ openNote: { path: "Launch.md", id: "doc-1", title: "Launch" } });
+    await act(async () => root.render(createElement(ReviewPanel, props)));
+    const accept = [...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith("Accept") && !b.disabled)!;
+    await act(async () => accept.click());
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain("Not applied.");
+    const dismiss = [...container.querySelectorAll("button")].find((b) => b.textContent === "Dismiss")!;
+    await act(async () => dismiss.click());
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+    useStore.setState({ openNote: null });
+    useAskStore.getState().reset();
+    useAskStore.getState().bindEditor(null);
+  });
+
   it("Open in Review on one proposal makes that one the active card", async () => {
     const doc = "The beta opens to fifty teams in May.";
     const a = resolveProposal(doc, "doc-1", { title: "Fewer teams", anchor: "fifty", replacement: "twenty", mode: "replace" }) as AskProposal;
