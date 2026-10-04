@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { authManager } from "../lib/auth/authManager";
 import {
   type AuthStep,
@@ -13,6 +13,7 @@ import { useStore } from "../store";
 import { AsyncButton } from "./AsyncButton";
 import { serverFailureMessage } from "./serverFailureMessage";
 import { Spinner } from "./Spinner";
+import "./auth.css";
 
 /** Google's four-color "G" mark for the OAuth button. */
 function GoogleGlyph() {
@@ -46,6 +47,17 @@ function ServerGlyph() {
       <rect x="3" y="4" width="18" height="7" rx="2" />
       <rect x="3" y="13" width="18" height="7" rx="2" />
       <path d="M7 7.5h.01M7 16.5h.01" />
+    </svg>
+  );
+}
+
+/** Envelope mark for the "reset link sent" confirmation. */
+function MailGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none"
+      stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="3" y="5" width="18" height="14" rx="2" />
+      <path d="M3 7l9 6 9-6" />
     </svg>
   );
 }
@@ -120,6 +132,8 @@ export function AuthDialog({
   // Same probe, same fail-closed rule: a server that cannot send email must not
   // offer "Forgot password?", or the link is a promise nothing keeps.
   const [resetAvailable, setResetAvailable] = useState(false);
+  // Field ids, so every input has a visible <label> pointing at it.
+  const fieldId = useId();
 
   // ---- server step ---------------------------------------------------------
 
@@ -179,7 +193,7 @@ export function AuthDialog({
   const connectTo = async (raw: string) => {
     const url = normalizeServerUrl(raw);
     if (!url) {
-      setServerError("That doesn't look like a server address — try https://notes.example.com");
+      setServerError("That doesn't look like a server address. Try https://notes.example.com");
       return;
     }
     setServerError(null);
@@ -328,9 +342,16 @@ export function AuthDialog({
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div className="modal auth-dialog" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
-          <span>{title}</span>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+        <div className="modal-header auth-header">
+          <span className="auth-title">
+            {title}
+            {step === "form" && mode === "sign-in" && !invitePrompt && (
+              <span className="auth-subtitle">
+                Sign in to sync this device with your team's server.
+              </span>
+            )}
+          </span>
+          <button className="icon-btn auth-close" onClick={onClose} aria-label="Close">
             ✕
           </button>
         </div>
@@ -342,46 +363,47 @@ export function AuthDialog({
             </p>
             {/* Every user self-hosts, so this is the only path: the address the
                 person's team gave them, checked before it's adopted. */}
-            <div className="server-option active">
-              <div className="server-option-head">
-                <span className="server-option-icon">
-                  <ServerGlyph />
+            <div className="server-option">
+              <span className="server-option-icon">
+                <ServerGlyph />
+              </span>
+              <span className="server-option-text">
+                <span className="server-option-title">Your Noam server</span>
+                <span className="server-option-hint">
+                  Self-hosted. Enter the address your team gave you.
                 </span>
-                <span className="server-option-text">
-                  <span className="server-option-title">Your Noam server</span>
-                  <span className="server-option-hint">
-                    Self-hosted — enter the address your team gave you
-                  </span>
-                </span>
-              </div>
-              <div className="server-option-body">
-                <div className="row server-connect-row">
-                  <input
-                    autoFocus
-                    value={urlDraft}
-                    onChange={(e) => setUrlDraft(e.target.value)}
-                    placeholder="https://notes.example.com"
-                    spellCheck={false}
-                    autoCapitalize="off"
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void connectTo(urlDraft);
-                      }
-                    }}
-                  />
-                  <AsyncButton
-                    type="button"
-                    className="primary"
-                    disabled={urlDraft.trim() === ""}
-                    onClick={() => connectTo(urlDraft)}
-                  >
-                    Connect
-                  </AsyncButton>
-                </div>
-                {serverError && <div className="auth-error">{serverError}</div>}
-              </div>
+              </span>
             </div>
+            <div className="auth-field">
+              <label className="auth-label" htmlFor={`${fieldId}-server`}>
+                Server address
+              </label>
+              <input
+                id={`${fieldId}-server`}
+                autoFocus
+                value={urlDraft}
+                onChange={(e) => setUrlDraft(e.target.value)}
+                placeholder="https://notes.example.com"
+                spellCheck={false}
+                autoCapitalize="off"
+                aria-invalid={serverError ? true : undefined}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void connectTo(urlDraft);
+                  }
+                }}
+              />
+            </div>
+            {serverError && <div className="auth-error">{serverError}</div>}
+            <AsyncButton
+              type="button"
+              className="primary auth-submit"
+              disabled={urlDraft.trim() === ""}
+              onClick={() => connectTo(urlDraft)}
+            >
+              Connect
+            </AsyncButton>
           </div>
         ) : step === "confirm-link" ? (
           <div className="server-choice">
@@ -389,7 +411,7 @@ export function AuthDialog({
               Your account and notes for this device will live on this server.
             </p>
             <code className="server-link-url">{pendingServerLink}</code>
-            <div className="row server-connect-row">
+            <div className="server-connect-row">
               <AsyncButton
                 type="button"
                 className="primary"
@@ -399,7 +421,7 @@ export function AuthDialog({
               </AsyncButton>
               <button
                 type="button"
-                className="ghost-pill sm"
+                className="ghost-pill"
                 onClick={() => {
                   useStore.getState().clearServerLink();
                   setServerError(null);
@@ -475,12 +497,15 @@ export function AuthDialog({
                 // Shown only after the server confirmed the provider took the
                 // message, so this sentence is a fact rather than a hope.
                 <div className="auth-reset-done">
-                  <p>
-                    Reset link sent to <strong>{resetSent}</strong>. Check your inbox (and
-                    spam) — the link is valid for one hour. Setting a new password there
-                    brings you back here to sign in.
-                  </p>
-                  <button type="button" className="link-btn" onClick={backToSignIn}>
+                  <div className="auth-success" role="status">
+                    <MailGlyph />
+                    <p>
+                      Reset link sent to <strong>{resetSent}</strong>. Check your inbox (and
+                      spam). The link is valid for one hour, and setting a new password
+                      there brings you back here to sign in.
+                    </p>
+                  </div>
+                  <button type="button" className="ghost-pill auth-submit" onClick={backToSignIn}>
                     Back to sign in
                   </button>
                 </div>
@@ -495,22 +520,28 @@ export function AuthDialog({
                   <p className="auth-reset-lede">
                     Enter your email and we'll send a link to choose a new password.
                   </p>
-                  <input
-                    type="email"
-                    placeholder="Email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    autoComplete="email"
-                    autoFocus
-                    required
-                  />
+                  <div className="auth-field">
+                    <label className="auth-label" htmlFor={`${fieldId}-reset-email`}>
+                      Email
+                    </label>
+                    <input
+                      id={`${fieldId}-reset-email`}
+                      type="email"
+                      placeholder="Email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      autoComplete="email"
+                      autoFocus
+                      required
+                    />
+                  </div>
                   {/* `type="button"`, not submit: a submit button fires its
                       own onClick AND the form's onSubmit, which would ask for
                       two reset emails per click. The form's onSubmit is still
                       there for the Enter key. */}
                   <AsyncButton
                     type="button"
-                    className="primary"
+                    className="primary auth-submit"
                     disabled={email.trim() === ""}
                     onClick={requestReset}
                   >
@@ -524,49 +555,69 @@ export function AuthDialog({
             ) : (
               <form onSubmit={submit} className="auth-form">
                 {mode === "sign-up" && (
+                  <div className="auth-field">
+                    <label className="auth-label" htmlFor={`${fieldId}-name`}>
+                      Name
+                    </label>
+                    <input
+                      id={`${fieldId}-name`}
+                      placeholder="Name"
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      autoComplete="name"
+                      required
+                    />
+                  </div>
+                )}
+                <div className="auth-field">
+                  <label className="auth-label" htmlFor={`${fieldId}-email`}>
+                    Email
+                  </label>
                   <input
-                    placeholder="Name"
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    autoComplete="name"
+                    id={`${fieldId}-email`}
+                    type="email"
+                    placeholder="Email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    autoComplete="email"
+                    autoFocus
                     required
                   />
-                )}
-                <input
-                  type="email"
-                  placeholder="Email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  autoComplete="email"
-                  autoFocus
-                  required
-                />
-                <input
-                  type="password"
-                  placeholder="Password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
-                  minLength={8}
-                  required
-                />
-                {mode === "sign-in" && resetAvailable && (
-                  <p className="auth-forgot">
-                    <button
-                      type="button"
-                      className="linkish"
-                      onClick={() => {
-                        setResetError(null);
-                        setResetSent(null);
-                        setMode("reset");
-                      }}
-                    >
-                      Forgot password?
-                    </button>
-                  </p>
-                )}
+                </div>
+                <div className="auth-field">
+                  {/* "Forgot password?" shares the label's row, so it reads as
+                      belonging to this field rather than as a second submit. */}
+                  <div className="auth-label-row">
+                    <label className="auth-label" htmlFor={`${fieldId}-password`}>
+                      Password
+                    </label>
+                    {mode === "sign-in" && resetAvailable && (
+                      <button
+                        type="button"
+                        className="linkish auth-forgot"
+                        onClick={() => {
+                          setResetError(null);
+                          setResetSent(null);
+                          setMode("reset");
+                        }}
+                      >
+                        Forgot password?
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    id={`${fieldId}-password`}
+                    type="password"
+                    placeholder="Password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    autoComplete={mode === "sign-in" ? "current-password" : "new-password"}
+                    minLength={8}
+                    required
+                  />
+                </div>
                 <button
-                  className={`primary${busy ? " is-busy" : ""}`}
+                  className={`primary auth-submit${busy ? " is-busy" : ""}`}
                   type="submit"
                   disabled={busy || googleBusy}
                   aria-busy={busy || undefined}

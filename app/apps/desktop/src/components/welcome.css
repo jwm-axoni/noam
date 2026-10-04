@@ -1,0 +1,663 @@
+/* ============================================================
+   Vault picker — welcome screen
+   ============================================================
+   One flat surface split by hairlines: the vault column and the document
+   share a fill, cards are outlined rather than raised, and the only filled
+   control is the screen's primary action, drawn in the text ink so it reads
+   the same under every palette. Shadows are left to things that float (the
+   "Open by path" and sign-in dialogs). */
+.vault-picker {
+  --welcome-hairline: var(--border);
+  --welcome-control-height: 36px;
+  --welcome-control-radius: var(--radius-sm);
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--welcome-sidebar-width) minmax(0, 1fr);
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-app);
+  color: var(--text-primary);
+}
+
+/* ---- Buttons on this screen: square-cornered, one height ---- */
+.vault-picker button.primary,
+.vault-picker .ghost-pill {
+  min-height: var(--welcome-control-height);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: 0 14px;
+  border-radius: var(--welcome-control-radius);
+  font-size: var(--fs-sm);
+  box-shadow: none;
+}
+.vault-picker button.primary {
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  border: 1px solid var(--text-primary);
+}
+.vault-picker button.primary:hover:not(:disabled) {
+  background: var(--text-secondary);
+  border-color: var(--text-secondary);
+}
+.vault-picker button.primary.sm {
+  padding: 0 14px;
+  font-size: var(--fs-sm);
+}
+.vault-picker .ghost-pill {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.vault-picker .ghost-pill:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.vault-picker button.primary:focus-visible,
+.vault-picker .ghost-pill:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ---- Vault column ---- */
+.welcome-sidebar {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--titlebar-inset) + var(--sp-2)) var(--sp-3) var(--sp-3);
+  background: var(--bg-app);
+  border-right: 1px solid var(--welcome-hairline);
+}
+.welcome-brand {
+  padding: var(--sp-2) 10px 28px;
+}
+.welcome-brand .wordmark {
+  --wordmark-size: 22px;
+  justify-content: flex-start;
+}
+.welcome-eyebrow {
+  margin: 0;
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--text-tertiary);
+}
+.welcome-sidebar > .welcome-eyebrow {
+  padding: 0 10px var(--sp-2);
+}
+.welcome-vault-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  scrollbar-width: thin;
+}
+.welcome-vault-empty {
+  padding: var(--sp-4);
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.welcome-vault-empty strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.welcome-vault-empty strong::after {
+  content: " ";
+}
+.welcome-vault-empty code,
+.welcome-page .hint code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  color: var(--text-secondary);
+}
+
+/* Vault rows: name + state tag on top, where it lives underneath. */
+.welcome-vault-row {
+  position: relative;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  transition: background var(--t-fast) var(--ease);
+}
+.welcome-vault-row:hover,
+.welcome-vault-row:focus-within,
+.welcome-vault-row.is-current {
+  background: var(--bg-hover);
+}
+.welcome-vault-open {
+  width: 100%;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas:
+    "icon name"
+    "icon path";
+  column-gap: 10px;
+  row-gap: 2px;
+  align-items: center;
+  padding: 10px;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+.welcome-vault-open:disabled {
+  cursor: default;
+}
+.welcome-vault-open:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.welcome-vault-icon {
+  grid-area: icon;
+  align-self: start;
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+  color: var(--text-secondary);
+}
+.welcome-vault-icon .menu-icon {
+  width: 16px;
+  height: 16px;
+}
+/* Name and tag share one line; the tag sits right after the name rather
+   than pinned to the far edge, which leaves the edge to the remove button. */
+.welcome-vault-title {
+  grid-area: name;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.welcome-vault-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.welcome-vault-badge {
+  flex: none;
+  display: inline-flex;
+}
+.welcome-vault-path {
+  grid-area: path;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.welcome-vault-row:has(.welcome-vault-remove) .welcome-vault-open {
+  padding-right: 32px;
+}
+.welcome-vault-remove {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 32px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-lg);
+  line-height: 1;
+  opacity: 0;
+  transition:
+    opacity var(--t-fast) var(--ease),
+    color var(--t-fast) var(--ease);
+}
+.welcome-vault-row:hover .welcome-vault-remove,
+.welcome-vault-remove:focus-visible {
+  opacity: 1;
+}
+.welcome-vault-remove:hover:not(:disabled) {
+  color: var(--danger);
+}
+
+/* State tags (Synced / Remote / Local): a hairline outline, never a fill —
+   the tag says what a vault is, it is not a call to action. Scoped here so
+   the account menu keeps its own. */
+.vault-picker .ws-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.03em;
+  line-height: 1.5;
+  white-space: nowrap;
+}
+
+/* Account strip at the foot of the column. */
+.welcome-identity {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  border-top: 1px solid var(--welcome-hairline);
+}
+.welcome-identity .avatar,
+.welcome-signed-out-avatar {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  border-radius: 50%;
+}
+.welcome-signed-out-avatar {
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+  background: var(--bg-hover);
+}
+.welcome-signed-out-avatar .menu-icon {
+  width: 15px;
+  height: 15px;
+}
+.welcome-identity-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.welcome-identity-name,
+.welcome-identity-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.welcome-identity-name {
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+.welcome-identity-hint {
+  color: var(--text-tertiary);
+  font-size: 11px;
+}
+.vault-picker .welcome-signin {
+  --welcome-control-height: 30px;
+  padding: 0 12px;
+}
+.welcome-identity .theme-toggle {
+  flex: none;
+  width: 30px;
+  height: 30px;
+  justify-content: center;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm);
+  box-shadow: none;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.welcome-identity .theme-toggle:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.welcome-identity .theme-toggle-label {
+  display: none;
+}
+
+/* ---- Document side ---- */
+.welcome-document {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--titlebar-inset) + var(--sp-10)) 120px var(--sp-10);
+  background: var(--bg-app);
+}
+/* Vertically centred in every state: the picker is a single decision, not a
+   page to scroll. `margin: auto` (not justify-content) so a tall flow still
+   scrolls from its top instead of clipping. */
+.welcome-page {
+  width: 820px;
+  max-width: 100%;
+  margin: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 28px;
+}
+.welcome-heading {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.welcome-heading h1 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 700;
+  line-height: var(--lh-tight);
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+.welcome-document.is-centered .welcome-heading h1 {
+  font-size: 30px;
+}
+.welcome-heading p {
+  max-width: 560px;
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 15px;
+  line-height: var(--lh-body);
+}
+.welcome-page > .error {
+  margin: 0;
+  padding: var(--sp-3) 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.welcome-page .hint {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+.welcome-hint {
+  display: flex;
+  align-items: baseline;
+  gap: 0.35em;
+}
+.welcome-hint .linkish {
+  color: var(--link);
+  font-weight: 400;
+  text-decoration: none;
+}
+.welcome-hint .linkish:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+.welcome-flow {
+  min-width: 0;
+}
+
+/* Continue card: the one filled card on the screen, since it is the most
+   likely next click. */
+.welcome-continue {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-5);
+  padding: var(--sp-5) 22px;
+  border: 1px solid var(--welcome-hairline);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+}
+.welcome-continue-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.welcome-continue-copy .welcome-eyebrow {
+  margin-bottom: 6px;
+}
+.welcome-continue-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: 18px;
+  font-weight: 600;
+}
+.welcome-continue-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.welcome-continue-path {
+  margin-top: var(--sp-1);
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.vault-picker .welcome-continue button.primary {
+  --welcome-control-height: 40px;
+  flex: none;
+  padding: 0 22px;
+}
+
+/* Three ways in: outlined, equal weight. */
+.welcome-action-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--sp-4);
+}
+.welcome-action-card {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-5);
+  border: 1px solid var(--welcome-hairline);
+  border-radius: var(--radius-lg);
+}
+.welcome-action-icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  color: var(--text-secondary);
+}
+.welcome-action-icon .menu-icon {
+  width: 18px;
+  height: 18px;
+}
+.welcome-action-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.welcome-action-title {
+  color: var(--text-primary);
+  font-size: 15px;
+  font-weight: 600;
+}
+.welcome-action-hint {
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.welcome-action-card button {
+  align-self: flex-start;
+  margin-top: var(--sp-1);
+}
+
+/* ---- New-vault naming + join-code steps (same slot as the cards) ---- */
+.new-vault-form {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+  width: min(400px, 100%);
+  text-align: left;
+}
+.new-vault-label {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.new-vault-input {
+  height: 44px;
+  box-sizing: border-box;
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  transition:
+    border-color var(--t-fast) var(--ease),
+    box-shadow var(--t-fast) var(--ease);
+}
+.new-vault-input::placeholder {
+  color: var(--text-tertiary);
+}
+.new-vault-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.new-vault-loc {
+  margin: 0 0 var(--sp-2);
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.new-vault-loc code {
+  font-family: inherit;
+  color: inherit;
+}
+.new-vault-buttons {
+  display: flex;
+  gap: 10px;
+}
+/* A join code is an opaque 8-character string read off someone else's
+   screen, so it gets the mono face and loose tracking that make O/0 and I/1
+   tellable apart while typing. */
+.join-code-input {
+  font-family: var(--font-mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+.join-code-input::placeholder {
+  letter-spacing: 0.12em;
+  opacity: 0.45;
+}
+/* The step owns its own error line (a bad code is expected, not exceptional),
+   so it sits inside the form rather than in the page-level error slot. */
+.welcome-page .error.join-error {
+  margin: 0 0 var(--sp-1);
+  color: var(--danger);
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+/* Post-sign-in landing: shown in place of the actions while the vault is
+   being resolved (and, for a new account, created + seeded). */
+.picker-landing {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-height: 44px;
+}
+.picker-landing-label {
+  margin: 0;
+  font-size: var(--fs-md);
+  color: var(--text-secondary);
+}
+
+/* ---- "Open by path" dialog: rides the shared .modal ---- */
+.open-by-path-modal {
+  width: 440px;
+  padding: var(--sp-6);
+  border: 1px solid var(--welcome-hairline);
+}
+.open-by-path-modal button.primary,
+.open-by-path-modal .ghost-pill {
+  min-height: var(--welcome-control-height);
+  padding: 0 14px;
+  border-radius: var(--welcome-control-radius);
+  font-size: var(--fs-sm);
+  box-shadow: none;
+}
+.open-by-path-modal button.primary {
+  background: var(--text-primary);
+  color: var(--bg-surface);
+}
+.open-by-path-modal button.primary:hover:not(:disabled) {
+  background: var(--text-secondary);
+}
+.open-by-path-modal .ghost-pill {
+  background: transparent;
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.open-by-path {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  text-align: left;
+}
+.open-by-path-hint {
+  margin: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-secondary);
+  line-height: var(--lh-body);
+}
+.open-by-path-hint code {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  color: var(--text-primary);
+}
+.open-by-path .auth-error {
+  margin: 0;
+}
+.open-by-path-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--sp-2);
+  margin-top: var(--sp-1);
+}
+
+@media (max-width: 960px) {
+  .vault-picker {
+    grid-template-columns: var(--welcome-sidebar-min-width) minmax(0, 1fr);
+  }
+  .welcome-document {
+    padding: calc(var(--titlebar-inset) + var(--sp-8)) var(--sp-8) var(--sp-6);
+  }
+  .welcome-action-cards {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--sp-2);
+  }
+  .welcome-action-card {
+    flex-direction: row;
+    align-items: center;
+    gap: var(--sp-4);
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .welcome-action-card button {
+    flex: none;
+    align-self: center;
+    margin-top: 0;
+  }
+  .welcome-continue {
+    padding: var(--sp-4);
+  }
+  .welcome-identity-copy {
+    display: none;
+  }
+  .welcome-signin {
+    flex: 1;
+  }
+}
