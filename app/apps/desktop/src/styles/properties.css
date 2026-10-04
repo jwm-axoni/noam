@@ -815,14 +815,17 @@
 
 /* The type menu is portalled out of .prop-panel (MenuSelect), so it is
    scoped by its own class: a compact floating list, the only shadowed piece. */
-.prop-type-menu {
+.context-menu.prop-type-menu {
   min-width: 200px;
   padding: 6px;
   border-radius: var(--radius-lg);
 }
 
-.prop-type-menu button {
+.context-menu.prop-type-menu li {
+  display: flex;
+  align-items: center;
   min-height: 32px;
+  padding: 0 var(--sp-3);
   border-radius: var(--radius-sm);
   font-size: var(--type-chrome-size);
 }
