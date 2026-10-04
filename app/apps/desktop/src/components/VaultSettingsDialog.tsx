@@ -1752,6 +1752,11 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
             {limit != null && used >= limit ? " · full" : ""}
           </span>
         </div>
+        {limit != null && limit > 0 && (
+          <div className="billing-seat-meter" aria-hidden="true">
+            <span style={{ width: `${Math.min(100, (used / limit) * 100)}%` }} />
+          </div>
+        )}
         {pendingInvitations > 0 && (
           <div className="muted">
             Includes {pendingInvitations} pending invitation
