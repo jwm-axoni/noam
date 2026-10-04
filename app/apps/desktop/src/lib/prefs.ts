@@ -478,7 +478,7 @@ export const VIEW_MODE_OPTIONS: ReadonlyArray<{
 const EDITOR_FONT_SIZE_KEY = "context.editorFontSize";
 export const EDITOR_FONT_SIZE_MIN = 12;
 export const EDITOR_FONT_SIZE_MAX = 22;
-export const EDITOR_FONT_SIZE_DEFAULT = 16;
+export const EDITOR_FONT_SIZE_DEFAULT = 17;
 
 export function clampEditorFontSize(value: number): number {
   return Number.isFinite(value)

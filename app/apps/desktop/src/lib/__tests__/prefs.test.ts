@@ -361,9 +361,9 @@ describe("clampEditorMeasure", () => {
 });
 
 describe("editor font size", () => {
-  it("defaults to 16px and persists a clamped size", () => {
+  it("defaults to 17px and persists a clamped size", () => {
     stubStorage();
-    expect(readEditorFontSize()).toBe(16);
+    expect(readEditorFontSize()).toBe(17);
     for (const [input, expected] of [[12, 12], [22, 22], [30, 22], [2, 12], [18.6, 19]]) {
       writeEditorFontSize(input);
       expect(readEditorFontSize()).toBe(expected);
@@ -372,11 +372,11 @@ describe("editor font size", () => {
   it("recovers from malformed or denied storage", () => {
     for (const value of ["", "bad", "Infinity"]) {
       stubStorage({ "context.editorFontSize": value });
-      expect(readEditorFontSize()).toBe(16);
+      expect(readEditorFontSize()).toBe(17);
     }
     stubThrowingStorage();
-    expect(readEditorFontSize()).toBe(16);
+    expect(readEditorFontSize()).toBe(17);
     expect(() => writeEditorFontSize(20)).not.toThrow();
-    expect(clampEditorFontSize(NaN)).toBe(16);
+    expect(clampEditorFontSize(NaN)).toBe(17);
   });
 });

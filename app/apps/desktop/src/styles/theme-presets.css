@@ -50,7 +50,6 @@
   --focus-ring: 0 0 0 3px rgba(136, 158, 170, 0.34);
 }
 
-:root[data-theme-preset="graphite"],
 :root[data-theme-preset="black"] {
   --bg-app: #d9dcdf;
   --bg-surface: #f7f8f8;
@@ -82,29 +81,64 @@
   --graph-link-dim: rgba(100, 107, 115, 0.3);
 }
 
+/* Graphite: the flat, warm-neutral palette the redesign is built on, and the
+   default for anyone who has not picked one. Sidebar, editor and docks share
+   ONE surface (--bg-app == --bg-surface) and are split by hairlines; chrome
+   stays grayscale and the only hue is the accent blue, kept for send, focus
+   and links. --accent-soft is deliberately neutral so every "selected" fill
+   that reads it stays grey. Shapes and chrome geometry: graphite-chrome.css. */
+:root[data-theme-preset="graphite"] {
+  --bg-app: #fafaf9;
+  --bg-surface: #fafaf9;
+  --bg-subtle: #f3f3f1;
+  --bg-hover: #ededeb;
+  --bg-active: #e4e4e1;
+  --text-primary: #1b1b1a;
+  --text-secondary: #5c5c59;
+  --text-tertiary: #858582;
+  --text-faint: #b5b5b1;
+  --accent: #2a6fc4;
+  --accent-hover: #1f5ca8;
+  --accent-soft: #ededeb;
+  --accent-soft-hover: #e4e4e1;
+  --accent-gradient: linear-gradient(135deg, #3a80d4 0%, #2a6fc4 100%);
+  --link: #2a6fc4;
+  --border: rgba(27, 27, 26, 0.09);
+  --border-strong: rgba(27, 27, 26, 0.16);
+  --focus-ring: 0 0 0 3px rgba(42, 111, 196, 0.28);
+  --graph-void-core: #fdfdfc;
+  --graph-void-mid: #f3f3f1;
+  --graph-void-rim: #e4e4e1;
+  --graph-node: #6b6b68;
+  --graph-node-strong: #3a3a38;
+  --graph-node-glow: rgba(107, 107, 104, 0.55);
+  --graph-node-dim: rgba(107, 107, 104, 0.48);
+  --graph-link-dim: rgba(107, 107, 104, 0.28);
+}
+
 :root[data-theme-preset="graphite"][data-theme="dark"] {
-  --bg-app: #17191b;
-  --bg-surface: #24272a;
-  --bg-subtle: #1e2123;
-  --bg-hover: #2e3235;
-  --bg-active: #393d41;
-  --text-primary: #f0f1f2;
-  --text-secondary: #b0b4b7;
-  --text-tertiary: #797f84;
-  --text-faint: #5d6368;
-  --accent: #a3a8ad;
-  --accent-hover: #babec2;
-  --accent-soft: rgba(163, 168, 173, 0.15);
-  --accent-soft-hover: rgba(163, 168, 173, 0.23);
-  --link: #98b3c9;
-  --border: rgba(240, 241, 242, 0.1);
-  --border-strong: rgba(240, 241, 242, 0.18);
-  --focus-ring: 0 0 0 3px rgba(163, 168, 173, 0.34);
-  --graph-void-core: #222528;
-  --graph-void-mid: #121416;
-  --graph-void-rim: #08090a;
-  --graph-node: #a3a8ad;
-  --graph-node-strong: #babec2;
+  --bg-app: #1b1b1a;
+  --bg-surface: #1b1b1a;
+  --bg-subtle: #222221;
+  --bg-hover: #2a2a29;
+  --bg-active: #333332;
+  --text-primary: #ececea;
+  --text-secondary: #a3a3a0;
+  --text-tertiary: #8a8a87;
+  --text-faint: #4a4a48;
+  --accent: #5b9be6;
+  --accent-hover: #7aafec;
+  --accent-soft: #2a2a29;
+  --accent-soft-hover: #333332;
+  --link: #8fb4e8;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --focus-ring: 0 0 0 3px rgba(91, 155, 230, 0.4);
+  --graph-void-core: #242423;
+  --graph-void-mid: #1b1b1a;
+  --graph-void-rim: #111110;
+  --graph-node: #a3a3a0;
+  --graph-node-strong: #ececea;
 }
 
 :root[data-theme-preset="black"][data-theme="dark"] {
@@ -202,6 +236,45 @@
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.4);
   --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.6);
+}
+
+/* Graphite overrides of the shared blocks above (same specificity, later in
+   the file). Headings are plain ink, cards are flat (only floating things get
+   a shadow: menus and dialogs read --shadow-md/-lg), the three workspace
+   surfaces collapse onto one, and prose sits a touch looser. */
+:root[data-theme-preset="graphite"],
+:root[data-theme="dark"][data-theme-preset="graphite"] {
+  --heading-1-color: var(--text-primary);
+  --heading-2-color: var(--text-primary);
+  --heading-3-color: var(--text-primary);
+  --heading-4-color: var(--text-primary);
+  --heading-5-color: var(--text-primary);
+  --heading-6-color: var(--text-primary);
+  --decor-gradient: linear-gradient(135deg, var(--text-secondary) 0%, var(--text-faint) 120%);
+  --shadow-sm: none;
+  --workspace-canvas: var(--bg-app);
+  --workspace-chrome-surface: var(--bg-surface);
+  --workspace-panel-surface: var(--bg-surface);
+  --workspace-document-surface: var(--bg-surface);
+  --workspace-divider: var(--border);
+  --type-leading-document: 1.7;
+}
+
+:root[data-theme-preset="graphite"] {
+  --text-on-accent: #ffffff;
+  --shadow-md: 0 8px 24px rgba(27, 27, 26, 0.12);
+  --shadow-lg: 0 16px 40px rgba(27, 27, 26, 0.18);
+}
+
+:root[data-theme="dark"][data-theme-preset="graphite"] {
+  --text-on-accent: #0f1a26;
+  --graph-node: #a3a3a0;
+  --graph-node-strong: #ececea;
+  --graph-node-glow: rgba(163, 163, 160, 0.6);
+  --graph-node-dim: rgba(163, 163, 160, 0.48);
+  --graph-link-dim: rgba(163, 163, 160, 0.3);
+  --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.55);
 }
 
 /* Plain headings are a separate device preference and must win over every

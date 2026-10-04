@@ -62,8 +62,8 @@ export const THEME_PRESETS: readonly ThemePresetOption[] = [
   {
     id: "graphite",
     label: "Graphite",
-    description: "Neutral grey surfaces with crisp monochrome type.",
-    swatches: ["#646b73", "#eceeef", "#d9dcdf"],
+    description: "One flat neutral surface, hairline seams, and a blue accent.",
+    swatches: ["#2a6fc4", "#fafaf9", "#ededeb"],
   },
   {
     id: "black",
@@ -110,6 +110,9 @@ export const THEME_ACCENTS: readonly ThemeAccentOption[] = [
 const STORAGE_KEY = "cbk-theme";
 const PRESET_STORAGE_KEY = "noam-theme-preset";
 const ACCENT_STORAGE_KEY = "noam-theme-accent";
+/** The palette for anyone who has not picked one (and no legacy world to map).
+ *  Keep in step with the pre-paint script in index.html. */
+export const DEFAULT_THEME_PRESET: ThemePreset = "graphite";
 const MODES: ThemeMode[] = ["light", "dark", "system"];
 const LEGACY_PRESETS: Readonly<Record<string, ThemePreset>> = {
   ink: "paper-ink",
@@ -165,7 +168,7 @@ export function observeThemeChanges(onChange: () => void): () => void {
 export function getThemePreset(): ThemePreset {
   const stored = localStorage.getItem(PRESET_STORAGE_KEY);
   if (THEME_PRESETS.some((preset) => preset.id === stored)) return stored as ThemePreset;
-  return LEGACY_PRESETS[localStorage.getItem("context.accentTheme") ?? ""] ?? "paper-ink";
+  return LEGACY_PRESETS[localStorage.getItem("context.accentTheme") ?? ""] ?? DEFAULT_THEME_PRESET;
 }
 
 /** Persist a palette without changing light/dark/system. */

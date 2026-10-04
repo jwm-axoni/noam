@@ -1,0 +1,201 @@
+/* ============================================================
+   Graphite chrome: the flat window from the redesign's editor boards.
+   Everything here is scoped to [data-theme-preset="graphite"]; the other
+   palettes keep the layered sheet-on-canvas look from workspace.css/App.css.
+
+   The rules, in short:
+   - One surface. Sidebar, editor and docks share --bg-surface and are split
+     by 1px hairlines (--workspace-divider), never by fills or shadows.
+   - Grayscale chrome. Selected/active states are a neutral --bg-hover fill
+     with --text-primary; the blue accent is left to focus, links and the one
+     primary action in a view.
+   - Tabs read as text with a 1px underline, not as raised folder tabs.
+   - Bigger hit targets (32px icon buttons, 44px panel headers), thin 1.6
+     stroke icons at --text-secondary.
+   Geometry tokens are overridden here (not in tokens.css) so only Graphite
+   changes shape. Sibling surfaces read the same tokens, so anything new that
+   uses --workspace-* inherits the look for free.
+   ============================================================ */
+
+:root[data-theme-preset="graphite"] {
+  --workspace-activity-width: 48px;
+  --workspace-panel-header-height: 44px;
+  --workspace-status-height: 28px;
+  --workspace-toolbar-target: 32px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+}
+
+/* ---- The document sheet: flat, square, no lift off the canvas ---- */
+:root[data-theme-preset="graphite"] .main {
+  border-top-left-radius: 0;
+  box-shadow: none;
+}
+:root[data-theme-preset="graphite"] .main-header {
+  background: var(--bg-surface);
+  border-bottom-color: var(--workspace-divider);
+}
+
+/* ---- Activity rails ---- */
+:root[data-theme-preset="graphite"] .workspace-activity {
+  padding: 10px 0;
+  gap: var(--sp-1);
+}
+:root[data-theme-preset="graphite"] .activity-button {
+  border-radius: var(--radius-md);
+}
+:root[data-theme-preset="graphite"] .activity-button svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.6;
+}
+:root[data-theme-preset="graphite"] .activity-button.active {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+:root[data-theme-preset="graphite"] .workspace-vault-footer {
+  border-top: 0;
+}
+
+/* ---- Sidebar + file tree ---- */
+:root[data-theme-preset="graphite"] .sidebar {
+  padding: 0 var(--sp-2) 0 10px;
+}
+:root[data-theme-preset="graphite"] .vault-name {
+  font-family: var(--font-body);
+  font-weight: var(--type-weight-semibold);
+  font-size: var(--type-chrome-size);
+  letter-spacing: 0;
+}
+:root[data-theme-preset="graphite"] .tree-rowwrap {
+  padding: 1px 0;
+}
+:root[data-theme-preset="graphite"] .tree-row {
+  border-radius: var(--radius-sm);
+  color: var(--text-secondary);
+}
+:root[data-theme-preset="graphite"] .tree-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+:root[data-theme-preset="graphite"] .tree-row.selected {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-weight: var(--type-weight-regular);
+}
+:root[data-theme-preset="graphite"] .tree-row.selected:hover {
+  background: var(--bg-active);
+}
+:root[data-theme-preset="graphite"] .tree-row.drop-target {
+  background: var(--bg-hover);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+/* ---- Center tab row: text tabs with an underline ---- */
+:root[data-theme-preset="graphite"] .workspace-tab-row {
+  --tab-inset: 0px;
+  background: var(--bg-surface);
+}
+:root[data-theme-preset="graphite"] .workspace-tab-row > .tab-strip {
+  gap: var(--sp-4);
+  padding: 0 0 0 var(--sp-4);
+}
+:root[data-theme-preset="graphite"] .tab {
+  border-radius: 0;
+  color: var(--text-tertiary);
+  border-bottom: 1px solid transparent;
+}
+:root[data-theme-preset="graphite"] .tab:not(.active):hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+:root[data-theme-preset="graphite"] .tab.active {
+  color: var(--text-primary);
+  border-bottom-color: var(--text-primary);
+}
+/* The raised folder-tab sheet and its two curved feet are the layered look. */
+:root[data-theme-preset="graphite"] .tab-active-bg {
+  display: none;
+}
+:root[data-theme-preset="graphite"] .tab-label {
+  padding: 0 2px;
+  height: 100%;
+}
+:root[data-theme-preset="graphite"] .tab.active .tab-label {
+  font-weight: var(--type-weight-regular);
+}
+:root[data-theme-preset="graphite"] .workspace-tab-icon {
+  margin-left: 0;
+  margin-right: 6px;
+}
+:root[data-theme-preset="graphite"] .tab-close {
+  margin: 0 0 0 var(--sp-1);
+  color: var(--text-tertiary);
+}
+:root[data-theme-preset="graphite"] .tab-new {
+  margin: 0 var(--sp-1);
+}
+
+/* ---- Dock panels: same underline grammar as the center tabs ---- */
+:root[data-theme-preset="graphite"] .workspace-panel-header {
+  padding: 0 var(--sp-2) 0 var(--sp-4);
+}
+:root[data-theme-preset="graphite"] .workspace-panel-frame:focus-within {
+  box-shadow: none;
+}
+:root[data-theme-preset="graphite"] .workspace-dock-tabs {
+  gap: 18px;
+  align-self: stretch;
+}
+:root[data-theme-preset="graphite"] .workspace-dock-tab {
+  height: 100%;
+  padding: 0 2px;
+  border-radius: 0;
+  border-bottom: 1px solid transparent;
+  color: var(--text-tertiary);
+  font-weight: var(--type-weight-regular);
+}
+:root[data-theme-preset="graphite"] .workspace-dock-tab:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+:root[data-theme-preset="graphite"] .workspace-dock-tab.active {
+  background: transparent;
+  color: var(--text-primary);
+  border-bottom-color: var(--text-primary);
+}
+:root[data-theme-preset="graphite"] .workspace-dock-tab-icon svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 1.8;
+}
+
+/* ---- Editor note toolbar: quiet icon buttons ---- */
+:root[data-theme-preset="graphite"] .editor-note-actions button {
+  width: var(--workspace-toolbar-target);
+  height: var(--workspace-toolbar-target);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+}
+
+/* ---- Status bar ---- */
+:root[data-theme-preset="graphite"] .workspace-status-bar {
+  background: var(--bg-surface);
+  border-top-color: var(--workspace-divider);
+  color: var(--text-tertiary);
+  font-size: var(--type-caption-size);
+  padding: 0 14px;
+}
+:root[data-theme-preset="graphite"] .workspace-status-values {
+  gap: 18px;
+}
+
+/* ---- Floating menus keep their shadow (it means "floating"), square up ---- */
+:root[data-theme-preset="graphite"] .tab-list-menu,
+:root[data-theme-preset="graphite"] .tiling-menu,
+:root[data-theme-preset="graphite"] .tab-context-menu,
+:root[data-theme-preset="graphite"] .panel-move-popover {
+  border-color: var(--border-strong);
+  border-radius: var(--radius-lg);
+}
