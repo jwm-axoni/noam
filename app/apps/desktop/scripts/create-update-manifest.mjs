@@ -8,7 +8,7 @@ export function makeUpdateManifest({ version, archive, signature, notes, date = 
   const sig = readFileSync(signature, "utf8").trim();
   if (!sig) throw new Error("Updater signature is empty");
   if (!basename(archive).endsWith(".app.tar.gz")) throw new Error("Expected a macOS app update archive");
-  const url = `https://github.com/jwm-axoni/noam/releases/download/v${version}/${encodeURIComponent(basename(archive))}`;
+  const url = `https://github.com/jwm-axoni/noam-releases/releases/download/v${version}/${encodeURIComponent(basename(archive))}`;
   return {
     version,
     notes,

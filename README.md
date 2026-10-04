@@ -120,7 +120,7 @@ Noam is local-first in the strict sense. Notes are plain files on your disk, and
 
 ### macOS (recommended)
 
-**[Download the latest Noam for macOS (.dmg)](https://github.com/jwm-axoni/noam/releases/latest/download/Noam_aarch64.dmg)**. Open it and drag **Noam** to **Applications**. (Or grab any version from [Releases](https://github.com/jwm-axoni/noam/releases).) Builds are Developer ID-signed and notarized by Apple, so the app opens normally.
+**[Download the latest Noam for macOS](https://github.com/jwm-axoni/noam-releases/releases/latest)** (the `.dmg` under Assets). Open it and drag **Noam** to **Applications**. (Or grab any version from [Releases](https://github.com/jwm-axoni/noam-releases/releases).) Builds are Developer ID-signed and notarized by Apple, so the app opens normally.
 
 - **Apple Silicon only.** Intel Macs are not supported yet.
 - Version 0.1.60 and later check for updates and show an **Install & Restart** prompt. Version 0.1.59 needs a one-time manual download of the new app.

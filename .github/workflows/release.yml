@@ -75,6 +75,10 @@ jobs:
             app/apps/desktop/src-tauri/Cargo.lock
           git commit -m "chore(release): bump to v${{ steps.bump.outputs.version }} [skip ci]"
           git push origin HEAD:main
+          # Tag the bump here: the release itself lives in noam-releases, so
+          # this tag is what the next run's notes measure "since" from.
+          git tag "v${{ steps.bump.outputs.version }}"
+          git push origin "v${{ steps.bump.outputs.version }}"
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   # Gate a release on the same publication checks that guard main, so a release
@@ -178,7 +182,11 @@ jobs:
         # TODO: pin to a commit SHA.
         uses: tauri-apps/tauri-action@v0
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The release is created in the PUBLIC jwm-axoni/noam-releases repo,
+          # because this repo is private and the in-app updater fetches
+          # latest.json anonymously. RELEASE_PUSH_TOKEN must have Contents
+          # read+write on noam-releases as well as this repo.
+          GITHUB_TOKEN: ${{ secrets.RELEASE_PUSH_TOKEN }}
           # Updater artifact signing (root of trust for auto-update).
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
@@ -191,6 +199,10 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         with:
           projectPath: app/apps/desktop
+          owner: jwm-axoni
+          repo: noam-releases
+          # This repo's SHAs don't exist in noam-releases; tag its main instead.
+          releaseCommitish: main
           tagName: v__VERSION__
           releaseName: "Noam v__VERSION__"
           releaseBody: ${{ steps.notes.outputs.body }}

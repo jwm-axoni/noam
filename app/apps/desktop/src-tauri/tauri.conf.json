@@ -51,7 +51,7 @@
   "plugins": {
     "updater": {
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENGMDhCQUNCOUVCNjJBQgpSV1NyWXV1NXJJdndETlBmY0RGbDhWRENBVFg1cnZoeEJaeC8zeFl4NVNna1JXN3piSzFrU0VXbQo=",
-      "endpoints": ["https://github.com/jwm-axoni/noam/releases/latest/download/latest.json"]
+      "endpoints": ["https://github.com/jwm-axoni/noam-releases/releases/latest/download/latest.json"]
     },
     "deep-link": {
       "desktop": {
