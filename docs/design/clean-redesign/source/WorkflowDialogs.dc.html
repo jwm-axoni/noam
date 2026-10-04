@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Workflow dialogs</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.btn{height:34px;padding:0 14px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#ececea;font:inherit;font-size:13px;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;white-space:nowrap}
+.btn.pri{background:#ececea;color:#141413;border-color:#ececea;font-weight:600}
+.in{height:36px;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:#1f1f1e;color:#ececea;padding:0 12px;font:inherit;font-size:13px;box-sizing:border-box;width:100%}
+.lbl{font-size:12px;color:#a3a3a0;margin-bottom:6px;display:block}
+.cap{font-size:11px;letter-spacing:.06em;color:#8a8a87;margin-bottom:14px}
+.dlg{border-radius:14px;background:#222221;border:1px solid rgba(255,255,255,.10);box-shadow:0 16px 40px rgba(0,0,0,.55);box-sizing:border-box}
+.pr{display:flex;align-items:center;gap:10px;height:36px;padding:0 12px;border-radius:7px;font-size:13px;color:#d9d9d6}
+.rd{font-size:12px;color:#8a8a87;line-height:1.5}
+.fr{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:13px}
+.tag{font-size:11px;padding:2px 8px;border-radius:999px;border:1px solid rgba(255,255,255,.12);color:#a3a3a0;margin-left:auto}
+</style>
+</helmet>
+<div style="width:1500px;height:560px;box-sizing:border-box;background:#161615;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;padding:48px 48px;display:flex;gap:40px">
+
+<div style="width:420px">
+<div class="cap">1 · ACTION PICKER (⌘⇧P)</div>
+<div class="dlg" style="padding:8px">
+<div style="display:flex;align-items:center;gap:10px;height:44px;padding:0 10px;border-bottom:1px solid rgba(255,255,255,.08);margin-bottom:6px;font-size:15px"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8a8a87" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>mee<span style="width:1px;height:18px;background:#ececea"></span></div>
+<div class="pr" style="background:#2e2e2d;color:#ececea">Meeting note<span class="rd" style="margin-left:auto">⌘⌥M</span></div>
+<div class="pr">New project</div>
+<div class="pr">Daily journal</div>
+<div class="pr" style="color:#8a8a87">Capture task<span style="margin-left:auto;font-size:11px;color:#f0a39b">2 problems</span></div>
+</div>
+</div>
+
+<div style="width:440px">
+<div class="cap">2 · RUN WITH PROMPTS</div>
+<div class="dlg" style="padding:22px 24px">
+<div style="font-size:18px;font-weight:700">Meeting note</div>
+<div class="rd" style="margin:4px 0 18px">Creates a dated meeting note with topic and attendees.</div>
+<div style="display:flex;flex-direction:column;gap:14px">
+<div><label class="lbl" for="tp">Topic</label><input class="in" id="tp" value="Weekly sync"></div>
+<div><label class="lbl" for="at">Attendees <span style="color:#8a8a87">(optional)</span></label><textarea class="in" id="at" style="height:70px;padding:10px 12px;resize:none">Maya, Sam</textarea></div>
+<div><label class="lbl" for="dt">Date</label><input class="in" id="dt" value="2026-10-04"></div>
+</div>
+<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:20px"><button class="btn">Cancel</button><button class="btn pri">Run</button></div>
+</div>
+</div>
+
+<div style="width:440px;display:flex;flex-direction:column;gap:22px">
+<div>
+<div class="cap">3 · WHEN A RUN FAILS</div>
+<div class="dlg" style="padding:18px 20px">
+<div style="font-size:15px;font-weight:600">Heading not found</div>
+<div class="rd" style="margin:6px 0 14px">Tasks.md has no "Inbox" heading, so nothing was appended.</div>
+<div style="display:flex;gap:8px"><button class="btn">Copy</button><button class="btn">Open capture</button><button class="btn">Retry</button><button class="btn" style="margin-left:auto">Close</button></div>
+</div>
+</div>
+<div>
+<div class="cap">4 · IMPORT A PACKAGE</div>
+<div class="dlg" style="padding:18px 20px">
+<div style="font-size:15px;font-weight:600;margin-bottom:10px">Import Research kit</div>
+<div class="fr">Needs: Templates/ folder<span class="tag" style="color:#7fd1a6;border-color:rgba(127,209,166,.35)">Satisfied</span></div>
+<div class="fr">Workflows/Literature note.md<span class="tag">New file</span></div>
+<div class="fr" style="border:0">Templates/Paper.md<span class="tag">Already identical</span></div>
+<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:12px"><button class="btn">Cancel</button><button class="btn pri">Import</button></div>
+</div>
+</div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1500,"height":560}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

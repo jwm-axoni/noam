@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, Vaults and Import/Export</title>
+
+</head>
+<body>
+
+
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#ececea;font:inherit;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;white-space:nowrap}
+.btn.ghost{border-color:transparent;color:#a3a3a0}
+.btn.danger{color:#f0a39b;border-color:transparent}
+.nav{width:240px;flex-shrink:0;border-right:1px solid rgba(255,255,255,.08);padding:14px 12px;box-sizing:border-box}
+.srch{height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.08);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:#8a8a87;margin-bottom:6px}
+.ng{font-size:10px;color:#8a8a87;letter-spacing:.07em;padding:12px 10px 4px}
+.ni{display:flex;align-items:center;height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:#a3a3a0}
+.ni.on{background:#2a2a29;color:#ececea}
+.main{flex:1;padding:32px 48px;overflow:hidden;display:flex;gap:48px}
+.h1{font-size:20px;font-weight:700;margin-bottom:8px}
+.sh{font-size:11px;letter-spacing:.07em;color:#8a8a87;margin:22px 0 4px}
+.vr{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:14px}
+.badge{font-size:10px;padding:2px 7px;border-radius:999px;border:1px solid rgba(255,255,255,.14);color:#a3a3a0}
+.rd{font-size:12px;color:#8a8a87;line-height:1.5}
+</style>
+
+<div style="width:1200px;height:800px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.08)">
+<div style="height:52px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 16px 0 22px;border-bottom:1px solid rgba(255,255,255,.08)"><span style="font-size:14px;font-weight:600">Settings <span style="color:#8a8a87;font-weight:400">· Noam Team</span></span><button aria-label="Close (Esc)" style="border:0;background:transparent;color:#a3a3a0;font-size:18px">×</button></div>
+<div style="flex:1;display:flex;min-height:0">
+<div class="nav">
+<div class="srch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search settings…</div>
+<div class="ng">OPTIONS</div>
+<div class="ni">General</div><div class="ni">Appearance</div><div class="ni">Interface</div><div class="ni">Editor</div>
+<div class="ng">VAULT</div>
+<div class="ni on">Vaults</div><div class="ni on">Import / Export</div><div class="ni">MCP</div><div class="ni">Versioning</div>
+<div class="ng">ACCOUNT</div>
+<div class="ni">Profile</div><div class="ni">Activity status</div><div class="ni">Notifications</div><div class="ni">Connection</div>
+<div class="ng">TEAM</div>
+<div class="ni">Members</div><div class="ni">Access</div><div class="ni">Billing</div>
+<div class="ng">APPLICATION</div>
+<div class="ni">Updates</div><div class="ni">About</div>
+</div>
+<div class="main">
+<div style="flex:1.4;min-width:0">
+<div class="h1">Vaults</div>
+<div class="sh">IN THIS ACCOUNT (3)</div>
+<div class="vr"><span style="flex:1">Noam Team</span><span class="badge">Current</span><button class="btn ghost">Leave</button></div>
+<div class="vr"><span style="flex:1">Research</span><button class="btn">Switch</button><button class="btn ghost">Remove from device</button><button class="btn danger">Delete</button></div>
+<div class="vr" style="background:rgba(229,72,77,.06);margin:0 -10px;padding:11px 10px;border-radius:8px"><span style="flex:1">Old wiki</span><span style="font-size:12px;color:#f0a39b">Delete everything?</span><button class="btn">Cancel</button><button class="btn" style="background:#c9403f;border-color:#c9403f;color:#fff">Delete</button></div>
+<div style="display:flex;gap:8px;margin-top:14px"><button class="btn">New vault</button><button class="btn">Join with code</button></div>
+<div class="sh">ON THIS DEVICE (1)</div>
+<div class="rd" style="margin-bottom:4px">Local folders open on this computer. They don't sync until you turn it on.</div>
+<div class="vr"><span style="flex:1">Personal <span style="color:#8a8a87;font-size:12px">· Local</span></span><button class="btn danger">Delete</button></div>
+<div class="sh">VAULT FOLDER LOCATION</div>
+<div class="vr" style="border:0"><span style="flex:1;font-family:'JetBrains Mono',monospace;font-size:12px;color:#d9d9d6">~/Notes</span><button class="btn">Change…</button></div>
+</div>
+<div style="flex:1;min-width:0">
+<div class="h1">Import / Export</div>
+<div class="sh">IMPORT</div>
+<div class="rd" style="margin-bottom:12px">Bring existing files and folders into this vault, any format.</div>
+<div style="display:flex;gap:8px"><button class="btn">Import files…</button><button class="btn">Import folder…</button></div>
+<div class="sh" style="margin-top:32px">EXPORT</div>
+<button class="btn">Export entire vault…</button>
+</div>
+</div>
+</div>
+</div>
+
+
+</body>
+</html>
