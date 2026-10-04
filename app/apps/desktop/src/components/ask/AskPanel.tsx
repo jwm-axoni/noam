@@ -19,6 +19,7 @@ import { useAskStore, type AskTurn } from "../../lib/ask/store";
 import { copyText } from "../../lib/clipboard";
 import * as ipc from "../../lib/ipc";
 import { noteLabel } from "../../lib/notePath";
+import { useStore } from "../../store";
 import { DiffText } from "../review/DiffText";
 import "./ask.css";
 
@@ -121,8 +122,11 @@ export function KeySetup({ onSaved, onCancel }: { onSaved: () => void; onCancel?
 function AnswerText({ text, onOpenNote }: { text: string; onOpenNote: (path: string) => void }) {
   const pieces = useMemo(() => splitWikilinks(text), [text]);
   const open = async (target: string) => {
+    // A link from this vault's answer must never open a same-named note in a
+    // vault opened while the lookup was in flight.
+    const epoch = useStore.getState().vault?.epoch ?? null;
     const hit = await ipc.resolveWikilink(target).catch(() => null);
-    if (hit) onOpenNote(hit.path);
+    if (hit && (useStore.getState().vault?.epoch ?? null) === epoch) onOpenNote(hit.path);
   };
   return (
     <div className="ask-answer-text">

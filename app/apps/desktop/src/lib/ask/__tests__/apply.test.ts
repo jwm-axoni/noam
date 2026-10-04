@@ -12,6 +12,7 @@ import * as Y from "yjs";
 import { aiSuggestions, setAiProposals } from "../../editor/aiSuggestions";
 import { ACCEPT_USER_EVENT, applyProposalTo, editorBinding } from "../apply";
 import { resolveProposal, type AskProposal } from "../proposals";
+import { useAskStore } from "../store";
 
 const NOTE = "The beta opens to fifty teams who already self-host the server.\n- Pricing\n";
 
@@ -112,6 +113,21 @@ describe("drawing a proposal", () => {
 });
 
 describe("accepting a proposal", () => {
+  it("keeps the reviewed order when several inserts follow one anchor", () => {
+    const { ytext, view } = setup();
+    const b = propose(NOTE, { title: "B", anchor: "- Pricing", replacement: "\n- Comms", mode: "insert_after" });
+    const c = propose(NOTE, { title: "C", anchor: "- Pricing", replacement: "\n- Launch date", mode: "insert_after" });
+    const store = useAskStore.getState();
+    store.reset();
+    store.bindEditor(editorBinding(view, "doc-1"));
+    store.addProposals([b, c]);
+    expect(useAskStore.getState().accept(b.id)).toBe("applied");
+    expect(useAskStore.getState().accept(c.id)).toBe("applied");
+    expect(ytext.toString()).toBe(NOTE.replace("- Pricing", "- Pricing\n- Comms\n- Launch date"));
+    store.reset();
+    store.bindEditor(null);
+  });
+
   it("is one tagged editor transaction that lands in Y.Text and reaches a teammate", () => {
     const { ytext, peer, view, transactions } = setup();
     const p = propose(NOTE, { title: "Fewer teams", anchor: "fifty", replacement: "twenty", mode: "replace" });

@@ -129,12 +129,20 @@ export const useAskStore = create<AskStore>((set, get) => ({
       set((s) => ({ notice: UNAVAILABLE_TEXT, acceptFailure: `Not applied. ${UNAVAILABLE_TEXT}`, proposals: [...s.proposals] }));
       return outcome;
     }
+    // Accepted inserts after one anchor must keep their reviewed order: a
+    // sibling still pending after the same anchor now follows the text just
+    // inserted, so it lands after it instead of in front of it.
+    const follow = (x: AskProposal): AskProposal =>
+      outcome === "applied" && p.mode === "insert_after" && x.id !== id && x.state === "pending" &&
+      x.docId === p.docId && x.mode === "insert_after" && x.anchor === p.anchor && (x.anchor !== "" || x.from === p.from)
+        ? { ...x, anchor: p.anchor + p.after }
+        : x;
     set((s) => ({
       notice: outcome === "stale" ? STALE_TEXT : null,
       acceptFailure: outcome === "stale" ? `Not applied. ${STALE_TEXT}` : null,
       proposals: s.proposals.map((x) =>
         x.id !== id
-          ? x
+          ? follow(x)
           : outcome === "applied"
             ? { ...x, state: "accepted" }
             : { ...x, state: "rejected", staleReason: STALE_TEXT },
