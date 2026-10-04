@@ -745,8 +745,10 @@ export function Editor() {
       });
       switchingNoteRef.current = false;
       setViewMounted(true);
-      // let out-of-tree drops embed into this note; the epoch tags which vault it belongs to
-      setActiveNote({ ...bindActiveNote(view, notePath), vaultEpoch: useStore.getState().vault?.epoch ?? null });
+      // let out-of-tree drops embed into this note; the epoch tags which vault it belongs to.
+      // `uiEpoch` was sampled before the awaits above: if another vault opened
+      // meanwhile, this editor still carries the OLD epoch and Ask refuses it.
+      setActiveNote({ ...bindActiveNote(view, notePath), vaultEpoch: uiEpoch ?? null });
       {
         const liveView = view;
         const binding = editorBinding(liveView, docId);
