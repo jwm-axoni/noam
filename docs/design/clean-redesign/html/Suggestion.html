@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inline suggestion and toolbars</title>
+
+</head>
+<body>
+
+
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.ib{width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border:0;background:transparent;color:#a3a3a0;border-radius:7px;padding:0;font:inherit;font-size:14px}
+.lbl{font-size:11px;letter-spacing:.06em;color:#8a8a87}
+.menu-row{display:flex;align-items:center;gap:10px;height:34px;padding:0 10px;border-radius:7px;font-size:13px;color:#d9d9d6}
+</style>
+
+<div style="width:760px;height:560px;box-sizing:border-box;background:#1b1b1a;color:#d9d9d6;font-family:'Radio Canada Big',system-ui,sans-serif;padding:40px 48px;display:flex;flex-direction:column;gap:36px;font-size:17px;line-height:1.7">
+
+<div style="display:flex;flex-direction:column;gap:12px">
+<div class="lbl">1 · PENDING SUGGESTION, IN THE TEXT</div>
+<div style="position:relative;padding-top:44px">
+<div style="position:absolute;left:330px;top:0;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:#242423;border:1px solid rgba(255,255,255,.10);box-shadow:0 8px 24px rgba(0,0,0,.45)">
+<span style="font-size:11px;color:#8a8a87;padding:0 8px 0 6px">Claude</span>
+<button class="ib" aria-label="Accept" style="color:#ececea"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M5 12l5 5 9-10"/></svg></button>
+<button class="ib" aria-label="Reject"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+<button class="ib" aria-label="Open in Review"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 4h6v6M20 4l-8 8M18 14v5a1 1 0 01-1 1H5a1 1 0 01-1-1V7a1 1 0 011-1h5"/></svg></button>
+</div>
+<div>The beta opens to <span style="background:rgba(52,168,110,.26);color:#e4f6ec;border-radius:2px">twenty</span> <span style="color:#8a8a87;text-decoration:line-through;text-decoration-color:#d9776f">fifty</span> teams who already self-host the server.</div>
+</div>
+</div>
+
+<div style="display:flex;flex-direction:column;gap:12px">
+<div class="lbl">2 · SELECTION TOOLBAR, WITH ASK</div>
+<div style="position:relative;padding-top:48px">
+<div style="position:absolute;left:150px;top:0;display:flex;align-items:center;gap:2px;padding:3px;border-radius:10px;background:#242423;border:1px solid rgba(255,255,255,.10);box-shadow:0 8px 24px rgba(0,0,0,.45)">
+<button class="ib" aria-label="Ask Claude about selection" style="width:auto;padding:0 10px;gap:6px;color:#ececea;font-size:13px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Ask</button>
+<span style="width:1px;height:16px;background:rgba(255,255,255,.10);margin:0 4px"></span>
+<button class="ib" aria-label="Bold" style="font-weight:700">B</button>
+<button class="ib" aria-label="Italic" style="font-style:italic">I</button>
+<button class="ib" aria-label="Link"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/></svg></button>
+<span style="width:1px;height:16px;background:rgba(255,255,255,.10);margin:0 4px"></span>
+<button aria-label="Yellow highlight" style="width:18px;height:18px;border-radius:50%;border:0;background:#c9a64a;margin:0 4px"></button>
+<button aria-label="Blue highlight" style="width:18px;height:18px;border-radius:50%;border:0;background:#5b8fc9;margin:0 4px"></button>
+<button aria-label="Pink highlight" style="width:18px;height:18px;border-radius:50%;border:0;background:#c47fa8;margin:0 4px"></button>
+</div>
+<div>We widen it once <span style="background:rgba(91,155,230,.30);color:#ececea">the deletion guard has run clean for two weeks</span>, then open sign-ups.</div>
+</div>
+</div>
+
+<div style="display:flex;gap:40px;align-items:flex-start">
+<div style="display:flex;flex-direction:column;gap:12px">
+<div class="lbl">3 · SLASH MENU</div>
+<div style="width:280px;border-radius:12px;background:#242423;border:1px solid rgba(255,255,255,.10);box-shadow:0 8px 24px rgba(0,0,0,.45);padding:6px">
+<div style="font-size:11px;color:#8a8a87;padding:6px 10px 4px">Insert</div>
+<div class="menu-row" style="background:#2e2e2d;color:#ececea">Heading<span style="margin-left:auto;font-size:11px;color:#8a8a87">##</span></div>
+<div class="menu-row">Task<span style="margin-left:auto;font-size:11px;color:#8a8a87">- [ ]</span></div>
+<div class="menu-row">Link to note<span style="margin-left:auto;font-size:11px;color:#8a8a87">[[ ]]</span></div>
+<div class="menu-row" style="color:#ececea"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg>Ask Claude to write…</div>
+</div>
+</div>
+<div style="flex:1;font-size:13px;line-height:1.6;color:#a3a3a0;padding-top:28px">Three floating surfaces, one recipe: #242423 fill, one hairline, the only drop shadow in the app, 10–12px radius. Everything that sits on the page itself stays flat.</div>
+</div>
+
+</div>
+
+
+</body>
+</html>

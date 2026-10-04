@@ -9,17 +9,19 @@ import {
   type HeadingColorMode,
 } from "../../lib/prefs";
 import { useStore } from "../../store";
-import { MenuSelect } from "../MenuSelect";
-import { ThemeToggle } from "../ThemeToggle";
+import { SegmentedControl } from "./SegmentedControl";
 import { SettingRow } from "./SettingRow";
 import {
   getThemeAccent,
+  getThemeMode,
   getThemePreset,
   setThemeAccent,
+  setThemeMode,
   setThemePreset,
   THEME_ACCENTS,
   THEME_PRESETS,
   type ThemeAccent,
+  type ThemeMode,
   type ThemePreset,
 } from "../../lib/theme";
 
@@ -28,6 +30,7 @@ export function AppearanceSettings() {
   const [headingColor, setHeadingColor] = useState<HeadingColorMode>(() =>
     readHeadingColorMode(),
   );
+  const [mode, setMode] = useState<ThemeMode>(() => getThemeMode());
   const [preset, setPreset] = useState<ThemePreset>(() => getThemePreset());
   const [accent, setAccent] = useState<ThemeAccent | null>(() => getThemeAccent());
 
@@ -63,7 +66,19 @@ export function AppearanceSettings() {
         label="Theme"
         description="Use a light, dark, or system appearance on this device."
       >
-        <ThemeToggle />
+        <SegmentedControl<ThemeMode>
+          value={mode}
+          options={[
+            { value: "light", label: "Light" },
+            { value: "dark", label: "Dark" },
+            { value: "system", label: "System" },
+          ]}
+          onSelect={(next) => {
+            setThemeMode(next);
+            setMode(next);
+          }}
+          ariaLabel="Theme"
+        />
       </SettingRow>
       <SettingRow
         id="theme-preset"
@@ -114,7 +129,7 @@ export function AppearanceSettings() {
         label="Heading colour"
         description="Use theme colours to distinguish note heading levels, or keep every heading plain."
       >
-        <MenuSelect<HeadingColorMode>
+        <SegmentedControl<HeadingColorMode>
           value={headingColor}
           options={[
             {
@@ -133,7 +148,6 @@ export function AppearanceSettings() {
             setHeadingColor(mode);
           }}
           ariaLabel="Heading colour"
-          triggerClassName="role-field-trigger"
         />
       </SettingRow>
       <SettingRow
@@ -154,6 +168,7 @@ export function AppearanceSettings() {
               role="radio"
               aria-checked={accent === option.id}
               aria-label={`${option.label} accent`}
+              title={option.label}
               tabIndex={accent === option.id ? 0 : -1}
               data-theme-accent-id={option.id ?? "default"}
               onClick={() => {
@@ -174,7 +189,6 @@ export function AppearanceSettings() {
               }
             >
               <span className="theme-accent-swatch" style={{ background: option.value }} />
-              <span>{option.label}</span>
             </button>
           ))}
         </div>

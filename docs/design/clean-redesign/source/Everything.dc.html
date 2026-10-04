@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Where every Noam feature lives</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.z{position:absolute;box-sizing:border-box;border:1px solid rgba(255,255,255,.16);border-radius:6px;background:#222221;display:flex;align-items:center;justify-content:center}
+.n{width:26px;height:26px;border-radius:50%;background:#ececea;color:#141413;font-size:13px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.card{display:flex;gap:14px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.ct{font-size:15px;font-weight:600;color:#ececea;margin-bottom:4px}
+.cd{font-size:13px;line-height:1.6;color:#a3a3a0}
+.new{font-size:10px;letter-spacing:.05em;padding:2px 6px;border-radius:999px;background:rgba(91,155,230,.18);color:#a9c9f0;margin-left:6px;vertical-align:2px}
+</style>
+</helmet>
+<div style="width:1940px;height:860px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;padding:48px 56px;display:flex;gap:64px">
+
+<div style="width:760px;flex-shrink:0;display:flex;flex-direction:column">
+<div style="font-size:26px;font-weight:600">Nothing gets cut. Everything gets one home.</div>
+<div style="font-size:14px;color:#a3a3a0;margin:8px 0 32px;line-height:1.55;max-width:700px">A clean app shows one thing at a time; it does not do less. Noam keeps all twelve dock panels and the PR #20 views; the clean part is that each sits behind exactly one rail icon, tab or shortcut, and only the note is always on screen.</div>
+
+<div style="position:relative;width:760px;height:500px">
+<div class="z" style="left:0;top:0;width:760px;height:40px;justify-content:flex-start;padding-left:12px;gap:8px"><span class="n">1</span><span style="font-size:12px;color:#a3a3a0">Title bar</span></div>
+<div class="z" style="left:0;top:48px;width:40px;height:416px;align-items:flex-start;padding-top:10px"><span class="n">2</span></div>
+<div class="z" style="left:48px;top:48px;width:150px;height:416px;flex-direction:column;gap:6px"><span class="n">3</span><span style="font-size:12px;color:#a3a3a0">Sidebar</span></div>
+<div class="z" style="left:206px;top:48px;width:350px;height:330px;flex-direction:column;gap:6px;background:#1f1f1e"><span class="n">4</span><span style="font-size:12px;color:#a3a3a0">The note</span></div>
+<div class="z" style="left:206px;top:386px;width:350px;height:78px;flex-direction:column;gap:6px;border-style:dashed"><span class="n">6</span><span style="font-size:12px;color:#a3a3a0">Terminal drawer</span></div>
+<div class="z" style="left:564px;top:48px;width:196px;height:416px;flex-direction:column;gap:6px"><span class="n">5</span><span style="font-size:12px;color:#a3a3a0">Right panel</span></div>
+<div class="z" style="left:0;top:472px;width:760px;height:28px;justify-content:flex-start;padding-left:12px;gap:8px"><span class="n" style="width:20px;height:20px;font-size:11px">7</span><span style="font-size:12px;color:#a3a3a0">Status bar</span></div>
+</div>
+
+<div style="margin-top:32px;display:flex;gap:14px">
+<span class="n">8</span>
+<div><div class="ct">Full-canvas views replace the note area</div><div class="cd">Graph, Board, Folder gallery<span class="new">PR #20</span>, Dashboards<span class="new">PR #20</span>, Calendar month view and Presentation open in the editor's place as tabs, with the same flat surface. They're places you go, not panels that sit beside the note.</div></div>
+</div>
+</div>
+
+<div style="flex:1;display:flex;flex-direction:column">
+<div class="card"><span class="n">1</span><div><div class="ct">Title bar</div><div class="cd">Vault › folder › note breadcrumb, star, live presence avatars (humans and agents from the participant registry), Share opens the existing Access panel (vault posture, folder/file grants, public link).</div></div></div>
+<div class="card"><span class="n">2</span><div><div class="ct">Activity rail</div><div class="cd">Swaps what the sidebar shows: Files, Search, Graph, Tasks, Calendar, Dashboards<span class="new">PR #20</span>, Workflows. Terminal<span class="new">PR #20</span> and Settings sit at the bottom. Gray icons, one lit.</div></div></div>
+<div class="card"><span class="n">3</span><div><div class="ct">Sidebar</div><div class="cd">Vault switcher (Local / Synced / Remote vaults) on top, then the tree with sorting<span class="new">PR #20</span> (Name / Recent). Folder permissions show as a quiet padlock, live teammates as a small presence dot on the folder they're in. Nothing else.</div></div></div>
+<div class="card"><span class="n">4</span><div><div class="ct">The note</div><div class="cd">CodeMirror live preview over raw markdown: inline title = filename, Properties as small chips, wikilinks, tags, tasks. Floating on demand only: slash menu, selection toolbar (format + highlight colors + Ask), find/replace bar<span class="new">PR #20</span> pinned top-right, inline AI suggestions, teammates' cursors with name flags, root-folder and lock banners.</div></div></div>
+<div class="card"><span class="n">5</span><div><div class="ct">Right panel</div><div class="cd">Three tabs up front: Ask<span class="new">new</span>, Review, People. The ⋯ menu holds Backlinks, Outline, Properties and Version history (checkpoints + revert). Same dock system as today, so people can still drag any panel left or right.</div></div></div>
+<div class="card"><span class="n">6</span><div><div class="ct">Terminal drawer</div><div class="cd">The PR #20 terminal slides up under the note on ⌃` and stays closed by default. Same hairline top border, mono type, no extra chrome.</div></div></div>
+<div class="card"><span class="n">7</span><div><div class="ct">Status bar</div><div class="cd">Sync state against the user's own server, access level for this note, MCP connection, word count, shortcut hints. One line of gray text that turns amber or red only when something needs attention.</div></div></div>
+<div class="card" style="border-bottom:0"><span class="n">9</span><div><div class="ct">Settings and dialogs</div><div class="cd">Server URL, MCP tokens, members and join codes, appearance (where Graphite is picked), billing, updates. Kept as modal sheets in the same flat style.</div></div></div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1940,"height":860}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

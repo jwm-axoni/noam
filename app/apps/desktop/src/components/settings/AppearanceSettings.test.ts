@@ -26,21 +26,22 @@ describe("Appearance palette controls", () => {
   });
 
   it("uses roving focus and arrow keys to choose a palette", async () => {
-    const paper = container.querySelector<HTMLButtonElement>(
-      '[data-theme-preset-id="paper-ink"]',
+    // Graphite is the default palette, so it holds the roving tab stop.
+    const graphite = container.querySelector<HTMLButtonElement>(
+      '[data-theme-preset-id="graphite"]',
     );
-    const sea = container.querySelector<HTMLButtonElement>('[data-theme-preset-id="sea"]');
-    expect(paper?.tabIndex).toBe(0);
-    expect(sea?.tabIndex).toBe(-1);
+    const black = container.querySelector<HTMLButtonElement>('[data-theme-preset-id="black"]');
+    expect(graphite?.tabIndex).toBe(0);
+    expect(black?.tabIndex).toBe(-1);
 
-    paper?.focus();
+    graphite?.focus();
     await act(async () => {
-      paper?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+      graphite?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
     });
-    expect(localStorage.getItem("noam-theme-preset")).toBe("sea");
-    expect(sea?.getAttribute("aria-checked")).toBe("true");
-    expect(sea?.tabIndex).toBe(0);
-    expect(document.activeElement).toBe(sea);
+    expect(localStorage.getItem("noam-theme-preset")).toBe("black");
+    expect(black?.getAttribute("aria-checked")).toBe("true");
+    expect(black?.tabIndex).toBe(0);
+    expect(document.activeElement).toBe(black);
   });
 
   it("changes accent by keyboard without changing palette or mode", async () => {
@@ -75,5 +76,26 @@ describe("Appearance palette controls", () => {
     expect(container.querySelector('[data-setting-id="accent"]')).toBeNull();
     expect(container.querySelector('[data-setting-id="heading-color"]')).not.toBeNull();
     expect(container.querySelector('[aria-label="Heading colour"]')).not.toBeNull();
+  });
+
+  it("moves the theme segmented control with arrow keys", async () => {
+    localStorage.setItem("cbk-theme", "light");
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(createElement(AppearanceSettings)));
+    const light = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Theme"] [data-segment="light"]',
+    );
+    expect(light?.getAttribute("aria-checked")).toBe("true");
+    light?.focus();
+    await act(async () => {
+      light?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    const dark = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Theme"] [data-segment="dark"]',
+    );
+    expect(localStorage.getItem("cbk-theme")).toBe("dark");
+    expect(dark?.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(dark);
   });
 });

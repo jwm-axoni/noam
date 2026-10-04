@@ -1,0 +1,187 @@
+import { useEffect, useState } from "react";
+import * as ipc from "../lib/ipc";
+import {
+  liveNotes,
+  namesPhrase,
+  RECENT_LIMIT,
+  recentRows,
+  shortcutHint,
+} from "../lib/homeScreen/home";
+import { platformClass } from "../lib/platform";
+import { presenceV1Enabled } from "../lib/presence/flag";
+import { useStore } from "../store";
+import "./home.css";
+
+/** Past the egest (300ms) and watcher (150ms) debounces, so the index has the write. */
+const REFRESH_DELAY_MS = 500;
+
+export interface HomeScreenProps {
+  /** Open (or focus) the Search panel — the same path as ⌘F. */
+  onSearch: () => void;
+  /** Open the workflow action picker — the same path as ⇧⌘P. */
+  onRunWorkflow: () => void;
+}
+
+/**
+ * The editor column's resting state when no note is open: the vault's name,
+ * the three things you most often do next, the notes you touched last, and who
+ * is live in the vault right now.
+ *
+ * Everything here is data the app already has. Recents come from the local
+ * index (`list_recent_notes`, newest mtime first), presence from the vault
+ * channel roster. It is eager (App renders it without the lazy Editor chunk),
+ * so it must stay free of CodeMirror.
+ */
+export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
+  const vault = useStore((s) => s.vault);
+  const session = useStore((s) => s.session);
+  const organizations = useStore((s) => s.organizations);
+  const syncEnabled = useStore((s) => s.syncEnabled);
+  const switching = useStore((s) => s.switchingVault);
+  // `titles` is patched on every create/rename/delete; a re-read on it covers
+  // the moves that the files-changed listener below would see only as paths.
+  const titles = useStore((s) => s.titles);
+  const peers = useStore((s) => s.vaultPresence);
+  const docIdByPath = useStore((s) => s.docIdByPath);
+
+  // Tagged with the epoch it was read for: after a vault switch the old
+  // vault's rows must not render (or be clickable) while the new read runs.
+  const [recent, setRecent] = useState<{ epoch: number; rows: ipc.RecentNote[] } | null>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  // Bumped (debounced) on every watcher batch that touches a note, so a save
+  // that changes no title — a teammate typing, an external editor — still
+  // re-orders the list. The delay lets the index catch up with the write.
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let timer: number | undefined;
+    let unlisten: (() => void) | undefined;
+    let live = true;
+    void ipc
+      .onFilesChanged((changes) => {
+        if (!changes.some((c) => /\.(md|html?)$/i.test(c.path))) return;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setRevision((r) => r + 1), REFRESH_DELAY_MS);
+      })
+      .then((fn) => {
+        if (live) unlisten = fn;
+        else fn();
+      })
+      .catch((e) => console.error("home: files-changed listener failed", e));
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      unlisten?.();
+    };
+  }, []);
+
+  const epoch = vault?.epoch;
+  useEffect(() => {
+    if (epoch == null) return;
+    let live = true;
+    ipc
+      .listRecentNotes(RECENT_LIMIT, epoch)
+      .then((rows) => {
+        if (!live) return;
+        setRecent({ epoch, rows });
+        setNow(Date.now());
+      })
+      .catch((e) => {
+        if (!ipc.isVaultMismatch(e)) console.error("list recent notes failed", e);
+      });
+    return () => {
+      live = false;
+    };
+  }, [epoch, titles, revision]);
+
+  // Keep "5 min ago" honest while the screen sits open.
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  if (!vault) return null;
+
+  const activeOrg = organizations.find((o) => o.id === session?.activeOrganizationId) ?? null;
+  // Same naming rule as the sidebar header: name the vault whose folder is open.
+  const name = switching?.name ?? (syncEnabled && activeOrg ? activeOrg.name : vault.name);
+  const isMac = platformClass() === "macos";
+  const rows = recent && recent.epoch === epoch ? recentRows(recent.rows, now) : null;
+  const live = syncEnabled && presenceV1Enabled() ? liveNotes(peers, docIdByPath) : [];
+  const open = (path: string) => void useStore.getState().openNoteByPath(path);
+
+  return (
+    <div className="home-screen">
+      <div className="home-inner">
+        <header className="home-head">
+          <h1 className="home-title">{name}</h1>
+          <p className="home-sub">
+            Select a note, or press {shortcutHint("N", isMac)} to create one.
+          </p>
+        </header>
+
+        <div className="home-actions">
+          <button
+            type="button"
+            className="home-action"
+            onClick={() => void useStore.getState().createNoteIn("")}
+          >
+            <span>New note</span>
+            <kbd>{shortcutHint("N", isMac)}</kbd>
+          </button>
+          <button type="button" className="home-action" onClick={onSearch}>
+            <span>Search notes</span>
+            <kbd>{shortcutHint("F", isMac)}</kbd>
+          </button>
+          <button type="button" className="home-action" onClick={onRunWorkflow}>
+            <span>Run a workflow</span>
+            <kbd>{shortcutHint("P", isMac, true)}</kbd>
+          </button>
+        </div>
+
+        {rows && (
+          <section className="home-recent" aria-labelledby="home-recent-cap">
+            <h2 id="home-recent-cap" className="home-cap">
+              Recent
+            </h2>
+            {rows.length === 0 ? (
+              <p className="home-empty">No notes yet. Create one to get started.</p>
+            ) : (
+              <ul className="home-list">
+                {rows.map((r) => (
+                  <li key={r.path}>
+                    <button type="button" className="home-row" onClick={() => open(r.path)}>
+                      <span className="home-row-name">{r.label}</span>
+                      <span className="home-row-meta">
+                        {[r.folder, r.when].filter(Boolean).join(" · ")}
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        )}
+
+        {live.length > 0 && (
+          <div className="home-live" aria-label="Live now">
+            {live.map((n) => (
+              <button
+                key={n.path}
+                type="button"
+                className="home-live-card"
+                onClick={() => open(n.path)}
+              >
+                <span className="home-live-dot" aria-hidden="true" />
+                <span>
+                  {namesPhrase(n.names)} {n.names.length === 1 ? "is" : "are"} in{" "}
+                  <span className="home-live-note">{n.label}</span> now
+                </span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

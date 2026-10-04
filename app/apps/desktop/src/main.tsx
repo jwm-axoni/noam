@@ -1,18 +1,23 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 
-// Design system: fonts (all bundled offline, no runtime CDN) + tokens.
-// Open Sauce Two (body/UI, local woff2), Radio Canada Big (display headings,
-// via @fontsource), JetBrains Mono (code, via @fontsource). Load the mono
-// semibold face too so emphasized code does not use a synthesized weight.
-import "./assets/fonts/fonts.css";
+// Design system: fonts (all bundled offline via @fontsource, no runtime CDN)
+// + tokens. Radio Canada Big is the whole UI and the note body; JetBrains Mono
+// is code. Every weight and italic the typography roles use ships as a real
+// face, so the browser never synthesizes bold or slanted chrome or prose.
 import "@fontsource/radio-canada-big/400.css";
+import "@fontsource/radio-canada-big/400-italic.css";
+import "@fontsource/radio-canada-big/500.css";
+import "@fontsource/radio-canada-big/500-italic.css";
 import "@fontsource/radio-canada-big/600.css";
+import "@fontsource/radio-canada-big/600-italic.css";
 import "@fontsource/radio-canada-big/700.css";
+import "@fontsource/radio-canada-big/700-italic.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "./styles/tokens.css";
 import "./styles/theme-presets.css";
+import "./styles/graphite-chrome.css";
 
 import App from "./App";
 import { initPlatform } from "./lib/platform";
