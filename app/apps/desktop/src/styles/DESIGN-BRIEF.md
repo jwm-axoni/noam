@@ -17,10 +17,15 @@ Source of truth for the redesign. Inspiration: Atomize PLUS 3.3 design system
 - **Violet accent** (`--accent`) used sparingly: primary buttons, active states, selection,
   focus rings, links, live cursors. The gradient (`--accent-gradient`) only for hero/primary CTAs.
 - **4pt grid.** All padding/margins/gaps from `--sp-*`.
-- **Typography:** Open Sauce Two (body/UI, `--font-body`, bundled locally as woff2
-  in `src/assets/fonts/` via `fonts.css`), Radio Canada Big (display headings,
-  `--font-display`, weights 600–700, via `@fontsource/radio-canada-big`), JetBrains
-  Mono (code, via `@fontsource/jetbrains-mono`). All offline — no runtime CDN.
+- **Typography:** Radio Canada Big for everything people read (UI chrome, note body
+  and headings: `--font-body` and `--font-display`, weights 400–700 with italics, via
+  `@fontsource/radio-canada-big`), JetBrains Mono for code (via
+  `@fontsource/jetbrains-mono`). All bundled offline, no runtime CDN.
+- **Graphite is the flat exception.** The default Graphite palette uses one surface
+  for sidebar, editor and docks, split by 1px hairlines, no card shadows (only things
+  that float get one), grayscale chrome, and blue reserved for send/focus/links. Its
+  chrome overrides live in `styles/graphite-chrome.css`; the other palettes keep the
+  layered surfaces described above.
 - **Motion:** subtle. `--t-fast` hover transitions, `--t-med` panel/dialog entrances
   (fade + 4px rise). Nothing bouncy.
 

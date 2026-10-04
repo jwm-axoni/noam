@@ -39,10 +39,10 @@ describe("theme preferences", () => {
     expect(localStorage.getItem("noam-theme-preset")).toBeNull();
   });
 
-  it("uses Paper & Ink when no old or new palette preference exists", () => {
+  it("uses Graphite when no old or new palette preference exists", () => {
     initTheme();
-    expect(getThemePreset()).toBe("paper-ink");
-    expect(document.documentElement.dataset.themePreset).toBe("paper-ink");
+    expect(getThemePreset()).toBe("graphite");
+    expect(document.documentElement.dataset.themePreset).toBe("graphite");
   });
 
   it("stores palette and display mode independently", () => {
@@ -101,8 +101,8 @@ describe("theme preferences", () => {
   it("ignores an unknown stored palette", () => {
     localStorage.setItem("noam-theme-preset", "downloaded-script-theme");
     initTheme();
-    expect(getThemePreset()).toBe("paper-ink");
-    expect(document.documentElement.dataset.themePreset).toBe("paper-ink");
+    expect(getThemePreset()).toBe("graphite");
+    expect(document.documentElement.dataset.themePreset).toBe("graphite");
   });
 
 });

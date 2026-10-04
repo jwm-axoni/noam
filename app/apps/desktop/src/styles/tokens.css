@@ -178,8 +178,8 @@
 
   /* Typography. Components use the named roles below; the `--fs-*` aliases
      remain for older surfaces while they move onto the same scale. */
-  --font-body: "Open Sauce Two", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  --font-display: "Radio Canada Big", "Open Sauce Two", -apple-system, sans-serif;
+  --font-body: "Radio Canada Big", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Radio Canada Big", -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, monospace;
   --type-label-size: 11px;
   --type-micro-size: 10px;
@@ -187,7 +187,7 @@
   --type-caption-size: 12px;
   --type-chrome-size: 13px;
   --type-ui-size: 14px;
-  --type-document-size: 16px;
+  --type-document-size: 17px;
   --type-section-size: 20px;
   --type-title-size: 28px;
   --type-heading-1-size: 28px;
@@ -237,6 +237,19 @@
      rather than introducing a third grey. */
   --indent-guide: var(--border);
   --indent-guide-active: var(--border-strong);
+
+  /* ---- Suggestions (AI and teammate proposals; components/review, Ask) ----
+     Content colours, like the highlight washes: they mean "proposed" and
+     "replaced" in every palette, so no preset overrides them. Green wash =
+     text that would be inserted; struck, quieted text with a red line = what
+     it replaces. `--suggest-accept-*` paints the one primary "propose/accept"
+     action so it reads as the same green. */
+  --suggest-insert-bg: rgba(52, 168, 110, 0.18);
+  --suggest-insert-fg: #14532f;
+  --suggest-delete-fg: var(--text-tertiary);
+  --suggest-delete-line: #c2453b;
+  --suggest-accept-bg: rgba(52, 168, 110, 0.16);
+  --suggest-accept-fg: #1d6b42;
 }
 
 /* The editor's horizontal inset. It lives on `.cm-line` (not `.cm-content`)
@@ -357,6 +370,12 @@
   /* Completing the world set (see the accent blocks below). */
   --text-on-accent: #1c1a18;
   --shadow-text-on-accent: none;
+
+  --suggest-insert-bg: rgba(52, 168, 110, 0.26);
+  --suggest-insert-fg: #e4f6ec;
+  --suggest-delete-line: #d9776f;
+  --suggest-accept-bg: rgba(52, 168, 110, 0.22);
+  --suggest-accept-fg: #9fe0bd;
 }
 
 /* Pre-hydration fallback: honour the OS until the toggle script paints

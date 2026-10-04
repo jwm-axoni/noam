@@ -24,8 +24,8 @@
           var p = localStorage.getItem("noam-theme-preset");
           if (!/^(noam|paper-ink|sea|terracotta|moss|minimal|graphite|black)$/.test(p || "")) {
             var legacy = localStorage.getItem("context.accentTheme");
-            p = legacy === "violet" ? "noam" :
-              /^(sea|terracotta|moss)$/.test(legacy || "") ? legacy : "paper-ink";
+            p = legacy === "violet" ? "noam" : legacy === "ink" ? "paper-ink" :
+              /^(sea|terracotta|moss)$/.test(legacy || "") ? legacy : "graphite";
           }
           document.documentElement.setAttribute("data-theme-preset", p);
           document.documentElement.setAttribute(
