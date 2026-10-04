@@ -344,6 +344,16 @@ export interface NoteTitle {
   cover?: string | null;
 }
 
+/** A row of the home screen's "Recent" list (`list_recent_notes`). */
+export interface RecentNote {
+  id: string;
+  path: string;
+  title: string;
+  /** Last-modified time as Unix seconds, matching the Rust index contract. */
+  mtime: number;
+  kind?: string | null;
+}
+
 export interface GraphNodeMeta {
   id: string;
   path: string;
@@ -723,6 +733,9 @@ export const resolveWikilink = (name: string) =>
   invoke<ResolvedLink | null>("resolve_wikilink", { name });
 export const listNoteTitles = (expectedEpoch?: VaultEpoch) =>
   invoke<NoteTitle[]>("list_note_titles", { expectedEpoch: expectedEpoch ?? null });
+/** The `limit` most recently modified notes, newest first (Rust caps it at 50). */
+export const listRecentNotes = (limit: number, expectedEpoch?: VaultEpoch) =>
+  invoke<RecentNote[]>("list_recent_notes", { limit, expectedEpoch: expectedEpoch ?? null });
 /** Graph metadata from the SQLite index, including normalized frontmatter type. */
 export const listGraphNodes = (expectedEpoch?: VaultEpoch) =>
   invoke<GraphNodeMeta[]>("list_graph_nodes", { expectedEpoch: expectedEpoch ?? null });

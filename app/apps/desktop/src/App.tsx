@@ -3,7 +3,8 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import "./App.css";
 import { AsyncButton } from "./components/AsyncButton";
 import { TalkButton } from "./components/TalkButton";
-import { EditorEmpty, EditorSkeleton } from "./components/EditorPlaceholders";
+import { EditorSkeleton } from "./components/EditorPlaceholders";
+import { HomeScreen } from "./components/HomeScreen";
 import { SyncBadge } from "./components/Identity";
 import { Spinner } from "./components/Spinner";
 import { Toasts } from "./components/Toasts";
@@ -69,6 +70,26 @@ import { navigationHistory } from "./layout/navigationHistory";
 import { CENTER_NOTE_GROUP_ID, type PanelType } from "./layout/types";
 import { closePanelTab } from "./layout/workspaceActions";
 import { installMenuActions } from "./menu/menuActions";
+
+/** ⌘F and the home screen's "Search notes": focus the Search panel, opening it
+ *  in the left zone when no tab has it yet. */
+function openSearchPanel() {
+  const layout = useLayoutStore.getState().layout;
+  const found = findPanelTab(layout, "search");
+  if (found) {
+    useLayoutStore.getState().dispatch({
+      type: "activate-tab",
+      groupId: found.groupId,
+      tabId: found.tab.id,
+    });
+  } else {
+    useLayoutStore.getState().dispatch({ type: "open-panel", panelType: "search", zone: "left" });
+  }
+  requestSearchInputFocus();
+  window.requestAnimationFrame(() => {
+    document.querySelector<HTMLInputElement>('[data-panel-type="search"] .search-box')?.focus();
+  });
+}
 
 /* Lazy chunks. Each of these is either a rare deliberate action (the graph),
    a modal (settings, auth), or big enough that the first paint should not wait
@@ -1187,21 +1208,7 @@ export default function App() {
       }
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
         e.preventDefault();
-        const layout = useLayoutStore.getState().layout;
-        const found = findPanelTab(layout, "search");
-        if (found) {
-          useLayoutStore.getState().dispatch({
-            type: "activate-tab",
-            groupId: found.groupId,
-            tabId: found.tab.id,
-          });
-        } else {
-          useLayoutStore.getState().dispatch({ type: "open-panel", panelType: "search", zone: "left" });
-        }
-        requestSearchInputFocus();
-        window.requestAnimationFrame(() => {
-          document.querySelector<HTMLInputElement>('[data-panel-type="search"] .search-box')?.focus();
-        });
+        openSearchPanel();
       }
       // ⌘R / Ctrl+R → reload the whole app. On macOS the webview often swallows
       // ⌘R before JS sees it, so the "rr" chord below is the reliable path.
@@ -1360,7 +1367,10 @@ export default function App() {
                 </Suspense>
               </BoardSurface>
             ) : (
-              <EditorEmpty />
+              <HomeScreen
+                onSearch={openSearchPanel}
+                onRunWorkflow={() => setActionPickerOpen(true)}
+              />
             )}
           </div>
             </main>

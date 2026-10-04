@@ -1,0 +1,186 @@
+/* The home screen (`HomeScreen.tsx`): the editor column with no note open.
+   Flat: one surface, hairline seams, no shadows. Every colour is a theme token
+   so each palette (Graphite included) restyles it for free. */
+
+.home-screen {
+  height: 100%;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+}
+
+.home-inner {
+  width: 100%;
+  /* A 640px column plus its side gutters, as on the board. */
+  max-width: calc(640px + 2 * var(--sp-6));
+  margin: 0 auto;
+  padding: 96px var(--sp-6) var(--sp-10);
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 36px;
+}
+
+.home-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: var(--type-weight-bold);
+  line-height: var(--type-leading-tight);
+  overflow-wrap: anywhere;
+}
+
+.home-sub {
+  margin: 6px 0 0;
+  font-size: var(--type-ui-size);
+  color: var(--text-secondary);
+}
+
+.home-actions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: var(--sp-3);
+}
+
+.home-action {
+  height: 72px;
+  padding: 0 var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  /* A step under body ink: the labels are chrome, not content. */
+  color: color-mix(in srgb, var(--text-primary) 70%, var(--text-secondary));
+  font: inherit;
+  font-size: var(--type-chrome-size);
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+
+.home-action:hover {
+  background: var(--bg-hover);
+}
+
+.home-action:focus-visible,
+.home-row:focus-visible,
+.home-live-card:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.home-action kbd {
+  font-family: inherit;
+  font-size: var(--type-label-size);
+  color: var(--text-tertiary);
+}
+
+.home-cap {
+  margin: 0 0 10px;
+  font-size: var(--type-label-size);
+  font-weight: var(--type-weight-regular);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+
+.home-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.home-row {
+  width: 100%;
+  /* 44px of row plus the 1px seam, as on the board. */
+  min-height: 45px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: var(--type-ui-size);
+  text-align: left;
+  cursor: pointer;
+}
+
+.home-row:hover .home-row-name {
+  text-decoration: underline;
+  text-decoration-color: var(--text-faint);
+  text-underline-offset: 3px;
+}
+
+.home-row-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.home-row-meta {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-size: var(--type-caption-size);
+  color: var(--text-tertiary);
+}
+
+.home-empty {
+  margin: 0;
+  font-size: var(--type-ui-size);
+  color: var(--text-secondary);
+}
+
+.home-live {
+  display: grid;
+  /* Two fixed columns, so one live note is a half-width card, not a banner. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--sp-3);
+}
+
+.home-live-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--type-chrome-size);
+  text-align: left;
+  cursor: pointer;
+}
+
+.home-live-card:hover {
+  background: var(--bg-hover);
+}
+
+.home-live-dot {
+  width: 6px;
+  height: 6px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+@media (max-width: 560px) {
+  .home-live {
+    grid-template-columns: 1fr;
+  }
+
+  .home-inner {
+    padding-top: var(--sp-10);
+    padding-inline: var(--sp-4);
+  }
+}

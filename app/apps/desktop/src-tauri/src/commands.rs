@@ -1785,6 +1785,19 @@ pub async fn list_note_titles(
     guard.list_note_titles()
 }
 
+/// The home screen's "Recent" list: the most recently modified notes from the
+/// index, newest first. Capped so a stray huge `limit` can't marshal the vault.
+#[tauri::command]
+pub async fn list_recent_notes(
+    state: State<'_, AppState>,
+    limit: u32,
+    expected_epoch: Option<u64>,
+) -> AppResult<Vec<crate::index::RecentNote>> {
+    let (_, index) = require_vault_at(&state, expected_epoch)?;
+    let guard = index.lock().unwrap();
+    guard.list_recent_notes(limit.min(50))
+}
+
 /// Graph node metadata in one epoch-pinned indexed batch. `Index` extracts the
 /// note type from its stored frontmatter JSON and never reads markdown here.
 #[tauri::command]
