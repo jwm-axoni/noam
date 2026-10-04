@@ -8,7 +8,7 @@ import { yCollab } from "y-codemirror.next";
 import * as Y from "yjs";
 import { beforeAll, describe, expect, it } from "vitest";
 import { createEditorState, editableExtensions } from "./index";
-import { applyHighlight } from "./coloredHighlight";
+import { applyHighlight, selectionAskHandler } from "./coloredHighlight";
 
 beforeAll(() => {
   Range.prototype.getBoundingClientRect = () => new DOMRect();
@@ -351,6 +351,43 @@ describe("colored highlight presentation", () => {
     });
     expect(view.contentDOM.textContent).not.toContain("data-noam-color");
     expect(view.contentDOM.querySelector(".cm-highlight-green")?.textContent).toBe("green");
+    view.destroy();
+  });
+});
+
+describe("selection toolbar Ask action", () => {
+  function mountWith(extra: import("@codemirror/state").Extension[]): EditorView {
+    const parent = document.createElement("div");
+    document.body.append(parent);
+    return new EditorView({
+      state: createEditorState({
+        doc: "ask about this",
+        getTitles: () => [],
+        onNavigate: () => {},
+        viewMode: { mode: "live", compartment: new Compartment() },
+        extraExtensions: extra,
+      } as never),
+      parent,
+    });
+  }
+
+  it("leads the toolbar when the host provides a handler, and leaves the note alone", () => {
+    const calls: EditorView[] = [];
+    const view = mountWith([selectionAskHandler.of((v) => calls.push(v))]);
+    const toolbars = [...document.querySelectorAll(".cm-highlight-toolbar")];
+    const ask = toolbars[toolbars.length - 1].querySelector<HTMLButtonElement>("button")!;
+    expect(ask.className).toBe("cm-highlight-ask");
+    expect(ask.getAttribute("aria-label")).toBe("Ask Claude about the selection");
+    ask.click();
+    expect(calls).toEqual([view]);
+    expect(view.state.doc.toString()).toBe("ask about this");
+    view.destroy();
+  });
+
+  it("is absent without a handler", () => {
+    const view = mountWith([]);
+    const toolbars = [...document.querySelectorAll(".cm-highlight-toolbar")];
+    expect(toolbars[toolbars.length - 1].querySelector(".cm-highlight-ask")).toBeNull();
     view.destroy();
   });
 });

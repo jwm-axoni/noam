@@ -58,6 +58,7 @@ export function ActivityBar({ side, historyAvailable = false, onNewNote, onPanel
   const types: PanelType[] = side === "left"
     ? ["files", "search", "workflows", "tasks", "calendar"]
     : [
+        "ask", "review",
         "properties", "backlinks", "outline", "graph",
         ...(presenceV1Enabled() ? ["presence" as const] : []),
         ...(historyAvailable ? ["history" as const] : []),

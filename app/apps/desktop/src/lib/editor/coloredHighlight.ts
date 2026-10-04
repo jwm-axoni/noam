@@ -1,5 +1,5 @@
 import { syntaxTree } from "@codemirror/language";
-import { type ChangeSpec, type EditorState, type Extension, type Range } from "@codemirror/state";
+import { Facet, type ChangeSpec, type EditorState, type Extension, type Range } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -13,6 +13,15 @@ import { findFrontmatter } from "./frontmatter";
 
 export const HIGHLIGHT_COLORS = ["yellow", "green", "blue", "pink", "purple"] as const;
 export type HighlightColor = (typeof HIGHLIGHT_COLORS)[number];
+
+/**
+ * Optional "Ask" action at the head of the selection toolbar. The host editor
+ * provides it (the Ask panel lives outside the editor); without a provider the
+ * toolbar is highlight-only, exactly as before.
+ */
+export const selectionAskHandler = Facet.define<(view: EditorView) => void, ((view: EditorView) => void) | null>({
+  combine: (values) => values[0] ?? null,
+});
 
 interface HighlightSpan {
   from: number;
@@ -334,6 +343,18 @@ class HighlightTools {
     this.toolbar.setAttribute("aria-label", "Highlight selection");
     this.toolbar.setAttribute("aria-orientation", "horizontal");
     this.toolbar.setAttribute("aria-keyshortcuts", "Alt+Shift+H");
+    const onAsk = view.state.facet(selectionAskHandler);
+    if (onAsk) {
+      const ask = document.createElement("button");
+      ask.type = "button";
+      ask.className = "cm-highlight-ask";
+      ask.textContent = "Ask";
+      ask.title = "Ask Claude about the selection";
+      ask.setAttribute("aria-label", ask.title);
+      ask.addEventListener("mousedown", (event) => event.preventDefault());
+      ask.addEventListener("click", () => onAsk(this.view));
+      this.toolbar.append(ask);
+    }
     for (const color of HIGHLIGHT_COLORS) {
       const button = document.createElement("button");
       button.type = "button";

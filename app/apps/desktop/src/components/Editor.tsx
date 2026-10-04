@@ -23,6 +23,11 @@ import { loadTypes } from "../lib/frontmatter/types";
 import { loadKnowledgeCatalog } from "../lib/knowledge/catalogStore";
 import { notifyActiveNoteChanged, setActiveNote } from "../lib/editor/activeView";
 import { bindActiveNote } from "../lib/editor/activeNoteBinding";
+import { aiSuggestions, setAiProposals } from "../lib/editor/aiSuggestions";
+import { selectionAskHandler } from "../lib/editor/coloredHighlight";
+import { editorBinding } from "../lib/ask/apply";
+import { openAskPanel, openReviewPanel } from "../lib/ask/open";
+import { pendingFor, useAskStore } from "../lib/ask/store";
 import { saveAttachment } from "../lib/attachments";
 import { bridgeManager, type NoteBridge } from "../lib/bridge";
 import { editorMeasureStyle } from "../lib/editorMeasure";
@@ -513,6 +518,7 @@ export function Editor() {
     let view: EditorView | null = null;
     let awareness: Awareness | null = null;
     let onAwarenessChange: (() => void) | null = null;
+    let unbindAsk: (() => void) | null = null;
     // The editor pane is empty until CodeMirror is constructed below, and
     // getting there means opening the bridge, hydrating the CRDT from SQLite
     // and — for a synced note — waiting out the provider's first sync. On a
@@ -678,6 +684,14 @@ export function Editor() {
           // Our own animated carets + always-on name flags, over yCollab's
           // selection highlight (its inline caret is hidden in editor.css).
           remoteCursors(bridge.text, awareness, resolveRemoteUser),
+          // Ask-panel proposals are drawn here and decided here or in Review;
+          // an accept is the store's single editor transaction (lib/ask/apply).
+          aiSuggestions({
+            accept: (id) => void useAskStore.getState().accept(id),
+            reject: (id) => useAskStore.getState().reject(id),
+            review: (id) => openReviewPanel(id),
+          }),
+          selectionAskHandler.of(() => openAskPanel()),
           keymap.of(readOnlyGuardedKeymap(yUndoManagerKeymap)),
           // Publish "editing line N" so peers can see where everyone is.
           EditorView.updateListener.of((u) => {
@@ -731,7 +745,27 @@ export function Editor() {
       });
       switchingNoteRef.current = false;
       setViewMounted(true);
-      setActiveNote(bindActiveNote(view, notePath)); // let out-of-tree drops embed into this note
+      // let out-of-tree drops embed into this note; the epoch tags which vault it belongs to.
+      // `uiEpoch` was sampled before the awaits above: if another vault opened
+      // meanwhile, this editor still carries the OLD epoch and Ask refuses it.
+      setActiveNote({ ...bindActiveNote(view, notePath), vaultEpoch: uiEpoch ?? null });
+      {
+        const liveView = view;
+        const binding = editorBinding(liveView, docId);
+        const askStore = useAskStore.getState();
+        askStore.bindEditor(binding);
+        const drawProposals = (all: typeof askStore.proposals) =>
+          liveView.dispatch({ effects: setAiProposals.of(pendingFor(all, docId)) });
+        drawProposals(askStore.proposals);
+        const unsubscribe = useAskStore.subscribe((next, prev) => {
+          if (next.proposals !== prev.proposals) drawProposals(next.proposals);
+        });
+        unbindAsk = () => {
+          unsubscribe();
+          // Only unbind if a newer editor has not already taken over.
+          if (useAskStore.getState().applier === binding.applier) useAskStore.getState().bindEditor(null);
+        };
+      }
       if (!ro && st.viewMode !== "reading" && !titleWantsFocus) view.focus();
 
       // Live "who's here" avatar row + incoming pings addressed to this user.
@@ -760,6 +794,7 @@ export function Editor() {
       cancelled = true;
       if (onAwarenessChange && awareness) awareness.off("change", onAwarenessChange);
       setActiveNote(null);
+      unbindAsk?.();
       setActiveEditorOutlineHandle(null);
       // Order matters: the ref is read by the render that `setViewMounted`
       // schedules, so it must be written first.
