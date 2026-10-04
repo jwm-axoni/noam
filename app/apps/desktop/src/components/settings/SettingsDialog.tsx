@@ -218,7 +218,9 @@ export function SettingsDialog({
     <SettingsModal label={`Settings — ${vault?.name ?? "Noam"}`} onClose={onClose}>
       <header className="settings-page-header">
         <div className="settings-title">
-          <h1>Settings — {vault?.name ?? "Noam"}</h1>
+          <h1>
+            Settings <span className="settings-title-scope">· {vault?.name ?? "Noam"}</span>
+          </h1>
         </div>
         <button
           type="button"
@@ -227,7 +229,9 @@ export function SettingsDialog({
           aria-label="Close settings"
           title="Close (Esc)"
         >
-          ✕
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
         </button>
       </header>
 

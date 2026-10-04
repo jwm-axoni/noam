@@ -155,7 +155,7 @@ describe("SettingsDialog navigation", () => {
       appearance?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
     });
     const theme = document.querySelector<HTMLButtonElement>(
-      'button[aria-label^="Theme:"]',
+      '[role="radiogroup"][aria-label="Theme"] [data-segment="dark"]',
     );
     expect(theme).not.toBeNull();
     await act(async () => {
@@ -193,14 +193,10 @@ describe("SettingsDialog navigation", () => {
     expect(mocks.store.setEditorMeasure).toHaveBeenCalledWith(92);
 
     const choose = async (control: string, option: string) => {
-      const trigger = document.querySelector<HTMLButtonElement>(
-        `button[aria-label="${control}"]`,
-      );
-      await act(async () => {
-        trigger?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      });
       const item = Array.from(
-        document.querySelectorAll<HTMLElement>('[role="menuitemradio"]'),
+        document.querySelectorAll<HTMLButtonElement>(
+          `[role="radiogroup"][aria-label="${control}"] [role="radio"]`,
+        ),
       ).find((candidate) => candidate.textContent?.includes(option));
       await act(async () => {
         item?.dispatchEvent(new MouseEvent("click", { bubbles: true }));

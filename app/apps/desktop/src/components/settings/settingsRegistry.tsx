@@ -43,24 +43,6 @@ export interface SettingsSectionDefinition {
   id: SettingsSectionId;
   group: SettingsGroupId;
   label: string;
-  icon:
-    | "sliders"
-    | "sun"
-    | "layout"
-    | "edit"
-    | "vault"
-    | "transfer"
-    | "terminal"
-    | "history"
-    | "user"
-    | "status"
-    | "bell"
-    | "server"
-    | "members"
-    | "lock"
-    | "card"
-    | "refresh"
-    | "info";
   settings: readonly SettingSearchEntry[];
 }
 
@@ -82,7 +64,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "general",
     group: "options",
     label: "General",
-    icon: "sliders",
     settings: [
       { id: "vault-name", label: "Vault name", description: "The name and folder of this vault." },
       { id: "vault-sync", label: "Vault sync", description: "Turn sync on or inspect its current state." },
@@ -93,7 +74,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "appearance",
     group: "options",
     label: "Appearance",
-    icon: "sun",
     settings: [
       {
         id: "theme",
@@ -125,7 +105,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "interface",
     group: "options",
     label: "Interface",
-    icon: "layout",
     settings: [
       { id: "left-dock", label: "Left dock", description: "Show or hide the left workspace dock." },
       { id: "right-dock", label: "Right dock", description: "Show or hide the right workspace dock." },
@@ -147,7 +126,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "editor",
     group: "options",
     label: "Editor",
-    icon: "edit",
     settings: [
       {
         id: "content-width",
@@ -174,7 +152,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "vaults",
     group: "vault",
     label: "Vaults",
-    icon: "vault",
     settings: [
       { id: "vault-list", label: "Vaults", description: "Switch, create, and manage local and synced vaults." },
     ],
@@ -183,7 +160,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "import-export",
     group: "vault",
     label: "Import / Export",
-    icon: "transfer",
     settings: [
       { id: "import-files", label: "Import files", description: "Import Markdown and supported files into this vault." },
       { id: "export-vault", label: "Export vault", description: "Copy the entire vault to another folder." },
@@ -193,7 +169,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "mcp",
     group: "vault",
     label: "MCP",
-    icon: "terminal",
     settings: [
       {
         id: "mcp-endpoint",
@@ -213,7 +188,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "versioning",
     group: "vault",
     label: "Versioning",
-    icon: "history",
     settings: [
       { id: "checkpoints", label: "Vault checkpoints", description: "Create, inspect, and restore saved vault versions." },
     ],
@@ -222,7 +196,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "profile",
     group: "account",
     label: "Profile",
-    icon: "user",
     settings: [
       { id: "display-name", label: "Display name", description: "Change the name teammates see." },
       {
@@ -238,7 +211,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "status",
     group: "account",
     label: "Activity status",
-    icon: "status",
     settings: [
       { id: "activity-status", label: "Activity status", description: "Choose how your availability appears to teammates." },
     ],
@@ -247,7 +219,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "notifications",
     group: "account",
     label: "Notifications",
-    icon: "bell",
     settings: [
       { id: "mention-chime", label: "Mention chime", description: "Play a sound when a teammate mentions you." },
     ],
@@ -256,7 +227,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "connection",
     group: "account",
     label: "Connection",
-    icon: "server",
     settings: [
       { id: "server-url", label: "Server URL", description: "Your Noam server's address." },
     ],
@@ -265,7 +235,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "members",
     group: "team",
     label: "Members",
-    icon: "members",
     settings: [
       { id: "team-members", label: "Team members", description: "Invite people and manage vault membership." },
       {
@@ -280,7 +249,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "access",
     group: "team",
     label: "Access",
-    icon: "lock",
     settings: [
       { id: "vault-access", label: "Vault access", description: "Control which members can access folders and notes." },
     ],
@@ -289,7 +257,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "billing",
     group: "team",
     label: "Billing",
-    icon: "card",
     settings: [
       { id: "billing-plan", label: "Billing and subscriptions", description: "Manage plans, seats, and vault subscriptions." },
     ],
@@ -298,7 +265,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "updates",
     group: "application",
     label: "Updates",
-    icon: "refresh",
     settings: [
       { id: "check-updates", label: "Check for updates", description: "Check for and install a newer Noam release." },
     ],
@@ -307,7 +273,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     id: "about",
     group: "application",
     label: "About",
-    icon: "info",
     settings: [
       { id: "app-version", label: "Current version", description: "See the version of Noam running on this device." },
       { id: "sign-out", label: "Sign out", description: "Sign out of this Noam account." },
