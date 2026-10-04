@@ -1,0 +1,132 @@
+// @vitest-environment jsdom
+import { act, createElement } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+vi.mock("../lib/ipc", () => ({
+  listRecentNotes: vi.fn(),
+  isVaultMismatch: () => false,
+}));
+
+import * as ipc from "../lib/ipc";
+import { useStore } from "../store";
+import { HomeScreen } from "./HomeScreen";
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+type State = ReturnType<typeof useStore.getState>;
+const nowSec = () => Math.floor(Date.now() / 1000);
+
+describe("HomeScreen", () => {
+  let container: HTMLDivElement;
+  let root: Root;
+  const initial = useStore.getState();
+  const onSearch = vi.fn();
+  const onRunWorkflow = vi.fn();
+  const createNoteIn = vi.fn(async () => null);
+  const openNoteByPath = vi.fn(async () => {});
+
+  async function render() {
+    await act(async () => {
+      root.render(createElement(HomeScreen, { onSearch, onRunWorkflow }));
+    });
+  }
+
+  beforeEach(() => {
+    vi.mocked(ipc.listRecentNotes).mockResolvedValue([
+      { id: "1", path: "Product/Launch plan.md", title: "Launch plan", mtime: nowSec() - 300 },
+      { id: "2", path: "Product/_noam-folder.md", title: "x", mtime: nowSec() - 310, kind: "folder-presentation" },
+      { id: "3", path: "Release notes.md", title: "Release notes", mtime: nowSec() - 7200 },
+    ]);
+    useStore.setState({
+      vault: { path: "/v/Team", name: "Team", epoch: 7 } as State["vault"],
+      session: null,
+      organizations: [],
+      syncEnabled: false,
+      switchingVault: null,
+      titles: [],
+      vaultPresence: [],
+      docIdByPath: {},
+      createNoteIn,
+      openNoteByPath,
+    });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    container.remove();
+    useStore.setState(initial, true);
+    vi.clearAllMocks();
+  });
+
+  it("names the vault and lists recent notes by filename, newest first", async () => {
+    await render();
+    expect(container.querySelector("h1")?.textContent).toBe("Team");
+    expect(ipc.listRecentNotes).toHaveBeenCalledWith(expect.any(Number), 7);
+    const rows = [...container.querySelectorAll(".home-row")].map((r) => [
+      r.querySelector(".home-row-name")?.textContent,
+      r.querySelector(".home-row-meta")?.textContent,
+    ]);
+    expect(rows).toEqual([
+      ["Launch plan", "Product · 5 min ago"],
+      ["Release notes", "2h ago"],
+    ]);
+  });
+
+  it("opens a recent note on click", async () => {
+    await render();
+    act(() => (container.querySelector(".home-row") as HTMLButtonElement).click());
+    expect(openNoteByPath).toHaveBeenCalledWith("Product/Launch plan.md");
+  });
+
+  it("wires the quick actions to the shared create, search and workflow paths", async () => {
+    await render();
+    const actions = [...container.querySelectorAll<HTMLButtonElement>(".home-action")];
+    expect(actions.map((a) => a.querySelector("span")?.textContent)).toEqual([
+      "New note",
+      "Search notes",
+      "Run a workflow",
+    ]);
+    act(() => actions[0].click());
+    act(() => actions[1].click());
+    act(() => actions[2].click());
+    expect(createNoteIn).toHaveBeenCalledWith("");
+    expect(onSearch).toHaveBeenCalledTimes(1);
+    expect(onRunWorkflow).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows an empty state for a vault with no notes", async () => {
+    vi.mocked(ipc.listRecentNotes).mockResolvedValue([]);
+    await render();
+    expect(container.querySelector(".home-empty")?.textContent).toMatch(/No notes yet/);
+  });
+
+  it("re-reads recents when the vault's notes change", async () => {
+    await render();
+    expect(ipc.listRecentNotes).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      useStore.setState({ titles: [{ id: "9", path: "New.md", title: "New" }] });
+    });
+    expect(ipc.listRecentNotes).toHaveBeenCalledTimes(2);
+  });
+
+  it("shows teammates live in a note only while synced", async () => {
+    useStore.setState({
+      docIdByPath: { "Product/Launch plan.md": "doc-plan" },
+      vaultPresence: [
+        { userId: "m", docId: "doc-plan", name: "Maya", color: "#2981fb", status: "online", lastSeenAt: 0, stale: false },
+      ] as State["vaultPresence"],
+    });
+    await render();
+    expect(container.querySelector(".home-live")).toBeNull();
+
+    await act(async () => useStore.setState({ syncEnabled: true }));
+    const card = container.querySelector<HTMLButtonElement>(".home-live-card");
+    expect(card?.textContent).toBe("Maya is in Launch plan now");
+    act(() => card!.click());
+    expect(openNoteByPath).toHaveBeenCalledWith("Product/Launch plan.md");
+  });
+});

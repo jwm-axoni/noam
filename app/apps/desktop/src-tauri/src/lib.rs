@@ -165,6 +165,7 @@ pub fn run() {
             commands::get_note_meta,
             commands::resolve_wikilink,
             commands::list_note_titles,
+            commands::list_recent_notes,
             commands::list_graph_nodes,
             commands::append_yjs_update,
             commands::load_yjs_state,

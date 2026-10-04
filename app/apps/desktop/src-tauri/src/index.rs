@@ -99,6 +99,20 @@ pub struct NoteMeta {
     pub tags: Vec<String>,
 }
 
+/// One row of the home screen's "Recent" list: the most recently modified notes
+/// straight from the index, newest first.
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentNote {
+    pub id: String,
+    pub path: String,
+    pub title: String,
+    /// Unix seconds, as stored in `notes.mtime`.
+    pub mtime: i64,
+    /// `noam_kind` from frontmatter, so the UI can drop folder companions.
+    pub kind: Option<String>,
+}
+
 #[derive(Debug, Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct NoteTitle {
@@ -1443,6 +1457,32 @@ impl Index {
         Ok(rows.collect::<Result<Vec<_>, _>>()?)
     }
 
+    /// The `limit` most recently modified notes, newest first. A bounded query
+    /// rather than an `mtime` on `list_note_titles`: that list is patched on
+    /// every watcher batch and compared row by row, so an mtime there would
+    /// replace the whole array (and re-derive the sidebar) on every save.
+    pub fn list_recent_notes(&self, limit: u32) -> AppResult<Vec<RecentNote>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, path, title, mtime, frontmatter FROM notes
+             ORDER BY mtime DESC, path ASC LIMIT ?1",
+        )?;
+        let rows = stmt.query_map(params![limit], |r| {
+            let frontmatter = r
+                .get::<_, Option<String>>(4)?
+                .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok());
+            Ok(RecentNote {
+                id: r.get(0)?,
+                path: r.get(1)?,
+                title: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
+                mtime: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                kind: frontmatter
+                    .as_ref()
+                    .and_then(|value| frontmatter_string(value, "noam_kind")),
+            })
+        })?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     /// Every graph node from the derived SQLite index in one pass. This reads
     /// the JSON already stored in `notes.frontmatter`; it never re-opens the
     /// markdown files when the graph is shown.
@@ -2704,6 +2744,29 @@ mod tests {
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].path, "Leaf.md");
         assert_eq!(results[0].icon.as_deref(), Some("lucide:leaf"));
+    }
+
+    #[test]
+    fn list_recent_notes_orders_by_mtime_and_honours_the_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v = tmp.path().to_path_buf();
+        for name in ["Old.md", "Mid.md", "New.md"] {
+            write_note(&v, name, &format!("# {name}\n")).unwrap();
+        }
+        let idx = Index::open(&v).unwrap();
+        idx.rebuild(&v).unwrap();
+        // Pin the mtimes rather than sleeping: the column has 1 s granularity.
+        for (path, mtime) in [("Old.md", 100), ("Mid.md", 200), ("New.md", 300)] {
+            idx.conn
+                .execute("UPDATE notes SET mtime = ?1 WHERE path = ?2", params![mtime, path])
+                .unwrap();
+        }
+
+        let recent = idx.list_recent_notes(2).unwrap();
+        let paths: Vec<_> = recent.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(paths, ["New.md", "Mid.md"]);
+        assert_eq!(recent[0].mtime, 300);
+        assert_eq!(recent[0].title, "New.md");
     }
 
     #[test]
