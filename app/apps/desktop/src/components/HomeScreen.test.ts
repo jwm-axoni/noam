@@ -121,6 +121,17 @@ describe("HomeScreen", () => {
     expect(ipc.listRecentNotes).toHaveBeenCalledTimes(2);
   });
 
+  it("hides the old vault's recents as soon as the vault changes", async () => {
+    await render();
+    expect(container.querySelectorAll(".home-row")).toHaveLength(2);
+    // The new vault's read never resolves: nothing from the old vault may show.
+    vi.mocked(ipc.listRecentNotes).mockReturnValue(new Promise(() => {}));
+    await act(async () => {
+      useStore.setState({ vault: { path: "/v/Other", name: "Other", epoch: 8 } as State["vault"] });
+    });
+    expect(container.querySelector(".home-recent")).toBeNull();
+  });
+
   it("re-reads recents after a content-only save to a note", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     try {

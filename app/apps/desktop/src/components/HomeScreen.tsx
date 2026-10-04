@@ -44,7 +44,9 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
   const peers = useStore((s) => s.vaultPresence);
   const docIdByPath = useStore((s) => s.docIdByPath);
 
-  const [recent, setRecent] = useState<ipc.RecentNote[] | null>(null);
+  // Tagged with the epoch it was read for: after a vault switch the old
+  // vault's rows must not render (or be clickable) while the new read runs.
+  const [recent, setRecent] = useState<{ epoch: number; rows: ipc.RecentNote[] } | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
   // Bumped (debounced) on every watcher batch that touches a note, so a save
@@ -81,7 +83,7 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
       .listRecentNotes(RECENT_LIMIT, epoch)
       .then((rows) => {
         if (!live) return;
-        setRecent(rows);
+        setRecent({ epoch, rows });
         setNow(Date.now());
       })
       .catch((e) => {
@@ -104,7 +106,7 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
   // Same naming rule as the sidebar header: name the vault whose folder is open.
   const name = switching?.name ?? (syncEnabled && activeOrg ? activeOrg.name : vault.name);
   const isMac = platformClass() === "macos";
-  const rows = recent ? recentRows(recent, now) : null;
+  const rows = recent && recent.epoch === epoch ? recentRows(recent.rows, now) : null;
   const live = syncEnabled && presenceV1Enabled() ? liveNotes(peers, docIdByPath) : [];
   const open = (path: string) => void useStore.getState().openNoteByPath(path);
 
