@@ -38,6 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.bump.outputs.version }}
+      sha: ${{ steps.push.outputs.sha }}
     steps:
       - name: Check release push token
         run: |
@@ -64,6 +65,7 @@ jobs:
           echo "Bumped to $ver"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
       - name: Commit and push the bump
+        id: push
         run: |
           git config user.name "noam-release"
           git config user.email "noreply@noam.invalid"
@@ -73,6 +75,7 @@ jobs:
             app/apps/desktop/src-tauri/Cargo.lock
           git commit -m "chore(release): bump to v${{ steps.bump.outputs.version }} [skip ci]"
           git push origin HEAD:main
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
   # Gate a release on the same publication checks that guard main, so a release
   # can never ship from a tree that would fail the guardrails.
@@ -120,6 +123,10 @@ jobs:
       - name: Check out
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          # Build the bump commit, not the dispatch commit: the dispatch SHA
+          # still carries the previous version, so the build would be tagged
+          # with it and the bump would never ship.
+          ref: ${{ needs.bump-version.outputs.sha }}
           # Full history: the release notes are generated from the commits
           # since the previous tag.
           fetch-depth: 0
