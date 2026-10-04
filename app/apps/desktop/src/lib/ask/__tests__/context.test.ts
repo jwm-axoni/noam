@@ -23,7 +23,8 @@ vi.mock("../../ipc", () => ({
   getBacklinks: h.getBacklinks,
   keychainGet: vi.fn(),
 }));
-vi.mock("../../editor/activeView", () => ({ getActiveNote: () => ({ path: "open.md", editorView: view }) }));
+const active = { path: "open.md", editorView: view, vaultEpoch: 1 as number | null | undefined };
+vi.mock("../../editor/activeView", () => ({ getActiveNote: () => active }));
 vi.mock("../../../store", () => ({
   useStore: {
     getState: () => ({
@@ -81,6 +82,17 @@ describe("liveEditorNote", () => {
     view.state.selection.main = { empty: false, from: 5, to: 9, head: 5 }; // dragged right-to-left
     expect(liveEditorNote()).toMatchObject({ selection: "note", caret: 5 });
     view.state.selection.main = { empty: true, from: 0, to: 0, head: 0 };
+  });
+});
+
+describe("liveEditorNote vault binding", () => {
+  it("refuses an editor mounted under another vault, or one with no vault tag", () => {
+    expect(liveEditorNote()).not.toBeNull();
+    active.vaultEpoch = 0; // the previous vault's editor, not yet torn down
+    expect(liveEditorNote()).toBeNull();
+    active.vaultEpoch = undefined;
+    expect(liveEditorNote()).toBeNull();
+    active.vaultEpoch = 1;
   });
 });
 

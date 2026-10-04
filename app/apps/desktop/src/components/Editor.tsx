@@ -745,7 +745,8 @@ export function Editor() {
       });
       switchingNoteRef.current = false;
       setViewMounted(true);
-      setActiveNote(bindActiveNote(view, notePath)); // let out-of-tree drops embed into this note
+      // let out-of-tree drops embed into this note; the epoch tags which vault it belongs to
+      setActiveNote({ ...bindActiveNote(view, notePath), vaultEpoch: useStore.getState().vault?.epoch ?? null });
       {
         const liveView = view;
         const binding = editorBinding(liveView, docId);

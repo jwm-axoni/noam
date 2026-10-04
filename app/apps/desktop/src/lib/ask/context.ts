@@ -55,6 +55,9 @@ export function liveEditorNote(): { docId: string; path: string; text: string; s
   const docId = useStore.getState().openNote?.id ?? null;
   const view = (active?.editorView as EditorView | null) ?? null;
   if (!active || !view || !docId || useStore.getState().openNote?.path !== active.path) return null;
+  // An editor left over from the previous vault (between a vault switch and its
+  // teardown) must never be read as this vault's open note.
+  if (active.vaultEpoch === undefined || active.vaultEpoch !== (useStore.getState().vault?.epoch ?? null)) return null;
   const range = view.state.selection.main;
   return {
     docId,
