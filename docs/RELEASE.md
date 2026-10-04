@@ -9,6 +9,13 @@ updater polls the `latest.json` manifest attached to the latest published
 release and verifies every artifact against the updater public key committed in
 `app/apps/desktop/src-tauri/tauri.conf.json`.
 
+Releases are published to the **public** `jwm-axoni/noam-releases` repository,
+not this one: this repository is private, and the updater fetches `latest.json`
+anonymously, so a release here returns 404 to every installed app. The workflow
+creates the draft there with `RELEASE_PUSH_TOKEN`, which therefore needs
+Contents read+write on both repositories, and tags the bump commit `v<version>`
+here so the next run's notes start from it.
+
 macOS is distributed as a Developer ID-signed and notarized download. Mac App
 Store distribution is a separate project because it requires App Sandbox and
 persistent access through security-scoped bookmarks.

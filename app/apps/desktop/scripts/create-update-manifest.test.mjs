@@ -18,7 +18,7 @@ test("points the updater at the release archive with its signature", () => {
       version: "0.1.60", notes: "Graph and editor polish", pub_date: "2026-09-22T00:00:00Z",
       platforms: { "darwin-aarch64": {
         signature: "signed-test-value",
-        url: "https://github.com/jwm-axoni/noam/releases/download/v0.1.60/Noam.app.tar.gz",
+        url: "https://github.com/jwm-axoni/noam-releases/releases/download/v0.1.60/Noam.app.tar.gz",
       } },
     });
   } finally {
