@@ -1,0 +1,141 @@
+// Ask-panel state: the conversation and the proposals it produced.
+//
+// Proposals live here, OUTSIDE the note. Nothing in this store writes the
+// note; an accept asks the injected `applier` to turn one proposal into one
+// ordinary editor transaction (see `apply.ts`), which is how it reaches Yjs,
+// the `.md` file and teammates like any keystroke. A rejected or stale
+// proposal simply never leaves this store.
+//
+// Device-local and in-memory on purpose: a conversation with a model is not
+// vault content, so it is neither synced nor written to disk.
+
+import { create } from "zustand";
+import type { AskMode } from "./prompt";
+import type { AskProposal } from "./proposals";
+
+export type TurnStatus = "streaming" | "done" | "error";
+
+export interface AskTurn {
+  id: string;
+  role: "user" | "assistant";
+  text: string;
+  status: TurnStatus;
+  /** Assistant turns: the mode the question was asked in. */
+  mode?: AskMode;
+  /** Assistant turns: how many vault notes went in as context. */
+  readCount?: number;
+  /** Assistant turns: proposals this answer produced, by id. */
+  proposalIds?: string[];
+  /** Assistant turns: why some proposals were dropped, one line each. */
+  dropped?: string[];
+  /** The question this answer is for, so Retry can ask it again. */
+  question?: string;
+}
+
+export type ApplyOutcome = "applied" | "stale" | "unavailable";
+
+/** Applies an accepted proposal to the live editor. Injected (see `apply.ts`). */
+export type ProposalApplier = (p: AskProposal) => ApplyOutcome;
+
+/** Scrolls the editor to a proposal. Injected alongside the applier. */
+export type ProposalRevealer = (p: AskProposal) => boolean;
+
+export const STALE_TEXT = "The text it targets changed, so it was not applied.";
+export const UNAVAILABLE_TEXT = "Open the note it belongs to (and make sure it is editable) to accept it.";
+
+interface AskStore {
+  turns: AskTurn[];
+  proposals: AskProposal[];
+  mode: AskMode;
+  busy: boolean;
+  /** The composer's text. */
+  draft: string;
+  /** Bumped when something outside the panel wants the composer focused. */
+  focusTick: number;
+  applier: ProposalApplier;
+  revealer: ProposalRevealer;
+  /** A line for the panel when the last accept could not go through. */
+  notice: string | null;
+
+  setMode: (mode: AskMode) => void;
+  setDraft: (draft: string) => void;
+  requestFocus: () => void;
+  /** The live editor binds both; passing null unbinds. */
+  bindEditor: (binding: { applier: ProposalApplier; revealer: ProposalRevealer } | null) => void;
+  reveal: (id: string) => boolean;
+  pushTurn: (turn: AskTurn) => void;
+  patchTurn: (id: string, patch: Partial<AskTurn>) => void;
+  setBusy: (busy: boolean) => void;
+  addProposals: (proposals: AskProposal[]) => void;
+  accept: (id: string) => ApplyOutcome | null;
+  reject: (id: string) => void;
+  clearNotice: () => void;
+  reset: () => void;
+}
+
+const unavailable: ProposalApplier = () => "unavailable";
+const noReveal: ProposalRevealer = () => false;
+
+export const useAskStore = create<AskStore>((set, get) => ({
+  turns: [],
+  proposals: [],
+  mode: "ask",
+  busy: false,
+  draft: "",
+  focusTick: 0,
+  applier: unavailable,
+  revealer: noReveal,
+  notice: null,
+
+  setMode: (mode) => set({ mode }),
+  setDraft: (draft) => set({ draft }),
+  requestFocus: () => set((s) => ({ focusTick: s.focusTick + 1 })),
+  bindEditor: (binding) =>
+    set(binding ? { applier: binding.applier, revealer: binding.revealer } : { applier: unavailable, revealer: noReveal }),
+  reveal: (id) => {
+    const p = get().proposals.find((x) => x.id === id);
+    return p ? get().revealer(p) : false;
+  },
+  pushTurn: (turn) => set((s) => ({ turns: [...s.turns, turn] })),
+  patchTurn: (id, patch) =>
+    set((s) => ({ turns: s.turns.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
+  setBusy: (busy) => set({ busy }),
+  addProposals: (proposals) => set((s) => ({ proposals: [...s.proposals, ...proposals] })),
+
+  accept: (id) => {
+    const p = get().proposals.find((x) => x.id === id);
+    if (!p || p.state !== "pending") return null;
+    const outcome = get().applier(p);
+    if (outcome === "unavailable") {
+      // A fresh array so a surface that optimistically marked it decided
+      // (the review reducer does) reloads and shows it pending again.
+      set((s) => ({ notice: UNAVAILABLE_TEXT, proposals: [...s.proposals] }));
+      return outcome;
+    }
+    set((s) => ({
+      notice: outcome === "stale" ? STALE_TEXT : null,
+      proposals: s.proposals.map((x) =>
+        x.id !== id
+          ? x
+          : outcome === "applied"
+            ? { ...x, state: "accepted" }
+            : { ...x, state: "rejected", staleReason: STALE_TEXT },
+      ),
+    }));
+    return outcome;
+  },
+
+  reject: (id) =>
+    set((s) => ({
+      proposals: s.proposals.map((x) => (x.id === id && x.state === "pending" ? { ...x, state: "rejected" } : x)),
+    })),
+
+  clearNotice: () => set({ notice: null }),
+  reset: () => set({ turns: [], proposals: [], busy: false, notice: null }),
+}));
+
+/** Pending proposals for one note, in the order they were made. */
+export function pendingFor(proposals: AskProposal[], docId: string | null): AskProposal[] {
+  if (!docId) return [];
+  return proposals.filter((p) => p.docId === docId && p.state === "pending");
+}

@@ -1,0 +1,174 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { AskBackend, AskResult } from "../backend";
+import { AskKeyMissingError } from "../backend";
+import { pickRelated, rankHits, searchTermsFor } from "../context";
+import { ask } from "../session";
+import { STALE_TEXT, UNAVAILABLE_TEXT, pendingFor, useAskStore } from "../store";
+
+vi.mock("../../ipc", () => ({}));
+vi.mock("../../../store", () => ({ useStore: { getState: () => ({}) } }));
+
+const NOTE = "The beta opens to fifty teams.\n- Pricing\n";
+
+function fakeBackend(result: Partial<AskResult>, snapshots: string[] = []): AskBackend {
+  return {
+    run: vi.fn(async (_req, onText) => {
+      for (const s of snapshots) onText(s);
+      return { text: "", proposals: [], rejectedCalls: 0, stopReason: "end_turn", ...result };
+    }),
+  };
+}
+
+function deps(backend: AskBackend, text = NOTE) {
+  return {
+    backend,
+    gatherContext: async () => ({ note: { path: "n.md", text }, related: [{ path: "r.md", text: "r" }] }),
+    liveNote: () => ({ docId: "doc-1", text }),
+  };
+}
+
+beforeEach(() => {
+  useAskStore.getState().reset();
+  useAskStore.getState().bindEditor(null);
+  useAskStore.setState({ mode: "ask", draft: "" });
+});
+
+describe("ask()", () => {
+  it("streams into an assistant turn and records how much it read", async () => {
+    await ask("What is this?", "ask", deps(fakeBackend({ text: "An answer." }, ["An", "An answer."])));
+    const turns = useAskStore.getState().turns;
+    expect(turns.map((t) => t.role)).toEqual(["user", "assistant"]);
+    expect(turns[1]).toMatchObject({ text: "An answer.", status: "done", readCount: 2, question: "What is this?" });
+    expect(useAskStore.getState().busy).toBe(false);
+  });
+
+  it("turns tool calls into pending proposals for the open note and explains skipped ones", async () => {
+    const backend = fakeBackend({
+      text: "Two changes.",
+      proposals: [
+        { title: "Fewer teams", anchor: "fifty", replacement: "twenty", mode: "replace" },
+        { title: "Ghost", anchor: "not in the note", replacement: "x", mode: "replace" },
+      ],
+      rejectedCalls: 1,
+    });
+    await ask("Tighten", "suggest", deps(backend));
+    const { proposals, turns } = useAskStore.getState();
+    expect(proposals).toHaveLength(1);
+    expect(pendingFor(proposals, "doc-1")).toHaveLength(1);
+    expect(pendingFor(proposals, "other-doc")).toHaveLength(0);
+    expect(turns[1].proposalIds).toEqual([proposals[0].id]);
+    expect(turns[1].dropped).toEqual([
+      '"Ghost" was skipped: the text it targets isn\'t in the note.',
+      "1 malformed suggestion was skipped.",
+    ]);
+  });
+
+  it("resolves proposals against the note as it is when the answer lands", async () => {
+    let text = NOTE;
+    const backend: AskBackend = {
+      run: async () => {
+        text = `New first line\n${text}`; // a teammate typed while Claude was answering
+        return { text: "", proposals: [{ title: "t", anchor: "fifty", replacement: "twenty", mode: "replace" }], rejectedCalls: 0, stopReason: "tool_use" };
+      },
+    };
+    await ask("Tighten", "suggest", { ...deps(backend), liveNote: () => ({ docId: "doc-1", text }) });
+    const [p] = useAskStore.getState().proposals;
+    expect(text.slice(p.from, p.to)).toBe("fifty");
+  });
+
+  it("reports a failure on the turn instead of throwing", async () => {
+    const backend: AskBackend = { run: async () => { throw new AskKeyMissingError(); } };
+    await ask("Hi", "ask", deps(backend));
+    expect(useAskStore.getState().turns[1]).toMatchObject({ status: "error", text: "No Claude API key is set on this device." });
+    expect(useAskStore.getState().busy).toBe(false);
+  });
+
+  it("says so when Claude declines or the answer is cut off", async () => {
+    await ask("Hi", "ask", deps(fakeBackend({ stopReason: "refusal" })));
+    expect(useAskStore.getState().turns[1].text).toBe("Claude declined to answer this one.");
+    useAskStore.getState().reset();
+    await ask("Hi", "ask", deps(fakeBackend({ text: "Part", stopReason: "max_tokens" })));
+    expect(useAskStore.getState().turns[1].text).toBe("Part\n\n(The answer was cut off.)");
+  });
+
+  it("ignores blank questions and questions asked while busy", async () => {
+    const backend = fakeBackend({ text: "x" });
+    await ask("   ", "ask", deps(backend));
+    useAskStore.getState().setBusy(true);
+    await ask("real", "ask", deps(backend));
+    expect(backend.run).not.toHaveBeenCalled();
+  });
+
+  it("sends earlier finished turns as history", async () => {
+    const backend = fakeBackend({ text: "second answer" });
+    await ask("first", "ask", deps(fakeBackend({ text: "first answer" })));
+    await ask("second", "ask", deps(backend));
+    const [req] = (backend.run as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(req.history).toEqual([
+      { role: "user", text: "first" },
+      { role: "assistant", text: "first answer" },
+    ]);
+  });
+});
+
+describe("accept / reject", () => {
+  async function seed() {
+    await ask("Tighten", "suggest", deps(fakeBackend({ proposals: [{ title: "t", anchor: "fifty", replacement: "twenty", mode: "replace" }] })));
+    return useAskStore.getState().proposals[0];
+  }
+
+  it("an applied accept settles the proposal", async () => {
+    const p = await seed();
+    const applier = vi.fn(() => "applied" as const);
+    useAskStore.getState().bindEditor({ applier, revealer: () => true });
+    expect(useAskStore.getState().accept(p.id)).toBe("applied");
+    expect(applier).toHaveBeenCalledWith(expect.objectContaining({ id: p.id }));
+    expect(useAskStore.getState().proposals[0].state).toBe("accepted");
+    // Deciding twice is a no-op.
+    expect(useAskStore.getState().accept(p.id)).toBeNull();
+  });
+
+  it("a stale accept is settled as not applied, with a reason", async () => {
+    const p = await seed();
+    useAskStore.getState().bindEditor({ applier: () => "stale", revealer: () => false });
+    useAskStore.getState().accept(p.id);
+    expect(useAskStore.getState().proposals[0]).toMatchObject({ state: "rejected", staleReason: STALE_TEXT });
+    expect(useAskStore.getState().notice).toBe(STALE_TEXT);
+  });
+
+  it("with no editor for the note, the proposal stays pending and the panel says why", async () => {
+    const p = await seed();
+    const before = useAskStore.getState().proposals;
+    expect(useAskStore.getState().accept(p.id)).toBe("unavailable");
+    expect(useAskStore.getState().proposals[0].state).toBe("pending");
+    expect(useAskStore.getState().proposals).not.toBe(before); // surfaces reload
+    expect(useAskStore.getState().notice).toBe(UNAVAILABLE_TEXT);
+  });
+
+  it("reject never touches the editor", async () => {
+    const p = await seed();
+    const applier = vi.fn(() => "applied" as const);
+    useAskStore.getState().bindEditor({ applier, revealer: () => true });
+    useAskStore.getState().reject(p.id);
+    expect(applier).not.toHaveBeenCalled();
+    expect(useAskStore.getState().proposals[0].state).toBe("rejected");
+  });
+});
+
+describe("related-note selection", () => {
+  it("prefers backlinks, skips the open note, duplicates and non-markdown", () => {
+    expect(
+      pickRelated(
+        "open.md",
+        [{ path: "a.md" }, { path: "open.md" }, { path: "pic.png" }],
+        [{ path: "a.md" }, { path: "b.md" }, { path: "c.md" }],
+        3,
+      ),
+    ).toEqual(["a.md", "b.md", "c.md"]);
+  });
+
+  it("searches the longest distinct words and ranks notes hit by more of them", () => {
+    expect(searchTermsFor("Which questions about pricing, pricing and rollout?")).toEqual(["questions", "pricing", "rollout"]);
+    expect(rankHits([[{ path: "x" }, { path: "y" }], [{ path: "y" }]])).toEqual([{ path: "y" }, { path: "x" }]);
+  });
+});

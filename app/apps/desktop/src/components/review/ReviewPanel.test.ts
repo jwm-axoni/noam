@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PanelBodyProps } from "../../layout/panelRegistry";
 import { SUGGESTIONS_V0_FLAG } from "../../lib/review/flag";
-import { PHASE_2_HINT, ReviewPanel } from "./ReviewPanel";
+import { ASK_HINT, ReviewPanel } from "./ReviewPanel";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -34,10 +34,10 @@ afterEach(async () => {
 });
 
 describe("ReviewPanel", () => {
-  it("flag off: empty state plus the Phase 2 line", async () => {
+  it("flag off: empty state plus the Ask-panel line", async () => {
     await act(async () => root.render(createElement(ReviewPanel, props)));
     expect(container.textContent).toContain("Nothing to review. You are caught up.");
-    expect(container.textContent).toContain(PHASE_2_HINT);
+    expect(container.textContent).toContain(ASK_HINT);
     expect(container.querySelectorAll(".review-card")).toHaveLength(0);
   });
 
@@ -46,7 +46,7 @@ describe("ReviewPanel", () => {
     await act(async () => root.render(createElement(ReviewPanel, props)));
     expect(container.querySelectorAll(".review-card")).toHaveLength(3);
     expect(container.textContent).toContain("While you were away");
-    expect(container.textContent).not.toContain(PHASE_2_HINT);
+    expect(container.textContent).not.toContain(ASK_HINT);
     expect(container.textContent).toContain("Keep theirs");
     expect(container.textContent).not.toContain("Keep both"); // the demo conflict is a title
   });
