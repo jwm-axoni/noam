@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vault picker</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#a9c9f0;text-decoration:none}a:hover{color:#cfe0f6}
+.btn{height:36px;padding:0 14px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#ececea;font:inherit;font-size:13px;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box}
+.btn.pri{background:#ececea;color:#141413;border-color:#ececea;font-weight:600}
+.v{display:flex;gap:10px;padding:10px;border-radius:8px}
+.v.on{background:#2a2a29}
+.vn{font-size:14px;color:#ececea;display:flex;align-items:center;gap:8px}
+.vp{font-size:12px;color:#8a8a87;margin-top:2px}
+.badge{font-size:10px;letter-spacing:.03em;padding:2px 7px;border-radius:999px;border:1px solid rgba(255,255,255,.12);color:#a3a3a0}
+.act{flex:1;border-radius:12px;border:1px solid rgba(255,255,255,.08);padding:20px;display:flex;flex-direction:column;gap:8px}
+.at{font-size:15px;font-weight:600}
+.ad{font-size:13px;color:#a3a3a0;line-height:1.5;flex:1}
+</style>
+</helmet>
+<div style="width:1440px;height:900px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;display:flex">
+
+<div style="width:300px;flex-shrink:0;border-right:1px solid rgba(255,255,255,.08);display:flex;flex-direction:column;padding:20px 14px 14px;box-sizing:border-box">
+<div style="display:flex;align-items:center;gap:10px;font-size:15px;font-weight:700;padding:0 10px 28px"><span style="width:22px;height:22px;border-radius:6px;background:#ececea;color:#141413;display:inline-flex;align-items:center;justify-content:center;font-size:12px">N</span>Noam</div>
+<div style="font-size:11px;letter-spacing:.06em;color:#8a8a87;padding:0 10px 8px">YOUR VAULTS</div>
+<div class="v on"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a3a3a0" stroke-width="1.6" style="margin-top:2px"><path d="M7 18a5 5 0 01-.6-10A6 6 0 0118 9a4.5 4.5 0 01-.5 9z"/></svg><div><div class="vn">Noam Team<span class="badge">Synced</span></div><div class="vp">~/Notes/Noam Team</div></div></div>
+<div class="v"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a3a3a0" stroke-width="1.6" style="margin-top:2px"><path d="M7 18a5 5 0 01-.6-10A6 6 0 0118 9a4.5 4.5 0 01-.5 9z"/></svg><div><div class="vn">Research<span class="badge">Remote</span></div><div class="vp">Synced · not on this device yet</div></div></div>
+<div class="v"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#a3a3a0" stroke-width="1.6" style="margin-top:2px"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><div style="flex:1"><div class="vn">Personal<span class="badge">Local</span></div><div class="vp">~/Documents/Personal</div></div><button aria-label="Remove from recents" style="border:0;background:transparent;color:#8a8a87;font:inherit;font-size:16px;align-self:center">×</button></div>
+<div style="margin-top:auto;display:flex;align-items:center;gap:10px;padding:10px;border-top:1px solid rgba(255,255,255,.06)">
+<span style="width:28px;height:28px;border-radius:50%;background:#c9a0e8;color:#141413;font-size:11px;font-weight:600;display:inline-flex;align-items:center;justify-content:center">AR</span>
+<div style="flex:1"><div style="font-size:13px">Alex Rivera</div><div style="font-size:11px;color:#8a8a87">Ready to sync</div></div>
+<button aria-label="Theme: dark" style="width:30px;height:30px;border-radius:8px;border:0;background:transparent;color:#a3a3a0;display:inline-flex;align-items:center;justify-content:center"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M20 14.5A8 8 0 019.5 4 8 8 0 1020 14.5z"/></svg></button>
+</div>
+</div>
+
+<div style="flex:1;display:flex;flex-direction:column;justify-content:center;padding:0 120px;box-sizing:border-box">
+<div style="max-width:820px;width:100%;margin:0 auto;display:flex;flex-direction:column;gap:28px">
+<div>
+<div style="font-size:34px;font-weight:700">Good afternoon.</div>
+<div style="font-size:15px;color:#a3a3a0;margin-top:8px">Pick up where you left off, or start somewhere new.</div>
+</div>
+<div style="display:flex;align-items:center;gap:20px;padding:20px 22px;border-radius:12px;background:#222221;border:1px solid rgba(255,255,255,.08)">
+<div style="flex:1">
+<div style="font-size:11px;letter-spacing:.06em;color:#8a8a87;margin-bottom:6px">CONTINUE WHERE YOU LEFT OFF</div>
+<div style="font-size:18px;font-weight:600;display:flex;align-items:center;gap:10px">Noam Team<span class="badge">Synced</span></div>
+<div style="font-size:12px;color:#8a8a87;margin-top:4px">~/Notes/Noam Team · 3h ago</div>
+</div>
+<button class="btn pri" style="height:40px;padding:0 22px">Open</button>
+</div>
+<div style="display:flex;gap:16px">
+<div class="act"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a3a3a0" stroke-width="1.6"><path d="M12 5v14M5 12h14"/></svg><div class="at">New vault</div><div class="ad">A fresh folder seeded with a few starter notes.</div><button class="btn" style="align-self:flex-start">Create</button></div>
+<div class="act"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a3a3a0" stroke-width="1.6"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2z"/></svg><div class="at">Open existing</div><div class="ad">Any folder of Markdown files on this device. It stays where it is.</div><button class="btn" style="align-self:flex-start">Choose folder</button></div>
+<div class="act"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#a3a3a0" stroke-width="1.6"><circle cx="9" cy="8" r="3.5"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M17 8v6M14 11h6"/></svg><div class="at">Join a team</div><div class="ad">Redeem a join code from a teammate and land in their vault.</div><button class="btn" style="align-self:flex-start">Enter code</button></div>
+</div>
+<div style="font-size:12px;color:#8a8a87">A vault is any folder of .md files. <a href="#">Open by path</a></div>
+</div>
+</div>
+
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

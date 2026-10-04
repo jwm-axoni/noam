@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, Interface and Editor</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#a9c9f0;text-decoration:none}
+.btn{height:34px;padding:0 14px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#ececea;font:inherit;font-size:13px;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;white-space:nowrap}
+.nav{width:240px;flex-shrink:0;border-right:1px solid rgba(255,255,255,.08);padding:14px 12px;box-sizing:border-box}
+.srch{height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.08);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:#8a8a87;margin-bottom:6px}
+.ng{font-size:10px;color:#8a8a87;letter-spacing:.07em;padding:12px 10px 4px}
+.ni{display:flex;align-items:center;height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:#a3a3a0}
+.ni.on{background:#2a2a29;color:#ececea}
+.main{flex:1;padding:32px 48px;overflow:hidden;display:flex;gap:48px}
+.col{flex:1;min-width:0}
+.h1{font-size:20px;font-weight:700;margin-bottom:8px}
+.sh{font-size:11px;letter-spacing:.07em;color:#8a8a87;margin:22px 0 2px}
+.row{display:flex;align-items:center;justify-content:space-between;gap:20px;padding:13px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.rt{font-size:14px;color:#ececea}
+.rd{font-size:12px;color:#8a8a87;margin-top:3px;line-height:1.5}
+.tg{width:34px;height:20px;border-radius:999px;background:#3a3a38;position:relative;flex-shrink:0;border:0;padding:0}
+.tg::after{content:'';position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#a3a3a0}
+.tg.on{background:#5b9be6}.tg.on::after{left:16px;background:#fff}
+.seg{display:inline-flex;padding:3px;border-radius:9px;background:#222221;border:1px solid rgba(255,255,255,.08);flex-shrink:0}
+.seg button{height:26px;padding:0 10px;border-radius:6px;border:0;background:transparent;color:#a3a3a0;font:inherit;font-size:12px}
+.seg button.on{background:#323231;color:#ececea}
+.cr{display:flex;align-items:center;gap:10px;height:32px;font-size:13px;color:#d9d9d6}
+.cd{width:14px;height:14px;border-radius:50%;border:0;padding:0}
+.opt{display:flex;gap:10px;padding:10px 12px;border-radius:9px;border:1px solid rgba(255,255,255,.08);margin-top:8px}
+.opt.on{border-color:#ececea}
+.rad{width:14px;height:14px;border-radius:50%;border:1.5px solid #5d5d5b;flex-shrink:0;margin-top:2px;box-sizing:border-box}
+.opt.on .rad{border:4px solid #ececea}
+</style>
+</helmet>
+<div style="width:1200px;height:800px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.08)">
+<div style="height:52px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 16px 0 22px;border-bottom:1px solid rgba(255,255,255,.08)"><span style="font-size:14px;font-weight:600">Settings <span style="color:#8a8a87;font-weight:400">· Noam Team</span></span><button aria-label="Close (Esc)" style="border:0;background:transparent;color:#a3a3a0;font-size:18px">×</button></div>
+<div style="flex:1;display:flex;min-height:0">
+<div class="nav">
+<div class="srch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search settings…</div>
+<div class="ng">OPTIONS</div>
+<div class="ni">General</div><div class="ni">Appearance</div><div class="ni on">Interface</div><div class="ni on">Editor</div>
+<div class="ng">VAULT</div>
+<div class="ni">Vaults</div><div class="ni">Import / Export</div><div class="ni">MCP</div><div class="ni">Versioning</div>
+<div class="ng">ACCOUNT</div>
+<div class="ni">Profile</div><div class="ni">Activity status</div><div class="ni">Notifications</div><div class="ni">Connection</div>
+<div class="ng">TEAM</div>
+<div class="ni">Members</div><div class="ni">Access</div><div class="ni">Billing</div>
+<div class="ng">APPLICATION</div>
+<div class="ni">Updates</div><div class="ni">About</div>
+</div>
+<div class="main">
+<div class="col">
+<div class="h1">Interface</div>
+<div class="row"><div><div class="rt">Left dock</div><div class="rd">Show the dock that contains Files and Search.</div></div><button class="tg on" aria-pressed="true" aria-label="Left dock"></button></div>
+<div class="row"><div><div class="rt">Right dock</div><div class="rd">Show the dock with Ask, Review and People.</div></div><button class="tg on" aria-pressed="true" aria-label="Right dock"></button></div>
+<div class="row"><div class="rt">Workspace layout</div><button class="btn">Reset layout</button></div>
+<div class="sh">FOLDER &amp; NOTE COLORS</div>
+<div class="cr"><span style="flex:1">Design</span><button class="cd" aria-label="Default" style="background:#5d5d5b"></button><button class="cd" aria-label="Violet" style="background:#8579fb"></button><button class="cd" aria-label="Blue" style="background:#5b8fc9;box-shadow:0 0 0 2px #1b1b1a,0 0 0 3.5px #ececea"></button><button class="cd" aria-label="Teal" style="background:#3fa3a8"></button><button class="cd" aria-label="Green" style="background:#4c9a62"></button><button class="cd" aria-label="Amber" style="background:#d9a03f"></button><button class="cd" aria-label="Orange" style="background:#d8743f"></button><button class="cd" aria-label="Rose" style="background:#c0527e"></button><button class="cd" aria-label="Slate" style="background:#6f7a85"></button></div>
+<div class="cr"><span style="flex:1">Product</span><button class="cd" aria-label="Default" style="background:#5d5d5b;box-shadow:0 0 0 2px #1b1b1a,0 0 0 3.5px #ececea"></button><button class="cd" aria-label="Violet" style="background:#8579fb"></button><button class="cd" aria-label="Blue" style="background:#5b8fc9"></button><button class="cd" aria-label="Teal" style="background:#3fa3a8"></button><button class="cd" aria-label="Green" style="background:#4c9a62"></button><button class="cd" aria-label="Amber" style="background:#d9a03f"></button><button class="cd" aria-label="Orange" style="background:#d8743f"></button><button class="cd" aria-label="Rose" style="background:#c0527e"></button><button class="cd" aria-label="Slate" style="background:#6f7a85"></button></div>
+<div class="cr"><span style="flex:1">Meetings</span><button class="cd" aria-label="Default" style="background:#5d5d5b"></button><button class="cd" aria-label="Violet" style="background:#8579fb"></button><button class="cd" aria-label="Blue" style="background:#5b8fc9"></button><button class="cd" aria-label="Teal" style="background:#3fa3a8"></button><button class="cd" aria-label="Green" style="background:#4c9a62;box-shadow:0 0 0 2px #1b1b1a,0 0 0 3.5px #ececea"></button><button class="cd" aria-label="Amber" style="background:#d9a03f"></button><button class="cd" aria-label="Orange" style="background:#d8743f"></button><button class="cd" aria-label="Rose" style="background:#c0527e"></button><button class="cd" aria-label="Slate" style="background:#6f7a85"></button></div>
+<div style="margin-top:10px"><a href="#" style="font-size:12px">Clear all colors (2)</a></div>
+</div>
+<div class="col">
+<div class="h1">Editor</div>
+<div style="padding:13px 0;border-bottom:1px solid rgba(255,255,255,.06)">
+<div style="display:flex;justify-content:space-between"><span class="rt">Content width</span><span style="font-size:12px;color:#a3a3a0">72 characters</span></div>
+<div style="position:relative;height:20px;margin-top:10px"><div style="position:absolute;top:9px;left:0;right:0;height:2px;background:#3a3a38"></div><div style="position:absolute;top:9px;left:0;width:20%;height:2px;background:#ececea"></div><div style="position:absolute;top:3px;left:20%;width:14px;height:14px;border-radius:50%;background:#ececea;margin-left:-7px"></div></div>
+<div style="display:flex;justify-content:space-between;font-size:11px;color:#8a8a87;margin-top:4px"><span>60</span><span>Wide</span></div>
+</div>
+<div class="row"><div class="rt">Line numbers</div><button class="tg" aria-pressed="false" aria-label="Line numbers"></button></div>
+<div class="row"><div class="rt">Default view mode</div><div class="seg"><button class="on">Live Preview</button><button>Raw</button><button>Reading</button></div></div>
+<div style="padding:13px 0">
+<div class="rt">Properties in document</div>
+<div class="opt on"><span class="rad"></span><div><div style="font-size:13px">Visible</div><div class="rd" style="margin:0">Shown as a panel above the note</div></div></div>
+<div class="opt"><span class="rad"></span><div><div style="font-size:13px">Hidden</div><div class="rd" style="margin:0">Not shown; still in the file</div></div></div>
+<div class="opt"><span class="rad"></span><div><div style="font-size:13px">Source</div><div class="rd" style="margin:0">Shown as plain YAML</div></div></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

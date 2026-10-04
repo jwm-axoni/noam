@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Vault picker states</title>
+
+</head>
+<body>
+
+
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#a9c9f0;text-decoration:none}a:hover{color:#cfe0f6}
+.btn{height:38px;padding:0 16px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#ececea;font:inherit;font-size:13px;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box}
+.btn.pri{background:#ececea;color:#141413;border-color:#ececea;font-weight:600}
+.in{height:44px;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:#1f1f1e;color:#ececea;padding:0 14px;font:inherit;font-size:16px;box-sizing:border-box;width:100%}
+.lbl{font-size:12px;color:#a3a3a0;margin-bottom:8px;display:block}
+.cap{font-size:11px;letter-spacing:.06em;color:#8a8a87;margin-bottom:18px}
+.col{width:400px;display:flex;flex-direction:column;gap:16px}
+</style>
+
+<div style="width:1440px;height:400px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;padding:56px 64px;display:flex;gap:72px">
+
+<div>
+<div class="cap">1 · FIRST LAUNCH, NO VAULTS</div>
+<div class="col">
+<div style="font-size:30px;font-weight:700">Welcome to Noam.</div>
+<div style="font-size:14px;color:#a3a3a0;line-height:1.55">A vault is any folder of Markdown files on this Mac. Create one, open a folder you already have, or join a team with a code.</div>
+<div style="padding:16px;border-radius:10px;border:1px dashed rgba(255,255,255,.14);font-size:13px;color:#a3a3a0;line-height:1.5"><b style="color:#ececea">No vaults yet.</b> Create one on the right, or open a folder of .md files you already have.</div>
+</div>
+</div>
+
+<div>
+<div class="cap">2 · JOIN A TEAM</div>
+<div class="col">
+<div><label class="lbl" for="jc">Enter your team's join code</label><input class="in" id="jc" placeholder="K7MPX2RA" value="K7MPX2RA" style="font-family:'JetBrains Mono',monospace;letter-spacing:.12em"></div>
+<div style="font-size:12px;color:#8a8a87">Ask a teammate for it: Vault settings → Members.</div>
+<div style="display:flex;gap:10px"><button class="btn">Cancel</button><button class="btn pri">Join team</button></div>
+</div>
+</div>
+
+<div>
+<div class="cap">3 · NAME A NEW VAULT</div>
+<div class="col">
+<div><label class="lbl" for="vn">Name your vault</label><input class="in" id="vn" placeholder="Untitled Vault" value="Client work"></div>
+<div style="font-size:12px;color:#8a8a87">in ~/Notes</div>
+<div style="display:flex;gap:10px"><button class="btn">Cancel</button><button class="btn pri">Create vault</button></div>
+<div style="height:1px;background:rgba(255,255,255,.06);margin:10px 0"></div>
+<div style="display:flex;align-items:center;gap:12px;font-size:14px;color:#a3a3a0"><span style="width:16px;height:16px;border-radius:50%;border:2px solid #3a3a38;border-top-color:#ececea;box-sizing:border-box"></span>Opening your vault…</div>
+</div>
+</div>
+
+</div>
+
+
+</body>
+</html>
