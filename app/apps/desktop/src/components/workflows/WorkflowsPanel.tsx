@@ -68,6 +68,15 @@ function starterDefinition(id: string, name: string): WorkflowDefinition {
   } as WorkflowDefinition;
 }
 
+/** Shown when a definition names no icon, so every row keeps the same tile. */
+function WorkflowGlyph() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M13 2 4.5 13H11l-1 9 8.5-11H12l1-9z" />
+    </svg>
+  );
+}
+
 const fileBase = (path: string) => path.slice(path.lastIndexOf("/") + 1).replace(/\.md$/i, "");
 
 export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
@@ -159,8 +168,18 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
 
   return (
     <div className="workflows-panel" aria-label="Workflows">
+      <div className="workflows-intro">
+        <p className="workflows-intro-copy">
+          A workflow is an ordinary note under {DEFAULT_WORKFLOWS_FOLDER}/. Run any of them from{" "}
+          <kbd className="workflows-row-shortcut">{isMac ? "⌘⇧P" : "Ctrl+Shift+P"}</kbd>.
+        </p>
+      </div>
       <div className="workflows-toolbar" role="group" aria-label="Workflow actions">
-        <button type="button" className="ghost-pill" onClick={() => void newWorkflow()}>
+        <button
+          type="button"
+          className="ghost-pill workflows-primary"
+          onClick={() => void newWorkflow()}
+        >
           New workflow
         </button>
         <button type="button" className="ghost-pill" onClick={() => void installExamples()}>
@@ -213,46 +232,31 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
               >
                 <div className="workflows-row-head">
                   <span className="workflows-row-icon" aria-hidden="true">
-                    {icon ? <PresentationIcon icon={icon} /> : null}
+                    {icon ? <PresentationIcon icon={icon} /> : <WorkflowGlyph />}
                   </span>
                   <span className="workflows-row-text">
                     <span className="workflows-row-name">
                       {definition?.name ?? fileBase(workflow.path)}
                     </span>
-                    {definition?.description && (
-                      <span className="workflows-row-description">{definition.description}</span>
-                    )}
-                    <span className="workflows-row-path">{workflow.path}</span>
+                    <span className="workflows-row-meta">
+                      {definition?.description && (
+                        <span className="workflows-row-description">{definition.description}</span>
+                      )}
+                      <span className="workflows-row-path">{workflow.path}</span>
+                    </span>
                   </span>
+                </div>
+                <div className="workflows-row-actions">
                   {definition?.shortcut && (
                     <kbd className="workflows-row-shortcut">
                       {shortcutLabel(definition.shortcut, isMac)}
                     </kbd>
                   )}
-                </div>
-                <div className="workflows-row-actions">
-                  <button
-                    type="button"
-                    className="ghost-pill"
-                    disabled={!workflow.runnable}
-                    title={workflow.runnable ? undefined : "Fix the problems below first"}
-                    onClick={(event) =>
-                      requestWorkflowRun(workflow.id, currentEditorContext(), event.currentTarget)
-                    }
-                  >
-                    Run
-                  </button>
-                  <button
-                    type="button"
-                    className="ghost-pill"
-                    onClick={() => void useStore.getState().openNoteByPath(workflow.path)}
-                  >
-                    Open source
-                  </button>
                   {workflow.issues.length > 0 && (
                     <button
                       type="button"
-                      className="ghost-pill"
+                      className="workflows-link"
+                      data-tone={errors.length > 0 ? "error" : "warning"}
                       aria-expanded={open}
                       onClick={() => setExpanded(open ? null : workflow.path)}
                     >
@@ -261,15 +265,35 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
                         : `${workflow.issues.length} warning${workflow.issues.length === 1 ? "" : "s"}`}
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="workflows-link"
+                    onClick={() => void useStore.getState().openNoteByPath(workflow.path)}
+                  >
+                    Open source
+                  </button>
+                  <button
+                    type="button"
+                    className="workflows-run"
+                    disabled={!workflow.runnable}
+                    title={workflow.runnable ? undefined : "Fix the problems below first"}
+                    onClick={(event) =>
+                      requestWorkflowRun(workflow.id, currentEditorContext(), event.currentTarget)
+                    }
+                  >
+                    Run
+                  </button>
                 </div>
                 {open && workflow.issues.length > 0 && (
                   <ul className="workflow-issue-list">
                     {workflow.issues.map((issue, at) => (
                       <li key={`${issue.code}-${at}`} data-severity={issue.severity}>
                         <span className="workflow-issue-severity">{issue.severity}</span>
-                        {issue.step !== undefined && <span>Step {issue.step + 1}</span>}
-                        {issue.field && <code>{issue.field}</code>}
-                        <span>{issue.message}</span>
+                        {issue.step !== undefined && (
+                          <span className="workflow-issue-step">Step {issue.step + 1}</span>
+                        )}
+                        {issue.field && <code className="workflow-issue-field">{issue.field}</code>}
+                        <span className="workflow-issue-message">{issue.message}</span>
                       </li>
                     ))}
                   </ul>

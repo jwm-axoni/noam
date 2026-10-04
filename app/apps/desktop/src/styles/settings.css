@@ -8,17 +8,19 @@
 }
 
 .settings-page {
-  background: var(--bg-app);
+  background: var(--bg-surface);
   display: flex;
   flex-direction: column;
 }
 
+/* Graphite: one flat surface split by hairline seams. The modal is the
+   window's own size class (1200 x 800 at most), the header a thin title bar. */
 .settings-page.settings-modal {
   position: relative;
-  width: min(1040px, calc(100vw - 48px));
+  width: min(1200px, calc(100vw - 48px));
   height: min(800px, calc(100vh - 48px));
   border: 1px solid var(--border);
-  border-radius: var(--radius-xl);
+  border-radius: var(--radius-lg);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
   animation: fade-in var(--t-med) var(--ease) both;
@@ -34,10 +36,10 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--sp-4);
-  min-height: 64px;
-  padding: 0 var(--sp-6);
+  height: 52px;
+  padding: 0 var(--sp-4) 0 22px;
   border-bottom: 1px solid var(--border);
-  background: var(--bg-app);
+  background: var(--bg-surface);
 }
 
 .settings-title {
@@ -49,11 +51,37 @@
   overflow: hidden;
   color: var(--text-primary);
   font-family: var(--font-display);
-  font-size: var(--fs-xl);
-  font-weight: 700;
-  letter-spacing: -0.01em;
+  font-size: var(--fs-md);
+  font-weight: 600;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.settings-title-scope {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+
+.settings-page-header .icon-btn {
+  width: 30px;
+  height: 30px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.settings-page-header .icon-btn:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-page-header .icon-btn svg {
+  width: 16px;
+  height: 16px;
 }
 
 .settings-body {
@@ -61,7 +89,7 @@
   min-width: 0;
   min-height: 0;
   display: grid;
-  grid-template-columns: 220px minmax(0, 1fr);
+  grid-template-columns: 240px minmax(0, 1fr);
   width: 100%;
 }
 
@@ -71,30 +99,23 @@
   display: flex;
   flex-direction: column;
   border-right: 1px solid var(--border);
-  background: var(--bg-app);
+  background: var(--bg-surface);
 }
 
 .settings-search-wrap {
   position: relative;
   flex: 0 0 auto;
-  padding: var(--sp-4) var(--sp-3) var(--sp-3);
+  padding: 14px var(--sp-3) var(--sp-1);
 }
 
 .settings-search-wrap > svg {
   position: absolute;
   left: 22px;
-  top: 25px;
-  width: 15px;
-  height: 15px;
+  top: 24px;
+  width: 13px;
+  height: 13px;
   color: var(--text-tertiary);
   pointer-events: none;
-}
-
-.settings-page input[type="search"].settings-search {
-  height: 34px;
-  padding: 0 30px;
-  background: var(--bg-subtle);
-  font-size: var(--fs-sm);
 }
 
 .settings-nav {
@@ -103,33 +124,28 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 0 var(--sp-3) var(--sp-5);
+  padding: 0 var(--sp-3) var(--sp-4);
   scrollbar-gutter: stable;
 }
 
-.settings-nav-group + .settings-nav-group {
-  margin-top: var(--sp-5);
-}
-
 .settings-nav-group-label {
-  padding: 0 var(--sp-2) var(--sp-1);
+  padding: var(--sp-3) 10px var(--sp-1);
   color: var(--text-tertiary);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
   text-transform: uppercase;
 }
 
 .settings-nav-item {
   width: 100%;
-  min-height: 32px;
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr) auto;
+  height: 28px;
+  display: flex;
   align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-1) var(--sp-2);
+  padding: 0 10px;
   border: 0;
-  border-radius: var(--radius-md);
+  border-radius: 6px;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -138,36 +154,37 @@
   cursor: pointer;
 }
 
+.settings-nav-item > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .settings-nav-item:hover {
-  background: var(--bg-hover);
+  background: var(--bg-subtle);
   color: var(--text-primary);
 }
 
 .settings-nav-item.active {
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-weight: 600;
+  background: var(--bg-hover);
+  color: var(--text-primary);
 }
 
 .settings-nav-item:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: -2px;
 }
 
 .settings-nav-item.locked:not(.active) {
-  color: var(--text-tertiary);
+  color: var(--text-faint);
 }
 
-.settings-nav-icon,
 .settings-nav-lock {
-  width: 16px;
-  height: 16px;
+  width: 12px;
+  height: 12px;
   flex-shrink: 0;
-}
-
-.settings-nav-lock {
-  width: 13px;
-  height: 13px;
 }
 
 .settings-content {
@@ -176,18 +193,19 @@
   height: 100%;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: var(--sp-8);
+  padding: 32px 48px;
   background: var(--bg-surface);
   scrollbar-gutter: stable;
   animation: fade-in var(--t-fast) var(--ease) both;
 }
 
 .settings-section-title {
-  margin: 0 0 var(--sp-5);
+  margin: 0 0 var(--sp-4);
   color: var(--text-primary);
   font-family: var(--font-display);
-  font-size: var(--fs-lg);
-  font-weight: 600;
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.005em;
 }
 
 .settings-section-title:focus-visible,
@@ -201,18 +219,18 @@
   min-width: 0;
 }
 
+.settings-section-body {
+  max-width: 760px;
+}
+
 .setting-row {
   min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: var(--sp-6);
-  padding: var(--sp-4) 0;
+  gap: var(--sp-8);
+  padding: 14px 0;
   border-bottom: 1px solid var(--border);
-}
-
-.setting-row:first-child {
-  padding-top: 0;
 }
 
 .setting-row-copy {
@@ -233,45 +251,43 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: flex-end;
-  gap: var(--sp-2);
+  gap: 12px;
 }
 
+/* A bare colour dot; the chosen one gets a ring in the text colour, set off
+   from the dot by a gap in the surface colour. */
 .theme-accent-choice {
+  width: 22px;
+  height: 22px;
   display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 3px 8px 3px 5px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  background: var(--bg-subtle);
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
   cursor: pointer;
 }
 
 .theme-accent-choice.selected {
-  border-color: var(--accent);
-  color: var(--text-primary);
-  box-shadow: var(--focus-ring);
+  box-shadow:
+    0 0 0 2px var(--bg-surface),
+    0 0 0 4px var(--text-primary);
 }
 
 .theme-accent-choice:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: 4px;
 }
 
 .theme-accent-swatch {
-  width: 18px;
-  height: 18px;
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-pill);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
 }
 
 .theme-preset-grid {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--sp-3);
 }
 
@@ -281,10 +297,10 @@
   flex-direction: column;
   align-items: flex-start;
   gap: var(--sp-1);
-  padding: var(--sp-3);
+  padding: 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--bg-subtle);
+  border-radius: 10px;
+  background: transparent;
   color: var(--text-primary);
   text-align: left;
   cursor: pointer;
@@ -292,12 +308,10 @@
 
 .theme-preset-card:hover {
   border-color: var(--border-strong);
-  background: var(--bg-hover);
 }
 
 .theme-preset-card.selected {
-  border-color: var(--accent);
-  box-shadow: var(--focus-ring);
+  border-color: var(--text-primary);
 }
 
 .theme-preset-card:focus-visible {
@@ -307,24 +321,25 @@
 
 .theme-preset-preview {
   width: 100%;
-  height: 34px;
+  height: 22px;
   display: grid;
-  grid-template-columns: 1fr 1.8fr 1fr;
+  grid-auto-columns: 1fr;
+  grid-auto-flow: column;
   overflow: hidden;
   margin-bottom: var(--sp-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
 }
 
 .theme-preset-name {
-  font-size: var(--fs-sm);
-  font-weight: 600;
+  font-size: var(--fs-xs);
+  font-weight: 500;
 }
 
 .theme-preset-description {
-  color: var(--text-secondary);
-  font-size: var(--fs-xs);
-  line-height: 1.35;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 @media (max-width: 720px) {
@@ -477,13 +492,14 @@
 .settings-page input:not([type="range"]):not([type="checkbox"]),
 .settings-page select {
   width: 100%;
-  padding: var(--sp-2) var(--sp-3);
-  border: 1px solid transparent;
-  border-radius: var(--radius-md);
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
   background: var(--bg-subtle);
   color: var(--text-primary);
   font: inherit;
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
   transition:
     border-color var(--t-fast) var(--ease),
     box-shadow var(--t-fast) var(--ease),
@@ -507,10 +523,13 @@
   box-shadow: var(--focus-ring);
 }
 
-.settings-page input[type="search"].settings-search {
-  height: 34px;
-  padding: 0 30px;
-  font-size: var(--fs-sm);
+.settings-page .settings-search-wrap input[type="search"].settings-search {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 10px 0 28px;
+  border-color: var(--border);
+  background: transparent;
+  font-size: var(--fs-xs);
 }
 
 .settings-page .invite-bar,
@@ -882,4 +901,371 @@
   clip-path: inset(50%);
   white-space: nowrap;
   border: 0;
+}
+
+/* ---- Graphite section bodies ----
+   The feature bodies (members, access, MCP, billing, versioning, vaults,
+   account) keep their own markup and App.css rules; inside settings they
+   take the flat Graphite look: ink-filled primary, hairline secondary,
+   quiet text actions, small-caps subheads and bordered cards with no fill
+   shift. Colour is kept for state (danger, presence, the switch track). */
+[data-settings-section="access"] .settings-section-body,
+[data-settings-section="mcp"] .settings-section-body,
+.settings-search-results {
+  max-width: none;
+}
+
+.settings-page button.primary {
+  min-height: 32px;
+  padding: 0 14px;
+  border-radius: 8px;
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+.settings-page button.primary:hover:not(:disabled) {
+  background: var(--text-primary);
+  opacity: 0.88;
+}
+
+.settings-page button.primary.sm {
+  min-height: 30px;
+  padding: 0 12px;
+  font-size: var(--fs-xs);
+}
+
+.settings-page button.secondary,
+.settings-page .ghost-pill {
+  min-height: 32px;
+  padding: 0 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  box-shadow: none;
+}
+
+.settings-page button.secondary:hover:not(:disabled),
+.settings-page .ghost-pill:hover:not(:disabled) {
+  border-color: var(--text-tertiary);
+  background: var(--bg-subtle);
+}
+
+.settings-page .link-btn {
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+.settings-page .link-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.settings-page .link-btn.danger {
+  color: var(--danger);
+}
+
+.settings-page .link-btn.danger:hover:not(:disabled) {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.settings-page .subhead {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+}
+
+.settings-page .member-role {
+  padding: 1px var(--sp-2);
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.settings-page .member-role.owner,
+.settings-page .member-role.admin {
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+/* Cards: the join code, the sync promo, the billing plan, the MCP secret. */
+.settings-page .sync-promo,
+.settings-page .join-code-row,
+.settings-page .billing-card,
+.settings-page .mcp-new-token {
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-subtle);
+  box-shadow: none;
+}
+
+/* Theme / heading / view-mode choices: a pill track; Properties: radio cards. */
+.settings-segmented {
+  display: inline-flex;
+  flex-shrink: 0;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-subtle);
+}
+
+.settings-segmented > button {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+
+.settings-segmented > button:hover {
+  color: var(--text-primary);
+}
+
+.settings-segmented > button.on {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.settings-segmented > button:focus-visible,
+.settings-choice-cards > button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.settings-choice-cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  max-width: 420px;
+}
+
+.settings-choice-cards > button {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.settings-choice-cards > button:hover {
+  border-color: var(--border-strong);
+}
+
+.settings-choice-cards > button.on {
+  border-color: var(--text-primary);
+}
+
+.settings-choice-radio {
+  width: 14px;
+  height: 14px;
+  margin-top: 2px;
+  flex-shrink: 0;
+  border: 1.5px solid var(--text-faint);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+
+.settings-choice-cards > button.on .settings-choice-radio {
+  border: 4px solid var(--text-primary);
+}
+
+.settings-choice-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-choice-label {
+  font-size: var(--fs-sm);
+}
+
+.settings-choice-hint {
+  color: var(--text-secondary);
+  font-size: var(--fs-xs);
+}
+
+/* Activity status: the same bordered radio cards, with the presence dot. */
+.settings-page .status-options {
+  gap: 6px;
+  max-width: 520px;
+}
+
+.settings-page .status-options > .menu-item {
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: transparent;
+}
+
+.settings-page .status-options > .menu-item:hover {
+  border-color: var(--border-strong);
+  background: transparent;
+}
+
+.settings-page .status-options > .menu-item.active {
+  border-color: var(--text-primary);
+  background: transparent;
+}
+
+.settings-page .settings-content input[type="radio"],
+.settings-page .settings-content input[type="checkbox"] {
+  min-height: 0;
+}
+
+/* Access: the vault-wide mode is a neutral track (the chosen mode keeps its
+   state colour in its label), and the tree and the who-can-access detail sit
+   side by side in one bordered frame, split by a seam. */
+.settings-page .access-seg {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 3px;
+}
+
+.settings-page .access-segbtn {
+  border-radius: 7px;
+  padding: 10px 12px;
+}
+
+.settings-page .access-segbtn.active,
+.settings-page .access-segbtn.active[data-mode] {
+  background: var(--bg-active);
+  box-shadow: none;
+}
+
+.settings-page .access-listlabel,
+.settings-page .access-seclabel {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+}
+
+.settings-page .access-body {
+  display: grid;
+  grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+  align-items: stretch;
+  gap: 0;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+}
+
+.settings-page .access-master {
+  border-right: 1px solid var(--border);
+  border-radius: 12px 0 0 12px;
+  background: transparent;
+  padding: 12px;
+}
+
+.settings-page .access-detail {
+  border: 0;
+  border-radius: 0 12px 12px 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 18px 22px;
+}
+
+@media (max-width: 820px) {
+  .settings-page .access-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .settings-page .access-master {
+    border-right: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 12px 12px 0 0;
+  }
+
+  .settings-page .access-detail {
+    border-radius: 0 0 12px 12px;
+  }
+}
+
+/* Billing: a flat plan card with a seat meter under the member count. */
+.settings-page .billing-card {
+  padding: 16px 18px;
+}
+
+.settings-page .billing-card > .menu-row {
+  padding: 0;
+}
+
+.settings-page .billing-plan-name {
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.billing-seat-meter {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--bg-active);
+}
+
+.billing-seat-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--text-primary);
+}
+
+.settings-page .upgrade-features li {
+  padding-left: var(--sp-6);
+  font-size: var(--fs-sm);
+}
+
+.settings-page .upgrade-features li::before {
+  width: 18px;
+  height: 18px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+/* Import / Export: three equal actions, so none of them is the ink-filled
+   primary; the headings read as the page's small-caps subheads. */
+.settings-page .io-actions button.primary {
+  border: 1px solid var(--border-strong);
+  background: transparent;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+.settings-page .io-actions button.primary:hover:not(:disabled) {
+  border-color: var(--text-tertiary);
+  background: var(--bg-subtle);
+  opacity: 1;
+}
+
+.settings-page .io-heading {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+}
+
+/* Legacy rows sit flush with the section title, like SettingRow does. */
+.settings-section-body .menu-row {
+  padding-left: 0;
+  padding-right: 0;
 }
