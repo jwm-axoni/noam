@@ -148,12 +148,12 @@ export function revealProposalIn(view: EditorView, p: AskProposal): boolean {
 const aiSuggestionTheme = EditorView.baseTheme({
   ".cm-ai-del": {
     textDecoration: "line-through",
-    textDecorationColor: "var(--danger)",
-    color: "var(--text-tertiary)",
+    textDecorationColor: "var(--suggest-delete-line)",
+    color: "var(--suggest-delete-fg)",
   },
   ".cm-ai-ins": {
-    background: "var(--success-soft)",
-    color: "var(--text-primary)",
+    background: "var(--suggest-insert-bg)",
+    color: "var(--suggest-insert-fg)",
     borderRadius: "2px",
     whiteSpace: "pre-wrap",
   },

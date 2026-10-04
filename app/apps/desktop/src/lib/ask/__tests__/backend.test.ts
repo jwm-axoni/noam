@@ -29,7 +29,7 @@ describe("askRequestParams", () => {
     expect(p.tools).toBeUndefined();
     expect(p.fallbacks).toBe("default");
     expect(p.betas).toEqual([ASK_FALLBACK_BETA]);
-    expect(p.messages.at(-1)?.role).toBe("user");
+    expect(p.messages[p.messages.length - 1]?.role).toBe("user");
   });
 
   it("suggest mode offers only the proposal tool, never forced", () => {

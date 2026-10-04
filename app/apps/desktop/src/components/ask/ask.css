@@ -195,7 +195,7 @@
 }
 
 .ask-proposal--accepted .ask-badge {
-  color: var(--success);
+  color: var(--suggest-accept-fg);
 }
 
 .ask-proposal-diff {
@@ -239,8 +239,8 @@
 
 .ask-btn--accept {
   border-color: transparent;
-  background: var(--success-soft);
-  color: var(--success);
+  background: var(--suggest-accept-bg);
+  color: var(--suggest-accept-fg);
 }
 
 .ask-btn--primary {
