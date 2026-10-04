@@ -163,9 +163,9 @@ export function caretProposal(docId: string, doc: string, pos: number, text: str
 }
 
 /**
- * Where the proposal applies in `doc` NOW. For a replace, the stored range wins
- * when the text there is still what was proposed against; otherwise (and for
- * every insert) the anchor is searched for again. Null means stale.
+ * Where the proposal applies in `doc` NOW, always found again by its text (the
+ * stored offsets are never trusted). Null means stale: the text is gone or now
+ * occurs more than once.
  */
 export function locateProposal(doc: string, p: AskProposal): Located | null {
   if (p.mode === "insert_after") {
@@ -177,7 +177,8 @@ export function locateProposal(doc: string, p: AskProposal): Located | null {
     const at = locateAnchor(doc, p.anchor);
     return typeof at === "string" ? null : { from: at.to, to: at.to };
   }
-  if (doc.slice(p.from, p.to) === p.before) return { from: p.from, to: p.to };
+  // Same for a replace: a copy of the target typed in at the old offset must
+  // not be taken for the original, so the text has to still occur once.
   const at = locateAnchor(doc, p.before);
   return typeof at === "string" ? null : at;
 }

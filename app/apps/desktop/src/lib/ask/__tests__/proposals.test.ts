@@ -92,6 +92,14 @@ describe("accepting against a document that moved on", () => {
     expect(apply(NOTE.replace("- Pricing", "- Cost"), ins)).toBeNull();
   });
 
+  it("a replace whose target was copied in at its old offset is refused, not applied to the copy", () => {
+    const doc = "foo bar\n";
+    const p = resolved({ title: "x", anchor: "foo", replacement: "baz", mode: "replace" }, doc);
+    expect(p.from).toBe(0);
+    expect(apply(`foo ${doc}`, p)).toBeNull();
+    expect(apply(`Intro\n${doc}`, p)).toBe("Intro\nbaz bar\n");
+  });
+
   it("a caret insert follows the text before it when someone types above", () => {
     const doc = "Intro line\nOwner: Sam\nRest of the note\n";
     const pos = doc.indexOf("\nRest");

@@ -161,6 +161,13 @@ describe("historyOf", () => {
     expect(req.question).toBe("second");
   });
 
+  it("drops the oldest whole exchanges once history passes its budget", () => {
+    const t = (role: "user" | "assistant", text: string) => ({ id: Math.random().toString(), role, text, status: "done" as const });
+    const turns = [t("user", "q1"), t("assistant", "a".repeat(50)), t("user", "q2"), t("assistant", "b".repeat(50)), t("user", "q3"), t("assistant", "c")];
+    expect(historyOf(turns, 60).map((x) => x.text)).toEqual(["q2", "b".repeat(50), "q3", "c"]);
+    expect(historyOf(turns, 10).map((x) => x.text)).toEqual(["q3", "c"]);
+  });
+
   it("keeps a proposals-only answer as a short placeholder", () => {
     const t = (role: "user" | "assistant", text: string, status: "done" | "error" = "done", proposalIds?: string[]) =>
       ({ id: Math.random().toString(), role, text, status, proposalIds });

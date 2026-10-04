@@ -17,6 +17,12 @@ export interface AskDeps {
   now?: () => number;
 }
 
+/**
+ * Characters of earlier conversation resent with each question (roughly 30k
+ * tokens), on top of the capped note and related-note context.
+ */
+export const HISTORY_CHAR_BUDGET = 120_000;
+
 let turnSeq = 0;
 const turnId = () => `turn-${Date.now().toString(36)}-${++turnSeq}`;
 
@@ -32,7 +38,7 @@ export function stopAsking(): void {
  * failed or was stopped is left out with its answer, so it is never resent
  * (and answered again) glued to the next question.
  */
-export function historyOf(turns: AskTurn[]): Turn[] {
+export function historyOf(turns: AskTurn[], budget = HISTORY_CHAR_BUDGET): Turn[] {
   const out: Turn[] = [];
   for (let i = 0; i < turns.length - 1; i++) {
     const q = turns[i];
@@ -43,6 +49,13 @@ export function historyOf(turns: AskTurn[]): Turn[] {
     if (!answer) continue;
     out.push({ role: "user", text: q.text }, { role: "assistant", text: answer });
     i++;
+  }
+  // Oldest exchanges go first, a whole pair at a time, so a long chat never
+  // grows past what fits beside the note context and the answer.
+  let size = out.reduce((n, t) => n + t.text.length, 0);
+  while (size > budget && out.length) {
+    size -= out[0].text.length + out[1].text.length;
+    out.splice(0, 2);
   }
   return out;
 }
