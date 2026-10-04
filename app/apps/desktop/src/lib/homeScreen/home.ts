@@ -29,7 +29,6 @@ export function folderOf(path: string): string {
 
 const MINUTE = 60;
 const HOUR = 60 * MINUTE;
-const DAY = 24 * HOUR;
 
 /**
  * A short, human "when" for a Unix-seconds mtime. Today reads relative
@@ -44,10 +43,13 @@ export function relativeTime(mtimeSec: number, nowMs: number, locale?: string): 
   if (ago < MINUTE) return "just now";
   if (ago < HOUR) return `${Math.floor(ago / MINUTE)} min ago`;
 
-  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  if (then.getTime() >= startOfToday) return `${Math.floor(ago / HOUR)}h ago`;
-  if (then.getTime() >= startOfToday - DAY * 1000) return "yesterday";
-  if (then.getTime() >= startOfToday - 6 * DAY * 1000) {
+  // Local midnights by calendar arithmetic, not "minus 24h": across a DST
+  // change a day is 23 or 25 hours long.
+  const midnight = (daysBack: number) =>
+    new Date(now.getFullYear(), now.getMonth(), now.getDate() - daysBack).getTime();
+  if (then.getTime() >= midnight(0)) return `${Math.floor(ago / HOUR)}h ago`;
+  if (then.getTime() >= midnight(1)) return "yesterday";
+  if (then.getTime() >= midnight(6)) {
     return then.toLocaleDateString(locale, { weekday: "long" });
   }
   const sameYear = then.getFullYear() === now.getFullYear();

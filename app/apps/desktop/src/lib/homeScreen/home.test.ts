@@ -30,6 +30,14 @@ describe("relativeTime", () => {
     expect(relativeTime(sec(new Date(2026, 8, 20, 9, 0)), NOW, "en-US")).toBe("Sep 20");
     expect(relativeTime(sec(new Date(2025, 8, 28, 9, 0)), NOW, "en-US")).toBe("Sep 28, 2025");
   });
+  it("finds yesterday by calendar day across a DST change", () => {
+    // US spring-forward is 2026-03-08: that day is 23h long, so "midnight minus
+    // 24h" would land at 23:00 on the 7th and call a note from then yesterday.
+    const now = new Date(2026, 2, 9, 12, 0).getTime();
+    expect(relativeTime(sec(new Date(2026, 2, 8, 0, 30)), now)).toBe("yesterday");
+    expect(relativeTime(sec(new Date(2026, 2, 7, 23, 30)), now, "en-US")).toBe("Saturday");
+  });
+
   it("never goes negative for a clock-skewed future mtime", () => {
     expect(relativeTime(ago(-30), NOW)).toBe("just now");
   });
