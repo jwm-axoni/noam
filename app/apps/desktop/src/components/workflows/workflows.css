@@ -6,7 +6,7 @@
 /* ---- Action picker (⌘⇧P) ---- */
 .action-picker {
   width: 540px;
-  padding: var(--sp-3);
+  padding: var(--sp-2);
   display: flex;
   flex-direction: column;
   gap: var(--sp-2);
@@ -14,7 +14,20 @@
 }
 .action-picker-input {
   width: 100%;
-  font-size: var(--fs-md);
+  height: 44px;
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  background: transparent;
+  font-size: var(--type-ui-size);
+  box-shadow: none;
+}
+.action-picker-input:focus,
+.action-picker-input:focus-visible {
+  outline: none;
+  box-shadow: none;
+  border-bottom-color: var(--border-strong);
 }
 .action-picker-empty {
   margin: 0;
@@ -37,22 +50,24 @@
   display: flex;
   align-items: flex-start;
   gap: var(--sp-2);
-  padding: var(--sp-2);
-  border-radius: var(--radius-md);
+  min-height: 36px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--text-primary);
 }
 .action-picker-row.active {
-  background: var(--bg-active);
+  background: var(--bg-hover);
 }
 .action-picker-row.broken {
   color: var(--text-secondary);
 }
 .action-picker-row.broken .action-picker-icon {
-  color: var(--warning);
+  color: var(--danger);
 }
 .action-picker-icon {
   flex: 0 0 18px;
+  color: var(--text-tertiary);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -67,7 +82,7 @@
 }
 .action-picker-name {
   font-size: var(--fs-sm);
-  font-weight: 600;
+  font-weight: var(--type-weight-regular);
 }
 .action-picker-description {
   font-size: var(--fs-xs);
@@ -92,9 +107,9 @@
   font-family: var(--font-mono);
   font-size: var(--fs-xs);
   color: var(--text-tertiary);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  padding: 1px 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  padding: 1px 6px;
   white-space: nowrap;
 }
 
@@ -119,27 +134,25 @@
   overflow-wrap: anywhere;
 }
 .workflow-dialog-subhead {
-  margin: var(--sp-5) 0 var(--sp-2);
-  font-size: var(--fs-xs);
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-tertiary);
+  margin: var(--sp-5) 0 var(--sp-1);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-semibold);
+  color: var(--text-secondary);
 }
 .workflow-prompt-form {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-4);
+  gap: var(--sp-3);
 }
 .workflow-field {
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: 6px;
 }
 .workflow-field label {
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--text-primary);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-regular);
+  color: var(--text-secondary);
 }
 .workflow-field input,
 .workflow-field select,
@@ -151,8 +164,17 @@
   color: var(--text-primary);
   background: var(--bg-subtle);
   border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: var(--sp-2);
+  border-radius: var(--radius-sm);
+  min-height: 36px;
+  padding: var(--sp-2) var(--sp-3);
+  box-sizing: border-box;
+}
+.workflow-field input:focus-visible,
+.workflow-field select:focus-visible,
+.workflow-field textarea:focus-visible {
+  outline: none;
+  border-color: var(--border-strong);
+  box-shadow: var(--focus-ring);
 }
 .workflow-field textarea,
 .workflow-clipboard textarea {
@@ -197,22 +219,22 @@
 /* ---- Result / failure ---- */
 .workflow-result {
   margin-top: var(--sp-5);
-  padding: var(--sp-3);
+  padding: var(--sp-4);
   border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+  border-radius: var(--radius-md);
   background: var(--bg-subtle);
 }
 .workflow-result[data-failure-kind] {
-  border-color: var(--danger);
-  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 6%, var(--bg-subtle));
 }
 .workflow-result-title {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
   margin: 0 0 var(--sp-1);
-  font-weight: 700;
-  font-size: var(--fs-sm);
+  font-weight: var(--type-weight-semibold);
+  font-size: var(--type-ui-size);
   color: var(--text-primary);
 }
 .workflow-result-kind {
@@ -223,8 +245,9 @@
 }
 .workflow-result-message {
   margin: 0;
-  font-size: var(--fs-sm);
-  color: var(--text-primary);
+  font-size: var(--type-caption-size);
+  line-height: 1.5;
+  color: var(--text-secondary);
 }
 .workflow-result-where {
   margin: var(--sp-1) 0 0;
@@ -271,7 +294,7 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-1);
+  gap: 0;
   font-size: var(--fs-xs);
 }
 .workflow-issue-list li,
@@ -279,12 +302,17 @@
 .workflow-preview-list li {
   display: flex;
   flex-wrap: wrap;
-  align-items: baseline;
+  align-items: center;
   gap: var(--sp-2);
-  padding: var(--sp-1) var(--sp-2);
-  border-radius: var(--radius-sm);
-  background: var(--bg-subtle);
+  padding: var(--sp-2) 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--type-caption-size);
   overflow-wrap: anywhere;
+}
+.workflow-issue-list li:last-child,
+.workflow-dependency-list li:last-child,
+.workflow-preview-list li:last-child {
+  border-bottom: 0;
 }
 .workflow-issue-list li[data-severity="error"] {
   color: var(--danger);
@@ -297,22 +325,36 @@
   flex: 1 1 180px;
   min-width: 0;
 }
-.workflow-preview-decision,
-.workflow-issue-severity,
-.workflow-dependency-state {
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
-  font-size: 10px;
+.workflow-issue-severity {
+  font-size: var(--type-caption-size);
+  text-transform: capitalize;
   color: var(--text-tertiary);
+}
+/* Decisions and dependency states read as small outlined tags on the right. */
+.workflow-preview-decision,
+.workflow-dependency-state {
+  order: 2;
+  margin-left: auto;
+  padding: 2px var(--sp-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-pill);
+  font-size: var(--type-label-size);
+  white-space: nowrap;
+  color: var(--text-secondary);
+}
+.workflow-dependency-list li[data-satisfied="true"] .workflow-dependency-state {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 40%, transparent);
 }
 .workflow-preview-list li[data-decision="replace"] .workflow-preview-decision,
 .workflow-preview-list li[data-decision="duplicate"] .workflow-preview-decision,
 .workflow-preview-list li[data-status="unsupported"] .workflow-preview-decision {
   color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 40%, transparent);
 }
 .workflow-preview-list li[data-decision="unsupported"] .workflow-preview-decision {
   color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 }
 .workflow-preview-destination {
   font-family: var(--font-mono);
@@ -324,6 +366,11 @@
 }
 .workflow-preview-list li > pre {
   flex: 1 1 100%;
+  order: 3;
+}
+.workflow-dependency-list li[data-satisfied="false"] .workflow-dependency-state {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 40%, transparent);
 }
 .workflow-pick-list li label {
   display: flex;
@@ -334,32 +381,70 @@
   font-size: var(--fs-sm);
 }
 
-/* ---- Dock panel ---- */
+/* ---- Dock panel ----
+   One flat list on the panel surface: rows are split by hairlines inside a
+   single bordered frame, colour only marks a problem, and Run is the one
+   outlined control per row. The panel is a dock (260px and up), so the row
+   stacks its actions under the text until the dock is wide enough to put
+   them on the right. */
 .workflows-panel {
+  container-type: inline-size;
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: var(--sp-2);
+  padding: var(--sp-3);
   display: flex;
   flex-direction: column;
   gap: var(--sp-3);
+}
+.workflows-intro-copy {
+  margin: 0;
+  font-size: var(--type-caption-size);
+  line-height: var(--type-leading-chrome);
+  color: var(--text-secondary);
+}
+.workflows-intro-copy .workflows-row-shortcut {
+  margin-inline: 1px;
 }
 .workflows-toolbar {
   display: flex;
   flex-wrap: wrap;
   gap: var(--sp-1);
 }
-.workflows-toolbar .ghost-pill,
-.workflows-row-actions .ghost-pill {
-  font-size: var(--fs-xs);
-  padding: 3px var(--sp-2);
+.workflows-toolbar .ghost-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--sp-3);
+  border-color: var(--border-strong);
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-regular);
+  white-space: nowrap;
+}
+.workflows-toolbar .ghost-pill:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.workflows-toolbar .ghost-pill.workflows-primary {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  font-weight: var(--type-weight-semibold);
+}
+.workflows-toolbar .ghost-pill.workflows-primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 88%, var(--bg-surface));
+  color: var(--bg-surface);
 }
 .workflows-recovery-notice {
-  padding: var(--sp-2);
-  border: 1px solid var(--warning);
-  background: var(--warning-soft);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, transparent);
+  background: color-mix(in srgb, var(--warning) 8%, transparent);
   border-radius: var(--radius-md);
-  font-size: var(--fs-xs);
+  font-size: var(--type-caption-size);
+  line-height: 1.5;
   color: var(--text-primary);
 }
 .workflows-recovery-notice ul {
@@ -367,6 +452,7 @@
   margin: var(--sp-1) 0 0;
   padding: 0;
   overflow-wrap: anywhere;
+  color: var(--text-secondary);
 }
 .workflows-list {
   list-style: none;
@@ -374,27 +460,48 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: var(--sp-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
 }
 .workflows-row {
-  padding: var(--sp-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
   display: flex;
-  flex-direction: column;
-  gap: var(--sp-2);
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--sp-3);
+  row-gap: var(--sp-2);
+  padding: var(--sp-3);
+  border-bottom: 1px solid var(--border);
+}
+.workflows-row:last-child {
+  border-bottom: 0;
 }
 .workflows-row.broken {
-  border-color: var(--warning);
+  background: color-mix(in srgb, var(--danger) 4%, transparent);
 }
 .workflows-row-head {
+  flex: 1 1 100%;
+  min-width: 0;
   display: flex;
-  align-items: flex-start;
-  gap: var(--sp-2);
+  align-items: center;
+  gap: var(--sp-3);
 }
 .workflows-row-icon {
-  flex: 0 0 16px;
-  padding-top: 2px;
+  flex: 0 0 32px;
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+}
+.workflows-row-icon svg,
+.workflows-row-icon img {
+  width: var(--icon-sm-size);
+  height: var(--icon-sm-size);
 }
 .workflows-row-text {
   flex: 1;
@@ -404,22 +511,145 @@
   gap: 2px;
 }
 .workflows-row-name {
-  font-size: var(--fs-sm);
-  font-weight: 600;
+  font-size: var(--type-ui-size);
+  font-weight: var(--type-weight-regular);
   color: var(--text-primary);
 }
-.workflows-row-description {
-  font-size: var(--fs-xs);
-  color: var(--text-secondary);
-}
-.workflows-row-path {
-  font-family: var(--font-mono);
-  font-size: var(--fs-xs);
-  color: var(--text-faint);
+.workflows-row-meta {
+  font-size: var(--type-caption-size);
+  line-height: var(--type-leading-chrome);
+  color: var(--text-tertiary);
   overflow-wrap: anywhere;
 }
+.workflows-row-description {
+  color: var(--text-tertiary);
+}
+.workflows-row-description + .workflows-row-path::before {
+  content: " · ";
+}
+.workflows-row-path {
+  color: var(--text-tertiary);
+}
 .workflows-row-actions {
+  flex: 1 1 100%;
   display: flex;
   flex-wrap: wrap;
-  gap: var(--sp-1);
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--sp-3);
+}
+.workflows-link {
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--type-caption-size);
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.workflows-link:hover {
+  color: var(--text-primary);
+}
+.workflows-link[data-tone="error"] {
+  color: var(--danger);
+}
+.workflows-link[data-tone="warning"] {
+  color: var(--warning);
+}
+.workflows-link:focus-visible,
+.workflows-run:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.workflows-run {
+  height: 30px;
+  padding: 0 var(--sp-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--type-caption-size);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.workflows-run:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.workflows-run:disabled {
+  border-color: var(--border);
+  color: var(--text-faint);
+  cursor: not-allowed;
+}
+/* The problems under a broken row: severity · step · field · message, in
+   columns, indented to the text so they read as part of that workflow. */
+.workflows-row > .workflow-issue-list {
+  flex: 1 1 100%;
+  gap: 0;
+  padding-left: calc(32px + var(--sp-3));
+}
+.workflows-row > .workflow-issue-list li {
+  display: grid;
+  grid-template-columns: 4.5em 3.5em auto minmax(0, 1fr);
+  column-gap: var(--sp-3);
+  align-items: baseline;
+  padding: var(--sp-1) 0;
+  border-bottom: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--type-caption-size);
+}
+.workflows-row > .workflow-issue-list .workflow-issue-severity {
+  grid-column: 1;
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-regular);
+  letter-spacing: 0;
+  text-transform: capitalize;
+}
+.workflows-row > .workflow-issue-list li[data-severity="error"] .workflow-issue-severity {
+  color: var(--danger);
+}
+.workflows-row > .workflow-issue-list li[data-severity="warning"] .workflow-issue-severity {
+  color: var(--warning);
+}
+.workflows-row > .workflow-issue-list .workflow-issue-step {
+  grid-column: 2;
+  color: var(--text-tertiary);
+}
+.workflows-row > .workflow-issue-list .workflow-issue-field {
+  grid-column: 3;
+  font-family: var(--font-mono);
+  color: var(--text-tertiary);
+}
+.workflows-row > .workflow-issue-list .workflow-issue-message {
+  grid-column: 4;
+  color: var(--text-primary);
+}
+.workflows-row > .workflow-issue-list li > * {
+  grid-row: 1;
+}
+
+/* A wide dock (or the panel dragged to a wide side) gets the one-line row. */
+@container (min-width: 520px) {
+  .workflows-row {
+    flex-wrap: wrap;
+    padding: var(--sp-3) var(--sp-4);
+  }
+  .workflows-row-head {
+    flex: 1 1 0;
+  }
+  .workflows-row-actions {
+    flex: 0 0 auto;
+  }
+}
+@container (max-width: 300px) {
+  .workflows-row > .workflow-issue-list {
+    padding-left: 0;
+  }
+  .workflows-row > .workflow-issue-list li {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px var(--sp-2);
+  }
 }

@@ -735,11 +735,18 @@ export const editorThemeSpec: Record<string, Record<string, string>> = {
   ".cm-fm-banner": {
     borderBottom: "var(--sp-2) solid transparent",
     backgroundClip: "padding-box",
-    padding: "var(--sp-2) var(--sp-3)",
-    borderRadius: "var(--radius-sm)",
-    backgroundColor: "var(--bg-subtle)",
+    padding: "var(--sp-3) var(--sp-4)",
+    borderRadius: "var(--radius-md)",
+    // A warning, not a well: amber hairline + wash, like the other
+    // "Noam won't touch this" notices. The border-bottom above stays the gap.
+    boxShadow: "inset 0 0 0 1px color-mix(in srgb, var(--warning) 35%, transparent)",
+    backgroundColor: "color-mix(in srgb, var(--warning) 7%, var(--bg-surface))",
     fontSize: "var(--type-chrome-size)",
-    color: "var(--text-secondary)",
+    lineHeight: "1.55",
+    color: "var(--text-primary)",
+  },
+  ".cm-fm-banner strong": {
+    fontWeight: "var(--type-weight-semibold)",
   },
   ".cm-fm-invalid": {
     backgroundColor: "var(--bg-subtle)",
