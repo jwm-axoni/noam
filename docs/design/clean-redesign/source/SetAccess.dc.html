@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, Access</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.nav{width:240px;flex-shrink:0;border-right:1px solid rgba(255,255,255,.08);padding:14px 12px;box-sizing:border-box}
+.srch{height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.08);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:#8a8a87;margin-bottom:6px}
+.ng{font-size:10px;color:#8a8a87;letter-spacing:.07em;padding:12px 10px 4px}
+.ni{display:flex;align-items:center;height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:#a3a3a0}
+.ni.on{background:#2a2a29;color:#ececea}
+.h1{font-size:20px;font-weight:700;margin-bottom:6px}
+.rd{font-size:12px;color:#8a8a87;line-height:1.5}
+.seg{display:flex;padding:3px;border-radius:9px;background:#222221;border:1px solid rgba(255,255,255,.08)}
+.seg button{flex:1;height:30px;border-radius:6px;border:0;background:transparent;color:#a3a3a0;font:inherit;font-size:12px}
+.seg button.on{background:#323231;color:#ececea}
+.tr{display:flex;align-items:center;gap:8px;height:30px;padding:0 8px;border-radius:6px;font-size:13px;color:#d9d9d6}
+.tr.on{background:#2a2a29}
+.b{margin-left:auto;font-size:10px;padding:1px 7px;border-radius:999px;border:1px solid rgba(255,255,255,.14);color:#a3a3a0}
+.who{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid rgba(255,255,255,.06);font-size:13px}
+.av{width:26px;height:26px;border-radius:50%;color:#141413;font-size:10px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.sel{height:30px;border-radius:7px;border:1px solid rgba(255,255,255,.12);padding:0 10px;font-size:12px;color:#d9d9d6;display:inline-flex;align-items:center;gap:8px}
+</style>
+</helmet>
+<div style="width:1200px;height:800px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.08)">
+<div style="height:52px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 16px 0 22px;border-bottom:1px solid rgba(255,255,255,.08)"><span style="font-size:14px;font-weight:600">Settings <span style="color:#8a8a87;font-weight:400">· Noam Team</span></span><button aria-label="Close (Esc)" style="border:0;background:transparent;color:#a3a3a0;font-size:18px">×</button></div>
+<div style="flex:1;display:flex;min-height:0">
+<div class="nav">
+<div class="srch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search settings…</div>
+<div class="ng">OPTIONS</div>
+<div class="ni">General</div><div class="ni">Appearance</div><div class="ni">Interface</div><div class="ni">Editor</div>
+<div class="ng">VAULT</div>
+<div class="ni">Vaults</div><div class="ni">Import / Export</div><div class="ni">MCP</div><div class="ni">Versioning</div>
+<div class="ng">ACCOUNT</div>
+<div class="ni">Profile</div><div class="ni">Activity status</div><div class="ni">Notifications</div><div class="ni">Connection</div>
+<div class="ng">TEAM</div>
+<div class="ni">Members</div><div class="ni on">Access</div><div class="ni">Billing</div>
+<div class="ng">APPLICATION</div>
+<div class="ni">Updates</div><div class="ni">About</div>
+</div>
+<div style="flex:1;padding:30px 40px;overflow:hidden;display:flex;flex-direction:column;gap:20px">
+<div>
+<div class="h1">Access</div>
+<div class="rd">Each item is <b style="color:#d9d9d6">Shared</b> (read &amp; write), <b style="color:#d9d9d6">Read-only</b>, or <b style="color:#d9d9d6">Private</b>.</div>
+</div>
+<div style="display:flex;align-items:center;gap:20px;padding:14px 16px;border-radius:12px;border:1px solid rgba(255,255,255,.08)">
+<div style="width:120px;font-size:14px;font-weight:600">Entire vault</div>
+<div class="seg" style="width:300px"><button class="on">Shared</button><button>Read-only</button><button>Private</button></div>
+<div class="rd">Every folder and note: the team reads &amp; writes.</div>
+</div>
+<div style="flex:1;display:flex;gap:0;border:1px solid rgba(255,255,255,.08);border-radius:12px;min-height:0">
+<div style="width:280px;border-right:1px solid rgba(255,255,255,.08);padding:12px">
+<div style="font-size:11px;letter-spacing:.07em;color:#8a8a87;padding:4px 8px 8px">YOUR VAULT</div>
+<div class="tr on">Design<span class="b">Private</span></div>
+<div class="tr">Product</div>
+<div class="tr" style="padding-left:24px">Launch plan</div>
+<div class="tr" style="padding-left:24px">Pricing questions<span class="b">Restricted</span></div>
+<div class="tr">Meetings</div>
+<div class="tr">Research</div>
+</div>
+<div style="flex:1;padding:18px 22px">
+<div style="font-size:16px;font-weight:600">Design</div>
+<div style="font-size:12px;color:#a3a3a0;margin:14px 0 8px">Access for this folder &amp; everything inside</div>
+<div class="seg" style="width:300px"><button>Shared</button><button>Read-only</button><button class="on">Private</button></div>
+<div style="font-size:12px;color:#a3a3a0;margin:22px 0 4px">Who can access</div>
+<div class="who"><span class="av" style="background:#c9a0e8">AR</span><span style="flex:1">Alex Rivera</span><span class="rd">Owner · full access</span></div>
+<div class="who"><span class="av" style="background:#7aa7e0">MK</span><span style="flex:1">Maya Kato</span><span class="sel">Can edit ▾</span></div>
+<div class="who"><span class="av" style="background:#9fd0b0">SL</span><span style="flex:1">Sam Lee</span><span class="sel">Private ▾</span></div>
+<div class="who"><span class="av" style="background:#2a2a29;color:#ececea"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/></svg></span><span style="flex:1">Claude <span style="font-size:10px;padding:1px 6px;border-radius:999px;background:rgba(91,155,230,.18);color:#a9c9f0;margin-left:6px">AI · MCP</span></span><span class="rd">acts with your access · Private will blind it</span></div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
