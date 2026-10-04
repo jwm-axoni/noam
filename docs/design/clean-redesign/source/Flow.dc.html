@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>How an AI edit lands</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.box{width:170px;flex-shrink:0;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:#222221;padding:14px 14px 16px;box-sizing:border-box}
+.t{font-size:14px;font-weight:600;color:#ececea;margin-bottom:6px}
+.d{font-size:12px;line-height:1.5;color:#a3a3a0}
+.code{font-family:'JetBrains Mono',monospace;font-size:11px;color:#c9c9c6}
+.arr{flex:1;min-width:16px;height:1px;background:#5a5a58;position:relative}
+.arr span{position:absolute;right:-1px;top:-4px;width:0;height:0;border-left:7px solid #5a5a58;border-top:4.5px solid transparent;border-bottom:4.5px solid transparent}
+</style>
+</helmet>
+<div style="width:1100px;height:560px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;padding:40px 48px;display:flex;flex-direction:column;gap:28px">
+<div>
+<div style="font-size:22px;font-weight:600">The AI never writes the file directly</div>
+<div style="font-size:14px;color:#a3a3a0;margin-top:6px;max-width:760px;line-height:1.55">The Ask panel only makes proposals. A proposal becomes a normal CRDT edit once someone accepts it, so it merges with teammates' typing and reaches disk through the bridge like any keystroke.</div>
+</div>
+
+<div style="display:flex;align-items:center">
+<div class="box"><div class="t">Ask panel</div><div class="d">Prompt + note context. Answers render as cards.</div></div>
+<div class="arr"><span></span></div>
+<div class="box" style="border-color:rgba(52,168,110,.55)"><div class="t">Proposal</div><div class="d">Anchored span + replacement. Drawn green in the text. Nothing written yet.</div></div>
+<div class="arr"><span></span></div>
+<div class="box"><div class="t">Review</div><div class="d">Accept / reject pill, or the Review tab. Existing <span class="code">lib/review</span> reducer.</div></div>
+<div class="arr"><span></span></div>
+<div class="box"><div class="t">Y.Text op</div><div class="d">Minimal insert/delete, ordinary editor transaction. Lands in Yjs undo.</div></div>
+<div class="arr"><span></span></div>
+<div class="box"><div class="t">.md + teammates</div><div class="d">Egest writes the file; Hocuspocus syncs the op to everyone.</div></div>
+</div>
+
+<div style="display:flex;gap:24px">
+<div style="flex:1;border-radius:12px;border:1px dashed rgba(255,255,255,.14);padding:16px 18px">
+<div class="t">External agents over MCP</div>
+<div class="d">Today <span class="code">edit_note</span> / <span class="code">update_note</span> apply straight through <span class="code">createDocWriter</span>. Once proposals have a source (ADR 0001), a "propose" mode can route them into the same green-diff review, so Claude Desktop or Cursor edits look identical to Ask-panel ones.</div>
+</div>
+<div style="flex:1;border-radius:12px;border:1px dashed rgba(255,255,255,.14);padding:16px 18px">
+<div class="t">What stays untouched</div>
+<div class="d">CodeMirror over raw markdown, the bridge's two echo guards, doc_id identity, binary-only sync. The redesign is decorations, CSS tokens and one new panel; no editor model change.</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1100,"height":560}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>
