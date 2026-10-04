@@ -22,6 +22,24 @@
   display: none;
 }
 
+.cm-highlight-ask {
+  min-height: 24px;
+  padding: 0 8px;
+  margin-right: 2px;
+  border: 0;
+  border-right: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.cm-highlight-ask:hover,
+.cm-highlight-ask:focus-visible {
+  color: var(--accent);
+}
+
 .cm-highlight-choice {
   width: 24px;
   height: 24px;

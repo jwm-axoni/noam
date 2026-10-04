@@ -59,6 +59,8 @@ export interface ReviewSurfaceProps {
   /** Extra line under the empty state. */
   emptyHint?: string;
   railMinWidth?: number;
+  /** Make this suggestion the active one; a new `tick` re-applies the same id. */
+  selectRequest?: { id: string; tick: number } | null;
   ref?: Ref<ReviewSurfaceHandle>;
 }
 
@@ -91,6 +93,7 @@ export function ReviewSurface({
   digest,
   emptyHint,
   railMinWidth = RAIL_MIN_WIDTH,
+  selectRequest,
   ref,
 }: ReviewSurfaceProps) {
   const [box, dispatch] = useReducer(boxReducer, suggestions, (initial) => ({
@@ -107,6 +110,14 @@ export function ReviewSurface({
     loadedRef.current = suggestions;
     dispatch({ type: "load", suggestions });
   }, [suggestions]);
+
+  // Declared after the reload above so a request that arrives with a new list
+  // selects within that list.
+  const selectId = selectRequest?.id;
+  const selectTick = selectRequest?.tick;
+  useEffect(() => {
+    if (selectId) dispatch({ type: "select", id: selectId });
+  }, [selectId, selectTick]);
 
   // --- live region: one polite region, at most one announcement per 5 s ---
   const [liveText, setLiveText] = useState("");

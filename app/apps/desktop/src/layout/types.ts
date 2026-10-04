@@ -14,6 +14,7 @@ export const PANEL_TYPES = [
   "calendar",
   "presence",
   "review",
+  "ask",
 ] as const;
 export type PanelType = (typeof PANEL_TYPES)[number];
 
@@ -91,6 +92,8 @@ export const PANEL_ALLOWED_ZONES: Readonly<Record<PanelType, readonly ZoneId[]>>
   // Who is here: a standing roster beside the note, never a document surface.
   presence: ["left", "right"],
   review: ["left", "right", "center"],
+  // A conversation beside the note, never a document surface.
+  ask: ["left", "right"],
 };
 
 export const PANEL_MULTIPLICITY: Readonly<Record<PanelType, number>> = {
@@ -106,6 +109,7 @@ export const PANEL_MULTIPLICITY: Readonly<Record<PanelType, number>> = {
   calendar: 1,
   presence: 1,
   review: 1,
+  ask: 1,
 };
 
 export function isZoneId(value: unknown): value is ZoneId {

@@ -20,6 +20,12 @@ export interface ActiveNote {
   revealLine: (line: number) => boolean;
   /** Apply one presentation frontmatter patch through the live editor. */
   setPresentation: (patch: Record<string, unknown>) => boolean;
+  /**
+   * The vault epoch the editor was mounted under, when the binder knows it.
+   * Lets readers refuse a snapshot from the previous vault's editor during
+   * the window between a vault switch and that editor's teardown.
+   */
+  vaultEpoch?: number | null;
 }
 
 let current: ActiveNote | null = null;
