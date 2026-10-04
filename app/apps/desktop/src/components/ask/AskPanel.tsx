@@ -31,7 +31,7 @@ export const STARTERS: readonly { label: string; prompt: string; mode: AskMode }
 
 watchVaultForAsk(() => {
   stopAsking();
-  useAskStore.getState().reset();
+  useAskStore.getState().resetForVault();
 });
 
 const backend = createAnthropicBackend();

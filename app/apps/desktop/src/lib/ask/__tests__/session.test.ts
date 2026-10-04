@@ -137,6 +137,20 @@ describe("ask()", () => {
   });
 });
 
+describe("resetForVault", () => {
+  it("clears the conversation, the proposals and the unsent draft", async () => {
+    await ask("first", "suggest", deps(fakeBackend({ text: "a", proposals: [{ title: "t", anchor: "fifty", replacement: "twenty", mode: "replace" }] })));
+    useAskStore.getState().setDraft("text quoting the old vault");
+    const before = useAskStore.getState().generation;
+    useAskStore.getState().resetForVault();
+    const s = useAskStore.getState();
+    expect(s.turns).toEqual([]);
+    expect(s.proposals).toEqual([]);
+    expect(s.draft).toBe("");
+    expect(s.generation).toBe(before + 1);
+  });
+});
+
 describe("historyOf", () => {
   it("leaves out a question whose answer failed, so it is not asked again", async () => {
     await ask("first", "ask", deps({ run: async () => { throw new Error("boom"); } }));

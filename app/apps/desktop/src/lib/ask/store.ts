@@ -73,6 +73,8 @@ interface AskStore {
   reject: (id: string) => void;
   clearNotice: () => void;
   reset: () => void;
+  /** Another vault opened: reset AND drop the unsent draft, which may quote the old vault. */
+  resetForVault: () => void;
 }
 
 const unavailable: ProposalApplier = () => "unavailable";
@@ -135,6 +137,10 @@ export const useAskStore = create<AskStore>((set, get) => ({
 
   clearNotice: () => set({ notice: null }),
   reset: () => set((s) => ({ turns: [], proposals: [], busy: false, notice: null, generation: s.generation + 1 })),
+  resetForVault: () => {
+    get().reset();
+    set({ draft: "" });
+  },
 }));
 
 /** Pending proposals for one note, in the order they were made. */
