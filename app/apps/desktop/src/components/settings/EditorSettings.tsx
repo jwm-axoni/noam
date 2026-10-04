@@ -13,8 +13,8 @@ import {
 import { PROPERTIES_MODES, VIEW_MODE_OPTIONS } from "../../lib/prefs";
 import { useStore } from "../../store";
 import { ContentWidthPreview } from "../ContentWidthPreview";
-import { MenuSelect } from "../MenuSelect";
 import { Switch } from "../Switch";
+import { SegmentedControl } from "./SegmentedControl";
 import { SettingRow } from "./SettingRow";
 
 export function EditorSettings() {
@@ -70,7 +70,7 @@ export function EditorSettings() {
         label="Default view mode"
         description="How Markdown notes open when they have no session override."
       >
-        <MenuSelect<ViewMode>
+        <SegmentedControl<ViewMode>
           value={defaultViewMode}
           options={VIEW_MODE_OPTIONS.map((mode) => ({
             value: mode.id,
@@ -79,7 +79,6 @@ export function EditorSettings() {
           }))}
           onSelect={(mode) => useStore.getState().setDefaultViewMode(mode)}
           ariaLabel="Default view mode"
-          triggerClassName="role-field-trigger"
         />
       </SettingRow>
 
@@ -87,8 +86,10 @@ export function EditorSettings() {
         id="properties-display"
         label="Properties in document"
         description="How a note's YAML frontmatter is shown at the top of the note."
+        className="setting-row-stack"
       >
-        <MenuSelect<PropertiesMode>
+        <SegmentedControl<PropertiesMode>
+          variant="cards"
           value={propertiesMode}
           options={PROPERTIES_MODES.map((mode) => ({
             value: mode.id,
@@ -97,7 +98,6 @@ export function EditorSettings() {
           }))}
           onSelect={(mode) => useStore.getState().setPropertiesMode(mode)}
           ariaLabel="Properties in document"
-          triggerClassName="role-field-trigger"
         />
       </SettingRow>
     </>

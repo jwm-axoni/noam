@@ -77,4 +77,25 @@ describe("Appearance palette controls", () => {
     expect(container.querySelector('[data-setting-id="heading-color"]')).not.toBeNull();
     expect(container.querySelector('[aria-label="Heading colour"]')).not.toBeNull();
   });
+
+  it("moves the theme segmented control with arrow keys", async () => {
+    localStorage.setItem("cbk-theme", "light");
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(createElement(AppearanceSettings)));
+    const light = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Theme"] [data-segment="light"]',
+    );
+    expect(light?.getAttribute("aria-checked")).toBe("true");
+    light?.focus();
+    await act(async () => {
+      light?.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    });
+    const dark = container.querySelector<HTMLButtonElement>(
+      '[aria-label="Theme"] [data-segment="dark"]',
+    );
+    expect(localStorage.getItem("cbk-theme")).toBe("dark");
+    expect(dark?.getAttribute("aria-checked")).toBe("true");
+    expect(document.activeElement).toBe(dark);
+  });
 });
