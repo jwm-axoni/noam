@@ -9,6 +9,10 @@
   --auth-control-height: 40px;
   --auth-control-radius: var(--radius-sm);
   width: 440px;
+  /* The window can be as short as 480px and the backdrop never scrolls, so
+     the card scrolls itself rather than clipping its first or last control. */
+  max-height: calc(100vh - 2 * var(--sp-4));
+  overflow-y: auto;
   padding: var(--sp-8);
   display: flex;
   flex-direction: column;
@@ -101,7 +105,6 @@
 }
 .auth-dialog input {
   height: var(--auth-control-height);
-  box-sizing: border-box;
   padding: 0 var(--sp-3);
   border: 1px solid var(--border-strong);
   border-radius: var(--auth-control-radius);
