@@ -458,6 +458,7 @@ function PropertyRow({
         disabled={readOnly || storageKeyLocked || isFixedType(entry.key)}
         ariaLabel={`Type of ${entry.key}`}
         triggerClassName="prop-type-trigger"
+        menuClassName="prop-type-menu"
         triggerContent={<PropertyIcon type={type} />}
         caret={false}
       />
