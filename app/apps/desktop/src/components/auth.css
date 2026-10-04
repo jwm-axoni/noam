@@ -1,0 +1,357 @@
+/* ============================================================
+   Sign-in dialog (AuthDialog)
+   ============================================================
+   Flat card with a hairline edge, labels above every field, and one filled
+   button: the step's primary action, drawn in the text ink so it reads the
+   same under every palette. Colour only where it means something — red for
+   an error, green for a sent email, the link colour for links. */
+.auth-dialog {
+  --auth-control-height: 40px;
+  --auth-control-radius: var(--radius-sm);
+  width: 440px;
+  padding: var(--sp-8);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg-surface);
+}
+
+/* ---- Title ---- */
+.auth-dialog .auth-header {
+  align-items: flex-start;
+  margin-bottom: var(--sp-1);
+}
+.auth-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--text-primary);
+}
+.auth-subtitle {
+  font-family: var(--font-body);
+  font-size: var(--fs-md);
+  font-weight: 400;
+  line-height: var(--lh-body);
+  color: var(--text-secondary);
+}
+.auth-dialog .auth-close {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin: -2px -6px 0 0;
+  display: grid;
+  place-items: center;
+  border: none;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: var(--fs-sm);
+}
+.auth-dialog .auth-close:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+/* ---- Sign in / Sign up switch ---- */
+.auth-dialog .segmented {
+  padding: 3px;
+  gap: 2px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-subtle);
+}
+.auth-dialog .segmented button {
+  height: 30px;
+  padding: 0 var(--sp-2);
+  border-radius: 6px;
+  font-size: var(--fs-sm);
+}
+.auth-dialog .segmented button.active {
+  background: var(--bg-active);
+  box-shadow: none;
+}
+
+/* ---- Fields ---- */
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.auth-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.auth-label {
+  font-size: var(--fs-xs);
+  color: var(--text-secondary);
+}
+.auth-label-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+.auth-dialog input {
+  height: var(--auth-control-height);
+  box-sizing: border-box;
+  padding: 0 var(--sp-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--auth-control-radius);
+  background: var(--bg-subtle);
+  font-size: var(--fs-md);
+}
+.auth-dialog input:hover {
+  border-color: var(--border-strong);
+}
+.auth-dialog input:focus {
+  border-color: var(--accent);
+  background: var(--bg-subtle);
+}
+
+/* ---- Buttons ---- */
+.auth-dialog button.primary,
+.auth-dialog .ghost-pill,
+.auth-dialog .oauth-btn {
+  min-height: var(--auth-control-height);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 var(--sp-4);
+  border-radius: var(--auth-control-radius);
+  font-size: var(--fs-md);
+  box-shadow: none;
+}
+.auth-dialog button.primary {
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  border: 1px solid var(--text-primary);
+}
+.auth-dialog button.primary:hover:not(:disabled) {
+  background: var(--text-secondary);
+  border-color: var(--text-secondary);
+}
+.auth-dialog .ghost-pill,
+.auth-dialog .oauth-btn {
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.auth-dialog .ghost-pill:hover:not(:disabled),
+.auth-dialog .oauth-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+.auth-dialog button.primary:focus-visible,
+.auth-dialog .ghost-pill:focus-visible,
+.auth-dialog .oauth-btn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.auth-dialog .auth-submit {
+  width: 100%;
+}
+.auth-dialog .auth-form .auth-submit {
+  margin-top: 6px;
+}
+.oauth-btn {
+  width: 100%;
+}
+.oauth-btn:disabled {
+  opacity: 0.6;
+}
+.auth-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+.auth-divider::before,
+.auth-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* Inline links: the link colour, no underline until hovered. */
+.auth-dialog .linkish,
+.auth-dialog .link-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--link);
+  font-weight: 400;
+  text-decoration: none;
+}
+.auth-dialog .linkish:hover:not(:disabled),
+.auth-dialog .link-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+.auth-dialog .auth-forgot {
+  font-size: var(--fs-xs);
+}
+
+/* ---- Messages ---- */
+.auth-dialog .auth-error {
+  margin: 0;
+  padding: var(--sp-3) 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.auth-hint {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+  text-align: center;
+}
+/* Why the card is on screen when a team invitation raised it. */
+.auth-invite-lede {
+  margin: 0;
+  padding: var(--sp-3) 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.auth-invite-lede strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+/* Which server the form is about to post to, with the way back. */
+.auth-server-note {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 0.4em;
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-body);
+  text-align: center;
+}
+.auth-server-note strong {
+  color: var(--text-primary);
+  font-weight: 400;
+}
+.auth-server-note > span::after {
+  content: " ·";
+  color: var(--text-tertiary);
+}
+
+/* ---- Password reset ---- */
+.auth-reset-lede {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  line-height: var(--lh-body);
+}
+.auth-reset-done {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+/* Shown only once the server confirmed the email went out. */
+.auth-success {
+  display: flex;
+  gap: var(--sp-3);
+  padding: 14px var(--sp-4);
+  border: 1px solid color-mix(in srgb, var(--success) 35%, transparent);
+  border-radius: var(--radius-lg);
+  background: color-mix(in srgb, var(--success) 8%, transparent);
+}
+.auth-success svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--success);
+}
+.auth-success p {
+  margin: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-body);
+}
+.auth-success strong {
+  font-weight: 600;
+}
+
+/* ---- Server step (#91): which server does this account live on? ---- */
+.server-choice {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+}
+.server-choice-lede {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-md);
+  line-height: var(--lh-body);
+}
+.server-option {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px var(--sp-4);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+}
+.server-option-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+.server-option-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.server-option-title {
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+.server-option-hint {
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+  line-height: var(--lh-body);
+}
+/* The address an invite link is offering. Wraps rather than truncating: the
+   point of this step is that the URL can be read before saying yes to it. */
+.server-link-url {
+  display: block;
+  overflow-wrap: anywhere;
+  padding: var(--sp-3) 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+}
+.server-connect-row {
+  display: flex;
+  gap: 10px;
+}
+.server-connect-row > button {
+  flex: 1;
+}

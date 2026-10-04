@@ -18,6 +18,7 @@ import { LazyAvatar } from "./Face";
 import { MenuIcon } from "./MenuIcon";
 import { Spinner } from "./Spinner";
 import { ThemeToggle } from "./ThemeToggle";
+import "./welcome.css";
 
 /* Its own handle on the same chunk every other sign-in mount uses — the
    welcome screen must not drag the auth modal in just by rendering. */
@@ -501,7 +502,12 @@ export function VaultPicker() {
     const synced = isSyncedEntry(e);
     const tag = e.kind === "remote" && !e.path ? "Remote" : synced ? "Synced" : "Local";
     return (
-      <div className={`welcome-vault-row${opening === e.key ? " is-opening" : ""}`} key={e.key}>
+      <div
+        className={`welcome-vault-row${opening === e.key ? " is-opening" : ""}${
+          continueEntry?.key === e.key ? " is-current" : ""
+        }`}
+        key={e.key}
+      >
         <button
           className="welcome-vault-open"
           disabled={busy}
@@ -512,20 +518,22 @@ export function VaultPicker() {
           <span className="welcome-vault-icon" aria-hidden="true">
             {synced ? <CloudGlyph /> : <FolderGlyph />}
           </span>
-          <span className="welcome-vault-name" title={e.name}>
-            {e.name}
-          </span>
-          {/* The card the user clicked reports for itself. A single shared `busy`
-              flag only greyed every row out, which says "the list is disabled"
-              rather than "this one is opening" — and opening a vault is seconds
-              of work. */}
-          {opening === e.key ? (
-            <Spinner size="xs" tone="accent" className="welcome-vault-badge" />
-          ) : (
-            <span className="welcome-vault-badge">
-              <span className={`ws-badge ${synced ? "synced" : "local"}`}>{tag}</span>
+          <span className="welcome-vault-title">
+            <span className="welcome-vault-name" title={e.name}>
+              {e.name}
             </span>
-          )}
+            {/* The card the user clicked reports for itself. A single shared `busy`
+                flag only greyed every row out, which says "the list is disabled"
+                rather than "this one is opening" — and opening a vault is seconds
+                of work. */}
+            {opening === e.key ? (
+              <Spinner size="xs" tone="accent" className="welcome-vault-badge" />
+            ) : (
+              <span className="welcome-vault-badge">
+                <span className={`ws-badge ${synced ? "synced" : "local"}`}>{tag}</span>
+              </span>
+            )}
+          </span>
           <span className="welcome-vault-path">
             {opening === e.key
               ? "Opening…"
@@ -599,8 +607,7 @@ export function VaultPicker() {
             entries.map(renderEntry)
           ) : (
             <div className="welcome-vault-empty">
-              <strong>No vaults yet</strong>
-              Create one on the right, or open a folder of <code>.md</code> files you already
+              <strong>No vaults yet.</strong> Create one on the right, or open a folder of <code>.md</code> files you already
               have.
             </div>
           )}
@@ -654,9 +661,6 @@ export function VaultPicker() {
 
           {!inFlow && continueEntry && (
             <div className="welcome-continue">
-              <span className="welcome-action-icon" aria-hidden="true">
-                {continueSynced ? <CloudGlyph /> : <FolderGlyph />}
-              </span>
               <span className="welcome-continue-copy">
                 <span className="welcome-eyebrow">Continue where you left off</span>
                 <span className="welcome-continue-name">
@@ -744,7 +748,7 @@ export function VaultPicker() {
                   autoComplete="off"
                 />
                 <p className="new-vault-loc">
-                  Ask a teammate for it — Vault settings → Members.
+                  Ask a teammate for it: Vault settings → Members.
                 </p>
                 {joinError && <p className="error join-error">{joinError}</p>}
                 <div className="new-vault-buttons">
@@ -840,7 +844,7 @@ export function VaultPicker() {
                 transition={SPRING}
               >
                 <div className="welcome-action-card">
-                  <span className="welcome-action-icon is-primary" aria-hidden="true">
+                  <span className="welcome-action-icon" aria-hidden="true">
                     <PlusGlyph />
                   </span>
                   <span className="welcome-action-copy">
@@ -849,7 +853,7 @@ export function VaultPicker() {
                       A fresh folder seeded with a few starter notes.
                     </span>
                   </span>
-                  <button className="primary" disabled={busy} onClick={startNewVault}>
+                  <button className="ghost-pill" disabled={busy} onClick={startNewVault}>
                     Create
                   </button>
                 </div>
