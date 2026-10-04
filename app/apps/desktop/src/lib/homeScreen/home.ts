@@ -9,7 +9,8 @@ import type { VaultPeer } from "../presence/roster";
 /** How many recent notes the home screen lists. */
 export const RECENT_LIMIT = 6;
 
-/** Folder companions carry presentation for a folder; they are not notes. */
+/** Folder companions carry presentation for a folder; they are not notes. The
+ *  Rust query already skips them; this is the belt to that brace. */
 const NON_NOTE_KINDS = new Set(["folder-presentation"]);
 
 export interface RecentRow {
@@ -90,17 +91,19 @@ export function liveNotes(
   const pathByDoc = new Map<string, string>();
   for (const [path, docId] of Object.entries(docIdByPath)) pathByDoc.set(docId, path);
 
-  const byPath = new Map<string, Set<string>>();
+  // Keyed by userId, not name: two teammates can share a display name, and one
+  // person on two devices is still one person.
+  const byPath = new Map<string, Map<string, string>>();
   for (const p of peers) {
     if (p.stale || !p.docId) continue;
     const path = pathByDoc.get(p.docId);
     if (!path) continue;
-    let names = byPath.get(path);
-    if (!names) byPath.set(path, (names = new Set()));
-    names.add(p.name);
+    let people = byPath.get(path);
+    if (!people) byPath.set(path, (people = new Map()));
+    people.set(p.userId, p.name);
   }
   return [...byPath.entries()]
-    .map(([path, names]) => ({ path, label: noteLabel(path), names: [...names].sort() }))
+    .map(([path, people]) => ({ path, label: noteLabel(path), names: [...people.values()].sort() }))
     .sort((a, b) => b.names.length - a.names.length || a.label.localeCompare(b.label));
 }
 

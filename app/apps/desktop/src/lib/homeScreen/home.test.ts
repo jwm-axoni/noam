@@ -110,6 +110,17 @@ describe("liveNotes", () => {
     expect(out).toEqual([]);
   });
 
+  it("keeps two teammates who share a display name apart", () => {
+    const out = liveNotes(
+      [
+        peer({ userId: "a", name: "Sam", docId: "doc-plan" }),
+        peer({ userId: "b", name: "Sam", docId: "doc-plan" }),
+      ],
+      docIdByPath,
+    );
+    expect(out[0].names).toEqual(["Sam", "Sam"]);
+  });
+
   it("counts a person once even with two devices in the same note", () => {
     const out = liveNotes(
       [

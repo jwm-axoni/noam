@@ -3,9 +3,17 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const watcher = vi.hoisted(() => ({ emit: null as null | ((c: { path: string; kind: string }[]) => void) }));
+
 vi.mock("../lib/ipc", () => ({
   listRecentNotes: vi.fn(),
   isVaultMismatch: () => false,
+  onFilesChanged: vi.fn(async (cb: (c: { path: string; kind: string }[]) => void) => {
+    watcher.emit = cb;
+    return () => {
+      watcher.emit = null;
+    };
+  }),
 }));
 
 import * as ipc from "../lib/ipc";
@@ -111,6 +119,36 @@ describe("HomeScreen", () => {
       useStore.setState({ titles: [{ id: "9", path: "New.md", title: "New" }] });
     });
     expect(ipc.listRecentNotes).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-reads recents after a content-only save to a note", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      await render();
+      expect(ipc.listRecentNotes).toHaveBeenCalledTimes(1);
+      // A non-note file is ignored; a burst of note saves is one re-read.
+      act(() => watcher.emit!([{ path: "attachments/a.png", kind: "modified" }]));
+      act(() => watcher.emit!([{ path: "Release notes.md", kind: "modified" }]));
+      act(() => watcher.emit!([{ path: "Release notes.md", kind: "modified" }]));
+      await act(async () => {
+        vi.advanceTimersByTime(1000);
+      });
+      expect(ipc.listRecentNotes).toHaveBeenCalledTimes(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("renders a card for every note teammates are in", async () => {
+    const peer = (userId: string, name: string, docId: string) =>
+      ({ userId, docId, name, color: "#2981fb", status: "online", lastSeenAt: 0, stale: false }) as State["vaultPresence"][number];
+    useStore.setState({
+      syncEnabled: true,
+      docIdByPath: { "A.md": "d-a", "B.md": "d-b", "C.md": "d-c" },
+      vaultPresence: [peer("1", "Ann", "d-a"), peer("2", "Bo", "d-b"), peer("3", "Cy", "d-c")],
+    });
+    await render();
+    expect(container.querySelectorAll(".home-live-card")).toHaveLength(3);
   });
 
   it("shows teammates live in a note only while synced", async () => {

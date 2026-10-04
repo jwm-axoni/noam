@@ -109,7 +109,7 @@ pub struct RecentNote {
     pub title: String,
     /// Unix seconds, as stored in `notes.mtime`.
     pub mtime: i64,
-    /// `noam_kind` from frontmatter, so the UI can drop folder companions.
+    /// `noam_kind` from frontmatter (folder companions are already skipped).
     pub kind: Option<String>,
 }
 
@@ -1462,25 +1462,36 @@ impl Index {
     /// every watcher batch and compared row by row, so an mtime there would
     /// replace the whole array (and re-derive the sidebar) on every save.
     pub fn list_recent_notes(&self, limit: u32) -> AppResult<Vec<RecentNote>> {
+        // Folder companions are skipped BEFORE the limit (not by a SQL LIMIT the
+        // UI filters afterwards), or a burst of folder-presentation edits could
+        // push every real note out of the list. Rows stream newest first and
+        // the loop stops at `limit`, so this reads only as far as it must.
         let mut stmt = self.conn.prepare(
             "SELECT id, path, title, mtime, frontmatter FROM notes
-             ORDER BY mtime DESC, path ASC LIMIT ?1",
+             ORDER BY mtime DESC, path ASC",
         )?;
-        let rows = stmt.query_map(params![limit], |r| {
+        let mut rows = stmt.query([])?;
+        let mut out = Vec::new();
+        while out.len() < limit as usize {
+            let Some(r) = rows.next()? else { break };
             let frontmatter = r
                 .get::<_, Option<String>>(4)?
                 .and_then(|value| serde_json::from_str::<serde_json::Value>(&value).ok());
-            Ok(RecentNote {
+            let kind = frontmatter
+                .as_ref()
+                .and_then(|value| frontmatter_string(value, "noam_kind"));
+            if kind.as_deref() == Some("folder-presentation") {
+                continue;
+            }
+            out.push(RecentNote {
                 id: r.get(0)?,
                 path: r.get(1)?,
                 title: r.get::<_, Option<String>>(2)?.unwrap_or_default(),
                 mtime: r.get::<_, Option<i64>>(3)?.unwrap_or(0),
-                kind: frontmatter
-                    .as_ref()
-                    .and_then(|value| frontmatter_string(value, "noam_kind")),
-            })
-        })?;
-        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+                kind,
+            });
+        }
+        Ok(out)
     }
 
     /// Every graph node from the derived SQLite index in one pass. This reads
@@ -2767,6 +2778,32 @@ mod tests {
         assert_eq!(paths, ["New.md", "Mid.md"]);
         assert_eq!(recent[0].mtime, 300);
         assert_eq!(recent[0].title, "New.md");
+    }
+
+    #[test]
+    fn list_recent_notes_skips_folder_companions_before_the_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let v = tmp.path().to_path_buf();
+        write_note(&v, "Real.md", "# Real\n").unwrap();
+        for dir in ["A", "B", "C"] {
+            write_note(
+                &v,
+                &format!("{dir}/_noam-folder.md"),
+                "---\nnoam_kind: folder-presentation\n---\n",
+            )
+            .unwrap();
+        }
+        let idx = Index::open(&v).unwrap();
+        idx.rebuild(&v).unwrap();
+        // The companions are the newest rows; the real note is older than all.
+        idx.conn.execute("UPDATE notes SET mtime = 100 WHERE path = 'Real.md'", []).unwrap();
+        idx.conn
+            .execute("UPDATE notes SET mtime = 500 WHERE path LIKE '%_noam-folder.md'", [])
+            .unwrap();
+
+        let recent = idx.list_recent_notes(2).unwrap();
+        let paths: Vec<_> = recent.iter().map(|n| n.path.as_str()).collect();
+        assert_eq!(paths, ["Real.md"]);
     }
 
     #[test]

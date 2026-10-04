@@ -12,6 +12,9 @@ import { presenceV1Enabled } from "../lib/presence/flag";
 import { useStore } from "../store";
 import "./home.css";
 
+/** Past the egest (300ms) and watcher (150ms) debounces, so the index has the write. */
+const REFRESH_DELAY_MS = 500;
+
 export interface HomeScreenProps {
   /** Open (or focus) the Search panel — the same path as ⌘F. */
   onSearch: () => void;
@@ -35,8 +38,8 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
   const organizations = useStore((s) => s.organizations);
   const syncEnabled = useStore((s) => s.syncEnabled);
   const switching = useStore((s) => s.switchingVault);
-  // `titles` is patched on every create/rename/delete, so it doubles as the
-  // "the vault's notes changed" signal that re-reads the recent list.
+  // `titles` is patched on every create/rename/delete; a re-read on it covers
+  // the moves that the files-changed listener below would see only as paths.
   const titles = useStore((s) => s.titles);
   const peers = useStore((s) => s.vaultPresence);
   const docIdByPath = useStore((s) => s.docIdByPath);
@@ -44,14 +47,38 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
   const [recent, setRecent] = useState<ipc.RecentNote[] | null>(null);
   const [now, setNow] = useState(() => Date.now());
 
+  // Bumped (debounced) on every watcher batch that touches a note, so a save
+  // that changes no title — a teammate typing, an external editor — still
+  // re-orders the list. The delay lets the index catch up with the write.
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    let timer: number | undefined;
+    let unlisten: (() => void) | undefined;
+    let live = true;
+    void ipc
+      .onFilesChanged((changes) => {
+        if (!changes.some((c) => /\.(md|html?)$/i.test(c.path))) return;
+        window.clearTimeout(timer);
+        timer = window.setTimeout(() => setRevision((r) => r + 1), REFRESH_DELAY_MS);
+      })
+      .then((fn) => {
+        if (live) unlisten = fn;
+        else fn();
+      })
+      .catch((e) => console.error("home: files-changed listener failed", e));
+    return () => {
+      live = false;
+      window.clearTimeout(timer);
+      unlisten?.();
+    };
+  }, []);
+
   const epoch = vault?.epoch;
   useEffect(() => {
     if (epoch == null) return;
     let live = true;
-    // Ask for a few extra so folder companions filtered out below don't
-    // leave the list short.
     ipc
-      .listRecentNotes(RECENT_LIMIT + 4, epoch)
+      .listRecentNotes(RECENT_LIMIT, epoch)
       .then((rows) => {
         if (!live) return;
         setRecent(rows);
@@ -63,7 +90,7 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
     return () => {
       live = false;
     };
-  }, [epoch, titles]);
+  }, [epoch, titles, revision]);
 
   // Keep "5 min ago" honest while the screen sits open.
   useEffect(() => {
@@ -136,7 +163,7 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
 
         {live.length > 0 && (
           <div className="home-live" aria-label="Live now">
-            {live.slice(0, 2).map((n) => (
+            {live.map((n) => (
               <button
                 key={n.path}
                 type="button"
