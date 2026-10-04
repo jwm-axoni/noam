@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AskBackend, AskResult } from "../backend";
 import { AskKeyMissingError } from "../backend";
 import { pickRelated, rankHits, searchTermsFor } from "../context";
-import { ask } from "../session";
+import { ask, historyOf } from "../session";
 import { STALE_TEXT, UNAVAILABLE_TEXT, pendingFor, useAskStore } from "../store";
 
 vi.mock("../../ipc", () => ({}));
@@ -76,6 +76,19 @@ describe("ask()", () => {
     expect(text.slice(p.from, p.to)).toBe("fifty");
   });
 
+  it("never resolves proposals against a different note opened while Claude was answering", async () => {
+    let open = { docId: "doc-a", text: NOTE };
+    const backend: AskBackend = {
+      run: async () => {
+        open = { docId: "doc-b", text: NOTE }; // same anchor text, different note
+        return { text: "", proposals: [{ title: "Fewer", anchor: "fifty", replacement: "twenty", mode: "replace" }], rejectedCalls: 0, stopReason: "tool_use" };
+      },
+    };
+    await ask("Tighten", "suggest", { ...deps(backend), liveNote: () => open });
+    expect(useAskStore.getState().proposals).toHaveLength(0);
+    expect(useAskStore.getState().turns[1].dropped).toEqual(['"Fewer" was skipped: it was written for a note that is no longer open.']);
+  });
+
   it("reports a failure on the turn instead of throwing", async () => {
     const backend: AskBackend = { run: async () => { throw new AskKeyMissingError(); } };
     await ask("Hi", "ask", deps(backend));
@@ -107,6 +120,28 @@ describe("ask()", () => {
     expect(req.history).toEqual([
       { role: "user", text: "first" },
       { role: "assistant", text: "first answer" },
+    ]);
+  });
+});
+
+describe("historyOf", () => {
+  it("leaves out a question whose answer failed, so it is not asked again", async () => {
+    await ask("first", "ask", deps({ run: async () => { throw new Error("boom"); } }));
+    const backend = fakeBackend({ text: "second answer" });
+    await ask("second", "ask", deps(backend));
+    const [req] = (backend.run as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(req.history).toEqual([]);
+    expect(req.question).toBe("second");
+  });
+
+  it("keeps a proposals-only answer as a short placeholder", () => {
+    const t = (role: "user" | "assistant", text: string, status: "done" | "error" = "done", proposalIds?: string[]) =>
+      ({ id: Math.random().toString(), role, text, status, proposalIds });
+    expect(
+      historyOf([t("user", "a"), t("assistant", "", "done", ["p1", "p2"]), t("user", "b"), t("assistant", "x", "error"), t("user", "c")]),
+    ).toEqual([
+      { role: "user", text: "a" },
+      { role: "assistant", text: "(Proposed 2 edits.)" },
     ]);
   });
 });

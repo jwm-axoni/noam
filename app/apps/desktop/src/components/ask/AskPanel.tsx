@@ -193,7 +193,12 @@ function AssistantCard({ turn, onOpenNote }: { turn: AskTurn; onOpenNote: (path:
       useAskStore.setState({ notice: "Open a note to insert into it." });
       return;
     }
-    addProposals([caretProposal(live.docId, live.caret, turn.text)]);
+    const p = caretProposal(live.docId, live.text, live.caret, turn.text);
+    if (!p) {
+      useAskStore.setState({ notice: "Couldn't pin that cursor position. Move the cursor next to some distinctive text and try again." });
+      return;
+    }
+    addProposals([p]);
   };
   return (
     <article className={`ask-card${turn.status === "error" ? " ask-card--error" : ""}`} aria-busy={turn.status === "streaming"}>

@@ -117,7 +117,34 @@ export function resolveProposal(
 }
 
 /** A suggestion for inserting `text` at a caret position (the "Insert" action). */
-export function caretProposal(docId: string, pos: number, text: string, now = Date.now()): AskProposal {
+const CARET_ANCHOR_MIN = 12;
+const CARET_ANCHOR_MAX = 400;
+
+/**
+ * The shortest run of text ending at `pos` that occurs exactly once in `doc`,
+ * so a cursor position can be re-found by text after other people type above
+ * it, the same way a model's anchor is. Null when nothing up to
+ * `CARET_ANCHOR_MAX` characters back is unique.
+ */
+export function caretAnchor(doc: string, pos: number): string | null {
+  const limit = Math.min(pos, CARET_ANCHOR_MAX);
+  if (limit === 0) return null;
+  for (let len = Math.min(CARET_ANCHOR_MIN, limit); ; len = Math.min(len * 2, limit)) {
+    const slice = doc.slice(pos - len, pos);
+    if (occurrences(doc, slice).length === 1) return slice;
+    if (len === limit) return null;
+  }
+}
+
+/**
+ * "Insert at cursor" as a suggestion. The position is pinned by the text just
+ * before it (`caretAnchor`), never by the raw offset, so edits above it move it
+ * along with its text. Position 0 needs no anchor: it means the top of the
+ * note. Null when the cursor sits somewhere no nearby text identifies.
+ */
+export function caretProposal(docId: string, doc: string, pos: number, text: string, now = Date.now()): AskProposal | null {
+  const anchor = pos === 0 ? "" : caretAnchor(doc, pos);
+  if (anchor === null) return null;
   return {
     id: nextId(now),
     docId,
@@ -130,26 +157,23 @@ export function caretProposal(docId: string, pos: number, text: string, now = Da
     createdAt: now,
     title: "Insert answer",
     state: "pending",
-    anchor: "",
+    anchor,
     mode: "insert_after",
   };
 }
 
 /**
- * Where the proposal applies in `doc` NOW. The stored range wins when the text
- * there is still what was proposed against; otherwise the anchor is searched
- * for again. Null means stale.
+ * Where the proposal applies in `doc` NOW. For a replace, the stored range wins
+ * when the text there is still what was proposed against; otherwise (and for
+ * every insert) the anchor is searched for again. Null means stale.
  */
 export function locateProposal(doc: string, p: AskProposal): Located | null {
   if (p.mode === "insert_after") {
-    if (!p.anchor) {
-      // A caret insert has no anchor to re-find; it lands where it was, clamped.
-      const pos = Math.min(p.from, doc.length);
-      return { from: pos, to: pos };
-    }
-    if (p.from >= p.anchor.length && doc.slice(p.from - p.anchor.length, p.from) === p.anchor) {
-      return { from: p.from, to: p.from };
-    }
+    // Only a caret insert at the very top of the note has no anchor.
+    if (!p.anchor) return p.from === 0 ? { from: 0, to: 0 } : null;
+    // Always by text: the stored offset is stale as soon as anyone types above
+    // it, and a copy of the anchor pasted at that offset must not be mistaken
+    // for the original.
     const at = locateAnchor(doc, p.anchor);
     return typeof at === "string" ? null : { from: at.to, to: at.to };
   }

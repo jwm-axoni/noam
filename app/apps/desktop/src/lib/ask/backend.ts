@@ -59,9 +59,16 @@ export class AskKeyMissingError extends Error {
   }
 }
 
+/** The vault changed while context was being gathered; nothing was sent. */
+export class AskVaultChangedError extends Error {
+  constructor() {
+    super("The vault changed while gathering context, so nothing was sent. Ask again.");
+  }
+}
+
 /** Plain-language text for a failed request. Never echoes the key. */
 export function describeAskError(err: unknown): string {
-  if (err instanceof AskKeyMissingError) return err.message;
+  if (err instanceof AskKeyMissingError || err instanceof AskVaultChangedError) return err.message;
   if (err instanceof Anthropic.AuthenticationError) return "Claude rejected the API key. Check it under Change key.";
   if (err instanceof Anthropic.PermissionDeniedError) return "This API key isn't allowed to use that model.";
   if (err instanceof Anthropic.RateLimitError) return "Claude is rate limiting this key. Try again in a moment.";

@@ -6,6 +6,7 @@ import type { EditorView } from "@codemirror/view";
 import { getActiveNote } from "../editor/activeView";
 import * as ipc from "../ipc";
 import { useStore } from "../../store";
+import { AskVaultChangedError } from "./backend";
 import { MAX_RELATED_NOTES, type AskContext, type ContextNote } from "./prompt";
 
 /**
@@ -64,15 +65,27 @@ export function liveEditorNote(): { docId: string; path: string; text: string; s
   };
 }
 
+/**
+ * Everything is pinned to the vault that was open when the question was
+ * asked: reads carry its epoch (Rust refuses them once another vault is open)
+ * and the epoch is re-checked after every await, so one vault's note can never
+ * be sent alongside another vault's related notes.
+ */
 export async function gatherAskContext(question: string): Promise<AskContext> {
+  const epoch = useStore.getState().vault?.epoch ?? null;
+  const pinned = () => {
+    if ((useStore.getState().vault?.epoch ?? null) !== epoch) throw new AskVaultChangedError();
+  };
   const live = liveEditorNote();
   const backlinks = useStore.getState().backlinks;
   const terms = searchTermsFor(question);
   const hits = rankHits(await Promise.all(terms.map((t) => ipc.searchNotes(t).catch(() => []))));
+  pinned();
   const paths = pickRelated(live?.path ?? null, backlinks, hits);
   const related: ContextNote[] = [];
   for (const path of paths) {
-    const text = await ipc.readNote(path).catch(() => null);
+    const text = await ipc.readNote(path, epoch).catch(() => null);
+    pinned();
     if (text) related.push({ path, text });
   }
   return {

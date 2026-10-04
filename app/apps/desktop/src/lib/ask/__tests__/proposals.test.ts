@@ -92,10 +92,21 @@ describe("accepting against a document that moved on", () => {
     expect(apply(NOTE.replace("- Pricing", "- Cost"), ins)).toBeNull();
   });
 
-  it("a caret insert lands at its position, clamped to the document", () => {
-    const c = caretProposal("doc-1", 2, "XY");
-    expect(apply("abcd", c)).toBe("abXYcd");
-    expect(apply("a", c)).toBe("aXY");
+  it("a caret insert follows the text before it when someone types above", () => {
+    const doc = "Intro line\nOwner: Sam\nRest of the note\n";
+    const pos = doc.indexOf("\nRest");
+    const c = caretProposal("doc-1", doc, pos, " (backup: Ana)")!;
+    expect(apply(doc, c)).toBe(doc.replace("Sam", "Sam (backup: Ana)"));
+    const edited = `A teammate's new line\n${doc}`;
+    expect(apply(edited, c)).toBe(edited.replace("Sam", "Sam (backup: Ana)"));
+    // The text that pinned it is gone: refused, not dropped at the old offset.
+    expect(apply(doc.replace("Owner: Sam", "Owner: Kim"), c)).toBeNull();
+  });
+
+  it("a caret insert at the top needs no anchor; one with no distinctive text before it is refused", () => {
+    const top = caretProposal("doc-1", "abc", 0, "X")!;
+    expect(apply("zzabc", top)).toBe("Xzzabc");
+    expect(caretProposal("doc-1", "abab", 2, "X")).toBeNull();
   });
 });
 

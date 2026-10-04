@@ -27,8 +27,24 @@ export function stopAsking(): void {
   controller?.abort();
 }
 
-function historyOf(turns: AskTurn[]): Turn[] {
-  return turns.filter((t) => t.status === "done" && t.text.trim()).map((t) => ({ role: t.role, text: t.text }));
+/**
+ * The conversation so far as COMPLETE exchanges only: a question whose answer
+ * failed or was stopped is left out with its answer, so it is never resent
+ * (and answered again) glued to the next question.
+ */
+export function historyOf(turns: AskTurn[]): Turn[] {
+  const out: Turn[] = [];
+  for (let i = 0; i < turns.length - 1; i++) {
+    const q = turns[i];
+    const a = turns[i + 1];
+    if (q.role !== "user" || a.role !== "assistant" || a.status !== "done" || !q.text.trim()) continue;
+    const n = a.proposalIds?.length ?? 0;
+    const answer = a.text.trim() || (n ? `(Proposed ${n} edit${n === 1 ? "" : "s"}.)` : "");
+    if (!answer) continue;
+    out.push({ role: "user", text: q.text }, { role: "assistant", text: answer });
+    i++;
+  }
+  return out;
 }
 
 export async function ask(question: string, mode: AskMode, deps: AskDeps): Promise<void> {
@@ -36,6 +52,9 @@ export async function ask(question: string, mode: AskMode, deps: AskDeps): Promi
   const trimmed = question.trim();
   if (!trimmed || store.busy) return;
   const history = historyOf(store.turns);
+  // The note the question is about, captured before anything awaits: proposals
+  // are resolved only against THIS note, never whatever is open when they land.
+  const subject = deps.liveNote()?.docId ?? null;
   store.setBusy(true);
   store.pushTurn({ id: turnId(), role: "user", text: trimmed, status: "done" });
   const answerId = turnId();
@@ -56,6 +75,10 @@ export async function ask(question: string, mode: AskMode, deps: AskDeps): Promi
       for (const input of result.proposals) {
         if (!live) {
           dropped.push(`"${input.title}" was skipped: no note is open.`);
+          continue;
+        }
+        if (live.docId !== subject) {
+          dropped.push(`"${input.title}" was skipped: it was written for a note that is no longer open.`);
           continue;
         }
         const resolved = resolveProposal(live.text, live.docId, input, deps.now?.() ?? Date.now());
