@@ -31,12 +31,13 @@ describe("HomeScreen", () => {
   const initial = useStore.getState();
   const onSearch = vi.fn();
   const onRunWorkflow = vi.fn();
+  const onAsk = vi.fn();
   const createNoteIn = vi.fn(async () => null);
   const openNoteByPath = vi.fn(async () => {});
 
   async function render() {
     await act(async () => {
-      root.render(createElement(HomeScreen, { onSearch, onRunWorkflow }));
+      root.render(createElement(HomeScreen, { onSearch, onRunWorkflow, onAsk }));
     });
   }
 
@@ -90,20 +91,20 @@ describe("HomeScreen", () => {
     expect(openNoteByPath).toHaveBeenCalledWith("Product/Launch plan.md");
   });
 
-  it("wires the quick actions to the shared create, search and workflow paths", async () => {
+  it("wires the quick actions to the shared create, search, workflow and Ask paths", async () => {
     await render();
     const actions = [...container.querySelectorAll<HTMLButtonElement>(".home-action")];
     expect(actions.map((a) => a.querySelector("span")?.textContent)).toEqual([
       "New note",
       "Search notes",
       "Run a workflow",
+      "Ask about this vault",
     ]);
-    act(() => actions[0].click());
-    act(() => actions[1].click());
-    act(() => actions[2].click());
+    for (const a of actions) act(() => a.click());
     expect(createNoteIn).toHaveBeenCalledWith("");
     expect(onSearch).toHaveBeenCalledTimes(1);
     expect(onRunWorkflow).toHaveBeenCalledTimes(1);
+    expect(onAsk).toHaveBeenCalledTimes(1);
   });
 
   it("shows an empty state for a vault with no notes", async () => {

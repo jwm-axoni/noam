@@ -47,6 +47,7 @@ export const RESERVED_SHORTCUTS: ReadonlySet<string> = new Set([
   "mod+s", // flush pending writes
   "mod+g", // graph
   "mod+f", // search
+  "mod+j", // Ask panel
   "mod+r", // reload
   "mod+e", // cycle view mode
   "mod+shift+p", // the action picker itself
