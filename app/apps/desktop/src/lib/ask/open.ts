@@ -17,8 +17,12 @@ export function openAskPanel(): void {
   useAskStore.getState().requestFocus();
 }
 
-/** Open the Review panel the same way, without toggling it closed. */
-export function openReviewPanel(): void {
+/**
+ * Open the Review panel the same way, without toggling it closed. With an id,
+ * that proposal becomes Review's active item.
+ */
+export function openReviewPanel(id?: string): void {
+  if (id) useAskStore.getState().requestReview(id);
   const { layout, dispatch } = useLayoutStore.getState();
   const found = findPanelTab(layout, "review");
   if (found) dispatch({ type: "activate-tab", groupId: found.groupId, tabId: found.tab.id });

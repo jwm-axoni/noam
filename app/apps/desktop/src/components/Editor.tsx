@@ -689,7 +689,7 @@ export function Editor() {
           aiSuggestions({
             accept: (id) => void useAskStore.getState().accept(id),
             reject: (id) => useAskStore.getState().reject(id),
-            review: () => openReviewPanel(),
+            review: (id) => openReviewPanel(id),
           }),
           selectionAskHandler.of(() => openAskPanel()),
           keymap.of(readOnlyGuardedKeymap(yUndoManagerKeymap)),

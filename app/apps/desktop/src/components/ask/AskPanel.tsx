@@ -397,7 +397,7 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
             <option value="suggest">Suggest edits</option>
           </select>
           <span className="ask-composer-spacer" />
-          <button type="button" className="ask-btn ask-btn--ghost" onClick={openReviewPanel}>
+          <button type="button" className="ask-btn ask-btn--ghost" onClick={() => openReviewPanel()}>
             Review
           </button>
           {busy ? (

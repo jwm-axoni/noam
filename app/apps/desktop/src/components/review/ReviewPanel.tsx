@@ -51,6 +51,7 @@ export function ReviewPanel(_props: PanelBodyProps) {
   const accept = useAskStore((s) => s.accept);
   const reject = useAskStore((s) => s.reject);
   const reveal = useAskStore((s) => s.reveal);
+  const reviewRequest = useAskStore((s) => s.reviewRequest);
   return (
     <ReviewSurface
       suggestions={suggestions}
@@ -61,6 +62,7 @@ export function ReviewPanel(_props: PanelBodyProps) {
       onDecision={live ? (id, how) => (how === "accept" ? void accept(id) : reject(id)) : noop}
       onReveal={live ? (id) => void reveal(id) : noop}
       onResolveConflict={noop}
+      selectRequest={live ? reviewRequest : null}
     />
   );
 }

@@ -79,4 +79,22 @@ describe("ReviewPanel", () => {
     useAskStore.getState().reset();
     useAskStore.getState().bindEditor(null);
   });
+
+  it("Open in Review on one proposal makes that one the active card", async () => {
+    const doc = "The beta opens to fifty teams in May.";
+    const a = resolveProposal(doc, "doc-1", { title: "Fewer teams", anchor: "fifty", replacement: "twenty", mode: "replace" }) as AskProposal;
+    const b = resolveProposal(doc, "doc-1", { title: "Later month", anchor: "May", replacement: "June", mode: "replace" }) as AskProposal;
+    useAskStore.getState().reset();
+    useAskStore.getState().addProposals([a, b]);
+    useStore.setState({ openNote: { path: "Launch.md", id: "doc-1", title: "Launch" } });
+    await act(async () => root.render(createElement(ReviewPanel, props)));
+    const active = () => container.querySelector('.review-card[aria-current="true"]')?.getAttribute("data-suggestion-id");
+    expect(active()).toBe(a.id);
+    await act(async () => useAskStore.getState().requestReview(b.id));
+    expect(active()).toBe(b.id);
+    await act(async () => useAskStore.getState().requestReview(a.id));
+    expect(active()).toBe(a.id);
+    useStore.setState({ openNote: null });
+    useAskStore.getState().reset();
+  });
 });

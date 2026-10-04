@@ -58,10 +58,13 @@ interface AskStore {
   notice: string | null;
   /** Bumped by `reset`, so an answer still in flight from before is dropped. */
   generation: number;
+  /** The proposal Review should make active ("Open in Review" on one pill). */
+  reviewRequest: { id: string; tick: number } | null;
 
   setMode: (mode: AskMode) => void;
   setDraft: (draft: string) => void;
   requestFocus: () => void;
+  requestReview: (id: string) => void;
   /** The live editor binds both; passing null unbinds. */
   bindEditor: (binding: { applier: ProposalApplier; revealer: ProposalRevealer } | null) => void;
   reveal: (id: string) => boolean;
@@ -91,10 +94,12 @@ export const useAskStore = create<AskStore>((set, get) => ({
   revealer: noReveal,
   notice: null,
   generation: 0,
+  reviewRequest: null,
 
   setMode: (mode) => set({ mode }),
   setDraft: (draft) => set({ draft }),
   requestFocus: () => set((s) => ({ focusTick: s.focusTick + 1 })),
+  requestReview: (id) => set((s) => ({ reviewRequest: { id, tick: (s.reviewRequest?.tick ?? 0) + 1 } })),
   bindEditor: (binding) =>
     set(binding ? { applier: binding.applier, revealer: binding.revealer } : { applier: unavailable, revealer: noReveal }),
   reveal: (id) => {
@@ -136,7 +141,8 @@ export const useAskStore = create<AskStore>((set, get) => ({
     })),
 
   clearNotice: () => set({ notice: null }),
-  reset: () => set((s) => ({ turns: [], proposals: [], busy: false, notice: null, generation: s.generation + 1 })),
+  reset: () =>
+    set((s) => ({ turns: [], proposals: [], busy: false, notice: null, reviewRequest: null, generation: s.generation + 1 })),
   resetForVault: () => {
     get().reset();
     set({ draft: "" });
