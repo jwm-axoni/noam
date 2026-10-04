@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings, Account</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#a9c9f0;text-decoration:none}
+.btn{height:32px;padding:0 12px;border-radius:8px;border:1px solid rgba(255,255,255,.14);background:transparent;color:#ececea;font:inherit;font-size:12px;display:inline-flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;white-space:nowrap}
+.btn.pri{background:#ececea;color:#141413;border-color:#ececea;font-weight:600}
+.in{height:34px;border-radius:8px;border:1px solid rgba(255,255,255,.12);background:#1f1f1e;color:#ececea;padding:0 10px;font:inherit;font-size:13px;box-sizing:border-box;width:100%}
+.in:disabled{color:#8a8a87;background:transparent}
+.lbl{font-size:12px;color:#a3a3a0;margin-bottom:6px;display:block}
+.nav{width:240px;flex-shrink:0;border-right:1px solid rgba(255,255,255,.08);padding:14px 12px;box-sizing:border-box}
+.srch{height:32px;border-radius:8px;border:1px solid rgba(255,255,255,.08);display:flex;align-items:center;gap:8px;padding:0 10px;font-size:12px;color:#8a8a87;margin-bottom:6px}
+.ng{font-size:10px;color:#8a8a87;letter-spacing:.07em;padding:12px 10px 4px}
+.ni{display:flex;align-items:center;height:28px;padding:0 10px;border-radius:6px;font-size:13px;color:#a3a3a0}
+.ni.on{background:#2a2a29;color:#ececea}
+.main{flex:1;padding:30px 48px;overflow:hidden;display:flex;gap:48px}
+.h1{font-size:20px;font-weight:700;margin-bottom:14px}
+.h2{font-size:15px;font-weight:600;margin:0 0 6px}
+.rd{font-size:12px;color:#8a8a87;line-height:1.5}
+.st{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:9px;border:1px solid rgba(255,255,255,.08);margin-top:6px;font-size:13px}
+.st.on{border-color:#ececea}
+.tg{width:34px;height:20px;border-radius:999px;background:#3a3a38;position:relative;flex-shrink:0;border:0;padding:0}
+.tg::after{content:'';position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#a3a3a0}
+.tg.on{background:#5b9be6}.tg.on::after{left:16px;background:#fff}
+.sec{padding-bottom:20px;margin-bottom:20px;border-bottom:1px solid rgba(255,255,255,.06)}
+</style>
+</helmet>
+<div style="width:1200px;height:800px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;display:flex;flex-direction:column;border:1px solid rgba(255,255,255,.08)">
+<div style="height:52px;flex-shrink:0;display:flex;align-items:center;justify-content:space-between;padding:0 16px 0 22px;border-bottom:1px solid rgba(255,255,255,.08)"><span style="font-size:14px;font-weight:600">Settings <span style="color:#8a8a87;font-weight:400">· Noam Team</span></span><button aria-label="Close (Esc)" style="border:0;background:transparent;color:#a3a3a0;font-size:18px">×</button></div>
+<div style="flex:1;display:flex;min-height:0">
+<div class="nav">
+<div class="srch"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Search settings…</div>
+<div class="ng">OPTIONS</div>
+<div class="ni">General</div><div class="ni">Appearance</div><div class="ni">Interface</div><div class="ni">Editor</div>
+<div class="ng">VAULT</div>
+<div class="ni">Vaults</div><div class="ni">Import / Export</div><div class="ni">MCP</div><div class="ni">Versioning</div>
+<div class="ng">ACCOUNT</div>
+<div class="ni on">Profile</div><div class="ni on">Activity status</div><div class="ni on">Notifications</div><div class="ni on">Connection</div>
+<div class="ng">TEAM</div>
+<div class="ni">Members</div><div class="ni">Access</div><div class="ni">Billing</div>
+<div class="ng">APPLICATION</div>
+<div class="ni">Updates</div><div class="ni">About</div>
+</div>
+<div class="main">
+<div style="flex:1;min-width:0">
+<div class="h1">Profile</div>
+<div style="display:flex;align-items:center;gap:16px;margin-bottom:20px"><span style="width:56px;height:56px;border-radius:50%;background:#c9a0e8;color:#141413;font-size:18px;font-weight:600;display:inline-flex;align-items:center;justify-content:center">AR</span><div class="rd">Your avatar shows on your cursor and in People.</div></div>
+<div style="display:flex;flex-direction:column;gap:14px">
+<div><label class="lbl" for="dn">Display name</label><input class="in" id="dn" placeholder="Your name" value="Alex Rivera"></div>
+<div><label class="lbl" for="av">Avatar image URL</label><input class="in" id="av" placeholder="https://…/photo.jpg"><div class="rd" style="margin-top:6px">Paste a link to a photo. Leave blank to use your generated character avatar.</div></div>
+<div><label class="lbl" for="em">Email</label><input class="in" id="em" value="alex@example.com" disabled><div class="rd" style="margin-top:6px;color:#7fd1a6">Email confirmed ✓</div></div>
+</div>
+<button class="btn pri" style="margin-top:18px">Save changes</button>
+</div>
+<div style="flex:1;min-width:0">
+<div class="sec">
+<div class="h2">Activity status</div>
+<div class="rd">Your status shows next to your cursor and in People.</div>
+<div class="st on"><span style="width:8px;height:8px;border-radius:50%;background:#34a86e"></span>Online<span class="rd" style="margin-left:auto">Active and available</span></div>
+<div class="st"><span style="width:8px;height:8px;border-radius:50%;background:#d9a03f"></span>Away</div>
+<div class="st"><span style="width:8px;height:8px;border-radius:50%;background:#e5484d"></span>Busy<span class="rd" style="margin-left:auto">Please do not disturb</span></div>
+<div class="st"><span style="width:8px;height:8px;border-radius:50%;border:1.5px solid #8a8a87;box-sizing:border-box"></span>Invisible<span class="rd" style="margin-left:auto">Appear offline to teammates</span></div>
+</div>
+<div class="sec" style="display:flex;justify-content:space-between;gap:20px;align-items:center">
+<div><div class="h2">Mention chime</div><div class="rd">Play a sound when a teammate pings you.</div></div><button class="tg on" aria-pressed="true" aria-label="Mention chime"></button>
+</div>
+<div>
+<div class="h2">Connection</div>
+<label class="lbl" for="su" style="margin-top:10px">Server URL</label>
+<div style="display:flex;gap:8px"><input class="in" id="su" value="https://notes.example.com"><button class="btn">Save &amp; reconnect</button></div>
+<div class="rd" style="margin-top:6px">Your Noam server's address, currently <b style="color:#d9d9d6">notes.example.com</b>.</div>
+</div>
+</div>
+</div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1200,"height":800}}'>
+class Component extends DCLogic {
+renderVals() {
+return {};
+}
+}
+</script>
+</body>
+</html>

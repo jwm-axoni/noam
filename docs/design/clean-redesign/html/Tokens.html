@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Token changes</title>
+
+</head>
+<body>
+
+
+<link href="https://fonts.googleapis.com/css2?family=Radio+Canada+Big:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+.code{font-family:'JetBrains Mono',monospace;font-size:12px;color:#c9c9c6}
+.th{font-size:11px;letter-spacing:.06em;color:#8a8a87}
+.tr{display:grid;grid-template-columns:220px 1fr 1fr;align-items:center;gap:16px;height:44px;border-bottom:1px solid rgba(255,255,255,.06)}
+.sw{display:flex;align-items:center;gap:10px}
+.chip{width:28px;height:28px;border-radius:7px;border:1px solid rgba(255,255,255,.14);flex-shrink:0}
+.rule{display:flex;flex-direction:column;gap:4px;padding:16px 0;border-bottom:1px solid rgba(255,255,255,.06)}
+.rt{font-size:15px;font-weight:600;color:#ececea}
+.rd{font-size:13px;line-height:1.55;color:#a3a3a0}
+</style>
+
+<div style="width:1940px;height:860px;box-sizing:border-box;background:#1b1b1a;color:#ececea;font-family:'Radio Canada Big',system-ui,sans-serif;padding:48px 56px;display:flex;gap:64px">
+
+<div style="flex:1.1;display:flex;flex-direction:column">
+<div style="font-size:26px;font-weight:600">Retune the Graphite palette Noam already ships</div>
+<div style="font-size:14px;color:#a3a3a0;margin:8px 0 28px;max-width:720px;line-height:1.55">Settings → Appearance → Palette already offers Graphite (<span class="code">styles/theme-presets.css</span>). Today it is a cool, layered gray. This keeps the name and the slot and changes its dark values to a flat, hairline set. Light Graphite gets the same treatment in off-white.</div>
+<div class="tr" style="height:32px"><span class="th">TOKEN</span><span class="th">GRAPHITE DARK (TODAY)</span><span class="th">GRAPHITE DARK (PROPOSED)</span></div>
+<div class="tr"><span class="code">--bg-app</span><span class="sw"><span class="chip" style="background:#17191b"></span><span class="code">#17191b</span></span><span class="sw"><span class="chip" style="background:#1b1b1a"></span><span class="code">#1b1b1a</span></span></div>
+<div class="tr"><span class="code">--bg-surface</span><span class="sw"><span class="chip" style="background:#24272a"></span><span class="code">#24272a</span></span><span class="sw"><span class="chip" style="background:#1b1b1a"></span><span class="code">#1b1b1a · same as app</span></span></div>
+<div class="tr"><span class="code">--bg-subtle</span><span class="sw"><span class="chip" style="background:#1e2123"></span><span class="code">#1e2123</span></span><span class="sw"><span class="chip" style="background:#222221"></span><span class="code">#222221 · cards</span></span></div>
+<div class="tr"><span class="code">--bg-hover</span><span class="sw"><span class="chip" style="background:#2e3235"></span><span class="code">#2e3235</span></span><span class="sw"><span class="chip" style="background:#2a2a29"></span><span class="code">#2a2a29</span></span></div>
+<div class="tr"><span class="code">--text-primary</span><span class="sw"><span class="chip" style="background:#f0f1f2"></span><span class="code">#f0f1f2 cool</span></span><span class="sw"><span class="chip" style="background:#ececea"></span><span class="code">#ececea neutral</span></span></div>
+<div class="tr"><span class="code">--text-secondary</span><span class="sw"><span class="chip" style="background:#b0b4b7"></span><span class="code">#b0b4b7</span></span><span class="sw"><span class="chip" style="background:#a3a3a0"></span><span class="code">#a3a3a0</span></span></div>
+<div class="tr"><span class="code">--text-faint</span><span class="sw"><span class="chip" style="background:#5d6368"></span><span class="code">#5d6368</span></span><span class="sw"><span class="chip" style="background:#4a4a48"></span><span class="code">#4a4a48 · md markers</span></span></div>
+<div class="tr"><span class="code">--accent</span><span class="sw"><span class="chip" style="background:#a3a8ad"></span><span class="code">#a3a8ad gray</span></span><span class="sw"><span class="chip" style="background:#5b9be6"></span><span class="code">#5b9be6 · send, focus, links</span></span></div>
+<div class="tr"><span class="code">--border</span><span class="sw"><span class="chip" style="background:rgba(240,241,242,.1)"></span><span class="code">rgba(240,241,242,.10)</span></span><span class="sw"><span class="chip" style="background:rgba(255,255,255,.08)"></span><span class="code">rgba(255,255,255,.08)</span></span></div>
+<div class="tr"><span class="code">Heading colour setting</span><span class="code">Themed (default)</span><span class="code">Plain by default for Graphite</span></div>
+<div class="tr"><span class="code">Note font size setting</span><span class="code">16px · lh 1.65</span><span class="code">17px default · lh 1.7</span></div>
+<div class="tr"><span class="code">--shadow-sm / md</span><span class="code">on cards and panels</span><span class="code">none · floating menus only</span></div>
+<div class="tr" style="border-bottom:0"><span class="code">new: --suggest-*</span><span class="code">(none)</span><span class="sw"><span class="chip" style="background:rgba(52,168,110,.26)"></span><span class="code">insert-bg</span><span class="chip" style="background:#d9776f"></span><span class="code">delete-line</span></span></div>
+</div>
+
+<div style="flex:0.9;display:flex;flex-direction:column">
+<div style="font-size:26px;font-weight:600;margin-bottom:12px">Rules that make it read clean</div>
+<div class="rule"><div class="rt">One surface, hairline seams</div><div class="rd">Sidebar, editor and panel share one fill and are split by a 1px line. This flips DESIGN-BRIEF's "layered surfaces, not lines" for Graphite only; the other palettes keep layering.</div></div>
+<div class="rule"><div class="rt">Color means something or it isn't there</div><div class="rd">Green = proposed text, struck = what it replaces, blue = send/focus/link, presence colors on cursors. Chrome, icons and headings stay grayscale.</div></div>
+<div class="rule"><div class="rt">Shadow is a signal for "floating"</div><div class="rd">Only the selection toolbar, suggestion pill, slash menu and dialogs get a shadow. Cards on the page are flat with a hairline.</div></div>
+<div class="rule"><div class="rt">AI answers are cards, prompts are plain text</div><div class="rd">No chat bubbles. Each card carries at most three icon actions. Propose is the primary one and is the only path into the note.</div></div>
+<div class="rule"><div class="rt">Quiet chrome, bigger prose</div><div class="rd">Thin 1.6-stroke outline icons at secondary gray; body text up one step. The note out-weighs the app around it.</div></div>
+<div class="rule" style="border-bottom:0"><div class="rt">Where it lands in the repo</div><div class="rd"><span class="code">styles/theme-presets.css</span> (Graphite light + dark), <span class="code">styles/tokens.css</span> (<span class="code">--suggest-*</span>), <span class="code">lib/editor/theme.ts</span> (heading inks, size), <span class="code">components/review/review.css</span>, <span class="code">highlight-toolbar.css</span>, a new <span class="code">components/ask/</span> panel docked like People. <span class="code">AppearanceSettings.test.ts</span> already covers picking Graphite.</div></div>
+</div>
+
+</div>
+
+
+</body>
+</html>
