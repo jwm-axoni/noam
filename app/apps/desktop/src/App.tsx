@@ -43,6 +43,7 @@ import { revealWindowOnce } from "./lib/windowReveal";
 import type { ViewMode } from "./lib/editor/viewMode";
 import { createViewModeShortcutHandler } from "./lib/editor/viewModeShortcut";
 import { matchGlobalShortcut } from "./lib/globalShortcuts";
+import { openAskPanel } from "./lib/ask/open";
 import { platformClass } from "./lib/platform";
 import { setSlashWorkflowSource } from "./lib/editor/slash";
 import {
@@ -1139,6 +1140,11 @@ export default function App() {
         if (presenceV1Enabled()) togglePanel("presence");
         return;
       }
+      if (globalShortcut === "ask") {
+        e.preventDefault();
+        openAskPanel();
+        return;
+      }
       // A workflow's own `shortcut`. Built-ins are matched FIRST and reserved
       // combinations never bind (see `components/workflows/shortcuts.ts`), so a
       // vault full of downloaded workflows cannot take ⌘S away from anyone.
@@ -1370,6 +1376,7 @@ export default function App() {
               <HomeScreen
                 onSearch={openSearchPanel}
                 onRunWorkflow={() => setActionPickerOpen(true)}
+                onAsk={openAskPanel}
               />
             )}
           </div>

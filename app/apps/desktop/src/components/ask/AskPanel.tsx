@@ -405,10 +405,18 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
     if (el) el.scrollTop = el.scrollHeight;
   }, [turns.length, lastText]);
 
-  // The selection toolbar's Ask button wants the cursor here.
+  // The selection toolbar's Ask button (and the home screen, and ⌘J) want the
+  // cursor here. A request made while the composer is not mounted yet (the
+  // keychain read still loading, or the key setup showing) stays pending until
+  // it is, instead of being dropped.
+  const focusHandled = useRef(0);
   useEffect(() => {
-    if (visible && focusTick) inputRef.current?.focus();
-  }, [visible, focusTick]);
+    if (!visible || !focusTick || focusTick === focusHandled.current) return;
+    const el = inputRef.current;
+    if (!el) return;
+    el.focus();
+    focusHandled.current = focusTick;
+  }, [visible, focusTick, keyState, changingKey]);
 
   const send = (text = draft, m: AskMode = mode) => {
     if (!text.trim() || busy || !deps) return;
