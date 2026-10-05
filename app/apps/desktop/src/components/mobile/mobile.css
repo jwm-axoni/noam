@@ -474,11 +474,18 @@
    would sit right under the top bar's own ⋯; the "+" icon slot and the cover
    chips only make sense with a pointer that can hover to reveal them. */
 .mobile-shell .editor-note-actions,
-.mobile-shell .presentation-icon-button[aria-label="Add icon"],
+.mobile-shell .presentation-anchor:has(> .presentation-icon-button[aria-label="Add icon"]),
 .mobile-shell .note-cover-add-row {
   display: none;
 }
 
 .mobile-shell {
   --inline-title-gap: var(--sp-2);
+}
+
+/* Desktop reveals "Add property" on hover; a finger never hovers, so the
+   phone shows it, quietly, instead of leaving an invisible gap. */
+.mobile-shell .inline-title-add {
+  opacity: 0.7;
+  min-height: 32px;
 }
