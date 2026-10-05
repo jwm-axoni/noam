@@ -589,7 +589,10 @@ export function VaultPicker() {
       : continueSynced
         ? "Synced"
         : "Local";
+  // Any iPhone/iPad shell drops the Mac copy and the path field; only the
+  // compact one (iPhone, folded Duo) stacks into one column.
   const phone = shellMode !== "desktop";
+  const oneColumn = shellMode === "phone-compact";
   const userLabel = session?.user.name || session?.user.email || "Not signed in";
   const shellStyle = {
     "--welcome-sidebar-width": `${DEFAULT_LEFT_WIDTH}px`,
@@ -597,7 +600,7 @@ export function VaultPicker() {
   } as CSSProperties;
 
   return (
-    <div className={`vault-picker${phone ? " is-phone" : ""}`} style={shellStyle}>
+    <div className={`vault-picker${phone ? " is-touch" : ""}${oneColumn ? " is-phone" : ""}`} style={shellStyle}>
       <div className="titlebar-drag" data-tauri-drag-region />
 
       <aside className="welcome-sidebar" aria-label="Your vaults">

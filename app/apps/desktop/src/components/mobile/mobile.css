@@ -7,6 +7,9 @@
   --mobile-bar-h: 44px;
   --mobile-tabbar-h: 64px;
   --mobile-gutter: 16px;
+  /* The desktop's 64px editor margin leaves a phone a narrow strip of text;
+     the 88% column cap in .editor-column still keeps a margin either side. */
+  --editor-gutter: 20px;
   position: fixed;
   inset: 0;
   background: var(--bg-app);
@@ -86,12 +89,25 @@
   letter-spacing: -0.01em;
 }
 
-.mobile-document,
-.mobile-panel-body {
+.mobile-document {
   flex: 1;
   min-height: 0;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
+}
+
+/* The same box the dock gives a panel (.workspace-panel-body): a fixed-height
+   flex column that never scrolls itself. Panels size their own scrollers
+   from it, and the file tree's virtual list measures it; letting this box
+   grow with its content made that list shrink a little on every render
+   until it showed nothing. */
+.mobile-panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
 }
 
 .mobile-panel-loading {

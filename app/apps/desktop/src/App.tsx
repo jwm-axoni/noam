@@ -72,7 +72,7 @@ import { closePanelTab } from "./layout/workspaceActions";
 import { installMenuActions } from "./menu/menuActions";
 import { MobileShell } from "./components/mobile/MobileShell";
 import { requestMobilePanel } from "./lib/mobilePanels";
-import { useShellMode } from "./lib/shellMode";
+import { useKeepFocusedFieldVisible, useShellMode } from "./lib/shellMode";
 
 /** ⌘F and the home screen's "Search notes": focus the Search panel, opening it
  *  in the left zone when no tab has it yet. */
@@ -758,6 +758,7 @@ function PromptedAuthDialog() {
 
 export default function App() {
   const shellMode = useShellMode();
+  useKeepFocusedFieldVisible(shellMode !== "desktop");
   const vault = useStore((s) => s.vault);
   const openNote = useStore((s) => s.openNote);
   // Version history is a synced-vault feature: it needs the note's docId on the

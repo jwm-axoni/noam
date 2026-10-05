@@ -34,6 +34,15 @@ export function isMobileOS(userAgent: string, maxTouchPoints: number): boolean {
   return /Macintosh/.test(userAgent) && maxTouchPoints > 1;
 }
 
+/**
+ * This device is an iPhone or iPad, whatever shell is drawn. For capabilities
+ * the OS takes away (a shell to run local agents in), not for layout: the dev
+ * override shows the phone shell on a Mac that can still run them.
+ */
+export function onMobileDevice(): boolean {
+  return isMobileOS(navigator.userAgent, navigator.maxTouchPoints ?? 0);
+}
+
 export function parseShellOverride(raw: string | null | undefined): ShellOverride {
   return raw === "phone" || raw === "desktop" ? raw : null;
 }
@@ -58,7 +67,7 @@ function readOverride(): ShellOverride {
 
 export function currentShellMode(): ShellMode {
   return resolveShellMode({
-    mobileOS: isMobileOS(navigator.userAgent, navigator.maxTouchPoints ?? 0),
+    mobileOS: onMobileDevice(),
     override: readOverride(),
     width: window.innerWidth,
   });
@@ -73,4 +82,29 @@ export function useShellMode(): ShellMode {
     return () => window.removeEventListener("resize", update);
   }, []);
   return mode;
+}
+
+/**
+ * On a phone, bring a focused text field into view once the keyboard has
+ * opened: iOS shrinks the visual viewport but leaves a field near the bottom
+ * under the keyboard. CodeMirror keeps its own caret in view, so the editor
+ * is left alone.
+ */
+export function useKeepFocusedFieldVisible(enabled: boolean): void {
+  useEffect(() => {
+    if (!enabled) return;
+    let timer: number | undefined;
+    const onFocusIn = (e: FocusEvent) => {
+      const el = e.target;
+      if (!(el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement)) return;
+      window.clearTimeout(timer);
+      // After the keyboard animation, which is what moves the viewport.
+      timer = window.setTimeout(() => el.scrollIntoView({ block: "center", behavior: "smooth" }), 320);
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => {
+      document.removeEventListener("focusin", onFocusIn);
+      window.clearTimeout(timer);
+    };
+  }, [enabled]);
 }

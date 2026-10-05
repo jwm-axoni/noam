@@ -18,6 +18,8 @@ export function platformClass(): "ios" | "macos" | "windows" | "linux" | "other"
   // Before the Mac test: an iPhone's UA says "like Mac OS X", and iOS has no
   // traffic lights to inset for.
   if (/iPhone|iPod|iPad/.test(ua)) return "ios";
+  // iPadOS reports a desktop Mac UA; no Mac has a multi-touch screen.
+  if (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1) return "ios";
   // Apple Silicon still reports "Intel Mac OS X" in WKWebView, so match loosely.
   if (/Mac OS X|Macintosh/.test(ua)) return "macos";
   if (/Windows/.test(ua)) return "windows";

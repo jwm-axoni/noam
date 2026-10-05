@@ -9,6 +9,7 @@ import {
 } from "../lib/homeScreen/home";
 import { platformClass } from "../lib/platform";
 import { presenceV1Enabled } from "../lib/presence/flag";
+import { useShellMode } from "../lib/shellMode";
 import { useStore } from "../store";
 import "./home.css";
 
@@ -34,6 +35,8 @@ export interface HomeScreenProps {
  */
 export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
   const vault = useStore((s) => s.vault);
+  // A phone has no keyboard shortcuts to advertise.
+  const touch = useShellMode() !== "desktop";
   const session = useStore((s) => s.session);
   const organizations = useStore((s) => s.organizations);
   const syncEnabled = useStore((s) => s.syncEnabled);
@@ -116,7 +119,9 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
         <header className="home-head">
           <h1 className="home-title">{name}</h1>
           <p className="home-sub">
-            Select a note, or press {shortcutHint("N", isMac)} to create one.
+            {touch
+              ? "Pick a recent note, or start a new one."
+              : <>Select a note, or press {shortcutHint("N", isMac)} to create one.</>}
           </p>
         </header>
 
@@ -127,15 +132,15 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
             onClick={() => void useStore.getState().createNoteIn("")}
           >
             <span>New note</span>
-            <kbd>{shortcutHint("N", isMac)}</kbd>
+            {!touch && <kbd>{shortcutHint("N", isMac)}</kbd>}
           </button>
           <button type="button" className="home-action" onClick={onSearch}>
             <span>Search notes</span>
-            <kbd>{shortcutHint("F", isMac)}</kbd>
+            {!touch && <kbd>{shortcutHint("F", isMac)}</kbd>}
           </button>
           <button type="button" className="home-action" onClick={onRunWorkflow}>
             <span>Run a workflow</span>
-            <kbd>{shortcutHint("P", isMac, true)}</kbd>
+            {!touch && <kbd>{shortcutHint("P", isMac, true)}</kbd>}
           </button>
         </div>
 

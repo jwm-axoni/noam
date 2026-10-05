@@ -36,7 +36,7 @@ export const WELCOME_NOTE_PATH = "Welcome.md";
 export const STARTER_NOTES: ReadonlyArray<{ path: string; body: string }> = [
   {
     path: WELCOME_NOTE_PATH,
-    body: `Noam is your **local-first second brain** — notes that live as plain Markdown files on your own computer.
+    body: `Noam is your **local-first second brain** — notes that live as plain Markdown files on your own device.
 
 What makes it different:
 
