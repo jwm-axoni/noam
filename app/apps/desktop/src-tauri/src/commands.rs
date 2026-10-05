@@ -551,19 +551,40 @@ fn open_vault_inner(
 
 // ---- vault commands -------------------------------------------------------
 
+/// The native folder picker. iOS has no "choose a folder" dialog (an app only
+/// sees its own sandbox), so there every pick lands in `Documents/Noam`,
+/// which the Files app shows under "On My iPhone".
+#[cfg(desktop)]
+fn pick_folder_path(app: &AppHandle) -> AppResult<Option<PathBuf>> {
+    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+        return Ok(None);
+    };
+    folder
+        .into_path()
+        .map(Some)
+        .map_err(|e| AppError::new(format!("invalid folder: {e}")))
+}
+
+#[cfg(mobile)]
+fn pick_folder_path(app: &AppHandle) -> AppResult<Option<PathBuf>> {
+    let dir = app
+        .path()
+        .document_dir()
+        .map_err(|e| AppError::new(format!("no documents folder: {e}")))?
+        .join("Noam");
+    std::fs::create_dir_all(&dir)?;
+    Ok(Some(dir))
+}
+
 /// Native folder picker → open the chosen vault. Returns None if cancelled.
 #[tauri::command]
 pub async fn pick_vault(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Option<VaultInfo>> {
-    let folder = app.dialog().file().blocking_pick_folder();
-    let Some(folder) = folder else {
+    let Some(path) = pick_folder_path(&app)? else {
         return Ok(None);
     };
-    let path = folder
-        .into_path()
-        .map_err(|e| AppError::new(format!("invalid folder: {e}")))?;
     Ok(Some(open_vault_inner(&app, &state, path)?))
 }
 
@@ -840,12 +861,9 @@ pub async fn pick_vaults_root(
     app: AppHandle,
     state: State<'_, AppState>,
 ) -> AppResult<Option<String>> {
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+    let Some(path) = pick_folder_path(&app)? else {
         return Ok(None);
     };
-    let path = folder
-        .into_path()
-        .map_err(|e| AppError::new(format!("invalid folder: {e}")))?;
     std::fs::create_dir_all(&path)?;
     let mut cfg = read_config(&app, &state);
     cfg.vaults_root = Some(path.to_string_lossy().to_string());
@@ -858,12 +876,9 @@ pub async fn pick_vaults_root(
 /// is then opened via `open_vault_in_root`.
 #[tauri::command]
 pub async fn pick_folder(app: AppHandle) -> AppResult<Option<String>> {
-    let Some(folder) = app.dialog().file().blocking_pick_folder() else {
+    let Some(path) = pick_folder_path(&app)? else {
         return Ok(None);
     };
-    let path = folder
-        .into_path()
-        .map_err(|e| AppError::new(format!("invalid folder: {e}")))?;
     Ok(Some(path.to_string_lossy().to_string()))
 }
 

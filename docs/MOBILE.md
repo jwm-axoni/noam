@@ -51,4 +51,5 @@ pnpm tauri ios dev         # runs on a simulator
 ```
 
 Desktop-only crates live under target-gated dependency blocks in `src-tauri/Cargo.toml` (`trash`, the
-updater, single-instance). `delete_vault` refuses on mobile because a phone has no trash to recover from.
+updater, single-instance). `delete_vault` refuses on mobile because a phone has no trash to recover from,
+and iOS has no folder picker, so picking a vault folder there always lands in the app's `Documents/Noam`.
