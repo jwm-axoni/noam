@@ -112,8 +112,13 @@
   text-decoration: underline;
 }
 
+/* A narrow desktop window shows presence in the header instead. The phone
+   shell has no such header, so its People tab keeps the panel. */
 @media (max-width: 699px) {
   .presence-panel {
     display: none;
+  }
+  .mobile-shell .presence-panel {
+    display: flex;
   }
 }

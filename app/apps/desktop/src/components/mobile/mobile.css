@@ -465,6 +465,13 @@
   padding-top: 6px;
 }
 
+/* The note column is only as tall as its text here (this scroller is not a
+   flex column like the desktop's), so a short note ended part way down with
+   the darker app colour below it. Paint the scroller as the note's sheet. */
+.mobile-document:has(> .editor-wrap .editor-column) {
+  background: var(--bg-surface);
+}
+
 /* Typing: the keyboard already covers the home indicator. */
 :root.keyboard-open .mobile-shell.compact .mobile-document {
   padding-bottom: 0;
@@ -498,9 +505,11 @@
 
 /* iOS zooms the page into any focused field whose text is under 16px and
    never zooms back (index.html also caps the scale). Every field on a touch
-   screen gets 16px: the tree's rename box, New vault, search, dialogs. */
+   screen gets 16px: the tree's rename box, New vault, search, dialogs.
+   The note title is already bigger, and `1em` here would shrink it to the
+   body size, so it is left out. */
 @media (hover: none) and (pointer: coarse) {
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.inline-title-input),
   textarea,
   select {
     font-size: max(16px, 1em);

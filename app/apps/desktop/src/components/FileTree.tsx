@@ -3123,6 +3123,11 @@ function Node({
         }
       }}
       onKeyDown={(event) => {
+        // Only keys aimed at the row itself. The rename box sits inside the
+        // row, so its keystrokes bubble here too: a space typed into a name
+        // used to open the note instead (on a phone that closed the side
+        // panel and threw the rename away).
+        if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         if (isDir) node.toggle();
