@@ -694,3 +694,15 @@
 .vault-picker.is-phone .welcome-identity-copy {
   display: inline-flex;
 }
+
+/* On a touch screen there is no hover title to explain the icon, so the
+   theme control says what it is ("Dark", "Light", "System"). */
+.vault-picker.is-touch .welcome-identity .theme-toggle {
+  width: auto;
+  height: 44px;
+  gap: 6px;
+  padding: 0 12px;
+}
+.vault-picker.is-touch .welcome-identity .theme-toggle-label {
+  display: inline;
+}

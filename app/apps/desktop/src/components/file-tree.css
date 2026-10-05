@@ -451,8 +451,19 @@
 @media (hover: none) {
   .tree-more,
   .tree-row:hover .tree-more {
-    opacity: 0.7;
+    opacity: 0.9;
+    color: var(--text-secondary);
     transition: none;
+  }
+  /* A finger needs ~44pt; the row is shorter than that, so the hit area grows
+     past the 22px glyph without moving the layout. */
+  .tree-more {
+    position: relative;
+  }
+  .tree-more::before {
+    content: "";
+    position: absolute;
+    inset: -8px -10px;
   }
   .tree-row:hover .tree-hint {
     opacity: 0;

@@ -71,6 +71,7 @@ export function InlineTitle({
   const [coverEditing, setCoverEditing] = useState(false);
   const [coverError, setCoverError] = useState(false);
   const vaultPath = useStore((state) => state.vault?.path ?? "");
+  const selectOnUpRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const iconButtonRef = useRef<HTMLButtonElement | null>(null);
   const iconMenuRef = useRef<HTMLDivElement | null>(null);
@@ -396,6 +397,26 @@ export function InlineTitle({
         autoCapitalize="off"
         autoCorrect="off"
         enterKeyHint="done"
+        // A fresh note's placeholder name is there to be replaced: select it
+        // so the first keystroke overwrites "Untitled" instead of appending to
+        // it (a tap puts the caret at the end, and a phone has no ⌘A habit).
+        onFocus={(e) => {
+          if (!readOnly && /^Untitled( \d+)?$/.test(e.currentTarget.value)) {
+            const input = e.currentTarget;
+            selectOnUpRef.current = true;
+            input.select();
+            setTimeout(() => {
+              if (document.activeElement === input) input.select();
+            }, 0);
+          }
+        }}
+        // The tap's own mouseup would put the caret back at the tap point.
+        onMouseUp={(e) => {
+          if (selectOnUpRef.current) {
+            selectOnUpRef.current = false;
+            e.preventDefault();
+          }
+        }}
         onChange={(e) => {
           if (readOnly) return;
           setWarning(null);

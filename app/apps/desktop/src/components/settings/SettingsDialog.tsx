@@ -157,6 +157,11 @@ export function SettingsDialog({
         if (!isSynced && section.id === "general") {
           settings = settings.filter((setting) => setting.id !== "freeze-root");
         }
+        if (onMobileDevice() && section.id === "interface") {
+          settings = settings.filter(
+            (setting) => !["left-dock", "right-dock", "workspace-layout"].includes(setting.id),
+          );
+        }
         if (!session && section.id === "about") {
           settings = settings.filter((setting) => setting.id !== "sign-out");
         }

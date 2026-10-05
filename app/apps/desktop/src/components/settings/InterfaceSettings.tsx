@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
+import { onMobileDevice } from "../../lib/shellMode";
 import { useMemo } from "react";
 import { ITEM_COLORS, itemColorValue } from "../../lib/appearance";
 import * as ipc from "../../lib/ipc";
@@ -69,6 +70,10 @@ export function InterfaceSettings() {
 
   return (
     <>
+      {/* The docks and their layout are the desktop window's; the phone
+          shell has no docks to show, hide or reset. */}
+      {!onMobileDevice() && (
+      <>
       <SettingRow
         id="left-dock"
         label="Left dock"
@@ -118,6 +123,8 @@ export function InterfaceSettings() {
           Reset layout
         </button>
       </SettingRow>
+      </>
+      )}
 
       <div className="settings-subsection" data-setting-id="item-colors" tabIndex={-1}>
         <h3>Folder &amp; note colors</h3>

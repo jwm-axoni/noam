@@ -489,3 +489,86 @@
   opacity: 0.7;
   min-height: 32px;
 }
+
+/* The word-count footer is desktop chrome; on a short note it floated mid
+   screen. Note info carries the same numbers. */
+.mobile-shell .workspace-status-bar {
+  display: none;
+}
+
+/* iOS zooms the page into any focused field whose text is under 16px and
+   never zooms back (index.html also caps the scale). Every field on a touch
+   screen gets 16px: the tree's rename box, New vault, search, dialogs. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+}
+
+/* ---- Move to… (FileTree on a phone) ---- */
+.move-to-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: min(560px, calc(var(--mobile-vh, 100dvh) - 80px));
+  padding: var(--sp-5);
+}
+
+.move-to-title {
+  margin: 0 0 var(--sp-3);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.move-to-note {
+  color: var(--text-secondary);
+}
+
+.move-to-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.move-to-row {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+}
+
+.move-to-row:disabled {
+  color: var(--text-tertiary);
+}
+
+.move-to-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.move-to-here {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.move-to-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--sp-3);
+}

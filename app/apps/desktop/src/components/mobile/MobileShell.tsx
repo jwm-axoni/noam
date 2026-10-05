@@ -5,6 +5,7 @@ import { MOBILE_OPEN_PANEL_EVENT, MOBILE_PANEL_HOMES, panelsAt } from "../../lib
 import type { ShellMode } from "../../lib/shellMode";
 import { useStore } from "../../store";
 import { AccountMenu } from "../AccountMenu";
+import { requestSearchInputFocus } from "../searchFocus";
 import { ErrorBoundary } from "../ErrorBoundary";
 import "./mobile.css";
 
@@ -247,6 +248,7 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
     if (kind !== "more") setSheetPanel(panelsAt(kind, "compact")[0]);
   };
   const openDrawer = (panel?: PanelType) => {
+    if (panel === "search") requestSearchInputFocus();
     if (panel) setDrawerPanel(panel);
     setSheet(null);
     setDrawerOpen(true);
@@ -386,7 +388,11 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
         <Segments
           types={panelsAt("drawer", "compact")}
           active={drawerPanel}
-          onPick={setDrawerPanel}
+          onPick={(type) => {
+            // Picking Search means typing next: focus its field.
+            if (type === "search") requestSearchInputFocus();
+            setDrawerPanel(type);
+          }}
           label="Sidebar"
         />
         {/* Only while open: a closed drawer has nothing to show, and Search

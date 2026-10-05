@@ -12,6 +12,7 @@
 // so a vault that already has `Workflows/Meeting note (example).md` gets the
 // same collision handling a downloaded package would get.
 
+import { onMobileDevice } from "../../lib/shellMode";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { PanelBodyProps } from "../../layout/panelRegistry";
 import * as ipc from "../../lib/ipc";
@@ -170,8 +171,15 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
     <div className="workflows-panel" aria-label="Workflows">
       <div className="workflows-intro">
         <p className="workflows-intro-copy">
-          A workflow is an ordinary note under {DEFAULT_WORKFLOWS_FOLDER}/. Run any of them from{" "}
-          <kbd className="workflows-row-shortcut">{isMac ? "⌘⇧P" : "Ctrl+Shift+P"}</kbd>.
+          A workflow is an ordinary note under {DEFAULT_WORKFLOWS_FOLDER}/.{" "}
+          {onMobileDevice() ? (
+            "Tap Run on one to start it."
+          ) : (
+            <>
+              Run any of them from{" "}
+              <kbd className="workflows-row-shortcut">{isMac ? "⌘⇧P" : "Ctrl+Shift+P"}</kbd>.
+            </>
+          )}
         </p>
       </div>
       <div className="workflows-toolbar" role="group" aria-label="Workflow actions">
