@@ -53,6 +53,7 @@ import { RoleSelect } from "./RoleSelect";
 // the avatar chunk it is already loading.
 import { Avatar } from "./Avatar";
 import { Switch } from "./Switch";
+import { VaultRowActions } from "./VaultRowActions";
 import { formatPrice, perLabel, UpgradeDialog } from "./UpgradeDialog";
 import { useKnownOrgIds, useLocalVaults } from "./useVaultLists";
 import type { SettingsSectionId } from "./settings/settingsRegistry";
@@ -789,18 +790,21 @@ function VaultsTab() {
                   </AsyncButton>
                 </span>
               ) : (
-                <span className="vault-row-actions">
-                  {isActive ? (
-                    <span className="member-role">Current</span>
-                  ) : (
-                    <AsyncButton
-                      className="link-btn"
-                      disabled={busy}
-                      onClick={() => switchTo(o.id)}
-                    >
-                      Switch
-                    </AsyncButton>
-                  )}
+                <VaultRowActions
+                  primary={
+                    isActive ? (
+                      <span className="member-role">Current</span>
+                    ) : (
+                      <AsyncButton
+                        className="link-btn"
+                        disabled={busy}
+                        onClick={() => switchTo(o.id)}
+                      >
+                        Switch
+                      </AsyncButton>
+                    )
+                  }
+                >
                   <AsyncButton
                     className="link-btn"
                     disabled={busy}
@@ -832,7 +836,7 @@ function VaultsTab() {
                       Delete
                     </AsyncButton>
                   )}
-                </span>
+                </VaultRowActions>
               )}
             </li>
           );
@@ -994,18 +998,21 @@ function VaultsTab() {
                       </AsyncButton>
                     </span>
                   ) : (
-                    <span className="vault-row-actions">
-                      {isCurrent ? (
-                        <span className="member-role">Current</span>
-                      ) : (
-                        <AsyncButton
-                          className="link-btn"
-                          disabled={busy}
-                          onClick={() => switchToLocal(r.path)}
-                        >
-                          Switch
-                        </AsyncButton>
-                      )}
+                    <VaultRowActions
+                      primary={
+                        isCurrent ? (
+                          <span className="member-role">Current</span>
+                        ) : (
+                          <AsyncButton
+                            className="link-btn"
+                            disabled={busy}
+                            onClick={() => switchToLocal(r.path)}
+                          >
+                            Switch
+                          </AsyncButton>
+                        )
+                      }
+                    >
                       <button
                         className="link-btn"
                         disabled={busy}
@@ -1025,7 +1032,7 @@ function VaultsTab() {
                       >
                         Delete
                       </button>
-                    </span>
+                    </VaultRowActions>
                   )}
                 </li>
               );

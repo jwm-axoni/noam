@@ -1894,3 +1894,43 @@
 .settings-body.phone .settings-section-body {
   background: transparent;
 }
+
+.settings-body.phone .vault-list .vault-row-more {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.settings-body.phone .vault-list .vault-row-more[aria-expanded="true"] {
+  background: var(--bg-hover);
+}
+
+.settings-body.phone .vault-list > li {
+  grid-template-areas: "badge name" "badge actions" ". menu";
+}
+
+.settings-body.phone .vault-list .vault-row-actions {
+  flex-wrap: nowrap;
+}
+
+.settings-body.phone .vault-list .vault-row-menu {
+  grid-area: menu;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.settings-page .settings-body.phone .vault-list .vault-row-menu .link-btn {
+  min-height: 36px;
+  padding: 0 var(--sp-3);
+  border-radius: 10px;
+  background: var(--bg-hover);
+  font-size: 15px;
+}
