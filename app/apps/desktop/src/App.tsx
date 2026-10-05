@@ -28,6 +28,7 @@ import {
   isUpdateBlocking,
   justUpdatedTo,
   releaseNoteLines,
+  RELEASES_PAGE,
   useUpdateState,
 } from "./lib/updater";
 import { runConfetti } from "./lib/celebrate/celebrate";
@@ -432,6 +433,11 @@ function VaultFolderPrompt() {
   );
 }
 
+/** A version whose failed install the person waved off with "Not now". Module
+ *  scope, not component state: the wall is mounted in two places (vault picker
+ *  and open vault), and switching between them must not bring it back. */
+let skippedUpdate: string | null = null;
+
 /**
  * Full-screen REQUIRED-update wall. Updates are not optional: the moment a
  * newer version is discovered (at launch or by the background poll) this covers
@@ -443,20 +449,35 @@ function VaultFolderPrompt() {
  * everyone on the latest version is a correctness feature here, not a nag.
  *
  * The version is LATCHED: once `available` has been seen, an install error
- * keeps the wall up with a retry rather than letting a known-stale build back
- * in. A failed background *check* (offline launch, dev build without the
- * updater) never had an `available` to latch, so it never walls anything off.
+ * keeps the wall up with a retry. It also offers the installer download and a
+ * "Not now" for this run, because a wall whose only button keeps failing
+ * strands the person outside their own notes. A failed background *check*
+ * (offline launch, dev build without the updater) never had an `available` to
+ * latch, so it never walls anything off.
  * Local edits stay safe throughout — notes are on disk, and `installUpdate`
  * flushes the open note before relaunching.
  */
 function UpdateGate() {
   const update = useUpdateState();
   const [required, setRequired] = useState<string | null>(null);
+  const [, setSkipped] = useState<string | null>(skippedUpdate);
   useEffect(() => {
     if (update.phase === "available") setRequired(update.version);
   }, [update]);
 
   if (!isUpdateBlocking(update) && !(update.phase === "error" && required)) {
+    return null;
+  }
+  // "Not now" after a failed install lets the person back in for the rest of
+  // this run; the 15-minute poll re-finding the same version must not re-raise
+  // the wall, but a newer one (or an install they start) does.
+  const shown = ("version" in update ? update.version : null) ?? required;
+  if (
+    skippedUpdate &&
+    shown === skippedUpdate &&
+    update.phase !== "downloading" &&
+    update.phase !== "installing"
+  ) {
     return null;
   }
 
@@ -552,8 +573,20 @@ function UpdateGate() {
               >
                 Try again
               </AsyncButton>
-              <button className="ghost-pill lg" onClick={() => void reload()}>
-                Reload
+              <button
+                className="ghost-pill lg"
+                onClick={() => void ipc.openExternal(RELEASES_PAGE).catch(() => {})}
+              >
+                Download installer
+              </button>
+              <button
+                className="ghost-pill lg"
+                onClick={() => {
+                  skippedUpdate = required;
+                  setSkipped(required);
+                }}
+              >
+                Not now
               </button>
             </div>
           </>
