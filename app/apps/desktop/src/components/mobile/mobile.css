@@ -582,7 +582,7 @@
   margin-top: var(--sp-3);
 }
 
-/* "Add property" on a phone is a field the tap lands on (PropertiesPanel's
+/* The name field a tap on "Add property" opens on a phone (PropertiesPanel's
    AddPropertyField), drawn like the link it replaces. */
 .mobile-shell .add-property-field {
   display: block;
@@ -590,13 +590,22 @@
   width: 100%;
   max-width: 100%;
   min-width: 0;
-  margin: 0;
   border: 0;
   outline: none;
   background: transparent;
   padding: 6px 0;
   font-family: inherit;
   color: var(--text-primary);
+}
+/* The panel's copy keeps .prop-add's indent under the name column, so it
+   takes that indent off its width instead of running past the edge. */
+.mobile-shell .prop-panel .add-property-field {
+  width: calc(100% - 26px - var(--sp-2));
+}
+@container (max-width: 300px) {
+  .mobile-shell .prop-panel .add-property-field {
+    width: 100%;
+  }
 }
 .mobile-shell .add-property-field::placeholder {
   color: var(--text-tertiary);

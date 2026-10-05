@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import "../../styles/properties.css";
@@ -171,11 +172,13 @@ export function addPropertyToNote(view: EditorView, name?: string): boolean {
 }
 
 /**
- * On a phone, "Add property" is a text field the tap lands on directly. iOS
- * only raises the keyboard for a focus that happens inside the tap, and the
- * new row's name box does not exist until the frontmatter is written, so a
- * button that focused it afterwards never got the keyboard. Typing a name
- * and pressing Return adds the property; the value is a tap away.
+ * On a phone, "Add property" opens a name field in place. iOS only raises
+ * the keyboard for a focus that happens inside the tap, and the new row's
+ * name box does not exist until the frontmatter is written, so a button that
+ * focused it afterwards never got the keyboard. The tap renders the field
+ * synchronously and focuses it in the same handler; Return adds the property
+ * and the value is a tap away. Until tapped it stays a button: a resting
+ * text input under the title took the typing that followed a title rename.
  * Free-form vaults only: with a catalog the button picks the next property.
  */
 export function phoneAddField(): boolean {
@@ -191,8 +194,15 @@ export function AddPropertyField({
   className: string;
   placeholder: string;
 }) {
+  const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
   const [refused, setRefused] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const close = () => {
+    setOpen(false);
+    setDraft("");
+    setRefused(false);
+  };
   const submit = (input: HTMLInputElement) => {
     const name = draft.trim();
     if (!name) {
@@ -200,22 +210,39 @@ export function AddPropertyField({
       return;
     }
     if (addPropertyToNote(view, name)) {
-      setDraft("");
       input.blur();
     } else {
       setRefused(true);
     }
   };
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className={className}
+        // Keep focus out of the note text (see the panel's + Add property).
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          flushSync(() => setOpen(true));
+          inputRef.current?.focus();
+        }}
+      >
+        {placeholder}
+      </button>
+    );
+  }
   return (
     <>
       <input
+        ref={inputRef}
         className={`${className} add-property-field`}
         type="text"
         value={draft}
-        placeholder={placeholder}
+        placeholder="Property name"
         aria-label="New property name"
         aria-invalid={refused || undefined}
         title={refused ? "This note already has a property with that name." : undefined}
+        autoComplete="off"
         autoCapitalize="off"
         autoCorrect="off"
         spellCheck={false}
@@ -224,12 +251,12 @@ export function AddPropertyField({
           setDraft(e.target.value);
           setRefused(false);
         }}
+        onBlur={close}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
             submit(e.currentTarget);
           } else if (e.key === "Escape") {
-            setDraft("");
             e.currentTarget.blur();
           }
         }}
