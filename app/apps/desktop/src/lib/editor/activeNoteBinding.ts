@@ -5,6 +5,7 @@
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { ActiveNote } from "./activeView";
+import { holdCaret } from "./touchCaret";
 import { applyPresentationPatch, type PresentationPatch } from "../presentation/edit";
 
 /** Wrap a live `EditorView` as the registry's `ActiveNote`. */
@@ -42,9 +43,7 @@ export function bindActiveNote(view: EditorView, path: string): ActiveNote {
     },
     focusEnd: () => {
       if (view.state.readOnly) return false;
-      const end = view.state.doc.length;
-      view.dispatch({ selection: EditorSelection.cursor(end), scrollIntoView: true });
-      view.focus();
+      holdCaret(view, view.state.doc.length);
       return true;
     },
     setPresentation: (patch) =>

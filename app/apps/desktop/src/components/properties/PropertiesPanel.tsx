@@ -61,7 +61,10 @@ import {
  */
 
 /** The new property a `⌘;` just created, so the panel can focus its name. */
-const pendingFocus = new WeakMap<EditorView, { key: string; cell: "name" | "value" }>();
+const pendingFocus = new WeakMap<EditorView, { key: string; cell: "name" | "value"; at: number }>();
+
+/** A pending focus older than this was not wanted any more (or never mounted). */
+const PENDING_FOCUS_TTL_MS = 2000;
 
 function docEntries(view: EditorView): { entries: PropEntry[]; ok: boolean } {
   const fm = findFrontmatter(view.state.doc);
@@ -159,7 +162,7 @@ export function addPropertyToNote(view: EditorView): boolean {
     view,
     planAddProperty(view.state.doc, fm, entries, key, value),
   );
-  pendingFocus.set(view, { key, cell: definition ? "value" : "name" });
+  pendingFocus.set(view, { key, cell: definition ? "value" : "name", at: Date.now() });
   return true;
 }
 
@@ -217,8 +220,11 @@ export function PropertiesPanel({
     if (!key) return false;
     const slot = rowRefs.current.get(key);
     const el = cell === "name" ? slot?.name : slot?.value;
-    if (!el) return false;
+    // A widget's first render happens before CodeMirror attaches it to the
+    // page, and focus() on a detached field silently does nothing.
+    if (!el?.isConnected) return false;
     el.focus();
+    if (document.activeElement !== el) return false;
     if (cell === "name" && slot?.name) selectPlaceholderName(slot.name);
     return true;
   }, []);
@@ -250,9 +256,19 @@ export function PropertiesPanel({
   // A row added by `⌘;` (possibly from the title widget, before this panel
   // existed) gets its name focused and selected, so typing replaces it.
   useEffect(() => {
-    const pending = pendingFocus.get(view);
-    if (!pending) return;
-    if (focusRow(pending.key, pending.cell)) pendingFocus.delete(view);
+    let frame = 0;
+    const attempt = () => {
+      const pending = pendingFocus.get(view);
+      if (!pending) return;
+      if (Date.now() - pending.at > PENDING_FOCUS_TTL_MS) {
+        pendingFocus.delete(view);
+        return;
+      }
+      if (focusRow(pending.key, pending.cell)) pendingFocus.delete(view);
+      else frame = requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => cancelAnimationFrame(frame);
   });
 
   const move = (index: number, delta: number, cell: "name" | "value") => {

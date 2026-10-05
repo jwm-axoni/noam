@@ -15,12 +15,16 @@ const PENDING_TTL_MS = 1000;
  * and applied once focus has landed. Taps on an already-focused editor are
  * CodeMirror's own business.
  */
-export const touchCaret: Extension = ViewPlugin.fromClass(
+const touchCaretPlugin = ViewPlugin.fromClass(
   class {
     pending: number | null = null;
     pendingAt = 0;
+    /** A caret set by script (see `holdCaret`) and how long to defend it. */
+    held: number | null = null;
+    heldUntil = 0;
     constructor(readonly view: EditorView) {}
     update(u: ViewUpdate) {
+      this.defendHeld(u);
       if (this.pending == null) return;
       // An edit between the tap and the focus moves the text under it.
       if (u.docChanged) this.pending = u.changes.mapPos(this.pending, 1);
@@ -37,6 +41,24 @@ export const touchCaret: Extension = ViewPlugin.fromClass(
         if (!this.view.hasFocus) return;
         this.view.dispatch({ selection: EditorSelection.cursor(pos), userEvent: "select.pointer" });
       }, 30);
+    }
+    defendHeld(u: ViewUpdate) {
+      if (this.held == null) return;
+      if (Date.now() > this.heldUntil) {
+        this.held = null;
+        return;
+      }
+      if (u.docChanged) {
+        // Typing moves the caret on, and the defended position with it.
+        this.held = u.state.selection.main.head;
+        return;
+      }
+      if (!u.selectionSet || u.state.selection.main.head === this.held) return;
+      // A selection read back from the DOM ("select", not a tap or a key):
+      // WebKit's late answer to the focus, pointing at a stale position.
+      if (!u.transactions.some((tr) => tr.isUserEvent("select") && !tr.isUserEvent("select.pointer"))) return;
+      const pos = Math.min(this.held, u.state.doc.length);
+      queueMicrotask(() => this.view.dispatch({ selection: EditorSelection.cursor(pos) }));
     }
   },
   {
@@ -63,3 +85,20 @@ export const touchCaret: Extension = ViewPlugin.fromClass(
     },
   },
 );
+
+export const touchCaret: Extension = touchCaretPlugin;
+
+/**
+ * Put the caret at `pos`, focus, and keep WebKit from moving it back for a
+ * moment. On iOS a script focus is answered by a selection read back from the
+ * DOM a little later, which put the caret back at a stale spot after the
+ * first typed letter ("Appended" came out "ppended.A").
+ */
+export function holdCaret(view: EditorView, pos: number, ms = 800): void {
+  view.dispatch({ selection: EditorSelection.cursor(pos), scrollIntoView: true });
+  view.focus();
+  const plugin = view.plugin(touchCaretPlugin);
+  if (!plugin) return;
+  plugin.held = pos;
+  plugin.heldUntil = Date.now() + ms;
+}

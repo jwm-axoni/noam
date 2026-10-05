@@ -270,6 +270,10 @@ export function InlineTitle({
     const store = useStore.getState();
     if (store.pendingTitleFocus !== path) return;
     store.setPendingTitleFocus(null);
+    // Not on a phone: a script focus there takes the field without raising
+    // the keyboard, and the user's own tap on it was then ignored. The tap
+    // selects "Untitled" by itself (onFocus below).
+    if (onMobileDevice()) return;
     const el = inputRef.current;
     el?.focus();
     el?.select();
