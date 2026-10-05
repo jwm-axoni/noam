@@ -6,7 +6,7 @@ import { bodyStart, getHeaderFocus, registerHeaderFocus } from "../lib/editor/he
 import { addPropertyToNote } from "./properties/PropertiesPanel";
 import { planInlineTitleRename, TITLE_REFUSAL_MESSAGE } from "../lib/editor/titlePlan";
 import { stemOf } from "../lib/notePath";
-import { cancelBodyHandoff, handOffToBody } from "../lib/editor/bodyHandoff";
+import { cancelBodyHandoff, handOffToBody, holdKeyboard, releaseKeyboard } from "../lib/editor/bodyHandoff";
 import { onMobileDevice } from "../lib/shellMode";
 import { useStore } from "../store";
 import * as ipc from "../lib/ipc";
@@ -495,7 +495,13 @@ export function InlineTitle({
           className="inline-title-add"
           // Keep focus out of the note text (see PropertiesPanel's + Add property).
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => addPropertyToNote(view)}
+          onClick={() => {
+            // The new name field only exists after this write re-renders the
+            // header, too late for iOS to raise the keyboard for it.
+            const phone = onMobileDevice();
+            if (phone) holdKeyboard();
+            if (!addPropertyToNote(view) && phone) releaseKeyboard();
+          }}
         >
           Add property
         </button>

@@ -30,6 +30,7 @@ import {
 import { setType, subscribeTypes, typeFor } from "../../lib/frontmatter/types";
 import { useStore } from "../../store";
 import { MenuSelect } from "../MenuSelect";
+import { onMobileDevice } from "../../lib/shellMode";
 import { PropertyIcon } from "./PropertyIcons";
 import {
   DOCUMENT_ID_KEY,
@@ -470,6 +471,7 @@ function PropertyRow({
     }
   };
 
+  const phone = onMobileDevice();
   const listId = `prop-keys-${entry.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   return (
@@ -498,7 +500,12 @@ function PropertyRow({
         readOnly={readOnly || storageKeyLocked}
         disabled={readOnly || storageKeyLocked}
         aria-label={sharedDefinition ? `${sharedDefinition.name} storage key` : "Property name"}
-        list={suggestions.length > 0 ? listId : undefined}
+        // iOS draws a datalist as a popover that takes focus on the first
+        // matching keystroke, which committed a one-letter name.
+        list={suggestions.length > 0 && !phone ? listId : undefined}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
         onChange={(e) => setNameDraft(e.target.value)}
         // A new row's placeholder name is there to be typed over, also when
         // it is tapped rather than focused for you.
@@ -529,7 +536,7 @@ function PropertyRow({
           onCellKeyDown(e, "name");
         }}
       />
-      {suggestions.length > 0 && (
+      {suggestions.length > 0 && !phone && (
         <datalist id={listId}>
           {suggestions.map((s) => (
             <option key={s} value={s} />
