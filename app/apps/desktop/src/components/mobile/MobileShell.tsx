@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
+import { Suspense, useEffect, useRef, useState, type MouseEvent, type ReactNode, type TouchEvent } from "react";
 import { lazyPanel, panelRegistry } from "../../layout/panelRegistry";
 import { PANEL_TYPES, type PanelType } from "../../layout/types";
 import { MOBILE_OPEN_PANEL_EVENT, MOBILE_PANEL_HOMES, panelsAt } from "../../lib/mobilePanels";
@@ -6,6 +6,7 @@ import type { ShellMode } from "../../lib/shellMode";
 import { useStore } from "../../store";
 import { AccountMenu } from "../AccountMenu";
 import { requestSearchInputFocus } from "../searchFocus";
+import { focusActiveNoteEnd } from "../../lib/editor/activeView";
 import { ErrorBoundary } from "../ErrorBoundary";
 import "./mobile.css";
 
@@ -117,6 +118,18 @@ function useSwipe({ onLeft, onRight, edge }: { onLeft?: () => void; onRight?: ()
       else onRight?.();
     },
   };
+}
+
+/**
+ * A tap on the blank page under a short note focuses the note at its end, the
+ * way a notes app does. The note column is only as tall as its text, so that
+ * page is outside CodeMirror, and taps there did nothing.
+ */
+function focusNoteFromBlank(e: MouseEvent<HTMLDivElement>) {
+  const target = e.target as Element;
+  if (!target.closest(".editor-wrap") && target !== e.currentTarget) return;
+  if (target.closest(".cm-editor, button, input, textarea, select, a, [role='button'], [contenteditable]")) return;
+  focusActiveNoteEnd();
 }
 
 /** Route `requestMobilePanel` calls to the shell's own opener. */
@@ -337,7 +350,7 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
             </button>
           </div>
         </div>
-        <div className="mobile-document" {...edgeSwipe}>
+        <div className="mobile-document" {...edgeSwipe} onClick={focusNoteFromBlank}>
           {document}
         </div>
       </>
@@ -558,7 +571,7 @@ function RegularShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
         {center ? (
           <PanelBody type={center} {...shared} onRequestClose={() => setCenter(null)} />
         ) : (
-          <div className="mobile-document">{document}</div>
+          <div className="mobile-document" onClick={focusNoteFromBlank}>{document}</div>
         )}
       </main>
       {right && (

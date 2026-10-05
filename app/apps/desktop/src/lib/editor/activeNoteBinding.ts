@@ -40,6 +40,13 @@ export function bindActiveNote(view: EditorView, path: string): ActiveNote {
       view.focus();
       return true;
     },
+    focusEnd: () => {
+      if (view.state.readOnly) return false;
+      const end = view.state.doc.length;
+      view.dispatch({ selection: EditorSelection.cursor(end), scrollIntoView: true });
+      view.focus();
+      return true;
+    },
     setPresentation: (patch) =>
       applyPresentationPatch(view, patch as PresentationPatch).ok,
   };

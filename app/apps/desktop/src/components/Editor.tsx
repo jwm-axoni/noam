@@ -1,4 +1,6 @@
 import { onMobileDevice } from "../lib/shellMode";
+import { claimBodyHandoff } from "../lib/editor/bodyHandoff";
+import { bodyStart } from "../lib/editor/headerFocus";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import "./editor.css";
 import "./highlight-toolbar.css";
@@ -19,7 +21,7 @@ import {
   readOnlyGuardedKeymap,
 } from "../lib/editor";
 import { foldEffectsFor, parseNoteUiState, persistFolds } from "../lib/editor/folding";
-import { propertiesMode as propertiesModeFacet } from "../lib/editor/frontmatter";
+import { frontmatterField, propertiesMode as propertiesModeFacet } from "../lib/editor/frontmatter";
 import { loadTypes } from "../lib/frontmatter/types";
 import { loadKnowledgeCatalog } from "../lib/knowledge/catalogStore";
 import { notifyActiveNoteChanged, setActiveNote } from "../lib/editor/activeView";
@@ -770,7 +772,20 @@ export function Editor() {
       // Not on a phone or iPad: focusing raises the keyboard (or, with a
       // hardware one, iOS's input bar) just for opening a note to read it.
       // A tap in the text focuses it like anywhere else.
-      if (!ro && st.viewMode !== "reading" && !titleWantsFocus && !onMobileDevice()) view.focus();
+      // Return in the title renamed the note, which is what rebuilt this view:
+      // the caret goes to the top of the body, with whatever was typed while
+      // the rebuild ran (see bodyHandoff.ts).
+      const handedOff = claimBodyHandoff(notePath);
+      if (handedOff != null && !ro && st.viewMode !== "reading") {
+        const at = bodyStart(view.state.field(frontmatterField, false) ?? null, view.state.doc.length);
+        view.dispatch({
+          changes: handedOff ? { from: at, insert: handedOff } : undefined,
+          selection: { anchor: at + handedOff.length },
+          scrollIntoView: true,
+          userEvent: "input.type",
+        });
+        view.focus();
+      } else if (!ro && st.viewMode !== "reading" && !titleWantsFocus && !onMobileDevice()) view.focus();
 
       // Live "who's here" avatar row + incoming pings addressed to this user.
       onAwarenessChange = () => {

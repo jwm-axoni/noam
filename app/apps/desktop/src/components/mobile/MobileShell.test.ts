@@ -27,6 +27,7 @@ vi.mock("../AccountMenu", () => ({
   AccountMenu: () => createElement("div", { "data-account-menu": "yes" }),
 }));
 
+import { setActiveNote } from "../../lib/editor/activeView";
 import { requestMobilePanel } from "../../lib/mobilePanels";
 import { useStore } from "../../store";
 import { MobileShell } from "./MobileShell";
@@ -152,6 +153,30 @@ describe("MobileShell, compact (iPhone, folded Duo)", () => {
     expect(mounted()).toEqual(["properties"]);
     await click("Backlinks");
     expect(mounted()).toEqual(["backlinks"]);
+  });
+
+  it("focuses the note's end on a tap below a short note, not on one in its text", async () => {
+    const focusEnd = vi.fn(() => true);
+    setActiveNote({ path: "A.md", editorView: null, editable: () => true, insert: () => true,
+      revealLine: () => true, setPresentation: () => true, focusEnd });
+    await act(async () => {
+      root.render(
+        createElement(MobileShell, {
+          mode: "phone-compact",
+          vaultKey: "/vaults/team",
+          vaultEpoch: 1,
+          document: createElement("div", { className: "editor-wrap" },
+            createElement("div", { className: "editor-column" },
+              createElement("div", { className: "cm-editor" },
+                createElement("div", { className: "cm-content", contentEditable: true }, "One line")))),
+        }),
+      );
+    });
+    await act(async () => host.querySelector<HTMLElement>(".cm-content")!.click());
+    expect(focusEnd).not.toHaveBeenCalled();
+    await act(async () => host.querySelector<HTMLElement>(".editor-column")!.click());
+    expect(focusEnd).toHaveBeenCalledOnce();
+    setActiveNote(null);
   });
 
   it("routes requestMobilePanel to the panel's home", async () => {

@@ -88,6 +88,28 @@ function dispatch(view: EditorView, changes: SpanChange[]): void {
   });
 }
 
+/** The names `freeKey` hands out. */
+const PLACEHOLDER_NAME = /^property( \d+)?$/;
+
+/** Set by `selectPlaceholderName` so the tap's own mouseup keeps the selection. */
+const selectOnUp = { current: false };
+
+/**
+ * Select the whole name so the first keystroke replaces it. Again on the next
+ * task: iOS puts a tapped field's caret at the tap point after focus.
+ */
+function selectPlaceholderName(input: HTMLInputElement): void {
+  selectOnUp.current = true;
+  input.select();
+  setTimeout(() => {
+    if (document.activeElement === input) input.select();
+  }, 0);
+  // Not a tap (Tab, a programmatic focus): no mouseup is coming to consume it.
+  setTimeout(() => {
+    selectOnUp.current = false;
+  }, 500);
+}
+
 /** `property`, `property 2`, … — a name that is free in this note. */
 function freeKey(taken: ReadonlySet<string>): string {
   if (!taken.has("property")) return "property";
@@ -196,7 +218,7 @@ export function PropertiesPanel({
     const el = cell === "name" ? slot?.name : slot?.value;
     if (!el) return false;
     el.focus();
-    if (cell === "name" && slot?.name) slot.name.select();
+    if (cell === "name" && slot?.name) selectPlaceholderName(slot.name);
     return true;
   }, []);
 
@@ -282,6 +304,11 @@ export function PropertiesPanel({
             <button
               type="button"
               className="prop-add"
+              // The button sits inside the editor's editable host. A press
+              // there must not move focus into the note text: on iOS that
+              // focus lands after the new row's name has been focused, and
+              // the typing went into the body.
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => addPropertyToNote(view)}
             >
               + Add property
@@ -473,6 +500,17 @@ function PropertyRow({
         aria-label={sharedDefinition ? `${sharedDefinition.name} storage key` : "Property name"}
         list={suggestions.length > 0 ? listId : undefined}
         onChange={(e) => setNameDraft(e.target.value)}
+        // A new row's placeholder name is there to be typed over, also when
+        // it is tapped rather than focused for you.
+        onFocus={(e) => {
+          if (!readOnly && PLACEHOLDER_NAME.test(e.currentTarget.value)) selectPlaceholderName(e.currentTarget);
+        }}
+        onMouseUp={(e) => {
+          if (selectOnUp.current) {
+            selectOnUp.current = false;
+            e.preventDefault();
+          }
+        }}
         onBlur={commitName}
         onKeyDown={(e) => {
           if (e.key === "Enter") {

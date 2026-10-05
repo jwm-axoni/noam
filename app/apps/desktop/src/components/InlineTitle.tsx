@@ -6,6 +6,8 @@ import { bodyStart, getHeaderFocus, registerHeaderFocus } from "../lib/editor/he
 import { addPropertyToNote } from "./properties/PropertiesPanel";
 import { planInlineTitleRename, TITLE_REFUSAL_MESSAGE } from "../lib/editor/titlePlan";
 import { stemOf } from "../lib/notePath";
+import { cancelBodyHandoff, handOffToBody } from "../lib/editor/bodyHandoff";
+import { onMobileDevice } from "../lib/shellMode";
 import { useStore } from "../store";
 import * as ipc from "../lib/ipc";
 import { applyPresentationPatch } from "../lib/presentation/edit";
@@ -198,12 +200,16 @@ export function InlineTitle({
       ? resolveAsset?.(presentation.cover, "path")
       : null;
 
-  const commit = useCallback(async () => {
+  // One rename at a time: Return hands focus away from the title, and the
+  // blur that causes commits too, while Return's own commit is in flight.
+  const inflightRef = useRef<Promise<void> | null>(null);
+  const runCommit = useCallback(async () => {
     const typed = draftRef.current;
     if (typed === null) return;
     const plan = planInlineTitleRename(pathRef.current, typed);
     if (!plan.ok) {
       if (plan.reason === "unchanged") {
+        draftRef.current = null;
         setDraft(null);
         setWarning(null);
         return;
@@ -225,9 +231,16 @@ export function InlineTitle({
       inputRef.current?.focus();
       return;
     }
+    draftRef.current = null;
     setDraft(null);
     setWarning(null);
   }, [noteExists, renameTo]);
+  const commit = useCallback(() => {
+    inflightRef.current ??= runCommit().finally(() => {
+      inflightRef.current = null;
+    });
+    return inflightRef.current;
+  }, [runCommit]);
 
   // A pending rename must survive the widget going away — a note switch, ⌘N, or
   // the window closing all unmount us with the draft uncommitted. The widget's
@@ -425,8 +438,15 @@ export function InlineTitle({
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
+            // A rename rebuilds the editor, so the caret is handed to the next
+            // one (see bodyHandoff.ts); without a rename this view stays.
+            const typed = draftRef.current;
+            const plan = typed === null ? null : planInlineTitleRename(pathRef.current, typed);
+            const renaming = plan?.ok === true;
+            if (plan?.ok) handOffToBody(plan.nextPath, onMobileDevice());
             void commit().then(() => {
-              if (draftRef.current === null) toBody();
+              if (draftRef.current !== null) cancelBodyHandoff();
+              else if (!renaming) toBody();
             });
             return;
           }
@@ -473,6 +493,8 @@ export function InlineTitle({
         <button
           type="button"
           className="inline-title-add"
+          // Keep focus out of the note text (see PropertiesPanel's + Add property).
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => addPropertyToNote(view)}
         >
           Add property
