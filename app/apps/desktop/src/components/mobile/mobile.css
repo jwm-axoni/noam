@@ -581,3 +581,22 @@
   justify-content: flex-end;
   margin-top: var(--sp-3);
 }
+
+/* "Add property" on a phone is a field the tap lands on (PropertiesPanel's
+   AddPropertyField), drawn like the link it replaces. */
+.mobile-shell .add-property-field {
+  display: block;
+  width: 100%;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 6px 0;
+  font-family: inherit;
+  color: var(--text-primary);
+}
+.mobile-shell .add-property-field::placeholder {
+  color: var(--text-tertiary);
+}
+.mobile-shell .add-property-field[aria-invalid] {
+  color: var(--danger);
+}

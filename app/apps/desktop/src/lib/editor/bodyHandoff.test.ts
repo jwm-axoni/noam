@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cancelBodyHandoff, claimBodyHandoff, handOffToBody, holdKeyboard, releaseKeyboard } from "./bodyHandoff";
+import { cancelBodyHandoff, claimBodyHandoff, handOffToBody } from "./bodyHandoff";
 
 afterEach(() => {
   cancelBodyHandoff();
@@ -44,19 +44,5 @@ describe("body handoff after a title rename", () => {
     handOffToBody("Fresh.md", false);
     vi.advanceTimersByTime(9000);
     expect(claimBodyHandoff("Fresh.md")).toBeNull();
-  });
-
-  it("holds the keyboard for a field that does not exist yet, then lets go", () => {
-    holdKeyboard();
-    expect(document.activeElement).toBe(keeper());
-    const field = document.createElement("input");
-    document.body.append(field);
-    field.focus();
-    releaseKeyboard();
-    expect(document.activeElement).toBe(field);
-    field.remove();
-    holdKeyboard();
-    releaseKeyboard();
-    expect(document.activeElement).not.toBe(keeper());
   });
 });

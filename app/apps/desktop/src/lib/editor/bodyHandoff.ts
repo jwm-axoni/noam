@@ -55,24 +55,6 @@ export function handOffToBody(nextPath: string, holdKeyboard: boolean): void {
   el.focus({ preventScroll: true });
 }
 
-/**
- * Keep the phone keyboard up across a re-render: call from inside a tap,
- * then focus the real field once it exists (moving focus between fields
- * while the keyboard is up is allowed; raising it from a later task is not).
- * Used by "Add property" on a note with no properties yet, whose name field
- * does not exist until the frontmatter it edits has been written.
- */
-export function holdKeyboard(): void {
-  const el = keeperEl();
-  el.value = "";
-  el.focus({ preventScroll: true });
-}
-
-/** Drop a `holdKeyboard` that nothing took over. */
-export function releaseKeyboard(): void {
-  if (keeper && document.activeElement === keeper) keeper.blur();
-}
-
 /** The rename was refused or failed: nothing will claim the handoff. */
 export function cancelBodyHandoff(): void {
   pending = null;

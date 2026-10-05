@@ -132,7 +132,7 @@ function freeKey(taken: ReadonlySet<string>): string {
  * not in the file has nowhere to live — and a pending row would have to survive
  * a widget that does not exist yet when the note has no frontmatter at all.
  */
-export function addPropertyToNote(view: EditorView): boolean {
+export function addPropertyToNote(view: EditorView, name?: string): boolean {
   if (view.state.readOnly) return false;
   const fm = findFrontmatter(view.state.doc);
   const parsed = fm ? parseFrontmatter(view.state.doc, fm) : null;
@@ -149,9 +149,13 @@ export function addPropertyToNote(view: EditorView): boolean {
     ))
   ) return false;
   const catalog = catalogSnapshot.catalog;
-  const definition = catalog?.properties.find((property) => !taken.has(property.key));
-  if (catalog && !definition) return false;
-  const key = definition?.key ?? freeKey(taken);
+  // A typed name (the phone's field) is only for free-form vaults: with a
+  // catalog the next property is the catalog's to choose.
+  const named = name?.trim();
+  if (named && (catalog || taken.has(named))) return false;
+  const definition = named ? undefined : catalog?.properties.find((property) => !taken.has(property.key));
+  if (!named && catalog && !definition) return false;
+  const key = named || definition?.key || freeKey(taken);
   const value: PropValue = definition?.type.cardinality === "many"
     ? { kind: "list", value: [] }
     : definition?.type.kind === "checkbox"
@@ -162,8 +166,74 @@ export function addPropertyToNote(view: EditorView): boolean {
     view,
     planAddProperty(view.state.doc, fm, entries, key, value),
   );
-  pendingFocus.set(view, { key, cell: definition ? "value" : "name", at: Date.now() });
+  if (!named) pendingFocus.set(view, { key, cell: definition ? "value" : "name", at: Date.now() });
   return true;
+}
+
+/**
+ * On a phone, "Add property" is a text field the tap lands on directly. iOS
+ * only raises the keyboard for a focus that happens inside the tap, and the
+ * new row's name box does not exist until the frontmatter is written, so a
+ * button that focused it afterwards never got the keyboard. Typing a name
+ * and pressing Return adds the property; the value is a tap away.
+ * Free-form vaults only: with a catalog the button picks the next property.
+ */
+export function phoneAddField(): boolean {
+  return onMobileDevice() && !getKnowledgeCatalogSnapshot().catalog;
+}
+
+export function AddPropertyField({
+  view,
+  className,
+  placeholder,
+}: {
+  view: EditorView;
+  className: string;
+  placeholder: string;
+}) {
+  const [draft, setDraft] = useState("");
+  const [refused, setRefused] = useState(false);
+  const submit = (input: HTMLInputElement) => {
+    const name = draft.trim();
+    if (!name) {
+      input.blur();
+      return;
+    }
+    if (addPropertyToNote(view, name)) {
+      setDraft("");
+      input.blur();
+    } else {
+      setRefused(true);
+    }
+  };
+  return (
+    <input
+      className={`${className} add-property-field`}
+      type="text"
+      value={draft}
+      placeholder={placeholder}
+      aria-label="New property name"
+      aria-invalid={refused || undefined}
+      title={refused ? "This note already has a property with that name." : undefined}
+      autoCapitalize="off"
+      autoCorrect="off"
+      spellCheck={false}
+      enterKeyHint="done"
+      onChange={(e) => {
+        setDraft(e.target.value);
+        setRefused(false);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          submit(e.currentTarget);
+        } else if (e.key === "Escape") {
+          setDraft("");
+          e.currentTarget.blur();
+        }
+      }}
+    />
+  );
 }
 
 export function PropertiesPanel({
@@ -193,6 +263,7 @@ export function PropertiesPanel({
       !catalogSnapshot.loaded || catalogSnapshot.epoch !== activeEpoch
     ));
   const effectiveReadOnly = readOnly || catalogUnavailable;
+  const phoneAdd = phoneAddField();
   // The type registry lives outside React (it is per-vault, not per-note), so
   // subscribe rather than lift it into state.
   const [, bump] = useState(0);
@@ -317,7 +388,9 @@ export function PropertiesPanel({
           ))}
           {!effectiveReadOnly && (!catalog || catalog.properties.some(
             (definition) => !entries.some((entry) => entry.key === definition.key),
-          )) && (
+          )) && (phoneAdd ? (
+            <AddPropertyField view={view} className="prop-add" placeholder="+ Add property" />
+          ) : (
             <button
               type="button"
               className="prop-add"
@@ -330,7 +403,7 @@ export function PropertiesPanel({
             >
               + Add property
             </button>
-          )}
+          ))}
         </div>
       )}
     </div>

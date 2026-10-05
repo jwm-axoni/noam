@@ -3,10 +3,10 @@ import type { EditorView } from "@codemirror/view";
 import { ITEM_COLORS, itemColorValue } from "../lib/appearance";
 import { frontmatterField } from "../lib/editor/frontmatter";
 import { bodyStart, getHeaderFocus, registerHeaderFocus } from "../lib/editor/headerFocus";
-import { addPropertyToNote } from "./properties/PropertiesPanel";
+import { AddPropertyField, addPropertyToNote, phoneAddField } from "./properties/PropertiesPanel";
 import { planInlineTitleRename, TITLE_REFUSAL_MESSAGE } from "../lib/editor/titlePlan";
 import { stemOf } from "../lib/notePath";
-import { cancelBodyHandoff, handOffToBody, holdKeyboard, releaseKeyboard } from "../lib/editor/bodyHandoff";
+import { cancelBodyHandoff, handOffToBody } from "../lib/editor/bodyHandoff";
 import { onMobileDevice } from "../lib/shellMode";
 import { useStore } from "../store";
 import * as ipc from "../lib/ipc";
@@ -493,23 +493,19 @@ export function InlineTitle({
           {warning}
         </p>
       )}
-      {!hasFrontmatter && !readOnly && (
+      {!hasFrontmatter && !readOnly && (phoneAddField() ? (
+        <AddPropertyField view={view} className="inline-title-add" placeholder="Add property" />
+      ) : (
         <button
           type="button"
           className="inline-title-add"
           // Keep focus out of the note text (see PropertiesPanel's + Add property).
           onMouseDown={(e) => e.preventDefault()}
-          onClick={() => {
-            // The new name field only exists after this write re-renders the
-            // header, too late for iOS to raise the keyboard for it.
-            const phone = onMobileDevice();
-            if (phone) holdKeyboard();
-            if (!addPropertyToNote(view) && phone) releaseKeyboard();
-          }}
+          onClick={() => addPropertyToNote(view)}
         >
           Add property
         </button>
-      )}
+      ))}
     </div>
   );
 }
