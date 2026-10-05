@@ -681,3 +681,18 @@
 .mobile-shell .home-action-icon {
   color: var(--text-secondary);
 }
+
+/* The tree sizes itself from a ResizeObserver that starts at 240px. In the
+   side panel WebKit can skip the first real measurement (the panel is
+   off-screen when the tree mounts), which left every row stopping at 60% of
+   the width with its "…" button floating mid-panel. The rows are 100% of this
+   box, so pinning the box to the panel fixes them all. */
+.mobile-shell .filetree-scroll {
+  width: 100% !important;
+}
+
+/* The UI font's tabular figures are wide and its tabular comma has a full
+   digit's advance, so "1,011" read as "1 , 011". Proportional figures here. */
+.mobile-shell .workspace-status-bar {
+  font-variant-numeric: normal;
+}

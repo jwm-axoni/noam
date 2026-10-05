@@ -1279,7 +1279,8 @@
    with an icon, the label on the left and the control on the right, and group
    names sitting above their card. */
 .settings-nav-icon,
-.settings-nav-hint {
+.settings-nav-hint,
+.settings-nav-footnote {
   display: none;
 }
 
@@ -1497,14 +1498,19 @@
 }
 
 .settings-body.phone .settings-nav-item .settings-nav-lock {
-  display: none;
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
 }
 
-.settings-body.phone .settings-nav-hint {
-  display: inline;
-  flex: 0 0 auto;
+/* One note under the list instead of "Needs sync" on every locked row. */
+.settings-body.phone .settings-nav-footnote {
+  display: block;
+  margin: var(--sp-3) var(--sp-4) var(--sp-6);
   color: var(--text-tertiary);
-  font-size: 15px;
+  font-size: 13px;
+  line-height: 1.4;
 }
 
 .settings-body.phone .settings-nav-item::after {
@@ -1654,4 +1660,202 @@
 
 .settings-body.phone .theme-accent-grid {
   justify-content: flex-start;
+}
+
+/* The vault pages (General, Vaults, About, sync) are older markup: give their
+   blocks the same grouped-card look as the setting rows. */
+.settings-body.phone .menu-sep {
+  display: none;
+}
+
+.settings-body.phone .settings-content .subhead {
+  margin: var(--sp-5) var(--sp-4) 6px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.settings-body.phone .settings-content .muted {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}
+
+.settings-body.phone .general-settings > .muted,
+.settings-body.phone .legacy-settings-section > .muted {
+  margin: 0 var(--sp-4) var(--sp-2);
+}
+
+.settings-body.phone .sync-promo,
+.settings-body.phone .join-code-row,
+.settings-body.phone .about-tab,
+.settings-body.phone .member-list {
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: var(--settings-card);
+  overflow: hidden;
+}
+
+.settings-body.phone .sync-promo {
+  padding: var(--sp-4);
+}
+
+.settings-body.phone .sync-promo-title {
+  font-size: 17px;
+}
+
+.settings-body.phone .sync-promo .invite-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+.settings-body.phone .sync-promo .invite-bar input,
+.settings-body.phone .sync-promo .invite-bar button {
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 16px;
+}
+
+.settings-body.phone .join-code-row {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 var(--sp-4);
+}
+
+.settings-body.phone .vault-root-path {
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.settings-body.phone .about-tab .menu-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  padding: 0 var(--sp-4);
+}
+
+.settings-body.phone .about-tab .menu-row + .menu-row::before,
+.settings-body.phone .member-list > li + li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--sp-4);
+  border-top: 1px solid var(--settings-sep);
+}
+
+.settings-body.phone .about-tab .menu-row-label {
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.settings-body.phone .about-tab .mono {
+  color: var(--text-tertiary);
+  font-size: 15px;
+}
+
+/* A vault row: initial badge, name over its state, actions on a second line. */
+.settings-body.phone .member-list > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-areas: "badge name" "badge actions";
+  column-gap: var(--sp-3);
+  row-gap: 6px;
+  align-items: center;
+  padding: 12px var(--sp-4);
+  border: 0;
+}
+
+.settings-body.phone .member-list .menu-swatch {
+  grid-area: badge;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+
+.settings-body.phone .member-list .member-name {
+  grid-area: name;
+  min-width: 0;
+  font-size: 16px;
+}
+
+.settings-body.phone .member-list .vault-row-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: 0;
+}
+
+.settings-body.phone .member-list .vault-row-actions .link-btn {
+  min-height: 32px;
+  padding: 0;
+  font-size: 15px;
+}
+
+.settings-body.phone .member-list .menu-swatch {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 18%, var(--settings-card));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-body.phone .settings-section-body > div > .muted:first-child {
+  margin-top: var(--sp-3);
+}
+
+/* A segmented control is too wide to share a line with a label and its note:
+   label on top, the control full width under it, the note last as a footnote. */
+.settings-body.phone .setting-row:has(.settings-segmented) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "label" "control" "note";
+  row-gap: var(--sp-2);
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .setting-row-copy {
+  display: contents;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .setting-row-label {
+  grid-area: label;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .setting-row-control {
+  grid-area: control;
+  max-width: none;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .settings-segmented {
+  width: 100%;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .setting-row-description {
+  grid-area: note;
+  margin-top: 0;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .settings-segmented {
+  display: flex;
+  padding: 2px;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .settings-segmented > button {
+  flex: 1 1 0;
+  min-height: 34px;
+  font-size: 14px;
 }

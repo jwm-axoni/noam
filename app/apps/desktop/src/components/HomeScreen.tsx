@@ -129,11 +129,12 @@ export function HomeScreen({ onSearch, onRunWorkflow, onAsk }: HomeScreenProps) 
       <div className="home-inner">
         <header className="home-head">
           <h1 className="home-title">{name}</h1>
-          <p className="home-sub">
-            {touch
-              ? "Pick a recent note, or start a new one."
-              : <>Select a note, or press {shortcutHint("N", isMac)} to create one.</>}
-          </p>
+          {/* The tiles under the title already say it on a touch screen. */}
+          {!touch && (
+            <p className="home-sub">
+              Select a note, or press {shortcutHint("N", isMac)} to create one.
+            </p>
+          )}
         </header>
 
         <div className="home-actions">

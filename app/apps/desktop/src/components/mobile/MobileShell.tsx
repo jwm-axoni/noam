@@ -7,6 +7,7 @@ import { useStore } from "../../store";
 import { AccountMenu } from "../AccountMenu";
 import { requestSearchInputFocus } from "../searchFocus";
 import { focusActiveNoteEnd } from "../../lib/editor/activeView";
+import { noteLabel } from "../../lib/notePath";
 import { ErrorBoundary } from "../ErrorBoundary";
 import "./mobile.css";
 
@@ -62,6 +63,7 @@ function Icon({ children, size = 22 }: { children: ReactNode; size?: number }) {
 
 const ICON_HOME = <path d="M4 11l8-7 8 7v9a1 1 0 01-1 1h-5v-6h-4v6H5a1 1 0 01-1-1z" />;
 const ICON_ASK = <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />;
+const ICON_NEW_NOTE = <><path d="M12 20h8" /><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></>;
 const ICON_BACK = <path d="M15 5l-7 7 7 7" />;
 const ICON_INFO = <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></>;
 const ICON_MORE = <><circle cx="5.5" cy="12" r="1.3" fill="currentColor" /><circle cx="12" cy="12" r="1.3" fill="currentColor" /><circle cx="18.5" cy="12" r="1.3" fill="currentColor" /></>;
@@ -340,6 +342,14 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
           ) : null}
           <span className="mobile-bar-spacer" />
           <div className="mobile-pill">
+            <button
+              type="button"
+              className="mobile-icon-btn"
+              aria-label="New note"
+              onClick={() => void useStore.getState().createNoteIn("")}
+            >
+              <Icon size={20}>{ICON_NEW_NOTE}</Icon>
+            </button>
             <button type="button" className="mobile-icon-btn" aria-label="Ask" onClick={() => openSheet("ask-sheet")}>
               <Icon size={20}>{ICON_ASK}</Icon>
             </button>
@@ -573,7 +583,7 @@ function RegularShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
             </button>
           )}
           <span className="mobile-bar-title start">
-            {center ? panelRegistry[center].label : openNote?.title ?? "Home"}
+            {center ? panelRegistry[center].label : openNote ? noteLabel(openNote.path) : "Home"}
           </span>
           <span className="mobile-bar-spacer" />
           {openNote && !center && (
