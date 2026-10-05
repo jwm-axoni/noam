@@ -497,10 +497,36 @@
   min-height: 32px;
 }
 
-/* The word-count footer is desktop chrome; on a short note it floated mid
-   screen. Note info carries the same numbers. */
+/* The word-count footer: a phone has no room for it (Note info carries the
+   same numbers). The two-column layout (iPad, unfolded Duo) keeps it, pinned
+   to the bottom of the screen: the note column grows to the full height so a
+   short note does not leave it floating mid screen, and it sticks to the
+   scroller's bottom edge on a long one. */
 .mobile-shell .workspace-status-bar {
   display: none;
+}
+.mobile-shell.regular .mobile-document:has(> .editor-wrap .editor-column) {
+  display: flex;
+  flex-direction: column;
+}
+/* Every box from the scroller down to the editor column passes the height
+   on (BoardSurface sits in between, so name them by what they contain). */
+.mobile-shell.regular .mobile-document > .editor-wrap,
+.mobile-shell.regular .mobile-document > .editor-wrap *:has(.editor-column) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.mobile-shell.regular .mobile-document > .editor-wrap .editor-column {
+  flex: 1 0 auto;
+  height: auto;
+}
+.mobile-shell.regular .workspace-status-bar {
+  display: flex;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
 }
 
 /* iOS zooms the page into any focused field whose text is under 16px and
