@@ -12,7 +12,7 @@ import {
 } from "../VaultSettingsDialog";
 import { useLocalVaults } from "../useVaultLists";
 import { useStore } from "../../store";
-import { useShellMode } from "../../lib/shellMode";
+import { onMobileDevice, useShellMode } from "../../lib/shellMode";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { EditorSettings } from "./EditorSettings";
 import { InterfaceSettings } from "./InterfaceSettings";
@@ -73,6 +73,7 @@ export function SettingsDialog({
         hasVault: vault != null,
         hasKnownVaults: localVaults.length > 0,
         billingEnabled: billingConfig?.enabled === true,
+        mobile: onMobileDevice(),
       }),
     [session, vault, localVaults.length, billingConfig?.enabled],
   );
@@ -235,7 +236,7 @@ export function SettingsDialog({
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
               <path d="M15 5l-7 7 7 7" />
             </svg>
-            <span>{activeDefinition?.label ?? "Settings"}</span>
+            <span>Settings</span>
           </button>
         ) : (
           <div className="settings-title">

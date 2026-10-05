@@ -292,6 +292,11 @@
   border-radius: 14px;
 }
 
+/* The vault switcher rises from the footer; keep it inside the panel. */
+:root:has(.mobile-shell.compact) .account-popover {
+  width: min(348px, calc(min(86vw, 380px) - 16px));
+}
+
 .mobile-sidebar[hidden] {
   display: none;
 }
@@ -349,6 +354,11 @@
   align-items: center;
   gap: 8px;
   padding: 4px 8px 8px var(--mobile-gutter);
+}
+
+.mobile-sheet-head > .mobile-bar-title {
+  flex: 1;
+  min-width: 0;
 }
 
 .mobile-sheet-head .mobile-segments {
@@ -458,4 +468,17 @@
 /* Typing: the keyboard already covers the home indicator. */
 :root.keyboard-open .mobile-shell.compact .mobile-document {
   padding-bottom: 0;
+}
+
+/* Desktop note chrome a phone has no use for. The width toggle (and its ⋯)
+   would sit right under the top bar's own ⋯; the "+" icon slot and the cover
+   chips only make sense with a pointer that can hover to reveal them. */
+.mobile-shell .editor-note-actions,
+.mobile-shell .presentation-icon-button[aria-label="Add icon"],
+.mobile-shell .note-cover-add-row {
+  display: none;
+}
+
+.mobile-shell {
+  --inline-title-gap: var(--sp-2);
 }

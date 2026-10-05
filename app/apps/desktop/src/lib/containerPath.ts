@@ -15,6 +15,21 @@ export function containerOf(path: string): string | null {
   return end < 0 ? path : path.slice(0, end);
 }
 
+/**
+ * A vault folder as a person would name it: an iOS container path becomes
+ * "this device › …" (the Files app calls it "On My iPhone › Noam"), and a
+ * home directory becomes `~`.
+ */
+export function displayVaultPath(path: string): string {
+  const container = containerOf(path);
+  if (container) {
+    const rest = path.slice(container.length).replace(/^\/Documents\/?/, "");
+    return rest ? `this device › ${rest.replace(/\//g, " › ")}` : "this device";
+  }
+  const m = path.match(/^(\/Users\/[^/]+|\/home\/[^/]+|C:\\Users\\[^\\]+)(.*)$/);
+  return m ? "~" + m[2] : path;
+}
+
 /** The same path under `container`; null when there is nothing to move. */
 export function rebaseIntoContainer(path: string, container: string): string | null {
   const own = containerOf(path);

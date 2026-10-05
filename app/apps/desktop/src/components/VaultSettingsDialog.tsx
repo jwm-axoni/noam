@@ -33,6 +33,7 @@ import {
   transferTargets,
 } from "../lib/billing";
 import * as ipc from "../lib/ipc";
+import { displayVaultPath } from "../lib/containerPath";
 import {
   checkForUpdate,
   currentVersion,
@@ -282,7 +283,7 @@ function GeneralTab({
           <div className="muted">
             {activeOrgName
               ? "You're viewing a local folder. Turn on sync to keep this vault on your account and across devices."
-              : "This vault lives only on this computer. Turn on sync to reach it from other devices — or invite people to it."}
+              : "This vault lives only on this device. Turn on sync to reach it from other devices — or invite people to it."}
           </div>
 
           <div className="sync-promo" data-setting-id="vault-sync" tabIndex={-1}>
@@ -343,7 +344,7 @@ function GeneralTab({
         tabIndex={isSynced ? -1 : undefined}
       >
         <code className="vault-root-path" title={vault?.path ?? ""}>
-          {vault?.path ?? "—"}
+          {vault ? displayVaultPath(vault.path) : "—"}
         </code>
       </div>
 

@@ -1282,6 +1282,7 @@
   border: 0;
   border-radius: 0;
   box-shadow: none;
+  box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px);
 }
 
@@ -1328,7 +1329,13 @@
 .settings-body.phone {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* The scrollers run to the bottom edge and pad past the home indicator, so
+   the last row scrolls fully into view instead of stopping above a strip. */
+.settings-body.phone .settings-nav,
+.settings-body.phone .settings-content {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-6));
 }
 
 .settings-body.phone .settings-nav-pane {
