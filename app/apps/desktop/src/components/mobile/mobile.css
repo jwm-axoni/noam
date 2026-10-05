@@ -260,7 +260,7 @@
   flex: 1;
   min-width: 0;
   font-family: var(--font-display);
-  font-size: 22px;
+  font-size: 18px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -522,6 +522,11 @@
   flex: 1 0 auto;
   height: auto;
 }
+/* `.editor-wrap` clips (overflow: hidden), which would make IT the box the
+   bar sticks to; the scroller above is the one that moves. */
+.mobile-shell.regular .mobile-document > .editor-wrap {
+  overflow: visible;
+}
 .mobile-shell.regular .workspace-status-bar {
   display: flex;
   position: sticky;
@@ -645,4 +650,34 @@
   margin: 0;
   font-size: 13px;
   color: var(--danger);
+}
+
+/* The phone side panel lists the same views as the iPad sidebar. */
+.mobile-drawer .mobile-sidebar-nav {
+  flex-shrink: 0;
+}
+
+.mobile-drawer .mobile-nav-row {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+/* ---- Home on a touch screen: icon tiles on a filled card ---- */
+.mobile-shell .home-action {
+  height: 88px;
+  justify-content: space-between;
+  padding: 14px var(--sp-4);
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-surface));
+  color: var(--text-primary);
+  font-size: 15px;
+}
+
+.mobile-shell .home-action:active {
+  background: var(--bg-hover);
+}
+
+.mobile-shell .home-action-icon {
+  color: var(--text-secondary);
 }

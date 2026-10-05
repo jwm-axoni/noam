@@ -337,9 +337,7 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
             >
               <Icon size={20}>{ICON_HOME}</Icon>
             </button>
-          ) : (
-            <span className="mobile-bar-title start">{vault?.name ?? "Noam"}</span>
-          )}
+          ) : null}
           <span className="mobile-bar-spacer" />
           <div className="mobile-pill">
             <button type="button" className="mobile-icon-btn" aria-label="Ask" onClick={() => openSheet("ask-sheet")}>
@@ -398,6 +396,37 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
             <Icon size={20}>{ICON_SIDEBAR}</Icon>
           </button>
         </div>
+        {/* The same views list the iPad sidebar starts with. */}
+        <nav className="mobile-sidebar-nav" aria-label="Views">
+          <button
+            type="button"
+            className={`mobile-nav-row${!view && !openNote ? " on" : ""}`}
+            onClick={() => {
+              setView(null);
+              setDrawerOpen(false);
+              useStore.getState().closeNote();
+            }}
+          >
+            <span className="mobile-tab-icon">
+              <Icon size={18}>{ICON_HOME}</Icon>
+            </span>
+            Home
+          </button>
+          {panelsAt("more", "compact").map((type) => (
+            <button
+              key={type}
+              type="button"
+              className={`mobile-nav-row${view === type ? " on" : ""}`}
+              onClick={() => {
+                setView(type);
+                setDrawerOpen(false);
+              }}
+            >
+              <span className="mobile-tab-icon">{panelRegistry[type].icon}</span>
+              {panelRegistry[type].label}
+            </button>
+          ))}
+        </nav>
         <Segments
           types={panelsAt("drawer", "compact")}
           active={drawerPanel}

@@ -1274,7 +1274,15 @@
    `.phone` is set by SettingsDialog in the phone-compact shell. The card fills
    the screen (and the visual viewport while the keyboard is up), the list and
    a section take turns in one column, and a search shows its results under the
-   search field instead of beside it. */
+   search field instead of beside it. The look follows iOS Settings: a neutral
+   black page, the page name centred in the bar, grouped cards of 48px rows
+   with an icon, the label on the left and the control on the right, and group
+   names sitting above their card. */
+.settings-nav-icon,
+.settings-nav-hint {
+  display: none;
+}
+
 .settings-page.settings-modal:has(> .settings-body.phone) {
   width: 100vw;
   height: var(--mobile-vh, 100dvh);
@@ -1284,62 +1292,80 @@
   box-shadow: none;
   box-sizing: border-box;
   padding-top: env(safe-area-inset-top, 0px);
+  /* Page a step darker than the cards (lighter in a light theme): several
+     palettes paint app and surface the same colour, so derive both. */
+  background: color-mix(in srgb, var(--bg-surface) 82%, black);
+  --settings-card: color-mix(in srgb, var(--text-primary) 7%, var(--bg-surface));
+  --settings-sep: color-mix(in srgb, var(--text-primary) 9%, transparent);
 }
 
-.settings-page.settings-modal:has(> .settings-body.phone) .settings-page-header {
-  height: 52px;
-  padding: 0 var(--sp-2) 0 var(--sp-3);
-}
-
-.settings-page.settings-modal:has(> .settings-body.phone) .settings-page-header .icon-btn {
-  width: 40px;
-  height: 40px;
-  border-radius: 999px;
-  background: var(--bg-hover);
-}
-
-.settings-back {
-  min-width: 0;
-  display: inline-flex;
+.settings-page-header.phone {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
   align-items: center;
-  gap: var(--sp-1);
-  height: 44px;
-  padding: 0 var(--sp-2) 0 0;
-  border: 0;
+  gap: var(--sp-2);
+  height: 56px;
+  padding: 0 var(--sp-3);
+  border-bottom: 0;
   background: transparent;
+}
+
+.settings-phone-title {
+  margin: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-primary);
   font-family: var(--font-display);
-  font-size: var(--fs-md);
+  font-size: 17px;
   font-weight: 600;
 }
 
-.settings-back svg {
-  flex: 0 0 auto;
-  width: 22px;
-  height: 22px;
-  color: var(--accent);
+.settings-page-header.phone .icon-btn,
+.settings-back {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--settings-card);
+  color: var(--text-primary);
 }
 
-.settings-back span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.settings-page-header.phone .icon-btn svg,
+.settings-back svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* The modal focuses its close button on open; on a touch screen that drew a
+   ring around it before anyone touched anything. */
+.settings-page-header.phone .icon-btn:focus {
+  outline: none;
+  box-shadow: none;
 }
 
 .settings-body.phone {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
+  background: transparent;
 }
 
 /* The scrollers run to the bottom edge and pad past the home indicator, so
    the last row scrolls fully into view instead of stopping above a strip. */
 .settings-body.phone .settings-nav,
 .settings-body.phone .settings-content {
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-6));
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-8));
 }
 
 .settings-body.phone .settings-nav-pane {
   border-right: 0;
+  background: transparent;
+  padding: 0;
 }
 
 .settings-body.phone.list > :not(.settings-nav-pane),
@@ -1355,45 +1381,277 @@
   display: none;
 }
 
+.settings-body.phone .settings-search-wrap {
+  margin: var(--sp-1) var(--sp-4) var(--sp-3);
+}
+
+.settings-body.phone .settings-search-wrap {
+  padding: 0;
+}
+
+.settings-body.phone .settings-search-wrap > svg {
+  left: 16px;
+  top: 14px;
+  width: 16px;
+  height: 16px;
+}
+
+.settings-page .settings-body.phone .settings-search-wrap input[type="search"].settings-search {
+  height: 44px;
+  padding-left: 42px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: var(--settings-card);
+}
+
 .settings-body.phone .settings-search {
-  min-height: 40px;
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--settings-card);
   font-size: 16px; /* under 16px, iOS zooms the page on focus */
 }
 
-.settings-body.phone .settings-nav-group {
-  margin-bottom: var(--sp-4);
-  border-radius: var(--radius-lg);
-  background: var(--bg-hover);
-  overflow: hidden;
+.settings-body.phone .settings-nav {
+  padding-left: var(--sp-4);
+  padding-right: var(--sp-4);
 }
 
+.settings-body.phone .settings-nav-group {
+  margin-bottom: var(--sp-6);
+  padding: 0;
+  border-radius: 18px;
+  background: var(--settings-card);
+  overflow: visible;
+}
+
+/* The group's name sits above its card, in sentence case, like "Options". */
 .settings-body.phone .settings-nav-group-label {
-  padding: var(--sp-3) var(--sp-4) var(--sp-1);
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-2);
+  transform: translateY(calc(-100% - 2px));
+  position: absolute;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.settings-body.phone .settings-nav-group {
+  position: relative;
+  margin-top: 48px;
+  margin-bottom: 0;
 }
 
 .settings-body.phone .settings-nav-item,
 .settings-body.phone .settings-nav-item.active {
+  position: relative;
   height: auto;
-  min-height: 48px;
-  color: var(--text-primary);
+  min-height: 52px;
+  gap: 14px;
   padding: 0 var(--sp-4);
   border-radius: 0;
-  font-size: var(--fs-md);
   background: transparent;
+  color: var(--text-primary);
+  font-size: 16px;
 }
 
-.settings-body.phone .settings-nav-item + .settings-nav-item {
-  border-top: 1px solid var(--border);
+.settings-body.phone .settings-nav-group > .settings-nav-item:first-of-type {
+  border-radius: 18px 18px 0 0;
+}
+
+.settings-body.phone .settings-nav-group > .settings-nav-item:last-child {
+  border-radius: 0 0 18px 18px;
+}
+
+.settings-body.phone .settings-nav-group > .settings-nav-item:only-of-type {
+  border-radius: 18px;
+}
+
+.settings-body.phone .settings-nav-item:active {
+  background: var(--bg-hover);
+}
+
+/* Inset hairline, starting after the icon, like iOS. */
+.settings-body.phone .settings-nav-item + .settings-nav-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 54px;
+  border-top: 1px solid var(--settings-sep);
+}
+
+.settings-body.phone .settings-nav-icon {
+  display: block;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  color: var(--text-secondary);
+}
+
+.settings-body.phone .settings-nav-item.locked {
+  color: var(--text-primary);
+  opacity: 1;
+}
+
+.settings-body.phone .settings-nav-item .settings-nav-lock {
+  display: none;
+}
+
+.settings-body.phone .settings-nav-hint {
+  display: inline;
+  flex: 0 0 auto;
+  color: var(--text-tertiary);
+  font-size: 15px;
 }
 
 .settings-body.phone .settings-nav-item::after {
-  content: "›";
-  margin-left: auto;
-  color: var(--text-tertiary);
-  font-size: 20px;
+  content: "";
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-left: var(--sp-1);
+  border-top: 2px solid var(--text-tertiary);
+  border-right: 2px solid var(--text-tertiary);
+  transform: rotate(45deg);
 }
 
+/* ---- A section, drilled into ---- */
+
 .settings-body.phone .settings-content {
-  padding-left: var(--sp-4);
-  padding-right: var(--sp-4);
+  padding: var(--sp-2) var(--sp-4) 0;
+}
+
+/* The bar already names the page. */
+.settings-body.phone .settings-section-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Consecutive rows read as one grouped card: rounded at its two ends, inset
+   hairlines between, the control on the right and a short note under the
+   label. */
+.settings-body.phone .setting-row {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 12px var(--sp-4);
+  border-bottom: 0;
+  background: var(--settings-card);
+}
+
+.settings-body.phone .setting-row:not(.setting-row + .setting-row) {
+  margin-top: var(--sp-4);
+  border-top-left-radius: 18px;
+  border-top-right-radius: 18px;
+}
+
+.settings-body.phone .setting-row:not(:has(+ .setting-row)) {
+  margin-bottom: var(--sp-4);
+  border-bottom-left-radius: 18px;
+  border-bottom-right-radius: 18px;
+}
+
+.settings-body.phone .setting-row + .setting-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--sp-4);
+  border-top: 1px solid var(--settings-sep);
+}
+
+.settings-body.phone .setting-row-label {
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.settings-body.phone .setting-row-description {
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.settings-body.phone .setting-row-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-body.phone .setting-row-stack .setting-row-control {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: none;
+}
+
+.settings-body.phone .range-field {
+  max-width: none;
+}
+
+.settings-body.phone .setting-row-stack .range-value {
+  flex: 0 0 auto;
+}
+
+/* Theme, heading colour and the like: a compact segmented control. */
+.settings-body.phone .settings-segmented {
+  border: 0;
+  border-radius: 10px;
+  background: var(--bg-hover);
+}
+
+/* The palette: a row of round swatches with the name under each, instead of
+   eight tall cards with a paragraph apiece. */
+.settings-body.phone .theme-preset-setting {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-body.phone .theme-preset-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-3) var(--sp-2);
+}
+
+.settings-body.phone .theme-preset-card {
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.settings-body.phone .theme-preset-card .theme-preset-preview {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+}
+
+.settings-body.phone .theme-preset-card.selected .theme-preset-preview {
+  box-shadow: 0 0 0 2px var(--settings-card), 0 0 0 4px var(--accent);
+}
+
+.settings-body.phone .theme-preset-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.settings-body.phone .theme-preset-description {
+  display: none;
+}
+
+.settings-body.phone .theme-accent-setting {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-body.phone .theme-accent-grid {
+  justify-content: flex-start;
 }

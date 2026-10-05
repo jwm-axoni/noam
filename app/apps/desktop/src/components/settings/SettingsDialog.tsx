@@ -230,19 +230,30 @@ export function SettingsDialog({
 
   return (
     <SettingsModal label={`Settings — ${vault?.name ?? "Noam"}`} onClose={onClose}>
-      <header className="settings-page-header">
-        {phone && phonePane === "section" && !query.trim() ? (
-          <button
-            type="button"
-            className="settings-back"
-            onClick={() => setPhonePane("list")}
-            aria-label="Back to settings"
-          >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M15 5l-7 7 7 7" />
-            </svg>
-            <span>Settings</span>
-          </button>
+      <header className={`settings-page-header${phone ? " phone" : ""}`}>
+        {phone ? (
+          // iOS: back on the left, the page's name centred, close on the right.
+          <>
+            {phonePane === "section" && !query.trim() ? (
+              <button
+                type="button"
+                className="settings-back"
+                onClick={() => setPhonePane("list")}
+                aria-label="Back to settings"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 5l-7 7 7 7" />
+                </svg>
+              </button>
+            ) : (
+              <span className="settings-header-slot" aria-hidden="true" />
+            )}
+            <h1 className="settings-phone-title">
+              {phonePane === "section" && !query.trim() && activeDefinition
+                ? activeDefinition.label
+                : "Settings"}
+            </h1>
+          </>
         ) : (
           <div className="settings-title">
             <h1>

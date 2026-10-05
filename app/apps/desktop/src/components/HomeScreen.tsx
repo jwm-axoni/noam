@@ -35,6 +35,15 @@ export interface HomeScreenProps {
  * channel roster. It is eager (App renders it without the lazy Editor chunk),
  * so it must stay free of CodeMirror.
  */
+/** Touch screens get an icon on each tile in place of the shortcut hint. */
+function TileIcon({ d }: { d: string }) {
+  return (
+    <svg className="home-action-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
 export function HomeScreen({ onSearch, onRunWorkflow, onAsk }: HomeScreenProps) {
   const vault = useStore((s) => s.vault);
   // A phone has no keyboard shortcuts to advertise.
@@ -133,18 +142,22 @@ export function HomeScreen({ onSearch, onRunWorkflow, onAsk }: HomeScreenProps) 
             className="home-action"
             onClick={() => void useStore.getState().createNoteIn("")}
           >
+            {touch && <TileIcon d="M12 5v14M5 12h14" />}
             <span>New note</span>
             {!touch && <kbd>{shortcutHint("N", isMac)}</kbd>}
           </button>
           <button type="button" className="home-action" onClick={onSearch}>
+            {touch && <TileIcon d="M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4" />}
             <span>Search notes</span>
             {!touch && <kbd>{shortcutHint("F", isMac)}</kbd>}
           </button>
           <button type="button" className="home-action" onClick={onRunWorkflow}>
+            {touch && <TileIcon d="M13 3L5 14h6l-1 7 8-11h-6l1-7z" />}
             <span>Run a workflow</span>
             {!touch && <kbd>{shortcutHint("P", isMac, true)}</kbd>}
           </button>
           <button type="button" className="home-action" onClick={onAsk}>
+            {touch && <TileIcon d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />}
             <span>Ask about this vault</span>
             {!touch && <kbd>{shortcutHint("J", isMac)}</kbd>}
           </button>
