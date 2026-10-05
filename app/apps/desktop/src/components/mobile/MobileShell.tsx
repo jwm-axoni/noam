@@ -144,7 +144,40 @@ function Segments({
   );
 }
 
+/**
+ * Pin the shell to the part of the screen the keyboard leaves visible. iOS
+ * does not shrink the layout viewport for the keyboard (or its input bar); it
+ * scrolls the whole page up instead, which pushed the top bar under the clock.
+ * So the shell takes `visualViewport`'s height, the page is held at scroll 0,
+ * and `keyboard-open` on <html> lets the tab bar step aside while typing.
+ */
+function useVisualViewportLock(): void {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const root = document.documentElement;
+    const sync = () => {
+      root.style.setProperty("--mobile-vh", `${vv.height}px`);
+      // Anything taller than a stray rounding gap is the keyboard or its bar.
+      root.classList.toggle("keyboard-open", window.innerHeight - vv.height > 40);
+      if (window.scrollY !== 0) window.scrollTo(0, 0);
+    };
+    sync();
+    vv.addEventListener("resize", sync);
+    vv.addEventListener("scroll", sync);
+    window.addEventListener("scroll", sync);
+    return () => {
+      vv.removeEventListener("resize", sync);
+      vv.removeEventListener("scroll", sync);
+      window.removeEventListener("scroll", sync);
+      root.style.removeProperty("--mobile-vh");
+      root.classList.remove("keyboard-open");
+    };
+  }, []);
+}
+
 export function MobileShell(props: MobileShellProps) {
+  useVisualViewportLock();
   return props.mode === "phone-regular" ? <RegularShell {...props} /> : <CompactShell {...props} />;
 }
 

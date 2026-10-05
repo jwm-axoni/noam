@@ -11,7 +11,12 @@
      the 88% column cap in .editor-column still keeps a margin either side. */
   --editor-gutter: 20px;
   position: fixed;
-  inset: 0;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* The visible area above the keyboard (useVisualViewportLock), not 100%:
+     iOS keeps the layout viewport full height under the keyboard. */
+  height: var(--mobile-vh, 100%);
   background: var(--bg-app);
   color: var(--text-primary);
   font-family: var(--font-body);
@@ -355,4 +360,15 @@
 .mobile-right {
   border-left: 1px solid var(--border);
   padding-top: 6px;
+}
+
+/* Typing: the keyboard already fills the bottom, so the tab bar and the Ask
+   button would only sit on top of it. */
+:root.keyboard-open .mobile-tabbar,
+:root.keyboard-open .mobile-ask-fab {
+  display: none;
+}
+:root.keyboard-open .mobile-shell.compact .mobile-document,
+:root.keyboard-open .mobile-shell.compact .mobile-panel-body {
+  padding-bottom: 0;
 }
