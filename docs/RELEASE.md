@@ -2,8 +2,9 @@
 
 Noam ships through the manual-only `Release` GitHub Actions workflow
 (`.github/workflows/release.yml`). A human dispatches it, an approver releases
-the protected `release` environment, the workflow builds, signs, notarizes and
-uploads a **draft** GitHub Release, and a human reviews and publishes that draft.
+the protected `release` environment, the workflow builds, signs, notarizes,
+uploads the release as a draft and then publishes it as the latest release
+(dispatch with `publish` unticked to stop at the draft and review it first).
 Publishing is what makes the update visible to installed apps: the desktop
 updater polls the `latest.json` manifest attached to the latest published
 release and verifies every artifact against the updater public key committed in
@@ -52,8 +53,12 @@ equal (the workflow refuses to build when they differ):
 The workflow reads the version from `tauri.conf.json`, tags the release
 `v<version>` and names it `Noam v<version>`. The tag is created when the draft
 is published, so a re-run of a failed release for the same version needs the
-draft deleted first. The draft's notes are generated from the commit subjects
-since the previous tag.
+draft deleted first. The notes are written by `scripts/release-notes.mjs` from
+the pull requests merged since the previous tag, never from commit subjects
+(the release repo is public): each PR gives one bullet from its
+`## Release notes` section, else its `After:` paragraph, else its title. Add
+`<!-- release-notes: skip -->` to a PR body to leave it out; `release-next`
+plumbing PRs are left out automatically.
 
 The `bump-version` job pushes its commit to branch-protected `main`, which the
 default `GITHUB_TOKEN` cannot do. It uses the `RELEASE_PUSH_TOKEN` repository
@@ -148,14 +153,16 @@ For a later Mac App Store submission, treat these as separate release gates:
 3. Wait for `publication-readiness` to pass; the `build-macos` job then waits
    for a `release` environment approval. Review the commit being released and
    approve.
-4. The job builds, signs, notarizes and uploads a **draft** release named
+4. The job builds, signs, notarizes and uploads a draft release named
    `Noam v<version>` with the `.dmg`, the `.app.tar.gz`, its `.sig`, and
    `latest.json`.
-5. Download the `.dmg` from the draft and run the artifact verification below
-   on a separate macOS account or machine.
-6. Review the draft's assets and notes, then **Publish release**. Do not mark
-   it a pre-release: the updater's `releases/latest` endpoint ignores
-   pre-releases, so a pre-release never reaches installed apps.
+5. With `publish` on (the default), the job then checks `latest.json` is
+   attached and publishes the release as **latest** and not a pre-release (the
+   updater's `releases/latest` endpoint ignores both drafts and pre-releases).
+   Installed apps see the update from that moment.
+6. With `publish` off, the run stops at the draft: download the `.dmg`, run the
+   artifact verification below, review the notes, then **Publish release**
+   with Release label left at None.
 
 Publishing is the point of no return for auto-update. Until then the draft can
 be deleted and the workflow re-run.
