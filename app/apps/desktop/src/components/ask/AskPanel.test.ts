@@ -10,6 +10,9 @@ import { useAskStore } from "../../lib/ask/store";
 
 const h = vi.hoisted(() => ({
   key: null as string | null,
+  agents: [] as { id: string; name: string; path: string; version: string | null }[],
+  detect: vi.fn(),
+  agentRun: vi.fn(),
   deleteFails: false,
   setKey: vi.fn(),
   run: vi.fn(),
@@ -27,6 +30,10 @@ vi.mock("../../lib/ipc", () => ({
     h.key = null;
   }),
   resolveWikilink: vi.fn(async (name: string) => ({ id: "x", path: `${name}.md` })),
+  detectLocalAgents: vi.fn(async (refresh: boolean) => {
+    h.detect(refresh);
+    return h.agents;
+  }),
 }));
 vi.mock("../../lib/ask/context", () => ({
   gatherAskContext: vi.fn(async () => ({ note: { path: h.live.path, text: h.live.text }, related: [] })),
@@ -36,6 +43,10 @@ vi.mock("../../lib/ask/context", () => ({
 vi.mock("../../lib/ask/backend", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/ask/backend")>();
   return { ...real, createAnthropicBackend: () => ({ run: h.run }) };
+});
+vi.mock("../../lib/ask/localAgents", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../../lib/ask/localAgents")>();
+  return { ...real, createLocalAgentBackend: (id: string) => ({ run: (...a: unknown[]) => h.agentRun(id, ...a) }) };
 });
 
 const { AskPanel, STARTERS } = await import("./AskPanel");
@@ -67,6 +78,10 @@ const button = (label: string) =>
 
 beforeEach(() => {
   h.key = "sk-test";
+  h.agents = [];
+  h.detect.mockReset();
+  h.agentRun.mockReset();
+  localStorage.clear();
   h.run.mockReset();
   h.setKey.mockReset();
   useAskStore.getState().reset();
@@ -86,7 +101,7 @@ describe("AskPanel", () => {
   it("without a key, asks for one and stores it in the keychain", async () => {
     h.key = null;
     await render();
-    expect(container.textContent).toContain("Connect Claude");
+    expect(container.textContent).toContain("Use an Anthropic API key");
     expect(container.textContent).toContain("never to your Noam server");
     const input = container.querySelector<HTMLInputElement>("#ask-key-input")!;
     expect(input.type).toBe("password");
@@ -154,10 +169,10 @@ describe("AskPanel", () => {
     await render();
     await act(async () => button("Forget key").click());
     expect(container.textContent).toContain("Couldn't remove the key from the system keychain");
-    expect(container.textContent).not.toContain("Connect Claude");
+    expect(container.textContent).not.toContain("Use an Anthropic API key");
     h.deleteFails = false;
     await act(async () => button("Forget key").click());
-    expect(container.textContent).toContain("Connect Claude");
+    expect(container.textContent).toContain("Use an Anthropic API key");
   });
 
   it("shows a failed request on the card", async () => {
@@ -167,5 +182,72 @@ describe("AskPanel", () => {
     await act(async () => setInput(input, "Hi"));
     await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
     expect(container.querySelector(".ask-card--error")?.textContent).toContain("Something went wrong asking Claude.");
+  });
+
+  it("with no key, an installed agent answers and the card names it", async () => {
+    h.key = null;
+    h.agents = [{ id: "claude", name: "Claude Code", path: "/opt/me/.local/bin/claude", version: "2.1.0" }];
+    h.agentRun.mockResolvedValue(result({ text: "Hello from the CLI." }));
+    await render();
+    expect(container.textContent).not.toContain("Use an Anthropic API key");
+    const picker = container.querySelector<HTMLSelectElement>("#ask-agent")!;
+    expect(picker.value).toBe("claude");
+    const input = container.querySelector<HTMLTextAreaElement>("#ask-input")!;
+    await act(async () => setInput(input, "Hi"));
+    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(h.agentRun).toHaveBeenCalledTimes(1);
+    expect(h.agentRun.mock.calls[0][0]).toBe("claude");
+    expect(h.run).not.toHaveBeenCalled();
+    expect(container.textContent).toContain("Claude Code");
+    expect(container.querySelector(".ask-answer-text")?.textContent).toBe("Hello from the CLI.");
+    // No key stored, so nothing to change or forget.
+    expect(button("Forget key")).toBeUndefined();
+  });
+
+  it("switching to the API key is remembered on this device", async () => {
+    h.agents = [{ id: "codex", name: "Codex", path: "/opt/homebrew/bin/codex", version: null }];
+    h.run.mockResolvedValue(result({ text: "From the API." }));
+    await render();
+    const picker = container.querySelector<HTMLSelectElement>("#ask-agent")!;
+    expect([...picker.options].map((o) => o.textContent)).toEqual(["Codex", "Claude API key", "Connect…"]);
+    await act(async () => {
+      picker.value = "api";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(localStorage.getItem("noam.ask.backend")).toBe("api");
+    const input = container.querySelector<HTMLTextAreaElement>("#ask-input")!;
+    await act(async () => setInput(input, "Hi"));
+    await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+    expect(h.run).toHaveBeenCalledTimes(1);
+    expect(h.agentRun).not.toHaveBeenCalled();
+  });
+
+  it("Scan again picks up an agent installed after the panel opened", async () => {
+    h.key = null;
+    await render();
+    expect(container.textContent).toContain("None found");
+    h.agents = [{ id: "pi", name: "Pi", path: "/opt/me/.npm-global/bin/pi", version: "0.73.1" }];
+    await act(async () => button("Scan again").click());
+    expect(h.detect).toHaveBeenLastCalledWith(true);
+    expect(container.querySelector<HTMLSelectElement>("#ask-agent")!.value).toBe("pi");
+  });
+
+  it("Connect… lists the agents found and picking one switches to it", async () => {
+    h.agents = [
+      { id: "claude", name: "Claude Code", path: "/a/claude", version: null },
+      { id: "pi", name: "Pi", path: "/a/pi", version: "0.73.1" },
+    ];
+    localStorage.setItem("noam.ask.backend", "api");
+    await render();
+    const picker = container.querySelector<HTMLSelectElement>("#ask-agent")!;
+    expect(picker.value).toBe("api");
+    await act(async () => {
+      picker.value = "__connect";
+      picker.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    expect(container.textContent).toContain("Use an agent on this computer");
+    await act(async () => button("Pi0.73.1").click());
+    expect(localStorage.getItem("noam.ask.backend")).toBe("pi");
+    expect(container.querySelector<HTMLSelectElement>("#ask-agent")!.value).toBe("pi");
   });
 });

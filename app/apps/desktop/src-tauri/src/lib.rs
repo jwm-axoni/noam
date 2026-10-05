@@ -2,6 +2,7 @@
 //! Rust owns all disk I/O; the React UI talks to it through the typed commands
 //! registered here and reacts to `files-changed` / `vault-opened` events.
 
+pub mod agents;
 pub mod attachments;
 mod commands;
 mod error;
@@ -208,6 +209,9 @@ pub fn run() {
             keychain::keychain_set,
             keychain::keychain_get,
             keychain::keychain_delete,
+            agents::detect_local_agents,
+            agents::run_local_agent,
+            agents::cancel_local_agent,
             oauth::google_oauth_listen,
             oauth::google_oauth_await,
         ])
