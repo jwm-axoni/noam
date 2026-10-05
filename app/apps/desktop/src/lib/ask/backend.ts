@@ -26,6 +26,7 @@ import {
   type Turn,
 } from "./prompt";
 import type { ProposalInput } from "./proposals";
+import { LocalAgentError } from "./localAgents";
 
 export const ASK_KEYCHAIN_KEY = "ai:anthropic";
 export const ASK_MODEL = "claude-opus-5-5";
@@ -68,7 +69,7 @@ export class AskVaultChangedError extends Error {
 
 /** Plain-language text for a failed request. Never echoes the key. */
 export function describeAskError(err: unknown): string {
-  if (err instanceof AskKeyMissingError || err instanceof AskVaultChangedError) return err.message;
+  if (err instanceof AskKeyMissingError || err instanceof AskVaultChangedError || err instanceof LocalAgentError) return err.message;
   if (err instanceof Anthropic.AuthenticationError) return "Claude rejected the API key. Check it under Change key.";
   if (err instanceof Anthropic.PermissionDeniedError) return "This API key isn't allowed to use that model.";
   if (err instanceof Anthropic.RateLimitError) return "Claude is rate limiting this key. Try again in a moment.";

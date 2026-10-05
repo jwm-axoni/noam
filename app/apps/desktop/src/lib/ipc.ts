@@ -3,7 +3,7 @@
 // `@tauri-apps/api` directly. This keeps later phases (a Yjs sync layer) able to
 // swap the transport without hunting invoke() calls across components.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { decodeStateVectors, decodeYjsState, frame, type YjsState } from "./ipcCodec";
@@ -886,6 +886,44 @@ export const keychainGet = (serviceKey: string) =>
 
 export const keychainDelete = (serviceKey: string) =>
   invoke<void>("keychain_delete", { serviceKey });
+
+// ---- Local AI agents (Ask panel; src-tauri/src/agents.rs) ------------------
+// Claude Code, Codex and Pi run as the person's own CLIs, found on their login
+// shell's PATH. Rust owns argv (every flag removes tools); the UI names an
+// agent, passes the prompt and parses the CLI's JSON lines from `onLine`.
+
+export type LocalAgentId = "claude" | "codex" | "pi";
+
+export interface LocalAgentInfo {
+  id: LocalAgentId;
+  name: string;
+  path: string;
+  version: string | null;
+}
+
+export interface LocalAgentExit {
+  code: number | null;
+  cancelled: boolean;
+  stderr: string;
+  lastMessage: string | null;
+}
+
+export const detectLocalAgents = (refresh = false) =>
+  invoke<LocalAgentInfo[]>("detect_local_agents", { refresh });
+
+export function runLocalAgent(
+  runId: string,
+  agent: LocalAgentId,
+  system: string,
+  prompt: string,
+  onLine: (line: string) => void,
+): Promise<LocalAgentExit> {
+  const channel = new Channel<string>();
+  channel.onmessage = onLine;
+  return invoke<LocalAgentExit>("run_local_agent", { runId, agent, system, prompt, onLine: channel });
+}
+
+export const cancelLocalAgent = (runId: string) => invoke<void>("cancel_local_agent", { runId });
 
 // ---- Google OAuth loopback (spec 04 §7) -----------------------------------
 // The Rust core runs a one-shot 127.0.0.1 listener that catches the browser

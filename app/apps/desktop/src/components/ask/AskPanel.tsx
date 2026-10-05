@@ -1,5 +1,7 @@
-// The Ask dock panel: a conversation with Claude about the open note and the
-// notes around it. Answers render as cards; in "Suggest edits" mode the model
+// The Ask dock panel: a conversation with an AI about the open note and the
+// notes around it. Who answers is the person's pick: a local agent found on
+// this computer (Claude Code, Codex, Pi, on their own subscription login) or
+// Claude through their own API key. Answers render as cards; in "Suggest edits" mode the model
 // can also propose changes, which appear as pending suggestions in the note
 // and in the Review panel. Nothing in this panel writes the note directly:
 // even "Insert at cursor" creates a suggestion the person then accepts.
@@ -9,12 +11,14 @@
 
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { PanelBodyProps } from "../../layout/panelRegistry";
-import { askKey, createAnthropicBackend } from "../../lib/ask/backend";
+import { askKey, createAnthropicBackend, type AskBackend } from "../../lib/ask/backend";
+import { loadChoice, resolveChoice, saveChoice, type AskBackendChoice } from "../../lib/ask/choice";
+import { createLocalAgentBackend, LOCAL_AGENT_NAMES } from "../../lib/ask/localAgents";
 import { gatherAskContext, liveEditorNote, watchVaultForAsk } from "../../lib/ask/context";
 import { splitWikilinks, type AskMode } from "../../lib/ask/prompt";
 import { caretProposal, type AskProposal } from "../../lib/ask/proposals";
 import { openReviewPanel } from "../../lib/ask/open";
-import { ask, stopAsking } from "../../lib/ask/session";
+import { ask, stopAsking, type AskDeps } from "../../lib/ask/session";
 import { useAskStore, type AskTurn } from "../../lib/ask/store";
 import { copyText } from "../../lib/clipboard";
 import * as ipc from "../../lib/ipc";
@@ -35,15 +39,52 @@ watchVaultForAsk(() => {
   useAskStore.getState().resetForVault();
 });
 
-const backend = createAnthropicBackend();
-const askDeps = {
-  backend,
-  gatherContext: gatherAskContext,
-  liveNote: () => {
-    const live = liveEditorNote();
-    return live ? { docId: live.docId, text: live.text } : null;
-  },
-};
+const apiBackend = createAnthropicBackend();
+const agentBackends = new Map<ipc.LocalAgentId, AskBackend>();
+
+function depsFor(choice: AskBackendChoice): AskDeps {
+  let backend = apiBackend;
+  if (choice !== "api") {
+    backend = agentBackends.get(choice) ?? createLocalAgentBackend(choice);
+    agentBackends.set(choice, backend);
+  }
+  return {
+    backend,
+    label: choice === "api" ? "Claude" : LOCAL_AGENT_NAMES[choice],
+    gatherContext: gatherAskContext,
+    liveNote: () => {
+      const live = liveEditorNote();
+      return live ? { docId: live.docId, text: live.text } : null;
+    },
+  };
+}
+
+/** Agents installed on this computer; null until the first scan answers. */
+function useLocalAgents(): { agents: ipc.LocalAgentInfo[] | null; scanning: boolean; rescan: () => void } {
+  const [agents, setAgents] = useState<ipc.LocalAgentInfo[] | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const live = useRef(true);
+  const scan = (refresh: boolean) => {
+    setScanning(true);
+    // A failed scan (or a build without the command) just means no agents.
+    Promise.resolve()
+      .then(() => ipc.detectLocalAgents(refresh))
+      .catch(() => [] as ipc.LocalAgentInfo[])
+      .then((found) => {
+        if (!live.current) return;
+        setAgents(found ?? []);
+        setScanning(false);
+      });
+  };
+  useEffect(() => {
+    live.current = true;
+    scan(false);
+    return () => {
+      live.current = false;
+    };
+  }, []);
+  return { agents, scanning, rescan: () => scan(true) };
+}
 
 type KeyState = "loading" | "missing" | "set";
 
@@ -62,7 +103,15 @@ function useAskKey(): [KeyState, (v: KeyState) => void] {
   return [state, setState];
 }
 
-export function KeySetup({ onSaved, onCancel }: { onSaved: () => void; onCancel?: () => void }) {
+export function KeySetup({
+  onSaved,
+  onCancel,
+  title = "Connect Claude",
+}: {
+  onSaved: () => void;
+  onCancel?: () => void;
+  title?: string;
+}) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -82,7 +131,7 @@ export function KeySetup({ onSaved, onCancel }: { onSaved: () => void; onCancel?
   };
   return (
     <form className="ask-key" onSubmit={submit}>
-      <p className="ask-key-title">Connect Claude</p>
+      <p className="ask-key-title">{title}</p>
       <p className="ask-muted">
         Ask uses your own Anthropic API key. It is stored in this computer's keychain and only ever sent to the
         Anthropic API, never to your Noam server or teammates.
@@ -181,7 +230,7 @@ function ProposalRow({ p }: { p: AskProposal }) {
   );
 }
 
-function AssistantCard({ turn, onOpenNote }: { turn: AskTurn; onOpenNote: (path: string) => void }) {
+function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: (path: string) => void; deps: AskDeps }) {
   const proposals = useAskStore((s) => s.proposals);
   const busy = useAskStore((s) => s.busy);
   const addProposals = useAskStore((s) => s.addProposals);
@@ -213,7 +262,7 @@ function AssistantCard({ turn, onOpenNote }: { turn: AskTurn; onOpenNote: (path:
     <article className={`ask-card${turn.status === "error" ? " ask-card--error" : ""}`} aria-busy={turn.status === "streaming"}>
       <header className="ask-card-head">
         <span className="ask-muted">
-          Claude{meta ? ` · ${meta}` : ""}
+          {turn.via ?? "Claude"}{meta ? ` · ${meta}` : ""}
           {turn.status === "streaming" && " · thinking…"}
         </span>
         {done && turn.text && (
@@ -254,7 +303,7 @@ function AssistantCard({ turn, onOpenNote }: { turn: AskTurn; onOpenNote: (path:
             aria-label="Retry"
             title="Retry"
             disabled={busy}
-            onClick={() => void ask(turn.question!, turn.mode ?? "ask", askDeps)}
+            onClick={() => void ask(turn.question!, turn.mode ?? "ask", deps)}
           >
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5" /></svg>
           </button>
@@ -264,9 +313,78 @@ function AssistantCard({ turn, onOpenNote }: { turn: AskTurn; onOpenNote: (path:
   );
 }
 
+/**
+ * Shown when nothing can answer yet, or when the person picks "Connect…":
+ * the agents found on this computer first, an API key as the fallback.
+ */
+export function ConnectScreen({
+  agents,
+  scanning,
+  onRescan,
+  onPick,
+  onKeySaved,
+  onCancel,
+}: {
+  agents: ipc.LocalAgentInfo[];
+  scanning: boolean;
+  onRescan: () => void;
+  onPick: (id: ipc.LocalAgentId) => void;
+  onKeySaved: () => void;
+  onCancel?: () => void;
+}) {
+  return (
+    <div className="ask-connect">
+      <section className="ask-agents" aria-label="Agents on this computer">
+        <p className="ask-key-title">Use an agent on this computer</p>
+        <p className="ask-muted">
+          Noam runs Claude Code, Codex or Pi with the login you already have, so answers come from your own
+          subscription. They get the note as text and no tools: edits come back as suggestions you review.
+        </p>
+        {agents.length > 0 ? (
+          <ul className="ask-agent-list">
+            {agents.map((a) => (
+              <li key={a.id}>
+                <button type="button" className="ask-agent" onClick={() => onPick(a.id)} title={a.path}>
+                  <span className="ask-agent-name">{a.name}</span>
+                  {a.version && <span className="ask-muted">{a.version}</span>}
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="ask-muted">
+            {scanning
+              ? "Looking for Claude Code, Codex and Pi…"
+              : "None found. Install Claude Code, Codex or Pi, sign in once in a terminal, then scan again."}
+          </p>
+        )}
+        <button type="button" className="ask-link-quiet" onClick={onRescan} disabled={scanning}>
+          {scanning ? "Scanning…" : "Scan again"}
+        </button>
+      </section>
+      <div className="ask-or" role="separator">
+        <span>or</span>
+      </div>
+      <KeySetup onSaved={onKeySaved} onCancel={onCancel} title="Use an Anthropic API key" />
+    </div>
+  );
+}
+
+const CONNECT = "__connect";
+
 export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps) {
   const [keyState, setKeyState] = useAskKey();
   const [changingKey, setChangingKey] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const { agents, scanning, rescan } = useLocalAgents();
+  const [saved, setSaved] = useState<AskBackendChoice | null>(loadChoice);
+  const choice = agents ? resolveChoice(saved, agents, keyState === "set") : null;
+  const deps = useMemo(() => (choice ? depsFor(choice) : null), [choice]);
+  const pick = (c: AskBackendChoice) => {
+    saveChoice(c);
+    setSaved(c);
+    setConnecting(false);
+  };
   const turns = useAskStore((s) => s.turns);
   const mode = useAskStore((s) => s.mode);
   const setMode = useAskStore((s) => s.setMode);
@@ -293,10 +411,10 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
   }, [visible, focusTick]);
 
   const send = (text = draft, m: AskMode = mode) => {
-    if (!text.trim() || busy) return;
+    if (!text.trim() || busy || !deps) return;
     setDraft("");
     clearNotice();
-    void ask(text, m, askDeps);
+    void ask(text, m, deps);
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -306,8 +424,8 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
     }
   };
 
-  if (keyState === "loading") return <div className="ask-panel" />;
-  if (keyState === "missing" || changingKey) {
+  if (keyState === "loading" || agents === null) return <div className="ask-panel" />;
+  if (changingKey) {
     return (
       <div className="ask-panel">
         <KeySetup
@@ -315,7 +433,24 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
             setChangingKey(false);
             setKeyState("set");
           }}
-          onCancel={changingKey ? () => setChangingKey(false) : undefined}
+          onCancel={() => setChangingKey(false)}
+        />
+      </div>
+    );
+  }
+  if (!choice || !deps || connecting) {
+    return (
+      <div className="ask-panel">
+        <ConnectScreen
+          agents={agents}
+          scanning={scanning}
+          onRescan={rescan}
+          onPick={pick}
+          onKeySaved={() => {
+            setKeyState("set");
+            pick("api");
+          }}
+          onCancel={connecting && choice ? () => setConnecting(false) : undefined}
         />
       </div>
     );
@@ -353,7 +488,7 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
                 {t.text}
               </p>
             ) : (
-              <AssistantCard key={t.id} turn={t} onOpenNote={onOpenNote} />
+              <AssistantCard key={t.id} turn={t} onOpenNote={onOpenNote} deps={deps} />
             ),
           )
         )}
@@ -400,6 +535,27 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
             <option value="ask">Ask</option>
             <option value="suggest">Suggest edits</option>
           </select>
+          <label className="ask-sr" htmlFor="ask-agent">
+            Who answers
+          </label>
+          <select
+            id="ask-agent"
+            className="ask-mode"
+            value={choice}
+            disabled={busy}
+            onChange={(e) => {
+              if (e.target.value === CONNECT) setConnecting(true);
+              else pick(e.target.value as AskBackendChoice);
+            }}
+          >
+            {agents.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+              </option>
+            ))}
+            {keyState === "set" && <option value="api">Claude API key</option>}
+            <option value={CONNECT}>Connect…</option>
+          </select>
           <span className="ask-composer-spacer" />
           <button type="button" className="ask-btn ask-btn--ghost" onClick={() => openReviewPanel()}>
             Review
@@ -422,21 +578,25 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
             Clear chat
           </button>
         )}
-        <button type="button" className="ask-link-quiet" onClick={() => setChangingKey(true)}>
-          Change key
-        </button>
-        <button
-          type="button"
-          className="ask-link-quiet"
-          onClick={() => {
-            askKey.clear().then(
-              () => setKeyState("missing"),
-              () => useAskStore.setState({ notice: "Couldn't remove the key from the system keychain. It is still stored; try again." }),
-            );
-          }}
-        >
-          Forget key
-        </button>
+        {keyState === "set" && (
+          <>
+            <button type="button" className="ask-link-quiet" onClick={() => setChangingKey(true)}>
+              Change key
+            </button>
+            <button
+              type="button"
+              className="ask-link-quiet"
+              onClick={() => {
+                askKey.clear().then(
+                  () => setKeyState("missing"),
+                  () => useAskStore.setState({ notice: "Couldn't remove the key from the system keychain. It is still stored; try again." }),
+                );
+              }}
+            >
+              Forget key
+            </button>
+          </>
+        )}
       </div>
     </div>
   );

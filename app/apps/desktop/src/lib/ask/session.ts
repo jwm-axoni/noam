@@ -14,6 +14,8 @@ export interface AskDeps {
   gatherContext: (question: string) => Promise<AskContext>;
   /** The open note's doc_id and CURRENT text, read at the moment proposals land. */
   liveNote: () => { docId: string; text: string } | null;
+  /** Who answers, shown on the card ("Claude Code"). Defaults to Claude. */
+  label?: string;
   now?: () => number;
 }
 
@@ -71,7 +73,7 @@ export async function ask(question: string, mode: AskMode, deps: AskDeps): Promi
   store.setBusy(true);
   store.pushTurn({ id: turnId(), role: "user", text: trimmed, status: "done" });
   const answerId = turnId();
-  store.pushTurn({ id: answerId, role: "assistant", text: "", status: "streaming", mode, question: trimmed });
+  store.pushTurn({ id: answerId, role: "assistant", text: "", status: "streaming", mode, question: trimmed, via: deps.label });
   const own = new AbortController();
   controller = own;
   // A reset (Clear chat, or another vault opening) while this request is in

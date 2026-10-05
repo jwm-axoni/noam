@@ -110,6 +110,12 @@ Errors: single `AppError(String)` (`error.rs`).
   deliberately ignore); a rename therefore arrives as an unpaired `removed` + `modified` in one batch.
 - `attachments.rs` — path-validated binary I/O under `attachments/`; never enters the note/CRDT pipeline.
 - `keychain.rs` — `keyring` crate, service `com.noam.app`; trait-based so tests use a fake.
+- `agents.rs` — the Ask panel's local agents (Claude Code, Codex, Pi). Detection searches the **login
+  shell's** PATH (`$SHELL -l -i`), because a Finder-launched macOS app only has launchd's bare PATH; the
+  merged PATH is passed to the child so npm `#!/usr/bin/env node` shims find `node`. Rust owns argv and
+  every flag removes tools; each run gets an empty scratch cwd and streams stdout over a Tauri `Channel`
+  (not an event). Edits come back as a `<noam_edits>` block parsed by `src/lib/ask/localAgents.ts` into
+  ordinary review proposals.
 
 Tauri events to the UI: **`vault-opened`** and **`files-changed`** (the only two).
 
