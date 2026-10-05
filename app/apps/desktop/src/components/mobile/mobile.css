@@ -586,7 +586,11 @@
    AddPropertyField), drawn like the link it replaces. */
 .mobile-shell .add-property-field {
   display: block;
+  box-sizing: border-box;
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
   border: 0;
   outline: none;
   background: transparent;
@@ -597,6 +601,13 @@
 .mobile-shell .add-property-field::placeholder {
   color: var(--text-tertiary);
 }
-.mobile-shell .add-property-field[aria-invalid] {
+.mobile-shell input.add-property-field[aria-invalid="true"] {
+  color: var(--danger);
+  -webkit-text-fill-color: var(--danger);
+  opacity: 1;
+}
+.mobile-shell .add-property-warning {
+  margin: 0;
+  font-size: 13px;
   color: var(--danger);
 }

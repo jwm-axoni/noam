@@ -207,32 +207,39 @@ export function AddPropertyField({
     }
   };
   return (
-    <input
-      className={`${className} add-property-field`}
-      type="text"
-      value={draft}
-      placeholder={placeholder}
-      aria-label="New property name"
-      aria-invalid={refused || undefined}
-      title={refused ? "This note already has a property with that name." : undefined}
-      autoCapitalize="off"
-      autoCorrect="off"
-      spellCheck={false}
-      enterKeyHint="done"
-      onChange={(e) => {
-        setDraft(e.target.value);
-        setRefused(false);
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          submit(e.currentTarget);
-        } else if (e.key === "Escape") {
-          setDraft("");
-          e.currentTarget.blur();
-        }
-      }}
-    />
+    <>
+      <input
+        className={`${className} add-property-field`}
+        type="text"
+        value={draft}
+        placeholder={placeholder}
+        aria-label="New property name"
+        aria-invalid={refused || undefined}
+        title={refused ? "This note already has a property with that name." : undefined}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="done"
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setRefused(false);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submit(e.currentTarget);
+          } else if (e.key === "Escape") {
+            setDraft("");
+            e.currentTarget.blur();
+          }
+        }}
+      />
+      {refused && (
+        <p className="add-property-warning" role="alert">
+          This note already has that property.
+        </p>
+      )}
+    </>
   );
 }
 
@@ -782,6 +789,8 @@ function ValueControl({
       disabled={readOnly}
       aria-label={entry.key}
       list={listId}
+      autoCapitalize="off"
+      autoCorrect="off"
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {
         if (draft !== null) commitText(draft);
@@ -886,6 +895,8 @@ function Chips({
         disabled={readOnly}
         aria-label={`Add to ${entry.key}`}
         list={listId}
+        autoCapitalize="off"
+        autoCorrect="off"
         placeholder={items.length === 0 ? "Empty" : ""}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {
