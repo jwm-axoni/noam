@@ -1,3 +1,4 @@
+import { onMobileDevice } from "../lib/shellMode";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import "./editor.css";
 import "./highlight-toolbar.css";
@@ -766,7 +767,10 @@ export function Editor() {
           if (useAskStore.getState().applier === binding.applier) useAskStore.getState().bindEditor(null);
         };
       }
-      if (!ro && st.viewMode !== "reading" && !titleWantsFocus) view.focus();
+      // Not on a phone or iPad: focusing raises the keyboard (or, with a
+      // hardware one, iOS's input bar) just for opening a note to read it.
+      // A tap in the text focuses it like anywhere else.
+      if (!ro && st.viewMode !== "reading" && !titleWantsFocus && !onMobileDevice()) view.focus();
 
       // Live "who's here" avatar row + incoming pings addressed to this user.
       onAwarenessChange = () => {
@@ -926,7 +930,7 @@ export function Editor() {
       ),
     });
     notifyActiveNoteChanged();
-    if (wasReadOnly && !readOnly && viewMode !== "reading") view.focus();
+    if (wasReadOnly && !readOnly && viewMode !== "reading" && !onMobileDevice()) view.focus();
   }, [readOnly, viewMode]);
 
   // Hover preview of a past version: a SECOND, throwaway CodeMirror over the
