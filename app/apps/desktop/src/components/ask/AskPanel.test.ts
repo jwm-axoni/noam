@@ -111,6 +111,22 @@ describe("AskPanel", () => {
     expect(container.textContent).toContain("Start from the note you're in");
   });
 
+  it("focuses the composer for a request made while the key was still loading", async () => {
+    useAskStore.getState().requestFocus();
+    await render(); // the first paint is the loading state; the composer mounts after the keychain read
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+  });
+
+  it("keeps a focus request pending through key setup", async () => {
+    h.key = null;
+    useAskStore.getState().requestFocus();
+    await render();
+    const input = container.querySelector<HTMLInputElement>("#ask-key-input")!;
+    await act(async () => setInput(input, "sk-ant-abc"));
+    await act(async () => button("Save key").click());
+    expect(document.activeElement).toBe(container.querySelector("textarea"));
+  });
+
   it("offers the starter prompts from the design", async () => {
     await render();
     expect(STARTERS.map((s) => s.label)).toEqual(["Tighten this section", "Find related notes", "Summarize backlinks", "Draft from outline"]);

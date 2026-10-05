@@ -57,6 +57,12 @@ describe("parseShortcut", () => {
     expect(isReservedShortcut("Cmd+S")).toBe(true);
     expect(isReservedShortcut("mod+shift+s")).toBe(false);
   });
+
+  it("reserves both spellings of the Ask shortcut", () => {
+    expect(isReservedShortcut("mod+j")).toBe(true);
+    expect(isReservedShortcut("ctrl+j")).toBe(true);
+    expect(isReservedShortcut("Control+J")).toBe(true);
+  });
 });
 
 describe("matchesShortcut", () => {

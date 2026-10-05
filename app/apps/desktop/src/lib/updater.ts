@@ -22,6 +22,16 @@ export type UpdateState =
   | { phase: "uptodate" }
   | { phase: "error"; message: string };
 
+/** Where a person can fetch the installer by hand when the in-app install fails. */
+export const RELEASES_PAGE = "https://github.com/jwm-axoni/noam-releases/releases/latest";
+
+/**
+ * Upper bound on one download+install. The plugin only reports progress once
+ * the first chunk arrives, so without a bound a stalled connection left the
+ * wall on "Install Update" forever, with no error and no way out.
+ */
+export const INSTALL_TIMEOUT_MS = 5 * 60 * 1000;
+
 let pending: Update | null = null;
 let state: UpdateState = { phase: "idle" };
 const listeners = new Set<() => void>();
@@ -36,7 +46,7 @@ function subscribe(l: () => void) {
   return () => listeners.delete(l);
 }
 
-function getSnapshot() {
+export function getSnapshot() {
   return state;
 }
 
@@ -79,6 +89,9 @@ export async function checkForUpdate(): Promise<boolean> {
  * into the new version. Progress is reflected in the shared state.
  */
 export async function installUpdate(): Promise<void> {
+  // The Update handle can be gone (a re-check in flight, a reloaded webview):
+  // re-discover rather than returning silently, which read as a dead button.
+  if (!pending && !(await checkForUpdate())) return;
   const update = pending;
   if (!update) return;
   // Stash the version/notes now — the Update object dies with this process, and
@@ -93,6 +106,9 @@ export async function installUpdate(): Promise<void> {
   }
   let total = 0;
   let downloaded = 0;
+  // Show the download as started the moment it is asked for: the first event
+  // only arrives with the first chunk, and until then the wall looked untouched.
+  setState({ phase: "downloading", version: update.version, downloaded, total });
   try {
     await update.downloadAndInstall((event) => {
       switch (event.event) {
@@ -109,7 +125,7 @@ export async function installUpdate(): Promise<void> {
           setState({ phase: "installing", version: update.version });
           break;
       }
-    });
+    }, { timeout: INSTALL_TIMEOUT_MS });
     // The user clicks Install & Restart mid-session with a note open, so flush
     // the bridge's debounced disk write first — same rule as the ⌘R reload
     // path. A no-op when nothing is open.
@@ -122,6 +138,7 @@ export async function installUpdate(): Promise<void> {
     // relaunches; on Windows the installer hands off to the new process.
     await relaunch();
   } catch (e) {
+    console.error("update install failed", e);
     setState({ phase: "error", message: e instanceof Error ? e.message : String(e) });
   }
 }

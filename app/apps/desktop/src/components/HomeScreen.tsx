@@ -21,11 +21,13 @@ export interface HomeScreenProps {
   onSearch: () => void;
   /** Open the workflow action picker — the same path as ⇧⌘P. */
   onRunWorkflow: () => void;
+  /** Bring the Ask panel forward — the same path as ⌘J. */
+  onAsk: () => void;
 }
 
 /**
  * The editor column's resting state when no note is open: the vault's name,
- * the three things you most often do next, the notes you touched last, and who
+ * the four things you most often do next, the notes you touched last, and who
  * is live in the vault right now.
  *
  * Everything here is data the app already has. Recents come from the local
@@ -33,7 +35,7 @@ export interface HomeScreenProps {
  * channel roster. It is eager (App renders it without the lazy Editor chunk),
  * so it must stay free of CodeMirror.
  */
-export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
+export function HomeScreen({ onSearch, onRunWorkflow, onAsk }: HomeScreenProps) {
   const vault = useStore((s) => s.vault);
   // A phone has no keyboard shortcuts to advertise.
   const touch = useShellMode() !== "desktop";
@@ -141,6 +143,10 @@ export function HomeScreen({ onSearch, onRunWorkflow }: HomeScreenProps) {
           <button type="button" className="home-action" onClick={onRunWorkflow}>
             <span>Run a workflow</span>
             {!touch && <kbd>{shortcutHint("P", isMac, true)}</kbd>}
+          </button>
+          <button type="button" className="home-action" onClick={onAsk}>
+            <span>Ask about this vault</span>
+            {!touch && <kbd>{shortcutHint("J", isMac)}</kbd>}
           </button>
         </div>
 

@@ -47,6 +47,10 @@ export const RESERVED_SHORTCUTS: ReadonlySet<string> = new Set([
   "mod+s", // flush pending writes
   "mod+g", // graph
   "mod+f", // search
+  "mod+j", // Ask panel
+  // Ask matches ⌘ OR Ctrl on every platform, so on macOS an explicit Ctrl+J
+  // (a different physical key from `mod` there) is taken as well.
+  "ctrl+j",
   "mod+r", // reload
   "mod+e", // cycle view mode
   "mod+shift+p", // the action picker itself

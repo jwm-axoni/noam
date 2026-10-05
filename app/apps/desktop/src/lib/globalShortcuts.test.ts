@@ -16,6 +16,14 @@ describe("matchGlobalShortcut", () => {
     expect(matchGlobalShortcut(press("g", { ctrlKey: true }))).toBe("graph");
   });
 
+  it("opens Ask on ⌘J / Ctrl+J and nothing else", () => {
+    expect(matchGlobalShortcut(press("j", { metaKey: true }))).toBe("ask");
+    expect(matchGlobalShortcut(press("J", { ctrlKey: true }))).toBe("ask");
+    expect(matchGlobalShortcut(press("j", { metaKey: true, shiftKey: true }))).toBeNull();
+    expect(matchGlobalShortcut(press("j", { metaKey: true, ctrlKey: true }))).toBeNull();
+    expect(matchGlobalShortcut(press("j"))).toBeNull();
+  });
+
   it("refuses a modified variant of them", () => {
     expect(matchGlobalShortcut(press("n", { metaKey: true, shiftKey: true }))).toBeNull();
     expect(matchGlobalShortcut(press("g", { ctrlKey: true, altKey: true }))).toBeNull();
