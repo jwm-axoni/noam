@@ -227,6 +227,13 @@ blind to the content element's, so a centring pad there made every full-line sel
 margins — block replace widgets (which are `.cm-content`'s direct children) get the inset back through
 the shared `cm-block-inset` class.
 
+**Phone shell (iOS).** `lib/shellMode.ts` picks `desktop` | `phone-compact` (<700 px: iPhone, folded
+iPhone Duo, Split View) | `phone-regular` (unfolded Duo, iPad); a desktop OS is always `desktop` unless
+`localStorage["noam.dev.shell"] = "phone"`. `components/mobile/MobileShell.tsx` wraps the same note
+surface in a tab bar + sheets or a sidebar layout, and `lib/mobilePanels.ts` `MOBILE_PANEL_HOMES` gives
+every dock panel a home (typed `Record<PanelType, …>`, so a new panel must get one). Outside the shell,
+open a panel with `requestMobilePanel`, never the dock. See `docs/MOBILE.md`.
+
 **Presence (Phase 1 of the human-agent track).** `lib/presence/roster.ts` is the pure roster + decay
 state machine (10 s heartbeat from `vaultSyncEngine`, 30 s stale, 90 s removal, immediate removal on the
 server's `gone` frame; `docId: null` means online with no note open, NOT gone; invisible peers are never

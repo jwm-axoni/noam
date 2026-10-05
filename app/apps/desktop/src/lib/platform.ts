@@ -13,8 +13,11 @@
  * would land a frame late and visibly shove the sidebar down), and it keeps the
  * bundle free of a plugin we'd otherwise pull in for one boolean.
  */
-export function platformClass(): "macos" | "windows" | "linux" | "other" {
+export function platformClass(): "ios" | "macos" | "windows" | "linux" | "other" {
   const ua = navigator.userAgent;
+  // Before the Mac test: an iPhone's UA says "like Mac OS X", and iOS has no
+  // traffic lights to inset for.
+  if (/iPhone|iPod|iPad/.test(ua)) return "ios";
   // Apple Silicon still reports "Intel Mac OS X" in WKWebView, so match loosely.
   if (/Mac OS X|Macintosh/.test(ua)) return "macos";
   if (/Windows/.test(ua)) return "windows";

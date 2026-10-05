@@ -661,14 +661,24 @@ pub async fn delete_vault(
     if dir.parent().is_none() {
         return Err(AppError::new("refusing to delete a filesystem root"));
     }
-    trash::delete(&dir).map_err(|e| AppError::new(format!("could not move to trash: {e}")))?;
-    // Also drop it from recents / last_vault so it doesn't linger in the switcher.
-    let mut cfg = read_config(&app, &state);
-    cfg.recent_vaults.retain(|r| r.path != path);
-    if cfg.last_vault.as_deref() == Some(path.as_str()) {
-        cfg.last_vault = None;
+    // A phone has no trash to recover from, and these files may be the only
+    // copy of a local vault, so refuse rather than hard-delete.
+    #[cfg(mobile)]
+    {
+        let _ = (&app, &state);
+        Err(AppError::new("deleting a vault folder is not supported on this device yet"))
     }
-    write_config(&app, &state, &cfg)
+    #[cfg(desktop)]
+    {
+        trash::delete(&dir).map_err(|e| AppError::new(format!("could not move to trash: {e}")))?;
+        // Also drop it from recents / last_vault so it doesn't linger in the switcher.
+        let mut cfg = read_config(&app, &state);
+        cfg.recent_vaults.retain(|r| r.path != path);
+        if cfg.last_vault.as_deref() == Some(path.as_str()) {
+            cfg.last_vault = None;
+        }
+        write_config(&app, &state, &cfg)
+    }
 }
 
 /// Create a brand-new empty vault folder `<parent>/<name>` and open it. A name
