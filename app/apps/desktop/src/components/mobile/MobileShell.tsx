@@ -168,6 +168,14 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
     setSheet(null);
   };
   const shared = { vaultKey, vaultEpoch, onOpenNote: openNoteAt };
+  // The file tree and search open notes through the store, not `onOpenNote`,
+  // so follow the store: a note opened from a tab brings the note forward.
+  const openPath = openNote?.path ?? null;
+  const [seenPath, setSeenPath] = useState(openPath);
+  if (openPath !== seenPath) {
+    setSeenPath(openPath);
+    if (openPath && (tab === "files" || tab === "search")) setTab("home");
+  }
   useOpenPanelRequests((type) => {
     const home = MOBILE_PANEL_HOMES[type].compact;
     if (home === "tab") {

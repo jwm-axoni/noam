@@ -13,6 +13,7 @@ import {
   requestOpenVault,
   useStore,
 } from "../store";
+import { containerOf } from "../lib/containerPath";
 import { useShellMode } from "../lib/shellMode";
 import { Wordmark } from "./Logo";
 import { LazyAvatar } from "./Face";
@@ -121,6 +122,13 @@ function relativeTime(ms: number): string {
 
 /** Collapse a home-prefixed path for display: /Users/x/Notes → ~/Notes. */
 function tidyPath(path: string): string {
+  // An iOS app container (…/Application/<UUID>/Documents/…) means nothing to
+  // anyone; the Files app calls the same folder "On My iPhone › Noam".
+  const container = containerOf(path);
+  if (container) {
+    const rest = path.slice(container.length).replace(/^\/Documents\/?/, "");
+    return rest ? `this device › ${rest.replace(/\//g, " › ")}` : "this device";
+  }
   const m = path.match(/^(\/Users\/[^/]+|\/home\/[^/]+|C:\\Users\\[^\\]+)(.*)$/);
   return m ? "~" + m[2] : path;
 }

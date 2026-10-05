@@ -3025,13 +3025,18 @@ function Node({
         // Left button only, and never from the row's own controls (⋯, the
         // select checkbox) — those are buttons, not handles. Selection mode
         // is for picking rows, not moving them.
-        if (e.button !== 0 || selectMode) return;
+        // A finger never drags rows: on a phone a tap's few pixels of
+        // travel would start a drag and swallow the tap.
+        if (e.button !== 0 || selectMode || e.pointerType === "touch") return;
         if ((e.target as HTMLElement).closest("button, input, .tree-check"))
           return;
         onDragProbe(node.data.path, e.clientX, e.clientY);
       }}
-      onClick={() => {
+      onClick={(e) => {
         if (isDir) node.toggle();
+        // Two quick taps on a phone are two opens, not a rename; rename stays
+        // in the row's ⋯ menu there.
+        if ((e.nativeEvent as PointerEvent).pointerType === "touch") return;
         // Double-click a row to rename it in place (Finder-style) — but timed
         // by us, not by the browser's `dblclick`. That event honours the OS
         // "double-click speed" setting, which on a slow setting pairs two

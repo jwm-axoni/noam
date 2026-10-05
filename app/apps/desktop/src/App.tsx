@@ -36,7 +36,7 @@ import { editorMeasureStyle } from "./lib/editorMeasure";
 import { noteLabel } from "./lib/notePath";
 import { ShareNoteButton } from "./components/ShareNoteButton";
 import { listenForNoteLinks } from "./lib/deepLink";
-import { requestOpenVault, useStore } from "./store";
+import { rebaseOrgVaults, requestOpenVault, useStore } from "./store";
 import { clearPendingNoteLink } from "./lib/noteLinkFlow";
 import { prefetchAfterPaint } from "./lib/prefetch";
 import { revealWindowOnce } from "./lib/windowReveal";
@@ -72,7 +72,8 @@ import { closePanelTab } from "./layout/workspaceActions";
 import { installMenuActions } from "./menu/menuActions";
 import { MobileShell } from "./components/mobile/MobileShell";
 import { requestMobilePanel } from "./lib/mobilePanels";
-import { useKeepFocusedFieldVisible, useShellMode } from "./lib/shellMode";
+import { onMobileDevice, useKeepFocusedFieldVisible, useShellMode } from "./lib/shellMode";
+import { containerOf } from "./lib/containerPath";
 
 /** ⌘F and the home screen's "Search notes": focus the Search panel, opening it
  *  in the left zone when no tab has it yet. */
@@ -878,6 +879,12 @@ export default function App() {
     didAutoReopenRef.current = true;
     (async () => {
       try {
+        // An iOS reinstall moves the app's container; the vaults root Rust
+        // hands back is already re-rooted, so it names the new one.
+        if (onMobileDevice()) {
+          const container = containerOf(await ipc.getVaultsRoot().catch(() => ""));
+          if (container) rebaseOrgVaults(container);
+        }
         const last = await ipc.getLastVault();
         if (last) {
           // The index can be briefly write-locked right at startup; retry a few

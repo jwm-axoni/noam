@@ -203,11 +203,50 @@ fn config_path(app: &AppHandle) -> AppResult<PathBuf> {
 }
 
 fn load_config_from_disk(app: &AppHandle) -> AppConfig {
-    config_path(app)
+    #[allow(unused_mut)]
+    let mut cfg: AppConfig = config_path(app)
         .ok()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    #[cfg(mobile)]
+    if let Some(container) = app.path().document_dir().ok().and_then(|d| d.parent().map(Path::to_path_buf)) {
+        rebase_config_paths(&mut cfg, &container);
+    }
+    cfg
+}
+
+/// iOS moves an app's data to a new `…/Application/<UUID>/` container on every
+/// reinstall and App Store update, so an absolute path saved by the previous
+/// install points at a folder this one cannot reach. Re-root each saved path
+/// under the current container, keeping everything after `<UUID>/`.
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn rebase_config_paths(cfg: &mut AppConfig, container: &Path) {
+    let rebase = |p: &mut String| {
+        if let Some(moved) = rebase_into_container(p, container) {
+            *p = moved;
+        }
+    };
+    if let Some(p) = cfg.last_vault.as_mut() {
+        rebase(p);
+    }
+    if let Some(p) = cfg.vaults_root.as_mut() {
+        rebase(p);
+    }
+    for r in cfg.recent_vaults.iter_mut() {
+        rebase(&mut r.path);
+    }
+}
+
+/// `…/Application/<old>/Documents/x` → `<container>/Documents/x`; `None` when
+/// the path has no app container in it or is already under `container`.
+fn rebase_into_container(path: &str, container: &Path) -> Option<String> {
+    const MARK: &str = "/Application/";
+    let start = path.find(MARK)? + MARK.len();
+    let rest = &path[start..];
+    let rest = &rest[rest.find('/')? + 1..];
+    let moved = container.join(rest).to_string_lossy().to_string();
+    (moved != path).then_some(moved)
 }
 
 /// The app config, from `AppState`'s cache after the first read (see
@@ -2221,6 +2260,40 @@ fn write_external_text(path: &Path, contents: &str) -> AppResult<()> {
     }
     std::fs::write(path, contents)
         .map_err(|e| AppError::new(format!("write external file failed: {e}")))
+}
+
+#[cfg(test)]
+mod container_tests {
+    use super::*;
+
+    const OLD: &str = "/var/mobile/Containers/Data/Application/00A039A1-OLD";
+    const NEW: &str = "/var/mobile/Containers/Data/Application/0A01A72E-NEW";
+
+    #[test]
+    fn rebases_a_previous_install_path_into_the_current_container() {
+        let moved = rebase_into_container(&format!("{OLD}/Documents/Noam Vaults/Phone Test"), Path::new(NEW));
+        assert_eq!(moved.as_deref(), Some(&*format!("{NEW}/Documents/Noam Vaults/Phone Test")));
+    }
+
+    #[test]
+    fn leaves_current_and_non_container_paths_alone() {
+        assert_eq!(rebase_into_container(&format!("{NEW}/Documents/a"), Path::new(NEW)), None);
+        assert_eq!(rebase_into_container("/srv/notes/Team", Path::new(NEW)), None);
+    }
+
+    #[test]
+    fn rebases_every_saved_path() {
+        let mut cfg = AppConfig {
+            last_vault: Some(format!("{OLD}/Documents/v")),
+            vaults_root: Some(format!("{OLD}/Documents/Noam Vaults")),
+            recent_vaults: vec![RecentVault { path: format!("{OLD}/Documents/v"), name: "v".into(), opened_at: 1 }],
+            ..Default::default()
+        };
+        rebase_config_paths(&mut cfg, Path::new(NEW));
+        assert_eq!(cfg.vaults_root.as_deref(), Some(&*format!("{NEW}/Documents/Noam Vaults")));
+        assert_eq!(cfg.recent_vaults[0].path, format!("{NEW}/Documents/v"));
+        assert_eq!(cfg.last_vault.as_deref(), Some(&*format!("{NEW}/Documents/v")));
+    }
 }
 
 #[cfg(test)]

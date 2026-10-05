@@ -442,3 +442,20 @@
 @media (prefers-reduced-motion: reduce) {
   .tree-more:active { transform: none; }
 }
+
+/* Touch screens have no hover. iOS treats a :hover that reveals something
+   (the ⋯ button, the "empty" tag) as a hover menu and spends the first tap
+   showing it, so a row took two taps to open. On touch the ⋯ is simply
+   always there (it is also the only way to the row menu without a right
+   click), and nothing changes on hover. */
+@media (hover: none) {
+  .tree-more,
+  .tree-row:hover .tree-more {
+    opacity: 0.7;
+    transition: none;
+  }
+  .tree-row:hover .tree-hint {
+    opacity: 0;
+    transform: translateX(2px);
+  }
+}
