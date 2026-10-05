@@ -1,4 +1,4 @@
-export type GlobalShortcut = "new-note" | "graph" | "action-picker" | "presence";
+export type GlobalShortcut = "new-note" | "graph" | "action-picker" | "presence" | "ask";
 
 type ShortcutEvent = Pick<
   KeyboardEvent,
@@ -31,6 +31,8 @@ export function matchGlobalShortcut(event: ShortcutEvent): GlobalShortcut | null
       return "new-note";
     case "g":
       return "graph";
+    case "j":
+      return "ask";
     default:
       return null;
   }
