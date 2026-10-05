@@ -21,6 +21,13 @@ test("prefers a Release notes section, then After:, else null", () => {
   const withAfter = "<!-- marker -->\n## What\n\nBefore: old.\n\nAfter: Ask finds the agents\non your computer.\n\nHow: internals.";
   assert.deepEqual(noteFromBody(withAfter), ["Ask finds the agents on your computer."]);
   assert.deepEqual(noteFromBody("**After:** bold style works."), ["bold style works."]);
+  assert.deepEqual(noteFromBody("**After**: bold label works."), ["bold label works."]);
+  // A prose line starting with "after" is not the After: paragraph (v0.1.68's notes).
+  assert.deepEqual(
+    noteFromBody("Wires the home\nscreen right\nafter: the screen loads.\n\nAfter: The real one."),
+    ["The real one."],
+  );
+  assert.equal(noteFromBody("Done.\nafter: nothing here"), null);
   assert.equal(noteFromBody("Just a description."), null);
   assert.equal(noteFromBody(""), null);
 });

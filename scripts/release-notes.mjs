@@ -61,7 +61,9 @@ export function noteFromBody(body) {
       .filter(Boolean);
     if (lines.length) return lines;
   }
-  const after = /^\s*\**After:?\**:?\s*([\s\S]*?)(?=\n\s*\n|$(?![\s\S]))/im.exec(text);
+  // Case-sensitive and colon-required: a prose line that merely starts with
+  // "after" ("…right\nafter: the home screen…") is not the After: paragraph.
+  const after = /^\s*\**After(?::\**|\**:)\s*([\s\S]*?)(?=\n\s*\n|$(?![\s\S]))/m.exec(text);
   if (after) {
     const line = clean(after[1]);
     if (line) return [line];
