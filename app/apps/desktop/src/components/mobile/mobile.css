@@ -696,3 +696,10 @@
 .mobile-shell .workspace-status-bar {
   font-variant-numeric: normal;
 }
+
+/* Home and the note paint the surface colour, but the shell under them (the
+   strip left for the home indicator, the bar's backdrop) painted the app
+   colour: a band across the bottom wherever a palette tells the two apart. */
+.mobile-shell.compact {
+  background: var(--bg-surface);
+}

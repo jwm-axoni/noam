@@ -1859,3 +1859,38 @@
   min-height: 34px;
   font-size: 14px;
 }
+
+/* Light themes: the page darkened toward black came out a muddy mid grey.
+   iOS's light grouped look is a near-white page with white cards. */
+:root:not([data-theme="dark"]) .settings-page.settings-modal:has(> .settings-body.phone) {
+  background: color-mix(in srgb, var(--bg-surface) 94%, var(--text-primary));
+  --settings-card: var(--bg-surface);
+  --settings-sep: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+
+/* The current vault gets a check, like the selected row in iOS Settings. */
+.settings-body.phone .vault-list .member-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.settings-body.phone .vault-list .member-role::before {
+  content: "✓";
+}
+
+.settings-body.phone .about-tab .mono,
+.settings-body.phone .vault-root-path {
+  font-family: var(--font-body);
+}
+
+.settings-body.phone .settings-content,
+.settings-body.phone .settings-section-body {
+  background: transparent;
+}

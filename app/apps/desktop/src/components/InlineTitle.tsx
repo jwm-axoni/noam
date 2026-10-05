@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { keyboardHeld, releaseKeyboard } from "../lib/keyboardHold";
 import type { EditorView } from "@codemirror/view";
 import { ITEM_COLORS, itemColorValue } from "../lib/appearance";
 import { frontmatterField } from "../lib/editor/frontmatter";
@@ -273,8 +274,29 @@ export function InlineTitle({
     // Not on a phone: a script focus there takes the field without raising
     // the keyboard, and the user's own tap on it was then ignored. The tap
     // selects "Untitled" by itself (onFocus below).
-    if (onMobileDevice()) return;
+    // The exception is a create that held the keyboard up from its own tap
+    // (`holdKeyboard`): focus moves here with the keyboard already up.
     const el = inputRef.current;
+    // The widget renders before CodeMirror attaches it, so wait for the field
+    // to be in the page and actually take focus; the hold's own timeout ends
+    // the wait if it never does.
+    if (onMobileDevice()) {
+      if (!keyboardHeld() || !el) return;
+      const take = () => {
+        if (!keyboardHeld()) return;
+        if (el.isConnected) {
+          el.focus();
+          el.select();
+          if (el.ownerDocument.activeElement === el) {
+            releaseKeyboard();
+            return;
+          }
+        }
+        requestAnimationFrame(take);
+      };
+      take();
+      return;
+    }
     el?.focus();
     el?.select();
   }, [path]);

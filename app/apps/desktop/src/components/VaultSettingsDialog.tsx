@@ -951,7 +951,7 @@ function VaultsTab() {
           {session && <div className="menu-sep" />}
           <div className="subhead">On this device ({localsOrdered.length})</div>
           <div className="muted">
-            Local folders open on this computer. They aren't on your account —
+            Folders on this device. They aren't on your account —
             turn on sync from a vault's settings to reach it elsewhere.
           </div>
           <ul className="member-list vault-list">

@@ -7,6 +7,7 @@ import { useStore } from "../../store";
 import { AccountMenu } from "../AccountMenu";
 import { requestSearchInputFocus } from "../searchFocus";
 import { focusActiveNoteEnd } from "../../lib/editor/activeView";
+import { holdKeyboard, releaseKeyboard } from "../../lib/keyboardHold";
 import { noteLabel } from "../../lib/notePath";
 import { ErrorBoundary } from "../ErrorBoundary";
 import "./mobile.css";
@@ -346,7 +347,12 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
               type="button"
               className="mobile-icon-btn"
               aria-label="New note"
-              onClick={() => void useStore.getState().createNoteIn("")}
+              onClick={() => {
+                holdKeyboard();
+                void useStore.getState().createNoteIn("").then((path) => {
+                  if (!path) releaseKeyboard();
+                });
+              }}
             >
               <Icon size={20}>{ICON_NEW_NOTE}</Icon>
             </button>

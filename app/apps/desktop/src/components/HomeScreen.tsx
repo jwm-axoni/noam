@@ -9,6 +9,7 @@ import {
 } from "../lib/homeScreen/home";
 import { platformClass } from "../lib/platform";
 import { presenceV1Enabled } from "../lib/presence/flag";
+import { holdKeyboard, releaseKeyboard } from "../lib/keyboardHold";
 import { useShellMode } from "../lib/shellMode";
 import { useStore } from "../store";
 import "./home.css";
@@ -141,7 +142,14 @@ export function HomeScreen({ onSearch, onRunWorkflow, onAsk }: HomeScreenProps) 
           <button
             type="button"
             className="home-action"
-            onClick={() => void useStore.getState().createNoteIn("")}
+            onClick={() => {
+              // On a touch screen the new note's title should come up ready to
+              // type, which needs the keyboard raised inside this tap.
+              if (touch) holdKeyboard();
+              void useStore.getState().createNoteIn("").then((path) => {
+                if (!path) releaseKeyboard();
+              });
+            }}
           >
             {touch && <TileIcon d="M12 5v14M5 12h14" />}
             <span>New note</span>
