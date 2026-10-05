@@ -1269,3 +1269,124 @@
   padding-left: 0;
   padding-right: 0;
 }
+
+/* ---- iPhone: full screen, drilled down like iOS Settings ----
+   `.phone` is set by SettingsDialog in the phone-compact shell. The card fills
+   the screen (and the visual viewport while the keyboard is up), the list and
+   a section take turns in one column, and a search shows its results under the
+   search field instead of beside it. */
+.settings-page.settings-modal:has(> .settings-body.phone) {
+  width: 100vw;
+  height: var(--mobile-vh, 100dvh);
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.settings-page.settings-modal:has(> .settings-body.phone) .settings-page-header {
+  height: 52px;
+  padding: 0 var(--sp-2) 0 var(--sp-3);
+}
+
+.settings-page.settings-modal:has(> .settings-body.phone) .settings-page-header .icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+}
+
+.settings-back {
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  height: 44px;
+  padding: 0 var(--sp-2) 0 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: var(--fs-md);
+  font-weight: 600;
+}
+
+.settings-back svg {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  color: var(--accent);
+}
+
+.settings-back span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-body.phone {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.settings-body.phone .settings-nav-pane {
+  border-right: 0;
+}
+
+.settings-body.phone.list > :not(.settings-nav-pane),
+.settings-body.phone.section > .settings-nav-pane {
+  display: none;
+}
+
+.settings-body.phone.searching {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.settings-body.phone.searching .settings-nav {
+  display: none;
+}
+
+.settings-body.phone .settings-search {
+  min-height: 40px;
+  font-size: 16px; /* under 16px, iOS zooms the page on focus */
+}
+
+.settings-body.phone .settings-nav-group {
+  margin-bottom: var(--sp-4);
+  border-radius: var(--radius-lg);
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+
+.settings-body.phone .settings-nav-group-label {
+  padding: var(--sp-3) var(--sp-4) var(--sp-1);
+}
+
+.settings-body.phone .settings-nav-item,
+.settings-body.phone .settings-nav-item.active {
+  height: auto;
+  min-height: 48px;
+  color: var(--text-primary);
+  padding: 0 var(--sp-4);
+  border-radius: 0;
+  font-size: var(--fs-md);
+  background: transparent;
+}
+
+.settings-body.phone .settings-nav-item + .settings-nav-item {
+  border-top: 1px solid var(--border);
+}
+
+.settings-body.phone .settings-nav-item::after {
+  content: "›";
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: 20px;
+}
+
+.settings-body.phone .settings-content {
+  padding-left: var(--sp-4);
+  padding-right: var(--sp-4);
+}

@@ -22,6 +22,11 @@ vi.mock("../../layout/panelRegistry", async () => {
   };
 });
 
+// The real account menu talks to IPC and auth; the shell only has to mount it.
+vi.mock("../AccountMenu", () => ({
+  AccountMenu: () => createElement("div", { "data-account-menu": "yes" }),
+}));
+
 import { requestMobilePanel } from "../../lib/mobilePanels";
 import { useStore } from "../../store";
 import { MobileShell } from "./MobileShell";
@@ -73,21 +78,46 @@ afterEach(async () => {
 });
 
 describe("MobileShell, compact (iPhone, folded Duo)", () => {
-  it("starts on Home with the document and the vault name", async () => {
+  it("starts on Home with the document and the vault name, and no tab bar", async () => {
     await render("phone-compact");
     expect(host.querySelector("[data-document]")).not.toBeNull();
     expect(host.textContent).toContain("Noam Team");
+    expect(host.querySelector(".mobile-tabbar")).toBeNull();
     expect(mounted()).toEqual([]);
   });
 
-  it("shows Files and Search as tabs", async () => {
+  it("opens Files in a side panel from the top-left button, with Search beside it", async () => {
     await render("phone-compact");
-    await click("Files");
+    const drawer = host.querySelector(".mobile-drawer")!;
+    expect(drawer.classList.contains("open")).toBe(false);
+    await click("Open sidebar");
+    expect(drawer.classList.contains("open")).toBe(true);
     expect(mounted()).toEqual(["files"]);
+    expect(host.querySelector("[data-document]")).not.toBeNull();
     await click("Search");
     expect(mounted()).toEqual(["search"]);
-    await click("Home");
-    expect(host.querySelector("[data-document]")).not.toBeNull();
+    await click("Close sidebar");
+    expect(drawer.classList.contains("open")).toBe(false);
+    expect(mounted()).toEqual([]);
+  });
+
+  it("closes the side panel when a note opens from it", async () => {
+    await render("phone-compact");
+    await click("Open sidebar");
+    await act(async () => useStore.setState({ openNote: { path: "Q4.md", id: null, title: "Q4" } as never }));
+    expect(host.querySelector(".mobile-drawer")!.classList.contains("open")).toBe(false);
+  });
+
+  it("keeps the vault switcher and Settings in the side panel", async () => {
+    await render("phone-compact");
+    const drawer = host.querySelector(".mobile-drawer")!;
+    // Mounted even while closed: AccountMenu owns the Settings dialog.
+    expect(drawer.querySelector("[data-account-menu]")).not.toBeNull();
+    const opened = vi.fn();
+    window.addEventListener("noam:open-settings", opened);
+    await act(async () => (drawer.querySelector('[aria-label="Settings"]') as HTMLButtonElement).click());
+    window.removeEventListener("noam:open-settings", opened);
+    expect(opened).toHaveBeenCalledTimes(1);
   });
 
   it("opens Ask in a sheet with Review one tap away", async () => {
@@ -101,21 +131,23 @@ describe("MobileShell, compact (iPhone, folded Duo)", () => {
     expect(host.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it("lists every full-screen view in the Views sheet and opens one", async () => {
+  it("lists every full-screen view and Settings under ⋯, and opens one", async () => {
     await render("phone-compact");
-    await click("Views");
-    for (const label of ["Graph", "Workflows", "Tasks", "Calendar"]) button(label);
+    await click("More");
+    for (const label of ["Search", "Graph", "Workflows", "Tasks", "Calendar", "Settings"]) button(label);
     await click("Graph");
     expect(mounted()).toEqual(["graph"]);
-    expect(host.querySelector(".mobile-tabbar")).toBeNull();
     await click("Back");
-    expect(host.querySelector(".mobile-tabbar")).not.toBeNull();
+    expect(host.querySelector("[data-document]")).not.toBeNull();
   });
 
-  it("offers Note info only while a note is open", async () => {
+  it("offers Note info under ⋯ only while a note is open", async () => {
     await render("phone-compact");
+    await click("More");
     expect(() => button("Note info")).toThrow();
+    await click("Close");
     await act(async () => useStore.setState({ openNote: { path: "Q4.md", id: null, title: "Q4" } as never }));
+    await click("More");
     await click("Note info");
     expect(mounted()).toEqual(["properties"]);
     await click("Backlinks");
@@ -125,18 +157,22 @@ describe("MobileShell, compact (iPhone, folded Duo)", () => {
   it("routes requestMobilePanel to the panel's home", async () => {
     await render("phone-compact");
     await act(async () => requestMobilePanel("search"));
+    expect(host.querySelector(".mobile-drawer")!.classList.contains("open")).toBe(true);
     expect(mounted()).toEqual(["search"]);
     await act(async () => requestMobilePanel("history"));
+    expect(host.querySelector(".mobile-drawer")!.classList.contains("open")).toBe(false);
     expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Note info");
     expect(mounted()).toContain("history");
   });
 });
 
 describe("MobileShell, regular (unfolded Duo)", () => {
-  it("shows the sidebar with Files beside the document", async () => {
+  it("shows the sidebar with Files beside the document, and the vault switcher under it", async () => {
     await render("phone-regular");
     expect(host.querySelector("[data-document]")).not.toBeNull();
     expect(mounted()).toEqual(["files"]);
+    expect(host.querySelector(".mobile-sidebar [data-account-menu]")).not.toBeNull();
+    button("Settings");
   });
 
   it("opens Ask in a right-hand column next to the note", async () => {

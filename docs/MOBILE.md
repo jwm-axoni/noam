@@ -10,7 +10,7 @@ CodeMirror editor are shared with desktop; only the chrome around the note chang
 | Mode | When | Layout |
 |---|---|---|
 | `desktop` | macOS, Windows, Linux, at any window width | the dock (`WorkspaceShell`) |
-| `phone-compact` | iPhone, folded iPhone Duo, either half of the Duo's 50/50 Split View (under 700 px wide) | tab bar (Home, Files, Search), round Ask button, bottom sheets |
+| `phone-compact` | iPhone, folded iPhone Duo, either half of the Duo's 50/50 Split View (under 700 px wide) | slide-out side panel (Files, Search, vault switcher, Settings), Ask and ⋯ in the top bar, bottom sheets |
 | `phone-regular` | unfolded iPhone Duo, iPad (700 px and up) | sidebar + note, Ask and the note's panels in a right-hand column |
 
 Folding or unfolding is a resize, so the mode is re-derived on every resize. The open note is a live

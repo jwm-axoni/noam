@@ -5,7 +5,6 @@
 
 .mobile-shell {
   --mobile-bar-h: 44px;
-  --mobile-tabbar-h: 64px;
   --mobile-gutter: 16px;
   /* The desktop's 64px editor margin leaves a phone a narrow strip of text;
      the 88% column cap in .editor-column still keeps a margin either side. */
@@ -160,65 +159,148 @@
   flex-direction: column;
 }
 
-/* Room under the content so the floating tab bar never covers the last line. */
+/* Room under the content for the home indicator. */
 .mobile-shell.compact .mobile-document,
-.mobile-shell.compact .mobile-panel-body {
-  padding-bottom: calc(var(--mobile-tabbar-h) + 28px + env(safe-area-inset-bottom));
+.mobile-shell.compact .mobile-main > .mobile-panel-body {
+  padding-bottom: env(safe-area-inset-bottom);
 }
 
-.mobile-tabbar {
-  position: absolute;
-  left: var(--mobile-gutter);
-  right: calc(var(--mobile-gutter) + var(--mobile-tabbar-h) + 8px);
-  bottom: calc(14px + env(safe-area-inset-bottom));
-  height: var(--mobile-tabbar-h);
-  border-radius: calc(var(--mobile-tabbar-h) / 2);
-  background: color-mix(in srgb, var(--bg-hover) 92%, transparent);
-  border: 1px solid var(--border-strong);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  display: flex;
-  align-items: center;
-  padding: 0 5px;
-  box-sizing: border-box;
+/* Obsidian's phone chrome: round floating buttons over the note, no tab bar. */
+.mobile-bar.floating {
+  height: 56px;
+  gap: 8px;
+  padding: 0 var(--mobile-gutter);
 }
 
-.mobile-tab {
-  flex: 1;
-  height: calc(var(--mobile-tabbar-h) - 10px);
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-secondary);
-  font: inherit;
-  font-size: 10px;
-  display: flex;
-  flex-direction: column;
+.mobile-round-btn {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
-}
-
-.mobile-tab.on {
-  background: var(--bg-active);
-  color: var(--text-primary);
-}
-
-.mobile-ask-fab {
-  position: absolute;
-  right: var(--mobile-gutter);
-  bottom: calc(14px + env(safe-area-inset-bottom));
-  width: var(--mobile-tabbar-h);
-  height: var(--mobile-tabbar-h);
   border-radius: 50%;
   border: 1px solid var(--border-strong);
   background: color-mix(in srgb, var(--bg-hover) 92%, transparent);
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   color: var(--text-primary);
+  padding: 0;
+}
+
+.mobile-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 2px;
+  border-radius: 22px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-hover) 92%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.mobile-pill .mobile-icon-btn {
+  height: 40px;
+  min-width: 44px;
+  color: var(--text-primary);
+}
+
+/* ---- the slide-out side panel ---- */
+
+.mobile-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+
+.mobile-shell.drawer-open .mobile-drawer-scrim {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mobile-drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 31;
+  width: min(86%, 380px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border-strong);
+  border-radius: 0 24px 24px 0;
+  transform: translateX(-102%);
+  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
+  overflow: hidden;
+}
+
+.mobile-drawer.open {
+  transform: translateX(0);
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.35);
+}
+
+.mobile-drawer-head {
   display: flex;
   align-items: center;
-  justify-content: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 8px 0 var(--mobile-gutter);
+}
+
+.mobile-drawer-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-drawer > .mobile-segments {
+  margin: 0 12px;
+  flex-shrink: 0;
+}
+
+.mobile-drawer-foot,
+.mobile-sidebar .mobile-drawer-foot {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 8px;
+  border-top: 1px solid var(--border);
+}
+
+.mobile-drawer-account {
+  flex: 1;
+  min-width: 0;
+}
+
+.mobile-drawer-account .identity-bar {
+  min-height: 48px;
+  border-radius: 14px;
+}
+
+.mobile-sidebar[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-drawer,
+  .mobile-drawer-scrim {
+    transition: none;
+  }
 }
 
 .mobile-sheet-scrim {
@@ -240,6 +322,17 @@
   flex-direction: column;
   padding-bottom: env(safe-area-inset-bottom);
   box-sizing: border-box;
+}
+
+/* The ⋯ menu is a short list, so it hugs its rows like an action sheet. */
+.mobile-sheet.fit {
+  height: auto;
+  max-height: calc(100% - env(safe-area-inset-top) - 56px);
+  padding-bottom: calc(env(safe-area-inset-bottom) + 12px);
+}
+
+.mobile-views-list li:last-child .mobile-views-row {
+  border-bottom: 0;
 }
 
 .mobile-sheet-grip {
@@ -362,13 +455,7 @@
   padding-top: 6px;
 }
 
-/* Typing: the keyboard already fills the bottom, so the tab bar and the Ask
-   button would only sit on top of it. */
-:root.keyboard-open .mobile-tabbar,
-:root.keyboard-open .mobile-ask-fab {
-  display: none;
-}
-:root.keyboard-open .mobile-shell.compact .mobile-document,
-:root.keyboard-open .mobile-shell.compact .mobile-panel-body {
+/* Typing: the keyboard already covers the home indicator. */
+:root.keyboard-open .mobile-shell.compact .mobile-document {
   padding-bottom: 0;
 }

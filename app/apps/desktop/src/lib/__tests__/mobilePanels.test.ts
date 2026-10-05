@@ -13,7 +13,7 @@ describe("MOBILE_PANEL_HOMES", () => {
   });
 
   it("puts each panel in exactly one compact home and one regular home", () => {
-    const compact = (["tab", "ask-sheet", "note-info", "views"] as const).flatMap((h) =>
+    const compact = (["drawer", "ask-sheet", "note-info", "more"] as const).flatMap((h) =>
       panelsAt(h, "compact"),
     );
     const regular = (["sidebar", "right", "center"] as const).flatMap((h) => panelsAt(h, "regular"));
@@ -21,8 +21,8 @@ describe("MOBILE_PANEL_HOMES", () => {
     expect(regular.sort()).toEqual([...PANEL_TYPES].sort());
   });
 
-  it("only uses Files and Search as tabs, since the tab bar has room for those two plus Home", () => {
-    expect(panelsAt("tab", "compact")).toEqual(["files", "search"]);
+  it("puts Files and Search in the side panel, Files first", () => {
+    expect(panelsAt("drawer", "compact")).toEqual(["files", "search"]);
   });
 
   it("opens the Ask sheet on Ask, with Review beside it", () => {
@@ -31,7 +31,7 @@ describe("MOBILE_PANEL_HOMES", () => {
   });
 
   it("leaves no home the shell draws empty", () => {
-    for (const home of ["note-info", "views"] as const) {
+    for (const home of ["note-info", "more"] as const) {
       expect(panelsAt(home, "compact").length).toBeGreaterThan(0);
     }
     for (const home of ["sidebar", "right", "center"] as const) {

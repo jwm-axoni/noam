@@ -1,9 +1,10 @@
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode, type TouchEvent } from "react";
 import { lazyPanel, panelRegistry } from "../../layout/panelRegistry";
 import { PANEL_TYPES, type PanelType } from "../../layout/types";
 import { MOBILE_OPEN_PANEL_EVENT, MOBILE_PANEL_HOMES, panelsAt } from "../../lib/mobilePanels";
 import type { ShellMode } from "../../lib/shellMode";
 import { useStore } from "../../store";
+import { AccountMenu } from "../AccountMenu";
 import { ErrorBoundary } from "../ErrorBoundary";
 import "./mobile.css";
 
@@ -24,13 +25,12 @@ const PANEL_COMPONENTS = Object.fromEntries(
   PANEL_TYPES.map((type) => [type, lazyPanel(type)]),
 ) as Record<PanelType, ReturnType<typeof lazyPanel>>;
 
-type CompactTab = "home" | "files" | "search";
-type SheetKind = "ask-sheet" | "note-info" | "views";
+type SheetKind = "ask-sheet" | "note-info" | "more";
 
 const SHEET_TITLES: Record<SheetKind, string> = {
   "ask-sheet": "Ask",
   "note-info": "Note info",
-  views: "Views",
+  more: "More",
 };
 
 export interface MobileShellProps {
@@ -62,10 +62,61 @@ const ICON_HOME = <path d="M4 11l8-7 8 7v9a1 1 0 01-1 1h-5v-6h-4v6H5a1 1 0 01-1-
 const ICON_ASK = <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />;
 const ICON_BACK = <path d="M15 5l-7 7 7 7" />;
 const ICON_INFO = <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></>;
-const ICON_VIEWS = <><rect x="4" y="4" width="7" height="7" rx="1.5" /><rect x="13" y="4" width="7" height="7" rx="1.5" /><rect x="4" y="13" width="7" height="7" rx="1.5" /><rect x="13" y="13" width="7" height="7" rx="1.5" /></>;
+const ICON_MORE = <><circle cx="5.5" cy="12" r="1.3" fill="currentColor" /><circle cx="12" cy="12" r="1.3" fill="currentColor" /><circle cx="18.5" cy="12" r="1.3" fill="currentColor" /></>;
+const ICON_GEAR = <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" /></>;
 const ICON_CLOSE = <path d="M6 6l12 12M18 6L6 18" />;
 const ICON_SIDEBAR = <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16" /></>;
 const ICON_INSPECTOR = <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M15 4v16" /></>;
+
+/** Settings is the same dialog the desktop opens; `AccountMenu` owns it. */
+function openSettings() {
+  window.dispatchEvent(new Event("noam:open-settings"));
+}
+
+/**
+ * The bottom of the side panel, like Obsidian's: the vault-and-account bar
+ * (its popover is the vault switcher, with New vault and Open folder) and a
+ * gear for Settings. `AccountMenu` also owns the Settings dialog, so this
+ * stays mounted while the panel is closed; the dialog portals to <body>.
+ */
+function VaultFooter() {
+  return (
+    <div className="mobile-drawer-foot">
+      <div className="mobile-drawer-account">
+        <AccountMenu />
+      </div>
+      <button type="button" className="mobile-round-btn" aria-label="Settings" onClick={openSettings}>
+        <Icon size={20}>{ICON_GEAR}</Icon>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * A horizontal swipe on an element: `onLeft` / `onRight` past 60px, and
+ * mostly sideways so a scroll never counts. With `edge`, only a swipe that
+ * starts within that many px of the screen's left edge counts.
+ */
+function useSwipe({ onLeft, onRight, edge }: { onLeft?: () => void; onRight?: () => void; edge?: number }) {
+  const start = useRef<{ x: number; y: number } | null>(null);
+  return {
+    onTouchStart: (e: TouchEvent) => {
+      const t = e.touches[0];
+      start.current = edge != null && t.clientX > edge ? null : { x: t.clientX, y: t.clientY };
+    },
+    onTouchEnd: (e: TouchEvent) => {
+      const from = start.current;
+      start.current = null;
+      const t = e.changedTouches[0];
+      if (!from || !t) return;
+      const dx = t.clientX - from.x;
+      const dy = t.clientY - from.y;
+      if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      if (dx < 0) onLeft?.();
+      else onRight?.();
+    },
+  };
+}
 
 /** Route `requestMobilePanel` calls to the shell's own opener. */
 function useOpenPanelRequests(open: (type: PanelType) => void) {
@@ -181,48 +232,59 @@ export function MobileShell(props: MobileShellProps) {
   return props.mode === "phone-regular" ? <RegularShell {...props} /> : <CompactShell {...props} />;
 }
 
-/** iPhone and folded Duo: tab bar, full-screen views, bottom sheets. */
+/** iPhone and folded Duo: a slide-out side panel, full-screen views, bottom sheets. */
 function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
   const vault = useStore((s) => s.vault);
   const openNote = useStore((s) => s.openNote);
-  const [tab, setTab] = useState<CompactTab>("home");
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerPanel, setDrawerPanel] = useState<PanelType>("files");
   const [view, setView] = useState<PanelType | null>(null);
   const [sheet, setSheet] = useState<SheetKind | null>(null);
   const [sheetPanel, setSheetPanel] = useState<PanelType>("ask");
 
   const openSheet = (kind: SheetKind) => {
     setSheet(kind);
-    if (kind !== "views") setSheetPanel(panelsAt(kind, "compact")[0]);
+    if (kind !== "more") setSheetPanel(panelsAt(kind, "compact")[0]);
+  };
+  const openDrawer = (panel?: PanelType) => {
+    if (panel) setDrawerPanel(panel);
+    setSheet(null);
+    setDrawerOpen(true);
   };
   const openNoteAt = (path: string) => {
     void useStore.getState().openNoteByPath(path);
-    setTab("home");
+    setDrawerOpen(false);
     setView(null);
     setSheet(null);
   };
   const shared = { vaultKey, vaultEpoch, onOpenNote: openNoteAt };
   // The file tree and search open notes through the store, not `onOpenNote`,
-  // so follow the store: a note opened from a tab brings the note forward.
+  // so follow the store: a note opened from the side panel brings it forward.
   const openPath = openNote?.path ?? null;
   const [seenPath, setSeenPath] = useState(openPath);
   if (openPath !== seenPath) {
     setSeenPath(openPath);
-    if (openPath && (tab === "files" || tab === "search")) setTab("home");
+    if (openPath) {
+      if (drawerOpen) setDrawerOpen(false);
+      if (view) setView(null);
+    }
   }
   useOpenPanelRequests((type) => {
     const home = MOBILE_PANEL_HOMES[type].compact;
-    if (home === "tab") {
-      setTab(type as CompactTab);
-      setView(null);
-      setSheet(null);
-    } else if (home === "views") {
+    if (home === "drawer") {
+      openDrawer(type);
+    } else if (home === "more") {
+      setDrawerOpen(false);
       setView(type);
       setSheet(null);
     } else {
+      setDrawerOpen(false);
       setSheet(home);
       setSheetPanel(type);
     }
   });
+  const swipe = useSwipe({ onLeft: () => setDrawerOpen(false) });
+  const edgeSwipe = useSwipe({ onRight: () => openDrawer(), edge: 24 });
 
   let body: ReactNode;
   if (view) {
@@ -238,78 +300,108 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
         <PanelBody type={view} {...shared} onRequestClose={() => setView(null)} />
       </>
     );
-  } else if (tab === "home") {
+  } else {
     body = (
       <>
-        <div className="mobile-bar">
+        <div className="mobile-bar floating">
+          <button
+            type="button"
+            className="mobile-round-btn"
+            aria-label="Open sidebar"
+            aria-expanded={drawerOpen}
+            onClick={() => openDrawer()}
+          >
+            <Icon size={20}>{ICON_SIDEBAR}</Icon>
+          </button>
           {openNote ? (
             <button
               type="button"
-              className="mobile-icon-btn with-label"
+              className="mobile-round-btn"
+              aria-label="Home"
               onClick={() => useStore.getState().closeNote()}
             >
-              <Icon>{ICON_BACK}</Icon>Home
+              <Icon size={20}>{ICON_HOME}</Icon>
             </button>
           ) : (
             <span className="mobile-bar-title start">{vault?.name ?? "Noam"}</span>
           )}
           <span className="mobile-bar-spacer" />
-          <button type="button" className="mobile-icon-btn" aria-label="Views" onClick={() => openSheet("views")}>
-            <Icon>{ICON_VIEWS}</Icon>
-          </button>
-          {openNote && (
-            <button type="button" className="mobile-icon-btn" aria-label="Note info" onClick={() => openSheet("note-info")}>
-              <Icon>{ICON_INFO}</Icon>
+          <div className="mobile-pill">
+            <button type="button" className="mobile-icon-btn" aria-label="Ask" onClick={() => openSheet("ask-sheet")}>
+              <Icon size={20}>{ICON_ASK}</Icon>
             </button>
-          )}
+            <button type="button" className="mobile-icon-btn" aria-label="More" onClick={() => openSheet("more")}>
+              <Icon size={20}>{ICON_MORE}</Icon>
+            </button>
+          </div>
         </div>
-        <div className="mobile-document">{document}</div>
-      </>
-    );
-  } else {
-    const type: PanelType = tab;
-    body = (
-      <>
-        <h1 className="mobile-large-title">{panelRegistry[type].label}</h1>
-        <PanelBody type={type} {...shared} onRequestClose={() => setTab("home")} />
+        <div className="mobile-document" {...edgeSwipe}>
+          {document}
+        </div>
       </>
     );
   }
 
-  const tabs: Array<{ id: CompactTab; label: string; icon: ReactNode }> = [
-    { id: "home", label: openNote ? "Note" : "Home", icon: ICON_HOME },
-    { id: "files", label: "Files", icon: panelRegistry.files.icon },
-    { id: "search", label: "Search", icon: panelRegistry.search.icon },
+  const moreRows: Array<{ key: string; label: string; icon: ReactNode; run: () => void }> = [
+    { key: "search", label: "Search", icon: panelRegistry.search.icon, run: () => openDrawer("search") },
+    ...(openNote
+      ? [{ key: "note-info", label: "Note info", icon: <Icon>{ICON_INFO}</Icon>, run: () => openSheet("note-info") }]
+      : []),
+    ...panelsAt("more", "compact").map((type) => ({
+      key: type,
+      label: panelRegistry[type].label,
+      icon: panelRegistry[type].icon,
+      run: () => {
+        setView(type);
+        setSheet(null);
+      },
+    })),
+    { key: "settings", label: "Settings", icon: <Icon>{ICON_GEAR}</Icon>, run: () => { setSheet(null); openSettings(); } },
   ];
 
   return (
-    <div className="mobile-shell compact">
-      <div className="mobile-main">{body}</div>
-      {!view && (
-        <>
-          <nav className="mobile-tabbar" aria-label="Main">
-            {tabs.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={`mobile-tab${tab === t.id ? " on" : ""}`}
-                aria-current={tab === t.id ? "page" : undefined}
-                onClick={() => setTab(t.id)}
-              >
-                <span className="mobile-tab-icon">{t.icon}</span>
-                {t.label}
-              </button>
-            ))}
-          </nav>
-          <button type="button" className="mobile-ask-fab" aria-label="Ask" onClick={() => openSheet("ask-sheet")}>
-            <Icon size={24}>{ICON_ASK}</Icon>
+    <div className={`mobile-shell compact${drawerOpen ? " drawer-open" : ""}`}>
+      <div className="mobile-main" inert={drawerOpen}>
+        {body}
+      </div>
+      <div className="mobile-drawer-scrim" aria-hidden="true" onClick={() => setDrawerOpen(false)} />
+      <aside
+        className={`mobile-drawer${drawerOpen ? " open" : ""}`}
+        aria-label="Sidebar"
+        aria-hidden={!drawerOpen}
+        inert={!drawerOpen}
+        {...swipe}
+      >
+        <div className="mobile-drawer-head">
+          <span className="mobile-drawer-title">{vault?.name ?? "Noam"}</span>
+          <button
+            type="button"
+            className="mobile-icon-btn"
+            aria-label="Close sidebar"
+            onClick={() => setDrawerOpen(false)}
+          >
+            <Icon size={20}>{ICON_SIDEBAR}</Icon>
           </button>
-        </>
-      )}
+        </div>
+        <Segments
+          types={panelsAt("drawer", "compact")}
+          active={drawerPanel}
+          onPick={setDrawerPanel}
+          label="Sidebar"
+        />
+        {/* Only while open: a closed drawer has nothing to show, and Search
+            would otherwise sit there holding focus behind the note. */}
+        {drawerOpen ? (
+          <PanelBody type={drawerPanel} {...shared} onRequestClose={() => setDrawerOpen(false)} />
+        ) : (
+          <div className="mobile-panel-body" />
+        )}
+        <VaultFooter />
+      </aside>
       {sheet && (
         <div className="mobile-sheet-scrim" onClick={() => setSheet(null)}>
           <div
-            className="mobile-sheet"
+            className={`mobile-sheet${sheet === "more" ? " fit" : ""}`}
             role="dialog"
             aria-modal="true"
             aria-label={SHEET_TITLES[sheet]}
@@ -317,8 +409,8 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
           >
             <div className="mobile-sheet-grip" aria-hidden="true" />
             <div className="mobile-sheet-head">
-              {sheet === "views" ? (
-                <span className="mobile-bar-title start">Views</span>
+              {sheet === "more" ? (
+                <span className="mobile-bar-title start">{openNote?.title ?? vault?.name ?? "Noam"}</span>
               ) : (
                 <Segments
                   types={panelsAt(sheet, "compact")}
@@ -331,20 +423,13 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
                 <Icon size={18}>{ICON_CLOSE}</Icon>
               </button>
             </div>
-            {sheet === "views" ? (
+            {sheet === "more" ? (
               <ul className="mobile-views-list">
-                {panelsAt("views", "compact").map((type) => (
-                  <li key={type}>
-                    <button
-                      type="button"
-                      className="mobile-views-row"
-                      onClick={() => {
-                        setView(type);
-                        setSheet(null);
-                      }}
-                    >
-                      <span className="mobile-tab-icon">{panelRegistry[type].icon}</span>
-                      {panelRegistry[type].label}
+                {moreRows.map((row) => (
+                  <li key={row.key}>
+                    <button type="button" className="mobile-views-row" onClick={row.run}>
+                      <span className="mobile-tab-icon">{row.icon}</span>
+                      {row.label}
                     </button>
                   </li>
                 ))}
@@ -388,50 +473,50 @@ function RegularShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
 
   return (
     <div className={`mobile-shell regular${sidebarOpen ? "" : " no-sidebar"}${right ? " with-right" : ""}`}>
-      {sidebarOpen && (
-        <aside className="mobile-sidebar" aria-label="Sidebar">
-          <div className="mobile-bar">
-            <span className="mobile-bar-title start">{vault?.name ?? "Noam"}</span>
-            <span className="mobile-bar-spacer" />
-            <button type="button" className="mobile-icon-btn" aria-label="Hide sidebar" onClick={() => setSidebarOpen(false)}>
-              <Icon size={20}>{ICON_SIDEBAR}</Icon>
-            </button>
-          </div>
-          <nav className="mobile-sidebar-nav" aria-label="Views">
+      {/* Hidden rather than unmounted: its footer's AccountMenu owns Settings. */}
+      <aside className="mobile-sidebar" aria-label="Sidebar" hidden={!sidebarOpen}>
+        <div className="mobile-bar">
+          <span className="mobile-bar-title start">{vault?.name ?? "Noam"}</span>
+          <span className="mobile-bar-spacer" />
+          <button type="button" className="mobile-icon-btn" aria-label="Hide sidebar" onClick={() => setSidebarOpen(false)}>
+            <Icon size={20}>{ICON_SIDEBAR}</Icon>
+          </button>
+        </div>
+        <nav className="mobile-sidebar-nav" aria-label="Views">
+          <button
+            type="button"
+            className={`mobile-nav-row${!center && !openNote ? " on" : ""}`}
+            onClick={() => {
+              setCenter(null);
+              useStore.getState().closeNote();
+            }}
+          >
+            <span className="mobile-tab-icon">
+              <Icon size={18}>{ICON_HOME}</Icon>
+            </span>
+            Home
+          </button>
+          {panelsAt("center", "regular").map((type) => (
             <button
+              key={type}
               type="button"
-              className={`mobile-nav-row${!center && !openNote ? " on" : ""}`}
-              onClick={() => {
-                setCenter(null);
-                useStore.getState().closeNote();
-              }}
+              className={`mobile-nav-row${center === type ? " on" : ""}`}
+              onClick={() => setCenter(type)}
             >
-              <span className="mobile-tab-icon">
-                <Icon size={18}>{ICON_HOME}</Icon>
-              </span>
-              Home
+              <span className="mobile-tab-icon">{panelRegistry[type].icon}</span>
+              {panelRegistry[type].label}
             </button>
-            {panelsAt("center", "regular").map((type) => (
-              <button
-                key={type}
-                type="button"
-                className={`mobile-nav-row${center === type ? " on" : ""}`}
-                onClick={() => setCenter(type)}
-              >
-                <span className="mobile-tab-icon">{panelRegistry[type].icon}</span>
-                {panelRegistry[type].label}
-              </button>
-            ))}
-          </nav>
-          <Segments
-            types={panelsAt("sidebar", "regular")}
-            active={sidebarPanel}
-            onPick={setSidebarPanel}
-            label="Sidebar"
-          />
-          <PanelBody type={sidebarPanel} {...shared} onRequestClose={() => setSidebarOpen(false)} />
-        </aside>
-      )}
+          ))}
+        </nav>
+        <Segments
+          types={panelsAt("sidebar", "regular")}
+          active={sidebarPanel}
+          onPick={setSidebarPanel}
+          label="Sidebar"
+        />
+        <PanelBody type={sidebarPanel} {...shared} onRequestClose={() => setSidebarOpen(false)} />
+        <VaultFooter />
+      </aside>
       <main className="mobile-center">
         <div className="mobile-bar">
           {!sidebarOpen && (

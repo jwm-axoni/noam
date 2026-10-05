@@ -5,23 +5,23 @@ import type { PanelType } from "../layout/types";
  * `Record<PanelType, …>` type makes a new panel a compile error here until it
  * is given a home, and `mobilePanels.test.ts` pins that every home is reachable.
  *
- * Compact (iPhone, folded Duo):
- * - `tab`        — its own tab in the floating tab bar.
- * - `ask-sheet`  — a segment of the sheet the round Ask button opens.
- * - `note-info`  — a segment of the Note info sheet (ⓘ in the note bar).
- * - `views`      — a row in the Views sheet; opens full screen.
+ * Compact (iPhone, folded Duo), laid out like Obsidian's phone app:
+ * - `drawer`     — a view of the slide-out side panel (top-left button).
+ * - `ask-sheet`  — a segment of the sheet the Ask button opens.
+ * - `note-info`  — a segment of the Note info sheet (from the ⋯ menu).
+ * - `more`       — a row in the ⋯ menu; opens full screen.
  *
  * Regular (unfolded Duo):
  * - `sidebar`    — a segment of the left sidebar.
  * - `right`      — a tab of the right-hand column beside the note.
  * - `center`     — replaces the note area, like a desktop center tab.
  */
-export type CompactHome = "tab" | "ask-sheet" | "note-info" | "views";
+export type CompactHome = "drawer" | "ask-sheet" | "note-info" | "more";
 export type RegularHome = "sidebar" | "right" | "center";
 
 export const MOBILE_PANEL_HOMES: Record<PanelType, { compact: CompactHome; regular: RegularHome }> = {
-  files: { compact: "tab", regular: "sidebar" },
-  search: { compact: "tab", regular: "sidebar" },
+  files: { compact: "drawer", regular: "sidebar" },
+  search: { compact: "drawer", regular: "sidebar" },
   ask: { compact: "ask-sheet", regular: "right" },
   review: { compact: "ask-sheet", regular: "right" },
   properties: { compact: "note-info", regular: "right" },
@@ -29,10 +29,10 @@ export const MOBILE_PANEL_HOMES: Record<PanelType, { compact: CompactHome; regul
   backlinks: { compact: "note-info", regular: "right" },
   presence: { compact: "note-info", regular: "right" },
   history: { compact: "note-info", regular: "right" },
-  tasks: { compact: "views", regular: "center" },
-  calendar: { compact: "views", regular: "center" },
-  workflows: { compact: "views", regular: "center" },
-  graph: { compact: "views", regular: "center" },
+  tasks: { compact: "more", regular: "center" },
+  calendar: { compact: "more", regular: "center" },
+  workflows: { compact: "more", regular: "center" },
+  graph: { compact: "more", regular: "center" },
 };
 
 /** The panels at one home, in a stable order (the map's declaration order). */
