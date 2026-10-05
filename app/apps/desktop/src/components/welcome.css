@@ -661,3 +661,34 @@
     flex: 1;
   }
 }
+
+/* ---- Phone (iPhone, iPad, iPhone Duo) ----
+   One column: the brand and vault list first, the welcome page under it, and the
+   safe-area insets kept clear of the clock, the Dynamic Island and the home
+   indicator. */
+.vault-picker.is-phone {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+.vault-picker.is-phone .titlebar-drag {
+  display: none;
+}
+.vault-picker.is-phone .welcome-sidebar {
+  border-right: none;
+  border-bottom: 1px solid var(--welcome-hairline);
+  padding: var(--sp-4);
+}
+.vault-picker.is-phone .welcome-document {
+  overflow: visible;
+  padding: var(--sp-6) var(--sp-4) var(--sp-4);
+}
+.vault-picker.is-phone .welcome-identity-copy {
+  display: inline-flex;
+}
+.vault-picker.is-phone button.primary,
+.vault-picker.is-phone .ghost-pill {
+  min-height: 44px;
+}
