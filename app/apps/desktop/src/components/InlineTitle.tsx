@@ -19,6 +19,8 @@ import {
 } from "../lib/presentation/assets";
 import {
   DEFAULT_COVER_HEIGHT,
+  MAX_COVER_HEIGHT,
+  MIN_COVER_HEIGHT,
   COVER_PRESETS,
   ICON_COLOR_IDS,
   PRESENTATION_KEYS,
@@ -365,7 +367,7 @@ export function InlineTitle({
             <div className="note-cover-fields">
               <label>X <input aria-label="Cover horizontal position" type="range" min="0" max="100" value={presentation.coverX} onChange={(event) => patch({ [PRESENTATION_KEYS.coverX]: { kind: "number", value: Number(event.target.value) } })} /></label>
               <label>Y <input aria-label="Cover vertical position" type="range" min="0" max="100" value={presentation.coverY} onChange={(event) => patch({ [PRESENTATION_KEYS.coverY]: { kind: "number", value: Number(event.target.value) } })} /></label>
-              <label>Height <input aria-label="Cover height" type="range" min="120" max="420" value={presentation.coverHeight} onChange={(event) => patch({ [PRESENTATION_KEYS.coverHeight]: { kind: "number", value: Number(event.target.value) } })} /></label>
+              <label>Height <input aria-label="Cover height" type="range" min={MIN_COVER_HEIGHT} max={MAX_COVER_HEIGHT} value={presentation.coverHeight} onChange={(event) => patch({ [PRESENTATION_KEYS.coverHeight]: { kind: "number", value: Number(event.target.value) } })} /></label>
               <label>Alt <input aria-label="Cover description" type="text" value={presentation.coverAlt} onChange={(event) => patch({ [PRESENTATION_KEYS.coverAlt]: { kind: "text", value: event.target.value } })} /></label>
             </div>
           )}

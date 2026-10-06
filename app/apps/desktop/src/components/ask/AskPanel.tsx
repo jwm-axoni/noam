@@ -14,7 +14,9 @@ import type { PanelBodyProps } from "../../layout/panelRegistry";
 import { askKey, createAnthropicBackend, type AskBackend } from "../../lib/ask/backend";
 import { loadChoice, resolveChoice, saveChoice, type AskBackendChoice } from "../../lib/ask/choice";
 import { createLocalAgentBackend, LOCAL_AGENT_NAMES } from "../../lib/ask/localAgents";
-import { gatherAskContext, liveEditorNote, watchVaultForAsk } from "../../lib/ask/context";
+import { applyAction, describeAction, type AskAction } from "../../lib/ask/actions";
+import { createActionHost } from "../../lib/ask/actionHost";
+import { createVaultToolHost, gatherAskContext, liveEditorNote, watchVaultForAsk } from "../../lib/ask/context";
 import { splitWikilinks, type AskMode } from "../../lib/ask/prompt";
 import { caretProposal, type AskProposal } from "../../lib/ask/proposals";
 import { openReviewPanel } from "../../lib/ask/open";
@@ -40,7 +42,13 @@ watchVaultForAsk(() => {
   useAskStore.getState().resetForVault();
 });
 
-const apiBackend = createAnthropicBackend();
+// Accepting a vault action writes through the same paths the sidebar uses,
+// pinned to the vault open at that moment.
+useAskStore.getState().setActionRunner((a) => applyAction(createActionHost(), a));
+
+// The API path can look things up across the vault; the local agents run as
+// plain text and only see the context they are handed.
+const apiBackend = createAnthropicBackend(undefined, undefined, createVaultToolHost);
 const agentBackends = new Map<ipc.LocalAgentId, AskBackend>();
 
 function depsFor(choice: AskBackendChoice): AskDeps {
@@ -236,20 +244,76 @@ function ProposalRow({ p }: { p: AskProposal }) {
   );
 }
 
+const PREVIEW_CHARS = 600;
+
+function ActionRow({ a }: { a: AskAction }) {
+  const acceptAction = useAskStore((s) => s.acceptAction);
+  const rejectAction = useAskStore((s) => s.rejectAction);
+  const applying = useAskStore((s) => s.applying.includes(a.id));
+  const { verb, target } = describeAction(a);
+  const preview =
+    a.kind === "edit_note"
+      ? { before: a.anchor, after: a.mode === "replace" ? a.replacement : a.anchor + a.replacement }
+      : a.kind === "create_note" && a.content.trim()
+        ? { before: "", after: a.content.length > PREVIEW_CHARS ? `${a.content.slice(0, PREVIEW_CHARS)}…` : a.content }
+        : null;
+  return (
+    <li className={`ask-proposal ask-proposal--${a.state}`}>
+      <div className="ask-proposal-head">
+        <span className="ask-proposal-title">{a.title}</span>
+        <span className="ask-badge">{applying ? "Applying…" : a.error ? "Not applied" : STATE_LABEL[a.state]}</span>
+      </div>
+      <p className="ask-action-target">
+        <span className="ask-action-verb">{verb}</span> {target}
+      </p>
+      {preview && (
+        <div className="ask-proposal-diff">
+          <DiffText before={preview.before} after={preview.after} />
+        </div>
+      )}
+      {a.error && <p className="ask-muted">{a.error}</p>}
+      {a.state === "pending" && (
+        <div className="ask-proposal-actions">
+          <button type="button" className="ask-btn" disabled={applying} onClick={() => rejectAction(a.id)}>
+            Reject
+          </button>
+          <button type="button" className="ask-btn ask-btn--accept" disabled={applying} onClick={() => void acceptAction(a.id)}>
+            {a.error ? "Try again" : "Accept"}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
 function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: (path: string) => void; deps: AskDeps }) {
   const proposals = useAskStore((s) => s.proposals);
   const busy = useAskStore((s) => s.busy);
   const addProposals = useAskStore((s) => s.addProposals);
+  const acceptAll = useAskStore((s) => s.acceptAll);
+  const rejectAll = useAskStore((s) => s.rejectAll);
   const mine = useMemo(
     () => (turn.proposalIds ?? []).map((id) => proposals.find((p) => p.id === id)).filter((p): p is AskProposal => !!p),
     [turn.proposalIds, proposals],
   );
+  const actions = useAskStore((s) => s.actions);
+  const myActions = useMemo(
+    () => (turn.actionIds ?? []).map((id) => actions.find((a) => a.id === id)).filter((a): a is AskAction => !!a),
+    [turn.actionIds, actions],
+  );
+  // Suggestions first, then vault actions, each in the order proposed: Accept
+  // all runs them in exactly this order.
+  const pending = [
+    ...mine.filter((p) => p.state === "pending").map((p) => p.id),
+    ...myActions.filter((a) => a.state === "pending").map((a) => a.id),
+  ];
+  const changes = mine.length + myActions.length;
   const [copied, setCopied] = useState(false);
-  const meta = mine.length
-    ? `${mine.length} suggestion${mine.length === 1 ? "" : "s"}`
-    : turn.readCount
-      ? `read ${turn.readCount} note${turn.readCount === 1 ? "" : "s"}`
-      : null;
+  const lookups = turn.lookups?.length ?? 0;
+  const meta = [
+    changes ? `${changes} change${changes === 1 ? "" : "s"}` : null,
+    lookups ? `${lookups} lookup${lookups === 1 ? "" : "s"}` : !changes && turn.readCount ? `read ${turn.readCount} note${turn.readCount === 1 ? "" : "s"}` : null,
+  ].filter(Boolean).join(" · ");
   const done = turn.status === "done";
   const insertAtCursor = () => {
     const live = liveEditorNote();
@@ -268,7 +332,7 @@ function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: 
     <article className={`ask-card${turn.status === "error" ? " ask-card--error" : ""}`} aria-busy={turn.status === "streaming"}>
       <header className="ask-card-head">
         <span className="ask-muted">
-          {turn.via ?? "Claude"}{meta ? ` · ${meta}` : ""}
+          <span title={turn.lookups?.join("\n") || undefined}>{turn.via ?? "Claude"}{meta ? ` · ${meta}` : ""}</span>
           {turn.status === "streaming" && " · thinking…"}
         </span>
         {done && turn.text && (
@@ -289,10 +353,25 @@ function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: 
         )}
       </header>
       {turn.text ? <AnswerText text={turn.text} onOpenNote={onOpenNote} /> : turn.status === "streaming" ? <div className="ask-dots" aria-hidden="true"><i /><i /><i /></div> : null}
-      {mine.length > 0 && (
-        <ul className="ask-proposals" aria-label="Suggestions">
+      {pending.length > 1 && (
+        <div className="ask-bulk" role="group" aria-label="All changes in this answer">
+          <span className="ask-muted">{pending.length} waiting</span>
+          <span className="ask-composer-spacer" />
+          <button type="button" className="ask-btn ask-btn--ghost" onClick={() => rejectAll(pending)}>
+            Reject all
+          </button>
+          <button type="button" className="ask-btn ask-btn--accept" onClick={() => void acceptAll(pending)}>
+            Accept all
+          </button>
+        </div>
+      )}
+      {changes > 0 && (
+        <ul className="ask-proposals" aria-label="Changes">
           {mine.map((p) => (
             <ProposalRow key={p.id} p={p} />
+          ))}
+          {myActions.map((a) => (
+            <ActionRow key={a.id} a={a} />
           ))}
         </ul>
       )}
@@ -409,6 +488,8 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
   const notice = useAskStore((s) => s.notice);
   const clearNotice = useAskStore((s) => s.clearNotice);
   const reset = useAskStore((s) => s.reset);
+  const autoApply = useAskStore((s) => s.autoApply);
+  const setAutoApply = useAskStore((s) => s.setAutoApply);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -579,8 +660,8 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
             <option value={CONNECT}>Connect…</option>
           </select>
           <span className="ask-composer-spacer" />
-          <button type="button" className="ask-btn ask-btn--ghost" onClick={() => openReviewPanel()}>
-            Review
+          <button type="button" className="ask-icon" aria-label="Open Review" title="Open Review" onClick={() => openReviewPanel()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /><path d="M8.5 10.5l2.2 2.2 4.8-4.7" /></svg>
           </button>
           {busy ? (
             <button type="button" className="ask-send" aria-label="Stop" title="Stop" onClick={stopAsking}>
@@ -595,6 +676,11 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
       </form>
 
       <div className="ask-footer">
+        <label className="ask-toggle" title="Suggestions apply as soon as they arrive. Each one is still a normal edit you can undo.">
+          <input type="checkbox" checked={autoApply} onChange={(e) => setAutoApply(e.target.checked)} />
+          <span>Auto-apply edits</span>
+        </label>
+        <span className="ask-composer-spacer" />
         {turns.length > 0 && (
           <button type="button" className="ask-link-quiet" onClick={reset} disabled={busy}>
             Clear chat

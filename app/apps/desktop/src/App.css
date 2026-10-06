@@ -2032,6 +2032,36 @@ button.primary.hero:hover:not(:disabled) {
   right: 0;
 }
 
+/* Vault button on the activity rail: the pending-invitation ping sits on its
+   corner, the way it used to sit on the avatar. */
+.vault-menu {
+  display: flex;
+  justify-content: center;
+  width: 100%;
+}
+.vault-menu .activity-button {
+  position: relative;
+}
+.vault-menu .identity-alert {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+}
+
+/* First row of the profile popover: who this menu belongs to, and the way
+   into Profile and status. */
+.account-popover .menu-item.profile-card {
+  gap: var(--sp-3);
+  padding-top: var(--sp-2);
+  padding-bottom: var(--sp-2);
+}
+.menu-item.profile-card .presence-light {
+  border-color: var(--bg-surface);
+}
+.menu-item.profile-card:hover .presence-light {
+  border-color: var(--bg-hover);
+}
+
 .identity-bar {
   display: flex;
   align-items: center;

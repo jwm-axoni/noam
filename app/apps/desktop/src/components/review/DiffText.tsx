@@ -5,6 +5,9 @@
 
 import { useMemo } from "react";
 import { diffSegments } from "../../lib/review/diffSegments";
+// Its own styles: Ask renders this too, and Ask can load before Review does,
+// which left the screen-reader prefixes showing as visible text.
+import "./review.css";
 
 export function DiffText({ before, after }: { before: string; after: string }) {
   const segments = useMemo(() => diffSegments(before, after), [before, after]);

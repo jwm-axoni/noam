@@ -12,6 +12,7 @@
 import { create } from "zustand";
 import type { AskMode } from "./prompt";
 import type { AskProposal } from "./proposals";
+import type { AskAction } from "./actions";
 
 export type TurnStatus = "streaming" | "done" | "error";
 
@@ -24,12 +25,16 @@ export interface AskTurn {
   mode?: AskMode;
   /** Assistant turns: how many vault notes went in as context. */
   readCount?: number;
+  /** Assistant turns: vault actions this answer proposed, by id. */
+  actionIds?: string[];
   /** Assistant turns: proposals this answer produced, by id. */
   proposalIds?: string[];
   /** Assistant turns: why some proposals were dropped, one line each. */
   dropped?: string[];
   /** The question this answer is for, so Retry can ask it again. */
   question?: string;
+  /** Assistant turns: what it looked up in the vault, one line each. */
+  lookups?: string[];
   /** Assistant turns: who answered ("Claude Code", "Codex"), for the card. */
   via?: string;
 }
@@ -39,8 +44,22 @@ export type ApplyOutcome = "applied" | "stale" | "unavailable";
 /** Applies an accepted proposal to the live editor. Injected (see `apply.ts`). */
 export type ProposalApplier = (p: AskProposal) => ApplyOutcome;
 
+/** Carries out an accepted vault action; resolves null or why it failed. Injected. */
+export type ActionRunner = (a: AskAction) => Promise<string | null>;
+
 /** Scrolls the editor to a proposal. Injected alongside the applier. */
 export type ProposalRevealer = (p: AskProposal) => boolean;
+
+/** Device-local: whether Ask's suggestions apply themselves as they arrive. */
+export const AUTO_APPLY_STORAGE_KEY = "noam.ask.autoApply";
+
+function loadAutoApply(): boolean {
+  try {
+    return localStorage.getItem(AUTO_APPLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 export const STALE_TEXT = "The text it targets changed, so it was not applied.";
 export const UNAVAILABLE_TEXT = "Open the note it belongs to (and make sure it is editable) to accept it.";
@@ -48,6 +67,10 @@ export const UNAVAILABLE_TEXT = "Open the note it belongs to (and make sure it i
 interface AskStore {
   turns: AskTurn[];
   proposals: AskProposal[];
+  actions: AskAction[];
+  /** Ids of actions being applied right now, so a double click can't run one twice. */
+  applying: string[];
+  actionRunner: ActionRunner;
   mode: AskMode;
   busy: boolean;
   /** The composer's text. */
@@ -68,6 +91,12 @@ interface AskStore {
   generation: number;
   /** The proposal Review should make active ("Open in Review" on one pill). */
   reviewRequest: { id: string; tick: number } | null;
+  /**
+   * Accept every suggestion the moment it arrives. Off by default and per
+   * device. An accept is still an ordinary editor transaction, so it stays
+   * undoable and reaches teammates exactly like typing.
+   */
+  autoApply: boolean;
 
   setMode: (mode: AskMode) => void;
   setDraft: (draft: string) => void;
@@ -80,8 +109,17 @@ interface AskStore {
   patchTurn: (id: string, patch: Partial<AskTurn>) => void;
   setBusy: (busy: boolean) => void;
   addProposals: (proposals: AskProposal[]) => void;
+  addActions: (actions: AskAction[]) => void;
+  setActionRunner: (runner: ActionRunner) => void;
+  acceptAction: (id: string) => Promise<void>;
+  rejectAction: (id: string) => void;
   accept: (id: string) => ApplyOutcome | null;
   reject: (id: string) => void;
+  /** Accept these in order (suggestions or vault actions); the ones that can't
+   *  apply say why, as one accept does. */
+  acceptAll: (ids: readonly string[]) => Promise<void>;
+  rejectAll: (ids: readonly string[]) => void;
+  setAutoApply: (on: boolean) => void;
   clearNotice: () => void;
   reset: () => void;
   /** Another vault opened: reset AND drop the unsent draft, which may quote the old vault. */
@@ -94,6 +132,9 @@ const noReveal: ProposalRevealer = () => false;
 export const useAskStore = create<AskStore>((set, get) => ({
   turns: [],
   proposals: [],
+  actions: [],
+  applying: [],
+  actionRunner: async () => "Vault actions aren't available here.",
   mode: "ask",
   busy: false,
   draft: "",
@@ -104,6 +145,7 @@ export const useAskStore = create<AskStore>((set, get) => ({
   acceptFailure: null,
   generation: 0,
   reviewRequest: null,
+  autoApply: loadAutoApply(),
 
   setMode: (mode) => set({ mode }),
   setDraft: (draft) => set({ draft }),
@@ -120,6 +162,23 @@ export const useAskStore = create<AskStore>((set, get) => ({
     set((s) => ({ turns: s.turns.map((t) => (t.id === id ? { ...t, ...patch } : t)) })),
   setBusy: (busy) => set({ busy }),
   addProposals: (proposals) => set((s) => ({ proposals: [...s.proposals, ...proposals] })),
+  addActions: (actions) => set((s) => ({ actions: [...s.actions, ...actions] })),
+  setActionRunner: (actionRunner) => set({ actionRunner }),
+  acceptAction: async (id) => {
+    const a = get().actions.find((x) => x.id === id);
+    if (!a || a.state !== "pending" || get().applying.includes(id)) return;
+    const generation = get().generation;
+    set((s) => ({ applying: [...s.applying, id] }));
+    const error = await get().actionRunner(a);
+    set((s) => ({ applying: s.applying.filter((x) => x !== id) }));
+    // A reset while it ran (Clear chat, another vault) dropped this action.
+    if (get().generation !== generation) return;
+    set((s) => ({
+      actions: s.actions.map((x) => (x.id !== id ? x : error ? { ...x, error } : { ...x, state: "accepted", error: undefined })),
+    }));
+  },
+  rejectAction: (id) =>
+    set((s) => ({ actions: s.actions.map((x) => (x.id === id && x.state === "pending" ? { ...x, state: "rejected" } : x)) })),
 
   accept: (id) => {
     const p = get().proposals.find((x) => x.id === id);
@@ -158,9 +217,33 @@ export const useAskStore = create<AskStore>((set, get) => ({
       proposals: s.proposals.map((x) => (x.id === id && x.state === "pending" ? { ...x, state: "rejected" } : x)),
     })),
 
+  acceptAll: async (ids) => {
+    // One at a time, in the order they were proposed: an insert's siblings
+    // keep following it, a folder exists before the note created inside it,
+    // and whatever can't apply is reported rather than silently skipped.
+    for (const id of ids) {
+      if (get().actions.some((a) => a.id === id)) await get().acceptAction(id);
+      else get().accept(id);
+    }
+  },
+  rejectAll: (ids) => {
+    for (const id of ids) {
+      get().reject(id);
+      get().rejectAction(id);
+    }
+  },
+  setAutoApply: (on) => {
+    try {
+      localStorage.setItem(AUTO_APPLY_STORAGE_KEY, on ? "1" : "0");
+    } catch {
+      // A private window: the switch still holds for this session.
+    }
+    set({ autoApply: on });
+  },
+
   clearNotice: () => set({ notice: null, acceptFailure: null }),
   reset: () =>
-    set((s) => ({ turns: [], proposals: [], busy: false, notice: null, acceptFailure: null, reviewRequest: null, generation: s.generation + 1 })),
+    set((s) => ({ turns: [], proposals: [], actions: [], applying: [], busy: false, notice: null, acceptFailure: null, reviewRequest: null, generation: s.generation + 1 })),
   resetForVault: () => {
     get().reset();
     set({ draft: "" });

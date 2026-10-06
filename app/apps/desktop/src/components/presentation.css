@@ -41,6 +41,14 @@
 .icon-color-row button { width: 13px; height: 13px; padding: 0; border: 1px solid color-mix(in srgb, var(--bg-surface) 70%, transparent); border-radius: 50%; cursor: pointer; box-shadow: 0 0 0 1px var(--border); }
 .icon-color-row button.active { box-shadow: 0 0 0 2px var(--bg-surface), 0 0 0 3px var(--text-secondary); }
 .note-cover { position: relative; width: 100%; margin-bottom: var(--sp-3); overflow: hidden; border-radius: var(--radius-lg); background: var(--bg-active); }
+/* A cover is a banner: edge to edge across the editor pane and flush with its
+   top (cancelling `.cm-content`'s top padding), whatever the content width.
+   The host carries no inset (noteHeader.ts), so the title, icon and controls
+   under the cover get the column inset back here. `--editor-pad-x` resolves
+   against this wrapper, which is exactly as wide as `.cm-content`. */
+.cm-note-title.has-cover .note-cover { margin-top: calc(-1 * var(--sp-8)); border-radius: 0; }
+.cm-note-title.has-cover .inline-title-wrap > :not(.note-cover) { margin-inline: var(--editor-pad-x); }
+.cm-note-title.has-cover .note-cover-controls { top: auto; bottom: var(--sp-2); right: var(--editor-pad-x); }
 .cover-linen { background: repeating-linear-gradient(96deg, #e8dfcf 0 2px, #f4eee3 2px 8px); }
 .cover-graphite { background: linear-gradient(135deg, #20242a, #515963); }
 .cover-moss { background: radial-gradient(circle at 20% 20%, #9aaa7f, transparent 38%), linear-gradient(140deg, #354838, #718067); }

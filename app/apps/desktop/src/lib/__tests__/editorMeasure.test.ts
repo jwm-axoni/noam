@@ -53,9 +53,11 @@ describe("slider ↔ measure", () => {
 });
 
 describe("the token the editor follows", () => {
-  it("bounds Wide at 90ch and applies the font size on the editor column", () => {
+  it("lets Wide follow the pane and applies the font size on the editor column", () => {
     expect(editorMeasureStyle(72)["--editor-measure"]).toBe("72ch");
-    expect(editorMeasureStyle("full", 20)["--editor-measure"]).toBe("90ch");
+    // Not a `ch` length: Wide must not shrink with a smaller document font.
+    expect(editorMeasureStyle("full", 12)["--editor-measure"]).toBe("100%");
+    expect(editorMeasureStyle("full", 20)["--editor-measure"]).toBe("100%");
     expect(editorMeasureStyle(72, 20)["--type-document-size"]).toBe("20px");
   });
 });

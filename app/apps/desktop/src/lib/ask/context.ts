@@ -8,6 +8,7 @@ import * as ipc from "../ipc";
 import { useStore } from "../../store";
 import { AskVaultChangedError } from "./backend";
 import { MAX_RELATED_NOTES, type AskContext, type ContextNote } from "./prompt";
+import type { VaultToolHost } from "./vaultTools";
 
 /**
  * Which related notes to read, in priority order, without duplicates and
@@ -102,6 +103,35 @@ export async function gatherAskContext(question: string): Promise<AskContext> {
     note: live ? { path: live.path, text: live.text } : undefined,
     selection: live?.selection || undefined,
     related,
+  };
+}
+
+/**
+ * The vault reads Ask's lookup tools make, pinned like `gatherAskContext` to
+ * the vault open when the question was asked: commands that take an epoch get
+ * it (Rust refuses them once another vault opens) and every answer is
+ * re-checked against it, so a lookup can never return another vault's notes.
+ */
+export function createVaultToolHost(): VaultToolHost {
+  const epoch = useStore.getState().vault?.epoch ?? null;
+  const pinned = <T>(value: T): T => {
+    if ((useStore.getState().vault?.epoch ?? null) !== epoch) throw new AskVaultChangedError();
+    return value;
+  };
+  return {
+    search: async (query) => pinned(await ipc.searchNotes(query)),
+    resolve: async (name) => {
+      const asPath = /\.md$/i.test(name) || name.includes("/");
+      const hit = asPath
+        ? await ipc.getNoteMeta(/\.md$/i.test(name) ? name : `${name}.md`, epoch)
+        : await ipc.resolveWikilink(name);
+      return pinned(hit ? { id: hit.id, path: hit.path } : null);
+    },
+    read: async (path) => pinned(await ipc.readNote(path, epoch)),
+    backlinks: async (id) => pinned(await ipc.getBacklinks(id)),
+    tasks: async (q) => pinned((await ipc.queryTasks(q, { limit: 100 }, epoch)).items),
+    recent: async (limit) => pinned(await ipc.listRecentNotes(limit, epoch)),
+    tags: async () => pinned(await ipc.listTags(epoch)),
   };
 }
 

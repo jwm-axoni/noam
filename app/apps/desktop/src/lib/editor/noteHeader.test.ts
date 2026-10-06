@@ -47,6 +47,15 @@ describe("the inline title widget", () => {
     view.destroy();
   });
 
+  it("drops the column inset when a cover makes the header a full-width banner", () => {
+    const view = mount("---\nnoam_cover: preset:moss\n---\nBody text.");
+    const host = view.contentDOM.querySelector(".cm-note-title");
+    expect(host?.classList.contains("has-cover")).toBe(true);
+    expect(host?.classList.contains("cm-block-inset")).toBe(false);
+    expect(host?.querySelector(".note-cover")).not.toBeNull();
+    view.destroy();
+  });
+
   it("sits above the body, inset to the prose column", () => {
     const view = mount("Body text.");
     const host = view.contentDOM.querySelector(".cm-note-title");
