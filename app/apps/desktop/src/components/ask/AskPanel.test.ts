@@ -39,6 +39,7 @@ vi.mock("../../lib/ask/context", () => ({
   gatherAskContext: vi.fn(async () => ({ note: { path: h.live.path, text: h.live.text }, related: [] })),
   liveEditorNote: () => h.live,
   watchVaultForAsk: vi.fn(),
+  createVaultToolHost: vi.fn(),
 }));
 vi.mock("../../lib/ask/backend", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/ask/backend")>();

@@ -14,7 +14,7 @@ import type { PanelBodyProps } from "../../layout/panelRegistry";
 import { askKey, createAnthropicBackend, type AskBackend } from "../../lib/ask/backend";
 import { loadChoice, resolveChoice, saveChoice, type AskBackendChoice } from "../../lib/ask/choice";
 import { createLocalAgentBackend, LOCAL_AGENT_NAMES } from "../../lib/ask/localAgents";
-import { gatherAskContext, liveEditorNote, watchVaultForAsk } from "../../lib/ask/context";
+import { createVaultToolHost, gatherAskContext, liveEditorNote, watchVaultForAsk } from "../../lib/ask/context";
 import { splitWikilinks, type AskMode } from "../../lib/ask/prompt";
 import { caretProposal, type AskProposal } from "../../lib/ask/proposals";
 import { openReviewPanel } from "../../lib/ask/open";
@@ -39,7 +39,9 @@ watchVaultForAsk(() => {
   useAskStore.getState().resetForVault();
 });
 
-const apiBackend = createAnthropicBackend();
+// The API path can look things up across the vault; the local agents run as
+// plain text and only see the context they are handed.
+const apiBackend = createAnthropicBackend(undefined, undefined, createVaultToolHost);
 const agentBackends = new Map<ipc.LocalAgentId, AskBackend>();
 
 function depsFor(choice: AskBackendChoice): AskDeps {
@@ -242,11 +244,11 @@ function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: 
   );
   const pending = mine.filter((p) => p.state === "pending");
   const [copied, setCopied] = useState(false);
-  const meta = mine.length
-    ? `${mine.length} suggestion${mine.length === 1 ? "" : "s"}`
-    : turn.readCount
-      ? `read ${turn.readCount} note${turn.readCount === 1 ? "" : "s"}`
-      : null;
+  const lookups = turn.lookups?.length ?? 0;
+  const meta = [
+    mine.length ? `${mine.length} suggestion${mine.length === 1 ? "" : "s"}` : null,
+    lookups ? `${lookups} lookup${lookups === 1 ? "" : "s"}` : !mine.length && turn.readCount ? `read ${turn.readCount} note${turn.readCount === 1 ? "" : "s"}` : null,
+  ].filter(Boolean).join(" · ");
   const done = turn.status === "done";
   const insertAtCursor = () => {
     const live = liveEditorNote();
@@ -265,7 +267,7 @@ function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: 
     <article className={`ask-card${turn.status === "error" ? " ask-card--error" : ""}`} aria-busy={turn.status === "streaming"}>
       <header className="ask-card-head">
         <span className="ask-muted">
-          {turn.via ?? "Claude"}{meta ? ` · ${meta}` : ""}
+          <span title={turn.lookups?.join("\n") || undefined}>{turn.via ?? "Claude"}{meta ? ` · ${meta}` : ""}</span>
           {turn.status === "streaming" && " · thinking…"}
         </span>
         {done && turn.text && (

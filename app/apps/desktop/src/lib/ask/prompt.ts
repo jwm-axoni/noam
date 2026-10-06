@@ -17,7 +17,7 @@ export const PROPOSE_TOOL_NAME = "propose_edit";
 /** What every backend's assistant is told, before how it may propose edits. */
 export const SYSTEM_PROMPT_BASE = `You are the assistant inside Noam, a markdown notes app. People ask you about the note they have open and the notes around it.
 
-Answer plainly and briefly. Refer to other notes as [[Note name]] wikilinks so the reader can open them. When the vault material you were given doesn't answer something, say so rather than guessing.`;
+Answer plainly and briefly. Refer to other notes as [[Note name]] wikilinks so the reader can open them. When the vault material you have doesn't answer something, say so rather than guessing.`;
 
 export const SYSTEM_PROMPT = `${SYSTEM_PROMPT_BASE}
 

@@ -30,6 +30,8 @@ export interface AskTurn {
   dropped?: string[];
   /** The question this answer is for, so Retry can ask it again. */
   question?: string;
+  /** Assistant turns: what it looked up in the vault, one line each. */
+  lookups?: string[];
   /** Assistant turns: who answered ("Claude Code", "Codex"), for the card. */
   via?: string;
 }

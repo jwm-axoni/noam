@@ -114,7 +114,7 @@ export async function ask(question: string, mode: AskMode, deps: AskDeps): Promi
     else if (!text && proposals.length === 0) text = "No answer came back.";
     if (result.stopReason === "max_tokens") text += "\n\n(The answer was cut off.)";
     useAskStore.getState().addProposals(proposals);
-    patch({ text, status: "done", proposalIds: proposals.map((p) => p.id), dropped });
+    patch({ text, status: "done", proposalIds: proposals.map((p) => p.id), dropped, lookups: result.lookups });
     if (useAskStore.getState().autoApply) useAskStore.getState().acceptAll(proposals.map((p) => p.id));
   } catch (err) {
     patch({ text: describeAskError(err), status: "error" });
