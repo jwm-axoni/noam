@@ -41,6 +41,7 @@ targets:
       properties:
         LSRequiresIPhoneOS: true
         UILaunchStoryboardName: LaunchScreen
+        NSMicrophoneUsageDescription: Noam uses your microphone only while you hold the talk button, to broadcast live audio to your vault. Nothing is recorded or stored.
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
