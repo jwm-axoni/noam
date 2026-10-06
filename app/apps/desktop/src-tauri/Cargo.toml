@@ -56,9 +56,13 @@ tauri-plugin-updater = "2"
 # hard-deleting it — the on-disk `.md` files are the only copy of a local vault.
 # Desktop-only: the crate has no iOS/Android backend (and iOS has no trash).
 trash = "5"
+
 # GitHub device-flow sign-in (`github.rs`): github.com's OAuth endpoints send no
 # CORS headers, so those two POSTs can't come from the webview. Same reqwest +
-# rustls(ring) build the updater already pulls in, so no new TLS stack.
+# rustls(ring) build the updater already pulls in on desktop, so no new TLS
+# stack there; on iOS it brings its own. Not Android: rustls-platform-verifier
+# needs JNI set-up there that nothing does yet.
+[target.'cfg(not(target_os = "android"))'.dependencies]
 reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 

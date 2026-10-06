@@ -339,7 +339,7 @@ fn classify_poll(answer: TokenAnswer) -> (DevicePoll, Option<String>) {
     }
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "android"))]
 fn http() -> AppResult<reqwest::Client> {
     // reqwest is built with `rustls-no-provider` (the same build the updater
     // uses), so a process-wide provider must exist. Installing twice is an
@@ -352,7 +352,7 @@ fn http() -> AppResult<reqwest::Client> {
         .map_err(|e| AppError::new(format!("github: http client: {e}")))
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn github_device_start(client_id: String, scope: String) -> AppResult<DeviceCode> {
     let res = http()?
@@ -378,7 +378,7 @@ pub async fn github_device_start(client_id: String, scope: String) -> AppResult<
     })
 }
 
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(target_os = "android"))]
 #[tauri::command]
 pub async fn github_device_poll(client_id: String, device_code: String) -> AppResult<DevicePoll> {
     let res = http()?
@@ -404,10 +404,9 @@ pub async fn github_device_poll(client_id: String, device_code: String) -> AppRe
     Ok(poll)
 }
 
-// Mobile: the device flow needs a CORS-free HTTP client, which is desktop-only
-// for now (reqwest rides in with the updater there). The engine itself is TS
-// and would run on iOS unchanged once sign-in does.
-#[cfg(any(target_os = "android", target_os = "ios"))]
+// Android: no build ships yet, and rustls-platform-verifier needs JNI set-up
+// there. iOS runs the real flow above.
+#[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn github_device_start(_client_id: String, _scope: String) -> AppResult<DeviceCode> {
     Err(AppError::new(
@@ -415,7 +414,7 @@ pub async fn github_device_start(_client_id: String, _scope: String) -> AppResul
     ))
 }
 
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(target_os = "android")]
 #[tauri::command]
 pub async fn github_device_poll(_client_id: String, _device_code: String) -> AppResult<DevicePoll> {
     Err(AppError::new(

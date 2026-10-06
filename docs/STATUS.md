@@ -23,7 +23,7 @@ tags: [thread, status, roadmap]
 - **Billing:** 🟢 Per-vault Pro via Polar, with the full subscription lifecycle (2026-09-09, #109–#111):
   deleting a vault cancels at period end before it deletes, subscriptions survive as tombstones, and an
   owner can transfer one between their vaults from Vault Settings → Billing.
-- **GitHub vault sync:** 🟡 Desktop (2026-10-06): device-flow sign-in, link a vault to a repo, three-way sync with one commit per pass (Settings → GitHub). iOS sign-in still to come.
+- **GitHub vault sync:** 🟡 Desktop + iOS (2026-10-06): device-flow sign-in, link a vault to a repo, three-way sync with one commit per pass (Settings → GitHub). iOS shares the same code; it syncs while the app is open (no background sync).
 - **Next action:** Phase 4 polish / launch decisions (WYSIWYG, vector search, OAuth, iOS).
 
 > **Requirement coverage:** Phases 0–3 deliver **10 of the 12** core requirements,
