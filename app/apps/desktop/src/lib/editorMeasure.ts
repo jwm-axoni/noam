@@ -18,12 +18,13 @@ import {
 /** The widest share of the pane the column may take, however wide the measure:
  *  Obsidian Minimal's `maxWidth: 88%`. Must match `--editor-pad-x` in tokens.css. */
 export const EDITOR_MAX_FRACTION = 0.88;
-export const EDITOR_WIDE_MEASURE = 90;
 
 /** The slider starts at the narrowest real measure. */
 export const EDITOR_MEASURE_SLIDER_MIN = EDITOR_MEASURE_MIN;
-/** The final slider stop selects the bounded Wide preset, stored as "full"
- *  for compatibility with existing preferences. */
+/** The final slider stop selects Wide, stored as "full": the column follows
+ *  the pane (88% of it) instead of a measure in `ch`. A `ch` cap made Wide
+ *  font-relative, so at a small document size it was barely wider than the
+ *  default column. */
 export const EDITOR_MEASURE_SLIDER_MAX = EDITOR_MEASURE_MAX + EDITOR_MEASURE_STEP;
 /** The pref's own step, re-exported so one import wires the whole control. */
 export { EDITOR_MEASURE_STEP } from "./prefs";
@@ -56,7 +57,7 @@ type MeasureStyle = CSSProperties & Record<"--editor-measure" | "--type-document
 
 export function editorMeasureStyle(measure: EditorMeasure, fontSize = EDITOR_FONT_SIZE_DEFAULT): MeasureStyle {
   return {
-    "--editor-measure": `${measure === "full" ? EDITOR_WIDE_MEASURE : measure}ch`,
+    "--editor-measure": measure === "full" ? "100%" : `${measure}ch`,
     "--type-document-size": `${clampEditorFontSize(fontSize)}px`,
   };
 }
@@ -84,8 +85,7 @@ export interface PreviewColumn {
  * The Settings preview's geometry, to scale.
  *
  * The column is capped by its chosen measure, the minimum gutters, and 88% of
- * the pane. The component converts Wide to 90ch in pixels before calling this
- * helper. The legacy "full" input means the pane cap without a measure cap.
+ * the pane. Wide is passed as "full": the pane cap without a measure cap.
  * Scale the resulting column by `preview / pane` to draw the miniature.
  */
 export function computePreviewColumn(input: PreviewColumnInput): PreviewColumn {

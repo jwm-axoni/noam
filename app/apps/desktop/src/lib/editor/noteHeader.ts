@@ -139,8 +139,12 @@ class TitleWidget extends ReactWidget {
     );
   }
 
+  /** With a cover the host drops the column inset so the banner can run the
+   *  pane's full width; `.has-cover` hands the inset back to everything under
+   *  it (presentation.css). A cover change is a new widget (`presentationKey`),
+   *  so the class is always current. */
   protected hostClass(): string {
-    return `cm-note-title ${INSET}`;
+    return this.presentation.cover ? "cm-note-title has-cover" : `cm-note-title ${INSET}`;
   }
 
   protected render(view: EditorView): ReactNode {

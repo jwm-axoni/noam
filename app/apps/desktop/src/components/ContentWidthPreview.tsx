@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 // before the (lazy) editor chunk has ever been loaded.
 import "./editor.css";
 import { useStore } from "../store";
-import { computePreviewColumn, EDITOR_WIDE_MEASURE } from "../lib/editorMeasure";
+import { computePreviewColumn } from "../lib/editorMeasure";
 import type { EditorMeasure } from "../lib/prefs";
 
 /**
@@ -111,7 +111,7 @@ export function ContentWidthPreview({ measure }: { measure: EditorMeasure }) {
       ? computePreviewColumn({
           paneWidth: widths.paneWidth,
           gutterPx: scale.gutterPx,
-          measurePx: scale.chPx * (measure === "full" ? EDITOR_WIDE_MEASURE : measure),
+          measurePx: measure === "full" ? "full" : scale.chPx * measure,
           previewWidth: widths.previewWidth,
         })
       : null;
