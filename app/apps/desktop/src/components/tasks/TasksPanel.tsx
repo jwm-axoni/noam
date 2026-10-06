@@ -38,6 +38,7 @@ import {
   type Task,
   type TaskRef,
 } from "../../lib/tasks";
+import { useShellMode } from "../../lib/shellMode";
 import { SavedFilters } from "./SavedFilters";
 import { TaskRow } from "./TaskRow";
 import { refreshTasks, setFilter, useTasks } from "./service";
@@ -57,6 +58,10 @@ const refOf = (task: Task): TaskRef => ({
 export function TasksPanel({ vaultEpoch, onOpenNote }: PanelBodyProps) {
   const { tasks, filterText, parsed, error } = useTasks();
   const [draft, setDraft] = useState(filterText);
+  // A phone shows the active filter as one line; the query editor and saved
+  // filters open from it rather than sitting above every list.
+  const phone = useShellMode() === "phone-compact";
+  const [editingFilter, setEditingFilter] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [focusKey, setFocusKey] = useState<string | null>(null);
 
@@ -181,6 +186,20 @@ export function TasksPanel({ vaultEpoch, onOpenNote }: PanelBodyProps) {
 
   return (
     <div className="tasks-panel">
+      {phone && !editingFilter ? (
+        <button
+          type="button"
+          className="tasks-filter-summary"
+          aria-expanded={false}
+          onClick={() => setEditingFilter(true)}
+        >
+          <span className="tasks-filter-summary-label">Filter</span>
+          <span className="tasks-filter-summary-query">
+            {filterText.trim().split("\n").filter(Boolean).join(" · ") || "All tasks"}
+          </span>
+        </button>
+      ) : (
+      <>
       <div className="tasks-query">
         <textarea
           className="tasks-query-input"
@@ -209,6 +228,13 @@ export function TasksPanel({ vaultEpoch, onOpenNote }: PanelBodyProps) {
         onApply={(query) => void setFilter(query)}
         onError={setNotice}
       />
+      {phone && (
+        <button type="button" className="tasks-filter-done" onClick={() => { applyDraft(); setEditingFilter(false); }}>
+          Done
+        </button>
+      )}
+      </>
+      )}
 
       {parsed.unsupported.length > 0 && (
         <div className="tasks-warnings" role="status">
