@@ -12,6 +12,7 @@ import {
 } from "../VaultSettingsDialog";
 import { useLocalVaults } from "../useVaultLists";
 import { useStore } from "../../store";
+import { onMobileDevice, useShellMode } from "../../lib/shellMode";
 import { AppearanceSettings } from "./AppearanceSettings";
 import { EditorSettings } from "./EditorSettings";
 import { InterfaceSettings } from "./InterfaceSettings";
@@ -72,6 +73,7 @@ export function SettingsDialog({
         hasVault: vault != null,
         hasKnownVaults: localVaults.length > 0,
         billingEnabled: billingConfig?.enabled === true,
+        mobile: onMobileDevice(),
       }),
     [session, vault, localVaults.length, billingConfig?.enabled],
   );
@@ -86,6 +88,11 @@ export function SettingsDialog({
       : null;
   })());
   const [query, setQuery] = useState("");
+  // On an iPhone the two panes don't fit side by side, so settings drills
+  // down like iOS Settings: the section list first, a section full screen
+  // with a back button.
+  const phone = useShellMode() === "phone-compact";
+  const [phonePane, setPhonePane] = useState<"list" | "section">("list");
   const [pendingFocus, setPendingFocus] = useState<{
     section: SettingsSectionId;
     settingId: string | null;
@@ -124,6 +131,7 @@ export function SettingsDialog({
           : null;
       setQuery("");
       setActiveSection(resolveSettingsSection(detail, sections));
+      if (requested) setPhonePane("section");
     };
     window.addEventListener("noam:open-settings", onDeepLink);
     return () => window.removeEventListener("noam:open-settings", onDeepLink);
@@ -148,6 +156,11 @@ export function SettingsDialog({
         if (!isSynced && SYNC_LOCKED_SECTIONS.has(section.id)) settings = [];
         if (!isSynced && section.id === "general") {
           settings = settings.filter((setting) => setting.id !== "freeze-root");
+        }
+        if (onMobileDevice() && section.id === "interface") {
+          settings = settings.filter(
+            (setting) => !["left-dock", "right-dock", "workspace-layout"].includes(setting.id),
+          );
         }
         if (!session && section.id === "about") {
           settings = settings.filter((setting) => setting.id !== "sign-out");
@@ -179,6 +192,7 @@ export function SettingsDialog({
     setQuery("");
     setActiveSection(section);
     setPendingFocus(null);
+    setPhonePane("section");
   };
 
   const renderSection = () => {
@@ -216,12 +230,37 @@ export function SettingsDialog({
 
   return (
     <SettingsModal label={`Settings — ${vault?.name ?? "Noam"}`} onClose={onClose}>
-      <header className="settings-page-header">
-        <div className="settings-title">
-          <h1>
-            Settings <span className="settings-title-scope">· {vault?.name ?? "Noam"}</span>
-          </h1>
-        </div>
+      <header className={`settings-page-header${phone ? " phone" : ""}`}>
+        {phone ? (
+          // iOS: back on the left, the page's name centred, close on the right.
+          <>
+            {phonePane === "section" && !query.trim() ? (
+              <button
+                type="button"
+                className="settings-back"
+                onClick={() => setPhonePane("list")}
+                aria-label="Back to settings"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M15 5l-7 7 7 7" />
+                </svg>
+              </button>
+            ) : (
+              <span className="settings-header-slot" aria-hidden="true" />
+            )}
+            <h1 className="settings-phone-title">
+              {phonePane === "section" && !query.trim() && activeDefinition
+                ? activeDefinition.label
+                : "Settings"}
+            </h1>
+          </>
+        ) : (
+          <div className="settings-title">
+            <h1>
+              Settings <span className="settings-title-scope">· {vault?.name ?? "Noam"}</span>
+            </h1>
+          </div>
+        )}
         <button
           type="button"
           className="icon-btn"
@@ -235,7 +274,11 @@ export function SettingsDialog({
         </button>
       </header>
 
-      <div className="settings-body">
+      <div
+        className={`settings-body${
+          phone ? ` phone ${query.trim() ? "searching" : phonePane}` : ""
+        }`}
+      >
         <SettingsNav
           sections={sections}
           activeSection={activeSection}
@@ -268,6 +311,7 @@ export function SettingsDialog({
                         settingId: result.settingId,
                       });
                       setQuery("");
+                      setPhonePane("section");
                     }}
                   >
                     <span className="settings-result-section">{result.sectionLabel}</span>

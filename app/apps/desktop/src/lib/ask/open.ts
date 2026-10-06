@@ -4,9 +4,17 @@
 
 import { findPanelTab } from "../../layout/operations";
 import { useLayoutStore } from "../../layout/store";
+import { requestMobilePanel } from "../mobilePanels";
+import { currentShellMode } from "../shellMode";
 import { useAskStore } from "./store";
 
 export function openAskPanel(): void {
+  // The phone shell has no dock; it routes the panel to the Ask sheet/column.
+  if (currentShellMode() !== "desktop") {
+    requestMobilePanel("ask");
+    useAskStore.getState().requestFocus();
+    return;
+  }
   const { layout, dispatch } = useLayoutStore.getState();
   const found = findPanelTab(layout, "ask");
   if (found) {
@@ -23,6 +31,10 @@ export function openAskPanel(): void {
  */
 export function openReviewPanel(id?: string): void {
   if (id) useAskStore.getState().requestReview(id);
+  if (currentShellMode() !== "desktop") {
+    requestMobilePanel("review");
+    return;
+  }
   const { layout, dispatch } = useLayoutStore.getState();
   const found = findPanelTab(layout, "review");
   if (found) dispatch({ type: "activate-tab", groupId: found.groupId, tabId: found.tab.id });

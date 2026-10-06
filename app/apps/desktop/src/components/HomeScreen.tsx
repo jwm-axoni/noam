@@ -9,6 +9,8 @@ import {
 } from "../lib/homeScreen/home";
 import { platformClass } from "../lib/platform";
 import { presenceV1Enabled } from "../lib/presence/flag";
+import { holdKeyboard, releaseKeyboard } from "../lib/keyboardHold";
+import { useShellMode } from "../lib/shellMode";
 import { useStore } from "../store";
 import "./home.css";
 
@@ -34,8 +36,19 @@ export interface HomeScreenProps {
  * channel roster. It is eager (App renders it without the lazy Editor chunk),
  * so it must stay free of CodeMirror.
  */
+/** Touch screens get an icon on each tile in place of the shortcut hint. */
+function TileIcon({ d }: { d: string }) {
+  return (
+    <svg className="home-action-icon" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={d} />
+    </svg>
+  );
+}
+
 export function HomeScreen({ onSearch, onRunWorkflow, onAsk }: HomeScreenProps) {
   const vault = useStore((s) => s.vault);
+  // A phone has no keyboard shortcuts to advertise.
+  const touch = useShellMode() !== "desktop";
   const session = useStore((s) => s.session);
   const organizations = useStore((s) => s.organizations);
   const syncEnabled = useStore((s) => s.syncEnabled);
@@ -117,31 +130,45 @@ export function HomeScreen({ onSearch, onRunWorkflow, onAsk }: HomeScreenProps) 
       <div className="home-inner">
         <header className="home-head">
           <h1 className="home-title">{name}</h1>
-          <p className="home-sub">
-            Select a note, or press {shortcutHint("N", isMac)} to create one.
-          </p>
+          {/* The tiles under the title already say it on a touch screen. */}
+          {!touch && (
+            <p className="home-sub">
+              Select a note, or press {shortcutHint("N", isMac)} to create one.
+            </p>
+          )}
         </header>
 
         <div className="home-actions">
           <button
             type="button"
             className="home-action"
-            onClick={() => void useStore.getState().createNoteIn("")}
+            onClick={() => {
+              // On a touch screen the new note's title should come up ready to
+              // type, which needs the keyboard raised inside this tap.
+              if (touch) holdKeyboard();
+              void useStore.getState().createNoteIn("").then((path) => {
+                if (!path) releaseKeyboard();
+              });
+            }}
           >
+            {touch && <TileIcon d="M12 5v14M5 12h14" />}
             <span>New note</span>
-            <kbd>{shortcutHint("N", isMac)}</kbd>
+            {!touch && <kbd>{shortcutHint("N", isMac)}</kbd>}
           </button>
           <button type="button" className="home-action" onClick={onSearch}>
+            {touch && <TileIcon d="M11 18a7 7 0 100-14 7 7 0 000 14zM20 20l-4-4" />}
             <span>Search notes</span>
-            <kbd>{shortcutHint("F", isMac)}</kbd>
+            {!touch && <kbd>{shortcutHint("F", isMac)}</kbd>}
           </button>
           <button type="button" className="home-action" onClick={onRunWorkflow}>
+            {touch && <TileIcon d="M13 3L5 14h6l-1 7 8-11h-6l1-7z" />}
             <span>Run a workflow</span>
-            <kbd>{shortcutHint("P", isMac, true)}</kbd>
+            {!touch && <kbd>{shortcutHint("P", isMac, true)}</kbd>}
           </button>
           <button type="button" className="home-action" onClick={onAsk}>
+            {touch && <TileIcon d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />}
             <span>Ask about this vault</span>
-            <kbd>{shortcutHint("J", isMac)}</kbd>
+            {!touch && <kbd>{shortcutHint("J", isMac)}</kbd>}
           </button>
         </div>
 

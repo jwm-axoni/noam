@@ -1,0 +1,8 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "desktop",
+  "description": "Permissions for plugins that only exist in desktop builds. The updater crate is a desktop-only dependency (Cargo.toml), so naming its permission in a capability that also applies to iOS fails the iOS build with 'Permission updater:default not found'.",
+  "platforms": ["macOS", "windows", "linux"],
+  "windows": ["main"],
+  "permissions": ["updater:default"]
+}

@@ -13,6 +13,8 @@ import {
   requestOpenVault,
   useStore,
 } from "../store";
+import { displayVaultPath } from "../lib/containerPath";
+import { useShellMode } from "../lib/shellMode";
 import { Wordmark } from "./Logo";
 import { LazyAvatar } from "./Face";
 import { MenuIcon } from "./MenuIcon";
@@ -119,12 +121,10 @@ function relativeTime(ms: number): string {
 }
 
 /** Collapse a home-prefixed path for display: /Users/x/Notes → ~/Notes. */
-function tidyPath(path: string): string {
-  const m = path.match(/^(\/Users\/[^/]+|\/home\/[^/]+|C:\\Users\\[^\\]+)(.*)$/);
-  return m ? "~" + m[2] : path;
-}
+const tidyPath = displayVaultPath;
 
 export function VaultPicker() {
+  const shellMode = useShellMode();
   const authStatus = useStore((s) => s.authStatus);
   const session = useStore((s) => s.session);
   // A link-driven prompt (shared note / server invite / team invitation) mounts
@@ -587,6 +587,10 @@ export function VaultPicker() {
       : continueSynced
         ? "Synced"
         : "Local";
+  // Any iPhone/iPad shell drops the Mac copy and the path field; only the
+  // compact one (iPhone, folded Duo) stacks into one column.
+  const phone = shellMode !== "desktop";
+  const oneColumn = shellMode === "phone-compact";
   const userLabel = session?.user.name || session?.user.email || "Not signed in";
   const shellStyle = {
     "--welcome-sidebar-width": `${DEFAULT_LEFT_WIDTH}px`,
@@ -594,7 +598,7 @@ export function VaultPicker() {
   } as CSSProperties;
 
   return (
-    <div className="vault-picker" style={shellStyle}>
+    <div className={`vault-picker${phone ? " is-touch" : ""}${oneColumn ? " is-phone" : ""}`} style={shellStyle}>
       <div className="titlebar-drag" data-tauri-drag-region />
 
       <aside className="welcome-sidebar" aria-label="Your vaults">
@@ -607,7 +611,7 @@ export function VaultPicker() {
             entries.map(renderEntry)
           ) : (
             <div className="welcome-vault-empty">
-              <strong>No vaults yet.</strong> Create one on the right, or open a folder of <code>.md</code> files you already
+              <strong>No vaults yet.</strong> Create one {phone ? "below" : "on the right"}, or open a folder of <code>.md</code> files you already
               have.
             </div>
           )}
@@ -653,7 +657,9 @@ export function VaultPicker() {
             <p>
               {entries.length > 0
                 ? "Pick up where you left off, or start somewhere new."
-                : "A vault is any folder of Markdown files on this Mac. Create one, open a folder you already have, or join a team with a code."}
+                : phone
+                  ? "A vault is a folder of Markdown notes on this device. Create one, or join a team with a code."
+                  : "A vault is any folder of Markdown files on this Mac. Create one, open a folder you already have, or join a team with a code."}
             </p>
           </div>
 
@@ -898,7 +904,8 @@ export function VaultPicker() {
             </AnimatePresence>
           </div>
 
-          {!inFlow && (
+          {/* A phone has no paths to type: every vault lives in the app's own folder. */}
+          {!inFlow && !phone && (
             <p className="hint welcome-hint">
               A vault is any folder of <code>.md</code> files.{" "}
               <button

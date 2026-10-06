@@ -349,3 +349,12 @@ describe("TasksPanel row identity and the date field", () => {
     expect(props.onOpenNote).not.toHaveBeenCalled();
   });
 });
+
+describe("taskDisplayText", () => {
+  it("shows wikilinks the way live preview draws them", async () => {
+    const { taskDisplayText } = await import("./TaskRow");
+    expect(taskDisplayText("Read [[How to Take Smart Notes]]")).toBe("Read How to Take Smart Notes");
+    expect(taskDisplayText("Ask [[People/Ana.md|Ana]] about [[Q4#Budget]]")).toBe("Ask Ana about Q4");
+    expect(taskDisplayText("No links here")).toBe("No links here");
+  });
+});

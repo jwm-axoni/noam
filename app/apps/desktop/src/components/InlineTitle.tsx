@@ -1,11 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { keyboardHeld, releaseKeyboard } from "../lib/keyboardHold";
 import type { EditorView } from "@codemirror/view";
 import { ITEM_COLORS, itemColorValue } from "../lib/appearance";
 import { frontmatterField } from "../lib/editor/frontmatter";
 import { bodyStart, getHeaderFocus, registerHeaderFocus } from "../lib/editor/headerFocus";
-import { addPropertyToNote } from "./properties/PropertiesPanel";
+import { AddPropertyField, addPropertyToNote, phoneAddField } from "./properties/PropertiesPanel";
 import { planInlineTitleRename, TITLE_REFUSAL_MESSAGE } from "../lib/editor/titlePlan";
 import { stemOf } from "../lib/notePath";
+import { cancelBodyHandoff, handOffToBody } from "../lib/editor/bodyHandoff";
+import { onMobileDevice } from "../lib/shellMode";
 import { useStore } from "../store";
 import * as ipc from "../lib/ipc";
 import { applyPresentationPatch } from "../lib/presentation/edit";
@@ -73,6 +76,7 @@ export function InlineTitle({
   const [coverEditing, setCoverEditing] = useState(false);
   const [coverError, setCoverError] = useState(false);
   const vaultPath = useStore((state) => state.vault?.path ?? "");
+  const selectOnUpRef = useRef(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const iconButtonRef = useRef<HTMLButtonElement | null>(null);
   const iconMenuRef = useRef<HTMLDivElement | null>(null);
@@ -199,12 +203,16 @@ export function InlineTitle({
       ? resolveAsset?.(presentation.cover, "path")
       : null;
 
-  const commit = useCallback(async () => {
+  // One rename at a time: Return hands focus away from the title, and the
+  // blur that causes commits too, while Return's own commit is in flight.
+  const inflightRef = useRef<Promise<void> | null>(null);
+  const runCommit = useCallback(async () => {
     const typed = draftRef.current;
     if (typed === null) return;
     const plan = planInlineTitleRename(pathRef.current, typed);
     if (!plan.ok) {
       if (plan.reason === "unchanged") {
+        draftRef.current = null;
         setDraft(null);
         setWarning(null);
         return;
@@ -226,9 +234,16 @@ export function InlineTitle({
       inputRef.current?.focus();
       return;
     }
+    draftRef.current = null;
     setDraft(null);
     setWarning(null);
   }, [noteExists, renameTo]);
+  const commit = useCallback(() => {
+    inflightRef.current ??= runCommit().finally(() => {
+      inflightRef.current = null;
+    });
+    return inflightRef.current;
+  }, [runCommit]);
 
   // A pending rename must survive the widget going away — a note switch, ⌘N, or
   // the window closing all unmount us with the draft uncommitted. The widget's
@@ -258,7 +273,32 @@ export function InlineTitle({
     const store = useStore.getState();
     if (store.pendingTitleFocus !== path) return;
     store.setPendingTitleFocus(null);
+    // Not on a phone: a script focus there takes the field without raising
+    // the keyboard, and the user's own tap on it was then ignored. The tap
+    // selects "Untitled" by itself (onFocus below).
+    // The exception is a create that held the keyboard up from its own tap
+    // (`holdKeyboard`): focus moves here with the keyboard already up.
     const el = inputRef.current;
+    // The widget renders before CodeMirror attaches it, so wait for the field
+    // to be in the page and actually take focus; the hold's own timeout ends
+    // the wait if it never does.
+    if (onMobileDevice()) {
+      if (!keyboardHeld() || !el) return;
+      const take = () => {
+        if (!keyboardHeld()) return;
+        if (el.isConnected) {
+          el.focus();
+          el.select();
+          if (el.ownerDocument.activeElement === el) {
+            releaseKeyboard();
+            return;
+          }
+        }
+        requestAnimationFrame(take);
+      };
+      take();
+      return;
+    }
     el?.focus();
     el?.select();
   }, [path]);
@@ -398,6 +438,26 @@ export function InlineTitle({
         autoCapitalize="off"
         autoCorrect="off"
         enterKeyHint="done"
+        // A fresh note's placeholder name is there to be replaced: select it
+        // so the first keystroke overwrites "Untitled" instead of appending to
+        // it (a tap puts the caret at the end, and a phone has no ⌘A habit).
+        onFocus={(e) => {
+          if (!readOnly && /^Untitled( \d+)?$/.test(e.currentTarget.value)) {
+            const input = e.currentTarget;
+            selectOnUpRef.current = true;
+            input.select();
+            setTimeout(() => {
+              if (document.activeElement === input) input.select();
+            }, 0);
+          }
+        }}
+        // The tap's own mouseup would put the caret back at the tap point.
+        onMouseUp={(e) => {
+          if (selectOnUpRef.current) {
+            selectOnUpRef.current = false;
+            e.preventDefault();
+          }
+        }}
         onChange={(e) => {
           if (readOnly) return;
           setWarning(null);
@@ -406,8 +466,15 @@ export function InlineTitle({
         onKeyDown={(e) => {
           if (e.key === "Enter") {
             e.preventDefault();
+            // A rename rebuilds the editor, so the caret is handed to the next
+            // one (see bodyHandoff.ts); without a rename this view stays.
+            const typed = draftRef.current;
+            const plan = typed === null ? null : planInlineTitleRename(pathRef.current, typed);
+            const renaming = plan?.ok === true;
+            if (plan?.ok) handOffToBody(plan.nextPath, onMobileDevice());
             void commit().then(() => {
-              if (draftRef.current === null) toBody();
+              if (draftRef.current !== null) cancelBodyHandoff();
+              else if (!renaming) toBody();
             });
             return;
           }
@@ -450,15 +517,19 @@ export function InlineTitle({
           {warning}
         </p>
       )}
-      {!hasFrontmatter && !readOnly && (
+      {!hasFrontmatter && !readOnly && (phoneAddField() ? (
+        <AddPropertyField view={view} className="inline-title-add" placeholder="Add property" />
+      ) : (
         <button
           type="button"
           className="inline-title-add"
+          // Keep focus out of the note text (see PropertiesPanel's + Add property).
+          onMouseDown={(e) => e.preventDefault()}
           onClick={() => addPropertyToNote(view)}
         >
           Add property
         </button>
-      )}
+      ))}
     </div>
   );
 }

@@ -661,3 +661,48 @@
     flex: 1;
   }
 }
+
+/* ---- iPhone, iPad, iPhone Duo ----
+   The safe-area insets stay clear of the clock, the Dynamic Island and the
+   home indicator. The compact width (iPhone, folded Duo) goes one column: the
+   brand and vault list first, the welcome page under it. */
+.vault-picker.is-touch {
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+}
+.vault-picker.is-touch .titlebar-drag {
+  display: none;
+}
+.vault-picker.is-touch button.primary,
+.vault-picker.is-touch .ghost-pill {
+  min-height: 44px;
+}
+.vault-picker.is-phone {
+  display: flex;
+  flex-direction: column;
+  overflow-y: auto;
+}
+.vault-picker.is-phone .welcome-sidebar {
+  border-right: none;
+  border-bottom: 1px solid var(--welcome-hairline);
+  padding: var(--sp-4);
+}
+.vault-picker.is-phone .welcome-document {
+  overflow: visible;
+  padding: var(--sp-6) var(--sp-4) var(--sp-4);
+}
+.vault-picker.is-phone .welcome-identity-copy {
+  display: inline-flex;
+}
+
+/* On a touch screen there is no hover title to explain the icon, so the
+   theme control says what it is ("Dark", "Light", "System"). */
+.vault-picker.is-touch .welcome-identity .theme-toggle {
+  width: auto;
+  height: 44px;
+  gap: 6px;
+  padding: 0 12px;
+}
+.vault-picker.is-touch .welcome-identity .theme-toggle-label {
+  display: inline;
+}

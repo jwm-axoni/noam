@@ -145,6 +145,15 @@ describe("the Properties panel", () => {
     view.destroy();
   });
 
+  it("adds a property under a typed name, refusing one the note already has", () => {
+    const view = mount(DOC);
+    expect(addPropertyToNote(view, "  tag ")).toBe(true);
+    expect(names(view)).toContain("tag");
+    expect(addPropertyToNote(view, "status")).toBe(false);
+    expect(names(view).filter((n) => n === "status")).toHaveLength(1);
+    view.destroy();
+  });
+
   it("yields to raw source while the caret is inside the region", () => {
     const view = mount(DOC);
     view.dispatch({ selection: { anchor: DOC.indexOf("status") } });

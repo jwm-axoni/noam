@@ -37,7 +37,7 @@ import { editorMeasureStyle } from "./lib/editorMeasure";
 import { noteLabel } from "./lib/notePath";
 import { ShareNoteButton } from "./components/ShareNoteButton";
 import { listenForNoteLinks } from "./lib/deepLink";
-import { requestOpenVault, useStore } from "./store";
+import { rebaseOrgVaults, requestOpenVault, useStore } from "./store";
 import { clearPendingNoteLink } from "./lib/noteLinkFlow";
 import { prefetchAfterPaint } from "./lib/prefetch";
 import { revealWindowOnce } from "./lib/windowReveal";
@@ -72,6 +72,10 @@ import { navigationHistory } from "./layout/navigationHistory";
 import { CENTER_NOTE_GROUP_ID, type PanelType } from "./layout/types";
 import { closePanelTab } from "./layout/workspaceActions";
 import { installMenuActions } from "./menu/menuActions";
+import { MobileShell } from "./components/mobile/MobileShell";
+import { requestMobilePanel } from "./lib/mobilePanels";
+import { onMobileDevice, useKeepFocusedFieldVisible, useShellMode } from "./lib/shellMode";
+import { containerOf } from "./lib/containerPath";
 
 /** ⌘F and the home screen's "Search notes": focus the Search panel, opening it
  *  in the left zone when no tab has it yet. */
@@ -788,6 +792,8 @@ function PromptedAuthDialog() {
 }
 
 export default function App() {
+  const shellMode = useShellMode();
+  useKeepFocusedFieldVisible(shellMode !== "desktop");
   const vault = useStore((s) => s.vault);
   const openNote = useStore((s) => s.openNote);
   // Version history is a synced-vault feature: it needs the note's docId on the
@@ -907,6 +913,12 @@ export default function App() {
     didAutoReopenRef.current = true;
     (async () => {
       try {
+        // An iOS reinstall moves the app's container; the vaults root Rust
+        // hands back is already re-rooted, so it names the new one.
+        if (onMobileDevice()) {
+          const container = containerOf(await ipc.getVaultsRoot().catch(() => ""));
+          if (container) rebaseOrgVaults(container);
+        }
         const last = await ipc.getLastVault();
         if (last) {
           // The index can be briefly write-locked right at startup; retry a few
@@ -1320,6 +1332,70 @@ export default function App() {
     );
   }
 
+  // The open note's editor, or Home when none is open. Desktop puts it in the
+  // dock's center column; the phone shell wraps it in its own chrome.
+  const noteSurface = (
+    <div className="editor-wrap">
+      {openNote ? (
+        <BoardSurface path={openNote.path}>
+          <Suspense
+            fallback={
+              // The column the editor will use, not the default one:
+              // without this the bars sat at 88ch and jumped sideways when
+              // the real note landed. (The other half of that match is the
+              // skeleton's own font-size — `--editor-measure` is a `ch`
+              // length, so it resolves against whatever font the element
+              // using it has; see `components/editor.css`.)
+              <div className="editor-column" style={editorMeasureStyle(editorMeasure, editorFontSize)}>
+                <div className="editor-host-wrap" />
+                <StatusBar stats={null} />
+                <EditorSkeleton />
+              </div>
+            }
+          >
+            <Editor />
+          </Suspense>
+        </BoardSurface>
+      ) : (
+        <HomeScreen
+          onSearch={shellMode === "desktop" ? openSearchPanel : () => requestMobilePanel("search")}
+          onRunWorkflow={() => setActionPickerOpen(true)}
+          onAsk={openAskPanel}
+        />
+      )}
+    </div>
+  );
+
+  if (shellMode !== "desktop") {
+    return (
+      <div className="app-shell">
+        <VaultSwitchOverlay />
+        <PromptedAuthDialog />
+        <WorkflowRunHost />
+        {actionPickerOpen && (
+          <Suspense fallback={null}>
+            <ActionPicker onClose={() => setActionPickerOpen(false)} />
+          </Suspense>
+        )}
+        <MobileShell
+          mode={shellMode}
+          vaultKey={vault.path}
+          vaultEpoch={vault.epoch}
+          document={
+            <>
+              <MemberJoinedBanner />
+              <RemovedBanner />
+              <DeletedByTeammateBanner />
+              {noteSurface}
+            </>
+          }
+        />
+        <VaultFolderPrompt />
+        <Toasts />
+      </div>
+    );
+  }
+
   return (
     <div className="app-shell">
       {/* Window-global, above the sidebar+main split: a new release must be
@@ -1384,35 +1460,7 @@ export default function App() {
           </header>
           <RemovedBanner />
           <DeletedByTeammateBanner />
-          <div className="editor-wrap">
-            {openNote ? (
-              <BoardSurface path={openNote.path}>
-                <Suspense
-                  fallback={
-                    // The column the editor will use, not the default one:
-                    // without this the bars sat at 88ch and jumped sideways when
-                    // the real note landed. (The other half of that match is the
-                    // skeleton's own font-size — `--editor-measure` is a `ch`
-                    // length, so it resolves against whatever font the element
-                    // using it has; see `components/editor.css`.)
-                    <div className="editor-column" style={editorMeasureStyle(editorMeasure, editorFontSize)}>
-                      <div className="editor-host-wrap" />
-                      <StatusBar stats={null} />
-                      <EditorSkeleton />
-                    </div>
-                  }
-                >
-                  <Editor />
-                </Suspense>
-              </BoardSurface>
-            ) : (
-              <HomeScreen
-                onSearch={openSearchPanel}
-                onRunWorkflow={() => setActionPickerOpen(true)}
-                onAsk={openAskPanel}
-              />
-            )}
-          </div>
+          {noteSurface}
             </main>
           }
         />

@@ -5417,3 +5417,25 @@ button.secondary:active:not(:disabled),
     transform: none;
   }
 }
+.search-field .search-clear {
+  position: absolute;
+  right: var(--sp-2);
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-tertiary);
+  padding: 0;
+}
+.search-field .search-clear:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.search-field .search-clear svg {
+  width: 16px;
+  height: 16px;
+}

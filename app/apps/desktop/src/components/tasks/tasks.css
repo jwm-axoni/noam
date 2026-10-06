@@ -200,3 +200,31 @@
   font-size: 12px;
   color: var(--text-muted, var(--text));
 }
+
+/* Phone: the filter collapses to one tappable line, flush with the list. */
+.tasks-filter-summary {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  width: 100%;
+  min-height: 44px;
+  margin: 0 0 var(--sp-2);
+  padding: 0 var(--sp-3);
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-surface));
+  color: var(--text-primary);
+  font-size: 15px;
+  text-align: left;
+}
+
+.tasks-filter-summary-label {
+  color: var(--text-tertiary);
+}
+
+.tasks-filter-summary-query {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

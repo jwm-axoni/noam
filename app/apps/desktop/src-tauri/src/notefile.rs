@@ -255,7 +255,7 @@ fn validate_guarded_file(
     Ok(())
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(target_vendor = "apple")]
 fn exchange_paths(first: &Path, second: &Path) -> AppResult<()> {
     use std::ffi::CString;
     use std::os::unix::ffi::OsStrExt;
@@ -349,7 +349,7 @@ fn replace_file(target: &Path, replacement: &Path, backup: &Path) -> AppResult<(
     Ok(())
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
 fn publish_note_exchange(target: &Path, candidate: &Path, _guard: &Path) -> AppResult<()> {
     exchange_paths(target, candidate)
 }
@@ -359,14 +359,14 @@ fn publish_note_exchange(target: &Path, candidate: &Path, guard: &Path) -> AppRe
     replace_file(target, candidate, guard)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(not(any(target_vendor = "apple", target_os = "linux", windows)))]
 fn publish_note_exchange(_target: &Path, _candidate: &Path, _guard: &Path) -> AppResult<()> {
     Err(AppError::new(
         "guarded note writes are unsupported on this platform",
     ))
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
 fn restore_note_exchange(target: &Path, candidate: &Path, _guard: &Path) -> AppResult<()> {
     exchange_paths(target, candidate)
 }
@@ -376,14 +376,14 @@ fn restore_note_exchange(target: &Path, candidate: &Path, guard: &Path) -> AppRe
     replace_file(target, guard, candidate)
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(not(any(target_vendor = "apple", target_os = "linux", windows)))]
 fn restore_note_exchange(_target: &Path, _candidate: &Path, _guard: &Path) -> AppResult<()> {
     Err(AppError::new(
         "guarded note writes are unsupported on this platform",
     ))
 }
 
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_vendor = "apple", target_os = "linux"))]
 fn displaced_note_path(candidate: &Path, _guard: &Path) -> PathBuf {
     candidate.to_path_buf()
 }
@@ -393,7 +393,7 @@ fn displaced_note_path(_candidate: &Path, guard: &Path) -> PathBuf {
     guard.to_path_buf()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+#[cfg(not(any(target_vendor = "apple", target_os = "linux", windows)))]
 fn displaced_note_path(candidate: &Path, _guard: &Path) -> PathBuf {
     candidate.to_path_buf()
 }

@@ -64,7 +64,7 @@ export function AppearanceSettings() {
       <SettingRow
         id="theme"
         label="Theme"
-        description="Use a light, dark, or system appearance on this device."
+        description="System follows this device."
       >
         <SegmentedControl<ThemeMode>
           value={mode}
@@ -83,7 +83,7 @@ export function AppearanceSettings() {
       <SettingRow
         id="theme-preset"
         label="Palette"
-        description="Choose a colour palette independently from the light, dark, or system setting."
+        description="Works in light and dark."
         className="theme-preset-setting"
       >
         <div className="theme-preset-grid" role="radiogroup" aria-label="Theme palette">
@@ -127,7 +127,7 @@ export function AppearanceSettings() {
       <SettingRow
         id="heading-color"
         label="Heading colour"
-        description="Use theme colours to distinguish note heading levels, or keep every heading plain."
+        description="Colour each heading level, or keep them plain."
       >
         <SegmentedControl<HeadingColorMode>
           value={headingColor}
@@ -153,7 +153,7 @@ export function AppearanceSettings() {
       <SettingRow
         id="theme-accent"
         label="Accent"
-        description="Override the palette accent without changing the palette or display mode."
+        description="The colour for links, buttons and selection."
         className="theme-accent-setting"
       >
         <div className="theme-accent-grid" role="radiogroup" aria-label="Theme accent">

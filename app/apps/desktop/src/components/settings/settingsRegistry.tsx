@@ -78,7 +78,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
       {
         id: "theme",
         label: "Theme",
-        description: "Use a light, dark, or system appearance on this device.",
+        description: "System follows this device.",
         keywords: ["color scheme", "light mode", "dark mode"],
       },
       {
@@ -285,6 +285,8 @@ export interface SettingsAvailability {
   hasVault: boolean;
   hasKnownVaults: boolean;
   billingEnabled: boolean;
+  /** iPhone/iPad: the App Store updates the app, so there is no Updates page. */
+  mobile?: boolean;
 }
 
 /** Visibility only; locked synced-vault sections remain discoverable in navigation. */
@@ -294,6 +296,7 @@ export function availableSettingsSections(
   return SETTINGS_SECTIONS.filter((section) => {
     if (section.group === "account") return availability.hasSession;
     if (section.id === "billing") return availability.billingEnabled;
+    if (section.id === "updates") return !availability.mobile;
     if (section.id === "vaults") return availability.hasSession || availability.hasKnownVaults;
     if (section.id === "general") return availability.hasVault;
     return true;

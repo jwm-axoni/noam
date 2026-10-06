@@ -25,6 +25,7 @@ import { useAskStore, type AskTurn } from "../../lib/ask/store";
 import { copyText } from "../../lib/clipboard";
 import * as ipc from "../../lib/ipc";
 import { noteLabel } from "../../lib/notePath";
+import { onMobileDevice } from "../../lib/shellMode";
 import { useStore } from "../../store";
 import { DiffText } from "../review/DiffText";
 import "./ask.css";
@@ -73,6 +74,11 @@ function useLocalAgents(): { agents: ipc.LocalAgentInfo[] | null; scanning: bool
   const [scanning, setScanning] = useState(false);
   const live = useRef(true);
   const scan = (refresh: boolean) => {
+    // iOS gives apps no shell, so there is nothing to find or run.
+    if (onMobileDevice()) {
+      setAgents([]);
+      return;
+    }
     setScanning(true);
     // A failed scan (or a build without the command) just means no agents.
     Promise.resolve()
@@ -141,7 +147,7 @@ export function KeySetup({
     <form className="ask-key" onSubmit={submit}>
       <p className="ask-key-title">{title}</p>
       <p className="ask-muted">
-        Ask uses your own Anthropic API key. It is stored in this computer's keychain and only ever sent to the
+        Ask uses your own Anthropic API key. It is stored in this device's keychain and only ever sent to the
         Anthropic API, never to your Noam server or teammates.
       </p>
       <label className="ask-key-label" htmlFor="ask-key-input">
@@ -411,6 +417,14 @@ export function ConnectScreen({
   onKeySaved: () => void;
   onCancel?: () => void;
 }) {
+  // No local agents on a phone: the API key is the only way in.
+  if (onMobileDevice()) {
+    return (
+      <div className="ask-connect">
+        <KeySetup onSaved={onKeySaved} onCancel={onCancel} title="Use an Anthropic API key" />
+      </div>
+    );
+  }
   return (
     <div className="ask-connect">
       <section className="ask-agents" aria-label="Agents on this computer">

@@ -1269,3 +1269,675 @@
   padding-left: 0;
   padding-right: 0;
 }
+
+/* ---- iPhone: full screen, drilled down like iOS Settings ----
+   `.phone` is set by SettingsDialog in the phone-compact shell. The card fills
+   the screen (and the visual viewport while the keyboard is up), the list and
+   a section take turns in one column, and a search shows its results under the
+   search field instead of beside it. The look follows iOS Settings: a neutral
+   black page, the page name centred in the bar, grouped cards of 48px rows
+   with an icon, the label on the left and the control on the right, and group
+   names sitting above their card. */
+.settings-nav-icon,
+.settings-nav-hint,
+.settings-nav-footnote {
+  display: none;
+}
+
+.settings-page.settings-modal:has(> .settings-body.phone) {
+  width: 100vw;
+  height: var(--mobile-vh, 100dvh);
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top, 0px);
+  /* Page a step darker than the cards (lighter in a light theme): several
+     palettes paint app and surface the same colour, so derive both. */
+  background: color-mix(in srgb, var(--bg-surface) 82%, black);
+  --settings-card: color-mix(in srgb, var(--text-primary) 7%, var(--bg-surface));
+  --settings-sep: color-mix(in srgb, var(--text-primary) 9%, transparent);
+}
+
+.settings-page-header.phone {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 44px;
+  align-items: center;
+  gap: var(--sp-2);
+  height: 56px;
+  padding: 0 var(--sp-3);
+  border-bottom: 0;
+  background: transparent;
+}
+
+.settings-phone-title {
+  margin: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 600;
+}
+
+.settings-page-header.phone .icon-btn,
+.settings-back {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: var(--settings-card);
+  color: var(--text-primary);
+}
+
+.settings-page-header.phone .icon-btn svg,
+.settings-back svg {
+  width: 20px;
+  height: 20px;
+}
+
+/* The modal focuses its close button on open; on a touch screen that drew a
+   ring around it before anyone touched anything. */
+.settings-page-header.phone .icon-btn:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.settings-body.phone {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  background: transparent;
+}
+
+/* The scrollers run to the bottom edge and pad past the home indicator, so
+   the last row scrolls fully into view instead of stopping above a strip. */
+.settings-body.phone .settings-nav,
+.settings-body.phone .settings-content {
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + var(--sp-8));
+}
+
+.settings-body.phone .settings-nav-pane {
+  border-right: 0;
+  background: transparent;
+  padding: 0;
+}
+
+.settings-body.phone.list > :not(.settings-nav-pane),
+.settings-body.phone.section > .settings-nav-pane {
+  display: none;
+}
+
+.settings-body.phone.searching {
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.settings-body.phone.searching .settings-nav {
+  display: none;
+}
+
+.settings-body.phone .settings-search-wrap {
+  margin: var(--sp-1) var(--sp-4) var(--sp-3);
+}
+
+.settings-body.phone .settings-search-wrap {
+  padding: 0;
+}
+
+.settings-body.phone .settings-search-wrap > svg {
+  left: 16px;
+  top: 14px;
+  width: 16px;
+  height: 16px;
+}
+
+.settings-page .settings-body.phone .settings-search-wrap input[type="search"].settings-search {
+  height: 44px;
+  padding-left: 42px;
+  border-color: transparent;
+  border-radius: 999px;
+  background: var(--settings-card);
+}
+
+.settings-body.phone .settings-search {
+  min-height: 44px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--settings-card);
+  font-size: 16px; /* under 16px, iOS zooms the page on focus */
+}
+
+.settings-body.phone .settings-nav {
+  padding-left: var(--sp-4);
+  padding-right: var(--sp-4);
+}
+
+.settings-body.phone .settings-nav-group {
+  margin-bottom: var(--sp-6);
+  padding: 0;
+  border-radius: 18px;
+  background: var(--settings-card);
+  overflow: visible;
+}
+
+/* The group's name sits above its card, in sentence case, like "Options". */
+.settings-body.phone .settings-nav-group-label {
+  margin: 0;
+  padding: 0 var(--sp-4) var(--sp-2);
+  transform: translateY(calc(-100% - 2px));
+  position: absolute;
+  color: var(--text-secondary);
+  font-size: 15px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.settings-body.phone .settings-nav-group {
+  position: relative;
+  margin-top: 48px;
+  margin-bottom: 0;
+}
+
+.settings-body.phone .settings-nav-item,
+.settings-body.phone .settings-nav-item.active {
+  position: relative;
+  height: auto;
+  min-height: 52px;
+  gap: 14px;
+  padding: 0 var(--sp-4);
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.settings-body.phone .settings-nav-group > .settings-nav-item:first-of-type {
+  border-radius: 18px 18px 0 0;
+}
+
+.settings-body.phone .settings-nav-group > .settings-nav-item:last-child {
+  border-radius: 0 0 18px 18px;
+}
+
+.settings-body.phone .settings-nav-group > .settings-nav-item:only-of-type {
+  border-radius: 18px;
+}
+
+.settings-body.phone .settings-nav-item:active {
+  background: var(--bg-hover);
+}
+
+/* Inset hairline, starting after the icon, like iOS. */
+.settings-body.phone .settings-nav-item + .settings-nav-item::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 54px;
+  border-top: 1px solid var(--settings-sep);
+}
+
+.settings-body.phone .settings-nav-icon {
+  display: block;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  color: var(--text-secondary);
+}
+
+.settings-body.phone .settings-nav-item.locked {
+  color: var(--text-primary);
+  opacity: 1;
+}
+
+.settings-body.phone .settings-nav-item .settings-nav-lock {
+  flex: 0 0 auto;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+
+/* One note under the list instead of "Needs sync" on every locked row. */
+.settings-body.phone .settings-nav-footnote {
+  display: block;
+  margin: var(--sp-3) var(--sp-4) var(--sp-6);
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.settings-body.phone .settings-nav-item::after {
+  content: "";
+  flex: 0 0 auto;
+  width: 8px;
+  height: 8px;
+  margin-left: var(--sp-1);
+  border-top: 2px solid var(--text-tertiary);
+  border-right: 2px solid var(--text-tertiary);
+  transform: rotate(45deg);
+}
+
+/* ---- A section, drilled into ---- */
+
+.settings-body.phone .settings-content {
+  padding: var(--sp-2) var(--sp-4) 0;
+}
+
+/* The bar already names the page. */
+.settings-body.phone .settings-section-title {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+/* Consecutive rows read as one grouped card: rounded at its two ends, inset
+   hairlines between, the control on the right and a short note under the
+   label. */
+.settings-body.phone .setting-row {
+  position: relative;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--sp-3);
+  min-height: 52px;
+  box-sizing: border-box;
+  padding: 12px var(--sp-4);
+  border-bottom: 0;
+  background: var(--settings-card);
+}
+
+.settings-body.phone .setting-row:not(.setting-row + .setting-row) {
+  margin-top: var(--sp-4);
+  border-top-left-radius: 18px;
+  border-top-right-radius: 18px;
+}
+
+.settings-body.phone .setting-row:not(:has(+ .setting-row)) {
+  margin-bottom: var(--sp-4);
+  border-bottom-left-radius: 18px;
+  border-bottom-right-radius: 18px;
+}
+
+.settings-body.phone .setting-row + .setting-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--sp-4);
+  border-top: 1px solid var(--settings-sep);
+}
+
+.settings-body.phone .setting-row-label {
+  font-size: 16px;
+  font-weight: 400;
+}
+
+.settings-body.phone .setting-row-description {
+  margin-top: 2px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  line-height: 1.35;
+}
+
+.settings-body.phone .setting-row-stack {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-body.phone .setting-row-stack .setting-row-control {
+  grid-template-columns: minmax(0, 1fr);
+  max-width: none;
+}
+
+.settings-body.phone .range-field {
+  max-width: none;
+}
+
+.settings-body.phone .setting-row-stack .range-value {
+  flex: 0 0 auto;
+}
+
+/* Theme, heading colour and the like: a compact segmented control. */
+.settings-body.phone .settings-segmented {
+  border: 0;
+  border-radius: 10px;
+  background: var(--bg-hover);
+}
+
+/* The palette: a row of round swatches with the name under each, instead of
+   eight tall cards with a paragraph apiece. */
+.settings-body.phone .theme-preset-setting {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-body.phone .theme-preset-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-3) var(--sp-2);
+}
+
+.settings-body.phone .theme-preset-card {
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.settings-body.phone .theme-preset-card .theme-preset-preview {
+  width: 44px;
+  height: 44px;
+  margin: 0;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+}
+
+.settings-body.phone .theme-preset-card.selected .theme-preset-preview {
+  box-shadow: 0 0 0 2px var(--settings-card), 0 0 0 4px var(--accent);
+}
+
+.settings-body.phone .theme-preset-name {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.settings-body.phone .theme-preset-description {
+  display: none;
+}
+
+.settings-body.phone .theme-accent-setting {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.settings-body.phone .theme-accent-grid {
+  justify-content: flex-start;
+}
+
+/* The vault pages (General, Vaults, About, sync) are older markup: give their
+   blocks the same grouped-card look as the setting rows. */
+.settings-body.phone .menu-sep {
+  display: none;
+}
+
+.settings-body.phone .settings-content .subhead {
+  margin: var(--sp-5) var(--sp-4) 6px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
+.settings-body.phone .settings-content .muted {
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text-tertiary);
+}
+
+.settings-body.phone .general-settings > .muted,
+.settings-body.phone .legacy-settings-section > .muted {
+  margin: 0 var(--sp-4) var(--sp-2);
+}
+
+.settings-body.phone .sync-promo,
+.settings-body.phone .join-code-row,
+.settings-body.phone .about-tab,
+.settings-body.phone .member-list {
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  border: 0;
+  border-radius: 18px;
+  background: var(--settings-card);
+  overflow: hidden;
+}
+
+.settings-body.phone .sync-promo {
+  padding: var(--sp-4);
+}
+
+.settings-body.phone .sync-promo-title {
+  font-size: 17px;
+}
+
+.settings-body.phone .sync-promo .invite-bar {
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--sp-2);
+}
+
+.settings-body.phone .sync-promo .invite-bar input,
+.settings-body.phone .sync-promo .invite-bar button {
+  min-height: 44px;
+  border-radius: 12px;
+  font-size: 16px;
+}
+
+.settings-body.phone .join-code-row {
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 0 var(--sp-4);
+}
+
+.settings-body.phone .vault-root-path {
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.settings-body.phone .about-tab .menu-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 52px;
+  padding: 0 var(--sp-4);
+}
+
+.settings-body.phone .about-tab .menu-row + .menu-row::before,
+.settings-body.phone .member-list > li + li::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: var(--sp-4);
+  border-top: 1px solid var(--settings-sep);
+}
+
+.settings-body.phone .about-tab .menu-row-label {
+  color: var(--text-primary);
+  font-size: 16px;
+}
+
+.settings-body.phone .about-tab .mono {
+  color: var(--text-tertiary);
+  font-size: 15px;
+}
+
+/* A vault row: initial badge, name over its state, actions on a second line. */
+.settings-body.phone .member-list > li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr);
+  grid-template-areas: "badge name" "badge actions";
+  column-gap: var(--sp-3);
+  row-gap: 6px;
+  align-items: center;
+  padding: 12px var(--sp-4);
+  border: 0;
+}
+
+.settings-body.phone .member-list .menu-swatch {
+  grid-area: badge;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  font-size: 15px;
+}
+
+.settings-body.phone .member-list .member-name {
+  grid-area: name;
+  min-width: 0;
+  font-size: 16px;
+}
+
+.settings-body.phone .member-list .vault-row-actions {
+  grid-area: actions;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  margin: 0;
+}
+
+.settings-body.phone .member-list .vault-row-actions .link-btn {
+  min-height: 32px;
+  padding: 0;
+  font-size: 15px;
+}
+
+.settings-body.phone .member-list .menu-swatch {
+  display: grid;
+  place-items: center;
+  background: color-mix(in srgb, var(--accent) 18%, var(--settings-card));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.settings-body.phone .settings-section-body > div > .muted:first-child {
+  margin-top: var(--sp-3);
+}
+
+/* A segmented control is too wide to share a line with a label and its note:
+   label on top, the control full width under it, the note last as a footnote. */
+.settings-body.phone .setting-row:has(.settings-segmented) {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "label" "control" "note";
+  row-gap: var(--sp-2);
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .setting-row-copy {
+  display: contents;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .setting-row-label {
+  grid-area: label;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .setting-row-control {
+  grid-area: control;
+  max-width: none;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .settings-segmented {
+  width: 100%;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .setting-row-description {
+  grid-area: note;
+  margin-top: 0;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .settings-segmented {
+  display: flex;
+  padding: 2px;
+}
+
+.settings-body.phone .setting-row:has(.settings-segmented) .settings-segmented > button {
+  flex: 1 1 0;
+  min-height: 34px;
+  font-size: 14px;
+}
+
+/* Light themes: the page darkened toward black came out a muddy mid grey.
+   iOS's light grouped look is a near-white page with white cards. */
+:root:not([data-theme="dark"]) .settings-page.settings-modal:has(> .settings-body.phone) {
+  background: color-mix(in srgb, var(--bg-surface) 94%, var(--text-primary));
+  --settings-card: var(--bg-surface);
+  --settings-sep: color-mix(in srgb, var(--text-primary) 12%, transparent);
+}
+
+/* The current vault gets a check, like the selected row in iOS Settings. */
+.settings-body.phone .vault-list .member-role {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.settings-body.phone .vault-list .member-role::before {
+  content: "✓";
+}
+
+.settings-body.phone .about-tab .mono,
+.settings-body.phone .vault-root-path {
+  font-family: var(--font-body);
+}
+
+.settings-body.phone .settings-content,
+.settings-body.phone .settings-section-body {
+  background: transparent;
+}
+
+.settings-body.phone .vault-list .vault-row-more {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 32px;
+  margin-left: auto;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.settings-body.phone .vault-list .vault-row-more[aria-expanded="true"] {
+  background: var(--bg-hover);
+}
+
+.settings-body.phone .vault-list > li {
+  grid-template-areas: "badge name" "badge actions" ". menu";
+}
+
+.settings-body.phone .vault-list .vault-row-actions {
+  flex-wrap: nowrap;
+}
+
+.settings-body.phone .vault-list .vault-row-menu {
+  grid-area: menu;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.settings-page .settings-body.phone .vault-list .vault-row-menu .link-btn {
+  min-height: 36px;
+  padding: 0 var(--sp-3);
+  border-radius: 10px;
+  background: var(--bg-hover);
+  font-size: 15px;
+}
+
+/* General on a phone: the card already says what sync does, so drop the
+   lead-in above it and the hint under its button. */
+.settings-body.phone .general-settings > .muted:first-child,
+.settings-body.phone .sync-promo > .muted {
+  display: none;
+}

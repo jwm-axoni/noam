@@ -222,6 +222,26 @@ describe("FileTree refused move callbacks", () => {
     expect(Number(container.querySelector<HTMLElement>("[data-tree-height]")!.dataset.treeHeight)).toBeGreaterThanOrEqual(0);
   });
 
+  it("lets the rename box take a space instead of opening the note", async () => {
+    mocks.state.tree = node("", [node("A.md")]);
+    await act(async () => root.render(createElement(FileTree)));
+    await act(async () => mocks.edit("A.md"));
+    const input = container.querySelector<HTMLInputElement>("input.tree-rename-input")!;
+    expect(input).not.toBeNull();
+    const space = new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    await act(async () => { input.dispatchEvent(space); });
+    expect(space.defaultPrevented).toBe(false);
+    expect(mocks.openNoteByPath).not.toHaveBeenCalled();
+    expect(container.querySelector("input.tree-rename-input")).toBe(input);
+    // The row itself still opens on Space, as before.
+    const row = container.querySelector<HTMLElement>('[data-tree-path="A.md"]')!;
+    await act(async () => mocks.edit(null));
+    await act(async () => {
+      row.dispatchEvent(new KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true }));
+    });
+    expect(mocks.openNoteByPath).toHaveBeenCalledExactlyOnceWith("A.md");
+  });
+
   /** Let React, a lazy chunk and a promise chain settle, bounded. */
   const settle = async (done: () => boolean) => {
     for (let attempt = 0; attempt < 50 && !done(); attempt++) {
