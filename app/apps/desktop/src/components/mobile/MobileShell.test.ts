@@ -79,10 +79,13 @@ afterEach(async () => {
 });
 
 describe("MobileShell, compact (iPhone, folded Duo)", () => {
-  it("starts on Home with the document and the vault name, and no tab bar", async () => {
+  it("starts on Home with the document, and no tab bar or duplicate vault name", async () => {
     await render("phone-compact");
     expect(host.querySelector("[data-document]")).not.toBeNull();
-    expect(host.textContent).toContain("Noam Team");
+    // Home's own title and the side panel's footer name the vault; the shell's
+    // top bar and the panel's head do not repeat it.
+    expect(host.querySelector(".mobile-drawer-title")).toBeNull();
+    expect(host.textContent).not.toContain("Noam Team");
     expect(host.querySelector(".mobile-tabbar")).toBeNull();
     expect(mounted()).toEqual([]);
   });
