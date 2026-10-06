@@ -48,9 +48,11 @@ export interface NotePresentation {
   coverAlt: string;
 }
 
-export const DEFAULT_COVER_HEIGHT = 220;
+/** A cover runs the editor pane's full width, so it needs real height for an
+ *  ordinary photo to survive the crop: ~Notion's banner on a laptop pane. */
+export const DEFAULT_COVER_HEIGHT = 320;
 export const MIN_COVER_HEIGHT = 120;
-export const MAX_COVER_HEIGHT = 420;
+export const MAX_COVER_HEIGHT = 640;
 
 export const COVER_PRESETS = [
   { id: "linen", label: "Linen" },
