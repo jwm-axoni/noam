@@ -401,8 +401,20 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
         inert={!drawerOpen}
         {...swipe}
       >
+        {/* No vault-name header: the footer names the vault, so the files
+            switch and the tree start at the very top. */}
         <div className="mobile-drawer-head">
-          <span className="mobile-drawer-title">{vault?.name ?? "Noam"}</span>
+          <Segments
+            types={panelsAt("drawer", "compact")}
+            active={drawerPanel}
+            onPick={(type) => {
+              // Picking Search means typing next: focus its field.
+              if (type === "search") requestSearchInputFocus();
+              setDrawerPanel(type);
+            }}
+            label="Sidebar"
+          />
+          <span className="mobile-bar-spacer" />
           <button
             type="button"
             className="mobile-icon-btn"
@@ -412,16 +424,6 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
             <Icon size={20}>{ICON_SIDEBAR}</Icon>
           </button>
         </div>
-        <Segments
-          types={panelsAt("drawer", "compact")}
-          active={drawerPanel}
-          onPick={(type) => {
-            // Picking Search means typing next: focus its field.
-            if (type === "search") requestSearchInputFocus();
-            setDrawerPanel(type);
-          }}
-          label="Sidebar"
-        />
         {/* Only while open: a closed drawer has nothing to show, and Search
             would otherwise sit there holding focus behind the note. */}
         {drawerOpen ? (
