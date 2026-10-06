@@ -62,6 +62,9 @@ import {
 } from "../lib/presentation/edit";
 import { toast } from "../lib/toast";
 import { deletePaths } from "../lib/vault/mutatePaths";
+import { onMobileDevice } from "../lib/shellMode";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { MoveToDialog } from "./MoveToDialog";
 import { AsyncButton } from "./AsyncButton";
 import { Spinner } from "./Spinner";
 import {
@@ -391,6 +394,11 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
   const [selectMode, setSelectMode] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // iPhone/iPad: no drag to move and no OS trash to undo a delete, so the row
+  // menu offers "Move to…" and a delete asks first.
+  const mobile = onMobileDevice();
+  const [moveNode, setMoveNode] = useState<NodeApi<TreeNode> | null>(null);
+  const [deleteNode, setDeleteNode] = useState<NodeApi<TreeNode> | null>(null);
   // While a bulk delete runs: {done,total} drives a progress bar in the
   // selectbar so a large delete reads as "working", not "frozen".
   const [bulkProgress, setBulkProgress] = useState<{
@@ -2385,25 +2393,31 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
           >
             New folder
           </li>
-          <li
-            className={
-              menuCreateBlocked ? "menu-sep-item disabled" : "menu-sep-item"
-            }
-            title={menuCreateBlocked ? ROOT_FROZEN_HINT : undefined}
-            onClick={() => void importFilesInto(menuDir)}
-          >
-            Import files…
-          </li>
-          <li
-            className={menuCreateBlocked ? "disabled" : undefined}
-            title={menuCreateBlocked ? ROOT_FROZEN_HINT : undefined}
-            onClick={() => void importFolderInto(menuDir)}
-          >
-            Import folder…
-          </li>
+          {/* Picking files and folders from disk, exporting and revealing in
+              Finder are desktop jobs; iOS has no picker or Finder for them. */}
+          {!mobile && (
+            <li
+              className={
+                menuCreateBlocked ? "menu-sep-item disabled" : "menu-sep-item"
+              }
+              title={menuCreateBlocked ? ROOT_FROZEN_HINT : undefined}
+              onClick={() => void importFilesInto(menuDir)}
+            >
+              Import files…
+            </li>
+          )}
+          {!mobile && (
+            <li
+              className={menuCreateBlocked ? "disabled" : undefined}
+              title={menuCreateBlocked ? ROOT_FROZEN_HINT : undefined}
+              onClick={() => void importFolderInto(menuDir)}
+            >
+              Import folder…
+            </li>
+          )}
           {/* Root menu only, and it sits where a row's reveal item sits, so the
               "get me to this on disk" action is always in the same place. */}
-          {!menu.node && (
+          {!menu.node && !mobile && (
             <li className="menu-sep-item" onClick={() => void openVaultRoot()}>
               {ipc.openVaultLabel()}
             </li>
@@ -2418,15 +2432,29 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
               Show metadata files
             </li>
           )}
-          {menu.node && (
+          {menu.node && !mobile && (
             <li onClick={() => void exportNode(menu.node!)}>Export…</li>
           )}
-          {menu.node && (
+          {menu.node && !mobile && (
             <li onClick={() => void revealNode(menu.node!)}>
               {ipc.revealLabel()}
             </li>
           )}
-          {menu.node && <li onClick={() => menu.node!.edit()}>Rename</li>}
+          {menu.node && (
+            <li className={mobile ? "menu-sep-item" : undefined} onClick={() => menu.node!.edit()}>
+              Rename
+            </li>
+          )}
+          {menu.node && mobile && (
+            <li
+              onClick={() => {
+                setMoveNode(menu.node!);
+                setMenu(null);
+              }}
+            >
+              Move to…
+            </li>
+          )}
           {menu.node &&
             (menu.node.data.isDir ||
               menu.node.data.path.toLowerCase().endsWith(".md")) && (
@@ -2547,11 +2575,48 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
             </li>
           )}
           {menu.node && (
-            <li className="danger" onClick={() => handleDelete(menu.node!)}>
+            <li
+              className="danger"
+              onClick={() => {
+                if (mobile) {
+                  setDeleteNode(menu.node!);
+                  setMenu(null);
+                } else void handleDelete(menu.node!);
+              }}
+            >
               Delete
             </li>
           )}
         </ul>
+      )}
+
+      {moveNode && (
+        <MoveToDialog
+          path={moveNode.data.path}
+          isDir={moveNode.data.isDir}
+          onCancel={() => setMoveNode(null)}
+          onPick={(destDir) => {
+            const node = moveNode;
+            setMoveNode(null);
+            void applyMove([node.data.path], destDir, childrenAt(data, destDir).length);
+          }}
+        />
+      )}
+      {deleteNode && (
+        <ConfirmDialog
+          title={`Delete “${displayName(deleteNode.data.name, deleteNode.data.isDir)}”?`}
+          confirmLabel="Delete"
+          onCancel={() => setDeleteNode(null)}
+          onConfirm={async () => {
+            const node = deleteNode;
+            setDeleteNode(null);
+            await handleDelete(node);
+          }}
+        >
+          {deleteNode.data.isDir
+            ? "The folder and everything in it will be removed from this device. This can't be undone here."
+            : "The note will be removed from this device. This can't be undone here."}
+        </ConfirmDialog>
       )}
 
       {shareTarget && (
@@ -3025,13 +3090,18 @@ function Node({
         // Left button only, and never from the row's own controls (⋯, the
         // select checkbox) — those are buttons, not handles. Selection mode
         // is for picking rows, not moving them.
-        if (e.button !== 0 || selectMode) return;
+        // A finger never drags rows: on a phone a tap's few pixels of
+        // travel would start a drag and swallow the tap.
+        if (e.button !== 0 || selectMode || e.pointerType === "touch") return;
         if ((e.target as HTMLElement).closest("button, input, .tree-check"))
           return;
         onDragProbe(node.data.path, e.clientX, e.clientY);
       }}
-      onClick={() => {
+      onClick={(e) => {
         if (isDir) node.toggle();
+        // Two quick taps on a phone are two opens, not a rename; rename stays
+        // in the row's ⋯ menu there.
+        if ((e.nativeEvent as PointerEvent).pointerType === "touch") return;
         // Double-click a row to rename it in place (Finder-style) — but timed
         // by us, not by the browser's `dblclick`. That event honours the OS
         // "double-click speed" setting, which on a slow setting pairs two
@@ -3053,6 +3123,11 @@ function Node({
         }
       }}
       onKeyDown={(event) => {
+        // Only keys aimed at the row itself. The rename box sits inside the
+        // row, so its keystrokes bubble here too: a space typed into a name
+        // used to open the note instead (on a phone that closed the side
+        // panel and threw the rename away).
+        if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;
         event.preventDefault();
         if (isDir) node.toggle();

@@ -98,9 +98,16 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
   // Close the popover on outside click or Escape.
   useEffect(() => {
     if (!open) return;
+    const outside = (target: Node) =>
+      !rootRef.current?.contains(target) && !menuRef.current?.contains(target);
+    // A touch closes on the click, not the press: iOS drops the click of a tap
+    // whose press changed the page, so closing on pointerdown swallowed the tap
+    // on whatever the finger was going for (the phone drawer's Settings gear).
     const onPointerDown = (e: PointerEvent) => {
-      const target = e.target as Node;
-      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
+      if (e.pointerType !== "touch" && outside(e.target as Node)) setOpen(false);
+    };
+    const onClick = (e: MouseEvent) => {
+      if (outside(e.target as Node)) setOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
@@ -109,8 +116,10 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
       requestAnimationFrame(() => triggerRef.current?.focus());
     };
     window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("click", onClick, true);
     window.addEventListener("keydown", onKey);
     return () => {
+      window.removeEventListener("click", onClick, true);
       window.removeEventListener("pointerdown", onPointerDown);
       window.removeEventListener("keydown", onKey);
     };

@@ -46,6 +46,8 @@ export async function installNativeMenu(): Promise<void> {
   installed = true;
   try {
     const platform = platformClass();
+    // iOS has no menu bar; its commands live in the phone shell.
+    if (platform === "ios") return;
     const version = await getVersion().catch(() => undefined);
     const items: SubmenuOptions[] = menuBarSpec(platform, version).map((section) => ({
       text: section.text,

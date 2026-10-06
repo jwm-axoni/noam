@@ -34,6 +34,7 @@ import { smartPaste, type SaveAttachment } from "./paste";
 import { tableAtomicRanges } from "./table/atomic";
 import { tripleClickLine } from "./selection";
 import { revealState } from "./reveal";
+import { touchCaret } from "./touchCaret";
 import { slashCompletions } from "./slash";
 import { checkboxes, taskKeymap } from "./tasks";
 import { editorTheme, markdownHighlight } from "./theme";
@@ -256,6 +257,7 @@ export function baseExtensions(opts: CreateEditorOptions): Extension[] {
     // Live while the DOM is still focused must not forget that the caret is
     // active until the next blur/focus pair.
     ...revealState,
+    touchCaret,
     // Source deliberately removes folding. Keep its last fold anchors in a
     // stable field and restore them when presentation returns to Live/Reading.
     ...preserveFoldsAcrossModes,

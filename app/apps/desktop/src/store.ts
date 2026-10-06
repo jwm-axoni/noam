@@ -3,6 +3,7 @@
 // and autosave. Phase 2/3 adds auth, vault (org), and sync view-state; the
 // heavy lifting lives in lib/auth, lib/sync — the store just mirrors it for React.
 
+import { rebaseIntoContainer } from "./lib/containerPath";
 import { create } from "zustand";
 import * as ipc from "./lib/ipc";
 import { bridgeManager } from "./lib/bridge";
@@ -762,6 +763,28 @@ export function readOrgVaults(): Record<string, string> {
     return JSON.parse(localStorage.getItem(ORG_VAULTS_KEY) ?? "{}") as Record<string, string>;
   } catch {
     return {};
+  }
+}
+
+/**
+ * Re-root every saved vault folder under this install's app container (iOS;
+ * see lib/containerPath.ts). A no-op on desktop paths.
+ */
+export function rebaseOrgVaults(container: string): void {
+  const map = readOrgVaults();
+  let changed = false;
+  for (const [id, p] of Object.entries(map)) {
+    const moved = rebaseIntoContainer(p, container);
+    if (moved) {
+      map[id] = moved;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  try {
+    localStorage.setItem(ORG_VAULTS_KEY, JSON.stringify(map));
+  } catch {
+    /* quota/unavailable — mapping is a convenience only */
   }
 }
 

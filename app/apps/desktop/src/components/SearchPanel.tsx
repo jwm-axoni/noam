@@ -96,9 +96,30 @@ export function SearchPanel({ vaultKey, vaultEpoch, visible, onOpenNote }: Panel
           placeholder="Search notes…"
           value={query}
           spellCheck={false}
+          // A query is not prose: iOS autocorrect turned "graph" into "Raph".
+          autoCorrect="off"
+          autoCapitalize="off"
+          autoComplete="off"
+          enterKeyHint="search"
+          aria-label="Search notes"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={onKeyDown}
         />
+        {query && (
+          <button
+            type="button"
+            className="search-clear"
+            aria-label="Clear search"
+            onClick={() => {
+              setQuery("");
+              inputRef.current?.focus();
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M7 7l10 10M17 7 7 17" />
+            </svg>
+          </button>
+        )}
       </div>
       <ul className="search-results" ref={listRef} aria-busy={pending || undefined}>
         {query.trim() && !pending && results.length === 0 && <li className="search-none">No matches</li>}

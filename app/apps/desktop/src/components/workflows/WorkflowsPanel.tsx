@@ -12,6 +12,7 @@
 // so a vault that already has `Workflows/Meeting note (example).md` gets the
 // same collision handling a downloaded package would get.
 
+import { onMobileDevice, useShellMode } from "../../lib/shellMode";
 import { lazy, Suspense, useEffect, useState } from "react";
 import type { PanelBodyProps } from "../../layout/panelRegistry";
 import * as ipc from "../../lib/ipc";
@@ -83,6 +84,8 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
   const workflows = useWorkflows();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const phone = useShellMode() === "phone-compact";
+  const [showMoreActions, setShowMoreActions] = useState(false);
   const [records, setRecords] = useState<Array<{ path: string; record: ImportRecoveryRecord }>>([]);
   const isMac = platformClass() === "macos";
   const vault = { path: vaultKey, epoch: vaultEpoch };
@@ -168,12 +171,22 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
 
   return (
     <div className="workflows-panel" aria-label="Workflows">
+      {/* With no workflows yet the empty state below says the same thing. */}
+      {(!phone || workflows.length > 0) && (
       <div className="workflows-intro">
         <p className="workflows-intro-copy">
-          A workflow is an ordinary note under {DEFAULT_WORKFLOWS_FOLDER}/. Run any of them from{" "}
-          <kbd className="workflows-row-shortcut">{isMac ? "⌘⇧P" : "Ctrl+Shift+P"}</kbd>.
+          A workflow is an ordinary note under {DEFAULT_WORKFLOWS_FOLDER}/.{" "}
+          {onMobileDevice() ? (
+            "Tap Run on one to start it."
+          ) : (
+            <>
+              Run any of them from{" "}
+              <kbd className="workflows-row-shortcut">{isMac ? "⌘⇧P" : "Ctrl+Shift+P"}</kbd>.
+            </>
+          )}
         </p>
       </div>
+      )}
       <div className="workflows-toolbar" role="group" aria-label="Workflow actions">
         <button
           type="button"
@@ -185,15 +198,31 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
         <button type="button" className="ghost-pill" onClick={() => void installExamples()}>
           Install examples
         </button>
-        <button type="button" className="ghost-pill" onClick={() => void importPackage()}>
-          Import package…
-        </button>
-        <button type="button" className="ghost-pill" onClick={() => setDialog({ kind: "export" })}>
-          Export package…
-        </button>
-        <button type="button" className="ghost-pill" onClick={() => void importQuickAdd()}>
-          Import from QuickAdd…
-        </button>
+        {/* A phone has room for the two everyday actions; the package and
+            QuickAdd tools open from "More" instead of wrapping onto a second
+            row of pills. */}
+        {phone && !showMoreActions ? (
+          <button
+            type="button"
+            className="ghost-pill"
+            aria-expanded={false}
+            onClick={() => setShowMoreActions(true)}
+          >
+            More…
+          </button>
+        ) : (
+          <>
+            <button type="button" className="ghost-pill" onClick={() => void importPackage()}>
+              Import package…
+            </button>
+            <button type="button" className="ghost-pill" onClick={() => setDialog({ kind: "export" })}>
+              Export package…
+            </button>
+            <button type="button" className="ghost-pill" onClick={() => void importQuickAdd()}>
+              Import from QuickAdd…
+            </button>
+          </>
+        )}
       </div>
 
       {records.length > 0 && (

@@ -140,7 +140,7 @@ export function ContentWidthPreview({ measure }: { measure: EditorMeasure }) {
         </div>
       </div>
       <span className="field-hint width-preview-caption">
-        About how a note will sit in your window.
+        About how a note will sit on your screen.
       </span>
     </div>
   );

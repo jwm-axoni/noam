@@ -1,0 +1,760 @@
+/* The phone shell (MobileShell.tsx). Same Graphite tokens as desktop; only the
+   chrome differs. Every tappable thing is at least 44pt, and the safe-area
+   insets keep the bars clear of the Dynamic Island and the home indicator
+   (index.html sets viewport-fit=cover so env() reports them). */
+
+.mobile-shell {
+  --mobile-bar-h: 44px;
+  --mobile-gutter: 16px;
+  /* The desktop's 64px editor margin leaves a phone a narrow strip of text;
+     the 88% column cap in .editor-column still keeps a margin either side. */
+  --editor-gutter: 20px;
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  /* The visible area above the keyboard (useVisualViewportLock), not 100%:
+     iOS keeps the layout viewport full height under the keyboard. */
+  height: var(--mobile-vh, 100%);
+  background: var(--bg-app);
+  color: var(--text-primary);
+  font-family: var(--font-body);
+  overflow: hidden;
+}
+
+/* ---- shared pieces ---- */
+
+.mobile-bar {
+  height: var(--mobile-bar-h);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 0 calc(var(--mobile-gutter) - 10px);
+  flex-shrink: 0;
+}
+
+.mobile-bar-title {
+  font-size: 17px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-bar-title.start {
+  padding-left: 10px;
+}
+
+.mobile-bar-spacer {
+  flex: 1;
+}
+
+.mobile-icon-btn {
+  min-width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  border: 0;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 16px;
+  padding: 0;
+}
+
+.mobile-icon-btn.with-label {
+  padding: 0 10px 0 4px;
+  color: var(--text-primary);
+}
+
+.mobile-icon-btn[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.mobile-tab-icon {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+}
+
+.mobile-tab-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+.mobile-large-title {
+  margin: 6px var(--mobile-gutter) 8px;
+  font-size: 32px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.mobile-document {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* The same box the dock gives a panel (.workspace-panel-body): a fixed-height
+   flex column that never scrolls itself. Panels size their own scrollers
+   from it, and the file tree's virtual list measures it; letting this box
+   grow with its content made that list shrink a little on every render
+   until it showed nothing. */
+.mobile-panel-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  overflow: hidden;
+}
+
+.mobile-panel-loading {
+  padding: 16px var(--mobile-gutter);
+  color: var(--text-tertiary);
+  font-size: 14px;
+}
+
+.mobile-segments {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 999px;
+  background: var(--bg-subtle);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.mobile-segment {
+  flex-shrink: 0;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+}
+
+.mobile-segment.on {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+/* ---- compact: iPhone, folded Duo ---- */
+
+.mobile-shell.compact {
+  padding-top: env(safe-area-inset-top);
+}
+
+.mobile-shell.compact .mobile-main {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Room under the content for the home indicator. */
+.mobile-shell.compact .mobile-document,
+.mobile-shell.compact .mobile-main > .mobile-panel-body {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+/* Obsidian's phone chrome: round floating buttons over the note, no tab bar. */
+.mobile-bar.floating {
+  height: 56px;
+  gap: 8px;
+  padding: 0 var(--mobile-gutter);
+}
+
+.mobile-round-btn {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-hover) 92%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  color: var(--text-primary);
+  padding: 0;
+}
+
+.mobile-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 44px;
+  padding: 0 2px;
+  border-radius: 22px;
+  border: 1px solid var(--border-strong);
+  background: color-mix(in srgb, var(--bg-hover) 92%, transparent);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+}
+
+.mobile-pill .mobile-icon-btn {
+  height: 40px;
+  min-width: 44px;
+  color: var(--text-primary);
+}
+
+/* ---- the slide-out side panel ---- */
+
+.mobile-drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  background: rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms ease;
+}
+
+.mobile-shell.drawer-open .mobile-drawer-scrim {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.mobile-drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 31;
+  width: min(86%, 380px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-sizing: border-box;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom) env(safe-area-inset-left);
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--border-strong);
+  border-radius: 0 24px 24px 0;
+  transform: translateX(-102%);
+  transition: transform 260ms cubic-bezier(0.32, 0.72, 0, 1);
+  overflow: hidden;
+}
+
+.mobile-drawer.open {
+  transform: translateX(0);
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.35);
+}
+
+.mobile-drawer-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 0 8px 0 var(--mobile-gutter);
+}
+
+.mobile-drawer-title {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mobile-drawer > .mobile-segments {
+  margin: 0 12px;
+  flex-shrink: 0;
+}
+
+.mobile-drawer-foot,
+.mobile-sidebar .mobile-drawer-foot {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 8px;
+  border-top: 1px solid var(--border);
+}
+
+.mobile-drawer-account {
+  flex: 1;
+  min-width: 0;
+}
+
+.mobile-drawer-account .identity-bar {
+  min-height: 48px;
+  border-radius: 14px;
+}
+
+/* The vault switcher rises from the footer; keep it inside the panel. */
+:root:has(.mobile-shell.compact) .account-popover {
+  width: min(348px, calc(min(86vw, 380px) - 16px));
+}
+
+.mobile-sidebar[hidden] {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mobile-drawer,
+  .mobile-drawer-scrim {
+    transition: none;
+  }
+}
+
+.mobile-sheet-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
+  z-index: 20;
+}
+
+.mobile-sheet {
+  width: 100%;
+  height: calc(100% - env(safe-area-inset-top) - 56px);
+  background: var(--bg-subtle);
+  border-radius: 28px 28px 0 0;
+  border-top: 1px solid var(--border-strong);
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom);
+  box-sizing: border-box;
+}
+
+/* The ⋯ menu is a short list, so it hugs its rows like an action sheet. */
+.mobile-sheet.fit {
+  height: auto;
+  max-height: calc(100% - env(safe-area-inset-top) - 56px);
+  padding-bottom: calc(env(safe-area-inset-bottom) + 12px);
+}
+
+.mobile-views-list li:last-child .mobile-views-row {
+  border-bottom: 0;
+}
+
+.mobile-sheet-grip {
+  width: 40px;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--text-faint);
+  align-self: center;
+  margin: 8px 0 4px;
+}
+
+.mobile-sheet-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px 8px var(--mobile-gutter);
+}
+
+.mobile-sheet-head > .mobile-bar-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.mobile-sheet-head .mobile-segments {
+  flex: 1;
+  min-width: 0;
+}
+
+.mobile-views-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 var(--mobile-gutter);
+}
+
+.mobile-views-row,
+.mobile-nav-row {
+  width: 100%;
+  min-height: 52px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+  padding: 0;
+}
+
+/* ---- regular: unfolded Duo, iPad ---- */
+
+.mobile-shell.regular {
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom)
+    env(safe-area-inset-left);
+  box-sizing: border-box;
+}
+
+.mobile-shell.regular.with-right {
+  grid-template-columns: 264px minmax(0, 1fr) 340px;
+}
+
+.mobile-shell.regular.no-sidebar {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.mobile-shell.regular.no-sidebar.with-right {
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.mobile-sidebar,
+.mobile-right {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-subtle);
+}
+
+.mobile-sidebar {
+  border-right: 1px solid var(--border);
+  gap: 6px;
+}
+
+.mobile-sidebar .mobile-segments {
+  margin: 4px 12px 0;
+}
+
+.mobile-sidebar-nav {
+  display: flex;
+  flex-direction: column;
+  padding: 0 12px;
+}
+
+.mobile-nav-row {
+  min-height: 40px;
+  font-size: 15px;
+  border-bottom: 0;
+  border-radius: 8px;
+  padding: 0 8px;
+  color: var(--text-secondary);
+}
+
+.mobile-nav-row.on {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+
+.mobile-nav-row .mobile-tab-icon {
+  width: 18px;
+  height: 18px;
+}
+
+.mobile-center {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile-right {
+  border-left: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+/* The note column is only as tall as its text here (this scroller is not a
+   flex column like the desktop's), so a short note ended part way down with
+   the darker app colour below it. Paint the scroller as the note's sheet. */
+.mobile-document:has(> .editor-wrap .editor-column) {
+  background: var(--bg-surface);
+}
+
+/* Typing: the keyboard already covers the home indicator. */
+:root.keyboard-open .mobile-shell.compact .mobile-document {
+  padding-bottom: 0;
+}
+
+/* Desktop note chrome a phone has no use for. The width toggle (and its ⋯)
+   would sit right under the top bar's own ⋯; the "+" icon slot and the cover
+   chips only make sense with a pointer that can hover to reveal them. */
+.mobile-shell .editor-note-actions,
+.mobile-shell .presentation-anchor:has(> .presentation-icon-button[aria-label="Add icon"]),
+.mobile-shell .note-cover-add-row {
+  display: none;
+}
+
+.mobile-shell {
+  --inline-title-gap: var(--sp-2);
+}
+
+/* Desktop reveals "Add property" on hover; a finger never hovers, so the
+   phone shows it, quietly, instead of leaving an invisible gap. */
+.mobile-shell .inline-title-add {
+  opacity: 0.7;
+  min-height: 32px;
+}
+
+/* The word-count footer: a phone has no room for it (Note info carries the
+   same numbers). The two-column layout (iPad, unfolded Duo) keeps it, pinned
+   to the bottom of the screen: the note column grows to the full height so a
+   short note does not leave it floating mid screen, and it sticks to the
+   scroller's bottom edge on a long one. */
+.mobile-shell .workspace-status-bar {
+  display: none;
+}
+.mobile-shell.regular .mobile-document:has(> .editor-wrap .editor-column) {
+  display: flex;
+  flex-direction: column;
+}
+/* Every box from the scroller down to the editor column passes the height
+   on (BoardSurface sits in between, so name them by what they contain). */
+.mobile-shell.regular .mobile-document > .editor-wrap,
+.mobile-shell.regular .mobile-document > .editor-wrap *:has(.editor-column) {
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.mobile-shell.regular .mobile-document > .editor-wrap .editor-column {
+  flex: 1 0 auto;
+  height: auto;
+}
+/* `.editor-wrap` clips (overflow: hidden), which would make IT the box the
+   bar sticks to; the scroller above is the one that moves. */
+.mobile-shell.regular .mobile-document > .editor-wrap {
+  overflow: visible;
+}
+.mobile-shell.regular .workspace-status-bar {
+  display: flex;
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+}
+
+/* iOS zooms the page into any focused field whose text is under 16px and
+   never zooms back (index.html also caps the scale). Every field on a touch
+   screen gets 16px: the tree's rename box, New vault, search, dialogs.
+   The note title is already bigger, and `1em` here would shrink it to the
+   body size, so it is left out. */
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not(.inline-title-input),
+  textarea,
+  select {
+    font-size: max(16px, 1em);
+  }
+}
+
+/* ---- Move to… (FileTree on a phone) ---- */
+.move-to-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: min(560px, calc(var(--mobile-vh, 100dvh) - 80px));
+  padding: var(--sp-5);
+}
+
+.move-to-title {
+  margin: 0 0 var(--sp-3);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.move-to-note {
+  color: var(--text-secondary);
+}
+
+.move-to-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.move-to-row {
+  width: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 16px;
+  text-align: left;
+}
+
+.move-to-row:disabled {
+  color: var(--text-tertiary);
+}
+
+.move-to-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.move-to-here {
+  font-size: 12px;
+  color: var(--text-tertiary);
+}
+
+.move-to-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--sp-3);
+}
+
+/* The name field a tap on "Add property" opens on a phone (PropertiesPanel's
+   AddPropertyField), drawn like the link it replaces. */
+.mobile-shell .add-property-field {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  padding: 6px 0;
+  font-family: inherit;
+  color: var(--text-primary);
+}
+/* The panel's copy keeps .prop-add's indent under the name column, so it
+   takes that indent off its width instead of running past the edge. */
+.mobile-shell .prop-panel .add-property-field {
+  width: calc(100% - 26px - var(--sp-2));
+}
+@container (max-width: 300px) {
+  .mobile-shell .prop-panel .add-property-field {
+    width: 100%;
+  }
+}
+.mobile-shell .add-property-field::placeholder {
+  color: var(--text-tertiary);
+}
+.mobile-shell input.add-property-field[aria-invalid="true"] {
+  color: var(--danger);
+  -webkit-text-fill-color: var(--danger);
+  opacity: 1;
+}
+.mobile-shell .add-property-warning {
+  margin: 0;
+  font-size: 13px;
+  color: var(--danger);
+}
+
+/* The phone side panel lists the same views as the iPad sidebar. */
+.mobile-drawer .mobile-sidebar-nav {
+  flex-shrink: 0;
+}
+
+.mobile-drawer .mobile-nav-row {
+  min-height: 44px;
+  font-size: 16px;
+}
+
+/* ---- Home on a touch screen: icon tiles on a filled card ---- */
+.mobile-shell .home-action {
+  height: 88px;
+  justify-content: space-between;
+  padding: 14px var(--sp-4);
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-surface));
+  color: var(--text-primary);
+  font-size: 15px;
+}
+
+.mobile-shell .home-action:active {
+  background: var(--bg-hover);
+}
+
+.mobile-shell .home-action-icon {
+  color: var(--text-secondary);
+}
+
+/* The tree sizes itself from a ResizeObserver that starts at 240px. In the
+   side panel WebKit can skip the first real measurement (the panel is
+   off-screen when the tree mounts), which left every row stopping at 60% of
+   the width with its "…" button floating mid-panel. The rows are 100% of this
+   box, so pinning the box to the panel fixes them all. */
+.mobile-shell .filetree-scroll {
+  width: 100% !important;
+}
+
+/* The UI font's tabular figures are wide and its tabular comma has a full
+   digit's advance, so "1,011" read as "1 , 011". Proportional figures here. */
+.mobile-shell .workspace-status-bar {
+  font-variant-numeric: normal;
+}
+
+/* Home and the note paint the surface colour, but the shell under them (the
+   strip left for the home indicator, the bar's backdrop) painted the app
+   colour: a band across the bottom wherever a palette tells the two apart. */
+.mobile-shell.compact {
+  background: var(--bg-surface);
+}
+
+/* Phone side panel: Home, Tasks, Calendar, Workflows and Graph as one row of
+   icons at the bottom, above the vault. */
+.mobile-drawer .mobile-view-icons {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  gap: 0;
+  margin: 0;
+  padding: var(--sp-2) var(--sp-4);
+  border-top: 1px solid var(--border);
+}
+
+.mobile-view-icon {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+
+.mobile-view-icon svg {
+  width: 22px;
+  height: 22px;
+}
+
+.mobile-view-icon.on {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.mobile-drawer-head {
+  padding-left: 12px;
+}
+
+/* A full-screen view (Tasks, Calendar, Workflows, Graph) under the floating
+   bar: the same fixed-height box a panel gets everywhere else. */
+.mobile-view-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.mobile-view-body > .mobile-panel-body {
+  flex: 1;
+}
+
+.mobile-bar-title.floating-title {
+  padding-left: 6px;
+}

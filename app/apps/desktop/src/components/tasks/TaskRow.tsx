@@ -19,6 +19,19 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { PRIORITY_MARKERS, type PlainDate, type Task } from "../../lib/tasks";
 import { noteLabel } from "../../lib/notePath";
 
+/**
+ * A task's text as a reader sees it: `[[Note]]` shows as "Note" and
+ * `[[Note|label]]` as "label", the way the editor's live preview draws them,
+ * rather than with the raw brackets.
+ */
+export function taskDisplayText(text: string): string {
+  return text.replace(/\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/g, (_m, target: string, label?: string) => {
+    if (label) return label.trim();
+    const name = target.split("#")[0].split("/").pop() ?? target;
+    return name.replace(/\.md$/i, "").trim() || target;
+  });
+}
+
 export interface TaskRowProps {
   task: Task;
   focused: boolean;
@@ -144,7 +157,7 @@ export function TaskRow({
         >
           {CHECKBOX_GLYPH[task.status]}
         </button>
-        <span className="task-text">{task.text}</span>
+        <span className="task-text">{taskDisplayText(task.text)}</span>
       </div>
       <div className="task-meta">
         {task.due && <span className="task-due">📅 {task.due}</span>}

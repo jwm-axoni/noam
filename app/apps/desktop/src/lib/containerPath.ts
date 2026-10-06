@@ -1,0 +1,38 @@
+/**
+ * iOS moves an app's data to a new `…/Application/<UUID>/` container on every
+ * reinstall and App Store update, so an absolute path saved by the previous
+ * install points at a folder this one cannot reach. Rust re-roots its own
+ * config (`commands.rs rebase_config_paths`); this is the same rule for the
+ * paths the UI keeps in localStorage. Keep the two in step.
+ */
+const MARK = "/Application/";
+
+/** `…/Application/<UUID>` of a path inside an app container, else null. */
+export function containerOf(path: string): string | null {
+  const i = path.indexOf(MARK);
+  if (i < 0) return null;
+  const end = path.indexOf("/", i + MARK.length);
+  return end < 0 ? path : path.slice(0, end);
+}
+
+/**
+ * A vault folder as a person would name it: an iOS container path becomes
+ * "this device › …" (the Files app calls it "On My iPhone › Noam"), and a
+ * home directory becomes `~`.
+ */
+export function displayVaultPath(path: string): string {
+  const container = containerOf(path);
+  if (container) {
+    const rest = path.slice(container.length).replace(/^\/Documents\/?/, "");
+    return rest ? `this device › ${rest.replace(/\//g, " › ")}` : "this device";
+  }
+  const m = path.match(/^(\/Users\/[^/]+|\/home\/[^/]+|C:\\Users\\[^\\]+)(.*)$/);
+  return m ? "~" + m[2] : path;
+}
+
+/** The same path under `container`; null when there is nothing to move. */
+export function rebaseIntoContainer(path: string, container: string): string | null {
+  const own = containerOf(path);
+  if (!own || own === container) return null;
+  return container + path.slice(own.length);
+}

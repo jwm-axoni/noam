@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import "../../styles/properties.css";
@@ -30,6 +31,7 @@ import {
 import { setType, subscribeTypes, typeFor } from "../../lib/frontmatter/types";
 import { useStore } from "../../store";
 import { MenuSelect } from "../MenuSelect";
+import { onMobileDevice } from "../../lib/shellMode";
 import { PropertyIcon } from "./PropertyIcons";
 import {
   DOCUMENT_ID_KEY,
@@ -60,7 +62,10 @@ import {
  */
 
 /** The new property a `⌘;` just created, so the panel can focus its name. */
-const pendingFocus = new WeakMap<EditorView, { key: string; cell: "name" | "value" }>();
+const pendingFocus = new WeakMap<EditorView, { key: string; cell: "name" | "value"; at: number }>();
+
+/** A pending focus older than this was not wanted any more (or never mounted). */
+const PENDING_FOCUS_TTL_MS = 2000;
 
 function docEntries(view: EditorView): { entries: PropEntry[]; ok: boolean } {
   const fm = findFrontmatter(view.state.doc);
@@ -88,6 +93,28 @@ function dispatch(view: EditorView, changes: SpanChange[]): void {
   });
 }
 
+/** The names `freeKey` hands out. */
+const PLACEHOLDER_NAME = /^property( \d+)?$/;
+
+/** Set by `selectPlaceholderName` so the tap's own mouseup keeps the selection. */
+const selectOnUp = { current: false };
+
+/**
+ * Select the whole name so the first keystroke replaces it. Again on the next
+ * task: iOS puts a tapped field's caret at the tap point after focus.
+ */
+function selectPlaceholderName(input: HTMLInputElement): void {
+  selectOnUp.current = true;
+  input.select();
+  setTimeout(() => {
+    if (document.activeElement === input) input.select();
+  }, 0);
+  // Not a tap (Tab, a programmatic focus): no mouseup is coming to consume it.
+  setTimeout(() => {
+    selectOnUp.current = false;
+  }, 500);
+}
+
 /** `property`, `property 2`, … — a name that is free in this note. */
 function freeKey(taken: ReadonlySet<string>): string {
   if (!taken.has("property")) return "property";
@@ -106,7 +133,7 @@ function freeKey(taken: ReadonlySet<string>): string {
  * not in the file has nowhere to live — and a pending row would have to survive
  * a widget that does not exist yet when the note has no frontmatter at all.
  */
-export function addPropertyToNote(view: EditorView): boolean {
+export function addPropertyToNote(view: EditorView, name?: string): boolean {
   if (view.state.readOnly) return false;
   const fm = findFrontmatter(view.state.doc);
   const parsed = fm ? parseFrontmatter(view.state.doc, fm) : null;
@@ -123,9 +150,13 @@ export function addPropertyToNote(view: EditorView): boolean {
     ))
   ) return false;
   const catalog = catalogSnapshot.catalog;
-  const definition = catalog?.properties.find((property) => !taken.has(property.key));
-  if (catalog && !definition) return false;
-  const key = definition?.key ?? freeKey(taken);
+  // A typed name (the phone's field) is only for free-form vaults: with a
+  // catalog the next property is the catalog's to choose.
+  const named = name?.trim();
+  if (named && (catalog || taken.has(named))) return false;
+  const definition = named ? undefined : catalog?.properties.find((property) => !taken.has(property.key));
+  if (!named && catalog && !definition) return false;
+  const key = named || definition?.key || freeKey(taken);
   const value: PropValue = definition?.type.cardinality === "many"
     ? { kind: "list", value: [] }
     : definition?.type.kind === "checkbox"
@@ -136,8 +167,107 @@ export function addPropertyToNote(view: EditorView): boolean {
     view,
     planAddProperty(view.state.doc, fm, entries, key, value),
   );
-  pendingFocus.set(view, { key, cell: definition ? "value" : "name" });
+  if (!named) pendingFocus.set(view, { key, cell: definition ? "value" : "name", at: Date.now() });
   return true;
+}
+
+/**
+ * On a phone, "Add property" opens a name field in place. iOS only raises
+ * the keyboard for a focus that happens inside the tap, and the new row's
+ * name box does not exist until the frontmatter is written, so a button that
+ * focused it afterwards never got the keyboard. The tap renders the field
+ * synchronously and focuses it in the same handler; Return adds the property
+ * and the value is a tap away. Until tapped it stays a button: a resting
+ * text input under the title took the typing that followed a title rename.
+ * Free-form vaults only: with a catalog the button picks the next property.
+ */
+export function phoneAddField(): boolean {
+  return onMobileDevice() && !getKnowledgeCatalogSnapshot().catalog;
+}
+
+export function AddPropertyField({
+  view,
+  className,
+  placeholder,
+}: {
+  view: EditorView;
+  className: string;
+  placeholder: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const [draft, setDraft] = useState("");
+  const [refused, setRefused] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const close = () => {
+    setOpen(false);
+    setDraft("");
+    setRefused(false);
+  };
+  const submit = (input: HTMLInputElement) => {
+    const name = draft.trim();
+    if (!name) {
+      input.blur();
+      return;
+    }
+    if (addPropertyToNote(view, name)) {
+      input.blur();
+    } else {
+      setRefused(true);
+    }
+  };
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className={className}
+        // Keep focus out of the note text (see the panel's + Add property).
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => {
+          flushSync(() => setOpen(true));
+          inputRef.current?.focus();
+        }}
+      >
+        {placeholder}
+      </button>
+    );
+  }
+  return (
+    <>
+      <input
+        ref={inputRef}
+        className={`${className} add-property-field`}
+        type="text"
+        value={draft}
+        placeholder="Property name"
+        aria-label="New property name"
+        aria-invalid={refused || undefined}
+        title={refused ? "This note already has a property with that name." : undefined}
+        autoComplete="off"
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
+        enterKeyHint="done"
+        onChange={(e) => {
+          setDraft(e.target.value);
+          setRefused(false);
+        }}
+        onBlur={close}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            submit(e.currentTarget);
+          } else if (e.key === "Escape") {
+            e.currentTarget.blur();
+          }
+        }}
+      />
+      {refused && (
+        <p className="add-property-warning" role="alert">
+          This note already has that property.
+        </p>
+      )}
+    </>
+  );
 }
 
 export function PropertiesPanel({
@@ -167,6 +297,7 @@ export function PropertiesPanel({
       !catalogSnapshot.loaded || catalogSnapshot.epoch !== activeEpoch
     ));
   const effectiveReadOnly = readOnly || catalogUnavailable;
+  const phoneAdd = phoneAddField();
   // The type registry lives outside React (it is per-vault, not per-note), so
   // subscribe rather than lift it into state.
   const [, bump] = useState(0);
@@ -194,9 +325,12 @@ export function PropertiesPanel({
     if (!key) return false;
     const slot = rowRefs.current.get(key);
     const el = cell === "name" ? slot?.name : slot?.value;
-    if (!el) return false;
+    // A widget's first render happens before CodeMirror attaches it to the
+    // page, and focus() on a detached field silently does nothing.
+    if (!el?.isConnected) return false;
     el.focus();
-    if (cell === "name" && slot?.name) slot.name.select();
+    if (document.activeElement !== el) return false;
+    if (cell === "name" && slot?.name) selectPlaceholderName(slot.name);
     return true;
   }, []);
 
@@ -227,9 +361,19 @@ export function PropertiesPanel({
   // A row added by `⌘;` (possibly from the title widget, before this panel
   // existed) gets its name focused and selected, so typing replaces it.
   useEffect(() => {
-    const pending = pendingFocus.get(view);
-    if (!pending) return;
-    if (focusRow(pending.key, pending.cell)) pendingFocus.delete(view);
+    let frame = 0;
+    const attempt = () => {
+      const pending = pendingFocus.get(view);
+      if (!pending) return;
+      if (Date.now() - pending.at > PENDING_FOCUS_TTL_MS) {
+        pendingFocus.delete(view);
+        return;
+      }
+      if (focusRow(pending.key, pending.cell)) pendingFocus.delete(view);
+      else frame = requestAnimationFrame(attempt);
+    };
+    attempt();
+    return () => cancelAnimationFrame(frame);
   });
 
   const move = (index: number, delta: number, cell: "name" | "value") => {
@@ -278,15 +422,22 @@ export function PropertiesPanel({
           ))}
           {!effectiveReadOnly && (!catalog || catalog.properties.some(
             (definition) => !entries.some((entry) => entry.key === definition.key),
-          )) && (
+          )) && (phoneAdd ? (
+            <AddPropertyField view={view} className="prop-add" placeholder="+ Add property" />
+          ) : (
             <button
               type="button"
               className="prop-add"
+              // The button sits inside the editor's editable host. A press
+              // there must not move focus into the note text: on iOS that
+              // focus lands after the new row's name has been focused, and
+              // the typing went into the body.
+              onMouseDown={(e) => e.preventDefault()}
               onClick={() => addPropertyToNote(view)}
             >
               + Add property
             </button>
-          )}
+          ))}
         </div>
       )}
     </div>
@@ -443,6 +594,7 @@ function PropertyRow({
     }
   };
 
+  const phone = onMobileDevice();
   const listId = `prop-keys-${entry.key.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
 
   return (
@@ -471,8 +623,24 @@ function PropertyRow({
         readOnly={readOnly || storageKeyLocked}
         disabled={readOnly || storageKeyLocked}
         aria-label={sharedDefinition ? `${sharedDefinition.name} storage key` : "Property name"}
-        list={suggestions.length > 0 ? listId : undefined}
+        // iOS draws a datalist as a popover that takes focus on the first
+        // matching keystroke, which committed a one-letter name.
+        list={suggestions.length > 0 && !phone ? listId : undefined}
+        autoCapitalize="off"
+        autoCorrect="off"
+        spellCheck={false}
         onChange={(e) => setNameDraft(e.target.value)}
+        // A new row's placeholder name is there to be typed over, also when
+        // it is tapped rather than focused for you.
+        onFocus={(e) => {
+          if (!readOnly && PLACEHOLDER_NAME.test(e.currentTarget.value)) selectPlaceholderName(e.currentTarget);
+        }}
+        onMouseUp={(e) => {
+          if (selectOnUp.current) {
+            selectOnUp.current = false;
+            e.preventDefault();
+          }
+        }}
         onBlur={commitName}
         onKeyDown={(e) => {
           if (e.key === "Enter") {
@@ -491,7 +659,7 @@ function PropertyRow({
           onCellKeyDown(e, "name");
         }}
       />
-      {suggestions.length > 0 && (
+      {suggestions.length > 0 && !phone && (
         <datalist id={listId}>
           {suggestions.map((s) => (
             <option key={s} value={s} />
@@ -648,6 +816,8 @@ function ValueControl({
       disabled={readOnly}
       aria-label={entry.key}
       list={listId}
+      autoCapitalize="off"
+      autoCorrect="off"
       onChange={(e) => setDraft(e.target.value)}
       onBlur={() => {
         if (draft !== null) commitText(draft);
@@ -752,6 +922,8 @@ function Chips({
         disabled={readOnly}
         aria-label={`Add to ${entry.key}`}
         list={listId}
+        autoCapitalize="off"
+        autoCorrect="off"
         placeholder={items.length === 0 ? "Empty" : ""}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={() => {

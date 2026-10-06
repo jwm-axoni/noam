@@ -16,6 +16,7 @@ import {
 } from "../lib/presence/usePresence";
 import * as ipc from "../lib/ipc";
 import { useStore } from "../store";
+import { useShellMode } from "../lib/shellMode";
 
 export const PRESENCE_CHANGELOG_URL = `https://${BRAND_DOMAIN}/changelog`;
 
@@ -107,7 +108,11 @@ const byName = (a: VaultPeer, b: VaultPeer) =>
   Number(a.stale) - Number(b.stale) || a.name.localeCompare(b.name);
 
 export function PresencePanel({ instanceId }: PanelBodyProps) {
-  const narrow = useMediaQuery(PRESENCE_NARROW_QUERY);
+  // A narrow desktop window shows presence in the header instead; the phone
+  // shell has no such header, so its People tab always renders.
+  const narrowWindow = useMediaQuery(PRESENCE_NARROW_QUERY);
+  const shellMode = useShellMode();
+  const narrow = narrowWindow && shellMode === "desktop";
   const peers = useStore((s) => s.vaultPresence);
   const lastLeave = useStore((s) => s.presenceLastLeave);
   const noteDocId = useOpenNoteDocId();

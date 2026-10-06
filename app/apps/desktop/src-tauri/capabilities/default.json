@@ -17,7 +17,6 @@
     },
     "dialog:default",
     "fs:default",
-    "updater:default",
     "process:default",
     {
       "identifier": "clipboard-manager:allow-write-text",

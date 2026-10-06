@@ -1286,8 +1286,14 @@ export const GraphView = forwardRef<GraphViewHandle, GraphViewProps>(function Gr
           sy = height / 2 + (sy - height / 2) * factor;
         }
         labelCtx.fillStyle = active ? S.colors.labelActive : S.colors.label;
+        // Keep a name whose node sits near a side inside the canvas: centred
+        // on the node it ran off the edge ("w to Take Smart Notes"), which a
+        // narrow phone screen hits all the time.
+        const label = labelText(n.title);
+        const half = labelCtx.measureText(label).width / 2;
+        if (half * 2 + 8 < width) sx = Math.min(Math.max(sx, half + 4), width - half - 4);
         labelCtx.fillText(
-          labelText(n.title),
+          label,
           sx,
           sy + n.radius * radiusScale * cam.k + LABEL_OFFSET_PX,
         );

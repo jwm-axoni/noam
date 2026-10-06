@@ -18,6 +18,8 @@ export interface ActiveNote {
   insert: (md: string) => boolean;
   /** Put the caret on a 0-based line and scroll it into view. */
   revealLine: (line: number) => boolean;
+  /** Put the caret at the end of the note and focus it. */
+  focusEnd?: () => boolean;
   /** Apply one presentation frontmatter patch through the live editor. */
   setPresentation: (patch: Record<string, unknown>) => boolean;
   /**
@@ -81,6 +83,14 @@ export function insertIntoActiveNote(md: string): boolean {
  */
 export function revealLineInActiveNote(path: string, line: number): boolean {
   return current?.path === path ? current.revealLine(line) : false;
+}
+
+/**
+ * Focus the open note with the caret at its end: a tap on the blank page
+ * under a short note, which lies outside CodeMirror's own content.
+ */
+export function focusActiveNoteEnd(): boolean {
+  return current?.focusEnd?.() ?? false;
 }
 
 export function setActiveNotePresentation(
