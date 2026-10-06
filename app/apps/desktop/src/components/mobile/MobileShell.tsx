@@ -65,7 +65,6 @@ function Icon({ children, size = 22 }: { children: ReactNode; size?: number }) {
 const ICON_HOME = <path d="M4 11l8-7 8 7v9a1 1 0 01-1 1h-5v-6h-4v6H5a1 1 0 01-1-1z" />;
 const ICON_ASK = <path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />;
 const ICON_NEW_NOTE = <><path d="M12 20h8" /><path d="M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z" /></>;
-const ICON_BACK = <path d="M15 5l-7 7 7 7" />;
 const ICON_INFO = <><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></>;
 const ICON_MORE = <><circle cx="5.5" cy="12" r="1.3" fill="currentColor" /><circle cx="12" cy="12" r="1.3" fill="currentColor" /><circle cx="18.5" cy="12" r="1.3" fill="currentColor" /></>;
 const ICON_GEAR = <><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z" /></>;
@@ -304,66 +303,77 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
   const swipe = useSwipe({ onLeft: () => setDrawerOpen(false) });
   const edgeSwipe = useSwipe({ onRight: () => openDrawer(), edge: 24 });
 
+  // One top bar everywhere (Home, a note, Tasks, Calendar…): the round
+  // side-panel button, Home when away from it, and the note-actions pill. A
+  // view used to get a "< Back" bar instead, which left no way into the side
+  // panel and so no way from Tasks straight to Calendar.
+  const awayFromHome = view != null || openNote != null;
+  const topBar = (
+    <div className="mobile-bar floating">
+      <button
+        type="button"
+        className="mobile-round-btn"
+        aria-label="Open sidebar"
+        aria-expanded={drawerOpen}
+        onClick={() => openDrawer()}
+      >
+        <Icon size={20}>{ICON_SIDEBAR}</Icon>
+      </button>
+      {awayFromHome ? (
+        <button
+          type="button"
+          className="mobile-round-btn"
+          aria-label="Home"
+          onClick={() => {
+            setView(null);
+            useStore.getState().closeNote();
+          }}
+        >
+          <Icon size={20}>{ICON_HOME}</Icon>
+        </button>
+      ) : null}
+      {view ? (
+        <span className="mobile-bar-title floating-title">{panelRegistry[view].label}</span>
+      ) : null}
+      <span className="mobile-bar-spacer" />
+      <div className="mobile-pill">
+        <button
+          type="button"
+          className="mobile-icon-btn"
+          aria-label="New note"
+          onClick={() => {
+            holdKeyboard();
+            void useStore.getState().createNoteIn("").then((path) => {
+              if (!path) releaseKeyboard();
+            });
+          }}
+        >
+          <Icon size={20}>{ICON_NEW_NOTE}</Icon>
+        </button>
+        <button type="button" className="mobile-icon-btn" aria-label="Ask" onClick={() => openSheet("ask-sheet")}>
+          <Icon size={20}>{ICON_ASK}</Icon>
+        </button>
+        <button type="button" className="mobile-icon-btn" aria-label="More" onClick={() => openSheet("more")}>
+          <Icon size={20}>{ICON_MORE}</Icon>
+        </button>
+      </div>
+    </div>
+  );
+
   let body: ReactNode;
   if (view) {
     body = (
       <>
-        <div className="mobile-bar">
-          <button type="button" className="mobile-icon-btn with-label" onClick={() => setView(null)}>
-            <Icon>{ICON_BACK}</Icon>Back
-          </button>
-          <span className="mobile-bar-title">{panelRegistry[view].label}</span>
-          <span className="mobile-bar-spacer" />
+        {topBar}
+        <div className="mobile-view-body" {...edgeSwipe}>
+          <PanelBody type={view} {...shared} onRequestClose={() => setView(null)} />
         </div>
-        <PanelBody type={view} {...shared} onRequestClose={() => setView(null)} />
       </>
     );
   } else {
     body = (
       <>
-        <div className="mobile-bar floating">
-          <button
-            type="button"
-            className="mobile-round-btn"
-            aria-label="Open sidebar"
-            aria-expanded={drawerOpen}
-            onClick={() => openDrawer()}
-          >
-            <Icon size={20}>{ICON_SIDEBAR}</Icon>
-          </button>
-          {openNote ? (
-            <button
-              type="button"
-              className="mobile-round-btn"
-              aria-label="Home"
-              onClick={() => useStore.getState().closeNote()}
-            >
-              <Icon size={20}>{ICON_HOME}</Icon>
-            </button>
-          ) : null}
-          <span className="mobile-bar-spacer" />
-          <div className="mobile-pill">
-            <button
-              type="button"
-              className="mobile-icon-btn"
-              aria-label="New note"
-              onClick={() => {
-                holdKeyboard();
-                void useStore.getState().createNoteIn("").then((path) => {
-                  if (!path) releaseKeyboard();
-                });
-              }}
-            >
-              <Icon size={20}>{ICON_NEW_NOTE}</Icon>
-            </button>
-            <button type="button" className="mobile-icon-btn" aria-label="Ask" onClick={() => openSheet("ask-sheet")}>
-              <Icon size={20}>{ICON_ASK}</Icon>
-            </button>
-            <button type="button" className="mobile-icon-btn" aria-label="More" onClick={() => openSheet("more")}>
-              <Icon size={20}>{ICON_MORE}</Icon>
-            </button>
-          </div>
-        </div>
+        {topBar}
         <div className="mobile-document" {...edgeSwipe} onClick={focusNoteFromBlank}>
           {document}
         </div>

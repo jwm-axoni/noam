@@ -141,7 +141,11 @@ describe("MobileShell, compact (iPhone, folded Duo)", () => {
     for (const label of ["Search", "Graph", "Workflows", "Tasks", "Calendar", "Settings"]) button(label);
     await click("Graph");
     expect(mounted()).toEqual(["graph"]);
-    await click("Back");
+    // A view keeps the side-panel button, so Graph → Calendar needs no detour.
+    await click("Open sidebar");
+    await click("Calendar");
+    expect(mounted()).toEqual(["calendar"]);
+    await click("Home");
     expect(host.querySelector("[data-document]")).not.toBeNull();
   });
 
