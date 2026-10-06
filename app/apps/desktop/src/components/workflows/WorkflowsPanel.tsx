@@ -171,6 +171,8 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
 
   return (
     <div className="workflows-panel" aria-label="Workflows">
+      {/* With no workflows yet the empty state below says the same thing. */}
+      {(!phone || workflows.length > 0) && (
       <div className="workflows-intro">
         <p className="workflows-intro-copy">
           A workflow is an ordinary note under {DEFAULT_WORKFLOWS_FOLDER}/.{" "}
@@ -184,6 +186,7 @@ export function WorkflowsPanel({ vaultKey, vaultEpoch }: PanelBodyProps) {
           )}
         </p>
       </div>
+      )}
       <div className="workflows-toolbar" role="group" aria-label="Workflow actions">
         <button
           type="button"

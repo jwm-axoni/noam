@@ -201,15 +201,15 @@
   color: var(--text-muted, var(--text));
 }
 
-/* Phone: the filter collapses to one tappable line. */
+/* Phone: the filter collapses to one tappable line, flush with the list. */
 .tasks-filter-summary {
   display: flex;
   align-items: center;
   gap: var(--sp-2);
-  width: calc(100% - 2 * var(--sp-4));
+  width: 100%;
   min-height: 44px;
-  margin: var(--sp-2) var(--sp-4);
-  padding: 0 var(--sp-4);
+  margin: 0 0 var(--sp-2);
+  padding: 0 var(--sp-3);
   border: 0;
   border-radius: 12px;
   background: color-mix(in srgb, var(--text-primary) 6%, var(--bg-surface));
@@ -227,16 +227,4 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-
-.tasks-filter-done {
-  align-self: flex-end;
-  min-height: 36px;
-  margin: 0 var(--sp-4) var(--sp-2);
-  padding: 0 var(--sp-4);
-  border: 0;
-  border-radius: 10px;
-  background: var(--bg-hover);
-  color: var(--text-primary);
-  font-size: 15px;
 }

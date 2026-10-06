@@ -217,8 +217,16 @@ export function TasksPanel({ vaultEpoch, onOpenNote }: PanelBodyProps) {
             }
           }}
         />
-        <button type="button" className="tasks-query-apply" onClick={applyDraft}>
-          Apply
+        {/* On a phone the one button applies AND folds the editor away. */}
+        <button
+          type="button"
+          className="tasks-query-apply"
+          onClick={() => {
+            applyDraft();
+            if (phone) setEditingFilter(false);
+          }}
+        >
+          {phone ? "Done" : "Apply"}
         </button>
       </div>
 
@@ -228,11 +236,6 @@ export function TasksPanel({ vaultEpoch, onOpenNote }: PanelBodyProps) {
         onApply={(query) => void setFilter(query)}
         onError={setNotice}
       />
-      {phone && (
-        <button type="button" className="tasks-filter-done" onClick={() => { applyDraft(); setEditingFilter(false); }}>
-          Done
-        </button>
-      )}
       </>
       )}
 
