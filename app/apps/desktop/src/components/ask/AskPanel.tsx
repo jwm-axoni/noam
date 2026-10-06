@@ -14,6 +14,8 @@ import type { PanelBodyProps } from "../../layout/panelRegistry";
 import { askKey, createAnthropicBackend, type AskBackend } from "../../lib/ask/backend";
 import { loadChoice, resolveChoice, saveChoice, type AskBackendChoice } from "../../lib/ask/choice";
 import { createLocalAgentBackend, LOCAL_AGENT_NAMES } from "../../lib/ask/localAgents";
+import { applyAction, describeAction, type AskAction } from "../../lib/ask/actions";
+import { createActionHost } from "../../lib/ask/actionHost";
 import { createVaultToolHost, gatherAskContext, liveEditorNote, watchVaultForAsk } from "../../lib/ask/context";
 import { splitWikilinks, type AskMode } from "../../lib/ask/prompt";
 import { caretProposal, type AskProposal } from "../../lib/ask/proposals";
@@ -38,6 +40,10 @@ watchVaultForAsk(() => {
   stopAsking();
   useAskStore.getState().resetForVault();
 });
+
+// Accepting a vault action writes through the same paths the sidebar uses,
+// pinned to the vault open at that moment.
+useAskStore.getState().setActionRunner((a) => applyAction(createActionHost(), a));
 
 // The API path can look things up across the vault; the local agents run as
 // plain text and only see the context they are handed.
@@ -232,6 +238,48 @@ function ProposalRow({ p }: { p: AskProposal }) {
   );
 }
 
+const PREVIEW_CHARS = 600;
+
+function ActionRow({ a }: { a: AskAction }) {
+  const acceptAction = useAskStore((s) => s.acceptAction);
+  const rejectAction = useAskStore((s) => s.rejectAction);
+  const applying = useAskStore((s) => s.applying.includes(a.id));
+  const { verb, target } = describeAction(a);
+  const preview =
+    a.kind === "edit_note"
+      ? { before: a.anchor, after: a.mode === "replace" ? a.replacement : a.anchor + a.replacement }
+      : a.kind === "create_note" && a.content.trim()
+        ? { before: "", after: a.content.length > PREVIEW_CHARS ? `${a.content.slice(0, PREVIEW_CHARS)}…` : a.content }
+        : null;
+  return (
+    <li className={`ask-proposal ask-proposal--${a.state}`}>
+      <div className="ask-proposal-head">
+        <span className="ask-proposal-title">{a.title}</span>
+        <span className="ask-badge">{applying ? "Applying…" : a.error ? "Not applied" : STATE_LABEL[a.state]}</span>
+      </div>
+      <p className="ask-action-target">
+        <span className="ask-action-verb">{verb}</span> {target}
+      </p>
+      {preview && (
+        <div className="ask-proposal-diff">
+          <DiffText before={preview.before} after={preview.after} />
+        </div>
+      )}
+      {a.error && <p className="ask-muted">{a.error}</p>}
+      {a.state === "pending" && (
+        <div className="ask-proposal-actions">
+          <button type="button" className="ask-btn" disabled={applying} onClick={() => rejectAction(a.id)}>
+            Reject
+          </button>
+          <button type="button" className="ask-btn ask-btn--accept" disabled={applying} onClick={() => void acceptAction(a.id)}>
+            {a.error ? "Try again" : "Accept"}
+          </button>
+        </div>
+      )}
+    </li>
+  );
+}
+
 function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: (path: string) => void; deps: AskDeps }) {
   const proposals = useAskStore((s) => s.proposals);
   const busy = useAskStore((s) => s.busy);
@@ -242,12 +290,23 @@ function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: 
     () => (turn.proposalIds ?? []).map((id) => proposals.find((p) => p.id === id)).filter((p): p is AskProposal => !!p),
     [turn.proposalIds, proposals],
   );
-  const pending = mine.filter((p) => p.state === "pending");
+  const actions = useAskStore((s) => s.actions);
+  const myActions = useMemo(
+    () => (turn.actionIds ?? []).map((id) => actions.find((a) => a.id === id)).filter((a): a is AskAction => !!a),
+    [turn.actionIds, actions],
+  );
+  // Suggestions first, then vault actions, each in the order proposed: Accept
+  // all runs them in exactly this order.
+  const pending = [
+    ...mine.filter((p) => p.state === "pending").map((p) => p.id),
+    ...myActions.filter((a) => a.state === "pending").map((a) => a.id),
+  ];
+  const changes = mine.length + myActions.length;
   const [copied, setCopied] = useState(false);
   const lookups = turn.lookups?.length ?? 0;
   const meta = [
-    mine.length ? `${mine.length} suggestion${mine.length === 1 ? "" : "s"}` : null,
-    lookups ? `${lookups} lookup${lookups === 1 ? "" : "s"}` : !mine.length && turn.readCount ? `read ${turn.readCount} note${turn.readCount === 1 ? "" : "s"}` : null,
+    changes ? `${changes} change${changes === 1 ? "" : "s"}` : null,
+    lookups ? `${lookups} lookup${lookups === 1 ? "" : "s"}` : !changes && turn.readCount ? `read ${turn.readCount} note${turn.readCount === 1 ? "" : "s"}` : null,
   ].filter(Boolean).join(" · ");
   const done = turn.status === "done";
   const insertAtCursor = () => {
@@ -289,21 +348,24 @@ function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: 
       </header>
       {turn.text ? <AnswerText text={turn.text} onOpenNote={onOpenNote} /> : turn.status === "streaming" ? <div className="ask-dots" aria-hidden="true"><i /><i /><i /></div> : null}
       {pending.length > 1 && (
-        <div className="ask-bulk" role="group" aria-label="All suggestions in this answer">
+        <div className="ask-bulk" role="group" aria-label="All changes in this answer">
           <span className="ask-muted">{pending.length} waiting</span>
           <span className="ask-composer-spacer" />
-          <button type="button" className="ask-btn ask-btn--ghost" onClick={() => rejectAll(pending.map((p) => p.id))}>
+          <button type="button" className="ask-btn ask-btn--ghost" onClick={() => rejectAll(pending)}>
             Reject all
           </button>
-          <button type="button" className="ask-btn ask-btn--accept" onClick={() => acceptAll(pending.map((p) => p.id))}>
+          <button type="button" className="ask-btn ask-btn--accept" onClick={() => void acceptAll(pending)}>
             Accept all
           </button>
         </div>
       )}
-      {mine.length > 0 && (
-        <ul className="ask-proposals" aria-label="Suggestions">
+      {changes > 0 && (
+        <ul className="ask-proposals" aria-label="Changes">
           {mine.map((p) => (
             <ProposalRow key={p.id} p={p} />
+          ))}
+          {myActions.map((a) => (
+            <ActionRow key={a.id} a={a} />
           ))}
         </ul>
       )}

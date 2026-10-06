@@ -175,7 +175,7 @@ describe("historyOf", () => {
       historyOf([t("user", "a"), t("assistant", "", "done", ["p1", "p2"]), t("user", "b"), t("assistant", "x", "error"), t("user", "c")]),
     ).toEqual([
       { role: "user", text: "a" },
-      { role: "assistant", text: "(Proposed 2 edits.)" },
+      { role: "assistant", text: "(Proposed 2 changes.)" },
     ]);
   });
 });
@@ -250,6 +250,36 @@ describe("accept / reject", () => {
     await ask("Tighten", "suggest", deps(fakeBackend({ proposals: TWO })));
     expect(applier).toHaveBeenCalledTimes(2);
     expect(useAskStore.getState().proposals.every((p) => p.state === "accepted")).toBe(true);
+    useAskStore.setState({ autoApply: false });
+  });
+
+  it("keeps vault actions as pending rows, and turns an edit of the open note into a suggestion", async () => {
+    const runner = vi.fn(async () => null);
+    useAskStore.getState().setActionRunner(runner);
+    const backend = fakeBackend({
+      actions: [
+        { kind: "create_folder", title: "Folder", parent: "", name: "Meetings" },
+        { kind: "edit_note", title: "Open note", path: "n.md", anchor: "fifty", replacement: "twenty", mode: "replace" },
+        { kind: "edit_note", title: "Other note", path: "other.md", anchor: "a", replacement: "b", mode: "replace" },
+      ],
+    });
+    await ask("Organize", "suggest", deps(backend));
+    const { proposals, actions, turns } = useAskStore.getState();
+    expect(proposals.map((p) => p.title)).toEqual(["Open note"]);
+    expect(actions.map((a) => [a.title, a.state])).toEqual([["Folder", "pending"], ["Other note", "pending"]]);
+    expect(turns[1].actionIds).toEqual(actions.map((a) => a.id));
+    expect(runner).not.toHaveBeenCalled();
+
+    await useAskStore.getState().acceptAll(actions.map((a) => a.id));
+    expect(runner.mock.calls.map((c) => (c as unknown as [{ title: string }])[0].title)).toEqual(["Folder", "Other note"]);
+    expect(useAskStore.getState().actions.every((a) => a.state === "accepted")).toBe(true);
+  });
+
+  it("reports a failed action and leaves it pending; auto-apply runs actions too", async () => {
+    useAskStore.getState().setActionRunner(async () => "Something with that name already exists.");
+    useAskStore.setState({ autoApply: true });
+    await ask("Organize", "suggest", deps(fakeBackend({ actions: [{ kind: "create_folder", title: "F", parent: "", name: "M" }] })));
+    expect(useAskStore.getState().actions[0]).toMatchObject({ state: "pending", error: "Something with that name already exists." });
     useAskStore.setState({ autoApply: false });
   });
 });

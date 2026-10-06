@@ -41,6 +41,7 @@ vi.mock("../../lib/ask/context", () => ({
   watchVaultForAsk: vi.fn(),
   createVaultToolHost: vi.fn(),
 }));
+vi.mock("../../lib/ask/actionHost", () => ({ createActionHost: vi.fn() }));
 vi.mock("../../lib/ask/backend", async (importOriginal) => {
   const real = await importOriginal<typeof import("../../lib/ask/backend")>();
   return { ...real, createAnthropicBackend: () => ({ run: h.run }) };
@@ -160,7 +161,7 @@ describe("AskPanel", () => {
     await render();
     await act(async () => button("Tighten this section").click());
     expect(h.run.mock.calls[0][0].mode).toBe("suggest");
-    expect(container.textContent).toContain("Claude · 1 suggestion");
+    expect(container.textContent).toContain("Claude · 1 change");
     const row = container.querySelector(".ask-proposal")!;
     expect(row.querySelector(".review-del")?.textContent).toContain("fifty");
     expect(row.querySelector(".review-ins")?.textContent).toContain("twenty");

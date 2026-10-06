@@ -58,6 +58,18 @@ describe("readResult", () => {
     expect(r.stopReason).toBe("tool_use");
   });
 
+  it("collects vault actions and refuses unsafe paths", () => {
+    const r = readResult(
+      message([
+        { type: "tool_use", id: "1", name: "create_folder", input: { title: "t", parent: "", name: "Meetings" } },
+        { type: "tool_use", id: "2", name: "move_path", input: { title: "t", from: "a.md", to: "../outside.md" } },
+        { type: "tool_use", id: "3", name: "edit_note", input: { title: "t", path: "x.md", anchor: "a", replacement: "b", mode: "replace" } },
+      ]),
+    );
+    expect(r.actions?.map((a) => a.kind)).toEqual(["create_folder", "edit_note"]);
+    expect(r.rejectedCalls).toBe(1);
+  });
+
   it("drops tool calls from a response cut off by max_tokens", () => {
     const r = readResult(
       message([{ type: "tool_use", id: "1", name: PROPOSE_TOOL_NAME, input: { title: "t", anchor: "a", replacement: "b", mode: "replace" } }], "max_tokens"),

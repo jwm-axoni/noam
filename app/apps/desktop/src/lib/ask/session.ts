@@ -7,6 +7,7 @@ import { describeAskError } from "./backend";
 import type { AskContext, AskMode, Turn } from "./prompt";
 import { RESOLVE_ERROR_TEXT, resolveProposal, type AskProposal } from "./proposals";
 import { useAskStore, type AskTurn } from "./store";
+import type { AskAction, AskActionInput } from "./actions";
 
 export interface AskDeps {
   backend: AskBackend;
@@ -26,6 +27,8 @@ export interface AskDeps {
 export const HISTORY_CHAR_BUDGET = 120_000;
 
 let turnSeq = 0;
+let actionSeq = 0;
+const actionId = () => `action-${Date.now().toString(36)}-${++actionSeq}`;
 const turnId = () => `turn-${Date.now().toString(36)}-${++turnSeq}`;
 
 let controller: AbortController | null = null;
@@ -46,8 +49,8 @@ export function historyOf(turns: AskTurn[], budget = HISTORY_CHAR_BUDGET): Turn[
     const q = turns[i];
     const a = turns[i + 1];
     if (q.role !== "user" || a.role !== "assistant" || a.status !== "done" || !q.text.trim()) continue;
-    const n = a.proposalIds?.length ?? 0;
-    const answer = a.text.trim() || (n ? `(Proposed ${n} edit${n === 1 ? "" : "s"}.)` : "");
+    const n = (a.proposalIds?.length ?? 0) + (a.actionIds?.length ?? 0);
+    const answer = a.text.trim() || (n ? `(Proposed ${n} change${n === 1 ? "" : "s"}.)` : "");
     if (!answer) continue;
     out.push({ role: "user", text: q.text }, { role: "assistant", text: answer });
     i++;
@@ -92,9 +95,20 @@ export async function ask(question: string, mode: AskMode, deps: AskDeps): Promi
     if (!current()) return;
     const proposals: AskProposal[] = [];
     const dropped: string[] = [];
-    if (result.proposals.length) {
+    // An edit_note aimed at the open note is an ordinary suggestion, reviewed
+    // and applied in the live editor; every other vault action waits as its own
+    // row until the person accepts it.
+    const openPath = context.note?.path ?? null;
+    const proposalInputs = [...result.proposals];
+    const actionInputs: AskActionInput[] = [];
+    for (const a of result.actions ?? []) {
+      if (a.kind === "edit_note" && openPath && a.path === openPath) {
+        proposalInputs.push({ title: a.title, anchor: a.anchor, replacement: a.replacement, mode: a.mode });
+      } else actionInputs.push(a);
+    }
+    if (proposalInputs.length) {
       const live = deps.liveNote();
-      for (const input of result.proposals) {
+      for (const input of proposalInputs) {
         if (!live) {
           dropped.push(`"${input.title}" was skipped: no note is open.`);
           continue;
@@ -111,11 +125,13 @@ export async function ask(question: string, mode: AskMode, deps: AskDeps): Promi
     if (result.rejectedCalls) dropped.push(`${result.rejectedCalls} malformed suggestion${result.rejectedCalls === 1 ? " was" : "s were"} skipped.`);
     let text = result.text;
     if (result.stopReason === "refusal") text = text || "Claude declined to answer this one.";
-    else if (!text && proposals.length === 0) text = "No answer came back.";
+    else if (!text && proposals.length === 0 && actionInputs.length === 0) text = "No answer came back.";
     if (result.stopReason === "max_tokens") text += "\n\n(The answer was cut off.)";
+    const actions: AskAction[] = actionInputs.map((a) => ({ ...a, id: actionId(), state: "pending" }));
     useAskStore.getState().addProposals(proposals);
-    patch({ text, status: "done", proposalIds: proposals.map((p) => p.id), dropped, lookups: result.lookups });
-    if (useAskStore.getState().autoApply) useAskStore.getState().acceptAll(proposals.map((p) => p.id));
+    useAskStore.getState().addActions(actions);
+    patch({ text, status: "done", proposalIds: proposals.map((p) => p.id), actionIds: actions.map((a) => a.id), dropped, lookups: result.lookups });
+    if (useAskStore.getState().autoApply) await useAskStore.getState().acceptAll([...proposals.map((p) => p.id), ...actions.map((a) => a.id)]);
   } catch (err) {
     patch({ text: describeAskError(err), status: "error" });
   } finally {

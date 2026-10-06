@@ -207,6 +207,18 @@
   color: var(--suggest-accept-fg);
 }
 
+.ask-action-target {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  overflow-wrap: anywhere;
+}
+
+.ask-action-verb {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
 .ask-proposal-diff {
   font-size: var(--fs-sm);
 }

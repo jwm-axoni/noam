@@ -33,6 +33,7 @@ import {
 } from "./prompt";
 import type { ProposalInput } from "./proposals";
 import { LocalAgentError } from "./localAgents";
+import { ACTION_TOOLS, ACTION_TOOLS_PROMPT, isActionTool, parseActionInput, type AskActionInput } from "./actions";
 import { isVaultTool, MAX_TOOL_ROUNDS, runVaultTool, VAULT_TOOLS, VAULT_TOOLS_PROMPT, type VaultToolHost } from "./vaultTools";
 
 export const ASK_KEYCHAIN_KEY = "ai:anthropic";
@@ -52,6 +53,8 @@ export interface AskRequest {
 export interface AskResult {
   text: string;
   proposals: ProposalInput[];
+  /** Vault actions (create, move, edit another note), for review. */
+  actions?: AskActionInput[];
   /** Tool calls that failed validation and were dropped. */
   rejectedCalls: number;
   stopReason: string | null;
@@ -102,12 +105,17 @@ export function askRequestParams(request: AskRequest, opts: { vaultTools?: boole
     betas: [ASK_FALLBACK_BETA],
     fallbacks: "default",
     output_config: { effort: "medium" },
-    system: opts.vaultTools ? `${SYSTEM_PROMPT}\n\n${VAULT_TOOLS_PROMPT}` : SYSTEM_PROMPT,
+    system: [SYSTEM_PROMPT, opts.vaultTools && VAULT_TOOLS_PROMPT, opts.vaultTools && request.mode === "suggest" && ACTION_TOOLS_PROMPT]
+      .filter(Boolean)
+      .join("\n\n"),
     messages: buildMessages(request.history, request.question, request.context),
   };
   const tools = [
     ...(opts.vaultTools ? VAULT_TOOLS : []),
     ...(request.mode === "suggest" ? [{ ...PROPOSE_TOOL, eager_input_streaming: true }] : []),
+    // Managing the vault needs the lookups (paths come from them), so the
+    // actions ride with the vault tools, and only in a turn that may change things.
+    ...(opts.vaultTools && request.mode === "suggest" ? ACTION_TOOLS : []),
   ];
   if (tools.length) {
     params.tools = tools;
@@ -120,6 +128,7 @@ export function askRequestParams(request: AskRequest, opts: { vaultTools?: boole
 export function readResult(message: BetaMessage): AskResult {
   let text = "";
   const proposals: ProposalInput[] = [];
+  const actions: AskActionInput[] = [];
   let rejectedCalls = 0;
   const truncated = message.stop_reason === "max_tokens";
   for (const block of message.content) {
@@ -129,9 +138,13 @@ export function readResult(message: BetaMessage): AskResult {
       const parsed = truncated ? null : parseProposalInput(block.input);
       if (parsed) proposals.push(parsed);
       else rejectedCalls++;
+    } else if (block.type === "tool_use" && isActionTool(block.name)) {
+      const parsed = truncated ? null : parseActionInput(block.name, block.input);
+      if (parsed) actions.push(parsed);
+      else rejectedCalls++;
     }
   }
-  return { text: text.trim(), proposals, rejectedCalls, stopReason: message.stop_reason ?? null };
+  return { text: text.trim(), proposals, actions, rejectedCalls, stopReason: message.stop_reason ?? null };
 }
 
 type ClientFactory = (apiKey: string) => Pick<Anthropic, "beta">;
@@ -164,7 +177,7 @@ export function createAnthropicBackend(
       const host = vaultTools?.();
       const params = askRequestParams(request, { vaultTools: !!host });
       const messages: BetaMessageParam[] = [...params.messages];
-      const total: AskResult = { text: "", proposals: [], rejectedCalls: 0, stopReason: null, lookups: [] };
+      const total: AskResult = { text: "", proposals: [], actions: [], rejectedCalls: 0, stopReason: null, lookups: [] };
       for (let round = 0; ; round++) {
         const before = total.text ? `${total.text}\n\n` : "";
         // The last allowed round may not call lookups again: it has to answer.
@@ -183,6 +196,7 @@ export function createAnthropicBackend(
         const result = readResult(message);
         total.text = before + result.text;
         total.proposals.push(...result.proposals);
+        total.actions!.push(...(result.actions ?? []));
         total.rejectedCalls += result.rejectedCalls;
         total.stopReason = result.stopReason;
         const calls = message.content.filter((b) => b.type === "tool_use");
