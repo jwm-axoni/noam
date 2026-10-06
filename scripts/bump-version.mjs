@@ -1,15 +1,20 @@
 #!/usr/bin/env node
-// Bumps the desktop app version across all four version sources, which the
+// Bumps the desktop app version across every version source, which the
 // release docs require to stay equal:
 //   app/apps/desktop/package.json
 //   app/apps/desktop/src-tauri/tauri.conf.json
 //   app/apps/desktop/src-tauri/Cargo.toml
 //   app/apps/desktop/src-tauri/Cargo.lock  (the `desktop` package entry only)
+//   app/apps/desktop/src-tauri/gen/apple/project.yml          (iOS)
+//   app/apps/desktop/src-tauri/gen/apple/desktop_iOS/Info.plist (iOS)
+// The iOS pair carries CFBundleShortVersionString and CFBundleVersion; both
+// must match or regenerating the Xcode project from project.yml rolls the
+// plist back, and a stale CFBundleVersion is rejected as a duplicate build.
 //
 // Usage:
 //   node scripts/bump-version.mjs [--bump patch|minor|major] [--to X.Y.Z] [--check]
 //
-// --check exits 0 when all four sources agree, 1 otherwise (no writes).
+// --check exits 0 when all sources agree, 1 otherwise (no writes).
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join, dirname } from "node:path";
@@ -18,16 +23,34 @@ import { fileURLToPath } from "node:url";
 const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const desktop = join(root, "app", "apps", "desktop");
 const tauriDir = join(desktop, "src-tauri");
+const appleDir = join(tauriDir, "gen", "apple");
 
 const SOURCES = [
   join(desktop, "package.json"),
   join(tauriDir, "tauri.conf.json"),
   join(tauriDir, "Cargo.toml"),
   join(tauriDir, "Cargo.lock"),
+  join(appleDir, "project.yml"),
+  join(appleDir, "desktop_iOS", "Info.plist"),
 ];
+
+// Both iOS keys hold the version; YAML may quote the value, the plist puts
+// it in the <string> that follows the key.
+const IOS_KEYS = ["CFBundleShortVersionString", "CFBundleVersion"];
+const yamlKey = (k) => new RegExp(`(^\\s*${k}:\\s*"?)([^"\\s]+)("?\\s*$)`, "m");
+const plistKey = (k) =>
+  new RegExp(`(<key>${k}</key>\\s*<string>)([^<]+)(</string>)`);
+const iosPattern = (file) => (file.endsWith(".yml") ? yamlKey : plistKey);
 
 function readVersion(file) {
   const text = readFileSync(file, "utf8");
+  if (file.endsWith(".yml") || file.endsWith(".plist")) {
+    // Both keys must agree, or the file reports no single version.
+    const found = new Set(
+      IOS_KEYS.map((k) => text.match(iosPattern(file)(k))?.[2]),
+    );
+    return found.size === 1 ? [...found][0] : undefined;
+  }
   if (file.endsWith(".json")) {
     return JSON.parse(text).version;
   }
@@ -42,6 +65,16 @@ function readVersion(file) {
 
 function writeVersion(file, version) {
   const text = readFileSync(file, "utf8");
+  if (file.endsWith(".yml") || file.endsWith(".plist")) {
+    let next = text;
+    for (const k of IOS_KEYS) {
+      const re = iosPattern(file)(k);
+      if (!re.test(next)) throw new Error(`${k} not found in ${file}`);
+      next = next.replace(re, `$1${version}$3`);
+    }
+    writeFileSync(file, next);
+    return;
+  }
   if (file.endsWith(".json")) {
     // Surgical replacement: re-serializing would reformat arrays and churn
     // the diff. The version key is unique in these files.

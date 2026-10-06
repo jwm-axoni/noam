@@ -42,13 +42,15 @@ persistent access through security-scoped bookmarks.
 
 The workflow bumps the version automatically when it runs: patch by default, or
 the minor/major bump chosen at dispatch time. The bump is applied with
-`node scripts/bump-version.mjs` to all four version sources, which must stay
+`node scripts/bump-version.mjs` to every version source, which must stay
 equal (the workflow refuses to build when they differ):
 
 - `app/apps/desktop/package.json`
 - `app/apps/desktop/src-tauri/tauri.conf.json`
 - `app/apps/desktop/src-tauri/Cargo.toml`
 - the `desktop` package entry in `Cargo.lock`
+- the iOS `CFBundleShortVersionString` and `CFBundleVersion` in
+  `src-tauri/gen/apple/project.yml` and `gen/apple/desktop_iOS/Info.plist`
 
 The workflow reads the version from `tauri.conf.json`, tags the release
 `v<version>` and names it `Noam v<version>`. The tag is created when the draft

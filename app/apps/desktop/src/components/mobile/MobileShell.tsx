@@ -160,6 +160,18 @@ function PanelBody({
   onRequestClose: () => void;
 }) {
   const activeNotePath = useStore((s) => s.openNote?.path ?? null);
+  // The dock loads history when its tab opens (App's history effect), but
+  // these `mobile:*` panels have no layout tab, so the shell loads it here.
+  const historyDocId = useStore((s) => {
+    if (type !== "history") return null;
+    const path = s.openNote?.path;
+    return path && s.syncEnabled ? (s.docIdByPath[path] ?? null) : null;
+  });
+  useEffect(() => {
+    if (!historyDocId) return;
+    void useStore.getState().openVersionPanel(historyDocId);
+    return () => useStore.getState().closeVersionPanel();
+  }, [historyDocId]);
   const Body = PANEL_COMPONENTS[type];
   return (
     <div className="mobile-panel-body" data-panel-type={type}>
@@ -535,7 +547,8 @@ function RegularShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
     setCenter(null);
   };
   const shared = { vaultKey, vaultEpoch, onOpenNote: openNoteAt };
-  const toggleRight = (type: PanelType) => setRight((cur) => (cur ? null : type));
+  // Tapping the panel already showing closes the column; any other switches to it.
+  const toggleRight = (type: PanelType) => setRight((cur) => (cur === type ? null : type));
   useOpenPanelRequests((type) => {
     const home = MOBILE_PANEL_HOMES[type].regular;
     if (home === "sidebar") {

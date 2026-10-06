@@ -63,6 +63,7 @@ import {
 import { toast } from "../lib/toast";
 import { deletePaths } from "../lib/vault/mutatePaths";
 import { onMobileDevice } from "../lib/shellMode";
+import { createNoteFromTap } from "../lib/createNoteFromTap";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { MoveToDialog } from "./MoveToDialog";
 import { AsyncButton } from "./AsyncButton";
@@ -2124,7 +2125,7 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
             title={rootFrozen ? ROOT_FROZEN_HINT : "New note"}
             aria-label="New note"
             aria-disabled={rootFrozen}
-            onClick={() => void useStore.getState().createNoteIn("")}
+            onClick={() => createNoteFromTap("")}
           >
             {ICON_NEW_NOTE}
           </button>
@@ -2382,7 +2383,7 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
           <li
             className={menuCreateBlocked ? "disabled" : undefined}
             title={menuCreateBlocked ? ROOT_FROZEN_HINT : undefined}
-            onClick={() => void useStore.getState().createNoteIn(menuDir)}
+            onClick={() => createNoteFromTap(menuDir)}
           >
             New note
           </li>
