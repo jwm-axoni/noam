@@ -2,7 +2,7 @@ name: desktop
 options:
   bundleIdPrefix: com.noam.app
   deploymentTarget:
-    iOS: 14.0
+    iOS: 15.0
 fileGroups: [../../src]
 configs:
   debug: debug
@@ -41,6 +41,10 @@ targets:
       properties:
         LSRequiresIPhoneOS: true
         UILaunchStoryboardName: LaunchScreen
+        # iOS 27 refuses to launch an app built with its SDK that has no scene
+        # manifest; tao then uses its own scene delegate.
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
         NSMicrophoneUsageDescription: Noam uses your microphone only while you hold the talk button, to broadcast live audio to your vault. Nothing is recorded or stored.
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:

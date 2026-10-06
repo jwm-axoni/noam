@@ -46,6 +46,9 @@
       "minimumSystemVersion": "10.15",
       "entitlements": "entitlements.plist",
       "signingIdentity": "-"
+    },
+    "iOS": {
+      "minimumSystemVersion": "15.0"
     }
   },
   "plugins": {
