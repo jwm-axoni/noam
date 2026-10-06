@@ -78,7 +78,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
       {
         id: "theme",
         label: "Theme",
-        description: "Use a light, dark, or system appearance on this device.",
+        description: "System follows this device.",
         keywords: ["color scheme", "light mode", "dark mode"],
       },
       {

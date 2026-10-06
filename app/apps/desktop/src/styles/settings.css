@@ -1934,3 +1934,10 @@
   background: var(--bg-hover);
   font-size: 15px;
 }
+
+/* General on a phone: the card already says what sync does, so drop the
+   lead-in above it and the hint under its button. */
+.settings-body.phone .general-settings > .muted:first-child,
+.settings-body.phone .sync-promo > .muted {
+  display: none;
+}
