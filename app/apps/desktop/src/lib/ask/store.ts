@@ -42,6 +42,17 @@ export type ProposalApplier = (p: AskProposal) => ApplyOutcome;
 /** Scrolls the editor to a proposal. Injected alongside the applier. */
 export type ProposalRevealer = (p: AskProposal) => boolean;
 
+/** Device-local: whether Ask's suggestions apply themselves as they arrive. */
+export const AUTO_APPLY_STORAGE_KEY = "noam.ask.autoApply";
+
+function loadAutoApply(): boolean {
+  try {
+    return localStorage.getItem(AUTO_APPLY_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export const STALE_TEXT = "The text it targets changed, so it was not applied.";
 export const UNAVAILABLE_TEXT = "Open the note it belongs to (and make sure it is editable) to accept it.";
 
@@ -68,6 +79,12 @@ interface AskStore {
   generation: number;
   /** The proposal Review should make active ("Open in Review" on one pill). */
   reviewRequest: { id: string; tick: number } | null;
+  /**
+   * Accept every suggestion the moment it arrives. Off by default and per
+   * device. An accept is still an ordinary editor transaction, so it stays
+   * undoable and reaches teammates exactly like typing.
+   */
+  autoApply: boolean;
 
   setMode: (mode: AskMode) => void;
   setDraft: (draft: string) => void;
@@ -82,6 +99,10 @@ interface AskStore {
   addProposals: (proposals: AskProposal[]) => void;
   accept: (id: string) => ApplyOutcome | null;
   reject: (id: string) => void;
+  /** Accept these in order; the ones that can't apply say why, as one accept does. */
+  acceptAll: (ids: readonly string[]) => void;
+  rejectAll: (ids: readonly string[]) => void;
+  setAutoApply: (on: boolean) => void;
   clearNotice: () => void;
   reset: () => void;
   /** Another vault opened: reset AND drop the unsent draft, which may quote the old vault. */
@@ -104,6 +125,7 @@ export const useAskStore = create<AskStore>((set, get) => ({
   acceptFailure: null,
   generation: 0,
   reviewRequest: null,
+  autoApply: loadAutoApply(),
 
   setMode: (mode) => set({ mode }),
   setDraft: (draft) => set({ draft }),
@@ -157,6 +179,23 @@ export const useAskStore = create<AskStore>((set, get) => ({
     set((s) => ({
       proposals: s.proposals.map((x) => (x.id === id && x.state === "pending" ? { ...x, state: "rejected" } : x)),
     })),
+
+  acceptAll: (ids) => {
+    // One at a time through `accept`, so an insert's siblings keep following
+    // it and a stale one is reported rather than silently skipped.
+    for (const id of ids) get().accept(id);
+  },
+  rejectAll: (ids) => {
+    for (const id of ids) get().reject(id);
+  },
+  setAutoApply: (on) => {
+    try {
+      localStorage.setItem(AUTO_APPLY_STORAGE_KEY, on ? "1" : "0");
+    } catch {
+      // A private window: the switch still holds for this session.
+    }
+    set({ autoApply: on });
+  },
 
   clearNotice: () => set({ notice: null, acceptFailure: null }),
   reset: () =>

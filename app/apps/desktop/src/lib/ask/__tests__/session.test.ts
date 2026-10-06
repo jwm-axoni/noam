@@ -222,6 +222,36 @@ describe("accept / reject", () => {
     expect(applier).not.toHaveBeenCalled();
     expect(useAskStore.getState().proposals[0].state).toBe("rejected");
   });
+
+  const TWO = [
+    { title: "a", anchor: "fifty", replacement: "twenty", mode: "replace" as const },
+    { title: "b", anchor: "Pricing", replacement: "Cost", mode: "replace" as const },
+  ];
+
+  it("Accept all applies every pending suggestion, in order", async () => {
+    const applier = vi.fn(() => "applied" as const);
+    useAskStore.getState().bindEditor({ applier, revealer: () => true });
+    await ask("Tighten", "suggest", deps(fakeBackend({ proposals: TWO })));
+    const ids = useAskStore.getState().proposals.map((p) => p.id);
+    useAskStore.getState().acceptAll(ids);
+    expect((applier.mock.calls as unknown as [{ title: string }][]).map(([p]) => p.title)).toEqual(["a", "b"]);
+    expect(useAskStore.getState().proposals.every((p) => p.state === "accepted")).toBe(true);
+  });
+
+  it("auto-apply accepts suggestions as they arrive, and only when switched on", async () => {
+    const applier = vi.fn(() => "applied" as const);
+    useAskStore.getState().bindEditor({ applier, revealer: () => true });
+    useAskStore.setState({ autoApply: false });
+    await ask("Tighten", "suggest", deps(fakeBackend({ proposals: TWO })));
+    expect(applier).not.toHaveBeenCalled();
+
+    useAskStore.getState().reset();
+    useAskStore.setState({ autoApply: true });
+    await ask("Tighten", "suggest", deps(fakeBackend({ proposals: TWO })));
+    expect(applier).toHaveBeenCalledTimes(2);
+    expect(useAskStore.getState().proposals.every((p) => p.state === "accepted")).toBe(true);
+    useAskStore.setState({ autoApply: false });
+  });
 });
 
 describe("related-note selection", () => {

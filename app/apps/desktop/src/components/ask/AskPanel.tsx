@@ -234,10 +234,13 @@ function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: 
   const proposals = useAskStore((s) => s.proposals);
   const busy = useAskStore((s) => s.busy);
   const addProposals = useAskStore((s) => s.addProposals);
+  const acceptAll = useAskStore((s) => s.acceptAll);
+  const rejectAll = useAskStore((s) => s.rejectAll);
   const mine = useMemo(
     () => (turn.proposalIds ?? []).map((id) => proposals.find((p) => p.id === id)).filter((p): p is AskProposal => !!p),
     [turn.proposalIds, proposals],
   );
+  const pending = mine.filter((p) => p.state === "pending");
   const [copied, setCopied] = useState(false);
   const meta = mine.length
     ? `${mine.length} suggestion${mine.length === 1 ? "" : "s"}`
@@ -283,6 +286,18 @@ function AssistantCard({ turn, onOpenNote, deps }: { turn: AskTurn; onOpenNote: 
         )}
       </header>
       {turn.text ? <AnswerText text={turn.text} onOpenNote={onOpenNote} /> : turn.status === "streaming" ? <div className="ask-dots" aria-hidden="true"><i /><i /><i /></div> : null}
+      {pending.length > 1 && (
+        <div className="ask-bulk" role="group" aria-label="All suggestions in this answer">
+          <span className="ask-muted">{pending.length} waiting</span>
+          <span className="ask-composer-spacer" />
+          <button type="button" className="ask-btn ask-btn--ghost" onClick={() => rejectAll(pending.map((p) => p.id))}>
+            Reject all
+          </button>
+          <button type="button" className="ask-btn ask-btn--accept" onClick={() => acceptAll(pending.map((p) => p.id))}>
+            Accept all
+          </button>
+        </div>
+      )}
       {mine.length > 0 && (
         <ul className="ask-proposals" aria-label="Suggestions">
           {mine.map((p) => (
@@ -395,6 +410,8 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
   const notice = useAskStore((s) => s.notice);
   const clearNotice = useAskStore((s) => s.clearNotice);
   const reset = useAskStore((s) => s.reset);
+  const autoApply = useAskStore((s) => s.autoApply);
+  const setAutoApply = useAskStore((s) => s.setAutoApply);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
 
@@ -565,8 +582,8 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
             <option value={CONNECT}>Connect…</option>
           </select>
           <span className="ask-composer-spacer" />
-          <button type="button" className="ask-btn ask-btn--ghost" onClick={() => openReviewPanel()}>
-            Review
+          <button type="button" className="ask-icon" aria-label="Open Review" title="Open Review" onClick={() => openReviewPanel()}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" /><path d="M8.5 10.5l2.2 2.2 4.8-4.7" /></svg>
           </button>
           {busy ? (
             <button type="button" className="ask-send" aria-label="Stop" title="Stop" onClick={stopAsking}>
@@ -581,6 +598,11 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
       </form>
 
       <div className="ask-footer">
+        <label className="ask-toggle" title="Suggestions apply as soon as they arrive. Each one is still a normal edit you can undo.">
+          <input type="checkbox" checked={autoApply} onChange={(e) => setAutoApply(e.target.checked)} />
+          <span>Auto-apply edits</span>
+        </label>
+        <span className="ask-composer-spacer" />
         {turns.length > 0 && (
           <button type="button" className="ask-link-quiet" onClick={reset} disabled={busy}>
             Clear chat
