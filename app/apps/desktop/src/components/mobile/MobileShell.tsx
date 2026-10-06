@@ -412,37 +412,6 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
             <Icon size={20}>{ICON_SIDEBAR}</Icon>
           </button>
         </div>
-        {/* The same views list the iPad sidebar starts with. */}
-        <nav className="mobile-sidebar-nav" aria-label="Views">
-          <button
-            type="button"
-            className={`mobile-nav-row${!view && !openNote ? " on" : ""}`}
-            onClick={() => {
-              setView(null);
-              setDrawerOpen(false);
-              useStore.getState().closeNote();
-            }}
-          >
-            <span className="mobile-tab-icon">
-              <Icon size={18}>{ICON_HOME}</Icon>
-            </span>
-            Home
-          </button>
-          {panelsAt("more", "compact").map((type) => (
-            <button
-              key={type}
-              type="button"
-              className={`mobile-nav-row${view === type ? " on" : ""}`}
-              onClick={() => {
-                setView(type);
-                setDrawerOpen(false);
-              }}
-            >
-              <span className="mobile-tab-icon">{panelRegistry[type].icon}</span>
-              {panelRegistry[type].label}
-            </button>
-          ))}
-        </nav>
         <Segments
           types={panelsAt("drawer", "compact")}
           active={drawerPanel}
@@ -460,6 +429,38 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
         ) : (
           <div className="mobile-panel-body" />
         )}
+        {/* The views as one row of icons, in thumb reach above the vault:
+            the files and their tools get the top of the panel. */}
+        <nav className="mobile-sidebar-nav mobile-view-icons" aria-label="Views">
+          <button
+            type="button"
+            className={`mobile-view-icon${!view && !openNote ? " on" : ""}`}
+            aria-label="Home"
+            aria-current={!view && !openNote ? "page" : undefined}
+            onClick={() => {
+              setView(null);
+              setDrawerOpen(false);
+              useStore.getState().closeNote();
+            }}
+          >
+            <Icon size={22}>{ICON_HOME}</Icon>
+          </button>
+          {panelsAt("more", "compact").map((type) => (
+            <button
+              key={type}
+              type="button"
+              className={`mobile-view-icon${view === type ? " on" : ""}`}
+              aria-label={panelRegistry[type].label}
+              aria-current={view === type ? "page" : undefined}
+              onClick={() => {
+                setView(type);
+                setDrawerOpen(false);
+              }}
+            >
+              {panelRegistry[type].icon}
+            </button>
+          ))}
+        </nav>
         <VaultFooter />
       </aside>
       {sheet && (
