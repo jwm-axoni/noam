@@ -57,6 +57,7 @@ import { VaultRowActions } from "./VaultRowActions";
 import { formatPrice, perLabel, UpgradeDialog } from "./UpgradeDialog";
 import { useKnownOrgIds, useLocalVaults } from "./useVaultLists";
 import type { SettingsSectionId } from "./settings/settingsRegistry";
+import { onMobileDevice } from "../lib/shellMode";
 
 export type SettingsTab =
   | "general"
@@ -1021,17 +1022,21 @@ function VaultsTab() {
                       >
                         Remove
                       </button>
-                      <button
-                        className="link-btn danger"
-                        disabled={busy}
-                        title="Delete this vault — moves its folder and all its notes to the Trash"
-                        onClick={() => {
-                          setActionError(null);
-                          setConfirmDeleteLocal(r.path);
-                        }}
-                      >
-                        Delete
-                      </button>
+                      {/* iOS can't move a vault folder to the Trash yet
+                          (`delete_vault` refuses on mobile); Remove still works. */}
+                      {!onMobileDevice() && (
+                        <button
+                          className="link-btn danger"
+                          disabled={busy}
+                          title="Delete this vault — moves its folder and all its notes to the Trash"
+                          onClick={() => {
+                            setActionError(null);
+                            setConfirmDeleteLocal(r.path);
+                          }}
+                        >
+                          Delete
+                        </button>
+                      )}
                     </VaultRowActions>
                   )}
                 </li>

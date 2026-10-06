@@ -196,6 +196,23 @@ describe("MobileShell, compact (iPhone, folded Duo)", () => {
     expect(host.querySelector('[role="dialog"]')?.getAttribute("aria-label")).toBe("Note info");
     expect(mounted()).toContain("history");
   });
+  it("loads the open note's version history when History opens", async () => {
+    const openVersionPanel = vi.fn(async () => {});
+    const closeVersionPanel = vi.fn();
+    useStore.setState({
+      openNote: { path: "Q4.md", id: null, title: "Q4" } as never,
+      syncEnabled: true,
+      docIdByPath: { "Q4.md": "doc-q4" },
+      openVersionPanel,
+      closeVersionPanel,
+    } as never);
+    await render("phone-compact");
+    await act(async () => requestMobilePanel("history"));
+    expect(mounted()).toContain("history");
+    expect(openVersionPanel).toHaveBeenCalledWith("doc-q4");
+    await click("Close");
+    expect(closeVersionPanel).toHaveBeenCalled();
+  });
 });
 
 describe("MobileShell, regular (unfolded Duo)", () => {
@@ -212,6 +229,17 @@ describe("MobileShell, regular (unfolded Duo)", () => {
     await click("Ask");
     expect(mounted()).toEqual(["files", "ask"]);
     expect(host.querySelector("[data-document]")).not.toBeNull();
+  });
+
+  it("switches the right-hand column between panels in one tap", async () => {
+    useStore.setState({ openNote: { path: "Q4.md", id: null, title: "Q4" } as never });
+    await render("phone-regular");
+    await click("Note info");
+    expect(mounted()).toEqual(["files", "backlinks"]);
+    await click("Ask");
+    expect(mounted()).toEqual(["files", "ask"]);
+    await click("Ask");
+    expect(mounted()).toEqual(["files"]);
   });
 
   it("puts Graph in place of the note, and Home brings the note area back", async () => {
