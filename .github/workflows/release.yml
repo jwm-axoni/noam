@@ -79,7 +79,9 @@ jobs:
           git add app/apps/desktop/package.json \
             app/apps/desktop/src-tauri/tauri.conf.json \
             app/apps/desktop/src-tauri/Cargo.toml \
-            app/apps/desktop/src-tauri/Cargo.lock
+            app/apps/desktop/src-tauri/Cargo.lock \
+            app/apps/desktop/src-tauri/gen/apple/project.yml \
+            app/apps/desktop/src-tauri/gen/apple/desktop_iOS/Info.plist
           git commit -m "chore(release): bump to v${{ steps.bump.outputs.version }} [skip ci]"
           git push origin HEAD:main
           # Tag the bump here: the release itself lives in noam-releases, so
