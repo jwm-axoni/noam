@@ -1,0 +1,531 @@
+//! GitHub as a vault home: the Rust half (device-flow sign-in + the vault file
+//! primitives the TS sync engine in `src/lib/github/` drives).
+//!
+//! Why the split. Talking to `api.github.com` works from the webview (it serves
+//! CORS to any origin), so the engine, the three-way planner and the merge all
+//! live in TS where vitest can exercise them. Two things cannot:
+//!
+//! * The OAuth device flow. `github.com/login/device/code` and
+//!   `/login/oauth/access_token` send no CORS headers, so the webview can't read
+//!   their answers. Those two POSTs go through `reqwest` here, and the token
+//!   lands straight in the OS keychain (`github:token`) instead of being handed
+//!   back across the IPC boundary.
+//! * Disk. The UI never touches the filesystem, and the engine needs a cheap
+//!   "what is on disk" answer: `github_list_files` returns every synced file
+//!   with its git blob SHA-1, the same id GitHub's tree API reports, so an
+//!   unchanged file is recognised without reading or uploading it.
+//!
+//! Writes and deletes are compare-and-swap on that blob id, taken under the
+//! same `note_writes` lock the editor's egest holds. The engine read a file,
+//! merged it and wants to replace it; if the editor wrote newer bytes in the
+//! meantime the write is refused and the file waits for the next pass rather
+//! than eating the user's last keystrokes.
+
+use crate::commands::{raw_frame, require_vault_at};
+use crate::error::{AppError, AppResult};
+use crate::state::AppState;
+use crate::vault::{is_allowed_file, is_ignored_name, rel_path_is_ignored, resolve_in_vault};
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
+use tauri::State;
+
+/// Keychain key for the GitHub user token (service `com.noam.app`). One GitHub
+/// account per device; every linked vault uses it.
+pub const TOKEN_KEY: &str = "github:token";
+
+/// Git's object id for a blob: SHA-1 over `"blob <len>\0"` + the bytes. This is
+/// what `GET /repos/{o}/{r}/git/trees/{sha}` reports per file.
+pub fn git_blob_sha(bytes: &[u8]) -> String {
+    let mut h = Sha1::new();
+    h.update(format!("blob {}\0", bytes.len()).as_bytes());
+    h.update(bytes);
+    h.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Is this vault-relative path one GitHub sync may read, write or delete?
+/// Exactly the files the sidebar surfaces: no ignored segment (`.context`,
+/// `.git`, dotfiles, `node_modules`, …) and an extension on the file-type
+/// contract. Anything else in the repo is left alone on both sides.
+pub fn is_syncable_rel(rel: &str) -> bool {
+    if rel.is_empty() || rel.starts_with('/') || rel.contains('\\') {
+        return false;
+    }
+    if rel
+        .split('/')
+        .any(|s| s.is_empty() || s == "." || s == "..")
+    {
+        return false;
+    }
+    if rel_path_is_ignored(rel) {
+        return false;
+    }
+    let name = rel.rsplit('/').next().unwrap_or(rel);
+    is_allowed_file(name)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct SyncFile {
+    pub path: String,
+    pub size: u64,
+    pub sha: String,
+}
+
+/// `(size, mtime)` → blob sha, keyed by absolute path. Hashing every file on
+/// every pass is the dominant cost on a big vault; a file whose size and mtime
+/// are unchanged has the same bytes for our purposes.
+type ShaCache = HashMap<PathBuf, (u64, SystemTime, String)>;
+static SHA_CACHE: LazyLock<Mutex<ShaCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+fn cached_sha(abs: &Path, size: u64, mtime: Option<SystemTime>) -> AppResult<String> {
+    if let Some(mtime) = mtime {
+        if let Some((s, m, sha)) = SHA_CACHE.lock().unwrap().get(abs) {
+            if *s == size && *m == mtime {
+                return Ok(sha.clone());
+            }
+        }
+    }
+    let bytes = std::fs::read(abs)?;
+    let sha = git_blob_sha(&bytes);
+    if let Some(mtime) = mtime {
+        SHA_CACHE
+            .lock()
+            .unwrap()
+            .insert(abs.to_path_buf(), (bytes.len() as u64, mtime, sha.clone()));
+    }
+    Ok(sha)
+}
+
+/// Walk the vault and list every syncable file with its blob sha.
+pub fn list_files(vault: &Path) -> AppResult<Vec<SyncFile>> {
+    let mut out = Vec::new();
+    let walker = walkdir::WalkDir::new(vault)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| e.depth() == 0 || !is_ignored_name(&e.file_name().to_string_lossy()));
+    for entry in walker {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(_) => continue,
+        };
+        if !entry.file_type().is_file() {
+            continue;
+        }
+        let Ok(rel) = entry.path().strip_prefix(vault) else {
+            continue;
+        };
+        let rel = rel
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy().into_owned())
+            .collect::<Vec<_>>()
+            .join("/");
+        if !is_syncable_rel(&rel) {
+            continue;
+        }
+        let meta = entry.metadata().map_err(|e| AppError::new(e.to_string()))?;
+        let sha = cached_sha(entry.path(), meta.len(), meta.modified().ok())?;
+        out.push(SyncFile {
+            path: rel,
+            size: meta.len(),
+            sha,
+        });
+    }
+    out.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(out)
+}
+
+/// The blob sha of whatever is at `abs` right now, or None when nothing is.
+fn current_sha(abs: &Path) -> AppResult<Option<String>> {
+    match std::fs::read(abs) {
+        Ok(bytes) => Ok(Some(git_blob_sha(&bytes))),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Compare-and-swap write. `expected` is the blob sha the caller last saw at
+/// this path, or None for "nothing should be here". Returns false (and writes
+/// nothing) when the disk moved on.
+pub fn write_file_if(
+    vault: &Path,
+    rel: &str,
+    expected: Option<&str>,
+    bytes: &[u8],
+) -> AppResult<bool> {
+    if !is_syncable_rel(rel) {
+        return Err(AppError::new(format!("github: refusing to write {rel}")));
+    }
+    let abs = resolve_in_vault(vault, rel)?;
+    if abs.is_dir() {
+        return Err(AppError::new(format!("github: {rel} is a directory")));
+    }
+    if current_sha(&abs)?.as_deref() != expected {
+        return Ok(false);
+    }
+    crate::notefile::write_atomic_fsync(&abs, bytes)?;
+    Ok(true)
+}
+
+/// Compare-and-swap move into `.context/trash/<stamp>/`. Returns false when
+/// the file changed (or vanished) since the caller listed it.
+pub fn trash_file_if(vault: &Path, rel: &str, expected: &str, stamp: &str) -> AppResult<bool> {
+    if !is_syncable_rel(rel) {
+        return Err(AppError::new(format!("github: refusing to delete {rel}")));
+    }
+    let abs = resolve_in_vault(vault, rel)?;
+    if current_sha(&abs)?.as_deref() != Some(expected) {
+        return Ok(false);
+    }
+    crate::notefile::trash_note(vault, rel, stamp)?;
+    Ok(true)
+}
+
+// ---- Tauri commands: disk -------------------------------------------------
+
+#[tauri::command]
+pub async fn github_list_files(
+    state: State<'_, AppState>,
+    expected_epoch: Option<u64>,
+) -> AppResult<Vec<SyncFile>> {
+    let (vault, _) = require_vault_at(&state, expected_epoch)?;
+    tauri::async_runtime::spawn_blocking(move || list_files(&vault))
+        .await
+        .map_err(|e| AppError::new(format!("github: list files: {e}")))?
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct WriteMeta {
+    rel_path: String,
+    expected_sha: Option<String>,
+    expected_epoch: Option<u64>,
+}
+
+#[tauri::command]
+pub fn github_write_file(
+    state: State<'_, AppState>,
+    request: tauri::ipc::Request<'_>,
+) -> AppResult<bool> {
+    let (meta, bytes) = raw_frame::<WriteMeta>(request.body())?;
+    let (vault, _) = require_vault_at(&state, meta.expected_epoch)?;
+    let _write_guard = state.note_writes.lock().unwrap();
+    write_file_if(&vault, &meta.rel_path, meta.expected_sha.as_deref(), &bytes)
+}
+
+#[tauri::command]
+pub async fn github_trash_file(
+    state: State<'_, AppState>,
+    path: String,
+    expected_sha: String,
+    stamp: String,
+    expected_epoch: Option<u64>,
+) -> AppResult<bool> {
+    let (vault, index) = require_vault_at(&state, expected_epoch)?;
+    let abs = resolve_in_vault(&vault, &path)?;
+    let trashed = {
+        let _write_guard = state.note_writes.lock().unwrap();
+        trash_file_if(&vault, &path, &expected_sha, &stamp)?
+    };
+    if trashed {
+        // Same as `trash_note`: release the doc_id so a file recreated here is new.
+        index.lock().unwrap().remove_note(&vault, &abs)?;
+    }
+    Ok(trashed)
+}
+
+/// Where a vault's GitHub link + sync base live: device-local by nature (the
+/// base describes THIS folder's last agreed state), and inside `.context/` so
+/// nothing ever syncs or indexes it. The TS layer owns the JSON schema.
+const LINK_FILE: &str = ".context/github.json";
+
+#[tauri::command]
+pub async fn github_get_link(
+    state: State<'_, AppState>,
+    expected_epoch: Option<u64>,
+) -> AppResult<Option<String>> {
+    let (vault, _) = require_vault_at(&state, expected_epoch)?;
+    match std::fs::read_to_string(vault.join(LINK_FILE)) {
+        Ok(s) => Ok(Some(s)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// `None` removes the link (unlink keeps every file on both sides).
+#[tauri::command]
+pub async fn github_set_link(
+    state: State<'_, AppState>,
+    content: Option<String>,
+    expected_epoch: Option<u64>,
+) -> AppResult<()> {
+    let (vault, _) = require_vault_at(&state, expected_epoch)?;
+    let path = vault.join(LINK_FILE);
+    match content {
+        Some(c) => crate::notefile::write_atomic_fsync(&path, c.as_bytes()),
+        None => match std::fs::remove_file(&path) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        },
+    }
+}
+
+// ---- Tauri commands: device-flow sign-in ----------------------------------
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceCode {
+    #[serde(alias = "device_code")]
+    pub device_code: String,
+    #[serde(alias = "user_code")]
+    pub user_code: String,
+    #[serde(alias = "verification_uri")]
+    pub verification_uri: String,
+    #[serde(alias = "expires_in")]
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+/// One poll's outcome. `status` is `done` (token stored in the keychain),
+/// `pending`, `slow_down` (with the new `interval`), `expired`, `denied`, or
+/// `error` (with GitHub's message).
+#[derive(Debug, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DevicePoll {
+    pub status: String,
+    pub interval: Option<u64>,
+    pub message: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct TokenAnswer {
+    access_token: Option<String>,
+    error: Option<String>,
+    error_description: Option<String>,
+    interval: Option<u64>,
+}
+
+/// Map GitHub's access-token answer to a poll outcome, and the token to store.
+fn classify_poll(answer: TokenAnswer) -> (DevicePoll, Option<String>) {
+    let poll = |status: &str, interval: Option<u64>, message: Option<String>| DevicePoll {
+        status: status.to_string(),
+        interval,
+        message,
+    };
+    if let Some(token) = answer.access_token.filter(|t| !t.is_empty()) {
+        return (poll("done", None, None), Some(token));
+    }
+    match answer.error.as_deref() {
+        Some("authorization_pending") => (poll("pending", None, None), None),
+        Some("slow_down") => (poll("slow_down", answer.interval, None), None),
+        Some("expired_token") => (poll("expired", None, None), None),
+        Some("access_denied") => (poll("denied", None, None), None),
+        other => (
+            poll(
+                "error",
+                None,
+                Some(
+                    answer
+                        .error_description
+                        .or_else(|| other.map(str::to_string))
+                        .unwrap_or_else(|| "GitHub sent no token".to_string()),
+                ),
+            ),
+            None,
+        ),
+    }
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn http() -> AppResult<reqwest::Client> {
+    // reqwest is built with `rustls-no-provider` (the same build the updater
+    // uses), so a process-wide provider must exist. Installing twice is an
+    // Err we don't care about.
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    reqwest::Client::builder()
+        .user_agent(concat!("Noam/", env!("CARGO_PKG_VERSION")))
+        .timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| AppError::new(format!("github: http client: {e}")))
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+pub async fn github_device_start(client_id: String, scope: String) -> AppResult<DeviceCode> {
+    let res = http()?
+        .post("https://github.com/login/device/code")
+        .header("Accept", "application/json")
+        .form(&[("client_id", client_id.as_str()), ("scope", scope.as_str())])
+        .send()
+        .await
+        .map_err(|e| AppError::new(format!("github: couldn't reach github.com: {e}")))?;
+    let status = res.status();
+    let body = res
+        .text()
+        .await
+        .map_err(|e| AppError::new(format!("github: device code: {e}")))?;
+    serde_json::from_str::<DeviceCode>(&body).map_err(|_| {
+        // A bad client id, or Device Flow not enabled on the OAuth app, comes
+        // back as `{"error": …}` (sometimes with a 200).
+        let msg = serde_json::from_str::<TokenAnswer>(&body)
+            .ok()
+            .and_then(|a| a.error_description.or(a.error))
+            .unwrap_or_else(|| format!("HTTP {status}"));
+        AppError::new(format!("github: sign-in couldn't start: {msg}"))
+    })
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[tauri::command]
+pub async fn github_device_poll(client_id: String, device_code: String) -> AppResult<DevicePoll> {
+    let res = http()?
+        .post("https://github.com/login/oauth/access_token")
+        .header("Accept", "application/json")
+        .form(&[
+            ("client_id", client_id.as_str()),
+            ("device_code", device_code.as_str()),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ])
+        .send()
+        .await
+        .map_err(|e| AppError::new(format!("github: couldn't reach github.com: {e}")))?;
+    let answer: TokenAnswer = res
+        .json()
+        .await
+        .map_err(|e| AppError::new(format!("github: token answer: {e}")))?;
+    let (poll, token) = classify_poll(answer);
+    if let Some(token) = token {
+        use crate::keychain::SecretStore;
+        crate::keychain::OsKeychain.set(TOKEN_KEY, &token)?;
+    }
+    Ok(poll)
+}
+
+// Mobile: the device flow needs a CORS-free HTTP client, which is desktop-only
+// for now (reqwest rides in with the updater there). The engine itself is TS
+// and would run on iOS unchanged once sign-in does.
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command]
+pub async fn github_device_start(_client_id: String, _scope: String) -> AppResult<DeviceCode> {
+    Err(AppError::new(
+        "GitHub sign-in isn't available on this device yet",
+    ))
+}
+
+#[cfg(any(target_os = "android", target_os = "ios"))]
+#[tauri::command]
+pub async fn github_device_poll(_client_id: String, _device_code: String) -> AppResult<DevicePoll> {
+    Err(AppError::new(
+        "GitHub sign-in isn't available on this device yet",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn blob_sha_matches_git() {
+        // `printf 'hello\n' | git hash-object --stdin`
+        assert_eq!(
+            git_blob_sha(b"hello\n"),
+            "ce013625030ba8dba906f756967f9e9ca394464a"
+        );
+        // `git hash-object /dev/null`
+        assert_eq!(
+            git_blob_sha(b""),
+            "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391"
+        );
+    }
+
+    #[test]
+    fn syncable_paths() {
+        assert!(is_syncable_rel("Note.md"));
+        assert!(is_syncable_rel("a/b/Note.md"));
+        assert!(!is_syncable_rel(".context/config.json"));
+        assert!(!is_syncable_rel(".obsidian/app.json"));
+        assert!(!is_syncable_rel("a/.git/HEAD"));
+        assert!(!is_syncable_rel("node_modules/x.md"));
+        assert!(!is_syncable_rel("../x.md"));
+        assert!(!is_syncable_rel("/x.md"));
+        assert!(!is_syncable_rel("a//x.md"));
+        assert!(!is_syncable_rel("README"));
+    }
+
+    #[test]
+    fn list_skips_ignored_and_hashes() {
+        let dir = tempdir().unwrap();
+        let v = dir.path();
+        std::fs::create_dir_all(v.join("a")).unwrap();
+        std::fs::create_dir_all(v.join(".context")).unwrap();
+        std::fs::write(v.join("a/n.md"), "hello\n").unwrap();
+        std::fs::write(v.join(".context/config.json"), "{}").unwrap();
+        std::fs::write(v.join(".hidden.md"), "x").unwrap();
+        let files = list_files(v).unwrap();
+        assert_eq!(
+            files,
+            vec![SyncFile {
+                path: "a/n.md".into(),
+                size: 6,
+                sha: "ce013625030ba8dba906f756967f9e9ca394464a".into()
+            }]
+        );
+    }
+
+    #[test]
+    fn write_is_compare_and_swap() {
+        let dir = tempdir().unwrap();
+        let v = dir.path();
+        // Create: only when nothing is there.
+        assert!(write_file_if(v, "d/n.md", None, b"one").unwrap());
+        assert!(!write_file_if(v, "d/n.md", None, b"two").unwrap());
+        let one = git_blob_sha(b"one");
+        assert!(!write_file_if(v, "d/n.md", Some("deadbeef"), b"two").unwrap());
+        assert!(write_file_if(v, "d/n.md", Some(&one), b"two").unwrap());
+        assert_eq!(std::fs::read(v.join("d/n.md")).unwrap(), b"two");
+        assert!(write_file_if(v, ".context/x.md", None, b"x").is_err());
+    }
+
+    #[test]
+    fn trash_is_compare_and_swap() {
+        let dir = tempdir().unwrap();
+        let v = dir.path();
+        std::fs::write(v.join("n.md"), "body").unwrap();
+        assert!(!trash_file_if(v, "n.md", "deadbeef", "s1").unwrap());
+        assert!(v.join("n.md").exists());
+        assert!(trash_file_if(v, "n.md", &git_blob_sha(b"body"), "s1").unwrap());
+        assert!(!v.join("n.md").exists());
+        assert!(v.join(".context/trash/s1/n.md").exists());
+    }
+
+    #[test]
+    fn poll_answers() {
+        let a = |json: &str| classify_poll(serde_json::from_str(json).unwrap());
+        assert_eq!(
+            a(r#"{"access_token":"t","token_type":"bearer"}"#)
+                .1
+                .as_deref(),
+            Some("t")
+        );
+        assert_eq!(
+            a(r#"{"error":"authorization_pending"}"#).0.status,
+            "pending"
+        );
+        let slow = a(r#"{"error":"slow_down","interval":10}"#).0;
+        assert_eq!(
+            (slow.status.as_str(), slow.interval),
+            ("slow_down", Some(10))
+        );
+        assert_eq!(a(r#"{"error":"expired_token"}"#).0.status, "expired");
+        assert_eq!(a(r#"{"error":"access_denied"}"#).0.status, "denied");
+        let bad = a(r#"{"error":"incorrect_client_credentials","error_description":"nope"}"#).0;
+        assert_eq!(
+            (bad.status.as_str(), bad.message.as_deref()),
+            ("error", Some("nope"))
+        );
+    }
+}

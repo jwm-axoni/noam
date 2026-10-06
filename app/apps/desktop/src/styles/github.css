@@ -1,0 +1,115 @@
+/* Settings → GitHub (components/settings/GithubSettings.tsx). Built on the
+   Import / Export page's io-* blocks; only what that page lacks lives here. */
+
+.github-account {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.github-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+}
+
+.github-account-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+}
+
+.github-code {
+  margin: var(--sp-3) 0;
+  padding: var(--sp-3) var(--sp-4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 22px;
+  letter-spacing: 0.18em;
+  text-align: center;
+  user-select: all;
+}
+
+.github-linked {
+  color: var(--text-primary);
+  font-size: var(--fs-md);
+}
+
+.github-linked a {
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.github-linked a:hover {
+  text-decoration: underline;
+}
+
+.github-status {
+  margin-top: var(--sp-1);
+}
+
+.github-create {
+  display: flex;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0;
+}
+
+.github-create input,
+.github-search {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  box-sizing: border-box;
+}
+
+.github-repos {
+  max-height: 280px;
+  margin: var(--sp-2) 0 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  list-style: none;
+}
+
+.github-repos li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+
+.github-repos li:last-child {
+  border-bottom: none;
+}
+
+.github-repo-name {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.github-badge {
+  margin-left: var(--sp-2);
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  color: var(--text-tertiary);
+  font-size: var(--fs-xs);
+}
+
+.github-team-note {
+  color: var(--text-secondary);
+}

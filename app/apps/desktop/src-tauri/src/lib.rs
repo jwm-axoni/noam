@@ -7,6 +7,7 @@ pub mod attachments;
 mod commands;
 mod error;
 mod identity;
+pub mod github;
 pub mod import_export;
 pub mod index;
 pub mod keychain;
@@ -214,6 +215,13 @@ pub fn run() {
             agents::cancel_local_agent,
             oauth::google_oauth_listen,
             oauth::google_oauth_await,
+            github::github_list_files,
+            github::github_write_file,
+            github::github_trash_file,
+            github::github_device_start,
+            github::github_device_poll,
+            github::github_get_link,
+            github::github_set_link,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

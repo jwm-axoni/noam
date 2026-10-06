@@ -887,6 +887,65 @@ export const keychainGet = (serviceKey: string) =>
 export const keychainDelete = (serviceKey: string) =>
   invoke<void>("keychain_delete", { serviceKey });
 
+// ---- GitHub vault sync (src-tauri/src/github.rs; engine in lib/github) -----
+// The device-flow token goes straight from Rust into the keychain under
+// `github:token`; the engine reads it back with `keychainGet`.
+
+export interface GithubSyncFile {
+  path: string;
+  size: number;
+  /** Git blob SHA-1, the id GitHub's tree API reports. */
+  sha: string;
+}
+export interface GithubDeviceCode {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+export interface GithubDevicePoll {
+  status: "done" | "pending" | "slow_down" | "expired" | "denied" | "error";
+  interval: number | null;
+  message: string | null;
+}
+
+export const githubListFiles = (expectedEpoch?: VaultEpoch) =>
+  invoke<GithubSyncFile[]>("github_list_files", { expectedEpoch: expectedEpoch ?? null });
+/** Compare-and-swap write: refused (false) unless the file's blob sha is
+ *  still `expectedSha` (null = the file must not exist). */
+export const githubWriteFile = (
+  relPath: string,
+  expectedSha: string | null,
+  bytes: Uint8Array,
+  expectedEpoch?: VaultEpoch,
+) =>
+  invoke<boolean>(
+    "github_write_file",
+    frame({ relPath, expectedSha, expectedEpoch: expectedEpoch ?? null }, bytes),
+  );
+/** Compare-and-swap move into `.context/trash/<stamp>/`. */
+export const githubTrashFile = (
+  path: string,
+  expectedSha: string,
+  stamp: string,
+  expectedEpoch?: VaultEpoch,
+) =>
+  invoke<boolean>("github_trash_file", {
+    path,
+    expectedSha,
+    stamp,
+    expectedEpoch: expectedEpoch ?? null,
+  });
+export const githubGetLink = (expectedEpoch?: VaultEpoch) =>
+  invoke<string | null>("github_get_link", { expectedEpoch: expectedEpoch ?? null });
+export const githubSetLink = (content: string | null, expectedEpoch?: VaultEpoch) =>
+  invoke<void>("github_set_link", { content, expectedEpoch: expectedEpoch ?? null });
+export const githubDeviceStart = (clientId: string, scope: string) =>
+  invoke<GithubDeviceCode>("github_device_start", { clientId, scope });
+export const githubDevicePoll = (clientId: string, deviceCode: string) =>
+  invoke<GithubDevicePoll>("github_device_poll", { clientId, deviceCode });
+
 // ---- Local AI agents (Ask panel; src-tauri/src/agents.rs) ------------------
 // Claude Code, Codex and Pi run as the person's own CLIs, found on their login
 // shell's PATH. Rust owns argv (every flag removes tools); the UI names an

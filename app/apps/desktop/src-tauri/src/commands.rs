@@ -166,7 +166,7 @@ fn require_vault(state: &State<AppState>) -> AppResult<(PathBuf, Arc<Mutex<Index
 /// command that crossed a vault switch fails instead of resolving against the
 /// wrong vault. Every vault-relative command the sync layer drives goes through
 /// here with the epoch its VaultScope was opened under.
-fn require_vault_at(
+pub(crate) fn require_vault_at(
     state: &State<AppState>,
     expected_epoch: Option<u64>,
 ) -> AppResult<(PathBuf, Arc<Mutex<Index>>)> {
@@ -1901,7 +1901,7 @@ pub async fn list_graph_nodes(
 /// not dead code: that same fallback transport JSON-encodes the payload into a
 /// number array, and accepting both is what keeps it from turning into "saving
 /// silently stopped working".
-fn raw_frame<'a, M: serde::de::DeserializeOwned>(
+pub(crate) fn raw_frame<'a, M: serde::de::DeserializeOwned>(
     body: &'a tauri::ipc::InvokeBody,
 ) -> AppResult<(M, std::borrow::Cow<'a, [u8]>)> {
     use std::borrow::Cow;
