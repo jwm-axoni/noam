@@ -46,9 +46,26 @@ Needs a Mac with Xcode (license accepted, iOS platform downloaded), `xcodegen`, 
 `aarch64-apple-ios` and `aarch64-apple-ios-sim`. From `app/apps/desktop`:
 
 ```bash
-pnpm tauri ios init        # generates src-tauri/gen/apple
-pnpm tauri ios dev         # runs on a simulator
+pnpm tauri ios dev                      # runs on a simulator
+APPLE_DEVELOPMENT_TEAM=<team id> \
+  pnpm tauri ios build --debug          # a signed build for a plugged-in iPhone
 ```
+
+The Xcode project in `src-tauri/gen/apple` is committed, so don't re-run `tauri ios init` (it would
+overwrite it). `project.yml` is the XcodeGen spec and `desktop_iOS/Info.plist` must say the same thing:
+regenerating the project rewrites the plist from the spec. The signing team comes only from
+`APPLE_DEVELOPMENT_TEAM` and is never committed.
+
+Two things the iOS 27 SDK requires:
+
+- **iOS 15.0 or later.** Xcode 27 rejects a 14.0 deployment target. It is set in `tauri.conf.json`
+  (`bundle.iOS.minimumSystemVersion`), `project.yml` and `project.pbxproj`.
+- **A scene manifest.** An app built with the iOS 27 SDK and no `UIApplicationSceneManifest` is killed
+  at launch. With the manifest present, tao uses its own scene delegate.
+
+If `swift-rs` fails to build under Swift 6.4, its new default SwiftPM build system is the cause. Put a
+local `swift` wrapper on `PATH` that adds `--build-system native` to `swift build`. That is a
+workaround on the build machine, not something to commit.
 
 Desktop-only crates live under target-gated dependency blocks in `src-tauri/Cargo.toml` (`trash`, the
 updater, single-instance). `delete_vault` refuses on mobile because a phone has no trash to recover from,
