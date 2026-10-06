@@ -15,6 +15,7 @@ import { AsyncButton } from "./AsyncButton";
 import { LazyAvatar } from "./Face";
 import { MenuIcon } from "./MenuIcon";
 import { ViewportMenu } from "./ViewportMenu";
+import { BRAND_DOMAIN } from "../lib/brand";
 
 /* The settings surface is a whole second app (nine tabs, billing, MCP tokens,
    access) and nothing in it is on the first screen, so all three dialogs load
@@ -30,12 +31,12 @@ const AuthDialogLazy = lazy(() =>
 );
 
 /**
- * Account & vault menu (spec 04 §2/§6/§7), redesigned as the standard
- * desktop-app identity flow: the sidebar footer is a single compact identity
- * bar (avatar + vault + sync dot). Clicking it opens a popover menu with
- * the vault switcher, sync state, theme, server settings and sign-out.
- * Heavy flows (sign-in, members & invites) live in focused modals so the
- * sidebar itself stays a file tree, not a settings page.
+ * Profile menu (spec 04 §2/§6/§7): the avatar at the foot of the activity
+ * rail. Its popover is about YOU and the app — your profile, Settings, Help,
+ * sign in/out. Vaults have their own menu (`VaultMenu`) on the rail button
+ * just above, so the two popovers never repeat each other. This component
+ * still owns the Settings and sign-in dialogs; the vault menu reaches them
+ * through the `noam:open-settings` event.
  */
 export function AccountMenu({ compact = false }: { compact?: boolean }) {
   const authStatus = useStore((s) => s.authStatus);
@@ -43,14 +44,12 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
   // See the guard on this component's own AuthDialog below.
   const authPrompt = useStore((s) => s.authPrompt);
   const organizations = useStore((s) => s.organizations);
-  const userInvitations = useStore((s) => s.userInvitations);
   const syncStatus = useStore((s) => s.syncStatus);
   const syncEnabled = useStore((s) => s.syncEnabled);
   const activityStatus = useStore((s) => s.activityStatus);
   const vault = useStore((s) => s.vault);
 
   const [open, setOpen] = useState(false);
-  const [openFolderError, setOpenFolderError] = useState<string | null>(null);
   const [authOpen, setAuthOpen] = useState(false);
   const [settingsSection, setSettingsSection] = useState<SettingsSectionId | null>(null);
   // Signed out with a folder open: is that folder actually a SYNCED vault
@@ -116,10 +115,9 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
     };
   }, [open]);
 
-  // Activity-bar affordances share the existing account/vault surfaces rather
-  // than mounting duplicate settings or switcher dialogs.
+  // The vault menu and the app menu bar open Settings through this event, so
+  // there is only ever one SettingsDialog mounted.
   useEffect(() => {
-    const openMenu = () => setOpen(true);
     const openSettings = (event: Event) => {
       const detail = event instanceof CustomEvent ? event.detail : undefined;
       const requested =
@@ -129,27 +127,11 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
       setOpen(false);
       setSettingsSection(resolveSettingsSection(requested));
     };
-    window.addEventListener("noam:open-account-menu", openMenu);
     window.addEventListener("noam:open-settings", openSettings);
     return () => {
-      window.removeEventListener("noam:open-account-menu", openMenu);
       window.removeEventListener("noam:open-settings", openSettings);
     };
   }, []);
-
-  const openFolder = async () => {
-    // The native picker owns the next interaction, so retire the menu first.
-    // Cancellation leaves it closed. A real failure brings the same menu back
-    // with the inline error treatment used by its other vault actions.
-    setOpenFolderError(null);
-    setOpen(false);
-    try {
-      await openExistingVault();
-    } catch (e) {
-      setOpenFolderError(e instanceof Error ? e.message : String(e));
-      setOpen(true);
-    }
-  };
 
   if (signedOut || authPending || !session) {
     // Signed out is still local-first: the identity bar names the local
@@ -225,18 +207,16 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             align="start"
             side="up"
           >
-            <SignedOutPopover
-              onClose={() => setOpen(false)}
-              onOpenFolder={() => void openFolder()}
-              openFolderError={openFolderError}
+            <SignedOutProfilePopover
               onSignIn={() => {
                 setOpen(false);
                 setAuthOpen(true);
               }}
               onOpenSettings={() => {
                 setOpen(false);
-                setSettingsSection("general");
+                setSettingsSection(resolveSettingsSection(undefined));
               }}
+              onClose={() => setOpen(false)}
             />
           </ViewportMenu>
         )}
@@ -264,7 +244,6 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
   const activeOrg =
     organizations.find((o) => o.id === session.activeOrganizationId) ?? null;
   const userLabel = session.user.name || session.user.email;
-  const hasInvites = userInvitations.length > 0;
   // Presence light on the avatar. Connectivity gates it first — no-access is
   // blocked, an in-flight socket is idle. Once we're actually live (synced or
   // read-only), the user's *chosen* availability takes over: online → green,
@@ -323,7 +302,6 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             {session.user.name ? session.user.email : presenceLabel}
           </span>
         </span>
-        {hasInvites && <span className="identity-alert" aria-label="Pending invitation" />}
         <span className="identity-chevron" aria-hidden="true">
           ›
         </span>
@@ -338,17 +316,18 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
           align="start"
           side="up"
         >
-          <AccountPopover
+          <ProfilePopover
+            userLabel={userLabel}
+            presence={presence}
+            presenceLabel={presenceLabel}
             onClose={() => setOpen(false)}
-            onOpenFolder={() => void openFolder()}
-            openFolderError={openFolderError}
-            onOpenMembers={() => {
-              setOpen(false);
-              setSettingsSection("general");
-            }}
-            onOpenAccount={() => {
+            onOpenProfile={() => {
               setOpen(false);
               setSettingsSection("profile");
+            }}
+            onOpenSettings={() => {
+              setOpen(false);
+              setSettingsSection(resolveSettingsSection(undefined));
             }}
           />
         </ViewportMenu>
@@ -558,75 +537,113 @@ function VaultRows({
   );
 }
 
+const GEAR_PATH =
+  "M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z";
+
+/** Ask the profile menu's SettingsDialog to open, optionally at a section. */
+function openSettingsAt(section?: SettingsSectionId) {
+  window.dispatchEvent(new CustomEvent("noam:open-settings", { detail: section ? { section } : undefined }));
+}
+
 /**
- * Signed-out switcher. Local-first: you can hop between local vaults and
- * open/create folders without an account; signing in is one item in the menu,
- * not the only thing you can do.
+ * Vault menu: the database button on the activity rail, right above the
+ * profile avatar. Everything about WHICH vault you're in lives here — Home,
+ * the switcher, new/open/join, pending invitations and Vault settings — so the
+ * profile menu below it can stay about the person. Before the split both rail
+ * buttons opened the same popover, which is what made the rail read as noise.
  */
-function SignedOutPopover({
-  onClose,
-  onOpenFolder,
-  openFolderError,
-  onSignIn,
-  onOpenSettings,
-}: {
-  onClose: () => void;
-  onOpenFolder: () => void;
-  openFolderError: string | null;
-  onSignIn: () => void;
-  onOpenSettings: () => void;
-}) {
+export function VaultMenu() {
   const vault = useStore((s) => s.vault);
-  const recents = useRecentVaults();
-  const locals = useLocalVaults();
+  const userInvitations = useStore((s) => s.userInvitations);
+  const [open, setOpen] = useState(false);
+  const [openFolderError, setOpenFolderError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (!rootRef.current?.contains(target) && !menuRef.current?.contains(target)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      setOpen(false);
+      requestAnimationFrame(() => triggerRef.current?.focus());
+    };
+    window.addEventListener("pointerdown", onPointerDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("pointerdown", onPointerDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const openFolder = async () => {
+    // The native picker owns the next interaction, so retire the menu first.
+    // Cancellation leaves it closed. A real failure brings the same menu back
+    // with the inline error treatment used by its other vault actions.
+    setOpenFolderError(null);
+    setOpen(false);
+    try {
+      await openExistingVault();
+    } catch (e) {
+      setOpenFolderError(e instanceof Error ? e.message : String(e));
+      setOpen(true);
+    }
+  };
+
+  const hasInvites = userInvitations.length > 0;
   return (
-    <>
-      {vault && <HomeButton onClose={onClose} />}
-      {/* Signed out there are no vaults in an account, so local folders get
-          the whole budget. */}
-      <VaultRows onClose={onClose} organizations={[]} recents={recents} locals={locals} />
-
-      <NewVaultItem onDone={onClose} />
-      <OpenFolderItem onOpen={onOpenFolder} />
-      {openFolderError && <div className="auth-error">{openFolderError}</div>}
-
-      {vault && (
-        <button className="menu-item" onClick={onOpenSettings}>
-          <MenuIcon>
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </MenuIcon>
-          <span className="menu-item-label">Vault settings</span>
-          <span className="menu-hint">Turn on sync</span>
-        </button>
-      )}
-
-      <div className="menu-sep" />
-      <button className="menu-item" onClick={onSignIn}>
-        <MenuIcon>
-          <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-          <path d="M10 17l5-5-5-5M15 12H3" />
-        </MenuIcon>
-        <span className="menu-item-label">Sign in</span>
-        <span className="menu-hint">Sync &amp; collaborate</span>
+    <div className="vault-menu" ref={rootRef}>
+      <button
+        ref={triggerRef}
+        type="button"
+        className={`activity-button${open ? " active" : ""}`}
+        title={vault ? `Vaults · ${vault.name}` : "Vaults"}
+        aria-label="Vaults"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 6c0-2 3.6-3 8-3s8 1 8 3-3.6 3-8 3-8-1-8-3Z" />
+          <path d="M4 6v6c0 2 3.6 3 8 3s8-1 8-3V6M4 12v6c0 2 3.6 3 8 3s8-1 8-3v-6" />
+        </svg>
+        {hasInvites && <span className="identity-alert" aria-label="Pending invitation" />}
       </button>
-    </>
+      {open && (
+        <ViewportMenu
+          anchorRef={triggerRef}
+          menuRef={menuRef}
+          className="account-popover"
+          role="menu"
+          align="start"
+          side="up"
+        >
+          <VaultPopover
+            onClose={() => setOpen(false)}
+            onOpenFolder={() => void openFolder()}
+            openFolderError={openFolderError}
+          />
+        </ViewportMenu>
+      )}
+    </div>
   );
 }
 
-function AccountPopover({
+function VaultPopover({
   onClose,
   onOpenFolder,
   openFolderError,
-  onOpenMembers,
-  onOpenAccount,
 }: {
   onClose: () => void;
   onOpenFolder: () => void;
   openFolderError: string | null;
-  onOpenMembers: () => void;
-  onOpenAccount: () => void;
 }) {
+  const authStatus = useStore((s) => s.authStatus);
   const session = useStore((s) => s.session);
   const organizations = useStore((s) => s.organizations);
   const members = useStore((s) => s.members);
@@ -641,8 +658,8 @@ function AccountPopover({
   const [joinError, setJoinError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  if (!session) return null;
-  const activeOrgId = session.activeOrganizationId;
+  const signedIn = authStatus === "signed-in" && session != null;
+  const activeOrgId = signedIn ? session.activeOrganizationId : null;
 
   const joinByCode = async () => {
     if (!joinCode.trim()) return;
@@ -661,16 +678,10 @@ function AccountPopover({
   };
 
   return (
-    // No identity card at the top. The trigger this popover opens from IS the
-    // identity card — name, email and avatar, permanently on screen in the
-    // sidebar footer — so repeating it here spent the most valuable row in the
-    // menu saying something the user was already looking at. Home takes that
-    // row instead: it's the one destination, and it was previously buried
-    // below the fold on an account with several vaults.
     <>
       {vault && <HomeButton onClose={onClose} />}
 
-      {userInvitations.length > 0 && (
+      {signedIn && userInvitations.length > 0 && (
         <div className="invite-inbox">
           <div className="subhead">You're invited</div>
           {userInvitations.map((inv) => (
@@ -720,9 +731,11 @@ function AccountPopover({
       )}
 
       <div className="menu-sep" />
+      {/* Signed out there are no vaults in an account, so local folders get
+          the whole budget. */}
       <VaultRows
         onClose={onClose}
-        organizations={organizations}
+        organizations={signedIn ? organizations : []}
         recents={recents}
         locals={locals}
       />
@@ -732,62 +745,159 @@ function AccountPopover({
       {openFolderError && <div className="auth-error">{openFolderError}</div>}
 
       {/* Teammates join with the code shared from Vault settings. */}
-      {joining ? (
-        <div className="menu-create-org">
-          <input
-            autoFocus
-            placeholder="Join code, e.g. K7MPX2RA"
-            value={joinCode}
-            spellCheck={false}
-            onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void joinByCode();
-              if (e.key === "Escape") setJoining(false);
-            }}
-          />
-          <button className="primary sm" disabled={busy} onClick={() => void joinByCode()}>
-            Join
+      {signedIn &&
+        (joining ? (
+          <div className="menu-create-org">
+            <input
+              autoFocus
+              placeholder="Join code, e.g. K7MPX2RA"
+              value={joinCode}
+              spellCheck={false}
+              onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void joinByCode();
+                if (e.key === "Escape") setJoining(false);
+              }}
+            />
+            <button className="primary sm" disabled={busy} onClick={() => void joinByCode()}>
+              Join
+            </button>
+          </div>
+        ) : (
+          <button className="menu-item subtle" onClick={() => setJoining(true)}>
+            <span className="menu-swatch plus" aria-hidden="true">
+              #
+            </span>
+            <span className="menu-item-label">Join with code</span>
           </button>
-        </div>
-      ) : (
-        <button className="menu-item subtle" onClick={() => setJoining(true)}>
-          <span className="menu-swatch plus" aria-hidden="true">
-            #
-          </span>
-          <span className="menu-item-label">Join with code</span>
-        </button>
-      )}
+        ))}
       {joinError && <div className="auth-error">{joinError}</div>}
 
       {vault && (
-        <button className="menu-item" onClick={onOpenMembers}>
-          <MenuIcon>
-            <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-          </MenuIcon>
-          <span className="menu-item-label">Vault settings</span>
-          {activeOrgId ? (
-            <span className="menu-hint">
-              {members.length} member{members.length === 1 ? "" : "s"}
-              {pendingInvitations.length > 0 ? ` +${pendingInvitations.length}` : ""}
-            </span>
-          ) : (
-            <span className="ws-badge local">Local</span>
-          )}
-        </button>
+        <>
+          <div className="menu-sep" />
+          <button
+            className="menu-item"
+            onClick={() => {
+              onClose();
+              openSettingsAt("general");
+            }}
+          >
+            <MenuIcon>
+              <circle cx="12" cy="12" r="3" />
+              <path d={GEAR_PATH} />
+            </MenuIcon>
+            <span className="menu-item-label">Vault settings</span>
+            {!signedIn ? (
+              <span className="menu-hint">Turn on sync</span>
+            ) : activeOrgId ? (
+              <span className="menu-hint">
+                {members.length} member{members.length === 1 ? "" : "s"}
+                {pendingInvitations.length > 0 ? ` +${pendingInvitations.length}` : ""}
+              </span>
+            ) : (
+              <span className="ws-badge local">Local</span>
+            )}
+          </button>
+        </>
       )}
+    </>
+  );
+}
 
-      <div className="menu-sep" />
-
-      <button className="menu-item" onClick={onOpenAccount}>
+/** Settings + Help: the two rows both profile popovers end with. */
+function AppItems({ onOpenSettings, onClose }: { onOpenSettings: () => void; onClose: () => void }) {
+  return (
+    <>
+      <button className="menu-item" onClick={onOpenSettings}>
         <MenuIcon>
-          <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
-          <circle cx="12" cy="7" r="4" />
+          <circle cx="12" cy="12" r="3" />
+          <path d={GEAR_PATH} />
         </MenuIcon>
-        <span className="menu-item-label">Account settings</span>
-        <span className="menu-hint">Profile, status, theme</span>
+        <span className="menu-item-label">Settings</span>
       </button>
+      <button
+        className="menu-item"
+        onClick={() => {
+          onClose();
+          void ipc.openExternal(`https://${BRAND_DOMAIN}`).catch((error) => console.error("open help failed", error));
+        }}
+      >
+        <MenuIcon>
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.8 9a2.4 2.4 0 1 1 3.6 2.1c-.9.5-1.4 1.1-1.4 2.2" />
+          <path d="M12 17h.01" />
+        </MenuIcon>
+        <span className="menu-item-label">Help</span>
+        <span className="menu-hint">{BRAND_DOMAIN}</span>
+      </button>
+    </>
+  );
+}
 
+/** Signed out: sign in, then the same Settings + Help as everyone. */
+function SignedOutProfilePopover({
+  onSignIn,
+  onOpenSettings,
+  onClose,
+}: {
+  onSignIn: () => void;
+  onOpenSettings: () => void;
+  onClose: () => void;
+}) {
+  return (
+    <>
+      <button className="menu-item" onClick={onSignIn}>
+        <MenuIcon>
+          <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
+          <path d="M10 17l5-5-5-5M15 12H3" />
+        </MenuIcon>
+        <span className="menu-item-label">Sign in</span>
+        <span className="menu-hint">Sync &amp; collaborate</span>
+      </button>
+      <div className="menu-sep" />
+      <AppItems onOpenSettings={onOpenSettings} onClose={onClose} />
+    </>
+  );
+}
+
+/**
+ * Signed in. On the rail the trigger is just an avatar, so the first row says
+ * whose menu this is — and doubles as the way into your profile and status.
+ */
+function ProfilePopover({
+  userLabel,
+  presence,
+  presenceLabel,
+  onClose,
+  onOpenProfile,
+  onOpenSettings,
+}: {
+  userLabel: string;
+  presence: string;
+  presenceLabel: string;
+  onClose: () => void;
+  onOpenProfile: () => void;
+  onOpenSettings: () => void;
+}) {
+  const session = useStore((s) => s.session);
+  if (!session) return null;
+  return (
+    <>
+      <button className="menu-item profile-card" onClick={onOpenProfile} title="Profile and status">
+        <span className="identity-avatar-wrap">
+          <LazyAvatar label={userLabel} image={session.user.image} />
+          <span className={`presence-light ${presence}`} aria-hidden="true" />
+        </span>
+        <span className="identity-meta">
+          <span className="identity-line1">{userLabel}</span>
+          <span className="identity-line2">
+            {session.user.name ? `${session.user.email} · ${presenceLabel}` : presenceLabel}
+          </span>
+        </span>
+      </button>
+      <div className="menu-sep" />
+      <AppItems onOpenSettings={onOpenSettings} onClose={onClose} />
       <div className="menu-sep" />
       <button
         className="menu-item danger"
