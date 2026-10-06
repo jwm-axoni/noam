@@ -30,7 +30,8 @@ import {
  * `VITE_GITHUB_CLIENT_ID`.
  */
 export const GITHUB_CLIENT_ID: string =
-  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_CLIENT_ID ?? "";
+  (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_CLIENT_ID ||
+  "Ov23liZUqbBLVZwqv3ZH";
 /** `repo`: private repos need it, and an OAuth app has nothing narrower. */
 export const GITHUB_SCOPE = "repo";
 export const TOKEN_KEY = "github:token";

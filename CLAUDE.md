@@ -218,7 +218,7 @@ Pure TS with dependency-injected I/O so it runs under vitest in Node. `adapter.t
 
 ### Desktop — GitHub vault sync (`src/lib/github/` + Rust `github.rs`)
 A vault can live in a GitHub repo (Settings → GitHub). Sign-in is the OAuth **device flow** (no client
-secret; client id from `VITE_GITHUB_CLIENT_ID`, scope `repo`); Rust does the two github.com POSTs (no
+secret; client id committed in `controller.ts`, overridable by `VITE_GITHUB_CLIENT_ID`; scope `repo`; the OAuth app must NOT expire tokens, since refreshing needs a secret); Rust does the two github.com POSTs (no
 CORS there) and stores the token in the keychain as `github:token`. Everything else is TS against
 `api.github.com`: `engine.ts` pulls the branch tree, `plan.ts` decides per path from three
 `path → git blob sha` maps (base / disk / GitHub), `merge.ts` is a line diff3, and each pass ends in
