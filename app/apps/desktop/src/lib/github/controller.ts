@@ -4,8 +4,9 @@
  *
  * A pass runs when a linked vault opens, ~60 s after the vault last changed on
  * disk (any writer: the editor's egest, an AI, Finder), every 5 minutes, when
- * the window regains focus after a while, and on "Sync now". One pass at a
- * time; a trigger during a pass queues exactly one more.
+ * the window regains focus (or the phone app comes back) after a while, and on
+ * "Sync now". There is no background sync on iOS. One pass at a time; a
+ * trigger during a pass queues exactly one more.
  *
  * Everything vault-relative is pinned to the epoch of the vault the pass
  * started in, so a vault switch mid-pass is refused by Rust rather than writing
@@ -357,7 +358,12 @@ export function startGithubSync(): () => void {
     const last = useGithub.getState().link?.lastSyncAt ?? 0;
     if (Date.now() - last > FOCUS_STALE_MS) kick(1_000);
   };
+  // iOS never sends the window `focus` on returning to the app; it sends this.
+  const onVisible = () => {
+    if (document.visibilityState === "visible") onFocus();
+  };
   window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVisible);
 
   return () => {
     started = false;
@@ -365,6 +371,7 @@ export function startGithubSync(): () => void {
     unlistenFiles?.();
     clearInterval(interval);
     window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onVisible);
     if (timer) clearTimeout(timer);
     timer = null;
   };

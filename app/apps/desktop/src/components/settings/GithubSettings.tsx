@@ -83,7 +83,7 @@ export function GithubSettings({ isSynced }: { isSynced: boolean }) {
           <>
             <p className="io-desc">
               Keep this vault in a GitHub repository. You approve Noam on github.com, and the
-              sign-in is saved in this computer's keychain.
+              sign-in is saved in this device's keychain.
             </p>
             <div className="io-actions">
               <button className="primary" onClick={() => void signIn()}>
@@ -206,7 +206,7 @@ function LinkedRepo({
       </div>
       {confirmUnlink && (
         <p className="io-hint">
-          Unlinking stops syncing. Nothing is deleted on this computer or on GitHub.
+          Unlinking stops syncing. Nothing is deleted on this device or on GitHub.
         </p>
       )}
       <p className="io-hint">
