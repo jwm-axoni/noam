@@ -186,6 +186,7 @@ pub fn run() {
             commands::get_update_preferences,
             commands::set_auto_check_updates,
             commands::get_vaults_root,
+            commands::list_device_folders,
             commands::set_vaults_root,
             commands::pick_vaults_root,
             commands::pick_folder,

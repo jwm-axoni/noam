@@ -415,6 +415,13 @@ export const removeRecentVault = (path: string) =>
  *  it from recents. Destructive — the on-disk files are the only copy. */
 export const deleteVault = (path: string) =>
   invoke<void>("delete_vault", { path });
+/** A folder that could hold a vault, listed where the OS has no folder picker. */
+export interface DeviceFolder {
+  path: string;
+  name: string;
+}
+/** iPhone/iPad "Open existing": the vault folders already in the app's storage. */
+export const listDeviceFolders = () => invoke<DeviceFolder[]>("list_device_folders");
 /** Create a new empty vault folder `<parent>/<name>` and open it. */
 export const createVault = (parent: string, name: string) =>
   invoke<VaultInfo>("create_vault", { parent, name });
