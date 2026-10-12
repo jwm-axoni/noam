@@ -82,12 +82,30 @@ describe("MobileShell, compact (iPhone, folded Duo)", () => {
   it("starts on Home with the document, and no tab bar or duplicate vault name", async () => {
     await render("phone-compact");
     expect(host.querySelector("[data-document]")).not.toBeNull();
-    // Home's own title and the side panel's footer name the vault; the shell's
-    // top bar and the panel's head do not repeat it.
+    // Home's own title and the side panel's vault button name the vault; the
+    // shell's top bar and the panel's head do not repeat it.
     expect(host.querySelector(".mobile-drawer-title")).toBeNull();
-    expect(host.textContent).not.toContain("Noam Team");
+    expect(host.querySelector(".mobile-bar")?.textContent).not.toContain("Noam Team");
+    expect(host.querySelector(".mobile-drawer-head")?.textContent).not.toContain("Noam Team");
     expect(host.querySelector(".mobile-tabbar")).toBeNull();
     expect(mounted()).toEqual([]);
+  });
+
+  it("opens the vault sheet from the vault button at the foot of the side panel", async () => {
+    await render("phone-compact");
+    await click("Open sidebar");
+    const vaultButton = host.querySelector<HTMLButtonElement>(".mobile-vault-button")!;
+    expect(vaultButton.textContent).toContain("Noam Team");
+    await act(async () => vaultButton.click());
+    const sheet = document.body.querySelector('[role="dialog"][aria-label="Vaults"]');
+    expect(sheet).not.toBeNull();
+    // Every way in: new, an existing folder, a GitHub repo.
+    expect(sheet!.textContent).toContain("Create a vault");
+    expect(sheet!.textContent).toContain("Open a folder");
+    expect(sheet!.textContent).toContain("Clone from GitHub");
+    expect(sheet!.textContent).toContain("Manage vaults");
+    await act(async () => sheet!.querySelector<HTMLButtonElement>('[aria-label="Close"]')!.click());
+    expect(document.body.querySelector('[role="dialog"][aria-label="Vaults"]')).toBeNull();
   });
 
   it("opens Files in a side panel from the top-left button, with Search beside it", async () => {

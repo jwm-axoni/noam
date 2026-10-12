@@ -121,7 +121,7 @@ export function GithubSettings({ isSynced }: { isSynced: boolean }) {
   );
 }
 
-function DeviceCode({ code, uri }: { code: string; uri: string }) {
+export function DeviceCode({ code, uri }: { code: string; uri: string }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="github-device">

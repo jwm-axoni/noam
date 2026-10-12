@@ -38,6 +38,7 @@ import { noteLabel } from "./lib/notePath";
 import { ShareNoteButton } from "./components/ShareNoteButton";
 import { listenForNoteLinks } from "./lib/deepLink";
 import { rebaseOrgVaults, requestOpenVault, useStore } from "./store";
+import { followMovedExternalFolders } from "./lib/vault/externalFolders";
 import { clearPendingNoteLink } from "./lib/noteLinkFlow";
 import { prefetchAfterPaint } from "./lib/prefetch";
 import { revealWindowOnce } from "./lib/windowReveal";
@@ -920,6 +921,10 @@ export default function App() {
         if (onMobileDevice()) {
           const container = containerOf(await ipc.getVaultsRoot().catch(() => ""));
           if (container) rebaseOrgVaults(container);
+          // A vault picked from the Files app that iOS found somewhere new
+          // (moved, renamed, its app reinstalled): follow it before anything
+          // reads the recents list, which drops paths that no longer exist.
+          await followMovedExternalFolders();
         }
         const last = await ipc.getLastVault();
         if (last) {

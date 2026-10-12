@@ -77,6 +77,7 @@ pub fn run() {
     builder
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_folder_access::init())
         .plugin(tauri_plugin_fs::init())
         .plugin(tauri_plugin_process::init())
         // Native clipboard: the webview's navigator.clipboard is tied to
@@ -136,6 +137,7 @@ pub fn run() {
             commands::clear_last_vault,
             commands::get_recent_vaults,
             commands::remove_recent_vault,
+            commands::remap_vault_path,
             commands::delete_vault,
             commands::create_vault,
             commands::is_vault,

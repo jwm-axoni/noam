@@ -5,6 +5,10 @@ import { MOBILE_OPEN_PANEL_EVENT, MOBILE_PANEL_HOMES, panelsAt } from "../../lib
 import type { ShellMode } from "../../lib/shellMode";
 import { useStore } from "../../store";
 import { AccountMenu } from "../AccountMenu";
+import { VaultSheet, openVaultSheet } from "../vaults/VaultSheet";
+import { deviceNoun } from "../vaults/AddVault";
+import { vaultPlace } from "../../lib/containerPath";
+import { useGithub } from "../../lib/github/controller";
 import { requestSearchInputFocus } from "../searchFocus";
 import { focusActiveNoteEnd } from "../../lib/editor/activeView";
 import { holdKeyboard, releaseKeyboard } from "../../lib/keyboardHold";
@@ -78,21 +82,63 @@ function openSettings() {
 }
 
 /**
- * The bottom of the side panel, like Obsidian's: the vault-and-account bar
- * (its popover is the vault switcher, with New vault and Open folder) and a
- * gear for Settings. `AccountMenu` also owns the Settings dialog, so this
- * stays mounted while the panel is closed; the dialog portals to <body>.
+ * The bottom of the side panel, like Obsidian's: the vault you're in (tap it
+ * for every vault and every way to add one) and a gear for Settings.
+ * `AccountMenu` mounts headless here because it owns the Settings and
+ * sign-in dialogs; it stays mounted while the panel is closed, and the dialogs
+ * portal to <body>.
  */
 function VaultFooter() {
   return (
     <div className="mobile-drawer-foot">
       <div className="mobile-drawer-account">
-        <AccountMenu />
+        <VaultButton />
+        <AccountMenu headless />
       </div>
       <button type="button" className="mobile-round-btn" aria-label="Settings" onClick={openSettings}>
         <Icon size={20}>{ICON_GEAR}</Icon>
       </button>
     </div>
+  );
+}
+
+/** The open vault's name and where it lives; opens the vault sheet. */
+function VaultButton() {
+  const vault = useStore((s) => s.vault);
+  const syncEnabled = useStore((s) => s.syncEnabled);
+  const switching = useStore((s) => s.switchingVault);
+  const githubLinked = useGithub((s) => s.link != null);
+  const name = switching?.name ?? vault?.name ?? "No vault open";
+  const place = !vault
+    ? "Tap to choose or add one"
+    : syncEnabled
+      ? "Synced"
+      : vaultPlace(vault.path) === "On this device"
+        ? `On this ${deviceNoun()}`
+        : vaultPlace(vault.path);
+  return (
+    <button
+      type="button"
+      className="identity-bar mobile-vault-button"
+      aria-haspopup="dialog"
+      aria-label={`Vaults. Current: ${name}`}
+      onClick={openVaultSheet}
+    >
+      <span className="vh-swatch" aria-hidden="true">
+        {name[0]?.toUpperCase() ?? "?"}
+      </span>
+      <span className="identity-meta">
+        <span className="identity-line1">{name}</span>
+        <span className="identity-line2">
+          {switching ? "Switching…" : githubLinked ? `${place} · GitHub` : place}
+        </span>
+      </span>
+      <span className="mobile-vault-chevron" aria-hidden="true">
+        <Icon size={16}>
+          <path d="M8 10l4-4 4 4M8 14l4 4 4-4" />
+        </Icon>
+      </span>
+    </button>
   );
 }
 
@@ -529,6 +575,7 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
           </div>
         </div>
       )}
+      <VaultSheet onSwitched={() => setDrawerOpen(false)} />
     </div>
   );
 }
@@ -656,6 +703,7 @@ function RegularShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
           <PanelBody type={right} {...shared} onRequestClose={() => setRight(null)} />
         </aside>
       )}
+      <VaultSheet />
     </div>
   );
 }

@@ -155,6 +155,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     label: "Vaults",
     settings: [
       { id: "vault-list", label: "Vaults", description: "Switch, create, and manage local and synced vaults." },
+      {
+        id: "vault-add",
+        label: "Add a vault",
+        description: "Create a vault, open a folder from Files or iCloud Drive, or clone one from GitHub.",
+        keywords: ["new", "open", "folder", "icloud", "github", "clone", "obsidian"],
+      },
     ],
   },
   {

@@ -214,6 +214,16 @@ export async function linkRepo(repo: GitHubRepo): Promise<void> {
   await syncNow();
 }
 
+/**
+ * Link a vault that was opened a moment ago (a fresh clone). The switch to it
+ * starts its own `loadLink`, which reads "no link" from disk; wait that out
+ * first, or it could land after this link and blank it.
+ */
+export async function linkRepoToOpenVault(repo: GitHubRepo): Promise<void> {
+  await loadLink();
+  await linkRepo(repo);
+}
+
 /** Stop syncing this vault. Files stay exactly as they are on both sides. */
 export async function unlink(): Promise<void> {
   const vault = useStore.getState().vault;

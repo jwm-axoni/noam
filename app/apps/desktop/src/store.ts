@@ -4,6 +4,7 @@
 // heavy lifting lives in lib/auth, lib/sync — the store just mirrors it for React.
 
 import { rebaseIntoContainer } from "./lib/containerPath";
+import { onMobileDevice } from "./lib/shellMode";
 import { create } from "zustand";
 import * as ipc from "./lib/ipc";
 import { bridgeManager } from "./lib/bridge";
@@ -777,6 +778,24 @@ export function rebaseOrgVaults(container: string): void {
     const moved = rebaseIntoContainer(p, container);
     if (moved) {
       map[id] = moved;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  try {
+    localStorage.setItem(ORG_VAULTS_KEY, JSON.stringify(map));
+  } catch {
+    /* quota/unavailable — mapping is a convenience only */
+  }
+}
+
+/** Point every vault bound to `from` (or a folder inside it) at `to`. */
+export function remapOrgVaultPaths(from: string, to: string): void {
+  const map = readOrgVaults();
+  let changed = false;
+  for (const [id, p] of Object.entries(map)) {
+    if (p === from || p.startsWith(from + "/")) {
+      map[id] = to + p.slice(from.length);
       changed = true;
     }
   }
@@ -3512,6 +3531,8 @@ export const useStore = create<AppStore>((set, get) => ({
     // disk. If it's the one open now, close it and drop to the empty state —
     // there's no server copy to fall back to, so we don't auto-switch elsewhere.
     await ipc.removeRecentVault(path);
+    // A folder picked from the Files app keeps a saved grant; let it go too.
+    if (onMobileDevice()) void ipc.forgetExternalFolder(path).catch(() => {});
     if (!get().syncEnabled && get().vault?.path === path) {
       get().closeLocalVault();
     }
