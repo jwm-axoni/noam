@@ -6,9 +6,7 @@ import type { ShellMode } from "../../lib/shellMode";
 import { useStore } from "../../store";
 import { AccountMenu } from "../AccountMenu";
 import { VaultSheet, openVaultSheet } from "../vaults/VaultSheet";
-import { deviceNoun } from "../vaults/AddVault";
-import { vaultPlace } from "../../lib/containerPath";
-import { useGithub } from "../../lib/github/controller";
+import { LazyAvatar } from "../Face";
 import { requestSearchInputFocus } from "../searchFocus";
 import { focusActiveNoteEnd } from "../../lib/editor/activeView";
 import { holdKeyboard, releaseKeyboard } from "../../lib/keyboardHold";
@@ -82,8 +80,8 @@ function openSettings() {
 }
 
 /**
- * The bottom of the side panel, like Obsidian's: the vault you're in (tap it
- * for every vault and every way to add one) and a gear for Settings.
+ * The bottom of the side panel, like Obsidian's: your profile and the vault
+ * you're in (tap it for sign-in and Vaults) and a gear for Settings.
  * `AccountMenu` mounts headless here because it owns the Settings and
  * sign-in dialogs; it stays mounted while the panel is closed, and the dialogs
  * portal to <body>.
@@ -92,7 +90,7 @@ function VaultFooter() {
   return (
     <div className="mobile-drawer-foot">
       <div className="mobile-drawer-account">
-        <VaultButton />
+        <ProfileButton />
         <AccountMenu headless />
       </div>
       <button type="button" className="mobile-round-btn" aria-label="Settings" onClick={openSettings}>
@@ -102,36 +100,38 @@ function VaultFooter() {
   );
 }
 
-/** The open vault's name and where it lives; opens the vault sheet. */
-function VaultButton() {
+/**
+ * Who you are and the vault you're in; opens the profile sheet, whose first
+ * page leads on to Vaults.
+ */
+function ProfileButton() {
   const vault = useStore((s) => s.vault);
-  const syncEnabled = useStore((s) => s.syncEnabled);
   const switching = useStore((s) => s.switchingVault);
-  const githubLinked = useGithub((s) => s.link != null);
-  const name = switching?.name ?? vault?.name ?? "No vault open";
-  const place = !vault
-    ? "Tap to choose or add one"
-    : syncEnabled
-      ? "Synced"
-      : vaultPlace(vault.path) === "On this device"
-        ? `On this ${deviceNoun()}`
-        : vaultPlace(vault.path);
+  const session = useStore((s) => s.session);
+  const signedIn = useStore((s) => s.authStatus === "signed-in") && session != null;
+  const vaultName = switching?.name ?? vault?.name ?? "No vault open";
+  const who = signedIn ? session.user.name || session.user.email : "Not signed in";
   return (
     <button
       type="button"
       className="identity-bar mobile-vault-button"
       aria-haspopup="dialog"
-      aria-label={`Vaults. Current: ${name}`}
-      onClick={openVaultSheet}
+      aria-label={`Profile and vaults. ${who}, vault ${vaultName}`}
+      onClick={() => openVaultSheet()}
     >
-      <span className="vh-swatch" aria-hidden="true">
-        {name[0]?.toUpperCase() ?? "?"}
-      </span>
-      <span className="identity-meta">
-        <span className="identity-line1">{name}</span>
-        <span className="identity-line2">
-          {switching ? "Switching…" : githubLinked ? `${place} · GitHub` : place}
+      {signedIn ? (
+        <LazyAvatar label={who} image={session.user.image} />
+      ) : (
+        <span className="vh-swatch" aria-hidden="true">
+          <Icon size={20}>
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21a8 8 0 0 1 16 0" />
+          </Icon>
         </span>
+      )}
+      <span className="identity-meta">
+        <span className="identity-line1">{vaultName}</span>
+        <span className="identity-line2">{switching ? "Switching…" : who}</span>
       </span>
       <span className="mobile-vault-chevron" aria-hidden="true">
         <Icon size={16}>

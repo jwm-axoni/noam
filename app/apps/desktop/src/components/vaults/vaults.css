@@ -470,3 +470,28 @@
 .vault-add-section .vh-step {
   margin-top: 8px;
 }
+
+/* ---- profile page ---- */
+
+.vh-head.with-back {
+  padding-left: 8px;
+}
+
+.vh-section.first {
+  margin-top: 8px;
+}
+
+.vh-gap {
+  margin-top: 20px;
+}
+
+.vh-static {
+  cursor: default;
+}
+
+.mobile-vault-button .vh-avatar,
+.mobile-vault-button .identity-avatar {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+}
