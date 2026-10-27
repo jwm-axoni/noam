@@ -16,6 +16,32 @@ const freshLink = (): LinkState => ({
 
 const opts = { stamp: "20261006-120000" };
 
+/** A macOS or Windows disk: one folder or file per spelling, the first one made wins. */
+class CaseInsensitiveDisk extends FakeDisk {
+  private canon(path: string): string {
+    const parts = path.split("/");
+    const out: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const want = [...out, parts[i]].join("/").toLowerCase();
+      const isDir = i < parts.length - 1;
+      const hit = [...this.files.keys()]
+        .map((k) => k.split("/"))
+        .find((k) => (isDir ? k.length > i + 1 : k.length === i + 1) && k.slice(0, i + 1).join("/").toLowerCase() === want);
+      out.push(hit ? hit[i] : parts[i]);
+    }
+    return out.join("/");
+  }
+  override readFile(path: string) {
+    return super.readFile(this.canon(path));
+  }
+  override writeFile(path: string, expected: string | null, b: Uint8Array) {
+    return super.writeFile(this.canon(path), expected, b);
+  }
+  override trashFile(path: string, expected: string, stamp: string) {
+    return super.trashFile(this.canon(path), expected, stamp);
+  }
+}
+
 describe("merge3", () => {
   const base = "# Title\n\nPara one.\n\nPara two.\n\nPara three.\n";
   it("takes each side's edit to different paragraphs", () => {
@@ -346,6 +372,18 @@ describe("sync engine", () => {
     }
     expect(disk.snapshot()).toEqual({ "p.png": "\u0000three, too big" });
     expect(gh.files()).toEqual({ "p.png": "\u0000two" });
+  });
+
+  it("leaves folders whose names differ only by case alone, on every side, every pass", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "A/x.md": "x\n", "a/y.md": "y\n", "other.md": "o\n" });
+    const disk = new CaseInsensitiveDisk();
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    const second = await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ "A/x.md": "x\n", "a/y.md": "y\n", "other.md": "o\n" });
+    expect(disk.snapshot()).toEqual({ "other.md": "o\n" });
+    expect(second.summary.skipped.map((s) => s.path).sort()).toEqual(["A/x.md", "a/y.md"]);
   });
 
   it("leaves both spellings of a case clash alone, on every side, every pass", async () => {

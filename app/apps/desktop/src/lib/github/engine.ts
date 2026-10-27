@@ -211,18 +211,22 @@ export async function syncOnce(
     remoteFiles = await gh.tree(owner, repo, headTree);
   }
 
-  // Two GitHub paths differing only in case are one file on a macOS/Windows
-  // disk and two on a case-sensitive one. Every spelling of such a name stays
-  // out of the plan on all three sides, so nothing is pushed, pulled or
-  // trashed for it until the clash is fixed on GitHub. Leaving it out of only
-  // one side would read as a delete on the next pass.
+  // Two GitHub names differing only in case, files or folders, are one on a
+  // macOS/Windows disk and two on a case-sensitive one. Everything at or under
+  // every spelling of such a name stays out of the plan on all three sides, so
+  // nothing is pushed, pulled or trashed for it until the clash is fixed on
+  // GitHub. Leaving it out of only one side would read as a delete next pass.
   const syncable = remoteFiles.filter((f) => isSyncablePath(f.path));
-  const spellings = new Map<string, number>();
+  const prefixes = (path: string) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+  const spellings = new Map<string, Set<string>>();
   for (const f of syncable) {
-    const lower = f.path.toLowerCase();
-    spellings.set(lower, (spellings.get(lower) ?? 0) + 1);
+    for (const p of prefixes(f.path)) {
+      const lower = p.toLowerCase();
+      const seen = spellings.get(lower) ?? new Set<string>();
+      spellings.set(lower, seen.add(p));
+    }
   }
-  const clashes = (path: string) => (spellings.get(path.toLowerCase()) ?? 0) > 1;
+  const clashes = (path: string) => prefixes(path).some((p) => (spellings.get(p.toLowerCase())?.size ?? 0) > 1);
   const clashFound = syncable.some((f) => clashes(f.path));
   const remote = new Map<string, string>();
   const remoteSize = new Map<string, number>();

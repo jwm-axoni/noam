@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { GitHubRepo } from "../client";
 import type { LinkState } from "../engine";
 
 const ipc = vi.hoisted(() => ({
@@ -42,6 +43,16 @@ const link: LinkState = {
   branch: "main",
   htmlUrl: "https://github.com/me/notes",
   base: { commit: null, files: {} },
+};
+const repo: GitHubRepo = {
+  owner: "me",
+  name: "notes",
+  fullName: "me/notes",
+  private: true,
+  defaultBranch: "main",
+  canPush: true,
+  updatedAt: "2026-10-27T00:00:00Z",
+  htmlUrl: link.htmlUrl,
 };
 const notes = { epoch: 1, name: "Notes", path: "/v" };
 const work = { epoch: 2, name: "Work", path: "/w" };
@@ -154,21 +165,22 @@ describe("GitHub controller", () => {
     let saved!: () => void;
     ipc.githubSetLink.mockImplementationOnce(() => new Promise<void>((r) => (saved = r)));
     useGithub.setState({ link: null, status: "off" });
-    const linking = linkRepo({
-      owner: "me",
-      name: "notes",
-      fullName: "me/notes",
-      private: true,
-      defaultBranch: "main",
-      canPush: true,
-      updatedAt: "2026-10-27T00:00:00Z",
-      htmlUrl: link.htmlUrl,
-    });
+    const linking = linkRepo(repo);
     store.openVault(work);
     saved();
     await linking;
 
     expect(ipc.githubSetLink.mock.calls).toEqual([[expect.any(String), 1]]);
+    expect(useGithub.getState().link).toBeNull();
+    expect(engine.sync).not.toHaveBeenCalled();
+  });
+
+  it("a repo made for one vault is never linked to the vault opened while it was being made", async () => {
+    useGithub.setState({ link: null, status: "off" });
+    store.openVault(work);
+    await linkRepo(repo, notes.epoch);
+
+    expect(ipc.githubSetLink).not.toHaveBeenCalled();
     expect(useGithub.getState().link).toBeNull();
     expect(engine.sync).not.toHaveBeenCalled();
   });

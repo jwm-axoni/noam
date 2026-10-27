@@ -199,9 +199,14 @@ async function loadLink(): Promise<void> {
   if (link) kick(3_000);
 }
 
-export async function linkRepo(repo: GitHubRepo): Promise<void> {
+/**
+ * Link `repo` to the vault whose epoch is `epoch`: by default the open one. A
+ * caller that awaited something first (creating the repo) passes the epoch it
+ * started with, so a vault opened in the meantime is never linked instead.
+ */
+export async function linkRepo(repo: GitHubRepo, epoch = useStore.getState().vault?.epoch): Promise<void> {
   const vault = useStore.getState().vault;
-  if (!vault) return;
+  if (!vault || vault.epoch !== epoch) return;
   const link: LinkState = {
     version: 1,
     owner: repo.owner,
