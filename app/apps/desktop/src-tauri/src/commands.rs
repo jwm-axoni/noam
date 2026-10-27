@@ -663,7 +663,10 @@ pub async fn list_device_folders(
     // On a desktop, Documents is the user's whole Documents folder, not ours.
     if cfg!(mobile) {
         if let Ok(docs) = app.path().document_dir() {
-            out.extend(child_folders(&docs, Some(&root)));
+            // When the vaults root IS Documents (or holds it), both walks see
+            // the same folders.
+            let seen: std::collections::HashSet<String> = out.iter().map(|f| f.path.clone()).collect();
+            out.extend(child_folders(&docs, Some(&root)).into_iter().filter(|f| !seen.contains(&f.path)));
         }
     }
     Ok(out)

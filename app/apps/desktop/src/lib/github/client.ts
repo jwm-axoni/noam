@@ -53,6 +53,8 @@ export interface TreeFile {
   path: string;
   sha: string;
   size: number;
+  /** Git file mode ("100644" or "100755"); absent when unknown. */
+  mode?: string;
 }
 
 type Fetch = typeof fetch;
@@ -163,7 +165,11 @@ export class GitHubClient {
     return toRepo(data);
   }
 
-  /** Head commit of a branch; null when the branch or the whole repo is empty. */
+  /**
+   * Head commit of a branch; null only when the whole repo is empty (409). A
+   * missing branch in a repo that has commits is an error, never "empty":
+   * treating it as empty would commit to the default branch instead.
+   */
   async branchHead(owner: string, name: string, branch: string): Promise<string | null> {
     const { status, data } = await this.call<any>(
       "GET",
@@ -171,7 +177,10 @@ export class GitHubClient {
       undefined,
       [404, 409],
     );
-    if (status === 404 || status === 409) return null;
+    if (status === 409) return null;
+    if (status === 404) {
+      throw new GitHubError(`The branch "${branch}" no longer exists on GitHub. Link the vault again to pick one.`, 404);
+    }
     return data?.object?.sha ?? null;
   }
 
@@ -194,7 +203,7 @@ export class GitHubClient {
     }
     return (data.tree as any[])
       .filter((e) => e.type === "blob" && (e.mode === "100644" || e.mode === "100755"))
-      .map((e) => ({ path: e.path, sha: e.sha, size: e.size ?? 0 }));
+      .map((e) => ({ path: e.path, sha: e.sha, size: e.size ?? 0, mode: e.mode }));
   }
 
   async blob(owner: string, name: string, sha: string): Promise<Uint8Array> {
@@ -218,11 +227,11 @@ export class GitHubClient {
     owner: string,
     name: string,
     baseTree: string,
-    entries: { path: string; sha: string | null }[],
+    entries: { path: string; sha: string | null; mode?: string }[],
   ): Promise<string> {
     const { data } = await this.call<any>("POST", `/repos/${enc(owner)}/${enc(name)}/git/trees`, {
       base_tree: baseTree,
-      tree: entries.map((e) => ({ path: e.path, mode: "100644", type: "blob", sha: e.sha })),
+      tree: entries.map((e) => ({ path: e.path, mode: e.mode ?? "100644", type: "blob", sha: e.sha })),
     });
     return data.sha;
   }

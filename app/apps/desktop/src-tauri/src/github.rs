@@ -78,13 +78,20 @@ pub struct SyncFile {
 /// `(size, mtime)` → blob sha, keyed by absolute path. Hashing every file on
 /// every pass is the dominant cost on a big vault; a file whose size and mtime
 /// are unchanged has the same bytes for our purposes.
-type ShaCache = HashMap<PathBuf, (u64, SystemTime, String)>;
+///
+/// Unless the hash was taken too close to the mtime ("racy git"): a same-size
+/// edit inside the filesystem's mtime resolution (1-2 s on HFS+, FAT, some
+/// shares) keeps the mtime, so an entry is trusted only when it was hashed at
+/// least [`RACY_WINDOW`] after the mtime it records.
+type ShaCache = HashMap<PathBuf, (u64, SystemTime, SystemTime, String)>;
 static SHA_CACHE: LazyLock<Mutex<ShaCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const RACY_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn cached_sha(abs: &Path, size: u64, mtime: Option<SystemTime>) -> AppResult<String> {
     if let Some(mtime) = mtime {
-        if let Some((s, m, sha)) = SHA_CACHE.lock().unwrap().get(abs) {
-            if *s == size && *m == mtime {
+        if let Some((s, m, hashed_at, sha)) = SHA_CACHE.lock().unwrap().get(abs) {
+            let settled = hashed_at.duration_since(*m).is_ok_and(|d| d >= RACY_WINDOW);
+            if *s == size && *m == mtime && settled {
                 return Ok(sha.clone());
             }
         }
@@ -92,10 +99,10 @@ fn cached_sha(abs: &Path, size: u64, mtime: Option<SystemTime>) -> AppResult<Str
     let bytes = std::fs::read(abs)?;
     let sha = git_blob_sha(&bytes);
     if let Some(mtime) = mtime {
-        SHA_CACHE
-            .lock()
-            .unwrap()
-            .insert(abs.to_path_buf(), (bytes.len() as u64, mtime, sha.clone()));
+        SHA_CACHE.lock().unwrap().insert(
+            abs.to_path_buf(),
+            (bytes.len() as u64, mtime, SystemTime::now(), sha.clone()),
+        );
     }
     Ok(sha)
 }
@@ -205,7 +212,9 @@ struct WriteMeta {
     expected_epoch: Option<u64>,
 }
 
-#[tauri::command]
+/// Off the main thread like every raw-frame command: it reads, hashes and
+/// fsyncs up to 50 MB while holding `note_writes`.
+#[tauri::command(async)]
 pub fn github_write_file(
     state: State<'_, AppState>,
     request: tauri::ipc::Request<'_>,

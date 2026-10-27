@@ -183,6 +183,9 @@ function parseLink(raw: string | null): LinkState | null {
 }
 
 let linkEpoch: number | null = null;
+/** Bumped by every link change (load, link, unlink), so a pass that started
+ *  under an older link never writes its result back over the new one. */
+let linkGen = 0;
 
 async function loadLink(): Promise<void> {
   const vault = useStore.getState().vault;
@@ -194,6 +197,7 @@ async function loadLink(): Promise<void> {
   const raw = await ipc.githubGetLink(vault.epoch).catch(() => null);
   if (linkEpoch !== vault.epoch) return;
   const link = parseLink(raw);
+  linkGen++;
   set({ link, status: link ? "idle" : "off", error: null, bulkDelete: false });
   if (link) kick(3_000);
 }
@@ -210,6 +214,7 @@ export async function linkRepo(repo: GitHubRepo): Promise<void> {
     base: { commit: null, files: {} },
   };
   await ipc.githubSetLink(JSON.stringify(link), vault.epoch);
+  linkGen++;
   set({ link, status: "idle", error: null, bulkDelete: false });
   await syncNow();
 }
@@ -219,6 +224,9 @@ export async function unlink(): Promise<void> {
   const vault = useStore.getState().vault;
   if (!vault) return;
   await ipc.githubSetLink(null, vault.epoch);
+  linkGen++;
+  if (timer) clearTimeout(timer);
+  timer = null;
   set({ link: null, status: "off", error: null, bulkDelete: false });
 }
 
@@ -239,13 +247,18 @@ function trashStamp(d = new Date()): string {
 }
 
 let running = false;
-let again = false;
+/** A pass asked for while one was running; its options ride along. */
+let again: { allowBulkDelete?: boolean } | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
+let timerDue = 0;
 
 /** Schedule a pass `delayMs` from now (an earlier pending one wins). */
 export function kick(delayMs: number): void {
   if (!useGithub.getState().link) return;
+  const due = Date.now() + delayMs;
+  if (timer && timerDue <= due) return;
   if (timer) clearTimeout(timer);
+  timerDue = due;
   timer = setTimeout(() => {
     timer = null;
     void syncNow();
@@ -254,7 +267,7 @@ export function kick(delayMs: number): void {
 
 export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise<SyncSummary | null> {
   if (running) {
-    again = true;
+    again = { allowBulkDelete: again?.allowBulkDelete || opts.allowBulkDelete };
     return null;
   }
   const vault = useStore.getState().vault;
@@ -266,6 +279,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     return null;
   }
   running = true;
+  const gen = linkGen;
   set({ status: "syncing", error: null });
   try {
     const res = await sync(gh, localIO(vault.epoch), link, {
@@ -273,6 +287,8 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
       allowBulkDelete: opts.allowBulkDelete,
     });
     if (useStore.getState().vault?.epoch !== vault.epoch) return null;
+    // Unlinked or relinked mid-pass: the new choice stands.
+    if (linkGen !== gen) return null;
     await ipc.githubSetLink(JSON.stringify(res.link), vault.epoch);
     set({ link: res.link, status: "idle", error: null, bulkDelete: false });
     if (res.summary.conflicts.length > 0) {
@@ -287,6 +303,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     return res.summary;
   } catch (e) {
     if (useStore.getState().vault?.epoch !== vault.epoch) return null;
+    if (linkGen !== gen) return null;
     if (e instanceof GitHubError && e.status === 401) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null });
@@ -300,8 +317,10 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
   } finally {
     running = false;
     if (again) {
-      again = false;
-      kick(1_000);
+      const next = again;
+      again = null;
+      if (next.allowBulkDelete) setTimeout(() => void syncNow(next), 1_000);
+      else kick(1_000);
     }
   }
 }

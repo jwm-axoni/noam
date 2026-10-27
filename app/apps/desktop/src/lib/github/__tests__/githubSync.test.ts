@@ -257,6 +257,33 @@ describe("sync engine", () => {
     expect(res.link.base.commit).toBe(gh.head);
   });
 
+  it("leaves alone a GitHub file that differs from another only by case", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "Note.md": "upper\n", "note.md": "lower on GitHub\n" });
+    const disk = new FakeDisk({ "note.md": "lower here\n" });
+    const res = await sync(gh, disk, freshLink(), opts);
+    expect(gh.files()["note.md"]).toBe("lower on GitHub\n");
+    expect(disk.snapshot()["note.md"]).toBe("lower here\n");
+    expect(res.summary.skipped.map((s) => s.path)).toContain("note.md");
+  });
+
+  it("skips one file the disk refuses and still syncs the rest", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "bad.md": "x\n", "good.md": "y\n" });
+    const disk = new FakeDisk({ "mine.md": "z\n" });
+    const write = disk.writeFile.bind(disk);
+    disk.writeFile = async (path, expected, b) => {
+      if (path === "bad.md") throw new Error("illegal file name");
+      return write(path, expected, b);
+    };
+    const res = await sync(gh, disk, freshLink(), opts);
+    expect(disk.snapshot()["good.md"]).toBe("y\n");
+    expect(gh.files()["mine.md"]).toBe("z\n");
+    expect(res.summary.skipped).toEqual([{ path: "bad.md", reason: "illegal file name" }]);
+    // The skipped path is retried: the base doesn't claim it.
+    expect(res.link.base.files["bad.md"]).toBeUndefined();
+  });
+
   it("keeps both versions of a binary both sides changed", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "p.png": "\u0000one" });

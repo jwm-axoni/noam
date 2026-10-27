@@ -18,7 +18,7 @@
  * merges them into an open note's CRDT, and the Noam sync server (if the vault
  * has one) carries them to teammates. GitHub sync never touches the CRDT.
  */
-import { GitHubClient, NotFastForwardError, type TreeFile } from "./client";
+import { GitHubClient, GitHubError, NotFastForwardError, type TreeFile } from "./client";
 import { merge3 } from "./merge";
 import { isSyncablePath } from "./paths";
 import { conflictCopyPath, deleteCap, planSync, type SyncAction } from "./plan";
@@ -197,21 +197,29 @@ export async function syncOnce(
   }
 
   const remote = new Map<string, string>();
+  const remoteSize = new Map<string, number>();
+  const remoteMode = new Map<string, string>();
   const seenLower = new Set<string>();
+  // Paths left out of the pass entirely: planning them against a remote side
+  // we chose not to read would push over, or trash, a file GitHub still has.
+  const frozen = new Set<string>();
   for (const f of remoteFiles) {
     if (!isSyncablePath(f.path)) continue;
     // Two paths differing only in case collide on macOS/Windows disks.
     const lower = f.path.toLowerCase();
     if (seenLower.has(lower)) {
       summary.skipped.push({ path: f.path, reason: "differs from another file only by letter case" });
+      frozen.add(f.path);
       continue;
     }
     seenLower.add(lower);
     remote.set(f.path, f.sha);
+    remoteSize.set(f.path, f.size);
+    if (f.mode) remoteMode.set(f.path, f.mode);
   }
-  const local = new Map(localFiles.map((f) => [f.path, f.sha] as const));
+  const local = new Map(localFiles.filter((f) => !frozen.has(f.path)).map((f) => [f.path, f.sha] as const));
   const localSize = new Map(localFiles.map((f) => [f.path, f.size] as const));
-  const base = new Map(Object.entries(link.base.files));
+  const base = new Map(Object.entries(link.base.files).filter(([p]) => !frozen.has(p)));
   const plan = planSync(base, local, remote);
 
   const cap = deleteCap(base.size);
@@ -224,7 +232,7 @@ export async function syncOnce(
   // a revert, a conflict copy of the remote version).
   const remoteKnows = new Set<string>([...remote.values(), ...base.values()]);
   const newBase = new Map(base);
-  const treeEntries: { path: string; sha: string | null }[] = [];
+  const treeEntries: { path: string; sha: string | null; mode?: string }[] = [];
   const reserved = new Set<string>();
   // Set when a path ends the pass with base != GitHub (a refused write). The
   // base is then no stand-in for the head's tree, so the next pass must read
@@ -254,6 +262,10 @@ export async function syncOnce(
         else newBase.set(a.path, a.sha);
         return;
       case "pull": {
+        if ((remoteSize.get(a.path) ?? 0) > maxBytes) {
+          skip(a.path, "larger than 50 MB on GitHub");
+          return;
+        }
         const bytes = await gh.blob(owner, repo, a.remote);
         if (await io.writeFile(a.path, a.local ?? null, bytes)) {
           newBase.set(a.path, a.remote);
@@ -341,16 +353,33 @@ export async function syncOnce(
     summary.conflicts.push(a.path);
   };
 
-  for (const a of plan.actions) await apply(a);
+  for (const a of plan.actions) {
+    try {
+      await apply(a);
+    } catch (e) {
+      // One file GitHub or the disk refuses (an illegal name here, a blob
+      // GitHub won't serve) must not stop every other file from syncing.
+      // Auth, rate-limit and branch-moved errors still end the pass.
+      if (e instanceof NotFastForwardError) throw e;
+      if (e instanceof GitHubError && (e.status === 401 || e.status === 403 || e.status >= 500)) throw e;
+      if (e instanceof TypeError) throw e; // fetch failed: offline
+      skip(a.path, String((e as Error)?.message ?? e));
+    }
+  }
 
   let commit = head;
   if (treeEntries.length > 0) {
-    const tree = await gh.createTree(
-      owner,
-      repo,
-      headTree ?? (await gh.commitTree(owner, repo, head)),
-      treeEntries,
-    );
+    const baseTree = headTree ?? (await gh.commitTree(owner, repo, head));
+    // Keep each file's mode (an executable script stays executable). An
+    // unmoved head skipped reading the tree, so read it now for the modes.
+    if (headTree === null && treeEntries.some((e) => e.sha !== null && base.has(e.path))) {
+      for (const f of await gh.tree(owner, repo, baseTree)) if (f.mode) remoteMode.set(f.path, f.mode);
+    }
+    for (const e of treeEntries) {
+      const mode = remoteMode.get(e.path);
+      if (mode && e.sha !== null) e.mode = mode;
+    }
+    const tree = await gh.createTree(owner, repo, baseTree, treeEntries);
     commit = await gh.createCommit(owner, repo, commitMessage(summary, opts.deviceName), tree, [head]);
     await gh.updateBranch(owner, repo, branch, commit);
     summary.commit = commit;
