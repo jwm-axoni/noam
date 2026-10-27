@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GitHubError } from "../client";
 import { BulkDeleteError, gitBlobSha, PassStoppedError, sync, syncOnce, type LinkState } from "../engine";
 import { merge3 } from "../merge";
 import { isSyncablePath } from "../paths";
@@ -412,6 +413,23 @@ describe("sync engine", () => {
     expect(disk.snapshot()).toEqual({ "a.md": "base\n", "x.md": "new\n" });
   });
 
+  it("a conflict whose upload GitHub refused once leaves one copy, not one per pass", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "remote" });
+    const disk = new FakeDisk({ "a.md": "local" });
+    const createBlob = gh.createBlob.bind(gh);
+    gh.createBlob = async () => {
+      gh.createBlob = createBlob;
+      throw new GitHubError("GitHub: slow down", 429);
+    };
+
+    let link = (await sync(gh, disk, freshLink(), opts)).link;
+    for (let i = 0; i < 2; i++) link = (await sync(gh, disk, link, opts)).link;
+    const both = { "a.md": "local", "a (GitHub conflict).md": "remote" };
+    expect(disk.snapshot()).toEqual(both);
+    expect(gh.files()).toEqual(both);
+  });
+
   it("leaves a conflict alone, every pass, when this device's side is too big to upload", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "p.png": "\u0000one" });
@@ -503,6 +521,19 @@ describe("sync engine", () => {
     ]);
     expect(disk.snapshot()).toEqual({ "a.md": "mine", "lib/x.md": "x", "other.md": "o" });
     expect(first.summary.skipped.map((s) => s.path).sort()).toEqual(["a.md", "lib/x.md"]);
+  });
+
+  it("never deletes a GitHub symlink that replaced a file deleted here, on any later pass", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "a", "other.md": "o" });
+    const disk = new FakeDisk(gh.files());
+    let link = (await sync(gh, disk, freshLink(), opts)).link;
+
+    disk.files.delete("a.md");
+    await gh.seed({ "a.md": "target.md", "other.md": "o" });
+    gh.modes.set("a.md", "120000");
+    for (let i = 0; i < 2; i++) link = (await sync(gh, disk, link, opts)).link;
+    expect(gh.files()).toEqual({ "a.md": "target.md", "other.md": "o" });
   });
 
   it("never pushes a folder spelled differently from one GitHub keeps", async () => {
