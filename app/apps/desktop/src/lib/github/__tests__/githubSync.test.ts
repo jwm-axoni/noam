@@ -269,4 +269,24 @@ describe("sync engine", () => {
     expect(disk.snapshot()).toEqual({ "p (GitHub conflict).png": "\u0000two", "p.png": "\u0000three" });
     expect(gh.files()).toEqual(disk.snapshot());
   });
+
+  it("leaves both spellings of a case clash alone, on every side, every pass", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "Note.md": "upper", "note.md": "lower", "other.md": "o" });
+    // A case-sensitive disk can hold both, like GitHub.
+    const disk = new FakeDisk(gh.files());
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    expect(first.summary.skipped.map((s) => s.path).sort()).toEqual(["Note.md", "note.md"]);
+    // A clash means the base can't stand in for the tree next time.
+    expect(first.link.base.commit).toBeNull();
+
+    disk.files.set("Note.md", bytes("upper, edited here"));
+    const second = await sync(gh, disk, first.link, opts);
+    expect(second.summary.pushed).toEqual([]);
+    expect(second.summary.deletedLocal).toEqual([]);
+    expect(disk.trash).toEqual([]);
+    expect(disk.snapshot()).toEqual({ "Note.md": "upper, edited here", "note.md": "lower", "other.md": "o" });
+    expect(gh.files()).toEqual({ "Note.md": "upper", "note.md": "lower", "other.md": "o" });
+  });
 });

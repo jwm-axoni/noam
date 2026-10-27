@@ -108,10 +108,10 @@ pub fn list_files(vault: &Path) -> AppResult<Vec<SyncFile>> {
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !is_ignored_name(&e.file_name().to_string_lossy()));
     for entry in walker {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
+        // A folder we can't read must fail the whole pass: skipping it would
+        // list its files as gone, and the plan would delete them on GitHub.
+        let entry = entry
+            .map_err(|e| AppError::new(format!("couldn't read the whole vault folder: {e}")))?;
         if !entry.file_type().is_file() {
             continue;
         }
@@ -453,6 +453,31 @@ mod tests {
         assert!(!is_syncable_rel("/x.md"));
         assert!(!is_syncable_rel("a//x.md"));
         assert!(!is_syncable_rel("README"));
+    }
+
+    /// A scan that can't see part of the vault must fail, not come back short:
+    /// a short list reads as deletes, and the next pass would push them.
+    #[test]
+    fn list_fails_when_part_of_the_vault_is_unreadable() {
+        let dir = tempdir().unwrap();
+        // The whole vault gone (an unmounted volume) used to list as empty.
+        assert!(list_files(&dir.path().join("unmounted")).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let v = dir.path();
+            std::fs::create_dir_all(v.join("locked")).unwrap();
+            std::fs::write(v.join("locked/n.md"), "x").unwrap();
+            std::fs::set_permissions(v.join("locked"), std::fs::Permissions::from_mode(0o000))
+                .unwrap();
+            // Root reads it anyway, so only a normal user can see this fail.
+            if std::fs::read_dir(v.join("locked")).is_err() {
+                assert!(list_files(v).is_err());
+            }
+            std::fs::set_permissions(v.join("locked"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
     }
 
     #[test]

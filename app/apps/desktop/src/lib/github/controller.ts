@@ -238,6 +238,15 @@ function trashStamp(d = new Date()): string {
   return `github-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+/**
+ * A pass's result belongs to the vault and link it started with. If the vault
+ * switched, or the link was unlinked or replaced mid-pass, saving it would
+ * bring back a link the user just removed, so it is dropped.
+ */
+function stale(epoch: number, link: LinkState): boolean {
+  return useStore.getState().vault?.epoch !== epoch || useGithub.getState().link !== link;
+}
+
 let running = false;
 let again = false;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -272,7 +281,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
       stamp: trashStamp(),
       allowBulkDelete: opts.allowBulkDelete,
     });
-    if (useStore.getState().vault?.epoch !== vault.epoch) return null;
+    if (stale(vault.epoch, link)) return null;
     await ipc.githubSetLink(JSON.stringify(res.link), vault.epoch);
     set({ link: res.link, status: "idle", error: null, bulkDelete: false });
     if (res.summary.conflicts.length > 0) {
@@ -286,7 +295,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     }
     return res.summary;
   } catch (e) {
-    if (useStore.getState().vault?.epoch !== vault.epoch) return null;
+    if (stale(vault.epoch, link)) return null;
     if (e instanceof GitHubError && e.status === 401) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null });
