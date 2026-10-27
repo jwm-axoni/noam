@@ -26,6 +26,7 @@ import {
   type SettingsSectionId,
 } from "./settingsRegistry";
 import { settingsSearchFocusTarget } from "./focusContainment";
+import { GithubSettings } from "./GithubSettings";
 import "../../styles/settings.css";
 
 const SYNC_LOCKED_SECTIONS: ReadonlySet<SettingsSectionId> = new Set([
@@ -203,6 +204,8 @@ export function SettingsDialog({
         return <InterfaceSettings />;
       case "editor":
         return <EditorSettings />;
+      case "github":
+        return <GithubSettings isSynced={isSynced} />;
       case "profile":
       case "status":
       case "notifications":

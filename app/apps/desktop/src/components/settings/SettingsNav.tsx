@@ -16,6 +16,7 @@ const SECTION_ICON_PATHS: Record<SettingsSectionId, string> = {
   "import-export": "M12 3v12M8 11l4 4 4-4M5 21h14",
   mcp: "M9 7l-5 5 5 5M15 7l5 5-5 5",
   versioning: "M12 7v5l3 2M4 12a8 8 0 108-8 8 8 0 00-6.3 3M4 4v4h4",
+  github: "M6 3v12M6 21a3 3 0 100-6 3 3 0 000 6zM18 9a3 3 0 100-6 3 3 0 000 6zM18 9a9 9 0 01-9 9",
   profile: "M12 12a4 4 0 100-8 4 4 0 000 8zM4 21a8 8 0 0116 0",
   status: "M12 21a9 9 0 100-18 9 9 0 000 18zM12 8v4l2 2",
   notifications: "M6 16V11a6 6 0 1112 0v5l2 2H4l2-2zM10 21h4",

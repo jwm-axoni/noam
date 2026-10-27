@@ -4194,6 +4194,14 @@ button.sync-badge-retry:hover {
 .wf-btn-ghost:active:not(:disabled) {
   background: var(--bg-active);
 }
+/* iPhone "Open existing": a long list scrolls inside the sheet. */
+.device-folder-list {
+  max-height: 50vh;
+  overflow-y: auto;
+}
+.device-folder-list .wf-btn {
+  justify-content: flex-start;
+}
 .vault-folder-prompt .error {
   margin: var(--sp-4) 0 0;
 }

@@ -166,7 +166,7 @@ fn require_vault(state: &State<AppState>) -> AppResult<(PathBuf, Arc<Mutex<Index
 /// command that crossed a vault switch fails instead of resolving against the
 /// wrong vault. Every vault-relative command the sync layer drives goes through
 /// here with the epoch its VaultScope was opened under.
-fn require_vault_at(
+pub(crate) fn require_vault_at(
     state: &State<AppState>,
     expected_epoch: Option<u64>,
 ) -> AppResult<(PathBuf, Arc<Mutex<Index>>)> {
@@ -591,8 +591,9 @@ fn open_vault_inner(
 // ---- vault commands -------------------------------------------------------
 
 /// The native folder picker. iOS has no "choose a folder" dialog (an app only
-/// sees its own sandbox), so there every pick lands in `Documents/Noam`,
-/// which the Files app shows under "On My iPhone".
+/// sees its own sandbox), so there every pick lands in `Documents/Noam`, which
+/// the Files app shows under "On My iPhone". The phone UI no longer calls it:
+/// it lists the folders already on the device (`list_device_folders`) instead.
 #[cfg(desktop)]
 fn pick_folder_path(app: &AppHandle) -> AppResult<Option<PathBuf>> {
     let Some(folder) = app.dialog().file().blocking_pick_folder() else {
@@ -613,6 +614,62 @@ fn pick_folder_path(app: &AppHandle) -> AppResult<Option<PathBuf>> {
         .join("Noam");
     std::fs::create_dir_all(&dir)?;
     Ok(Some(dir))
+}
+
+/// A folder that could hold a vault, offered where the OS has no folder picker.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceFolder {
+    pub path: String,
+    pub name: String,
+}
+
+/// The visible subfolders of `dir`, sorted by name, minus `skip`. A missing or
+/// unreadable `dir` is simply empty.
+fn child_folders(dir: &Path, skip: Option<&Path>) -> Vec<DeviceFolder> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<DeviceFolder> = entries
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_string();
+            let path = e.path();
+            (!name.starts_with('.') && Some(path.as_path()) != skip).then(|| DeviceFolder {
+                path: path.to_string_lossy().to_string(),
+                name,
+            })
+        })
+        .collect();
+    out.sort_by_key(|f| f.name.to_lowercase());
+    out
+}
+
+/// The folders "Open existing" offers on iPhone and iPad, which have no folder
+/// picker: each vault folder under the vaults root, then anything else in the
+/// app's Documents (what the Files app shows under "On My iPhone → Noam"),
+/// including the `Documents/Noam` that "Open existing" used to open blindly.
+#[tauri::command]
+pub async fn list_device_folders(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<DeviceFolder>> {
+    let root = match read_config(&app, &state).vaults_root {
+        Some(r) => PathBuf::from(r),
+        None => default_vaults_root(&app)?,
+    };
+    let mut out = child_folders(&root, None);
+    // On a desktop, Documents is the user's whole Documents folder, not ours.
+    if cfg!(mobile) {
+        if let Ok(docs) = app.path().document_dir() {
+            // When the vaults root IS Documents (or holds it), both walks see
+            // the same folders.
+            let seen: std::collections::HashSet<String> = out.iter().map(|f| f.path.clone()).collect();
+            out.extend(child_folders(&docs, Some(&root)).into_iter().filter(|f| !seen.contains(&f.path)));
+        }
+    }
+    Ok(out)
 }
 
 /// Native folder picker → open the chosen vault. Returns None if cancelled.
@@ -1901,7 +1958,7 @@ pub async fn list_graph_nodes(
 /// not dead code: that same fallback transport JSON-encodes the payload into a
 /// number array, and accepting both is what keeps it from turning into "saving
 /// silently stopped working".
-fn raw_frame<'a, M: serde::de::DeserializeOwned>(
+pub(crate) fn raw_frame<'a, M: serde::de::DeserializeOwned>(
     body: &'a tauri::ipc::InvokeBody,
 ) -> AppResult<(M, std::borrow::Cow<'a, [u8]>)> {
     use std::borrow::Cow;
@@ -2771,6 +2828,27 @@ mod tests {
         // vault there would fail.
         std::fs::write(root.join("note"), "x").unwrap();
         assert_eq!(free_vault_dir(root, "note").unwrap(), root.join("note 2"));
+    }
+
+    /// iPhone's stand-in for a folder picker lists real folders only: no files,
+    /// no dot-folders, no symlinks, never the vaults root itself (it holds
+    /// vaults, it isn't one).
+    #[test]
+    fn child_folders_lists_visible_subfolders_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path();
+        for d in ["work", "Noam Vaults", ".Trash", "Alpha"] {
+            std::fs::create_dir_all(docs.join(d)).unwrap();
+        }
+        std::fs::write(docs.join("loose.md"), "x").unwrap();
+        // The vaults root's `current` pointer is a symlink, never a vault.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(docs.join("work"), docs.join("current")).unwrap();
+        let root = docs.join("Noam Vaults");
+        let names: Vec<String> =
+            child_folders(docs, Some(&root)).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, vec!["Alpha", "work"]);
+        assert!(child_folders(&docs.join("missing"), None).is_empty());
     }
 
     /// `folder_exists` is what tells "bound folder moved" (rediscover) from

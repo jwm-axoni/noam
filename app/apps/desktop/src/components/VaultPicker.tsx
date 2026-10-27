@@ -870,7 +870,9 @@ export function VaultPicker() {
                   <span className="welcome-action-copy">
                     <span className="welcome-action-title">Open existing</span>
                     <span className="welcome-action-hint">
-                      Any folder of Markdown files on this device. It stays where it is.
+                      {phone
+                        ? "A vault folder that's already on this device."
+                        : "Any folder of Markdown files on this device. It stays where it is."}
                     </span>
                   </span>
                   <button

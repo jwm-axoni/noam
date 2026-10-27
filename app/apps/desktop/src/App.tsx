@@ -76,6 +76,8 @@ import { MobileShell } from "./components/mobile/MobileShell";
 import { requestMobilePanel } from "./lib/mobilePanels";
 import { onMobileDevice, useKeepFocusedFieldVisible, useShellMode } from "./lib/shellMode";
 import { containerOf } from "./lib/containerPath";
+import { startGithubSync } from "./lib/github/controller";
+import { DeviceFolderPrompt } from "./components/DeviceFolderPrompt";
 
 /** ⌘F and the home screen's "Search notes": focus the Search panel, opening it
  *  in the left zone when no tab has it yet. */
@@ -1112,6 +1114,10 @@ export default function App() {
     };
   }, []);
 
+  // GitHub vault sync: watches the open vault's link and runs passes on its
+  // own schedule (lib/github/controller.ts). Inert for an unlinked vault.
+  useEffect(() => startGithubSync(), []);
+
   // Window commands: ⌘N new note, ⌘W close tab, Ctrl-Tab cycle,
   // ⌘E view mode, ⌘S/⌘G/⌘F, reload.
   useEffect(() => {
@@ -1327,6 +1333,7 @@ export default function App() {
           <VaultPicker />
         </Suspense>
         <VaultFolderPrompt />
+        <DeviceFolderPrompt />
         <PromptedAuthDialog />
       </div>
     );
@@ -1391,6 +1398,7 @@ export default function App() {
           }
         />
         <VaultFolderPrompt />
+        <DeviceFolderPrompt />
         <Toasts />
       </div>
     );

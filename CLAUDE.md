@@ -216,6 +216,23 @@ Pure TS with dependency-injected I/O so it runs under vitest in Node. `adapter.t
   it) used to create and remove the same directories on alternate pulls, each pass re-triggering the next
   through the watcher's `tree` event: one idle client pulled the full registry every ~1.5 s (#98).
 
+### Desktop — GitHub vault sync (`src/lib/github/` + Rust `github.rs`)
+A vault can live in a GitHub repo (Settings → GitHub). Sign-in is the OAuth **device flow** (no client
+secret; client id committed in `controller.ts`, overridable by `VITE_GITHUB_CLIENT_ID`; scope `repo`; the OAuth app must NOT expire tokens, since refreshing needs a secret); Rust does the two github.com POSTs (no
+CORS there) and stores the token in the keychain as `github:token`. Everything else is TS against
+`api.github.com`: `engine.ts` pulls the branch tree, `plan.ts` decides per path from three
+`path → git blob sha` maps (base / disk / GitHub), `merge.ts` is a line diff3, and each pass ends in
+ONE commit (blobs → tree on the head's tree → commit → fast-forward-only ref update; a moved branch
+re-plans). The base lives device-locally in `.context/github.json` and is saved only after a pass.
+Rules that matter: disk writes and trashes are **compare-and-swap on the blob sha** under the
+`note_writes` lock (an editor egest mid-pass wins; the file waits for the next pass); deletes go to
+`.context/trash`; a pass that would delete more than `max(5, 20%)` on either side stops
+(`BulkDeleteError`) until the user says "Sync anyway"; a collision keeps ours in place and writes
+GitHub's as `<name> (GitHub conflict).<ext>`. Only paths the sidebar surfaces are managed —
+`paths.ts isSyncablePath` and Rust `is_syncable_rel` are ONE contract. GitHub writes reach an open
+note through the watcher like any external editor, never through the CRDT, which is why a team vault
+should link GitHub on one device only (two devices would both ingest the same remote change).
+
 ### Desktop — React (`src/`)
 `store.ts` is a Zustand **UI view-state mirror only** (vault, tree, open note, auth/session, org members,
 sync status, locks, prefs). Editor is CodeMirror 6 + `y-codemirror.next` (`yCollab`) — the buffer *is* the
