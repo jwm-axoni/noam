@@ -418,7 +418,8 @@ function GithubCloneStep({ onBack, onDone }: { onBack: () => void; onDone: () =>
   const [place, setPlace] = useState<"device" | "files">("device");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const created = useRef<ipc.VaultInfo | null>(null);
+  /** The folder a failed try made, and the repo it was made for. */
+  const created = useRef<{ vault: ipc.VaultInfo; repo: string } | null>(null);
 
   useEffect(() => {
     if (account === undefined) void refreshAccount();
@@ -451,13 +452,18 @@ function GithubCloneStep({ onBack, onDone }: { onBack: () => void; onDone: () =>
     setBusy(true);
     setError(null);
     try {
-      // A retry after a failed link reuses the folder the first try made,
-      // instead of leaving it behind and making "<name> 2".
-      let vault = created.current;
-      if (!vault || useStore.getState().vault?.path !== vault.path) {
+      // A retry of the SAME repo reuses the folder the first try made, instead
+      // of leaving it behind and making "<name> 2". A different repo never
+      // does: its first two-way sync would upload the other repo's files.
+      const prior = created.current;
+      let vault =
+        prior && prior.repo === picked.fullName && useStore.getState().vault?.path === prior.vault.path
+          ? prior.vault
+          : null;
+      if (!vault) {
         vault = await makeVaultFolder(place === "files" ? "files" : "device", name.trim());
         if (!vault) return;
-        created.current = vault;
+        created.current = { vault, repo: picked.fullName };
         // No starter notes: the repo's files are the vault.
         await useStore.getState().adoptOpenedVault(vault);
       }
