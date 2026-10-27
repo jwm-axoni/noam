@@ -233,9 +233,11 @@ export async function linkRepo(repo: GitHubRepo, epoch = useStore.getState().vau
 export async function unlink(): Promise<void> {
   const vault = useStore.getState().vault;
   if (!vault) return;
-  await ipc.githubSetLink(null, vault.epoch);
   if (timer) clearTimeout(timer);
   timer = null;
+  await ipc.githubSetLink(null, vault.epoch);
+  // A vault opened meanwhile has loaded its own link and scheduled its pass.
+  if (useStore.getState().vault?.epoch !== vault.epoch) return;
   set({ link: null, status: "off", error: null, bulkDelete: false });
 }
 

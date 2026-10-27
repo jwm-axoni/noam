@@ -238,6 +238,37 @@ describe("GitHub controller", () => {
     }
   });
 
+  it("an Unlink that finishes after a vault switch leaves the new vault's link and next pass alone", async () => {
+    vi.useFakeTimers();
+    ipc.keychainGet.mockResolvedValueOnce(null); // the account check at start
+    ipc.githubGetLink.mockResolvedValueOnce(JSON.stringify(link));
+    const stop = startGithubSync();
+    try {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useGithub.getState().status).toBe("idle");
+      let saved!: () => void;
+      ipc.githubSetLink.mockImplementationOnce(() => new Promise<void>((r) => (saved = r)));
+      const theirs = { ...link, repo: "work" };
+      ipc.githubGetLink.mockResolvedValueOnce(JSON.stringify(theirs));
+
+      const unlinking = unlink();
+      store.openVault(work);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(useGithub.getState().link).toEqual(theirs);
+      saved();
+      await unlinking;
+
+      expect(ipc.githubSetLink.mock.calls).toEqual([[null, 1]]);
+      expect(useGithub.getState()).toMatchObject({ link: theirs, status: "idle" });
+      engine.sync.mockResolvedValueOnce({ link: theirs, summary: emptySummary() });
+      await vi.advanceTimersByTimeAsync(3_000);
+      expect(engine.sync).toHaveBeenCalledTimes(1);
+      expect(engine.sync.mock.calls[0][2]).toEqual(theirs);
+    } finally {
+      stop();
+    }
+  });
+
   it("a repo linked just as the vault switched stays with the vault it was linked in", async () => {
     let saved!: () => void;
     ipc.githubSetLink.mockImplementationOnce(() => new Promise<void>((r) => (saved = r)));
