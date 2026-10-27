@@ -74,7 +74,7 @@ class FolderAccessPlugin: Plugin, UIDocumentPickerDelegate {
         continue
       }
       _ = url.startAccessingSecurityScopedResource()
-      let path = url.standardizedFileURL.path
+      let path = appPath(url)
       open[path] = url
       var bookmark = data
       if stale, let fresh = try? url.bookmarkData(options: [], includingResourceValuesForKeys: nil, relativeTo: nil) {
@@ -155,10 +155,11 @@ class FolderAccessPlugin: Plugin, UIDocumentPickerDelegate {
       return
     }
     _ = url.startAccessingSecurityScopedResource()
-    let path = url.standardizedFileURL.path
+    let path = appPath(url)
     let name = url.lastPathComponent
     if isInsideOwnContainer(url) {
       // The app can always reach its own Documents; no grant to keep.
+      url.stopAccessingSecurityScopedResource()
       invoke.resolve(PickResult(folder: PickedFolder(path: path, name: name, external: false)))
       return
     }
@@ -182,6 +183,18 @@ class FolderAccessPlugin: Plugin, UIDocumentPickerDelegate {
   }
 
   // MARK: - Helpers
+
+  /// The path the rest of the app uses for `url`. The picker hands back
+  /// `/private/var/mobile/…` where the vaults root and the recents list say
+  /// `/var/mobile/…` (the same folder through a symlink), and two spellings
+  /// of one folder would list one vault twice.
+  private func appPath(_ url: URL) -> String {
+    let path = url.standardizedFileURL.path
+    if path.hasPrefix("/private/var/") {
+      return String(path.dropFirst("/private".count))
+    }
+    return path
+  }
 
   private func isInsideOwnContainer(_ url: URL) -> Bool {
     guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else {

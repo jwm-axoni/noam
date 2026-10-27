@@ -771,12 +771,17 @@ export function readOrgVaults(): Record<string, string> {
  * Re-root every saved vault folder under this install's app container (iOS;
  * see lib/containerPath.ts). A no-op on desktop paths.
  */
-export function rebaseOrgVaults(container: string): void {
+export async function rebaseOrgVaults(
+  container: string,
+  exists: (path: string) => Promise<boolean> = (p) => ipc.folderExists(p).catch(() => false),
+): Promise<void> {
   const map = readOrgVaults();
   let changed = false;
   for (const [id, p] of Object.entries(map)) {
     const moved = rebaseIntoContainer(p, container);
-    if (moved) {
+    // Only a folder that really moved into our new container: one in another
+    // app's container (picked from Files) stays put, its bookmark follows it.
+    if (moved && !(await exists(p)) && (await exists(moved))) {
       map[id] = moved;
       changed = true;
     }
@@ -3531,8 +3536,18 @@ export const useStore = create<AppStore>((set, get) => ({
     // disk. If it's the one open now, close it and drop to the empty state —
     // there's no server copy to fall back to, so we don't auto-switch elsewhere.
     await ipc.removeRecentVault(path);
-    // A folder picked from the Files app keeps a saved grant; let it go too.
-    if (onMobileDevice()) void ipc.forgetExternalFolder(path).catch(() => {});
+    // A folder picked from the Files app keeps a saved grant; let it go too,
+    // unless another vault still lives inside it (one created in a picked
+    // parent folder reaches its notes through that parent's grant).
+    if (onMobileDevice()) {
+      void (async () => {
+        const inside = (p: string) => p.startsWith(path + "/");
+        const recents = await ipc.getRecentVaults().catch(() => []);
+        if (recents.some((r) => inside(r.path))) return;
+        if (Object.values(readOrgVaults()).some(inside)) return;
+        await ipc.forgetExternalFolder(path);
+      })().catch(() => {});
+    }
     if (!get().syncEnabled && get().vault?.path === path) {
       get().closeLocalVault();
     }

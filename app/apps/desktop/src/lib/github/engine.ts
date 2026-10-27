@@ -176,7 +176,7 @@ export async function syncOnce(
   let localFiles = await io.listFiles();
   if (head === null) {
     // An empty repo: the Git Data API refuses writes until one commit exists.
-    const first = localFiles.find((f) => f.size <= maxBytes);
+    const first = localFiles.find((f) => f.sha !== "" && f.size <= maxBytes);
     if (!first) {
       return { link: { ...link, lastSyncAt: Date.now() }, summary };
     }
@@ -207,14 +207,23 @@ export async function syncOnce(
     const lower = f.path.toLowerCase();
     spellings.set(lower, (spellings.get(lower) ?? 0) + 1);
   }
-  const clashes = (path: string) => (spellings.get(path.toLowerCase()) ?? 0) > 1;
+  // A file iCloud offloaded from this device (Rust lists it with no sha): its
+  // bytes are elsewhere, so it is neither pushed nor read as deleted.
+  const evicted = new Set(localFiles.filter((f) => f.sha === "").map((f) => f.path.toLowerCase()));
+  const clashes = (path: string) =>
+    (spellings.get(path.toLowerCase()) ?? 0) > 1 || evicted.has(path.toLowerCase());
   const clashFound = syncable.some((f) => clashes(f.path));
   const remote = new Map<string, string>();
   const remoteSize = new Map<string, number>();
   const remoteMode = new Map<string, string>();
   for (const f of syncable) {
     if (clashes(f.path)) {
-      summary.skipped.push({ path: f.path, reason: "differs from another file only by letter case" });
+      summary.skipped.push({
+        path: f.path,
+        reason: evicted.has(f.path.toLowerCase())
+          ? "waiting for iCloud to download it to this device"
+          : "differs from another file only by letter case",
+      });
     } else {
       remote.set(f.path, f.sha);
       remoteSize.set(f.path, f.size);

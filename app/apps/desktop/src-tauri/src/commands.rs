@@ -227,22 +227,29 @@ fn load_config_from_disk(app: &AppHandle) -> AppConfig {
 /// would point the vault at a folder that isn't there.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn rebase_config_paths(cfg: &mut AppConfig, container: &Path) {
-    let rebase = |p: &mut String| {
+    // A vault is re-rooted only when its folder really is in our new
+    // container. A folder picked from ANOTHER app's container whose app was
+    // reinstalled is followed by the folder-access bookmark instead
+    // (`remap_vault_path`), which needs the old path still in place to match.
+    let rebase = |p: &mut String, need_target: bool| {
         if Path::new(p.as_str()).exists() {
             return;
         }
         if let Some(moved) = rebase_into_container(p, container) {
-            *p = moved;
+            if !need_target || Path::new(&moved).exists() {
+                *p = moved;
+            }
         }
     };
     if let Some(p) = cfg.last_vault.as_mut() {
-        rebase(p);
+        rebase(p, true);
     }
+    // The vaults root is always ours, even before its folder is made.
     if let Some(p) = cfg.vaults_root.as_mut() {
-        rebase(p);
+        rebase(p, false);
     }
     for r in cfg.recent_vaults.iter_mut() {
-        rebase(&mut r.path);
+        rebase(&mut r.path, true);
     }
 }
 
@@ -2383,16 +2390,35 @@ mod container_tests {
 
     #[test]
     fn rebases_every_saved_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("Containers/Data/Application/0A01A72E-NEW");
+        std::fs::create_dir_all(new.join("Documents/v")).unwrap();
         let mut cfg = AppConfig {
             last_vault: Some(format!("{OLD}/Documents/v")),
             vaults_root: Some(format!("{OLD}/Documents/Noam Vaults")),
             recent_vaults: vec![RecentVault { path: format!("{OLD}/Documents/v"), name: "v".into(), opened_at: 1 }],
             ..Default::default()
         };
+        rebase_config_paths(&mut cfg, &new);
+        let new = new.to_string_lossy();
+        assert_eq!(cfg.vaults_root.as_deref(), Some(&*format!("{new}/Documents/Noam Vaults")));
+        assert_eq!(cfg.recent_vaults[0].path, format!("{new}/Documents/v"));
+        assert_eq!(cfg.last_vault.as_deref(), Some(&*format!("{new}/Documents/v")));
+    }
+
+    #[test]
+    fn leaves_a_missing_folder_alone_when_it_is_not_in_our_container_either() {
+        // Another app's folder after that app was reinstalled: the bookmark
+        // follows it, and `remap_vault_path` needs the old path to match.
+        let gone = format!("{OLD}/Documents/Their Vault");
+        let mut cfg = AppConfig {
+            last_vault: Some(gone.clone()),
+            recent_vaults: vec![RecentVault { path: gone.clone(), name: "v".into(), opened_at: 1 }],
+            ..Default::default()
+        };
         rebase_config_paths(&mut cfg, Path::new(NEW));
-        assert_eq!(cfg.vaults_root.as_deref(), Some(&*format!("{NEW}/Documents/Noam Vaults")));
-        assert_eq!(cfg.recent_vaults[0].path, format!("{NEW}/Documents/v"));
-        assert_eq!(cfg.last_vault.as_deref(), Some(&*format!("{NEW}/Documents/v")));
+        assert_eq!(cfg.last_vault.as_deref(), Some(gone.as_str()));
+        assert_eq!(cfg.recent_vaults[0].path, gone);
     }
 
     #[test]

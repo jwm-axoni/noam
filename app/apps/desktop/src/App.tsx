@@ -919,12 +919,13 @@ export default function App() {
         // An iOS reinstall moves the app's container; the vaults root Rust
         // hands back is already re-rooted, so it names the new one.
         if (onMobileDevice()) {
-          const container = containerOf(await ipc.getVaultsRoot().catch(() => ""));
-          if (container) rebaseOrgVaults(container);
           // A vault picked from the Files app that iOS found somewhere new
-          // (moved, renamed, its app reinstalled): follow it before anything
-          // reads the recents list, which drops paths that no longer exist.
+          // (moved, renamed, its app reinstalled): follow it first, before
+          // anything reads the recents list, which drops paths that no longer
+          // exist, and before the container rebase below could misread it.
           await followMovedExternalFolders();
+          const container = containerOf(await ipc.getVaultsRoot().catch(() => ""));
+          if (container) await rebaseOrgVaults(container);
         }
         const last = await ipc.getLastVault();
         if (last) {

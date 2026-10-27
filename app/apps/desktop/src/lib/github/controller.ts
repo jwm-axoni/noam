@@ -184,15 +184,20 @@ function parseLink(raw: string | null): LinkState | null {
 
 let linkEpoch: number | null = null;
 
+/** Bumped by every load and every link change: a load that a newer load,
+ *  link or unlink overtook must not apply what it read. */
+let loadSeq = 0;
+
 async function loadLink(): Promise<void> {
   const vault = useStore.getState().vault;
   linkEpoch = vault?.epoch ?? null;
+  const seq = ++loadSeq;
   if (!vault) {
     set({ link: null, status: "off", error: null, bulkDelete: false });
     return;
   }
   const raw = await ipc.githubGetLink(vault.epoch).catch(() => null);
-  if (linkEpoch !== vault.epoch) return;
+  if (linkEpoch !== vault.epoch || seq !== loadSeq) return;
   const link = parseLink(raw);
   set({ link, status: link ? "idle" : "off", error: null, bulkDelete: false });
   if (link) kick(3_000);
@@ -210,17 +215,18 @@ export async function linkRepo(repo: GitHubRepo): Promise<void> {
     base: { commit: null, files: {} },
   };
   await ipc.githubSetLink(JSON.stringify(link), vault.epoch);
+  loadSeq++;
   set({ link, status: "idle", error: null, bulkDelete: false });
   await syncNow();
 }
 
 /**
  * Link a vault that was opened a moment ago (a fresh clone). The switch to it
- * starts its own `loadLink`, which reads "no link" from disk; wait that out
- * first, or it could land after this link and blank it.
+ * starts its own `loadLink`, which reads "no link" from disk. `linkRepo`
+ * bumps `loadSeq`, so that load (and any other in flight) drops its result
+ * instead of landing after this link and blanking it.
  */
 export async function linkRepoToOpenVault(repo: GitHubRepo): Promise<void> {
-  await loadLink();
   await linkRepo(repo);
 }
 
@@ -229,6 +235,7 @@ export async function unlink(): Promise<void> {
   const vault = useStore.getState().vault;
   if (!vault) return;
   await ipc.githubSetLink(null, vault.epoch);
+  loadSeq++;
   if (timer) clearTimeout(timer);
   timer = null;
   set({ link: null, status: "off", error: null, bulkDelete: false });

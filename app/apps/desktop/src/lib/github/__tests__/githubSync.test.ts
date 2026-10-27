@@ -267,6 +267,21 @@ describe("sync engine", () => {
     expect(res.summary.skipped.map((s) => s.path)).toContain("note.md");
   });
 
+  it("never deletes a note iCloud offloaded from this device", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "a\n", "b.md": "b\n" });
+    const disk = new FakeDisk({ "a.md": "a\n", "b.md": "b\n" });
+    const first = await sync(gh, disk, freshLink(), opts);
+    // iCloud evicts b.md: Rust lists it with an empty sha.
+    disk.files.delete("b.md");
+    const list = disk.listFiles.bind(disk);
+    disk.listFiles = async () => [...(await list()), { path: "b.md", size: 0, sha: "" }];
+    const res = await sync(gh, disk, first.link, opts);
+    expect(gh.files()["b.md"]).toBe("b\n");
+    expect(res.summary.deletedRemote).toEqual([]);
+    expect(res.link.base.files["b.md"]).toBe(first.link.base.files["b.md"]);
+  });
+
   it("skips one file the disk refuses and still syncs the rest", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "bad.md": "x\n", "good.md": "y\n" });

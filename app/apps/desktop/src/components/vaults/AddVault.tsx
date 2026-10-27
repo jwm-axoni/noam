@@ -1,9 +1,9 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import * as ipc from "../../lib/ipc";
 import { useStore } from "../../store";
 import { onMobileDevice } from "../../lib/shellMode";
 import { openExistingVault } from "../../lib/vault/openExisting";
-import { createVaultInFiles, openFolderFromFiles } from "../../lib/vault/externalFolders";
+import { createVaultInFiles, makeVaultFolder, openFolderFromFiles } from "../../lib/vault/externalFolders";
 import type { GitHubRepo } from "../../lib/github/client";
 import { client, linkRepoToOpenVault, refreshAccount, signIn, useGithub } from "../../lib/github/controller";
 import { DeviceCode } from "../settings/GithubSettings";
@@ -418,6 +418,7 @@ function GithubCloneStep({ onBack, onDone }: { onBack: () => void; onDone: () =>
   const [place, setPlace] = useState<"device" | "files">("device");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const created = useRef<ipc.VaultInfo | null>(null);
 
   useEffect(() => {
     if (account === undefined) void refreshAccount();
@@ -450,17 +451,18 @@ function GithubCloneStep({ onBack, onDone }: { onBack: () => void; onDone: () =>
     setBusy(true);
     setError(null);
     try {
-      let vault: ipc.VaultInfo;
-      if (place === "files") {
-        const parent = await ipc.pickExternalFolder();
-        if (!parent) return;
-        vault = await ipc.createVault(parent.path, name.trim());
-      } else {
-        vault = await ipc.createVault(await ipc.getVaultsRoot(), name.trim());
+      // A retry after a failed link reuses the folder the first try made,
+      // instead of leaving it behind and making "<name> 2".
+      let vault = created.current;
+      if (!vault || useStore.getState().vault?.path !== vault.path) {
+        vault = await makeVaultFolder(place === "files" ? "files" : "device", name.trim());
+        if (!vault) return;
+        created.current = vault;
+        // No starter notes: the repo's files are the vault.
+        await useStore.getState().adoptOpenedVault(vault);
       }
-      // No starter notes: the repo's files are the vault.
-      await useStore.getState().adoptOpenedVault(vault);
       await linkRepoToOpenVault(picked);
+      created.current = null;
       onDone();
     } catch (e) {
       setError(errorText(e));

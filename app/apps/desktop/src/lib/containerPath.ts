@@ -39,14 +39,22 @@ export function rebaseIntoContainer(path: string, container: string): string | n
   return container + path.slice(own.length);
 }
 
-const ICLOUD_DRIVE = "/Mobile Documents/com~apple~CloudDocs";
+const MOBILE_DOCUMENTS = "/Mobile Documents/";
 
 /** The part of an iCloud Drive path after the drive itself ("" for the drive),
- *  or null when `path` is not in iCloud Drive. */
+ *  or null when `path` is not in iCloud Drive. An app's own iCloud folder
+ *  (`iCloud~md~obsidian/Documents/…`, where Obsidian keeps iCloud vaults) is
+ *  shown under the app's name, the way the Files app shows it. */
 function iCloudRest(path: string): string | null {
-  const i = path.indexOf(ICLOUD_DRIVE);
+  const i = path.indexOf(MOBILE_DOCUMENTS);
   if (i < 0) return null;
-  return path.slice(i + ICLOUD_DRIVE.length).replace(/^\//, "");
+  const [container = "", ...rest] = path.slice(i + MOBILE_DOCUMENTS.length).split("/");
+  if (container === "com~apple~CloudDocs") return rest.join("/");
+  if (!container.startsWith("iCloud~")) return null;
+  const app = container.split("~").pop() ?? "";
+  const label = app.charAt(0).toUpperCase() + app.slice(1);
+  const inner = rest[0] === "Documents" ? rest.slice(1) : rest;
+  return [label, ...inner].filter(Boolean).join("/");
 }
 
 /** Where a local vault lives, in a few words for its row in a vault list. */

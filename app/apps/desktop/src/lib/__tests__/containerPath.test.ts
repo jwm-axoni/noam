@@ -30,6 +30,12 @@ describe("vaults picked from the Files app", () => {
     expect(vaultPlace(`${ICLOUD}/Notes`)).toBe("iCloud Drive");
   });
 
+  it("names an Obsidian iCloud vault under Obsidian, like the Files app", () => {
+    const obsidian = "/private/var/mobile/Library/Mobile Documents/iCloud~md~obsidian/Documents/MyVault";
+    expect(displayVaultPath(obsidian)).toBe("iCloud Drive › Obsidian › MyVault");
+    expect(vaultPlace(obsidian)).toBe("iCloud Drive");
+  });
+
   it("calls app storage and computer folders on this device, and anything else Files", () => {
     expect(vaultPlace("/var/mobile/Containers/Data/Application/ABC/Documents/Noam Vaults/v")).toBe("On this device");
     expect(vaultPlace("/srv/notes/Work")).toBe("On this device");

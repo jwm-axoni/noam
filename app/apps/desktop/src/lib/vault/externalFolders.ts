@@ -32,12 +32,24 @@ export async function openFolderFromFiles(): Promise<boolean> {
   return true;
 }
 
+/** Make a new vault folder named `name`: in a parent folder picked from
+ *  Files ("files"), or under the vaults root ("device"). Null when the
+ *  picker was cancelled. The picked parent's grant covers the new folder. */
+export async function makeVaultFolder(
+  place: "files" | "device",
+  name: string,
+): Promise<ipc.VaultInfo | null> {
+  if (place === "device") return ipc.createVault(await ipc.getVaultsRoot(), name);
+  const parent = await ipc.pickExternalFolder();
+  if (!parent) return null;
+  return ipc.createVault(parent.path, name);
+}
+
 /** Show the Files picker for a PARENT folder and create a new vault inside
- *  it. False when cancelled. The parent's grant covers the new folder. */
+ *  it. False when cancelled. */
 export async function createVaultInFiles(name: string): Promise<boolean> {
-  const picked = await ipc.pickExternalFolder();
-  if (!picked) return false;
-  const vault = await ipc.createVault(picked.path, name);
+  const vault = await makeVaultFolder("files", name);
+  if (!vault) return false;
   await useStore.getState().adoptOpenedVault(vault, { seed: true });
   return true;
 }
