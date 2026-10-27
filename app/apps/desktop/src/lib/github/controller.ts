@@ -120,9 +120,11 @@ export async function signIn(): Promise<void> {
   try {
     code = await ipc.githubDeviceStart(GITHUB_CLIENT_ID, GITHUB_SCOPE);
   } catch (e) {
-    set({ signInError: String((e as Error)?.message ?? e) });
+    if (mine === flowToken) set({ signInError: String((e as Error)?.message ?? e) });
     return;
   }
+  // A newer Sign in (or Cancel) superseded this one while GitHub answered.
+  if (mine !== flowToken) return;
   const expiresAt = Date.now() + code.expiresIn * 1000;
   set({ deviceFlow: { userCode: code.userCode, verificationUri: code.verificationUri, expiresAt } });
   void ipc.openExternal(code.verificationUri).catch(() => {});

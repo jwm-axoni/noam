@@ -75,6 +75,8 @@ export class FakeGitHub implements GitHubPort {
       if (e.sha === null) t.delete(e.path);
       else {
         if (!this.blobs.has(e.sha)) throw new Error(`tree names unknown blob ${e.sha}`);
+        // Like GitHub: an entry replaces whatever sits at its path, a whole folder included.
+        for (const p of [...t.keys()]) if (p.startsWith(`${e.path}/`)) t.delete(p);
         t.set(e.path, e.sha);
       }
     }
