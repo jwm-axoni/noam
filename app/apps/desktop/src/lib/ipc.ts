@@ -977,6 +977,9 @@ export const githubDeviceStart = (clientId: string, scope: string) =>
   invoke<GithubDeviceCode>("github_device_start", { clientId, scope });
 export const githubDevicePoll = (clientId: string, deviceCode: string) =>
   invoke<GithubDevicePoll>("github_device_poll", { clientId, deviceCode });
+/** Save (`keep`) or drop the token a "done" poll got for `deviceCode`. */
+export const githubDeviceFinish = (deviceCode: string, keep: boolean) =>
+  invoke<boolean>("github_device_finish", { deviceCode, keep });
 
 // ---- Local AI agents (Ask panel; src-tauri/src/agents.rs) ------------------
 // Claude Code, Codex and Pi run as the person's own CLIs, found on their login

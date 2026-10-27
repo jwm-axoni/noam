@@ -8,8 +8,9 @@
 //! * The OAuth device flow. `github.com/login/device/code` and
 //!   `/login/oauth/access_token` send no CORS headers, so the webview can't read
 //!   their answers. Those two POSTs go through `reqwest` here, and the token
-//!   lands straight in the OS keychain (`github:token`) instead of being handed
-//!   back across the IPC boundary.
+//!   goes into the OS keychain (`github:token`) instead of being handed back
+//!   across the IPC boundary, once the UI confirms that sign-in still counts
+//!   (`github_device_finish`).
 //! * Disk. The UI never touches the filesystem, and the engine needs a cheap
 //!   "what is on disk" answer: `github_list_files` returns every synced file
 //!   with its git blob SHA-1, the same id GitHub's tree API reports, so an
@@ -354,7 +355,7 @@ pub struct DeviceCode {
     pub interval: u64,
 }
 
-/// One poll's outcome. `status` is `done` (token stored in the keychain),
+/// One poll's outcome. `status` is `done` (token held for `github_device_finish`),
 /// `pending`, `slow_down` (with the new `interval`), `expired`, `denied`, or
 /// `error` (with GitHub's message).
 #[derive(Debug, Serialize, PartialEq)]
@@ -463,10 +464,45 @@ pub async fn github_device_poll(client_id: String, device_code: String) -> AppRe
         .map_err(|e| AppError::new(format!("github: token answer: {e}")))?;
     let (poll, token) = classify_poll(answer);
     if let Some(token) = token {
-        use crate::keychain::SecretStore;
-        crate::keychain::OsKeychain.set(TOKEN_KEY, &token)?;
+        FINISHED
+            .lock()
+            .map_err(|_| AppError::new("github: sign-in state is unavailable"))?
+            .insert(device_code, token);
     }
     Ok(poll)
+}
+
+/// Tokens of finished polls by device code, held until the UI says whether
+/// that sign-in still counts. Saving at poll time let a sign-in cancelled or
+/// replaced while GitHub answered overwrite the newer one's token, and taking
+/// it out again deleted the newer one's.
+static FINISHED: LazyLock<Mutex<HashMap<String, String>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Save (`keep`) or drop the token a `done` poll got for `device_code`. True
+/// when a token was saved.
+fn finish_sign_in(
+    store: &impl crate::keychain::SecretStore,
+    finished: &Mutex<HashMap<String, String>>,
+    device_code: &str,
+    keep: bool,
+) -> AppResult<bool> {
+    let token = finished
+        .lock()
+        .map_err(|_| AppError::new("github: sign-in state is unavailable"))?
+        .remove(device_code);
+    match token {
+        Some(token) if keep => {
+            store.set(TOKEN_KEY, &token)?;
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+
+#[tauri::command]
+pub async fn github_device_finish(device_code: String, keep: bool) -> AppResult<bool> {
+    finish_sign_in(&crate::keychain::OsKeychain, &FINISHED, &device_code, keep)
 }
 
 // Android: no build ships yet, and rustls-platform-verifier needs JNI set-up
@@ -490,7 +526,44 @@ pub async fn github_device_poll(_client_id: String, _device_code: String) -> App
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::keychain::SecretStore;
     use tempfile::tempdir;
+
+    #[derive(Default)]
+    struct MemStore(Mutex<HashMap<String, String>>);
+
+    impl SecretStore for MemStore {
+        fn set(&self, key: &str, value: &str) -> AppResult<()> {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(key.to_string(), value.to_string());
+            Ok(())
+        }
+        fn get(&self, key: &str) -> AppResult<Option<String>> {
+            Ok(self.0.lock().unwrap().get(key).cloned())
+        }
+        fn delete(&self, key: &str) -> AppResult<()> {
+            self.0.lock().unwrap().remove(key);
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn only_the_sign_in_still_wanted_saves_its_token() {
+        let store = MemStore::default();
+        let finished = Mutex::new(HashMap::from([
+            ("old".to_string(), "t-old".to_string()),
+            ("new".to_string(), "t-new".to_string()),
+        ]));
+        assert!(finish_sign_in(&store, &finished, "new", true).unwrap());
+        // The cancelled one answers last: dropped, and the newer token stays.
+        assert!(!finish_sign_in(&store, &finished, "old", false).unwrap());
+        assert_eq!(store.get(TOKEN_KEY).unwrap().as_deref(), Some("t-new"));
+        assert!(finished.lock().unwrap().is_empty());
+        // A code with no finished poll has nothing to save.
+        assert!(!finish_sign_in(&store, &finished, "new", true).unwrap());
+    }
 
     #[test]
     fn a_downloaded_note_is_listed_once_even_while_its_placeholder_lingers() {
