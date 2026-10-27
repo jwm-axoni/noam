@@ -248,6 +248,25 @@ describe("GitHub controller", () => {
     expect(ipc.githubSetLink.mock.calls).toEqual([[JSON.stringify({ ...settled, lastSyncAt: 3 }), 1]]);
   });
 
+  it("a clone waits for the last vault's pass, then runs its own download", async () => {
+    let finish!: () => void;
+    engine.sync.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ link, summary: emptySummary() }))),
+    );
+    const old = syncNow();
+    await vi.waitFor(() => expect(engine.sync).toHaveBeenCalledTimes(1));
+    store.openVault(work);
+    useGithub.setState({ link: null, status: "off" });
+    engine.sync.mockRejectedValueOnce(new Error("offline"));
+    const cloning = linkRepoToOpenVault(repo, work.path);
+    finish();
+    await old;
+    await cloning;
+
+    expect(engine.sync).toHaveBeenCalledTimes(2);
+    expect(useGithub.getState()).toMatchObject({ status: "error", error: "offline" });
+  });
+
   it("a repo made for one vault is never linked to the vault opened while it was being made", async () => {
     useGithub.setState({ link: null, status: "off" });
     store.openVault(work);

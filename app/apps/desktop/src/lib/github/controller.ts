@@ -247,6 +247,13 @@ export async function linkRepoToOpenVault(repo: GitHubRepo, vaultPath: string): 
   if (useStore.getState().vault?.path !== vaultPath) {
     throw new Error("Another vault opened before the repo was linked. Open the new vault and link it from Settings → GitHub.");
   }
+  // The vault this clone left may still be finishing a pass. Our first pass
+  // would only be queued behind it, and the caller reads the outcome as soon
+  // as this returns, so let it end first.
+  while (running) await passDone;
+  if (useStore.getState().vault?.path !== vaultPath) {
+    throw new Error("Another vault opened before the repo was linked. Open the new vault and link it from Settings → GitHub.");
+  }
   // A retry after a first download that stopped partway: the saved link's
   // base already counts the files that came down, so keep it. A fresh empty
   // base would read a file deleted on GitHub since as new here and upload it.
@@ -296,6 +303,8 @@ function stale(epoch: number, link: LinkState): boolean {
 }
 
 let running = false;
+/** Settles when the running pass ends. */
+let passDone: Promise<void> = Promise.resolve();
 /** A pass asked for while one was running; its options ride along. */
 let again: { allowBulkDelete?: boolean } | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -324,6 +333,8 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
   if (!vault || !link) return null;
   // Taken before the first await, so a second trigger can't slip in alongside.
   running = true;
+  let release!: () => void;
+  passDone = new Promise((r) => (release = r));
   try {
     const gh = await client();
     if (stale(vault.epoch, link)) return null;
@@ -372,6 +383,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     return null;
   } finally {
     running = false;
+    release();
     if (again) {
       const next = again;
       again = null;
