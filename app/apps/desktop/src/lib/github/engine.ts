@@ -253,7 +253,9 @@ export async function syncOnce(
   // case clash left out of the plan). The base is then no stand-in for the
   // head's tree, so the next pass must read the tree instead of trusting an
   // unmoved head.
-  let diverged = clashFound;
+  // An offloaded file left out of the plan keeps its old base entry even if
+  // GitHub deleted it, so the base no longer stands in for the head's tree.
+  let diverged = clashFound || evicted.size > 0;
   const skip = (path: string, reason: string, divergent = true) => {
     summary.skipped.push({ path, reason });
     if (divergent) diverged = true;
