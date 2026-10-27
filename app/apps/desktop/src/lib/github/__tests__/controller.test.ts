@@ -1,19 +1,38 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LinkState } from "../engine";
 
 const ipc = vi.hoisted(() => ({
-  keychainGet: vi.fn(async () => "token"),
+  keychainGet: vi.fn(async (): Promise<string | null> => "token"),
   keychainDelete: vi.fn(async () => {}),
+  githubGetLink: vi.fn(async (_epoch: number): Promise<string | null> => null),
   githubSetLink: vi.fn(async (_link: string | null, _epoch: number) => {}),
+  onFilesChanged: vi.fn(async () => () => {}),
 }));
 vi.mock("../../ipc", () => ipc);
-vi.mock("../../../store", () => ({
-  useStore: { getState: () => ({ vault: { epoch: 1, name: "Notes", path: "/v" } }) },
-}));
+type Vault = { epoch: number; name: string; path: string };
+const store = vi.hoisted(() => {
+  let state: { vault: Vault | null } = { vault: { epoch: 1, name: "Notes", path: "/v" } };
+  const subs = new Set<(s: typeof state) => void>();
+  return {
+    useStore: {
+      getState: () => state,
+      subscribe: (fn: (s: typeof state) => void) => {
+        subs.add(fn);
+        return () => subs.delete(fn);
+      },
+    },
+    openVault(vault: Vault) {
+      state = { vault };
+      for (const fn of subs) fn(state);
+    },
+  };
+});
+vi.mock("../../../store", () => ({ useStore: store.useStore }));
 const engine = vi.hoisted(() => ({ sync: vi.fn() }));
 vi.mock("../engine", async (actual) => ({ ...(await actual<typeof import("../engine")>()), ...engine }));
 
-import { syncNow, unlink, useGithub } from "../controller";
+import { linkRepo, startGithubSync, syncNow, unlink, useGithub } from "../controller";
 import { emptySummary } from "../engine";
 
 const link: LinkState = {
@@ -24,11 +43,18 @@ const link: LinkState = {
   htmlUrl: "https://github.com/me/notes",
   base: { commit: null, files: {} },
 };
+const notes = { epoch: 1, name: "Notes", path: "/v" };
+const work = { epoch: 2, name: "Work", path: "/w" };
 
 describe("GitHub controller", () => {
   beforeEach(() => {
     ipc.githubSetLink.mockClear();
+    engine.sync.mockReset();
+    store.openVault(notes);
     useGithub.setState({ link, status: "idle", error: null });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("a pass that finishes after Unlink does not link the repo again", async () => {
@@ -55,5 +81,62 @@ describe("GitHub controller", () => {
     await syncNow();
     expect(ipc.githubSetLink.mock.calls).toEqual([[JSON.stringify(done), 1]]);
     expect(useGithub.getState().link).toEqual(done);
+  });
+
+  it("two passes asked for at once run one after the other, never together", async () => {
+    vi.useFakeTimers();
+    engine.sync.mockImplementation(async (_gh, _io, l: LinkState) => ({ link: { ...l }, summary: emptySummary() }));
+    const first = syncNow();
+    const second = syncNow();
+    await Promise.all([first, second]);
+    expect(engine.sync).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(engine.sync).toHaveBeenCalledTimes(2);
+  });
+
+  it("switching vaults never syncs the new vault's folder against the old vault's repo", async () => {
+    ipc.keychainGet.mockResolvedValueOnce(null); // the account check at start
+    ipc.githubGetLink.mockResolvedValueOnce(JSON.stringify(link));
+    const stop = startGithubSync();
+    try {
+      await vi.waitFor(() => expect(useGithub.getState().status).toBe("idle"));
+
+      let answer!: (raw: string | null) => void;
+      ipc.githubGetLink.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+      store.openVault(work);
+      expect(useGithub.getState().link).toBeNull();
+      await expect(syncNow()).resolves.toBeNull();
+      expect(engine.sync).not.toHaveBeenCalled();
+
+      answer(null);
+      await vi.waitFor(() => expect(ipc.githubGetLink).toHaveBeenLastCalledWith(2));
+      expect(useGithub.getState()).toMatchObject({ link: null, status: "off" });
+    } finally {
+      stop();
+    }
+  });
+
+  it("a repo linked just as the vault switched stays with the vault it was linked in", async () => {
+    let saved!: () => void;
+    ipc.githubSetLink.mockImplementationOnce(() => new Promise<void>((r) => (saved = r)));
+    useGithub.setState({ link: null, status: "off" });
+    const linking = linkRepo({
+      owner: "me",
+      name: "notes",
+      fullName: "me/notes",
+      private: true,
+      defaultBranch: "main",
+      canPush: true,
+      updatedAt: "2026-10-27T00:00:00Z",
+      htmlUrl: link.htmlUrl,
+    });
+    store.openVault(work);
+    saved();
+    await linking;
+
+    expect(ipc.githubSetLink.mock.calls).toEqual([[expect.any(String), 1]]);
+    expect(useGithub.getState().link).toBeNull();
+    expect(engine.sync).not.toHaveBeenCalled();
   });
 });
