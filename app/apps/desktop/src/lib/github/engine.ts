@@ -309,6 +309,18 @@ export async function syncOnce(
     if (divergent) diverged = true;
   };
 
+  // How GitHub spells each name it keeps after this pass, unsynced paths
+  // included. A push spelling a name differently (`A/x.md` beside `a/`) would
+  // make GitHub hold both, which every later pass leaves out. A case-only
+  // rename still goes through: its old spelling is deleted in the same commit.
+  const dropped = new Set(plan.actions.flatMap((a) => (a.kind === "deleteRemote" ? [a.path] : [])));
+  const spelled = new Map<string, string>();
+  const keep = (path: string) => {
+    for (const p of prefixes(path)) if (!spelled.has(p.toLowerCase())) spelled.set(p.toLowerCase(), p);
+  };
+  for (const f of remoteFiles) if (!dropped.has(f.path)) keep(f.path);
+  const respells = (path: string) => prefixes(path).some((p) => (spelled.get(p.toLowerCase()) ?? p) !== p);
+
   const upload = async (path: string, listedSha: string, bytes?: Uint8Array): Promise<string | null> => {
     if (!bytes && remoteKnows.has(listedSha)) return listedSha;
     if ((localSize.get(path) ?? 0) > maxBytes || (bytes && bytes.length > maxBytes)) {
@@ -354,8 +366,14 @@ export async function syncOnce(
         }
         return;
       case "push": {
+        if (respells(a.path)) {
+          const divergent = remote.get(a.path) !== base.get(a.path);
+          skip(a.path, "differs from a GitHub folder or file only by letter case", divergent);
+          return;
+        }
         const sha = await upload(a.path, a.local);
         if (sha) {
+          keep(a.path);
           treeEntries.push({ path: a.path, sha });
           newBase.set(a.path, sha);
           summary.pushed.push(a.path);
