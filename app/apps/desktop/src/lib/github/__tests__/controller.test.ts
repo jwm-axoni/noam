@@ -9,6 +9,15 @@ const ipc = vi.hoisted(() => ({
   githubGetLink: vi.fn(async (_epoch: number): Promise<string | null> => null),
   githubSetLink: vi.fn(async (_link: string | null, _epoch: number) => {}),
   onFilesChanged: vi.fn(async () => () => {}),
+  openExternal: vi.fn(async () => {}),
+  githubDeviceStart: vi.fn(async () => ({
+    deviceCode: "dev",
+    userCode: "ABCD-1234",
+    verificationUri: "https://github.com/login/device",
+    expiresIn: 900,
+    interval: 5,
+  })),
+  githubDevicePoll: vi.fn(async (): Promise<{ status: string }> => ({ status: "pending" })),
 }));
 vi.mock("../../ipc", () => ipc);
 type Vault = { epoch: number; name: string; path: string };
@@ -33,7 +42,7 @@ vi.mock("../../../store", () => ({ useStore: store.useStore }));
 const engine = vi.hoisted(() => ({ sync: vi.fn() }));
 vi.mock("../engine", async (actual) => ({ ...(await actual<typeof import("../engine")>()), ...engine }));
 
-import { linkRepo, startGithubSync, syncNow, unlink, useGithub } from "../controller";
+import { cancelSignIn, linkRepo, signIn, startGithubSync, syncNow, unlink, useGithub } from "../controller";
 import { emptySummary, PassStoppedError } from "../engine";
 
 const link: LinkState = {
@@ -59,6 +68,7 @@ const work = { epoch: 2, name: "Work", path: "/w" };
 
 describe("GitHub controller", () => {
   beforeEach(() => {
+    ipc.keychainGet.mockResolvedValue("token");
     ipc.githubSetLink.mockClear();
     engine.sync.mockReset();
     store.openVault(notes);
@@ -109,6 +119,25 @@ describe("GitHub controller", () => {
     await syncNow();
     expect(ipc.keychainDelete).toHaveBeenCalledWith("github:token");
     expect(useGithub.getState()).toMatchObject({ account: null, status: "error", error: "Bad credentials" });
+  });
+
+  it("a sign-in cancelled while GitHub was answering doesn't stay signed in", async () => {
+    vi.useFakeTimers();
+    ipc.keychainDelete.mockClear();
+    ipc.keychainGet.mockResolvedValue(null);
+    let answer!: (poll: { status: string }) => void;
+    ipc.githubDevicePoll.mockImplementationOnce(() => new Promise((r) => (answer = r)));
+    useGithub.setState({ account: null });
+
+    const flow = signIn();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(ipc.githubDevicePoll).toHaveBeenCalled();
+    cancelSignIn();
+    answer({ status: "done" }); // Rust saved the token before answering
+    await flow;
+
+    expect(ipc.keychainDelete).toHaveBeenCalledWith("github:token");
+    expect(useGithub.getState()).toMatchObject({ account: null, deviceFlow: null });
   });
 
   it("two passes asked for at once run one after the other, never together", async () => {

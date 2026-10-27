@@ -137,6 +137,12 @@ export async function signIn(): Promise<void> {
     } catch {
       continue; // a network blip: keep polling until the code expires
     }
+    if (mine !== flowToken) {
+      // Cancelled while GitHub answered. Rust saves a token before returning
+      // "done", so take it out again: a cancelled sign-in must not sync.
+      if (poll.status === "done") await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
+      return;
+    }
     if (poll.status === "pending") continue;
     if (poll.status === "slow_down") {
       interval = poll.interval ?? interval + 5;
