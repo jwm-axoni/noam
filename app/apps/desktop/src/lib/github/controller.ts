@@ -89,15 +89,27 @@ export async function client(): Promise<GitHubClient | null> {
 
 // ---- sign-in ---------------------------------------------------------------
 
+/**
+ * Bumped whenever the saved token changes (sign-out, a finished sign-in). An
+ * account check or pass that started under an older one never touches the
+ * account or the token: its 401 is about a token that's already gone, and
+ * deleting "the" token then would sign out the new one.
+ */
+let authGen = 0;
+
 export async function refreshAccount(): Promise<void> {
+  const gen = authGen;
   const gh = await client();
+  if (gen !== authGen) return;
   if (!gh) {
     set({ account: null });
     return;
   }
   try {
-    set({ account: await gh.user() });
+    const account = await gh.user();
+    if (gen === authGen) set({ account });
   } catch (e) {
+    if (gen !== authGen) return;
     if (e instanceof GitHubError && e.status === 401) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null, signInError: "Your GitHub sign-in expired. Sign in again." });
@@ -159,6 +171,7 @@ export async function signIn(): Promise<void> {
         set({ signInError: String((e as Error)?.message ?? e) });
         return;
       }
+      authGen++;
       await refreshAccount();
       kick(0);
     } else if (poll.status === "denied") {
@@ -180,6 +193,7 @@ export function cancelSignIn(): void {
 
 export async function signOut(): Promise<void> {
   cancelSignIn();
+  authGen++;
   await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
   // The link stays: signing back in resumes syncing from the same base.
   set({ account: null, error: null });
@@ -344,6 +358,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
   running = true;
   let release!: () => void;
   passDone = new Promise((r) => (release = r));
+  const gen = authGen;
   try {
     const gh = await client();
     if (stale(vault.epoch, link)) return null;
@@ -394,7 +409,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
       set({ link: err.link });
     }
     const e = err instanceof PassStoppedError ? err.reason : err;
-    if (e instanceof GitHubError && e.status === 401) {
+    if (e instanceof GitHubError && e.status === 401 && gen === authGen) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null });
     }

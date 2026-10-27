@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { GitHubError, type GitHubRepo } from "../client";
+import { GitHubClient, GitHubError, type GitHubRepo } from "../client";
 import type { LinkState } from "../engine";
 
 const ipc = vi.hoisted(() => ({
@@ -43,7 +43,18 @@ vi.mock("../../../store", () => ({ useStore: store.useStore }));
 const engine = vi.hoisted(() => ({ sync: vi.fn() }));
 vi.mock("../engine", async (actual) => ({ ...(await actual<typeof import("../engine")>()), ...engine }));
 
-import { cancelSignIn, linkRepo, linkRepoToOpenVault, signIn, startGithubSync, syncNow, unlink, useGithub } from "../controller";
+import {
+  cancelSignIn,
+  linkRepo,
+  linkRepoToOpenVault,
+  refreshAccount,
+  signIn,
+  signOut,
+  startGithubSync,
+  syncNow,
+  unlink,
+  useGithub,
+} from "../controller";
 import { emptySummary, PassStoppedError } from "../engine";
 
 const link: LinkState = {
@@ -188,6 +199,54 @@ describe("GitHub controller", () => {
       ["dev-OLDER", false],
     ]);
     expect(ipc.keychainDelete).not.toHaveBeenCalled();
+  });
+
+  it("an account check from before a sign-out never signs out the sign-in after it", async () => {
+    vi.useFakeTimers();
+    ipc.keychainDelete.mockClear();
+    useGithub.setState({ account: undefined, signInError: null, link: null });
+    const user = vi.spyOn(GitHubClient.prototype, "user");
+    let rejectOld!: (e: unknown) => void;
+    user.mockImplementationOnce(() => new Promise((_, reject) => (rejectOld = reject)));
+    user.mockResolvedValueOnce({ login: "new", name: null, avatarUrl: "" });
+    ipc.githubDevicePoll.mockResolvedValueOnce({ status: "done" });
+
+    const old = refreshAccount();
+    await vi.waitFor(() => expect(user).toHaveBeenCalledTimes(1));
+    await signOut();
+    const flow = signIn();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await flow;
+    rejectOld(new GitHubError("Bad credentials", 401));
+    await old;
+    user.mockRestore();
+
+    expect(ipc.keychainDelete.mock.calls).toEqual([["github:token"]]); // the sign-out's own
+    expect(useGithub.getState()).toMatchObject({ account: { login: "new" }, signInError: null });
+  });
+
+  it("a pass from before a sign-out never signs out the sign-in after it", async () => {
+    vi.useFakeTimers();
+    ipc.keychainDelete.mockClear();
+    useGithub.setState({ account: undefined, signInError: null });
+    const user = vi.spyOn(GitHubClient.prototype, "user");
+    user.mockResolvedValueOnce({ login: "new", name: null, avatarUrl: "" });
+    ipc.githubDevicePoll.mockResolvedValueOnce({ status: "done" });
+    let rejectOld!: (e: unknown) => void;
+    engine.sync.mockImplementationOnce(() => new Promise((_, reject) => (rejectOld = reject)));
+
+    const pass = syncNow();
+    await vi.waitFor(() => expect(engine.sync).toHaveBeenCalled());
+    await signOut();
+    const flow = signIn();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await flow;
+    rejectOld(new PassStoppedError(new GitHubError("Bad credentials", 401), link));
+    await pass;
+    user.mockRestore();
+
+    expect(ipc.keychainDelete.mock.calls).toEqual([["github:token"]]); // the sign-out's own
+    expect(useGithub.getState().account).toMatchObject({ login: "new" });
   });
 
   it("shows the code of the sign-in it polls when Sign in was pressed twice", async () => {
