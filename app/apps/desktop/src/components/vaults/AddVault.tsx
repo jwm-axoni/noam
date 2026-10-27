@@ -462,6 +462,13 @@ function GithubCloneStep({ onBack, onDone }: { onBack: () => void; onDone: () =>
         await useStore.getState().adoptOpenedVault(vault);
       }
       await linkRepoToOpenVault(picked, vault.path);
+      // The first download's failure lands in the controller's state, not as
+      // a throw: show it here and keep the step open so "Clone repo" retries.
+      const gh = useGithub.getState();
+      if (gh.status === "error") {
+        setError(gh.error ?? "The first sync with GitHub didn't finish. Try again.");
+        return;
+      }
       created.current = null;
       onDone();
     } catch (e) {
