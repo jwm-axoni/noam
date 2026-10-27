@@ -461,7 +461,7 @@ function GithubCloneStep({ onBack, onDone }: { onBack: () => void; onDone: () =>
         // No starter notes: the repo's files are the vault.
         await useStore.getState().adoptOpenedVault(vault);
       }
-      await linkRepoToOpenVault(picked);
+      await linkRepoToOpenVault(picked, vault.path);
       created.current = null;
       onDone();
     } catch (e) {

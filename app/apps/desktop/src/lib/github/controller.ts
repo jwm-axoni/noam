@@ -226,7 +226,12 @@ export async function linkRepo(repo: GitHubRepo): Promise<void> {
  * bumps `loadSeq`, so that load (and any other in flight) drops its result
  * instead of landing after this link and blanking it.
  */
-export async function linkRepoToOpenVault(repo: GitHubRepo): Promise<void> {
+export async function linkRepoToOpenVault(repo: GitHubRepo, vaultPath: string): Promise<void> {
+  // The person may have switched vaults while the clone was opening: never
+  // link (and two-way sync) a repo into a vault it wasn't cloned into.
+  if (useStore.getState().vault?.path !== vaultPath) {
+    throw new Error("Another vault opened before the repo was linked. Open the new vault and link it from Settings → GitHub.");
+  }
   await linkRepo(repo);
 }
 
