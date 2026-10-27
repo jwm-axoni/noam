@@ -515,6 +515,21 @@ describe("sync engine", () => {
     expect(second.summary.skipped.map((s) => s.path)).toEqual(["A/local.md"]);
   });
 
+  it("keeps a note on GitHub when its rename here can't be pushed", async () => {
+    for (const renamed of ["A/n.md", "A/moved.md"]) {
+      const gh = new FakeGitHub();
+      await gh.seed({ "a/n.md": "n", "a/README": "r" });
+      const disk = new FakeDisk({ "a/n.md": "n" });
+      let link = (await sync(gh, disk, freshLink(), opts)).link;
+
+      disk.files.delete("a/n.md");
+      disk.files.set(renamed, bytes("n")); // into a folder spelled unlike GitHub's a/
+      for (let i = 0; i < 2; i++) link = (await sync(gh, disk, link, opts)).link;
+      expect(gh.files()).toEqual({ "a/n.md": "n", "a/README": "r" });
+      expect(disk.snapshot()).toEqual({ [renamed]: "n" });
+    }
+  });
+
   it("on a macOS disk, takes GitHub's folder into this vault's spelling of it", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "a/remote.md": "r" });
