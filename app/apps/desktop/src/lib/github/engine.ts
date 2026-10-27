@@ -311,6 +311,12 @@ export async function syncOnce(
   };
 
   const mergeOne = async (a: Extract<SyncAction, { kind: "merge" }>) => {
+    // Before anything is written: refusing the upload later would leave a
+    // conflict copy behind with the conflict unresolved, one more every pass.
+    if ((localSize.get(a.path) ?? 0) > maxBytes) {
+      skip(a.path, "larger than 50 MB");
+      return;
+    }
     const localBytes = await io.readFile(a.path);
     if ((await gitBlobSha(localBytes)) !== a.local) {
       skip(a.path, "changed on this device during sync");
