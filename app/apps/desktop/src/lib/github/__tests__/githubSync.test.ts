@@ -297,6 +297,39 @@ describe("sync engine", () => {
     expect(gh.files()).toEqual(disk.snapshot());
   });
 
+  it("a retry after the branch moved keeps what the pass already took from GitHub", async () => {
+    const gh = new FakeGitHub();
+    const e0 = "one\n\ntwo\n\nthree\n";
+    await gh.seed({ "a.md": "base\n", "b.md": "b\n", "c.md": "c\n", "d.md": "d\n", "e.md": e0 });
+    const disk = new FakeDisk(gh.files());
+    const first = await sync(gh, disk, freshLink(), opts);
+
+    // GitHub edits a, deletes b and changes c; this device changes c too and adds x.
+    // Both sides make the same change to d, and to one line of e, where this
+    // device also changed another line.
+    const eGitHub = "one\n\nTWO\n\nthree\n";
+    await gh.seed({ "a.md": "remote edit\n", "c.md": "c remote\n", "d.md": "d both\n", "e.md": eGitHub });
+    disk.files.set("c.md", bytes("c local\n"));
+    disk.files.set("d.md", bytes("d both\n"));
+    disk.files.set("e.md", bytes("ONE\n\nTWO\n\nthree\n"));
+    disk.files.set("x.md", bytes("new\n"));
+    // Mid-pass, someone reverts GitHub's changes to a, d and e and restores b.
+    gh.beforeUpdate = () => gh.seed({ "a.md": "base\n", "b.md": "b\n", "c.md": "c remote\n", "d.md": "d\n", "e.md": e0 });
+
+    await sync(gh, disk, first.link, opts);
+    const want = {
+      "a.md": "base\n",
+      "b.md": "b\n",
+      "c (GitHub conflict).md": "c remote\n",
+      "c.md": "c local\n",
+      "d.md": "d\n",
+      "e.md": "ONE\n\ntwo\n\nthree\n",
+      "x.md": "new\n",
+    };
+    expect(gh.files()).toEqual(want);
+    expect(disk.snapshot()).toEqual(want);
+  });
+
   it("leaves a conflict alone, every pass, when this device's side is too big to upload", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "p.png": "\u0000one" });

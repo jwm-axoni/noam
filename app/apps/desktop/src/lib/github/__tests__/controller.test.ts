@@ -33,7 +33,7 @@ const engine = vi.hoisted(() => ({ sync: vi.fn() }));
 vi.mock("../engine", async (actual) => ({ ...(await actual<typeof import("../engine")>()), ...engine }));
 
 import { linkRepo, startGithubSync, syncNow, unlink, useGithub } from "../controller";
-import { emptySummary } from "../engine";
+import { BranchMovedError, emptySummary } from "../engine";
 
 const link: LinkState = {
   version: 1,
@@ -81,6 +81,14 @@ describe("GitHub controller", () => {
     await syncNow();
     expect(ipc.githubSetLink.mock.calls).toEqual([[JSON.stringify(done), 1]]);
     expect(useGithub.getState().link).toEqual(done);
+  });
+
+  it("keeps what a pass changed here even when the branch kept moving", async () => {
+    const settled = { ...link, base: { commit: null, files: { "a.md": "abc" } } };
+    engine.sync.mockRejectedValueOnce(new BranchMovedError(settled));
+    await syncNow();
+    expect(ipc.githubSetLink.mock.calls).toEqual([[JSON.stringify(settled), 1]]);
+    expect(useGithub.getState()).toMatchObject({ link: settled, status: "error" });
   });
 
   it("two passes asked for at once run one after the other, never together", async () => {

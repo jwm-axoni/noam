@@ -17,6 +17,7 @@ import * as ipc from "../ipc";
 import { useStore } from "../../store";
 import { GitHubClient, GitHubError, type GitHubRepo, type GitHubUser } from "./client";
 import {
+  BranchMovedError,
   BulkDeleteError,
   sync,
   summaryCount,
@@ -307,6 +308,13 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     return res.summary;
   } catch (e) {
     if (stale(vault.epoch, link)) return null;
+    if (e instanceof BranchMovedError) {
+      // Out of retries, but the next pass must still plan from a base that
+      // counts what this one already changed here.
+      await ipc.githubSetLink(JSON.stringify(e.link), vault.epoch).catch(() => {});
+      if (stale(vault.epoch, link)) return null;
+      set({ link: e.link });
+    }
     if (e instanceof GitHubError && e.status === 401) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null });
