@@ -563,6 +563,21 @@ describe("sync engine", () => {
     }
   });
 
+  it("a held-back rename never lets another push give GitHub a second spelling", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a/n.md": "one", "a/m.md": "two" });
+    const disk = new FakeDisk(gh.files());
+    let link = (await sync(gh, disk, freshLink(), opts)).link;
+
+    disk.files.delete("a/n.md");
+    disk.files.delete("a/m.md");
+    disk.files.set("A/n.md", bytes("one"));
+    disk.files.set("a/z.md", bytes("two"));
+    for (let i = 0; i < 2; i++) link = (await sync(gh, disk, link, opts)).link;
+    expect(gh.files()).toEqual({ "a/n.md": "one", "a/z.md": "two" });
+    expect(disk.snapshot()).toEqual({ "A/n.md": "one", "a/z.md": "two" });
+  });
+
   it("on a macOS disk, takes GitHub's folder into this vault's spelling of it", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "a/remote.md": "r" });
