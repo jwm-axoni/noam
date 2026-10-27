@@ -306,8 +306,22 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
       allowBulkDelete: opts.allowBulkDelete,
     });
     if (stale(vault.epoch, link)) return null;
-    await ipc.githubSetLink(JSON.stringify(res.link), vault.epoch);
+    const unsaved = await ipc.githubSetLink(JSON.stringify(res.link), vault.epoch).then(
+      () => null,
+      (e: unknown) => e,
+    );
     if (stale(vault.epoch, link)) return null;
+    if (unsaved) {
+      // Kept in memory anyway (a full disk): the next pass must plan from
+      // what this one already changed here, not from the base before it.
+      set({
+        link: res.link,
+        status: "error",
+        error: `Synced, but couldn't save the sync state: ${String((unsaved as Error)?.message ?? unsaved)}`,
+        bulkDelete: false,
+      });
+      return null;
+    }
     set({ link: res.link, status: "idle", error: null, bulkDelete: false });
     if (res.summary.conflicts.length > 0) {
       const { toast } = await import("../toast");
