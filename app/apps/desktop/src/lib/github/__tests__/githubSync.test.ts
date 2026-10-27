@@ -438,6 +438,24 @@ describe("sync engine", () => {
     expect(disk.snapshot()).toEqual(gh.files());
   });
 
+  it("never replaces a GitHub symlink or submodule with a vault file", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "target.md", lib: "submodule", "other.md": "o" });
+    gh.modes.set("a.md", "120000");
+    gh.modes.set("lib", "160000");
+    const disk = new FakeDisk({ "a.md": "mine", "lib/x.md": "x", "other.md": "o" });
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ "a.md": "target.md", lib: "submodule", "other.md": "o" });
+    expect([...gh.modes]).toEqual([
+      ["a.md", "120000"],
+      ["lib", "160000"],
+    ]);
+    expect(disk.snapshot()).toEqual({ "a.md": "mine", "lib/x.md": "x", "other.md": "o" });
+    expect(first.summary.skipped.map((s) => s.path).sort()).toEqual(["a.md", "lib/x.md"]);
+  });
+
   it("never pushes a folder spelled differently from one GitHub keeps", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "a/remote.md": "r" });

@@ -53,9 +53,15 @@ export interface TreeFile {
   path: string;
   sha: string;
   size: number;
-  /** Git file mode ("100644" or "100755"); absent when unknown. */
+  /**
+   * Git mode: "100644" or "100755" for a file, "120000" for a symlink,
+   * "160000" for a submodule; absent when unknown.
+   */
   mode?: string;
 }
+
+/** A plain file, the only kind sync reads or writes. Symlinks and submodules only take up a name. */
+export const isRegularFile = (f: TreeFile): boolean => !f.mode || f.mode === "100644" || f.mode === "100755";
 
 type Fetch = typeof fetch;
 
@@ -192,7 +198,11 @@ export class GitHubClient {
     return data.tree.sha;
   }
 
-  /** Every regular file under the tree (symlinks and submodules skipped). */
+  /**
+   * Every file under the tree, symlinks and submodules included: sync never
+   * reads or writes those ({@link isRegularFile}), but a push must not land on
+   * their names.
+   */
   async tree(owner: string, name: string, treeSha: string): Promise<TreeFile[]> {
     const { data } = await this.call<any>(
       "GET",
@@ -202,7 +212,7 @@ export class GitHubClient {
       throw new GitHubError("This repository is too large for GitHub sync (tree truncated)", 413);
     }
     return (data.tree as any[])
-      .filter((e) => e.type === "blob" && (e.mode === "100644" || e.mode === "100755"))
+      .filter((e) => e.type === "blob" || e.type === "commit")
       .map((e) => ({ path: e.path, sha: e.sha, size: e.size ?? 0, mode: e.mode }));
   }
 

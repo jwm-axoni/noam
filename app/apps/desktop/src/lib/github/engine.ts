@@ -18,7 +18,7 @@
  * merges them into an open note's CRDT, and the Noam sync server (if the vault
  * has one) carries them to teammates. GitHub sync never touches the CRDT.
  */
-import { GitHubClient, GitHubError, NotFastForwardError, type TreeFile } from "./client";
+import { GitHubClient, GitHubError, isRegularFile, NotFastForwardError, type TreeFile } from "./client";
 import { merge3 } from "./merge";
 import { isSyncablePath } from "./paths";
 import { conflictCopyPath, deleteCap, planSync, type SyncAction } from "./plan";
@@ -216,12 +216,16 @@ export async function syncOnce(
   // its name.
   const inBase = new Set(Object.keys(link.base.files));
   let remoteFiles: TreeFile[];
+  // GitHub's symlinks and submodules: never synced, but their names are taken.
+  let linked: TreeFile[] = [];
   let headTree: string | null = null;
   if (head === link.base.commit && localFiles.every((f) => inBase.has(f.path))) {
     remoteFiles = Object.entries(link.base.files).map(([path, sha]) => ({ path, sha, size: 0 }));
   } else {
     headTree = await gh.commitTree(owner, repo, head);
-    remoteFiles = await gh.tree(owner, repo, headTree);
+    const entries = await gh.tree(owner, repo, headTree);
+    remoteFiles = entries.filter(isRegularFile);
+    linked = entries.filter((f) => !isRegularFile(f));
   }
 
   // Names that can't be synced as they stand stay out of the plan on all three
@@ -233,6 +237,7 @@ export async function syncOnce(
   //   files sync leaves alone included: the pull can't make the file, and
   //   pushing ours would replace what GitHub holds there without counting
   //   as a delete.
+  // - A name GitHub holds as a symlink or submodule, for the same reason.
   const syncable = remoteFiles.filter((f) => isSyncablePath(f.path));
   const prefixes = (path: string) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
   const spellings = new Map<string, Set<string>>();
@@ -243,7 +248,8 @@ export async function syncOnce(
       spellings.set(lower, seen.add(p));
     }
   }
-  const everyPath = [...remoteFiles, ...localFiles].map((f) => f.path);
+  const everyPath = [...remoteFiles, ...linked, ...localFiles].map((f) => f.path);
+  const linkNames = new Set(linked.map((f) => f.path.toLowerCase()));
   const fileNames = new Set(everyPath.map((p) => p.toLowerCase()));
   const folderNames = new Set(everyPath.flatMap((p) => prefixes(p).slice(0, -1).map((d) => d.toLowerCase())));
   const fileAndFolder = new Set([...folderNames].filter((d) => fileNames.has(d)));
@@ -251,6 +257,7 @@ export async function syncOnce(
     for (const p of prefixes(path)) {
       const lower = p.toLowerCase();
       if ((spellings.get(lower)?.size ?? 0) > 1) return "differs from another file only by letter case";
+      if (linkNames.has(lower)) return "is a symlink or submodule on GitHub";
       if (fileAndFolder.has(lower)) return "is a file on one side and a folder on the other";
     }
     return null;
@@ -318,7 +325,7 @@ export async function syncOnce(
   const keep = (path: string) => {
     for (const p of prefixes(path)) if (!spelled.has(p.toLowerCase())) spelled.set(p.toLowerCase(), p);
   };
-  for (const f of remoteFiles) if (!dropped.has(f.path)) keep(f.path);
+  for (const f of [...remoteFiles, ...linked]) if (!dropped.has(f.path)) keep(f.path);
   const respells = (path: string) => prefixes(path).some((p) => (spelled.get(p.toLowerCase()) ?? p) !== p);
 
   const upload = async (path: string, listedSha: string, bytes?: Uint8Array): Promise<string | null> => {
@@ -474,7 +481,9 @@ export async function syncOnce(
       // Keep each file's mode (an executable script stays executable). An
       // unmoved head skipped reading the tree, so read it now for the modes.
       if (headTree === null && treeEntries.some((e) => e.sha !== null && base.has(e.path))) {
-        for (const f of await gh.tree(owner, repo, baseTree)) if (f.mode) remoteMode.set(f.path, f.mode);
+        for (const f of await gh.tree(owner, repo, baseTree)) {
+          if (f.mode && isRegularFile(f)) remoteMode.set(f.path, f.mode);
+        }
       }
       for (const e of treeEntries) {
         const mode = remoteMode.get(e.path);
