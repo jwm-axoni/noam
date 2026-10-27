@@ -327,21 +327,29 @@ export async function syncOnce(
   const keep = (path: string) => {
     for (const p of prefixes(path)) if (!spelled.has(p.toLowerCase())) spelled.set(p.toLowerCase(), p);
   };
-  for (const f of [...remoteFiles, ...linked]) if (!dropped.has(f.path)) keep(f.path);
   const respells = (path: string) => prefixes(path).some((p) => (spelled.get(p.toLowerCase()) ?? p) !== p);
   // Decided before anything is applied, so a refused push that renamed or
   // moved a note (the same path but for case, or the same bytes) holds back
   // the delete of its old path too. Otherwise GitHub would lose the note.
-  const refused = new Set<string>();
-  for (const a of plan.actions) {
-    if (a.kind !== "push") continue;
-    if (respells(a.path)) refused.add(a.path);
-    else keep(a.path);
+  // A held-back delete keeps its old spelling on GitHub, which can refuse
+  // another push, so this repeats until nothing more is held back.
+  const heldBack = new Set<string>();
+  let refused = new Set<string>();
+  for (;;) {
+    spelled.clear();
+    for (const f of [...remoteFiles, ...linked]) if (!dropped.has(f.path) || heldBack.has(f.path)) keep(f.path);
+    refused = new Set();
+    for (const a of plan.actions) {
+      if (a.kind !== "push") continue;
+      if (respells(a.path)) refused.add(a.path);
+      else keep(a.path);
+    }
+    const names = new Set([...refused].map((p) => p.toLowerCase()));
+    const shas = new Set(plan.actions.flatMap((a) => (a.kind === "push" && refused.has(a.path) ? [a.local] : [])));
+    const before = heldBack.size;
+    for (const p of dropped) if (names.has(p.toLowerCase()) || shas.has(base.get(p) ?? "")) heldBack.add(p);
+    if (heldBack.size === before) break;
   }
-  const refusedNames = new Set([...refused].map((p) => p.toLowerCase()));
-  const refusedShas = new Set(plan.actions.flatMap((a) => (a.kind === "push" && refused.has(a.path) ? [a.local] : [])));
-  const heldBack = (path: string) =>
-    refusedNames.has(path.toLowerCase()) || refusedShas.has(base.get(path) ?? "");
 
   const upload = async (path: string, listedSha: string, bytes?: Uint8Array): Promise<string | null> => {
     if (!bytes && remoteKnows.has(listedSha)) return listedSha;
@@ -402,7 +410,7 @@ export async function syncOnce(
         return;
       }
       case "deleteRemote":
-        if (heldBack(a.path)) {
+        if (heldBack.has(a.path)) {
           skip(a.path, "kept on GitHub until its new name here can be synced", false);
           return;
         }
