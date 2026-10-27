@@ -104,6 +104,20 @@ describe("GitHub controller", () => {
     expect(useGithub.getState().link).toEqual(done);
   });
 
+  it("plans the next pass from a finished pass's base even when saving it failed", async () => {
+    const done = { ...link, base: { commit: "c1", files: { "a.md": "abc" } } };
+    engine.sync.mockResolvedValueOnce({ link: done, summary: emptySummary() });
+    ipc.githubSetLink.mockRejectedValueOnce(new Error("No space left on device"));
+    await syncNow();
+    expect(useGithub.getState()).toMatchObject({ link: done, status: "error" });
+    expect(useGithub.getState().error).toContain("No space left on device");
+
+    engine.sync.mockImplementationOnce(async (_gh, _io, l: LinkState) => ({ link: l, summary: emptySummary() }));
+    await syncNow();
+    expect(engine.sync.mock.calls[1][2]).toBe(done);
+    expect(useGithub.getState()).toMatchObject({ link: done, status: "idle", error: null });
+  });
+
   it("keeps what a pass changed here even when the pass was cut off", async () => {
     const settled = { ...link, base: { commit: null, files: { "a.md": "abc" } } };
     engine.sync.mockRejectedValueOnce(new PassStoppedError(new TypeError("fetch failed"), settled));
