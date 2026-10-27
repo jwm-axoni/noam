@@ -472,6 +472,19 @@ describe("sync engine", () => {
     expect(first.summary.skipped.map((s) => s.path).sort()).toEqual(["a.md", "lib/x.md"]);
   });
 
+  it("never deletes a GitHub symlink that replaced a file deleted here, on any later pass", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "a", "other.md": "o" });
+    const disk = new FakeDisk(gh.files());
+    let link = (await sync(gh, disk, freshLink(), opts)).link;
+
+    disk.files.delete("a.md");
+    await gh.seed({ "a.md": "target.md", "other.md": "o" });
+    gh.modes.set("a.md", "120000");
+    for (let i = 0; i < 2; i++) link = (await sync(gh, disk, link, opts)).link;
+    expect(gh.files()).toEqual({ "a.md": "target.md", "other.md": "o" });
+  });
+
   it("never pushes a folder spelled differently from one GitHub keeps", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "a/remote.md": "r" });

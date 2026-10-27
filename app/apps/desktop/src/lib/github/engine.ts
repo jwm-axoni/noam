@@ -282,12 +282,14 @@ export async function syncOnce(
     if (f.mode) remoteMode.set(f.path, f.mode);
   }
   const planned = localFiles.filter((f) => !leftOut(f.path));
-  // GitHub's tree no longer matches the base for what was left out, so the
-  // next pass must read the tree rather than trust an unmoved head.
-  const clashFound = reported.size > 0;
   const local = new Map(planned.map((f) => [f.path, f.sha] as const));
   const localSize = new Map(planned.map((f) => [f.path, f.size] as const));
   const base = new Map(Object.entries(link.base.files).filter(([path]) => !clashes(path)));
+  // GitHub's tree no longer matches the base for what was left out, a path
+  // only the base still lists included (a file deleted here that GitHub turned
+  // into a symlink), so the next pass must read the tree rather than trust an
+  // unmoved head.
+  const clashFound = reported.size > 0 || base.size < Object.keys(link.base.files).length;
   const plan = planSync(base, local, remote);
 
   const cap = deleteCap(base.size);
