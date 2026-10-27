@@ -140,9 +140,10 @@ export async function signIn(): Promise<void> {
       continue; // a network blip: keep polling until the code expires
     }
     if (mine !== flowToken) {
-      // Cancelled while GitHub answered. Rust saves a token before returning
-      // "done", so take it out again: a cancelled sign-in must not sync.
-      if (poll.status === "done") await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
+      // Cancelled or replaced while GitHub answered: Rust holds a "done"
+      // token until told, so drop it. Deleting the saved token instead would
+      // take a newer sign-in's with it.
+      if (poll.status === "done") await ipc.githubDeviceFinish(code.deviceCode, false).catch(() => {});
       return;
     }
     if (poll.status === "pending") continue;
@@ -152,6 +153,12 @@ export async function signIn(): Promise<void> {
     }
     set({ deviceFlow: null });
     if (poll.status === "done") {
+      try {
+        await ipc.githubDeviceFinish(code.deviceCode, true);
+      } catch (e) {
+        set({ signInError: String((e as Error)?.message ?? e) });
+        return;
+      }
       await refreshAccount();
       kick(0);
     } else if (poll.status === "denied") {

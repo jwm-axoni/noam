@@ -18,6 +18,7 @@ const ipc = vi.hoisted(() => ({
     interval: 5,
   })),
   githubDevicePoll: vi.fn(async (): Promise<{ status: string }> => ({ status: "pending" })),
+  githubDeviceFinish: vi.fn(async (_deviceCode: string, _keep: boolean) => true),
 }));
 vi.mock("../../ipc", () => ipc);
 type Vault = { epoch: number; name: string; path: string };
@@ -147,11 +148,46 @@ describe("GitHub controller", () => {
     await vi.advanceTimersByTimeAsync(5_000);
     expect(ipc.githubDevicePoll).toHaveBeenCalled();
     cancelSignIn();
-    answer({ status: "done" }); // Rust saved the token before answering
+    answer({ status: "done" }); // Rust holds the token until told to keep it
     await flow;
 
-    expect(ipc.keychainDelete).toHaveBeenCalledWith("github:token");
+    expect(ipc.githubDeviceFinish.mock.calls).toEqual([["dev", false]]);
+    expect(ipc.keychainDelete).not.toHaveBeenCalled();
     expect(useGithub.getState()).toMatchObject({ account: null, deviceFlow: null });
+  });
+
+  it("a sign-in cancelled mid-poll never touches the token of the sign-in that replaced it", async () => {
+    vi.useFakeTimers();
+    ipc.keychainDelete.mockClear();
+    ipc.githubDeviceFinish.mockClear();
+    ipc.keychainGet.mockResolvedValue(null);
+    useGithub.setState({ account: null, link: null });
+    const code = (c: string) => ({
+      deviceCode: `dev-${c}`,
+      userCode: c,
+      verificationUri: "https://github.com/login/device",
+      expiresIn: 900,
+      interval: 5,
+    });
+    ipc.githubDeviceStart.mockResolvedValueOnce(code("OLDER")).mockResolvedValueOnce(code("NEWER"));
+    let older!: (poll: { status: string }) => void;
+    ipc.githubDevicePoll.mockImplementationOnce(() => new Promise((r) => (older = r)));
+    ipc.githubDevicePoll.mockResolvedValueOnce({ status: "done" });
+
+    const first = signIn();
+    await vi.advanceTimersByTimeAsync(5_000);
+    cancelSignIn();
+    const second = signIn();
+    await vi.advanceTimersByTimeAsync(5_000);
+    await second;
+    older({ status: "done" });
+    await first;
+
+    expect(ipc.githubDeviceFinish.mock.calls).toEqual([
+      ["dev-NEWER", true],
+      ["dev-OLDER", false],
+    ]);
+    expect(ipc.keychainDelete).not.toHaveBeenCalled();
   });
 
   it("shows the code of the sign-in it polls when Sign in was pressed twice", async () => {

@@ -221,6 +221,7 @@ pub fn run() {
             github::github_trash_file,
             github::github_device_start,
             github::github_device_poll,
+            github::github_device_finish,
             github::github_get_link,
             github::github_set_link,
         ])
