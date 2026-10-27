@@ -78,13 +78,20 @@ pub struct SyncFile {
 /// `(size, mtime)` → blob sha, keyed by absolute path. Hashing every file on
 /// every pass is the dominant cost on a big vault; a file whose size and mtime
 /// are unchanged has the same bytes for our purposes.
-type ShaCache = HashMap<PathBuf, (u64, SystemTime, String)>;
+///
+/// Unless the hash was taken too close to the mtime ("racy git"): a same-size
+/// edit inside the filesystem's mtime resolution (1-2 s on HFS+, FAT, some
+/// shares) keeps the mtime, so an entry is trusted only when it was hashed at
+/// least [`RACY_WINDOW`] after the mtime it records.
+type ShaCache = HashMap<PathBuf, (u64, SystemTime, SystemTime, String)>;
 static SHA_CACHE: LazyLock<Mutex<ShaCache>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+const RACY_WINDOW: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn cached_sha(abs: &Path, size: u64, mtime: Option<SystemTime>) -> AppResult<String> {
     if let Some(mtime) = mtime {
-        if let Some((s, m, sha)) = SHA_CACHE.lock().unwrap().get(abs) {
-            if *s == size && *m == mtime {
+        if let Some((s, m, hashed_at, sha)) = SHA_CACHE.lock().unwrap().get(abs) {
+            let settled = hashed_at.duration_since(*m).is_ok_and(|d| d >= RACY_WINDOW);
+            if *s == size && *m == mtime && settled {
                 return Ok(sha.clone());
             }
         }
@@ -92,10 +99,10 @@ fn cached_sha(abs: &Path, size: u64, mtime: Option<SystemTime>) -> AppResult<Str
     let bytes = std::fs::read(abs)?;
     let sha = git_blob_sha(&bytes);
     if let Some(mtime) = mtime {
-        SHA_CACHE
-            .lock()
-            .unwrap()
-            .insert(abs.to_path_buf(), (bytes.len() as u64, mtime, sha.clone()));
+        SHA_CACHE.lock().unwrap().insert(
+            abs.to_path_buf(),
+            (bytes.len() as u64, mtime, SystemTime::now(), sha.clone()),
+        );
     }
     Ok(sha)
 }
@@ -108,10 +115,10 @@ pub fn list_files(vault: &Path) -> AppResult<Vec<SyncFile>> {
         .into_iter()
         .filter_entry(|e| e.depth() == 0 || !is_ignored_name(&e.file_name().to_string_lossy()));
     for entry in walker {
-        let entry = match entry {
-            Ok(e) => e,
-            Err(_) => continue,
-        };
+        // A folder we can't read must fail the whole pass: skipping it would
+        // list its files as gone, and the plan would delete them on GitHub.
+        let entry = entry
+            .map_err(|e| AppError::new(format!("couldn't read the whole vault folder: {e}")))?;
         if !entry.file_type().is_file() {
             continue;
         }
@@ -205,7 +212,9 @@ struct WriteMeta {
     expected_epoch: Option<u64>,
 }
 
-#[tauri::command]
+/// Off the main thread like every raw-frame command: it reads, hashes and
+/// fsyncs up to 50 MB while holding `note_writes`.
+#[tauri::command(async)]
 pub fn github_write_file(
     state: State<'_, AppState>,
     request: tauri::ipc::Request<'_>,
@@ -453,6 +462,31 @@ mod tests {
         assert!(!is_syncable_rel("/x.md"));
         assert!(!is_syncable_rel("a//x.md"));
         assert!(!is_syncable_rel("README"));
+    }
+
+    /// A scan that can't see part of the vault must fail, not come back short:
+    /// a short list reads as deletes, and the next pass would push them.
+    #[test]
+    fn list_fails_when_part_of_the_vault_is_unreadable() {
+        let dir = tempdir().unwrap();
+        // The whole vault gone (an unmounted volume) used to list as empty.
+        assert!(list_files(&dir.path().join("unmounted")).is_err());
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let v = dir.path();
+            std::fs::create_dir_all(v.join("locked")).unwrap();
+            std::fs::write(v.join("locked/n.md"), "x").unwrap();
+            std::fs::set_permissions(v.join("locked"), std::fs::Permissions::from_mode(0o000))
+                .unwrap();
+            // Root reads it anyway, so only a normal user can see this fail.
+            if std::fs::read_dir(v.join("locked")).is_err() {
+                assert!(list_files(v).is_err());
+            }
+            std::fs::set_permissions(v.join("locked"), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
+        }
     }
 
     #[test]

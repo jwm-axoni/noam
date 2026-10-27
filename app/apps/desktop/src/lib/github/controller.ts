@@ -229,6 +229,8 @@ export async function unlink(): Promise<void> {
   const vault = useStore.getState().vault;
   if (!vault) return;
   await ipc.githubSetLink(null, vault.epoch);
+  if (timer) clearTimeout(timer);
+  timer = null;
   set({ link: null, status: "off", error: null, bulkDelete: false });
 }
 
@@ -248,14 +250,28 @@ function trashStamp(d = new Date()): string {
   return `github-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
 }
 
+/**
+ * A pass's result belongs to the vault and link it started with. If the vault
+ * switched, or the link was unlinked or replaced mid-pass, saving it would
+ * bring back a link the user just removed, so it is dropped.
+ */
+function stale(epoch: number, link: LinkState): boolean {
+  return useStore.getState().vault?.epoch !== epoch || useGithub.getState().link !== link;
+}
+
 let running = false;
-let again = false;
+/** A pass asked for while one was running; its options ride along. */
+let again: { allowBulkDelete?: boolean } | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
+let timerDue = 0;
 
 /** Schedule a pass `delayMs` from now (an earlier pending one wins). */
 export function kick(delayMs: number): void {
   if (!useGithub.getState().link) return;
+  const due = Date.now() + delayMs;
+  if (timer && timerDue <= due) return;
   if (timer) clearTimeout(timer);
+  timerDue = due;
   timer = setTimeout(() => {
     timer = null;
     void syncNow();
@@ -264,7 +280,7 @@ export function kick(delayMs: number): void {
 
 export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise<SyncSummary | null> {
   if (running) {
-    again = true;
+    again = { allowBulkDelete: again?.allowBulkDelete || opts.allowBulkDelete };
     return null;
   }
   const vault = useStore.getState().vault;
@@ -282,7 +298,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
       stamp: trashStamp(),
       allowBulkDelete: opts.allowBulkDelete,
     });
-    if (useStore.getState().vault?.epoch !== vault.epoch) return null;
+    if (stale(vault.epoch, link)) return null;
     await ipc.githubSetLink(JSON.stringify(res.link), vault.epoch);
     set({ link: res.link, status: "idle", error: null, bulkDelete: false });
     if (res.summary.conflicts.length > 0) {
@@ -296,7 +312,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     }
     return res.summary;
   } catch (e) {
-    if (useStore.getState().vault?.epoch !== vault.epoch) return null;
+    if (stale(vault.epoch, link)) return null;
     if (e instanceof GitHubError && e.status === 401) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null });
@@ -310,8 +326,10 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
   } finally {
     running = false;
     if (again) {
-      again = false;
-      kick(1_000);
+      const next = again;
+      again = null;
+      if (next.allowBulkDelete) setTimeout(() => void syncNow(next), 1_000);
+      else kick(1_000);
     }
   }
 }

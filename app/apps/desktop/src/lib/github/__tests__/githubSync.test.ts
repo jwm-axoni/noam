@@ -257,6 +257,33 @@ describe("sync engine", () => {
     expect(res.link.base.commit).toBe(gh.head);
   });
 
+  it("leaves alone a GitHub file that differs from another only by case", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "Note.md": "upper\n", "note.md": "lower on GitHub\n" });
+    const disk = new FakeDisk({ "note.md": "lower here\n" });
+    const res = await sync(gh, disk, freshLink(), opts);
+    expect(gh.files()["note.md"]).toBe("lower on GitHub\n");
+    expect(disk.snapshot()["note.md"]).toBe("lower here\n");
+    expect(res.summary.skipped.map((s) => s.path)).toContain("note.md");
+  });
+
+  it("skips one file the disk refuses and still syncs the rest", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "bad.md": "x\n", "good.md": "y\n" });
+    const disk = new FakeDisk({ "mine.md": "z\n" });
+    const write = disk.writeFile.bind(disk);
+    disk.writeFile = async (path, expected, b) => {
+      if (path === "bad.md") throw new Error("illegal file name");
+      return write(path, expected, b);
+    };
+    const res = await sync(gh, disk, freshLink(), opts);
+    expect(disk.snapshot()["good.md"]).toBe("y\n");
+    expect(gh.files()["mine.md"]).toBe("z\n");
+    expect(res.summary.skipped).toEqual([{ path: "bad.md", reason: "illegal file name" }]);
+    // The skipped path is retried: the base doesn't claim it.
+    expect(res.link.base.files["bad.md"]).toBeUndefined();
+  });
+
   it("keeps both versions of a binary both sides changed", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "p.png": "\u0000one" });
@@ -268,5 +295,25 @@ describe("sync engine", () => {
     expect(res.summary.conflicts).toEqual(["p.png"]);
     expect(disk.snapshot()).toEqual({ "p (GitHub conflict).png": "\u0000two", "p.png": "\u0000three" });
     expect(gh.files()).toEqual(disk.snapshot());
+  });
+
+  it("leaves both spellings of a case clash alone, on every side, every pass", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "Note.md": "upper", "note.md": "lower", "other.md": "o" });
+    // A case-sensitive disk can hold both, like GitHub.
+    const disk = new FakeDisk(gh.files());
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    expect(first.summary.skipped.map((s) => s.path).sort()).toEqual(["Note.md", "note.md"]);
+    // A clash means the base can't stand in for the tree next time.
+    expect(first.link.base.commit).toBeNull();
+
+    disk.files.set("Note.md", bytes("upper, edited here"));
+    const second = await sync(gh, disk, first.link, opts);
+    expect(second.summary.pushed).toEqual([]);
+    expect(second.summary.deletedLocal).toEqual([]);
+    expect(disk.trash).toEqual([]);
+    expect(disk.snapshot()).toEqual({ "Note.md": "upper, edited here", "note.md": "lower", "other.md": "o" });
+    expect(gh.files()).toEqual({ "Note.md": "upper", "note.md": "lower", "other.md": "o" });
   });
 });
