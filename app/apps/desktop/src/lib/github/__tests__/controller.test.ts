@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { GitHubRepo } from "../client";
+import { GitHubError, type GitHubRepo } from "../client";
 import type { LinkState } from "../engine";
 
 const ipc = vi.hoisted(() => ({
@@ -34,7 +34,7 @@ const engine = vi.hoisted(() => ({ sync: vi.fn() }));
 vi.mock("../engine", async (actual) => ({ ...(await actual<typeof import("../engine")>()), ...engine }));
 
 import { linkRepo, startGithubSync, syncNow, unlink, useGithub } from "../controller";
-import { BranchMovedError, emptySummary } from "../engine";
+import { emptySummary, PassStoppedError } from "../engine";
 
 const link: LinkState = {
   version: 1,
@@ -94,12 +94,21 @@ describe("GitHub controller", () => {
     expect(useGithub.getState().link).toEqual(done);
   });
 
-  it("keeps what a pass changed here even when the branch kept moving", async () => {
+  it("keeps what a pass changed here even when the pass was cut off", async () => {
     const settled = { ...link, base: { commit: null, files: { "a.md": "abc" } } };
-    engine.sync.mockRejectedValueOnce(new BranchMovedError(settled));
+    engine.sync.mockRejectedValueOnce(new PassStoppedError(new TypeError("fetch failed"), settled));
     await syncNow();
     expect(ipc.githubSetLink.mock.calls).toEqual([[JSON.stringify(settled), 1]]);
-    expect(useGithub.getState()).toMatchObject({ link: settled, status: "error" });
+    expect(useGithub.getState()).toMatchObject({ link: settled, status: "error", error: "fetch failed" });
+  });
+
+  it("signs out when GitHub rejects the token partway through a pass", async () => {
+    ipc.keychainDelete.mockClear();
+    useGithub.setState({ account: { login: "me", name: null, avatarUrl: "" } });
+    engine.sync.mockRejectedValueOnce(new PassStoppedError(new GitHubError("Bad credentials", 401), link));
+    await syncNow();
+    expect(ipc.keychainDelete).toHaveBeenCalledWith("github:token");
+    expect(useGithub.getState()).toMatchObject({ account: null, status: "error", error: "Bad credentials" });
   });
 
   it("two passes asked for at once run one after the other, never together", async () => {

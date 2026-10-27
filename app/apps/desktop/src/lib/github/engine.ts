@@ -90,14 +90,20 @@ export class BulkDeleteError extends Error {
 }
 
 /**
- * The branch moved before a pass's commit landed. Files the pass already
- * changed on this device came from the head it planned against, and `link`'s
- * base counts them as agreed with GitHub: planning from the old base would
- * read them as local edits and push them back over newer GitHub changes.
+ * A pass stopped (the branch moved, the network dropped, GitHub refused) after
+ * it may have changed files on this device. Those came from the head the pass
+ * planned against, and `link`'s base counts them as agreed with GitHub: the
+ * caller must keep it, because planning from the old base would read them as
+ * local edits and push them back over newer GitHub changes. `reason` is what
+ * stopped the pass.
  */
-export class BranchMovedError extends NotFastForwardError {
-  constructor(readonly link: LinkState) {
-    super();
+export class PassStoppedError extends Error {
+  constructor(
+    readonly reason: unknown,
+    readonly link: LinkState,
+  ) {
+    super(String((reason as Error)?.message ?? reason));
+    this.name = "PassStoppedError";
   }
 }
 
@@ -176,7 +182,10 @@ function commitMessage(s: SyncSummary, deviceName?: string): string {
 const sortedFiles = (m: Map<string, string>): Record<string, string> =>
   Object.fromEntries([...m].sort(([a], [b]) => (a < b ? -1 : 1)));
 
-/** Run one pass. Throws {@link BranchMovedError} if the branch moved; see {@link sync}. */
+/**
+ * Run one pass. Anything that stops it once it starts applying the plan comes
+ * out as a {@link PassStoppedError}; see {@link sync} for a moved branch.
+ */
 export async function syncOnce(
   gh: GitHubPort,
   io: LocalIO,
@@ -396,41 +405,40 @@ export async function syncOnce(
     summary.conflicts.push(a.path);
   };
 
-  for (const a of plan.actions) {
-    try {
-      await apply(a);
-    } catch (e) {
-      // One file GitHub or the disk refuses (an illegal name here, a blob
-      // GitHub won't serve) must not stop every other file from syncing.
-      // Auth, rate-limit and branch-moved errors still end the pass.
-      if (e instanceof NotFastForwardError) throw e;
-      if (e instanceof GitHubError && (e.status === 401 || e.status === 403 || e.status >= 500)) throw e;
-      if (e instanceof TypeError) throw e; // fetch failed: offline
-      skip(a.path, String((e as Error)?.message ?? e));
-    }
-  }
-
   let commit = head;
-  if (treeEntries.length > 0) {
-    const baseTree = headTree ?? (await gh.commitTree(owner, repo, head));
-    // Keep each file's mode (an executable script stays executable). An
-    // unmoved head skipped reading the tree, so read it now for the modes.
-    if (headTree === null && treeEntries.some((e) => e.sha !== null && base.has(e.path))) {
-      for (const f of await gh.tree(owner, repo, baseTree)) if (f.mode) remoteMode.set(f.path, f.mode);
+  try {
+    for (const a of plan.actions) {
+      try {
+        await apply(a);
+      } catch (e) {
+        // One file GitHub or the disk refuses (an illegal name here, a blob
+        // GitHub won't serve) must not stop every other file from syncing.
+        // Auth, rate-limit and branch-moved errors still end the pass.
+        if (e instanceof NotFastForwardError) throw e;
+        if (e instanceof GitHubError && (e.status === 401 || e.status === 403 || e.status >= 500)) throw e;
+        if (e instanceof TypeError) throw e; // fetch failed: offline
+        skip(a.path, String((e as Error)?.message ?? e));
+      }
     }
-    for (const e of treeEntries) {
-      const mode = remoteMode.get(e.path);
-      if (mode && e.sha !== null) e.mode = mode;
-    }
-    const tree = await gh.createTree(owner, repo, baseTree, treeEntries);
-    commit = await gh.createCommit(owner, repo, commitMessage(summary, opts.deviceName), tree, [head]);
-    try {
+
+    if (treeEntries.length > 0) {
+      const baseTree = headTree ?? (await gh.commitTree(owner, repo, head));
+      // Keep each file's mode (an executable script stays executable). An
+      // unmoved head skipped reading the tree, so read it now for the modes.
+      if (headTree === null && treeEntries.some((e) => e.sha !== null && base.has(e.path))) {
+        for (const f of await gh.tree(owner, repo, baseTree)) if (f.mode) remoteMode.set(f.path, f.mode);
+      }
+      for (const e of treeEntries) {
+        const mode = remoteMode.get(e.path);
+        if (mode && e.sha !== null) e.mode = mode;
+      }
+      const tree = await gh.createTree(owner, repo, baseTree, treeEntries);
+      commit = await gh.createCommit(owner, repo, commitMessage(summary, opts.deviceName), tree, [head]);
       await gh.updateBranch(owner, repo, branch, commit);
-    } catch (e) {
-      if (!(e instanceof NotFastForwardError)) throw e;
-      throw new BranchMovedError({ ...link, base: { commit: null, files: sortedFiles(settled) } });
+      summary.commit = commit;
     }
-    summary.commit = commit;
+  } catch (e) {
+    throw new PassStoppedError(e, { ...link, base: { commit: null, files: sortedFiles(settled) } });
   }
 
   return {
@@ -456,7 +464,9 @@ export async function sync(
     try {
       return await syncOnce(gh, io, link, opts);
     } catch (e) {
-      if (!(e instanceof BranchMovedError) || i >= attempts) throw e;
+      if (!(e instanceof PassStoppedError) || !(e.reason instanceof NotFastForwardError) || i >= attempts) {
+        throw e;
+      }
       link = e.link;
     }
   }

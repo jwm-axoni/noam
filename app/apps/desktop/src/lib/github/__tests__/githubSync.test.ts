@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BulkDeleteError, gitBlobSha, sync, syncOnce, type LinkState } from "../engine";
+import { BulkDeleteError, gitBlobSha, PassStoppedError, sync, syncOnce, type LinkState } from "../engine";
 import { merge3 } from "../merge";
 import { isSyncablePath } from "../paths";
 import { conflictCopyPath, deleteCap, planSync } from "../plan";
@@ -354,6 +354,29 @@ describe("sync engine", () => {
     };
     expect(gh.files()).toEqual(want);
     expect(disk.snapshot()).toEqual(want);
+  });
+
+  it("a pass cut off after taking files from GitHub hands back a base that counts them", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "base\n" });
+    const disk = new FakeDisk(gh.files());
+    const first = await sync(gh, disk, freshLink(), opts);
+
+    await gh.seed({ "a.md": "remote edit\n" });
+    disk.files.set("x.md", bytes("new\n"));
+    gh.beforeUpdate = async () => {
+      throw new TypeError("fetch failed");
+    };
+    const stopped = await sync(gh, disk, first.link, opts).catch((e: unknown) => e);
+    expect(stopped).toBeInstanceOf(PassStoppedError);
+    expect((stopped as PassStoppedError).reason).toBeInstanceOf(TypeError);
+    expect(disk.snapshot()["a.md"]).toBe("remote edit\n");
+
+    // While this device was offline, someone reverted a on GitHub.
+    await gh.seed({ "a.md": "base\n" });
+    await sync(gh, disk, (stopped as PassStoppedError).link, opts);
+    expect(gh.files()).toEqual({ "a.md": "base\n", "x.md": "new\n" });
+    expect(disk.snapshot()).toEqual({ "a.md": "base\n", "x.md": "new\n" });
   });
 
   it("leaves a conflict alone, every pass, when this device's side is too big to upload", async () => {

@@ -17,8 +17,8 @@ import * as ipc from "../ipc";
 import { useStore } from "../../store";
 import { GitHubClient, GitHubError, type GitHubRepo, type GitHubUser } from "./client";
 import {
-  BranchMovedError,
   BulkDeleteError,
+  PassStoppedError,
   sync,
   summaryCount,
   type LinkState,
@@ -311,15 +311,16 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
       );
     }
     return res.summary;
-  } catch (e) {
+  } catch (err) {
     if (stale(vault.epoch, link)) return null;
-    if (e instanceof BranchMovedError) {
-      // Out of retries, but the next pass must still plan from a base that
-      // counts what this one already changed here.
-      await ipc.githubSetLink(JSON.stringify(e.link), vault.epoch).catch(() => {});
+    if (err instanceof PassStoppedError) {
+      // The next pass must plan from a base that counts what this one
+      // already changed here, or it would push those files back.
+      await ipc.githubSetLink(JSON.stringify(err.link), vault.epoch).catch(() => {});
       if (stale(vault.epoch, link)) return null;
-      set({ link: e.link });
+      set({ link: err.link });
     }
+    const e = err instanceof PassStoppedError ? err.reason : err;
     if (e instanceof GitHubError && e.status === 401) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null });
