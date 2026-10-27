@@ -220,11 +220,14 @@ export async function syncOnce(
     remoteFiles = await gh.tree(owner, repo, headTree);
   }
 
-  // Two GitHub names differing only in case, files or folders, are one on a
-  // macOS/Windows disk and two on a case-sensitive one. Everything at or under
-  // every spelling of such a name stays out of the plan on all three sides, so
-  // nothing is pushed, pulled or trashed for it until the clash is fixed on
-  // GitHub. Leaving it out of only one side would read as a delete next pass.
+  // Names that can't be synced as they stand stay out of the plan on all three
+  // sides, everything at or under them included, until they are fixed. Leaving
+  // one out of only one side would read as a delete on the next pass.
+  // - Two GitHub names differing only in case, files or folders, are one on a
+  //   macOS/Windows disk and two on a case-sensitive one.
+  // - A name that is a file on one side and a folder on the other: the pull
+  //   can't make the file, and pushing ours would replace GitHub's folder,
+  //   deleting what's in it without counting as a delete.
   const syncable = remoteFiles.filter((f) => isSyncablePath(f.path));
   const prefixes = (path: string) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
   const spellings = new Map<string, Set<string>>();
@@ -235,31 +238,46 @@ export async function syncOnce(
       spellings.set(lower, seen.add(p));
     }
   }
+  const everyPath = [...syncable, ...localFiles].map((f) => f.path);
+  const fileNames = new Set(everyPath.map((p) => p.toLowerCase()));
+  const fileAndFolder = new Set(
+    everyPath.flatMap((p) => prefixes(p).slice(0, -1).map((d) => d.toLowerCase())).filter((d) => fileNames.has(d)),
+  );
   // A file iCloud offloaded from this device (Rust lists it with no sha): its
   // bytes are elsewhere, so it is neither pushed nor read as deleted.
   const evicted = new Set(localFiles.filter((f) => f.sha === "").map((f) => f.path.toLowerCase()));
-  const clashes = (path: string) =>
-    prefixes(path).some((p) => (spellings.get(p.toLowerCase())?.size ?? 0) > 1) ||
-    evicted.has(path.toLowerCase());
-  const clashFound = syncable.some((f) => clashes(f.path));
+  const clash = (path: string): string | null => {
+    if (evicted.has(path.toLowerCase())) return "waiting for iCloud to download it to this device";
+    for (const p of prefixes(path)) {
+      const lower = p.toLowerCase();
+      if ((spellings.get(lower)?.size ?? 0) > 1) return "differs from another file only by letter case";
+      if (fileAndFolder.has(lower)) return "is a file on one side and a folder on the other";
+    }
+    return null;
+  };
+  const clashes = (path: string) => clash(path) !== null;
+  const reported = new Set<string>();
+  const leftOut = (path: string) => {
+    const reason = clash(path);
+    if (reason && !reported.has(path)) {
+      reported.add(path);
+      summary.skipped.push({ path, reason });
+    }
+    return reason !== null;
+  };
   const remote = new Map<string, string>();
   const remoteSize = new Map<string, number>();
   const remoteMode = new Map<string, string>();
   for (const f of syncable) {
-    if (clashes(f.path)) {
-      summary.skipped.push({
-        path: f.path,
-        reason: evicted.has(f.path.toLowerCase())
-          ? "waiting for iCloud to download it to this device"
-          : "differs from another file only by letter case",
-      });
-    } else {
-      remote.set(f.path, f.sha);
-      remoteSize.set(f.path, f.size);
-      if (f.mode) remoteMode.set(f.path, f.mode);
-    }
+    if (leftOut(f.path)) continue;
+    remote.set(f.path, f.sha);
+    remoteSize.set(f.path, f.size);
+    if (f.mode) remoteMode.set(f.path, f.mode);
   }
-  const planned = localFiles.filter((f) => !clashes(f.path));
+  const planned = localFiles.filter((f) => !leftOut(f.path));
+  // GitHub's tree no longer matches the base for what was left out, so the
+  // next pass must read the tree rather than trust an unmoved head.
+  const clashFound = reported.size > 0;
   const local = new Map(planned.map((f) => [f.path, f.sha] as const));
   const localSize = new Map(planned.map((f) => [f.path, f.size] as const));
   const base = new Map(Object.entries(link.base.files).filter(([path]) => !clashes(path)));

@@ -140,6 +140,31 @@ describe("GitHub controller", () => {
     expect(useGithub.getState()).toMatchObject({ account: null, deviceFlow: null });
   });
 
+  it("shows the code of the sign-in it polls when Sign in was pressed twice", async () => {
+    ipc.openExternal.mockClear();
+    const code = (c: string) => ({
+      deviceCode: `dev-${c}`,
+      userCode: c,
+      verificationUri: `https://github.com/login/device?${c}`,
+      expiresIn: 900,
+      interval: 5,
+    });
+    let older!: (v: ReturnType<typeof code>) => void;
+    ipc.githubDeviceStart.mockImplementationOnce(() => new Promise((r) => (older = r)));
+    ipc.githubDeviceStart.mockResolvedValueOnce(code("NEWER"));
+
+    void signIn();
+    void signIn();
+    await vi.waitFor(() => expect(useGithub.getState().deviceFlow?.userCode).toBe("NEWER"));
+    older(code("OLDER"));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(useGithub.getState().deviceFlow?.userCode).toBe("NEWER");
+    expect(ipc.openExternal.mock.calls).toEqual([["https://github.com/login/device?NEWER"]]);
+    cancelSignIn();
+  });
+
   it("two passes asked for at once run one after the other, never together", async () => {
     vi.useFakeTimers();
     engine.sync.mockImplementation(async (_gh, _io, l: LinkState) => ({ link: { ...l }, summary: emptySummary() }));

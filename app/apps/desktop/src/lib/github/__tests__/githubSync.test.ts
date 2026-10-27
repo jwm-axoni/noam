@@ -442,6 +442,18 @@ describe("sync engine", () => {
     expect(second.summary.skipped.map((s) => s.path).sort()).toEqual(["A/x.md", "a/y.md"]);
   });
 
+  it("leaves a name that is a file on one side and a folder on the other alone", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "notes.md/remote.md": "r\n", "other.md": "o\n" });
+    const disk = new FakeDisk({ "notes.md": "mine\n", "other.md": "o\n" });
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    const second = await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ "notes.md/remote.md": "r\n", "other.md": "o\n" });
+    expect(disk.snapshot()).toEqual({ "notes.md": "mine\n", "other.md": "o\n" });
+    expect(second.summary.skipped.map((s) => s.path).sort()).toEqual(["notes.md", "notes.md/remote.md"]);
+  });
+
   it("leaves both spellings of a case clash alone, on every side, every pass", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "Note.md": "upper", "note.md": "lower", "other.md": "o" });
