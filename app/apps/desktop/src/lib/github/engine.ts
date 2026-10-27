@@ -200,7 +200,7 @@ export async function syncOnce(
   let localFiles = await io.listFiles();
   if (head === null) {
     // An empty repo: the Git Data API refuses writes until one commit exists.
-    const first = localFiles.find((f) => f.size <= maxBytes);
+    const first = localFiles.find((f) => f.sha !== "" && f.size <= maxBytes);
     if (!first) {
       return { link: { ...link, lastSyncAt: Date.now() }, summary };
     }
@@ -253,7 +253,11 @@ export async function syncOnce(
   const fileNames = new Set(everyPath.map((p) => p.toLowerCase()));
   const folderNames = new Set(everyPath.flatMap((p) => prefixes(p).slice(0, -1).map((d) => d.toLowerCase())));
   const fileAndFolder = new Set([...folderNames].filter((d) => fileNames.has(d)));
+  // A file iCloud offloaded from this device (Rust lists it with no sha): its
+  // bytes are elsewhere, so it is neither pushed nor read as deleted.
+  const evicted = new Set(localFiles.filter((f) => f.sha === "").map((f) => f.path.toLowerCase()));
   const clash = (path: string): string | null => {
+    if (evicted.has(path.toLowerCase())) return "waiting for iCloud to download it to this device";
     for (const p of prefixes(path)) {
       const lower = p.toLowerCase();
       if ((spellings.get(lower)?.size ?? 0) > 1) return "differs from another file only by letter case";
@@ -312,7 +316,9 @@ export async function syncOnce(
   // case clash left out of the plan). The base is then no stand-in for the
   // head's tree, so the next pass must read the tree instead of trusting an
   // unmoved head.
-  let diverged = clashFound;
+  // An offloaded file left out of the plan keeps its old base entry even if
+  // GitHub deleted it, so the base no longer stands in for the head's tree.
+  let diverged = clashFound || evicted.size > 0;
   const skip = (path: string, reason: string, divergent = true) => {
     summary.skipped.push({ path, reason });
     if (divergent) diverged = true;

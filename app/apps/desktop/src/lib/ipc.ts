@@ -422,6 +422,31 @@ export interface DeviceFolder {
 }
 /** iPhone/iPad "Open existing": the vault folders already in the app's storage. */
 export const listDeviceFolders = () => invoke<DeviceFolder[]>("list_device_folders");
+/** A folder chosen in the Files app on iPhone/iPad (`external`: outside the
+ *  app's own storage, e.g. iCloud Drive, and so kept reachable by a saved
+ *  grant). */
+export interface PickedFolder {
+  path: string;
+  name: string;
+  external: boolean;
+}
+/** iPhone/iPad: the system folder picker (Files, iCloud Drive). Null when
+ *  cancelled, and always null on other platforms. */
+export const pickExternalFolder = () =>
+  invoke<PickedFolder | null>("plugin:folder-access|pick_folder");
+/** Picked folders iOS resolved to a new place at this launch. */
+export const movedExternalFolders = () =>
+  invoke<{ from: string; to: string }[]>("plugin:folder-access|moved_folders");
+/** Drop the saved grant for a picked folder (the folder itself is untouched). */
+export const forgetExternalFolder = (path: string) =>
+  invoke<void>("plugin:folder-access|forget_folder", { path });
+/** iPhone/iPad: ask iCloud to download what it offloaded from an opened
+ *  vault under a picked folder. A no-op anywhere else. */
+export const downloadExternalFolder = (path: string) =>
+  invoke<void>("plugin:folder-access|download_folder", { path });
+/** Point saved paths at a folder's new place (see `movedExternalFolders`). */
+export const remapVaultPath = (from: string, to: string) =>
+  invoke<void>("remap_vault_path", { from, to });
 /** Create a new empty vault folder `<parent>/<name>` and open it. */
 export const createVault = (parent: string, name: string) =>
   invoke<VaultInfo>("create_vault", { parent, name });

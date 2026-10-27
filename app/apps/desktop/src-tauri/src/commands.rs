@@ -220,21 +220,36 @@ fn load_config_from_disk(app: &AppHandle) -> AppConfig {
 /// reinstall and App Store update, so an absolute path saved by the previous
 /// install points at a folder this one cannot reach. Re-root each saved path
 /// under the current container, keeping everything after `<UUID>/`.
+///
+/// A path that still exists is left alone: that is a folder picked from the
+/// Files app inside ANOTHER app's container (its access was re-opened before
+/// any config read), not a stale path of ours. Moving it into our container
+/// would point the vault at a folder that isn't there.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn rebase_config_paths(cfg: &mut AppConfig, container: &Path) {
-    let rebase = |p: &mut String| {
+    // A vault is re-rooted only when its folder really is in our new
+    // container. A folder picked from ANOTHER app's container whose app was
+    // reinstalled is followed by the folder-access bookmark instead
+    // (`remap_vault_path`), which needs the old path still in place to match.
+    let rebase = |p: &mut String, need_target: bool| {
+        if Path::new(p.as_str()).exists() {
+            return;
+        }
         if let Some(moved) = rebase_into_container(p, container) {
-            *p = moved;
+            if !need_target || Path::new(&moved).exists() {
+                *p = moved;
+            }
         }
     };
     if let Some(p) = cfg.last_vault.as_mut() {
-        rebase(p);
+        rebase(p, true);
     }
+    // The vaults root is always ours, even before its folder is made.
     if let Some(p) = cfg.vaults_root.as_mut() {
-        rebase(p);
+        rebase(p, false);
     }
     for r in cfg.recent_vaults.iter_mut() {
-        rebase(&mut r.path);
+        rebase(&mut r.path, true);
     }
 }
 
@@ -754,6 +769,41 @@ pub async fn remove_recent_vault(
     cfg.recent_vaults.retain(|r| r.path != path);
     if cfg.last_vault.as_deref() == Some(path.as_str()) {
         cfg.last_vault = None;
+    }
+    write_config(&app, &state, &cfg)
+}
+
+/// `path` with its `from` prefix swapped for `to`, when `path` is `from` or
+/// sits under it; `None` otherwise.
+fn remap_prefix(path: &str, from: &str, to: &str) -> Option<String> {
+    if path == from {
+        return Some(to.to_string());
+    }
+    let rest = path.strip_prefix(from)?;
+    rest.starts_with('/').then(|| format!("{to}{rest}"))
+}
+
+/// A folder picked from the Files app moved since the last launch (iOS
+/// resolves its saved access to the new place): point every saved path that
+/// named the old place, or a folder inside it, at the new one.
+#[tauri::command]
+pub async fn remap_vault_path(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> AppResult<()> {
+    let mut cfg = read_config(&app, &state);
+    let swap = |p: &mut String| {
+        if let Some(moved) = remap_prefix(p, &from, &to) {
+            *p = moved;
+        }
+    };
+    if let Some(p) = cfg.last_vault.as_mut() {
+        swap(p);
+    }
+    for r in cfg.recent_vaults.iter_mut() {
+        swap(&mut r.path);
     }
     write_config(&app, &state, &cfg)
 }
@@ -2340,16 +2390,63 @@ mod container_tests {
 
     #[test]
     fn rebases_every_saved_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("Containers/Data/Application/0A01A72E-NEW");
+        std::fs::create_dir_all(new.join("Documents/v")).unwrap();
         let mut cfg = AppConfig {
             last_vault: Some(format!("{OLD}/Documents/v")),
             vaults_root: Some(format!("{OLD}/Documents/Noam Vaults")),
             recent_vaults: vec![RecentVault { path: format!("{OLD}/Documents/v"), name: "v".into(), opened_at: 1 }],
             ..Default::default()
         };
+        rebase_config_paths(&mut cfg, &new);
+        let new = new.to_string_lossy();
+        assert_eq!(cfg.vaults_root.as_deref(), Some(&*format!("{new}/Documents/Noam Vaults")));
+        assert_eq!(cfg.recent_vaults[0].path, format!("{new}/Documents/v"));
+        assert_eq!(cfg.last_vault.as_deref(), Some(&*format!("{new}/Documents/v")));
+    }
+
+    #[test]
+    fn leaves_a_missing_folder_alone_when_it_is_not_in_our_container_either() {
+        // Another app's folder after that app was reinstalled: the bookmark
+        // follows it, and `remap_vault_path` needs the old path to match.
+        let gone = format!("{OLD}/Documents/Their Vault");
+        let mut cfg = AppConfig {
+            last_vault: Some(gone.clone()),
+            recent_vaults: vec![RecentVault { path: gone.clone(), name: "v".into(), opened_at: 1 }],
+            ..Default::default()
+        };
         rebase_config_paths(&mut cfg, Path::new(NEW));
-        assert_eq!(cfg.vaults_root.as_deref(), Some(&*format!("{NEW}/Documents/Noam Vaults")));
-        assert_eq!(cfg.recent_vaults[0].path, format!("{NEW}/Documents/v"));
-        assert_eq!(cfg.last_vault.as_deref(), Some(&*format!("{NEW}/Documents/v")));
+        assert_eq!(cfg.last_vault.as_deref(), Some(gone.as_str()));
+        assert_eq!(cfg.recent_vaults[0].path, gone);
+    }
+
+    #[test]
+    fn leaves_a_folder_that_still_exists_alone() {
+        // A vault picked from another app's container: its path has an
+        // `/Application/<UUID>/` in it too, but it is reachable, so it stays.
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("Containers/Data/Application/OTHER-APP/Documents/Vault");
+        std::fs::create_dir_all(&other).unwrap();
+        let other = other.to_string_lossy().to_string();
+        let mut cfg = AppConfig {
+            last_vault: Some(other.clone()),
+            recent_vaults: vec![RecentVault { path: other.clone(), name: "Vault".into(), opened_at: 1 }],
+            ..Default::default()
+        };
+        rebase_config_paths(&mut cfg, Path::new(NEW));
+        assert_eq!(cfg.last_vault.as_deref(), Some(other.as_str()));
+        assert_eq!(cfg.recent_vaults[0].path, other);
+    }
+
+    #[test]
+    fn remaps_a_moved_folder_and_what_is_inside_it() {
+        let from = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Notes";
+        let to = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Archive/Notes";
+        assert_eq!(remap_prefix(from, from, to).as_deref(), Some(to));
+        assert_eq!(remap_prefix(&format!("{from}/Work"), from, to), Some(format!("{to}/Work")));
+        assert_eq!(remap_prefix(&format!("{from} 2"), from, to), None);
+        assert_eq!(remap_prefix("/elsewhere", from, to), None);
     }
 }
 

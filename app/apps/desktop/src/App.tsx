@@ -38,6 +38,7 @@ import { noteLabel } from "./lib/notePath";
 import { ShareNoteButton } from "./components/ShareNoteButton";
 import { listenForNoteLinks } from "./lib/deepLink";
 import { rebaseOrgVaults, requestOpenVault, useStore } from "./store";
+import { followMovedExternalFolders } from "./lib/vault/externalFolders";
 import { clearPendingNoteLink } from "./lib/noteLinkFlow";
 import { prefetchAfterPaint } from "./lib/prefetch";
 import { revealWindowOnce } from "./lib/windowReveal";
@@ -819,6 +820,13 @@ export default function App() {
   // Guards the launch auto-reopen against StrictMode's double-invoke (dev).
   const didAutoReopenRef = useRef(false);
 
+  // iCloud may have offloaded some of a picked vault's notes from this phone.
+  // Fill in the open vault only, never the rest of a picked parent folder.
+  const vaultPath = vault?.path;
+  useEffect(() => {
+    if (vaultPath) void ipc.downloadExternalFolder(vaultPath).catch(() => {});
+  }, [vaultPath]);
+
   // Reveal the window on React's FIRST commit — deliberately not on the tree
   // or on `!booting`. That first commit is the themed shell, so the user gets a
   // correctly coloured window immediately instead of an empty frame while the
@@ -918,8 +926,13 @@ export default function App() {
         // An iOS reinstall moves the app's container; the vaults root Rust
         // hands back is already re-rooted, so it names the new one.
         if (onMobileDevice()) {
+          // A vault picked from the Files app that iOS found somewhere new
+          // (moved, renamed, its app reinstalled): follow it first, before
+          // anything reads the recents list, which drops paths that no longer
+          // exist, and before the container rebase below could misread it.
+          await followMovedExternalFolders();
           const container = containerOf(await ipc.getVaultsRoot().catch(() => ""));
-          if (container) rebaseOrgVaults(container);
+          if (container) await rebaseOrgVaults(container);
         }
         const last = await ipc.getLastVault();
         if (last) {

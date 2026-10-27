@@ -214,15 +214,20 @@ function parseLink(raw: string | null): LinkState | null {
 
 let linkEpoch: number | null = null;
 
+/** Bumped by every load and every link change: a load that a newer load,
+ *  link or unlink overtook must not apply what it read. */
+let loadSeq = 0;
+
 async function loadLink(): Promise<void> {
   const vault = useStore.getState().vault;
   linkEpoch = vault?.epoch ?? null;
+  const seq = ++loadSeq;
   // Drop the last vault's link now, not after the await: a pass started in
   // between would sync this vault's folder against that vault's repo.
   set({ link: null, status: "off", error: null, bulkDelete: false });
   if (!vault) return;
   const raw = await ipc.githubGetLink(vault.epoch).catch(() => null);
-  if (linkEpoch !== vault.epoch) return;
+  if (linkEpoch !== vault.epoch || seq !== loadSeq) return;
   const link = parseLink(raw);
   set({ link, status: link ? "idle" : "off", error: null, bulkDelete: false });
   if (link) kick(3_000);
@@ -246,8 +251,40 @@ export async function linkRepo(repo: GitHubRepo, epoch = useStore.getState().vau
   };
   await ipc.githubSetLink(JSON.stringify(link), vault.epoch);
   if (useStore.getState().vault?.epoch !== vault.epoch) return;
+  loadSeq++;
   set({ link, status: "idle", error: null, bulkDelete: false });
   await syncNow();
+}
+
+/**
+ * Link a vault that was opened a moment ago (a fresh clone). The switch to it
+ * starts its own `loadLink`, which reads "no link" from disk. `linkRepo`
+ * bumps `loadSeq`, so that load (and any other in flight) drops its result
+ * instead of landing after this link and blanking it.
+ */
+export async function linkRepoToOpenVault(repo: GitHubRepo, vaultPath: string): Promise<void> {
+  // The person may have switched vaults while the clone was opening: never
+  // link (and two-way sync) a repo into a vault it wasn't cloned into.
+  if (useStore.getState().vault?.path !== vaultPath) {
+    throw new Error("Another vault opened before the repo was linked. Open the new vault and link it from Settings → GitHub.");
+  }
+  // The vault this clone left may still be finishing a pass. Our first pass
+  // would only be queued behind it, and the caller reads the outcome as soon
+  // as this returns, so let it end first.
+  while (running) await passDone;
+  if (useStore.getState().vault?.path !== vaultPath) {
+    throw new Error("Another vault opened before the repo was linked. Open the new vault and link it from Settings → GitHub.");
+  }
+  // A retry after a first download that stopped partway: the saved link's
+  // base already counts the files that came down, so keep it. A fresh empty
+  // base would read a file deleted on GitHub since as new here and upload it.
+  const cur = useGithub.getState().link;
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  if (cur && same(cur.owner, repo.owner) && same(cur.repo, repo.name) && cur.branch === repo.defaultBranch) {
+    await syncNow();
+    return;
+  }
+  await linkRepo(repo);
 }
 
 /** Stop syncing this vault. Files stay exactly as they are on both sides. */
@@ -259,6 +296,7 @@ export async function unlink(): Promise<void> {
   await ipc.githubSetLink(null, vault.epoch);
   // A vault opened meanwhile has loaded its own link and scheduled its pass.
   if (useStore.getState().vault?.epoch !== vault.epoch) return;
+  loadSeq++;
   set({ link: null, status: "off", error: null, bulkDelete: false });
 }
 
@@ -288,6 +326,8 @@ function stale(epoch: number, link: LinkState): boolean {
 }
 
 let running = false;
+/** Settles when the running pass ends. */
+let passDone: Promise<void> = Promise.resolve();
 /** A pass asked for while one was running; its options ride along. */
 let again: { allowBulkDelete?: boolean } | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -316,6 +356,8 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
   if (!vault || !link) return null;
   // Taken before the first await, so a second trigger can't slip in alongside.
   running = true;
+  let release!: () => void;
+  passDone = new Promise((r) => (release = r));
   const gen = authGen;
   try {
     const gh = await client();
@@ -379,6 +421,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     return null;
   } finally {
     running = false;
+    release();
     if (again) {
       const next = again;
       again = null;

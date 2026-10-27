@@ -54,6 +54,8 @@ import { RoleSelect } from "./RoleSelect";
 import { Avatar } from "./Avatar";
 import { Switch } from "./Switch";
 import { VaultRowActions } from "./VaultRowActions";
+import { AddVault, type AddVaultStep } from "./vaults/AddVault";
+import { vaultPlace } from "../lib/containerPath";
 import { formatPrice, perLabel, UpgradeDialog } from "./UpgradeDialog";
 import { useKnownOrgIds, useLocalVaults } from "./useVaultLists";
 import type { SettingsSectionId } from "./settings/settingsRegistry";
@@ -495,6 +497,7 @@ function VaultsTab() {
     null,
   );
   const [upgradeOpen, setUpgradeOpen] = useState(false);
+  const [addStep, setAddStep] = useState<AddVaultStep>("menu");
 
   useEffect(() => {
     let cancelled = false;
@@ -977,7 +980,11 @@ function VaultsTab() {
                           : r.path
                       }
                     >
-                      {orphanBinding(r.path) ? " · Local · was synced elsewhere" : " · Local"}
+                      {orphanBinding(r.path)
+                        ? " · Local · was synced elsewhere"
+                        : vaultPlace(r.path) === "iCloud Drive"
+                          ? " · iCloud Drive"
+                          : " · Local"}
                     </span>
                   </span>
                   {confirmDeleteLocal === r.path ? (
@@ -1045,6 +1052,22 @@ function VaultsTab() {
           </ul>
         </>
       )}
+
+      <div className="menu-sep" />
+      <div className="vault-add-section" data-setting-id="vault-add" tabIndex={-1}>
+        <div className="subhead">{session ? "Add a vault on this device" : "Add a vault"}</div>
+        {/* The account's own New vault / Join with code sit above; these are
+            the ways to bring in a folder, an iCloud Drive vault or a repo. */}
+        <AddVault
+          accountActions={false}
+          step={addStep}
+          onStep={setAddStep}
+          onDone={() => {
+            setAddStep("menu");
+            setLocalsNonce((n) => n + 1);
+          }}
+        />
+      </div>
 
       {session && (
         <>

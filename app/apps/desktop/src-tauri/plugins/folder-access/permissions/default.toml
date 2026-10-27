@@ -1,0 +1,5 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "Pick a folder from the Files app (iCloud Drive included), list folders iOS moved since the last launch, forget a folder's saved access, and download what iCloud offloaded from an opened vault."
+permissions = ["allow-pick-folder", "allow-moved-folders", "allow-forget-folder", "allow-download-folder"]

@@ -48,6 +48,9 @@ tauri-plugin-deep-link = "2.4.9"
 # Git blob ids for GitHub vault sync (`github.rs`): the same SHA-1 GitHub's tree
 # API reports, so an unchanged file is recognised without uploading it.
 sha1 = "0.10"
+# iPhone/iPad: open a vault folder from the Files app (iCloud Drive included)
+# and keep access to it across launches. Native only on iOS; a no-op elsewhere.
+tauri-plugin-folder-access = { path = "plugins/folder-access" }
 
 # The updater is desktop-only — gate it so mobile targets don't try to build it.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]

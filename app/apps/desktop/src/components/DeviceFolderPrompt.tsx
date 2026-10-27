@@ -7,7 +7,8 @@ const FOLDER_PATH =
 
 /**
  * "Open existing" on iPhone and iPad: the folders already on this device, as
- * a list to tap, because iOS has no folder dialog to show instead. Mounted
+ * a list to tap, plus the Files picker for iCloud Drive and other apps'
+ * folders. Mounted
  * once per shell; `chooseDeviceFolder()` opens it.
  */
 export function DeviceFolderPrompt() {
@@ -45,7 +46,7 @@ export function DeviceFolderPrompt() {
         <h2 className="wf-title">Open a vault</h2>
         <p className="wf-desc">
           {folders && folders.length === 0
-            ? "There are no vault folders on this device yet. Create a new vault instead."
+            ? "There are no vault folders on this device yet. Pick one from Files, or create a new vault."
             : "Vault folders already on this device."}
         </p>
         {folders === null && !error && <p className="wf-desc">Looking…</p>}
@@ -61,6 +62,21 @@ export function DeviceFolderPrompt() {
             ))}
           </div>
         )}
+        <div className="vault-folder-actions">
+          <button
+            className="wf-btn"
+            onClick={() => {
+              // iCloud Drive and other apps' folders come through the Files
+              // picker, which saves the grant that keeps them reachable.
+              ipc
+                .pickExternalFolder()
+                .then((picked) => picked && answerDeviceFolder(picked.path))
+                .catch((e) => setError(e instanceof Error ? e.message : String(e)));
+            }}
+          >
+            Browse Files and iCloud Drive…
+          </button>
+        </div>
         {error && <p className="error">{error}</p>}
       </div>
     </div>

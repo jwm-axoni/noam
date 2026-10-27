@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-moved-folders"
+description = "Enables the moved_folders command without any pre-configured scope."
+commands.allow = ["moved_folders"]
+
+[[permission]]
+identifier = "deny-moved-folders"
+description = "Denies the moved_folders command without any pre-configured scope."
+commands.deny = ["moved_folders"]

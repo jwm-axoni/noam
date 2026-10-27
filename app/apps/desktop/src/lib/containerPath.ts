@@ -21,6 +21,8 @@ export function containerOf(path: string): string | null {
  * home directory becomes `~`.
  */
 export function displayVaultPath(path: string): string {
+  const icloud = iCloudRest(path);
+  if (icloud != null) return icloud ? `iCloud Drive › ${icloud.replace(/\//g, " › ")}` : "iCloud Drive";
   const container = containerOf(path);
   if (container) {
     const rest = path.slice(container.length).replace(/^\/Documents\/?/, "");
@@ -35,4 +37,32 @@ export function rebaseIntoContainer(path: string, container: string): string | n
   const own = containerOf(path);
   if (!own || own === container) return null;
   return container + path.slice(own.length);
+}
+
+const MOBILE_DOCUMENTS = "/Mobile Documents/";
+
+/** The part of an iCloud Drive path after the drive itself ("" for the drive),
+ *  or null when `path` is not in iCloud Drive. An app's own iCloud folder
+ *  (`iCloud~md~obsidian/Documents/…`, where Obsidian keeps iCloud vaults) is
+ *  shown under the app's name, the way the Files app shows it. */
+function iCloudRest(path: string): string | null {
+  const i = path.indexOf(MOBILE_DOCUMENTS);
+  if (i < 0) return null;
+  const [container = "", ...rest] = path.slice(i + MOBILE_DOCUMENTS.length).split("/");
+  if (container === "com~apple~CloudDocs") return rest.join("/");
+  if (!container.startsWith("iCloud~")) return null;
+  const app = container.split("~").pop() ?? "";
+  const label = app.charAt(0).toUpperCase() + app.slice(1);
+  const inner = rest[0] === "Documents" ? rest.slice(1) : rest;
+  return [label, ...inner].filter(Boolean).join("/");
+}
+
+/** Where a local vault lives, in a few words for its row in a vault list. */
+export function vaultPlace(path: string): "iCloud Drive" | "On this device" | "Files" {
+  if (iCloudRest(path) != null) return "iCloud Drive";
+  // An app's own storage (ours, or another app's "On My iPhone" folder) and
+  // every desktop path are on this device; anything else on a phone is a
+  // Files location from a storage provider (Dropbox, a server, a drive).
+  if (containerOf(path) || !path.includes("/var/mobile/")) return "On this device";
+  return "Files";
 }

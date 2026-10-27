@@ -16,6 +16,10 @@
       "allow": [{ "path": "$HOME/**" }]
     },
     "dialog:default",
+    {
+      "identifier": "folder-access:default",
+      "comment": "iPhone/iPad only: open a vault folder from the Files app (iCloud Drive or another app's folder) through the system document picker, which is the only way iOS lets an app into a folder outside its own storage. The person picks the folder; the plugin keeps that one folder's access across launches. On other platforms the commands do nothing."
+    },
     "fs:default",
     "process:default",
     {

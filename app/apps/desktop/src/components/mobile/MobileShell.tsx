@@ -5,6 +5,8 @@ import { MOBILE_OPEN_PANEL_EVENT, MOBILE_PANEL_HOMES, panelsAt } from "../../lib
 import type { ShellMode } from "../../lib/shellMode";
 import { useStore } from "../../store";
 import { AccountMenu } from "../AccountMenu";
+import { VaultSheet, openVaultSheet } from "../vaults/VaultSheet";
+import { LazyAvatar } from "../Face";
 import { requestSearchInputFocus } from "../searchFocus";
 import { focusActiveNoteEnd } from "../../lib/editor/activeView";
 import { holdKeyboard, releaseKeyboard } from "../../lib/keyboardHold";
@@ -78,21 +80,65 @@ function openSettings() {
 }
 
 /**
- * The bottom of the side panel, like Obsidian's: the vault-and-account bar
- * (its popover is the vault switcher, with New vault and Open folder) and a
- * gear for Settings. `AccountMenu` also owns the Settings dialog, so this
- * stays mounted while the panel is closed; the dialog portals to <body>.
+ * The bottom of the side panel, like Obsidian's: your profile and the vault
+ * you're in (tap it for sign-in and Vaults) and a gear for Settings.
+ * `AccountMenu` mounts headless here because it owns the Settings and
+ * sign-in dialogs; it stays mounted while the panel is closed, and the dialogs
+ * portal to <body>.
  */
 function VaultFooter() {
   return (
     <div className="mobile-drawer-foot">
       <div className="mobile-drawer-account">
-        <AccountMenu />
+        <ProfileButton />
+        <AccountMenu headless />
       </div>
       <button type="button" className="mobile-round-btn" aria-label="Settings" onClick={openSettings}>
         <Icon size={20}>{ICON_GEAR}</Icon>
       </button>
     </div>
+  );
+}
+
+/**
+ * Who you are and the vault you're in; opens the profile sheet, whose first
+ * page leads on to Vaults.
+ */
+function ProfileButton() {
+  const vault = useStore((s) => s.vault);
+  const switching = useStore((s) => s.switchingVault);
+  const session = useStore((s) => s.session);
+  const signedIn = useStore((s) => s.authStatus === "signed-in") && session != null;
+  const vaultName = switching?.name ?? vault?.name ?? "No vault open";
+  const who = signedIn ? session.user.name || session.user.email : "Not signed in";
+  return (
+    <button
+      type="button"
+      className="identity-bar mobile-vault-button"
+      aria-haspopup="dialog"
+      aria-label={`Profile and vaults. ${who}, vault ${vaultName}`}
+      onClick={() => openVaultSheet()}
+    >
+      {signedIn ? (
+        <LazyAvatar label={who} image={session.user.image} />
+      ) : (
+        <span className="vh-swatch" aria-hidden="true">
+          <Icon size={20}>
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21a8 8 0 0 1 16 0" />
+          </Icon>
+        </span>
+      )}
+      <span className="identity-meta">
+        <span className="identity-line1">{vaultName}</span>
+        <span className="identity-line2">{switching ? "Switching…" : who}</span>
+      </span>
+      <span className="mobile-vault-chevron" aria-hidden="true">
+        <Icon size={16}>
+          <path d="M8 10l4-4 4 4M8 14l4 4 4-4" />
+        </Icon>
+      </span>
+    </button>
   );
 }
 
@@ -529,6 +575,7 @@ function CompactShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
           </div>
         </div>
       )}
+      <VaultSheet onSwitched={() => setDrawerOpen(false)} />
     </div>
   );
 }
@@ -656,6 +703,7 @@ function RegularShell({ vaultKey, vaultEpoch, document }: MobileShellProps) {
           <PanelBody type={right} {...shared} onRequestClose={() => setRight(null)} />
         </aside>
       )}
+      <VaultSheet />
     </div>
   );
 }
