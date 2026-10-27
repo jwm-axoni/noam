@@ -27,7 +27,7 @@ use crate::state::AppState;
 use crate::vault::{is_allowed_file, is_ignored_name, rel_path_is_ignored, resolve_in_vault};
 use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 use std::time::SystemTime;
@@ -110,6 +110,7 @@ fn cached_sha(abs: &Path, size: u64, mtime: Option<SystemTime>) -> AppResult<Str
 /// Walk the vault and list every syncable file with its blob sha.
 pub fn list_files(vault: &Path) -> AppResult<Vec<SyncFile>> {
     let mut out = Vec::new();
+    let mut placeholders = Vec::new();
     let walker = walkdir::WalkDir::new(vault)
         .follow_links(false)
         .into_iter()
@@ -137,14 +138,17 @@ pub fn list_files(vault: &Path) -> AppResult<Vec<SyncFile>> {
         // iCloud Drive offloads a file to a hidden `.<name>.icloud` stub. The
         // note still exists, its bytes are just not on this device: report it
         // with an empty sha, which the engine leaves out of the pass, instead
-        // of letting it read as deleted (and deleting it on GitHub).
+        // of letting it read as deleted (and deleting it on GitHub). Kept
+        // until the walk ends rather than checked against the disk now: a
+        // download finishing mid-walk can leave the real file both unlisted
+        // and present, and then neither would be reported.
         if let Some(target) = icloud_placeholder_target(&entry.file_name().to_string_lossy()) {
             let rel = match rel.rsplit_once('/') {
                 Some((dir, _)) => format!("{dir}/{target}"),
                 None => target.to_string(),
             };
-            if is_syncable_rel(&rel) && !vault.join(&rel).exists() {
-                out.push(SyncFile { path: rel, size: 0, sha: String::new() });
+            if is_syncable_rel(&rel) {
+                placeholders.push(SyncFile { path: rel, size: 0, sha: String::new() });
             }
             continue;
         }
@@ -159,6 +163,9 @@ pub fn list_files(vault: &Path) -> AppResult<Vec<SyncFile>> {
             sha,
         });
     }
+    // A placeholder whose real file the walk also listed is already covered.
+    let listed: HashSet<String> = out.iter().map(|f| f.path.clone()).collect();
+    out.extend(placeholders.into_iter().filter(|p| !listed.contains(&p.path)));
     out.sort_by(|a, b| a.path.cmp(&b.path));
     Ok(out)
 }
@@ -484,6 +491,17 @@ pub async fn github_device_poll(_client_id: String, _device_code: String) -> App
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn a_downloaded_note_is_listed_once_even_while_its_placeholder_lingers() {
+        let dir = tempdir().unwrap();
+        std::fs::write(dir.path().join(".Plan.md.icloud"), b"stub").unwrap();
+        std::fs::write(dir.path().join("Plan.md"), b"real").unwrap();
+        let files = list_files(dir.path()).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].path, "Plan.md");
+        assert_eq!(files[0].sha, git_blob_sha(b"real"));
+    }
 
     #[test]
     fn lists_an_icloud_placeholder_as_its_note_with_no_sha() {
