@@ -16,6 +16,8 @@ export class FakeGitHub implements GitHubPort {
   commits = new Map<string, { tree: string; parents: string[]; message: string }>();
   head: string | null = null;
   calls: string[] = [];
+  /** Git modes by path for entries that aren't plain files (a symlink is 120000). */
+  modes = new Map<string, string>();
   /** Run just before the next updateBranch: simulate a concurrent push. */
   beforeUpdate: (() => Promise<void>) | null = null;
 
@@ -56,6 +58,7 @@ export class FakeGitHub implements GitHubPort {
       path,
       sha: s,
       size: this.blobs.get(s)!.length,
+      ...(this.modes.has(path) ? { mode: this.modes.get(path) } : {}),
     }));
   }
   async blob(_o: string, _r: string, sha: string) {
@@ -79,6 +82,7 @@ export class FakeGitHub implements GitHubPort {
         // folder included, and a file where one of its folders should be.
         for (const p of [...t.keys()]) if (p.startsWith(`${e.path}/`) || e.path.startsWith(`${p}/`)) t.delete(p);
         t.set(e.path, e.sha);
+        this.modes.delete(e.path);
       }
     }
     const sha = id("t");

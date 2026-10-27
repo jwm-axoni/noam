@@ -471,6 +471,59 @@ describe("sync engine", () => {
     expect(disk.snapshot()).toEqual(gh.files());
   });
 
+  it("never replaces a GitHub symlink or submodule with a vault file", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "target.md", lib: "submodule", "other.md": "o" });
+    gh.modes.set("a.md", "120000");
+    gh.modes.set("lib", "160000");
+    const disk = new FakeDisk({ "a.md": "mine", "lib/x.md": "x", "other.md": "o" });
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ "a.md": "target.md", lib: "submodule", "other.md": "o" });
+    expect([...gh.modes]).toEqual([
+      ["a.md", "120000"],
+      ["lib", "160000"],
+    ]);
+    expect(disk.snapshot()).toEqual({ "a.md": "mine", "lib/x.md": "x", "other.md": "o" });
+    expect(first.summary.skipped.map((s) => s.path).sort()).toEqual(["a.md", "lib/x.md"]);
+  });
+
+  it("never pushes a folder spelled differently from one GitHub keeps", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a/remote.md": "r" });
+    const disk = new FakeDisk({ "A/local.md": "l" });
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    const second = await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ "a/remote.md": "r" });
+    expect(disk.snapshot()).toEqual({ "a/remote.md": "r", "A/local.md": "l" });
+    expect(second.summary.skipped.map((s) => s.path)).toEqual(["A/local.md"]);
+  });
+
+  it("on a macOS disk, takes GitHub's folder into this vault's spelling of it", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a/remote.md": "r" });
+    const disk = new CaseInsensitiveDisk({ "A/local.md": "l" });
+
+    let link = freshLink();
+    for (let i = 0; i < 3; i++) link = (await sync(gh, disk, link, opts)).link;
+    expect(gh.files()).toEqual({ "A/remote.md": "r", "A/local.md": "l" });
+    expect(disk.snapshot()).toEqual({ "A/remote.md": "r", "A/local.md": "l" });
+  });
+
+  it("renames a file on GitHub when only its letter case changed here", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "note.md": "n" });
+    const disk = new FakeDisk(gh.files());
+    const first = await sync(gh, disk, freshLink(), opts);
+
+    disk.files.delete("note.md");
+    disk.files.set("Note.md", bytes("n"));
+    await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ "Note.md": "n" });
+  });
+
   it("names a conflict copy past a folder that already has that name on either side", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "a.md": "remote", "a (GitHub conflict).md/README": "r", "a (GitHub conflict 2).md": "two" });
