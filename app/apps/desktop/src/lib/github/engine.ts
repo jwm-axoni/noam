@@ -476,6 +476,11 @@ export async function syncOnce(
         if (e instanceof NotFastForwardError) throw e;
         if (e instanceof GitHubError && (e.status === 401 || e.status === 403 || e.status >= 500)) throw e;
         if (e instanceof TypeError) throw e; // fetch failed: offline
+        // What the action already changed here stays counted (a conflict copy
+        // it wrote), or the next pass would do it again.
+        const agreed = settled.get(a.path);
+        if (agreed === undefined) newBase.delete(a.path);
+        else newBase.set(a.path, agreed);
         skip(a.path, String((e as Error)?.message ?? e));
       }
     }

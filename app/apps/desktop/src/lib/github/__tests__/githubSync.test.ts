@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { GitHubError } from "../client";
 import { BulkDeleteError, gitBlobSha, PassStoppedError, sync, syncOnce, type LinkState } from "../engine";
 import { merge3 } from "../merge";
 import { isSyncablePath } from "../paths";
@@ -377,6 +378,23 @@ describe("sync engine", () => {
     await sync(gh, disk, (stopped as PassStoppedError).link, opts);
     expect(gh.files()).toEqual({ "a.md": "base\n", "x.md": "new\n" });
     expect(disk.snapshot()).toEqual({ "a.md": "base\n", "x.md": "new\n" });
+  });
+
+  it("a conflict whose upload GitHub refused once leaves one copy, not one per pass", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "remote" });
+    const disk = new FakeDisk({ "a.md": "local" });
+    const createBlob = gh.createBlob.bind(gh);
+    gh.createBlob = async () => {
+      gh.createBlob = createBlob;
+      throw new GitHubError("GitHub: slow down", 429);
+    };
+
+    let link = (await sync(gh, disk, freshLink(), opts)).link;
+    for (let i = 0; i < 2; i++) link = (await sync(gh, disk, link, opts)).link;
+    const both = { "a.md": "local", "a (GitHub conflict).md": "remote" };
+    expect(disk.snapshot()).toEqual(both);
+    expect(gh.files()).toEqual(both);
   });
 
   it("leaves a conflict alone, every pass, when this device's side is too big to upload", async () => {
