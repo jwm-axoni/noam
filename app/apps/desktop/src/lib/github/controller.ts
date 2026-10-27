@@ -192,10 +192,10 @@ async function loadLink(): Promise<void> {
   const vault = useStore.getState().vault;
   linkEpoch = vault?.epoch ?? null;
   const seq = ++loadSeq;
-  if (!vault) {
-    set({ link: null, status: "off", error: null, bulkDelete: false });
-    return;
-  }
+  // Drop the last vault's link now, not after the await: a pass started in
+  // between would sync this vault's folder against that vault's repo.
+  set({ link: null, status: "off", error: null, bulkDelete: false });
+  if (!vault) return;
   const raw = await ipc.githubGetLink(vault.epoch).catch(() => null);
   if (linkEpoch !== vault.epoch || seq !== loadSeq) return;
   const link = parseLink(raw);
@@ -215,6 +215,7 @@ export async function linkRepo(repo: GitHubRepo): Promise<void> {
     base: { commit: null, files: {} },
   };
   await ipc.githubSetLink(JSON.stringify(link), vault.epoch);
+  if (useStore.getState().vault?.epoch !== vault.epoch) return;
   loadSeq++;
   set({ link, status: "idle", error: null, bulkDelete: false });
   await syncNow();
@@ -298,14 +299,16 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
   const vault = useStore.getState().vault;
   const link = useGithub.getState().link;
   if (!vault || !link) return null;
-  const gh = await client();
-  if (!gh) {
-    set({ status: "error", error: "Sign in to GitHub to keep this vault synced." });
-    return null;
-  }
+  // Taken before the first await, so a second trigger can't slip in alongside.
   running = true;
-  set({ status: "syncing", error: null });
   try {
+    const gh = await client();
+    if (stale(vault.epoch, link)) return null;
+    if (!gh) {
+      set({ status: "error", error: "Sign in to GitHub to keep this vault synced." });
+      return null;
+    }
+    set({ status: "syncing", error: null });
     const res = await sync(gh, localIO(vault.epoch), link, {
       stamp: trashStamp(),
       allowBulkDelete: opts.allowBulkDelete,
