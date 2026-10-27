@@ -85,8 +85,8 @@ describe("editor theme tiers", () => {
     }
   });
 
-  it("puts the bullet and the gutter on the faint tier", () => {
-    expect(editorThemeSpec[".cm-bullet"].color).toBe("var(--text-faint)");
+  it("puts the bullet on the muted tier and the gutter on the faint one", () => {
+    expect(editorThemeSpec[".cm-bullet"].color).toBe("var(--text-muted)");
     expect(editorThemeSpec[".cm-gutters"].color).toBe("var(--text-faint)");
   });
 

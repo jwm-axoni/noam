@@ -22,6 +22,10 @@ export const editorThemeSpec: Record<string, Record<string, string>> = {
     backgroundColor: "var(--bg-surface)",
     fontFamily: "var(--font-body)",
     fontSize: "var(--type-document-size)",
+    // List geometry shared by the bullet box and the guides/hanging indent
+    // (./indentGuides): the box covers `- `, the guide drops from the dot.
+    "--list-marker-width": "1.1em",
+    "--list-guide-offset": "0.4em",
   },
   // The prose column: a calm sheet, generous padding, comfortable measure.
   ".cm-scroller": {
@@ -150,8 +154,24 @@ export const editorThemeSpec: Record<string, Record<string, string>> = {
   // The • that replaces a `-`/`*`/`+` list marker.
   // The BulletWidget stands in for a `ListMark`, so it belongs to the faint
   // marker tier, not the accent.
+  //
+  // A fixed-width box covering the `-` AND the space after it, so a list line's
+  // prefix has a known width and ./indentGuides can hang its wrapped rows under
+  // the text (`--list-marker-width`). The dot is drawn, not a `•` glyph: the
+  // glyph's size depends on the font and came out a speck in Radio Canada Big.
   ".cm-bullet": {
-    color: "var(--text-faint)",
+    display: "inline-block",
+    width: "var(--list-marker-width)",
+    color: "var(--text-muted)",
+  },
+  ".cm-bullet-dot": {
+    display: "inline-block",
+    width: "0.36em",
+    height: "0.36em",
+    marginLeft: "calc(var(--list-guide-offset) - 0.18em)",
+    borderRadius: "50%",
+    backgroundColor: "currentColor",
+    verticalAlign: "middle",
   },
   // Markdown links: the visible text, underlined + clickable (URL is hidden).
   ".cm-md-link": {
@@ -199,8 +219,12 @@ export const editorThemeSpec: Record<string, Record<string, string>> = {
   // Clickable task checkboxes (added by ./tasks) for `- [ ]` items.
   ".cm-task-checkbox": {
     cursor: "pointer",
-    width: "1em",
-    height: "1em",
+    // The prose size, not the form-control default (13.33px in Chromium,
+    // something else in WebKit), so the box's width in `em` is the width the
+    // hanging indent in ./indentGuides counts on.
+    fontSize: "inherit",
+    width: "0.9em",
+    height: "0.9em",
     margin: "0 0.4em 0 0",
     verticalAlign: "-0.1em",
     accentColor: "var(--accent)",
@@ -568,6 +592,19 @@ export const editorThemeSpec: Record<string, Record<string, string>> = {
     margin: "0 -0.1em",
   },
 
+  // ---- @mentions (see lib/editor/ofm/mention.ts) --------------------------
+  //
+  // The decoded name in place of an imported `<@person:n=…>` token. Same pill
+  // as a #tag so the two read as one family; the accent text marks it a person.
+  ".cm-mention": {
+    color: "var(--accent)",
+    backgroundColor: "var(--accent-soft)",
+    borderRadius: "var(--radius-pill)",
+    padding: "0.05em 0.45em",
+    fontWeight: "var(--type-weight-medium, 500)",
+    whiteSpace: "nowrap",
+  },
+
   // ---- Folding (see lib/editor/folding.ts) ----
   //
   // The chevron is pulled OUT of the prose column with a transform rather than
@@ -623,6 +660,51 @@ export const editorThemeSpec: Record<string, Record<string, string>> = {
       "repeating-linear-gradient(to right, var(--indent-guide) 0 1px, transparent 1px var(--indent-guide-step, 1px))",
     pointerEvents: "none",
   },
+  // Inside a list, one guide per PARENT ITEM, dropped from the centre of that
+  // item's marker — not one per indent unit, which drew two rules for every
+  // four-space or tab indent. The x positions arrive as `--guide-pos`.
+  ".cm-list-guides::before": {
+    content: '""',
+    position: "absolute",
+    top: "0",
+    bottom: "0",
+    left: "var(--editor-pad-x)",
+    right: "0",
+    backgroundImage: "var(--guide-img)",
+    backgroundPosition: "var(--guide-pos)",
+    backgroundSize: "1px 100%",
+    backgroundRepeat: "no-repeat",
+    pointerEvents: "none",
+  },
+  // Hanging indent: a wrapped list item's later rows start under its text, not
+  // back at the margin. `text-indent` pulls the first row back by what the
+  // padding adds; drawSelection reads `paddingLeft + min(0, textIndent)`, so
+  // selection rects still line up with the prose column.
+  ".cm-line.cm-hang": {
+    paddingLeft: "calc(var(--editor-pad-x) + var(--hang))",
+    textIndent: "calc(-1 * var(--hang))",
+  },
+  // text-indent inherits, and an inline-block (the bullet box, an image host)
+  // would apply it again inside itself and slide its content off to the left.
+  ".cm-list-tab": {
+    display: "inline-block",
+  },
+  ".cm-line.cm-hang *": {
+    textIndent: "0",
+  },
+  // An ordered marker stays editable text, in a box at least as wide as its
+  // digits can be (`--list-number-width`, set per marker by livePreview), so
+  // the hanging indent knows where the text starts whatever the font.
+  ".cm-list-number": {
+    display: "inline-block",
+    minWidth: "var(--list-number-width)",
+    color: "var(--text-muted)",
+  },
+  // The highlighter's faint marker span sits inside the box; lift it too.
+  ".cm-list-number *": {
+    color: "inherit",
+  },
+
 
   // The `›` a `[[Note#Heading]]` shows in place of its `#`.
   ".cm-wikilink-sep": {
