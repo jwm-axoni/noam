@@ -197,11 +197,15 @@ function LinkedRepo({
         )}
         {confirmUnlink ? (
           <>
-            <button onClick={() => void unlink()}>Stop syncing</button>
+            <button disabled={busy} onClick={() => void unlink()}>
+              Stop syncing
+            </button>
             <button onClick={() => setConfirmUnlink(false)}>Keep</button>
           </>
         ) : (
-          <button onClick={() => setConfirmUnlink(true)}>Unlink…</button>
+          <button disabled={busy} onClick={() => setConfirmUnlink(true)}>
+            Unlink…
+          </button>
         )}
       </div>
       {confirmUnlink && (

@@ -196,30 +196,35 @@ export async function syncOnce(
     remoteFiles = await gh.tree(owner, repo, headTree);
   }
 
+  // Two GitHub paths differing only in case are one file on a macOS/Windows
+  // disk and two on a case-sensitive one. Every spelling of such a name stays
+  // out of the plan on all three sides, so nothing is pushed, pulled or
+  // trashed for it until the clash is fixed on GitHub. Leaving it out of only
+  // one side would read as a delete on the next pass.
+  const syncable = remoteFiles.filter((f) => isSyncablePath(f.path));
+  const spellings = new Map<string, number>();
+  for (const f of syncable) {
+    const lower = f.path.toLowerCase();
+    spellings.set(lower, (spellings.get(lower) ?? 0) + 1);
+  }
+  const clashes = (path: string) => (spellings.get(path.toLowerCase()) ?? 0) > 1;
+  const clashFound = syncable.some((f) => clashes(f.path));
   const remote = new Map<string, string>();
   const remoteSize = new Map<string, number>();
   const remoteMode = new Map<string, string>();
-  const seenLower = new Set<string>();
-  // Paths left out of the pass entirely: planning them against a remote side
-  // we chose not to read would push over, or trash, a file GitHub still has.
-  const frozen = new Set<string>();
-  for (const f of remoteFiles) {
-    if (!isSyncablePath(f.path)) continue;
-    // Two paths differing only in case collide on macOS/Windows disks.
-    const lower = f.path.toLowerCase();
-    if (seenLower.has(lower)) {
+  for (const f of syncable) {
+    if (clashes(f.path)) {
       summary.skipped.push({ path: f.path, reason: "differs from another file only by letter case" });
-      frozen.add(f.path);
-      continue;
+    } else {
+      remote.set(f.path, f.sha);
+      remoteSize.set(f.path, f.size);
+      if (f.mode) remoteMode.set(f.path, f.mode);
     }
-    seenLower.add(lower);
-    remote.set(f.path, f.sha);
-    remoteSize.set(f.path, f.size);
-    if (f.mode) remoteMode.set(f.path, f.mode);
   }
-  const local = new Map(localFiles.filter((f) => !frozen.has(f.path)).map((f) => [f.path, f.sha] as const));
-  const localSize = new Map(localFiles.map((f) => [f.path, f.size] as const));
-  const base = new Map(Object.entries(link.base.files).filter(([p]) => !frozen.has(p)));
+  const planned = localFiles.filter((f) => !clashes(f.path));
+  const local = new Map(planned.map((f) => [f.path, f.sha] as const));
+  const localSize = new Map(planned.map((f) => [f.path, f.size] as const));
+  const base = new Map(Object.entries(link.base.files).filter(([path]) => !clashes(path)));
   const plan = planSync(base, local, remote);
 
   const cap = deleteCap(base.size);
@@ -231,13 +236,15 @@ export async function syncOnce(
   // Blobs GitHub already has: pushing one of these needs no upload (a rename,
   // a revert, a conflict copy of the remote version).
   const remoteKnows = new Set<string>([...remote.values(), ...base.values()]);
-  const newBase = new Map(base);
+  // Clashing paths keep whatever base they had; only planned paths move it.
+  const newBase = new Map(Object.entries(link.base.files));
   const treeEntries: { path: string; sha: string | null; mode?: string }[] = [];
   const reserved = new Set<string>();
-  // Set when a path ends the pass with base != GitHub (a refused write). The
-  // base is then no stand-in for the head's tree, so the next pass must read
-  // the tree instead of trusting an unmoved head.
-  let diverged = false;
+  // Set when a path ends the pass with base != GitHub (a refused write, or a
+  // case clash left out of the plan). The base is then no stand-in for the
+  // head's tree, so the next pass must read the tree instead of trusting an
+  // unmoved head.
+  let diverged = clashFound;
   const skip = (path: string, reason: string, divergent = true) => {
     summary.skipped.push({ path, reason });
     if (divergent) diverged = true;

@@ -183,9 +183,6 @@ function parseLink(raw: string | null): LinkState | null {
 }
 
 let linkEpoch: number | null = null;
-/** Bumped by every link change (load, link, unlink), so a pass that started
- *  under an older link never writes its result back over the new one. */
-let linkGen = 0;
 
 async function loadLink(): Promise<void> {
   const vault = useStore.getState().vault;
@@ -197,7 +194,6 @@ async function loadLink(): Promise<void> {
   const raw = await ipc.githubGetLink(vault.epoch).catch(() => null);
   if (linkEpoch !== vault.epoch) return;
   const link = parseLink(raw);
-  linkGen++;
   set({ link, status: link ? "idle" : "off", error: null, bulkDelete: false });
   if (link) kick(3_000);
 }
@@ -214,7 +210,6 @@ export async function linkRepo(repo: GitHubRepo): Promise<void> {
     base: { commit: null, files: {} },
   };
   await ipc.githubSetLink(JSON.stringify(link), vault.epoch);
-  linkGen++;
   set({ link, status: "idle", error: null, bulkDelete: false });
   await syncNow();
 }
@@ -224,7 +219,6 @@ export async function unlink(): Promise<void> {
   const vault = useStore.getState().vault;
   if (!vault) return;
   await ipc.githubSetLink(null, vault.epoch);
-  linkGen++;
   if (timer) clearTimeout(timer);
   timer = null;
   set({ link: null, status: "off", error: null, bulkDelete: false });
@@ -244,6 +238,15 @@ function localIO(epoch: number): LocalIO {
 function trashStamp(d = new Date()): string {
   const p = (n: number) => String(n).padStart(2, "0");
   return `github-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+}
+
+/**
+ * A pass's result belongs to the vault and link it started with. If the vault
+ * switched, or the link was unlinked or replaced mid-pass, saving it would
+ * bring back a link the user just removed, so it is dropped.
+ */
+function stale(epoch: number, link: LinkState): boolean {
+  return useStore.getState().vault?.epoch !== epoch || useGithub.getState().link !== link;
 }
 
 let running = false;
@@ -279,16 +282,13 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     return null;
   }
   running = true;
-  const gen = linkGen;
   set({ status: "syncing", error: null });
   try {
     const res = await sync(gh, localIO(vault.epoch), link, {
       stamp: trashStamp(),
       allowBulkDelete: opts.allowBulkDelete,
     });
-    if (useStore.getState().vault?.epoch !== vault.epoch) return null;
-    // Unlinked or relinked mid-pass: the new choice stands.
-    if (linkGen !== gen) return null;
+    if (stale(vault.epoch, link)) return null;
     await ipc.githubSetLink(JSON.stringify(res.link), vault.epoch);
     set({ link: res.link, status: "idle", error: null, bulkDelete: false });
     if (res.summary.conflicts.length > 0) {
@@ -302,8 +302,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     }
     return res.summary;
   } catch (e) {
-    if (useStore.getState().vault?.epoch !== vault.epoch) return null;
-    if (linkGen !== gen) return null;
+    if (stale(vault.epoch, link)) return null;
     if (e instanceof GitHubError && e.status === 401) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null });
