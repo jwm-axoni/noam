@@ -89,6 +89,18 @@ export class BulkDeleteError extends Error {
   }
 }
 
+/**
+ * The branch moved before a pass's commit landed. Files the pass already
+ * changed on this device came from the head it planned against, and `link`'s
+ * base counts them as agreed with GitHub: planning from the old base would
+ * read them as local edits and push them back over newer GitHub changes.
+ */
+export class BranchMovedError extends NotFastForwardError {
+  constructor(readonly link: LinkState) {
+    super();
+  }
+}
+
 export interface SyncOptions {
   /** Trash stamp for files GitHub deleted (one folder per pass). */
   stamp: string;
@@ -161,7 +173,10 @@ function commitMessage(s: SyncSummary, deviceName?: string): string {
   return [title, "", ...shown, ...(footer.length ? ["", ...footer] : [])].join("\n");
 }
 
-/** Run one pass. Throws {@link NotFastForwardError} if the branch moved; see {@link sync}. */
+const sortedFiles = (m: Map<string, string>): Record<string, string> =>
+  Object.fromEntries([...m].sort(([a], [b]) => (a < b ? -1 : 1)));
+
+/** Run one pass. Throws {@link BranchMovedError} if the branch moved; see {@link sync}. */
 export async function syncOnce(
   gh: GitHubPort,
   io: LocalIO,
@@ -196,22 +211,27 @@ export async function syncOnce(
     remoteFiles = await gh.tree(owner, repo, headTree);
   }
 
-  // Two GitHub paths differing only in case are one file on a macOS/Windows
-  // disk and two on a case-sensitive one. Every spelling of such a name stays
-  // out of the plan on all three sides, so nothing is pushed, pulled or
-  // trashed for it until the clash is fixed on GitHub. Leaving it out of only
-  // one side would read as a delete on the next pass.
+  // Two GitHub names differing only in case, files or folders, are one on a
+  // macOS/Windows disk and two on a case-sensitive one. Everything at or under
+  // every spelling of such a name stays out of the plan on all three sides, so
+  // nothing is pushed, pulled or trashed for it until the clash is fixed on
+  // GitHub. Leaving it out of only one side would read as a delete next pass.
   const syncable = remoteFiles.filter((f) => isSyncablePath(f.path));
-  const spellings = new Map<string, number>();
+  const prefixes = (path: string) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
+  const spellings = new Map<string, Set<string>>();
   for (const f of syncable) {
-    const lower = f.path.toLowerCase();
-    spellings.set(lower, (spellings.get(lower) ?? 0) + 1);
+    for (const p of prefixes(f.path)) {
+      const lower = p.toLowerCase();
+      const seen = spellings.get(lower) ?? new Set<string>();
+      spellings.set(lower, seen.add(p));
+    }
   }
   // A file iCloud offloaded from this device (Rust lists it with no sha): its
   // bytes are elsewhere, so it is neither pushed nor read as deleted.
   const evicted = new Set(localFiles.filter((f) => f.sha === "").map((f) => f.path.toLowerCase()));
   const clashes = (path: string) =>
-    (spellings.get(path.toLowerCase()) ?? 0) > 1 || evicted.has(path.toLowerCase());
+    prefixes(path).some((p) => (spellings.get(p.toLowerCase())?.size ?? 0) > 1) ||
+    evicted.has(path.toLowerCase());
   const clashFound = syncable.some((f) => clashes(f.path));
   const remote = new Map<string, string>();
   const remoteSize = new Map<string, number>();
@@ -247,6 +267,9 @@ export async function syncOnce(
   const remoteKnows = new Set<string>([...remote.values(), ...base.values()]);
   // Clashing paths keep whatever base they had; only planned paths move it.
   const newBase = new Map(Object.entries(link.base.files));
+  // The base a retry needs if the commit doesn't land: the old one, moved
+  // only for paths where this device already matches the head planned against.
+  const settled = new Map(Object.entries(link.base.files));
   const treeEntries: { path: string; sha: string | null; mode?: string }[] = [];
   const reserved = new Set<string>();
   // Set when a path ends the pass with base != GitHub (a refused write, or a
@@ -276,8 +299,10 @@ export async function syncOnce(
   const apply = async (a: SyncAction) => {
     switch (a.kind) {
       case "same":
-        if (a.sha === undefined) newBase.delete(a.path);
-        else newBase.set(a.path, a.sha);
+        for (const m of [newBase, settled]) {
+          if (a.sha === undefined) m.delete(a.path);
+          else m.set(a.path, a.sha);
+        }
         return;
       case "pull": {
         if ((remoteSize.get(a.path) ?? 0) > maxBytes) {
@@ -287,6 +312,7 @@ export async function syncOnce(
         const bytes = await gh.blob(owner, repo, a.remote);
         if (await io.writeFile(a.path, a.local ?? null, bytes)) {
           newBase.set(a.path, a.remote);
+          settled.set(a.path, a.remote);
           summary.pulled.push(a.path);
         } else {
           skip(a.path, "changed on this device during sync");
@@ -296,6 +322,7 @@ export async function syncOnce(
       case "deleteLocal":
         if (await io.trashFile(a.path, a.local, opts.stamp)) {
           newBase.delete(a.path);
+          settled.delete(a.path);
           summary.deletedLocal.push(a.path);
         } else {
           skip(a.path, "changed on this device during sync");
@@ -345,6 +372,8 @@ export async function syncOnce(
           skip(a.path, "changed on this device during sync");
           return;
         }
+        // The file here now holds GitHub's side too.
+        settled.set(a.path, a.remote);
         const sha = merged === theirs ? a.remote : await upload(a.path, a.local, mergedBytes);
         if (!sha) {
           diverged = true;
@@ -366,6 +395,8 @@ export async function syncOnce(
       skip(a.path, "couldn't save GitHub's version beside it");
       return;
     }
+    // GitHub's version is kept beside it now, so ours is a plain local edit.
+    settled.set(a.path, a.remote);
     const sha = await upload(a.path, a.local, localBytes);
     if (!sha) {
       diverged = true;
@@ -405,14 +436,19 @@ export async function syncOnce(
     }
     const tree = await gh.createTree(owner, repo, baseTree, treeEntries);
     commit = await gh.createCommit(owner, repo, commitMessage(summary, opts.deviceName), tree, [head]);
-    await gh.updateBranch(owner, repo, branch, commit);
+    try {
+      await gh.updateBranch(owner, repo, branch, commit);
+    } catch (e) {
+      if (!(e instanceof NotFastForwardError)) throw e;
+      throw new BranchMovedError({ ...link, base: { commit: null, files: sortedFiles(settled) } });
+    }
     summary.commit = commit;
   }
 
   return {
     link: {
       ...link,
-      base: { commit: diverged ? null : commit, files: Object.fromEntries([...newBase].sort(([a], [b]) => (a < b ? -1 : 1))) },
+      base: { commit: diverged ? null : commit, files: sortedFiles(newBase) },
       lastSyncAt: Date.now(),
       lastSummary: summary,
     },
@@ -432,8 +468,8 @@ export async function sync(
     try {
       return await syncOnce(gh, io, link, opts);
     } catch (e) {
-      if (e instanceof NotFastForwardError && i < attempts) continue;
-      throw e;
+      if (!(e instanceof BranchMovedError) || i >= attempts) throw e;
+      link = e.link;
     }
   }
 }

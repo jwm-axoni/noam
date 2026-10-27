@@ -289,10 +289,11 @@ function RepoPicker({ vaultName, isSynced }: { vaultName: string; isSynced: bool
           disabled={busy || !newName.trim()}
           onClick={() =>
             void run(async () => {
+              const epoch = useStore.getState().vault?.epoch;
               const gh = await client();
               if (!gh) return;
               const repo = await gh.createRepo(repoNameFor(newName), `${vaultName}, synced from Noam`);
-              await linkRepo(repo);
+              await linkRepo(repo, epoch);
             })
           }
         >

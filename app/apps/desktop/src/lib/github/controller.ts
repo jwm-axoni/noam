@@ -17,6 +17,7 @@ import * as ipc from "../ipc";
 import { useStore } from "../../store";
 import { GitHubClient, GitHubError, type GitHubRepo, type GitHubUser } from "./client";
 import {
+  BranchMovedError,
   BulkDeleteError,
   sync,
   summaryCount,
@@ -203,9 +204,14 @@ async function loadLink(): Promise<void> {
   if (link) kick(3_000);
 }
 
-export async function linkRepo(repo: GitHubRepo): Promise<void> {
+/**
+ * Link `repo` to the vault whose epoch is `epoch`: by default the open one. A
+ * caller that awaited something first (creating the repo) passes the epoch it
+ * started with, so a vault opened in the meantime is never linked instead.
+ */
+export async function linkRepo(repo: GitHubRepo, epoch = useStore.getState().vault?.epoch): Promise<void> {
   const vault = useStore.getState().vault;
-  if (!vault) return;
+  if (!vault || vault.epoch !== epoch) return;
   const link: LinkState = {
     version: 1,
     owner: repo.owner,
@@ -329,6 +335,13 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     return res.summary;
   } catch (e) {
     if (stale(vault.epoch, link)) return null;
+    if (e instanceof BranchMovedError) {
+      // Out of retries, but the next pass must still plan from a base that
+      // counts what this one already changed here.
+      await ipc.githubSetLink(JSON.stringify(e.link), vault.epoch).catch(() => {});
+      if (stale(vault.epoch, link)) return null;
+      set({ link: e.link });
+    }
     if (e instanceof GitHubError && e.status === 401) {
       await ipc.keychainDelete(TOKEN_KEY).catch(() => {});
       set({ account: null });

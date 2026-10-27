@@ -16,6 +16,32 @@ const freshLink = (): LinkState => ({
 
 const opts = { stamp: "20261006-120000" };
 
+/** A macOS or Windows disk: one folder or file per spelling, the first one made wins. */
+class CaseInsensitiveDisk extends FakeDisk {
+  private canon(path: string): string {
+    const parts = path.split("/");
+    const out: string[] = [];
+    for (let i = 0; i < parts.length; i++) {
+      const want = [...out, parts[i]].join("/").toLowerCase();
+      const isDir = i < parts.length - 1;
+      const hit = [...this.files.keys()]
+        .map((k) => k.split("/"))
+        .find((k) => (isDir ? k.length > i + 1 : k.length === i + 1) && k.slice(0, i + 1).join("/").toLowerCase() === want);
+      out.push(hit ? hit[i] : parts[i]);
+    }
+    return out.join("/");
+  }
+  override readFile(path: string) {
+    return super.readFile(this.canon(path));
+  }
+  override writeFile(path: string, expected: string | null, b: Uint8Array) {
+    return super.writeFile(this.canon(path), expected, b);
+  }
+  override trashFile(path: string, expected: string, stamp: string) {
+    return super.trashFile(this.canon(path), expected, stamp);
+  }
+}
+
 describe("merge3", () => {
   const base = "# Title\n\nPara one.\n\nPara two.\n\nPara three.\n";
   it("takes each side's edit to different paragraphs", () => {
@@ -330,6 +356,39 @@ describe("sync engine", () => {
     expect(gh.files()).toEqual(disk.snapshot());
   });
 
+  it("a retry after the branch moved keeps what the pass already took from GitHub", async () => {
+    const gh = new FakeGitHub();
+    const e0 = "one\n\ntwo\n\nthree\n";
+    await gh.seed({ "a.md": "base\n", "b.md": "b\n", "c.md": "c\n", "d.md": "d\n", "e.md": e0 });
+    const disk = new FakeDisk(gh.files());
+    const first = await sync(gh, disk, freshLink(), opts);
+
+    // GitHub edits a, deletes b and changes c; this device changes c too and adds x.
+    // Both sides make the same change to d, and to one line of e, where this
+    // device also changed another line.
+    const eGitHub = "one\n\nTWO\n\nthree\n";
+    await gh.seed({ "a.md": "remote edit\n", "c.md": "c remote\n", "d.md": "d both\n", "e.md": eGitHub });
+    disk.files.set("c.md", bytes("c local\n"));
+    disk.files.set("d.md", bytes("d both\n"));
+    disk.files.set("e.md", bytes("ONE\n\nTWO\n\nthree\n"));
+    disk.files.set("x.md", bytes("new\n"));
+    // Mid-pass, someone reverts GitHub's changes to a, d and e and restores b.
+    gh.beforeUpdate = () => gh.seed({ "a.md": "base\n", "b.md": "b\n", "c.md": "c remote\n", "d.md": "d\n", "e.md": e0 });
+
+    await sync(gh, disk, first.link, opts);
+    const want = {
+      "a.md": "base\n",
+      "b.md": "b\n",
+      "c (GitHub conflict).md": "c remote\n",
+      "c.md": "c local\n",
+      "d.md": "d\n",
+      "e.md": "ONE\n\ntwo\n\nthree\n",
+      "x.md": "new\n",
+    };
+    expect(gh.files()).toEqual(want);
+    expect(disk.snapshot()).toEqual(want);
+  });
+
   it("leaves a conflict alone, every pass, when this device's side is too big to upload", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "p.png": "\u0000one" });
@@ -346,6 +405,18 @@ describe("sync engine", () => {
     }
     expect(disk.snapshot()).toEqual({ "p.png": "\u0000three, too big" });
     expect(gh.files()).toEqual({ "p.png": "\u0000two" });
+  });
+
+  it("leaves folders whose names differ only by case alone, on every side, every pass", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "A/x.md": "x\n", "a/y.md": "y\n", "other.md": "o\n" });
+    const disk = new CaseInsensitiveDisk();
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    const second = await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ "A/x.md": "x\n", "a/y.md": "y\n", "other.md": "o\n" });
+    expect(disk.snapshot()).toEqual({ "other.md": "o\n" });
+    expect(second.summary.skipped.map((s) => s.path).sort()).toEqual(["A/x.md", "a/y.md"]);
   });
 
   it("leaves both spellings of a case clash alone, on every side, every pass", async () => {
