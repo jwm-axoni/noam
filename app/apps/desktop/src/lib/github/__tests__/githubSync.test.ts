@@ -471,6 +471,17 @@ describe("sync engine", () => {
     expect(disk.snapshot()).toEqual(gh.files());
   });
 
+  it("names a conflict copy past a folder that already has that name on either side", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "remote", "a (GitHub conflict).md/README": "r", "a (GitHub conflict 2).md": "two" });
+    const disk = new FakeDisk({ "a.md": "local", "a (GitHub conflict 3).md/x.md": "x", "a (GitHub conflict 2).md": "two" });
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    expect(first.summary.conflicts).toEqual(["a.md"]);
+    expect(gh.files()).toMatchObject({ "a (GitHub conflict).md/README": "r", "a (GitHub conflict 4).md": "remote" });
+    expect(disk.snapshot()).toMatchObject({ "a (GitHub conflict 4).md": "remote" });
+  });
+
   it("never replaces a GitHub folder of files it doesn't sync with a vault file of the same name", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "notes.md/README": "r\n", "other.md": "o\n" });

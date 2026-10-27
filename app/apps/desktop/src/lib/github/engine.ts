@@ -245,9 +245,8 @@ export async function syncOnce(
   }
   const everyPath = [...remoteFiles, ...localFiles].map((f) => f.path);
   const fileNames = new Set(everyPath.map((p) => p.toLowerCase()));
-  const fileAndFolder = new Set(
-    everyPath.flatMap((p) => prefixes(p).slice(0, -1).map((d) => d.toLowerCase())).filter((d) => fileNames.has(d)),
-  );
+  const folderNames = new Set(everyPath.flatMap((p) => prefixes(p).slice(0, -1).map((d) => d.toLowerCase())));
+  const fileAndFolder = new Set([...folderNames].filter((d) => fileNames.has(d)));
   // A file iCloud offloaded from this device (Rust lists it with no sha): its
   // bytes are elsewhere, so it is neither pushed nor read as deleted.
   const evicted = new Set(localFiles.filter((f) => f.sha === "").map((f) => f.path.toLowerCase()));
@@ -420,9 +419,11 @@ export async function syncOnce(
     // Keep both: ours stays put, GitHub's lands beside it, both get committed.
     const copy = conflictCopyPath(
       a.path,
-      (p) => local.has(p) || remote.has(p) || reserved.has(p),
+      // Any name either side already uses, as a file or a folder: a copy
+      // pushed where GitHub has a folder would replace everything in it.
+      (p) => [fileNames, folderNames, reserved].some((names) => names.has(p.toLowerCase())),
     );
-    reserved.add(copy);
+    reserved.add(copy.toLowerCase());
     if (!(await io.writeFile(copy, null, remoteBytes))) {
       skip(a.path, "couldn't save GitHub's version beside it");
       return;
