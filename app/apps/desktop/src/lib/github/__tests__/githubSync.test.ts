@@ -330,6 +330,24 @@ describe("sync engine", () => {
     expect(gh.files()).toEqual(disk.snapshot());
   });
 
+  it("leaves a conflict alone, every pass, when this device's side is too big to upload", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "p.png": "\u0000one" });
+    const disk = new FakeDisk(gh.files());
+    let { link } = await syncOnce(gh, disk, freshLink(), opts);
+    await gh.seed({ "p.png": "\u0000two" });
+    disk.files.set("p.png", bytes("\u0000three, too big"));
+
+    for (let pass = 0; pass < 3; pass++) {
+      const res = await syncOnce(gh, disk, link, { ...opts, maxFileBytes: 10 });
+      expect(res.summary.skipped).toEqual([{ path: "p.png", reason: "larger than 50 MB" }]);
+      expect(res.summary.conflicts).toEqual([]);
+      link = res.link;
+    }
+    expect(disk.snapshot()).toEqual({ "p.png": "\u0000three, too big" });
+    expect(gh.files()).toEqual({ "p.png": "\u0000two" });
+  });
+
   it("leaves both spellings of a case clash alone, on every side, every pass", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "Note.md": "upper", "note.md": "lower", "other.md": "o" });
