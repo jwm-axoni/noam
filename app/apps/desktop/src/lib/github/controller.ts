@@ -293,6 +293,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     });
     if (stale(vault.epoch, link)) return null;
     await ipc.githubSetLink(JSON.stringify(res.link), vault.epoch);
+    if (stale(vault.epoch, link)) return null;
     set({ link: res.link, status: "idle", error: null, bulkDelete: false });
     if (res.summary.conflicts.length > 0) {
       const { toast } = await import("../toast");

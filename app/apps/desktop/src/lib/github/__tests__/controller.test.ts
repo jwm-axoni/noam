@@ -117,6 +117,31 @@ describe("GitHub controller", () => {
     }
   });
 
+  it("a pass whose save lands after a vault switch doesn't link the new vault", async () => {
+    ipc.keychainGet.mockResolvedValueOnce(null); // the account check at start
+    ipc.githubGetLink.mockResolvedValueOnce(JSON.stringify(link));
+    const stop = startGithubSync();
+    try {
+      await vi.waitFor(() => expect(useGithub.getState().status).toBe("idle"));
+      let saved!: () => void;
+      ipc.githubSetLink.mockImplementationOnce(() => new Promise<void>((r) => (saved = r)));
+      engine.sync.mockResolvedValueOnce({ link: { ...link, lastSyncAt: 3 }, summary: emptySummary() });
+
+      const pass = syncNow();
+      await vi.waitFor(() => expect(ipc.githubSetLink).toHaveBeenCalled());
+      store.openVault(work);
+      await vi.waitFor(() => expect(ipc.githubGetLink).toHaveBeenLastCalledWith(2));
+      saved();
+      await expect(pass).resolves.toBeNull();
+
+      expect(useGithub.getState()).toMatchObject({ link: null, status: "off" });
+      await syncNow();
+      expect(engine.sync).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+    }
+  });
+
   it("a repo linked just as the vault switched stays with the vault it was linked in", async () => {
     let saved!: () => void;
     ipc.githubSetLink.mockImplementationOnce(() => new Promise<void>((r) => (saved = r)));

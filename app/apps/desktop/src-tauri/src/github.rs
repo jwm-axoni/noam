@@ -145,6 +145,24 @@ pub fn list_files(vault: &Path) -> AppResult<Vec<SyncFile>> {
     Ok(out)
 }
 
+/// Whether anything between the vault root and `rel`, the file itself
+/// included, is a symlink. The scan never follows one, so sync can't see a
+/// path through it: writing there would land outside the vault, and the next
+/// pass would read the file as deleted.
+fn crosses_symlink(vault: &Path, rel: &str) -> bool {
+    let mut at = vault.to_path_buf();
+    for part in rel.split('/') {
+        at.push(part);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return true,
+            Ok(_) => {}
+            // Nothing exists from here down yet.
+            Err(_) => return false,
+        }
+    }
+    false
+}
+
 /// The blob sha of whatever is at `abs` right now, or None when nothing is.
 fn current_sha(abs: &Path) -> AppResult<Option<String>> {
     match std::fs::read(abs) {
@@ -167,6 +185,9 @@ pub fn write_file_if(
         return Err(AppError::new(format!("github: refusing to write {rel}")));
     }
     let abs = resolve_in_vault(vault, rel)?;
+    if crosses_symlink(vault, rel) {
+        return Ok(false);
+    }
     if abs.is_dir() {
         return Err(AppError::new(format!("github: {rel} is a directory")));
     }
@@ -184,6 +205,9 @@ pub fn trash_file_if(vault: &Path, rel: &str, expected: &str, stamp: &str) -> Ap
         return Err(AppError::new(format!("github: refusing to delete {rel}")));
     }
     let abs = resolve_in_vault(vault, rel)?;
+    if crosses_symlink(vault, rel) {
+        return Ok(false);
+    }
     if current_sha(&abs)?.as_deref() != Some(expected) {
         return Ok(false);
     }
@@ -533,6 +557,37 @@ mod tests {
         assert!(trash_file_if(v, "n.md", &git_blob_sha(b"body"), "s1").unwrap());
         assert!(!v.join("n.md").exists());
         assert!(v.join(".context/trash/s1/n.md").exists());
+    }
+
+    /// The scan never follows a symlink, so a path through one is a file sync
+    /// can't see: writing it would land outside the vault, and the next pass
+    /// would read it as deleted and remove it from GitHub.
+    #[cfg(unix)]
+    #[test]
+    fn never_writes_or_trashes_through_a_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let v = dir.path().join("vault");
+        let outside = dir.path().join("outside");
+        std::fs::create_dir_all(&v).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        symlink(&outside, v.join("linked")).unwrap();
+
+        assert!(!write_file_if(&v, "linked/new.md", None, b"x").unwrap());
+        assert!(!write_file_if(&v, "linked/deeper/new.md", None, b"x").unwrap());
+        assert!(!outside.join("new.md").exists());
+        assert!(!outside.join("deeper").exists());
+
+        std::fs::write(outside.join("old.md"), "y").unwrap();
+        let y = git_blob_sha(b"y");
+        assert!(!trash_file_if(&v, "linked/old.md", &y, "s1").unwrap());
+        assert!(outside.join("old.md").exists());
+
+        symlink(outside.join("old.md"), v.join("note.md")).unwrap();
+        assert!(!write_file_if(&v, "note.md", Some(&y), b"z").unwrap());
+        assert!(!trash_file_if(&v, "note.md", &y, "s1").unwrap());
+        assert_eq!(std::fs::read(outside.join("old.md")).unwrap(), b"y");
+        assert!(v.join("note.md").exists());
     }
 
     #[test]
