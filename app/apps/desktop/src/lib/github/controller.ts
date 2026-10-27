@@ -270,10 +270,12 @@ export async function linkRepoToOpenVault(repo: GitHubRepo, vaultPath: string): 
 export async function unlink(): Promise<void> {
   const vault = useStore.getState().vault;
   if (!vault) return;
-  await ipc.githubSetLink(null, vault.epoch);
-  loadSeq++;
   if (timer) clearTimeout(timer);
   timer = null;
+  await ipc.githubSetLink(null, vault.epoch);
+  // A vault opened meanwhile has loaded its own link and scheduled its pass.
+  if (useStore.getState().vault?.epoch !== vault.epoch) return;
+  loadSeq++;
   set({ link: null, status: "off", error: null, bulkDelete: false });
 }
 

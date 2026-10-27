@@ -319,9 +319,9 @@ export async function syncOnce(
   const upload = async (path: string, listedSha: string, bytes?: Uint8Array): Promise<string | null> => {
     if (!bytes && remoteKnows.has(listedSha)) return listedSha;
     if ((localSize.get(path) ?? 0) > maxBytes || (bytes && bytes.length > maxBytes)) {
-      // Only ever reached when this device's side is the one that changed, so
-      // GitHub still holds the base for this path: not divergent.
-      skip(path, "larger than 50 MB", false);
+      // Divergent only when GitHub no longer holds the base for this path (an
+      // edit here beating a delete there); a plain local edit leaves it be.
+      skip(path, "larger than 50 MB", remote.get(path) !== base.get(path));
       return null;
     }
     const data = bytes ?? (await io.readFile(path));

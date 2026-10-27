@@ -454,6 +454,23 @@ describe("sync engine", () => {
     expect(second.summary.skipped.map((s) => s.path).sort()).toEqual(["notes.md", "notes.md/remote.md"]);
   });
 
+  it("an edit too big to upload over a GitHub delete doesn't make the base claim GitHub still has it", async () => {
+    const small = { ...opts, maxFileBytes: 10 };
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "small", "other.md": "o" });
+    const disk = new FakeDisk(gh.files());
+    const first = await sync(gh, disk, freshLink(), small);
+
+    await gh.seed({ "other.md": "o" }); // deleted on GitHub
+    disk.files.set("a.md", bytes("x".repeat(20))); // and grown past the limit here
+    const second = await sync(gh, disk, first.link, small);
+    expect(second.summary.skipped.map((s) => s.path)).toEqual(["a.md"]);
+
+    disk.files.set("a.md", bytes("small")); // the edit undone
+    await sync(gh, disk, second.link, small);
+    expect(disk.snapshot()).toEqual(gh.files());
+  });
+
   it("never replaces a GitHub folder of files it doesn't sync with a vault file of the same name", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "notes.md/README": "r\n", "other.md": "o\n" });
