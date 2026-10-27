@@ -1,12 +1,13 @@
 ## Default Permission
 
-Pick a folder from the Files app (iCloud Drive included), list folders iOS moved since the last launch, and forget a folder's saved access.
+Pick a folder from the Files app (iCloud Drive included), list folders iOS moved since the last launch, forget a folder's saved access, and download what iCloud offloaded from an opened vault.
 
 #### This default permission set includes the following:
 
 - `allow-pick-folder`
 - `allow-moved-folders`
 - `allow-forget-folder`
+- `allow-download-folder`
 
 ## Permission Table
 
@@ -16,6 +17,32 @@ Pick a folder from the Files app (iCloud Drive included), list folders iOS moved
 <th>Description</th>
 </tr>
 
+
+<tr>
+<td>
+
+`folder-access:allow-download-folder`
+
+</td>
+<td>
+
+Enables the download_folder command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`folder-access:deny-download-folder`
+
+</td>
+<td>
+
+Denies the download_folder command without any pre-configured scope.
+
+</td>
+</tr>
 
 <tr>
 <td>

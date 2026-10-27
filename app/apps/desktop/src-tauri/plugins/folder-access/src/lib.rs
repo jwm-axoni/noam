@@ -121,9 +121,31 @@ async fn forget_folder<R: Runtime>(app: AppHandle<R>, path: String) -> Result<()
     }
 }
 
+#[derive(Serialize)]
+struct DownloadArgs {
+    path: String,
+}
+
+/// Ask iCloud to download what it offloaded from an opened vault folder.
+#[tauri::command]
+async fn download_folder<R: Runtime>(app: AppHandle<R>, path: String) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        return native(&app)?
+            .run_mobile_plugin::<serde_json::Value>("downloadFolder", DownloadArgs { path })
+            .map(|_| ())
+            .map_err(|e| e.to_string());
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (app, DownloadArgs { path });
+        Ok(())
+    }
+}
+
 pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("folder-access")
-        .invoke_handler(tauri::generate_handler![pick_folder, moved_folders, forget_folder])
+        .invoke_handler(tauri::generate_handler![pick_folder, moved_folders, forget_folder, download_folder])
         .setup(|_app, _api| {
             #[cfg(target_os = "ios")]
             {

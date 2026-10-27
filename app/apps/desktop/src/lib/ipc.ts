@@ -440,6 +440,10 @@ export const movedExternalFolders = () =>
 /** Drop the saved grant for a picked folder (the folder itself is untouched). */
 export const forgetExternalFolder = (path: string) =>
   invoke<void>("plugin:folder-access|forget_folder", { path });
+/** iPhone/iPad: ask iCloud to download what it offloaded from an opened
+ *  vault under a picked folder. A no-op anywhere else. */
+export const downloadExternalFolder = (path: string) =>
+  invoke<void>("plugin:folder-access|download_folder", { path });
 /** Point saved paths at a folder's new place (see `movedExternalFolders`). */
 export const remapVaultPath = (from: string, to: string) =>
   invoke<void>("remap_vault_path", { from, to });

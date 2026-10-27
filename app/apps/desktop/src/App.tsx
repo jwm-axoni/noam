@@ -820,6 +820,13 @@ export default function App() {
   // Guards the launch auto-reopen against StrictMode's double-invoke (dev).
   const didAutoReopenRef = useRef(false);
 
+  // iCloud may have offloaded some of a picked vault's notes from this phone.
+  // Fill in the open vault only, never the rest of a picked parent folder.
+  const vaultPath = vault?.path;
+  useEffect(() => {
+    if (vaultPath) void ipc.downloadExternalFolder(vaultPath).catch(() => {});
+  }, [vaultPath]);
+
   // Reveal the window on React's FIRST commit — deliberately not on the tree
   // or on `!booting`. That first commit is the themed shell, so the user gets a
   // correctly coloured window immediately instead of an empty frame while the

@@ -37,6 +37,10 @@ struct ForgetArgs: Decodable {
   let path: String
 }
 
+struct DownloadArgs: Decodable {
+  let path: String
+}
+
 private let bookmarksKey = "noam.folderAccess.bookmarks"
 
 class FolderAccessPlugin: Plugin, UIDocumentPickerDelegate {
@@ -84,14 +88,16 @@ class FolderAccessPlugin: Plugin, UIDocumentPickerDelegate {
       if path != savedPath {
         moved.append(MovedFolder(from: savedPath, to: path))
       }
-      downloadInBackground(url)
     }
     save(next)
   }
 
   /// iCloud Drive keeps files it has offloaded as hidden `.<name>.icloud`
   /// placeholders. Ask for each one, so a vault opened on the phone fills in
-  /// rather than showing only the notes this device happened to have.
+  /// rather than showing only the notes this device happened to have. Only
+  /// ever the vault folder itself: a grant can be a PARENT picked to make a
+  /// vault in, and downloading all of that would fill the phone with files
+  /// that aren't notes.
   private func downloadInBackground(_ root: URL) {
     DispatchQueue.global(qos: .utility).async {
       let fm = FileManager.default
@@ -128,6 +134,17 @@ class FolderAccessPlugin: Plugin, UIDocumentPickerDelegate {
       }
       presenter.present(picker, animated: true)
     }
+  }
+
+  /// Fill in a vault folder that was just opened, if it sits under a picked
+  /// folder. A vault in the app's own storage is never offloaded, so nothing.
+  @objc public func downloadFolder(_ invoke: Invoke) throws {
+    let args = try invoke.parseArgs(DownloadArgs.self)
+    let covered = open.keys.contains { args.path == $0 || args.path.hasPrefix($0 + "/") }
+    if covered {
+      downloadInBackground(URL(fileURLWithPath: args.path, isDirectory: true))
+    }
+    invoke.resolve()
   }
 
   @objc public func movedFolders(_ invoke: Invoke) {
@@ -169,7 +186,6 @@ class FolderAccessPlugin: Plugin, UIDocumentPickerDelegate {
       bookmarks[path] = bookmark
       save(bookmarks)
       open[path] = url
-      downloadInBackground(url)
       invoke.resolve(PickResult(folder: PickedFolder(path: path, name: name, external: true)))
     } catch {
       url.stopAccessingSecurityScopedResource()
