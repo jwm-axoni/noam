@@ -416,8 +416,10 @@ export async function syncOnce(
     if (a.base !== undefined && ours !== null && theirs !== null) {
       const baseText = asText(await gh.blob(owner, repo, a.base));
       const merged = baseText === null ? null : merge3(baseText, ours, theirs);
-      if (merged !== null) {
-        const mergedBytes = new TextEncoder().encode(merged);
+      const mergedBytes = new TextEncoder().encode(merged ?? "");
+      // A merge too big to upload is no merge: written here, it would leave a
+      // file no pass can sync. Keep both versions instead; each side fits.
+      if (merged !== null && (merged === theirs || mergedBytes.length <= maxBytes)) {
         if (merged !== ours && !(await io.writeFile(a.path, a.local, mergedBytes))) {
           skip(a.path, "changed on this device during sync");
           return;

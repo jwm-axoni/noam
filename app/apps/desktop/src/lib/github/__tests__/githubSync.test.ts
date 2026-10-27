@@ -438,6 +438,22 @@ describe("sync engine", () => {
     expect(disk.snapshot()).toEqual(gh.files());
   });
 
+  it("keeps both versions when their merge would be too big to upload", async () => {
+    const small = { ...opts, maxFileBytes: 15 };
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "1\n2\n3\n" });
+    const disk = new FakeDisk(gh.files());
+    const first = await sync(gh, disk, freshLink(), small);
+
+    await gh.seed({ "a.md": "1\n2\n3\nremote\n" }); // 13 bytes
+    disk.files.set("a.md", bytes("local\n1\n2\n3\n")); // 12 bytes; merged would be 19
+    const second = await sync(gh, disk, first.link, small);
+    expect(second.summary.conflicts).toEqual(["a.md"]);
+    const both = { "a.md": "local\n1\n2\n3\n", "a (GitHub conflict).md": "1\n2\n3\nremote\n" };
+    expect(disk.snapshot()).toEqual(both);
+    expect(gh.files()).toEqual(both);
+  });
+
   it("never replaces a GitHub symlink or submodule with a vault file", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "a.md": "target.md", lib: "submodule", "other.md": "o" });
