@@ -335,6 +335,19 @@ export async function syncOnce(
   };
   for (const f of [...remoteFiles, ...linked]) if (!dropped.has(f.path)) keep(f.path);
   const respells = (path: string) => prefixes(path).some((p) => (spelled.get(p.toLowerCase()) ?? p) !== p);
+  // Decided before anything is applied, so a refused push that renamed or
+  // moved a note (the same path but for case, or the same bytes) holds back
+  // the delete of its old path too. Otherwise GitHub would lose the note.
+  const refused = new Set<string>();
+  for (const a of plan.actions) {
+    if (a.kind !== "push") continue;
+    if (respells(a.path)) refused.add(a.path);
+    else keep(a.path);
+  }
+  const refusedNames = new Set([...refused].map((p) => p.toLowerCase()));
+  const refusedShas = new Set(plan.actions.flatMap((a) => (a.kind === "push" && refused.has(a.path) ? [a.local] : [])));
+  const heldBack = (path: string) =>
+    refusedNames.has(path.toLowerCase()) || refusedShas.has(base.get(path) ?? "");
 
   const upload = async (path: string, listedSha: string, bytes?: Uint8Array): Promise<string | null> => {
     if (!bytes && remoteKnows.has(listedSha)) return listedSha;
@@ -381,14 +394,13 @@ export async function syncOnce(
         }
         return;
       case "push": {
-        if (respells(a.path)) {
+        if (refused.has(a.path)) {
           const divergent = remote.get(a.path) !== base.get(a.path);
           skip(a.path, "differs from a GitHub folder or file only by letter case", divergent);
           return;
         }
         const sha = await upload(a.path, a.local);
         if (sha) {
-          keep(a.path);
           treeEntries.push({ path: a.path, sha });
           newBase.set(a.path, sha);
           summary.pushed.push(a.path);
@@ -396,6 +408,10 @@ export async function syncOnce(
         return;
       }
       case "deleteRemote":
+        if (heldBack(a.path)) {
+          skip(a.path, "kept on GitHub until its new name here can be synced", false);
+          return;
+        }
         treeEntries.push({ path: a.path, sha: null });
         newBase.delete(a.path);
         summary.deletedRemote.push(a.path);
