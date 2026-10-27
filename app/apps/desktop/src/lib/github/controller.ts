@@ -245,6 +245,15 @@ export async function linkRepoToOpenVault(repo: GitHubRepo, vaultPath: string): 
   if (useStore.getState().vault?.path !== vaultPath) {
     throw new Error("Another vault opened before the repo was linked. Open the new vault and link it from Settings → GitHub.");
   }
+  // A retry after a first download that stopped partway: the saved link's
+  // base already counts the files that came down, so keep it. A fresh empty
+  // base would read a file deleted on GitHub since as new here and upload it.
+  const cur = useGithub.getState().link;
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  if (cur && same(cur.owner, repo.owner) && same(cur.repo, repo.name) && cur.branch === repo.defaultBranch) {
+    await syncNow();
+    return;
+  }
   await linkRepo(repo);
 }
 

@@ -42,7 +42,7 @@ vi.mock("../../../store", () => ({ useStore: store.useStore }));
 const engine = vi.hoisted(() => ({ sync: vi.fn() }));
 vi.mock("../engine", async (actual) => ({ ...(await actual<typeof import("../engine")>()), ...engine }));
 
-import { cancelSignIn, linkRepo, signIn, startGithubSync, syncNow, unlink, useGithub } from "../controller";
+import { cancelSignIn, linkRepo, linkRepoToOpenVault, signIn, startGithubSync, syncNow, unlink, useGithub } from "../controller";
 import { emptySummary, PassStoppedError } from "../engine";
 
 const link: LinkState = {
@@ -211,6 +211,16 @@ describe("GitHub controller", () => {
     expect(ipc.githubSetLink.mock.calls).toEqual([[expect.any(String), 1]]);
     expect(useGithub.getState().link).toBeNull();
     expect(engine.sync).not.toHaveBeenCalled();
+  });
+
+  it("retrying a clone that stopped partway keeps the base it already saved", async () => {
+    const settled = { ...link, base: { commit: null, files: { "a.md": "abc" } } };
+    useGithub.setState({ link: settled, status: "error", error: "fetch failed" });
+    engine.sync.mockResolvedValueOnce({ link: { ...settled, lastSyncAt: 3 }, summary: emptySummary() });
+    await linkRepoToOpenVault(repo, notes.path);
+
+    expect(engine.sync.mock.calls[0][2]).toEqual(settled);
+    expect(ipc.githubSetLink.mock.calls).toEqual([[JSON.stringify({ ...settled, lastSyncAt: 3 }), 1]]);
   });
 
   it("a repo made for one vault is never linked to the vault opened while it was being made", async () => {
