@@ -421,6 +421,43 @@ describe("sync engine", () => {
     expect(second.summary.skipped.map((s) => s.path).sort()).toEqual(["notes.md", "notes.md/remote.md"]);
   });
 
+  it("never replaces a GitHub folder of files it doesn't sync with a vault file of the same name", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "notes.md/README": "r\n", "other.md": "o\n" });
+    const disk = new FakeDisk({ "notes.md": "mine\n", "other.md": "o\n" });
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ "notes.md/README": "r\n", "other.md": "o\n" });
+    expect(disk.snapshot()).toEqual({ "notes.md": "mine\n", "other.md": "o\n" });
+    expect(first.summary.skipped.map((s) => s.path)).toEqual(["notes.md"]);
+  });
+
+  it("never replaces a GitHub file it doesn't sync with a vault folder of the same name", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ notes: "plain\n", "other.md": "o\n" });
+    const disk = new FakeDisk({ "notes/a.md": "mine\n", "other.md": "o\n" });
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    await sync(gh, disk, first.link, opts);
+    expect(gh.files()).toEqual({ notes: "plain\n", "other.md": "o\n" });
+    expect(disk.snapshot()).toEqual({ "notes/a.md": "mine\n", "other.md": "o\n" });
+  });
+
+  it("checks a new vault file against GitHub's folders even when the branch hasn't moved", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "notes.md/README": "r\n", "other.md": "o\n" });
+    const disk = new FakeDisk({ "other.md": "o\n" });
+
+    const first = await sync(gh, disk, freshLink(), opts);
+    expect(first.link.base.commit).toBe(gh.head);
+    disk.files.set("notes.md", bytes("mine\n"));
+    const second = await sync(gh, disk, first.link, opts);
+    await sync(gh, disk, second.link, opts);
+    expect(gh.files()).toEqual({ "notes.md/README": "r\n", "other.md": "o\n" });
+    expect(second.summary.skipped.map((s) => s.path)).toEqual(["notes.md"]);
+  });
+
   it("leaves both spellings of a case clash alone, on every side, every pass", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "Note.md": "upper", "note.md": "lower", "other.md": "o" });

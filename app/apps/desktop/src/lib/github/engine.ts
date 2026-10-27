@@ -210,10 +210,14 @@ export async function syncOnce(
     localFiles = await io.listFiles();
   }
 
-  // Remote snapshot. An unmoved head means GitHub still holds exactly the base.
+  // Remote snapshot. An unmoved head means GitHub still holds exactly the base,
+  // but the base lists only the files sync manages: a path new to this vault
+  // still needs the tree, where a file or folder sync leaves alone may hold
+  // its name.
+  const inBase = new Set(Object.keys(link.base.files));
   let remoteFiles: TreeFile[];
   let headTree: string | null = null;
-  if (head === link.base.commit) {
+  if (head === link.base.commit && localFiles.every((f) => inBase.has(f.path))) {
     remoteFiles = Object.entries(link.base.files).map(([path, sha]) => ({ path, sha, size: 0 }));
   } else {
     headTree = await gh.commitTree(owner, repo, head);
@@ -225,9 +229,10 @@ export async function syncOnce(
   // one out of only one side would read as a delete on the next pass.
   // - Two GitHub names differing only in case, files or folders, are one on a
   //   macOS/Windows disk and two on a case-sensitive one.
-  // - A name that is a file on one side and a folder on the other: the pull
-  //   can't make the file, and pushing ours would replace GitHub's folder,
-  //   deleting what's in it without counting as a delete.
+  // - A name that is a file on one side and a folder on the other, GitHub
+  //   files sync leaves alone included: the pull can't make the file, and
+  //   pushing ours would replace what GitHub holds there without counting
+  //   as a delete.
   const syncable = remoteFiles.filter((f) => isSyncablePath(f.path));
   const prefixes = (path: string) => path.split("/").map((_, i, parts) => parts.slice(0, i + 1).join("/"));
   const spellings = new Map<string, Set<string>>();
@@ -238,7 +243,7 @@ export async function syncOnce(
       spellings.set(lower, seen.add(p));
     }
   }
-  const everyPath = [...syncable, ...localFiles].map((f) => f.path);
+  const everyPath = [...remoteFiles, ...localFiles].map((f) => f.path);
   const fileNames = new Set(everyPath.map((p) => p.toLowerCase()));
   const fileAndFolder = new Set(
     everyPath.flatMap((p) => prefixes(p).slice(0, -1).map((d) => d.toLowerCase())).filter((d) => fileNames.has(d)),
