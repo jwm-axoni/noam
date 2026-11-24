@@ -19,7 +19,9 @@ import "./styles/tokens.css";
 import "./styles/theme-presets.css";
 import "./styles/graphite-chrome.css";
 
+import { lazy, Suspense } from "react";
 import App from "./App";
+import { platformKind } from "./lib/platform/current";
 import { initPlatform } from "./lib/platform";
 import { initHeadingColor } from "./lib/prefs";
 import { initTheme } from "./lib/theme";
@@ -40,9 +42,20 @@ initPlatform();
 // Dev builds only: webview console → `tauri dev` terminal, for sync diagnostics.
 mirrorConsoleToTerminal();
 
+// A plain browser tab (the server-hosted web build) gets its own shell: the
+// desktop `App` is built around a vault folder on disk. Lazy, so the desktop
+// never loads it.
+const WebApp = lazy(() => import("./web/WebApp").then((m) => ({ default: m.WebApp })));
+
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <App />
+    {platformKind() === "web" ? (
+      <Suspense fallback={<div className="booting">Loading…</div>}>
+        <WebApp />
+      </Suspense>
+    ) : (
+      <App />
+    )}
   </React.StrictMode>,
 );
 // Render is synchronous up to the first commit's paint, so this is the cost of

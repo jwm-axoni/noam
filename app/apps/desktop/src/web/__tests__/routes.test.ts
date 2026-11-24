@@ -1,0 +1,162 @@
+import { describe, expect, it } from "vitest";
+import {
+  decideEntry,
+  decideLanding,
+  findVault,
+  landingHref,
+  noteHref,
+  parseRoute,
+  readLastLocation,
+  safeNext,
+  signInHref,
+  vaultKey,
+  writeLastLocation,
+  type KeyValueStore,
+  type WebVault,
+} from "../routes";
+
+const handbook: WebVault = { id: "vault-1", organizationId: "org-1", name: "Team Handbook", slug: "team-handbook" };
+const eng: WebVault = { id: "vault-2", organizationId: "org-2", name: "Engineering", slug: null };
+
+describe("parseRoute", () => {
+  it("recognises the app routes", () => {
+    expect(parseRoute("/")).toEqual({ kind: "root" });
+    expect(parseRoute("/sign-in")).toEqual({ kind: "sign-in", next: null });
+    expect(parseRoute("/sign-in", "?next=%2Fv%2Fa%2Fn%2Fb")).toEqual({ kind: "sign-in", next: "/v/a/n/b" });
+    expect(parseRoute("/v/team-handbook")).toEqual({ kind: "vault", vault: "team-handbook" });
+    expect(parseRoute("/v/team-handbook/n/doc-1")).toEqual({ kind: "note", vault: "team-handbook", docId: "doc-1" });
+    expect(parseRoute("/v/team%20handbook/n/doc%2F1/")).toEqual({
+      kind: "note",
+      vault: "team handbook",
+      docId: "doc/1",
+    });
+  });
+
+  it("treats anything else as unknown", () => {
+    for (const path of ["/v", "/v/", "/v/a/x/b", "/v/a/n", "/v/a/n/b/c", "/settings", "/v/%E0%A4%A/n/x"]) {
+      expect(parseRoute(path), path).toEqual({ kind: "unknown" });
+    }
+  });
+
+  it("drops an unsafe next on the sign-in page", () => {
+    expect(parseRoute("/sign-in", "?next=https://evil.example")).toEqual({ kind: "sign-in", next: null });
+    expect(parseRoute("/sign-in", "?next=//evil.example/v/x")).toEqual({ kind: "sign-in", next: null });
+  });
+});
+
+describe("safeNext + hrefs", () => {
+  it("only keeps same-origin note/vault paths", () => {
+    expect(safeNext("/v/a/n/b")).toBe("/v/a/n/b");
+    expect(safeNext("/")).toBeNull();
+    expect(safeNext("/api/notes")).toBeNull();
+    expect(safeNext("https://evil.example/v/a")).toBeNull();
+    expect(safeNext("/v/\\evil")).toBeNull();
+    expect(safeNext(null)).toBeNull();
+  });
+
+  it("builds note, sign-in and landing links", () => {
+    expect(noteHref("team handbook", "d/1")).toBe("/v/team%20handbook/n/d%2F1");
+    expect(signInHref("/v/a/n/b")).toBe("/sign-in?next=%2Fv%2Fa%2Fn%2Fb");
+    expect(signInHref("https://evil.example")).toBe("/sign-in");
+    expect(landingHref(null)).toBe("/app/after-sign-in");
+    expect(landingHref("/v/a/n/b")).toBe("/app/after-sign-in?next=%2Fv%2Fa%2Fn%2Fb");
+  });
+});
+
+describe("decideEntry", () => {
+  it("sends signed-out visitors to /sign-in, remembering a deep link", () => {
+    expect(decideEntry(parseRoute("/"), false, "/")).toEqual({ action: "redirect", to: "/sign-in" });
+    expect(decideEntry(parseRoute("/v/a/n/b"), false, "/v/a/n/b")).toEqual({
+      action: "redirect",
+      to: "/sign-in?next=%2Fv%2Fa%2Fn%2Fb",
+    });
+    expect(decideEntry(parseRoute("/sign-in"), false, "/sign-in")).toEqual({ action: "sign-in", next: null });
+    expect(decideEntry(parseRoute("/nowhere"), false, "/nowhere")).toEqual({ action: "redirect", to: "/sign-in" });
+  });
+
+  it("takes signed-in visitors into the workspace", () => {
+    expect(decideEntry(parseRoute("/"), true, "/")).toEqual({ action: "workspace" });
+    expect(decideEntry(parseRoute("/v/a/n/b"), true, "/v/a/n/b")).toEqual({ action: "workspace" });
+    expect(decideEntry(parseRoute("/sign-in"), true, "/sign-in")).toEqual({ action: "redirect", to: "/" });
+    expect(decideEntry(parseRoute("/sign-in", "?next=%2Fv%2Fa%2Fn%2Fb"), true, "/sign-in")).toEqual({
+      action: "redirect",
+      to: "/v/a/n/b",
+    });
+    expect(decideEntry(parseRoute("/nowhere"), true, "/nowhere")).toEqual({ action: "redirect", to: "/" });
+  });
+});
+
+describe("decideLanding", () => {
+  const vaults = [handbook, eng];
+
+  it("opens the last vault + note on /", () => {
+    expect(decideLanding(parseRoute("/"), vaults, { vaultId: "vault-2", docId: "d9" })).toEqual({
+      action: "open",
+      vault: eng,
+      docId: "d9",
+    });
+  });
+
+  it("falls back to the first vault when there is no (valid) last location", () => {
+    expect(decideLanding(parseRoute("/"), vaults, null)).toEqual({ action: "open", vault: handbook, docId: null });
+    expect(decideLanding(parseRoute("/"), vaults, { vaultId: "gone", docId: "d" })).toEqual({
+      action: "open",
+      vault: handbook,
+      docId: null,
+    });
+  });
+
+  it("resolves a URL's vault by id or slug", () => {
+    expect(decideLanding(parseRoute("/v/team-handbook/n/d1"), vaults, null)).toEqual({
+      action: "open",
+      vault: handbook,
+      docId: "d1",
+    });
+    expect(decideLanding(parseRoute("/v/vault-2"), vaults, null)).toEqual({ action: "open", vault: eng, docId: null });
+    expect(decideLanding(parseRoute("/v/someone-elses/n/d1"), vaults, null)).toEqual({ action: "not-found" });
+  });
+
+  it("reports an account with no vaults", () => {
+    expect(decideLanding(parseRoute("/"), [], null)).toEqual({ action: "no-vaults" });
+  });
+
+  it("prefers the slug in links and matches ids before slugs", () => {
+    expect(vaultKey(handbook)).toBe("team-handbook");
+    expect(vaultKey(eng)).toBe("vault-2");
+    const tricky: WebVault = { id: "team-handbook", organizationId: "o", name: "x", slug: null };
+    expect(findVault([handbook, tricky], "team-handbook")).toBe(tricky);
+  });
+});
+
+describe("last location storage", () => {
+  function memory(): KeyValueStore & { data: Map<string, string> } {
+    const data = new Map<string, string>();
+    return { data, getItem: (k) => data.get(k) ?? null, setItem: (k, v) => void data.set(k, v) };
+  }
+
+  it("round-trips per user", () => {
+    const store = memory();
+    writeLastLocation(store, "u1", { vaultId: "v", docId: "d" });
+    expect(readLastLocation(store, "u1")).toEqual({ vaultId: "v", docId: "d" });
+    expect(readLastLocation(store, "u2")).toBeNull();
+  });
+
+  it("survives storage that throws or holds junk", () => {
+    const throwing: KeyValueStore = {
+      getItem: () => {
+        throw new Error("SecurityError");
+      },
+      setItem: () => {
+        throw new Error("QuotaExceededError");
+      },
+    };
+    expect(() => writeLastLocation(throwing, "u1", { vaultId: "v", docId: "d" })).not.toThrow();
+    expect(readLastLocation(throwing, "u1")).toBeNull();
+    expect(readLastLocation(null, "u1")).toBeNull();
+    const junk = memory();
+    junk.data.set("noam.web.last:u1", "{not json");
+    expect(readLastLocation(junk, "u1")).toBeNull();
+    junk.data.set("noam.web.last:u1", JSON.stringify({ vaultId: 3 }));
+    expect(readLastLocation(junk, "u1")).toBeNull();
+  });
+});

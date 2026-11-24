@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "build:web": "tsc && vite build --mode web",
     "smoke:web": "node scripts/web-smoke.mjs",
+    "e2e:web": "pnpm build:web && node scripts/web-e2e.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "tauri": "tauri"
