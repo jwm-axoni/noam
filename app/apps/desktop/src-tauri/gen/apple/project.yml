@@ -45,6 +45,10 @@ targets:
         # manifest; tao then uses its own scene delegate.
         UIApplicationSceneManifest:
           UIApplicationSupportsMultipleScenes: true
+        # Show the app's Documents (its vaults) in the Files app under
+        # "On My iPhone → Noam", so a vault folder can be copied in or out.
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         NSMicrophoneUsageDescription: Noam uses your microphone only while you hold the talk button, to broadcast live audio to your vault. Nothing is recorded or stored.
         UIRequiredDeviceCapabilities: [arm64, metal]
         UISupportedInterfaceOrientations:

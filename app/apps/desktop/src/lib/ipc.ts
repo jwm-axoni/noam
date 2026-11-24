@@ -415,6 +415,38 @@ export const removeRecentVault = (path: string) =>
  *  it from recents. Destructive — the on-disk files are the only copy. */
 export const deleteVault = (path: string) =>
   invoke<void>("delete_vault", { path });
+/** A folder that could hold a vault, listed where the OS has no folder picker. */
+export interface DeviceFolder {
+  path: string;
+  name: string;
+}
+/** iPhone/iPad "Open existing": the vault folders already in the app's storage. */
+export const listDeviceFolders = () => invoke<DeviceFolder[]>("list_device_folders");
+/** A folder chosen in the Files app on iPhone/iPad (`external`: outside the
+ *  app's own storage, e.g. iCloud Drive, and so kept reachable by a saved
+ *  grant). */
+export interface PickedFolder {
+  path: string;
+  name: string;
+  external: boolean;
+}
+/** iPhone/iPad: the system folder picker (Files, iCloud Drive). Null when
+ *  cancelled, and always null on other platforms. */
+export const pickExternalFolder = () =>
+  invoke<PickedFolder | null>("plugin:folder-access|pick_folder");
+/** Picked folders iOS resolved to a new place at this launch. */
+export const movedExternalFolders = () =>
+  invoke<{ from: string; to: string }[]>("plugin:folder-access|moved_folders");
+/** Drop the saved grant for a picked folder (the folder itself is untouched). */
+export const forgetExternalFolder = (path: string) =>
+  invoke<void>("plugin:folder-access|forget_folder", { path });
+/** iPhone/iPad: ask iCloud to download what it offloaded from an opened
+ *  vault under a picked folder. A no-op anywhere else. */
+export const downloadExternalFolder = (path: string) =>
+  invoke<void>("plugin:folder-access|download_folder", { path });
+/** Point saved paths at a folder's new place (see `movedExternalFolders`). */
+export const remapVaultPath = (from: string, to: string) =>
+  invoke<void>("remap_vault_path", { from, to });
 /** Create a new empty vault folder `<parent>/<name>` and open it. */
 export const createVault = (parent: string, name: string) =>
   invoke<VaultInfo>("create_vault", { parent, name });
@@ -886,6 +918,68 @@ export const keychainGet = (serviceKey: string) =>
 
 export const keychainDelete = (serviceKey: string) =>
   invoke<void>("keychain_delete", { serviceKey });
+
+// ---- GitHub vault sync (src-tauri/src/github.rs; engine in lib/github) -----
+// The device-flow token goes straight from Rust into the keychain under
+// `github:token`; the engine reads it back with `keychainGet`.
+
+export interface GithubSyncFile {
+  path: string;
+  size: number;
+  /** Git blob SHA-1, the id GitHub's tree API reports. */
+  sha: string;
+}
+export interface GithubDeviceCode {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+export interface GithubDevicePoll {
+  status: "done" | "pending" | "slow_down" | "expired" | "denied" | "error";
+  interval: number | null;
+  message: string | null;
+}
+
+export const githubListFiles = (expectedEpoch?: VaultEpoch) =>
+  invoke<GithubSyncFile[]>("github_list_files", { expectedEpoch: expectedEpoch ?? null });
+/** Compare-and-swap write: refused (false) unless the file's blob sha is
+ *  still `expectedSha` (null = the file must not exist). */
+export const githubWriteFile = (
+  relPath: string,
+  expectedSha: string | null,
+  bytes: Uint8Array,
+  expectedEpoch?: VaultEpoch,
+) =>
+  invoke<boolean>(
+    "github_write_file",
+    frame({ relPath, expectedSha, expectedEpoch: expectedEpoch ?? null }, bytes),
+  );
+/** Compare-and-swap move into `.context/trash/<stamp>/`. */
+export const githubTrashFile = (
+  path: string,
+  expectedSha: string,
+  stamp: string,
+  expectedEpoch?: VaultEpoch,
+) =>
+  invoke<boolean>("github_trash_file", {
+    path,
+    expectedSha,
+    stamp,
+    expectedEpoch: expectedEpoch ?? null,
+  });
+export const githubGetLink = (expectedEpoch?: VaultEpoch) =>
+  invoke<string | null>("github_get_link", { expectedEpoch: expectedEpoch ?? null });
+export const githubSetLink = (content: string | null, expectedEpoch?: VaultEpoch) =>
+  invoke<void>("github_set_link", { content, expectedEpoch: expectedEpoch ?? null });
+export const githubDeviceStart = (clientId: string, scope: string) =>
+  invoke<GithubDeviceCode>("github_device_start", { clientId, scope });
+export const githubDevicePoll = (clientId: string, deviceCode: string) =>
+  invoke<GithubDevicePoll>("github_device_poll", { clientId, deviceCode });
+/** Save (`keep`) or drop the token a "done" poll got for `deviceCode`. */
+export const githubDeviceFinish = (deviceCode: string, keep: boolean) =>
+  invoke<boolean>("github_device_finish", { deviceCode, keep });
 
 // ---- Local AI agents (Ask panel; src-tauri/src/agents.rs) ------------------
 // Claude Code, Codex and Pi run as the person's own CLIs, found on their login

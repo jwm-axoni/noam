@@ -19,6 +19,7 @@ export const SETTINGS_SECTION_IDS = [
   "import-export",
   "mcp",
   "versioning",
+  "github",
   "profile",
   "status",
   "notifications",
@@ -154,6 +155,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     label: "Vaults",
     settings: [
       { id: "vault-list", label: "Vaults", description: "Switch, create, and manage local and synced vaults." },
+      {
+        id: "vault-add",
+        label: "Add a vault",
+        description: "Create a vault, open a folder from Files or iCloud Drive, or clone one from GitHub.",
+        keywords: ["new", "open", "folder", "icloud", "github", "clone", "obsidian"],
+      },
     ],
   },
   {
@@ -190,6 +197,25 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     label: "Versioning",
     settings: [
       { id: "checkpoints", label: "Vault checkpoints", description: "Create, inspect, and restore saved vault versions." },
+    ],
+  },
+  {
+    id: "github",
+    group: "vault",
+    label: "GitHub",
+    settings: [
+      {
+        id: "github-account",
+        label: "GitHub account",
+        description: "Sign in with GitHub to keep this vault in a repository.",
+        keywords: ["git", "repo", "repository", "backup", "sign in"],
+      },
+      {
+        id: "github-repo",
+        label: "GitHub repository",
+        description: "Link this vault to a GitHub repo and sync it.",
+        keywords: ["git", "repo", "push", "pull", "commit", "sync"],
+      },
     ],
   },
   {
@@ -299,6 +325,7 @@ export function availableSettingsSections(
     if (section.id === "updates") return !availability.mobile;
     if (section.id === "vaults") return availability.hasSession || availability.hasKnownVaults;
     if (section.id === "general") return availability.hasVault;
+    if (section.id === "github") return availability.hasVault;
     return true;
   });
 }

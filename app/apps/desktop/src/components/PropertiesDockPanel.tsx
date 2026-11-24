@@ -11,6 +11,7 @@ import type { EditorView } from "@codemirror/view";
 import {
   ArrowDownLeft,
   ArrowUpRight,
+  BadgeCheck,
   Clock3,
   Database,
   FileText,
@@ -53,6 +54,9 @@ import { noteLabel } from "../lib/notePath";
 import { useStore } from "../store";
 import { useLayoutStore } from "../layout/store";
 import { MenuSelect } from "./MenuSelect";
+import { approvalCardAvailable } from "../lib/approval/approvalCard";
+import { bridgeManager } from "../lib/bridge";
+import { ApprovalCard } from "./properties/ApprovalCard";
 import { PropertiesPanel } from "./properties/PropertiesPanel";
 
 type RelationshipItem = Extract<ipc.LocalKnowledgeItem, { kind: "relationship" }>;
@@ -720,6 +724,37 @@ function RelationshipGroup({
   );
 }
 
+/**
+ * The Approval section. The text an approval binds to is the note's `Y.Text`
+ * when this note's bridge is the live one (byte-for-byte what the server
+ * hashes), else the editor's own document.
+ */
+function ApprovalSection({
+  docId,
+  view,
+  textRevision,
+}: {
+  docId: string;
+  view: EditorView;
+  textRevision: number;
+}) {
+  const getText = useCallback(() => {
+    const bridge = bridgeManager.currentBridge();
+    return bridge && bridge.docId === docId ? bridge.text.toString() : view.state.doc.toString();
+  }, [docId, view]);
+  return (
+    <ApprovalCard
+      key={docId}
+      docId={docId}
+      getText={getText}
+      textRevision={textRevision}
+      wrap={(card) => (
+        <Section icon={<BadgeCheck />} title="Approval">{card}</Section>
+      )}
+    />
+  );
+}
+
 function displayStatus(value: string): string {
   return value
     .split(/[_-]/)
@@ -778,6 +813,10 @@ export function PropertiesDockPanel({
     activeNotePath ? (state.docIdByPath[activeNotePath] ?? null) : null,
   );
   const noamHistory = syncEnabled && historyDocId != null;
+  const signedIn = useStore((state) => state.session != null);
+  const approvalDocId = approvalCardAvailable({ syncEnabled, signedIn, docId: historyDocId })
+    ? historyDocId
+    : null;
   const [indexRefresh, setIndexRefresh] = useState(0);
   const [relationshipError, setRelationshipError] = useState<string | null>(null);
   const refreshTimer = useRef<number | null>(null);
@@ -864,6 +903,14 @@ export function PropertiesDockPanel({
 
   return (
     <div className="properties-dock properties-inspector" data-note-path={activeNotePath}>
+      {approvalDocId && (
+        <ApprovalSection
+          docId={approvalDocId}
+          view={view}
+          textRevision={activeRevision}
+        />
+      )}
+
       <Section icon={<Tags />} title="Properties">
         <PropertiesPanel
           view={view}

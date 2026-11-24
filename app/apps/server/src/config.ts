@@ -221,7 +221,7 @@ export const config = {
   mcpUserTokenSunset: isoDate("MCP_USER_TOKEN_SUNSET", "2026-12-31T00:00:00Z"),
   /** Audit rows (`mcp_audit`) older than this are pruned, lazily, by the writer. */
   mcpAuditRetentionDays: int("MCP_AUDIT_RETENTION_DAYS", 180),
-  /** Per-token read budget shared by `read_note` and `search_notes`: calls per
+  /** Per-token read budget shared by `read_note`, `read_approved_note` and `search_notes`: calls per
    *  rolling minute and result bytes per rolling hour (ADR 0003 item 6). */
   mcpReadCallsPerMinute: int("MCP_READ_CALLS_PER_MINUTE", 120),
   mcpReadBytesPerHour: int("MCP_READ_BYTES_PER_HOUR", 50 * 1024 * 1024),

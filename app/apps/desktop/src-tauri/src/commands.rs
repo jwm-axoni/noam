@@ -166,7 +166,7 @@ fn require_vault(state: &State<AppState>) -> AppResult<(PathBuf, Arc<Mutex<Index
 /// command that crossed a vault switch fails instead of resolving against the
 /// wrong vault. Every vault-relative command the sync layer drives goes through
 /// here with the epoch its VaultScope was opened under.
-fn require_vault_at(
+pub(crate) fn require_vault_at(
     state: &State<AppState>,
     expected_epoch: Option<u64>,
 ) -> AppResult<(PathBuf, Arc<Mutex<Index>>)> {
@@ -220,21 +220,36 @@ fn load_config_from_disk(app: &AppHandle) -> AppConfig {
 /// reinstall and App Store update, so an absolute path saved by the previous
 /// install points at a folder this one cannot reach. Re-root each saved path
 /// under the current container, keeping everything after `<UUID>/`.
+///
+/// A path that still exists is left alone: that is a folder picked from the
+/// Files app inside ANOTHER app's container (its access was re-opened before
+/// any config read), not a stale path of ours. Moving it into our container
+/// would point the vault at a folder that isn't there.
 #[cfg_attr(not(mobile), allow(dead_code))]
 fn rebase_config_paths(cfg: &mut AppConfig, container: &Path) {
-    let rebase = |p: &mut String| {
+    // A vault is re-rooted only when its folder really is in our new
+    // container. A folder picked from ANOTHER app's container whose app was
+    // reinstalled is followed by the folder-access bookmark instead
+    // (`remap_vault_path`), which needs the old path still in place to match.
+    let rebase = |p: &mut String, need_target: bool| {
+        if Path::new(p.as_str()).exists() {
+            return;
+        }
         if let Some(moved) = rebase_into_container(p, container) {
-            *p = moved;
+            if !need_target || Path::new(&moved).exists() {
+                *p = moved;
+            }
         }
     };
     if let Some(p) = cfg.last_vault.as_mut() {
-        rebase(p);
+        rebase(p, true);
     }
+    // The vaults root is always ours, even before its folder is made.
     if let Some(p) = cfg.vaults_root.as_mut() {
-        rebase(p);
+        rebase(p, false);
     }
     for r in cfg.recent_vaults.iter_mut() {
-        rebase(&mut r.path);
+        rebase(&mut r.path, true);
     }
 }
 
@@ -591,8 +606,9 @@ fn open_vault_inner(
 // ---- vault commands -------------------------------------------------------
 
 /// The native folder picker. iOS has no "choose a folder" dialog (an app only
-/// sees its own sandbox), so there every pick lands in `Documents/Noam`,
-/// which the Files app shows under "On My iPhone".
+/// sees its own sandbox), so there every pick lands in `Documents/Noam`, which
+/// the Files app shows under "On My iPhone". The phone UI no longer calls it:
+/// it lists the folders already on the device (`list_device_folders`) instead.
 #[cfg(desktop)]
 fn pick_folder_path(app: &AppHandle) -> AppResult<Option<PathBuf>> {
     let Some(folder) = app.dialog().file().blocking_pick_folder() else {
@@ -613,6 +629,62 @@ fn pick_folder_path(app: &AppHandle) -> AppResult<Option<PathBuf>> {
         .join("Noam");
     std::fs::create_dir_all(&dir)?;
     Ok(Some(dir))
+}
+
+/// A folder that could hold a vault, offered where the OS has no folder picker.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceFolder {
+    pub path: String,
+    pub name: String,
+}
+
+/// The visible subfolders of `dir`, sorted by name, minus `skip`. A missing or
+/// unreadable `dir` is simply empty.
+fn child_folders(dir: &Path, skip: Option<&Path>) -> Vec<DeviceFolder> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<DeviceFolder> = entries
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_dir()).unwrap_or(false))
+        .filter_map(|e| {
+            let name = e.file_name().to_str()?.to_string();
+            let path = e.path();
+            (!name.starts_with('.') && Some(path.as_path()) != skip).then(|| DeviceFolder {
+                path: path.to_string_lossy().to_string(),
+                name,
+            })
+        })
+        .collect();
+    out.sort_by_key(|f| f.name.to_lowercase());
+    out
+}
+
+/// The folders "Open existing" offers on iPhone and iPad, which have no folder
+/// picker: each vault folder under the vaults root, then anything else in the
+/// app's Documents (what the Files app shows under "On My iPhone → Noam"),
+/// including the `Documents/Noam` that "Open existing" used to open blindly.
+#[tauri::command]
+pub async fn list_device_folders(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> AppResult<Vec<DeviceFolder>> {
+    let root = match read_config(&app, &state).vaults_root {
+        Some(r) => PathBuf::from(r),
+        None => default_vaults_root(&app)?,
+    };
+    let mut out = child_folders(&root, None);
+    // On a desktop, Documents is the user's whole Documents folder, not ours.
+    if cfg!(mobile) {
+        if let Ok(docs) = app.path().document_dir() {
+            // When the vaults root IS Documents (or holds it), both walks see
+            // the same folders.
+            let seen: std::collections::HashSet<String> = out.iter().map(|f| f.path.clone()).collect();
+            out.extend(child_folders(&docs, Some(&root)).into_iter().filter(|f| !seen.contains(&f.path)));
+        }
+    }
+    Ok(out)
 }
 
 /// Native folder picker → open the chosen vault. Returns None if cancelled.
@@ -697,6 +769,41 @@ pub async fn remove_recent_vault(
     cfg.recent_vaults.retain(|r| r.path != path);
     if cfg.last_vault.as_deref() == Some(path.as_str()) {
         cfg.last_vault = None;
+    }
+    write_config(&app, &state, &cfg)
+}
+
+/// `path` with its `from` prefix swapped for `to`, when `path` is `from` or
+/// sits under it; `None` otherwise.
+fn remap_prefix(path: &str, from: &str, to: &str) -> Option<String> {
+    if path == from {
+        return Some(to.to_string());
+    }
+    let rest = path.strip_prefix(from)?;
+    rest.starts_with('/').then(|| format!("{to}{rest}"))
+}
+
+/// A folder picked from the Files app moved since the last launch (iOS
+/// resolves its saved access to the new place): point every saved path that
+/// named the old place, or a folder inside it, at the new one.
+#[tauri::command]
+pub async fn remap_vault_path(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    from: String,
+    to: String,
+) -> AppResult<()> {
+    let mut cfg = read_config(&app, &state);
+    let swap = |p: &mut String| {
+        if let Some(moved) = remap_prefix(p, &from, &to) {
+            *p = moved;
+        }
+    };
+    if let Some(p) = cfg.last_vault.as_mut() {
+        swap(p);
+    }
+    for r in cfg.recent_vaults.iter_mut() {
+        swap(&mut r.path);
     }
     write_config(&app, &state, &cfg)
 }
@@ -1901,7 +2008,7 @@ pub async fn list_graph_nodes(
 /// not dead code: that same fallback transport JSON-encodes the payload into a
 /// number array, and accepting both is what keeps it from turning into "saving
 /// silently stopped working".
-fn raw_frame<'a, M: serde::de::DeserializeOwned>(
+pub(crate) fn raw_frame<'a, M: serde::de::DeserializeOwned>(
     body: &'a tauri::ipc::InvokeBody,
 ) -> AppResult<(M, std::borrow::Cow<'a, [u8]>)> {
     use std::borrow::Cow;
@@ -2283,16 +2390,63 @@ mod container_tests {
 
     #[test]
     fn rebases_every_saved_path() {
+        let dir = tempfile::tempdir().unwrap();
+        let new = dir.path().join("Containers/Data/Application/0A01A72E-NEW");
+        std::fs::create_dir_all(new.join("Documents/v")).unwrap();
         let mut cfg = AppConfig {
             last_vault: Some(format!("{OLD}/Documents/v")),
             vaults_root: Some(format!("{OLD}/Documents/Noam Vaults")),
             recent_vaults: vec![RecentVault { path: format!("{OLD}/Documents/v"), name: "v".into(), opened_at: 1 }],
             ..Default::default()
         };
+        rebase_config_paths(&mut cfg, &new);
+        let new = new.to_string_lossy();
+        assert_eq!(cfg.vaults_root.as_deref(), Some(&*format!("{new}/Documents/Noam Vaults")));
+        assert_eq!(cfg.recent_vaults[0].path, format!("{new}/Documents/v"));
+        assert_eq!(cfg.last_vault.as_deref(), Some(&*format!("{new}/Documents/v")));
+    }
+
+    #[test]
+    fn leaves_a_missing_folder_alone_when_it_is_not_in_our_container_either() {
+        // Another app's folder after that app was reinstalled: the bookmark
+        // follows it, and `remap_vault_path` needs the old path to match.
+        let gone = format!("{OLD}/Documents/Their Vault");
+        let mut cfg = AppConfig {
+            last_vault: Some(gone.clone()),
+            recent_vaults: vec![RecentVault { path: gone.clone(), name: "v".into(), opened_at: 1 }],
+            ..Default::default()
+        };
         rebase_config_paths(&mut cfg, Path::new(NEW));
-        assert_eq!(cfg.vaults_root.as_deref(), Some(&*format!("{NEW}/Documents/Noam Vaults")));
-        assert_eq!(cfg.recent_vaults[0].path, format!("{NEW}/Documents/v"));
-        assert_eq!(cfg.last_vault.as_deref(), Some(&*format!("{NEW}/Documents/v")));
+        assert_eq!(cfg.last_vault.as_deref(), Some(gone.as_str()));
+        assert_eq!(cfg.recent_vaults[0].path, gone);
+    }
+
+    #[test]
+    fn leaves_a_folder_that_still_exists_alone() {
+        // A vault picked from another app's container: its path has an
+        // `/Application/<UUID>/` in it too, but it is reachable, so it stays.
+        let dir = tempfile::tempdir().unwrap();
+        let other = dir.path().join("Containers/Data/Application/OTHER-APP/Documents/Vault");
+        std::fs::create_dir_all(&other).unwrap();
+        let other = other.to_string_lossy().to_string();
+        let mut cfg = AppConfig {
+            last_vault: Some(other.clone()),
+            recent_vaults: vec![RecentVault { path: other.clone(), name: "Vault".into(), opened_at: 1 }],
+            ..Default::default()
+        };
+        rebase_config_paths(&mut cfg, Path::new(NEW));
+        assert_eq!(cfg.last_vault.as_deref(), Some(other.as_str()));
+        assert_eq!(cfg.recent_vaults[0].path, other);
+    }
+
+    #[test]
+    fn remaps_a_moved_folder_and_what_is_inside_it() {
+        let from = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Notes";
+        let to = "/private/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Archive/Notes";
+        assert_eq!(remap_prefix(from, from, to).as_deref(), Some(to));
+        assert_eq!(remap_prefix(&format!("{from}/Work"), from, to), Some(format!("{to}/Work")));
+        assert_eq!(remap_prefix(&format!("{from} 2"), from, to), None);
+        assert_eq!(remap_prefix("/elsewhere", from, to), None);
     }
 }
 
@@ -2771,6 +2925,27 @@ mod tests {
         // vault there would fail.
         std::fs::write(root.join("note"), "x").unwrap();
         assert_eq!(free_vault_dir(root, "note").unwrap(), root.join("note 2"));
+    }
+
+    /// iPhone's stand-in for a folder picker lists real folders only: no files,
+    /// no dot-folders, no symlinks, never the vaults root itself (it holds
+    /// vaults, it isn't one).
+    #[test]
+    fn child_folders_lists_visible_subfolders_by_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let docs = dir.path();
+        for d in ["work", "Noam Vaults", ".Trash", "Alpha"] {
+            std::fs::create_dir_all(docs.join(d)).unwrap();
+        }
+        std::fs::write(docs.join("loose.md"), "x").unwrap();
+        // The vaults root's `current` pointer is a symlink, never a vault.
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(docs.join("work"), docs.join("current")).unwrap();
+        let root = docs.join("Noam Vaults");
+        let names: Vec<String> =
+            child_folders(docs, Some(&root)).into_iter().map(|f| f.name).collect();
+        assert_eq!(names, vec!["Alpha", "work"]);
+        assert!(child_folders(&docs.join("missing"), None).is_empty());
     }
 
     /// `folder_exists` is what tells "bound folder moved" (rediscover) from

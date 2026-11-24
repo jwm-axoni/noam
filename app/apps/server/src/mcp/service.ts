@@ -28,6 +28,7 @@ import {
   KnowledgeQueryError,
   type KnowledgeQuery,
 } from "../knowledge/query.js";
+import { currentApproval, currentApprovalRevision } from "../approvals/store.js";
 import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
 import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./doc-writer.js";
@@ -553,6 +554,9 @@ export async function readNote(ctx: McpContext, docId: string) {
     throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   }
   const content = await ctx.docWriter.readContent(note.vault_id, docId);
+  const revision = revisionOf(content);
+  // Revision only: the approved text itself is `read_approved_note`'s to fetch.
+  const approvedRevision = await currentApprovalRevision(docId);
   return {
     docId,
     vaultId: note.vault_id,
@@ -563,7 +567,51 @@ export async function readNote(ctx: McpContext, docId: string) {
     content,
     // Hand back with `expectedRevision` on update/append/edit to refuse a write
     // against text that has since changed (#78).
-    revision: revisionOf(content),
+    revision,
+    // Whether THIS text is the approved one. `draft` = an approval exists but
+    // the live text has moved past it (fetch it with read_approved_note).
+    approval: {
+      status:
+        approvedRevision == null ? "none" : approvedRevision === revision ? "approved" : "draft",
+      approvedRevision,
+    },
+  };
+}
+
+/**
+ * The note's current APPROVED text (migration 029), or an explicit
+ * `status: "none"` with no content — never the live text as a stand-in.
+ *
+ * Same gate as `readNote`, so losing access to the note loses the approved
+ * snapshot too and an agent token's scope applies. The approved text comes from
+ * `note_approvals` and the live revision from the doc writer; the search index
+ * is never consulted, so a stale index cannot label draft text approved.
+ */
+export async function readApprovedNote(ctx: McpContext, docId: string) {
+  const note = await locateNote(ctx.auth, docId);
+  const perm = await mcpDocPermission(ctx.auth, docId);
+  if (perm === "none") {
+    throw new McpToolError("You do not have access to this note", { code: "forbidden" });
+  }
+  const liveRevision = revisionOf(await ctx.docWriter.readContent(note.vault_id, docId));
+  const approval = await currentApproval(docId);
+  const base = {
+    docId,
+    vaultId: note.vault_id,
+    title: note.title ?? relPathStem(note.rel_path),
+    relPath: note.rel_path,
+  };
+  if (!approval) return { ...base, status: "none" as const, liveRevision };
+  return {
+    ...base,
+    status: "approved" as const,
+    content: approval.content,
+    revision: approval.revision,
+    approvedAt: approval.approvedAt,
+    approvedBy: approval.approvedBy,
+    liveRevision,
+    // True when the live note has been edited since this approval.
+    liveChanged: liveRevision !== approval.revision,
   };
 }
 

@@ -1,4 +1,5 @@
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
+import type { NoteApprovalStatus } from "./approval/approvalCard";
 import type { Participant } from "./presence/participants";
 
 // The ONE typed HTTP boundary to the Noam server. Every `fetch`
@@ -530,6 +531,17 @@ export interface VaultDeleteResult {
   /** Set when the deleted vault carried a live subscription: the server told
    *  the provider to stop at the period end, and this is when that is. */
   subscription: { cancelAtPeriodEnd: boolean; currentPeriodEnd: string | null } | null;
+}
+
+export type { NoteApprovalStatus } from "./approval/approvalCard";
+
+/** What `POST /api/notes/:id/approvals` returns for a recorded approval. */
+export interface NoteApprovalReceipt {
+  id: number;
+  docId: string;
+  revision: string;
+  approvedAt: string;
+  approvedBy: string;
 }
 
 /** A rejected server response — carries the HTTP status for callers to branch on. */
@@ -1660,6 +1672,40 @@ export class ApiClient {
     const { data } = await this.request<{ ok: true; preRevertVersionId: number | null }>(
       "POST",
       `/api/notes/${encodeURIComponent(docId)}/versions/${encodeURIComponent(String(versionId))}/revert`,
+    );
+    return data;
+  }
+
+  // ---- Approvals ---------------------------------------------------------
+
+  /**
+   * A note's approval status for the Properties panel's Approval card. Needs
+   * read access (403 otherwise). `content: true` also returns the approved
+   * markdown, for the read-only "View approved" overlay.
+   */
+  async getNoteApproval(
+    docId: string,
+    opts: { content?: boolean } = {},
+  ): Promise<NoteApprovalStatus> {
+    const { data } = await this.request<NoteApprovalStatus>(
+      "GET",
+      `/api/notes/${encodeURIComponent(docId)}/approval`,
+      { query: { content: opts.content ? "1" : undefined } },
+    );
+    return data;
+  }
+
+  /**
+   * Approve the note's live text, but only if it still hashes to
+   * `expectedRevision` (sha256 hex of the UTF-8 markdown the reviewer is looking
+   * at). A mismatch is a 409 {@link ApiError} whose body carries
+   * `code: "revision_conflict"`; owner/admin only.
+   */
+  async approveNote(docId: string, expectedRevision: string): Promise<NoteApprovalReceipt> {
+    const { data } = await this.request<NoteApprovalReceipt>(
+      "POST",
+      `/api/notes/${encodeURIComponent(docId)}/approvals`,
+      { body: { expectedRevision } },
     );
     return data;
   }

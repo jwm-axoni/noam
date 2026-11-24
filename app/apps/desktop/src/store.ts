@@ -4,6 +4,7 @@
 // heavy lifting lives in lib/auth, lib/sync — the store just mirrors it for React.
 
 import { rebaseIntoContainer } from "./lib/containerPath";
+import { onMobileDevice } from "./lib/shellMode";
 import { create } from "zustand";
 import * as ipc from "./lib/ipc";
 import { bridgeManager } from "./lib/bridge";
@@ -369,7 +370,9 @@ interface AppStore {
   /** The open panel's versions, newest first. `null` = still loading. */
   noteVersions: NoteVersion[] | null;
   /** The version being hovered/previewed in the editor overlay (read-only). */
-  versionPreview: { versionId: number; content: string } | null;
+  /** `label` replaces the pill's "Viewing version from …" (the Approval card's
+   *  "View approved" reuses this overlay; its `versionId` is not a real version). */
+  versionPreview: { versionId: number; content: string; label?: string } | null;
   /** The active vault's checkpoints, newest first. `null` = unknown (not synced,
    *  or not fetched yet). */
   checkpoints: VaultCheckpoint[] | null;
@@ -770,13 +773,36 @@ export function readOrgVaults(): Record<string, string> {
  * Re-root every saved vault folder under this install's app container (iOS;
  * see lib/containerPath.ts). A no-op on desktop paths.
  */
-export function rebaseOrgVaults(container: string): void {
+export async function rebaseOrgVaults(
+  container: string,
+  exists: (path: string) => Promise<boolean> = (p) => ipc.folderExists(p).catch(() => false),
+): Promise<void> {
   const map = readOrgVaults();
   let changed = false;
   for (const [id, p] of Object.entries(map)) {
     const moved = rebaseIntoContainer(p, container);
-    if (moved) {
+    // Only a folder that really moved into our new container: one in another
+    // app's container (picked from Files) stays put, its bookmark follows it.
+    if (moved && !(await exists(p)) && (await exists(moved))) {
       map[id] = moved;
+      changed = true;
+    }
+  }
+  if (!changed) return;
+  try {
+    localStorage.setItem(ORG_VAULTS_KEY, JSON.stringify(map));
+  } catch {
+    /* quota/unavailable — mapping is a convenience only */
+  }
+}
+
+/** Point every vault bound to `from` (or a folder inside it) at `to`. */
+export function remapOrgVaultPaths(from: string, to: string): void {
+  const map = readOrgVaults();
+  let changed = false;
+  for (const [id, p] of Object.entries(map)) {
+    if (p === from || p.startsWith(from + "/")) {
+      map[id] = to + p.slice(from.length);
       changed = true;
     }
   }
@@ -3512,6 +3538,18 @@ export const useStore = create<AppStore>((set, get) => ({
     // disk. If it's the one open now, close it and drop to the empty state —
     // there's no server copy to fall back to, so we don't auto-switch elsewhere.
     await ipc.removeRecentVault(path);
+    // A folder picked from the Files app keeps a saved grant; let it go too,
+    // unless another vault still lives inside it (one created in a picked
+    // parent folder reaches its notes through that parent's grant).
+    if (onMobileDevice()) {
+      void (async () => {
+        const inside = (p: string) => p.startsWith(path + "/");
+        const recents = await ipc.getRecentVaults().catch(() => []);
+        if (recents.some((r) => inside(r.path))) return;
+        if (Object.values(readOrgVaults()).some(inside)) return;
+        await ipc.forgetExternalFolder(path);
+      })().catch(() => {});
+    }
     if (!get().syncEnabled && get().vault?.path === path) {
       get().closeLocalVault();
     }

@@ -45,6 +45,12 @@ once_cell = "1"
 # Security framework; swap/add features for other platforms later.
 keyring = { version = "3", features = ["apple-native"] }
 tauri-plugin-deep-link = "2.4.9"
+# Git blob ids for GitHub vault sync (`github.rs`): the same SHA-1 GitHub's tree
+# API reports, so an unchanged file is recognised without uploading it.
+sha1 = "0.10"
+# iPhone/iPad: open a vault folder from the Files app (iCloud Drive included)
+# and keep access to it across launches. Native only on iOS; a no-op elsewhere.
+tauri-plugin-folder-access = { path = "plugins/folder-access" }
 
 # The updater is desktop-only — gate it so mobile targets don't try to build it.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
@@ -53,6 +59,15 @@ tauri-plugin-updater = "2"
 # hard-deleting it — the on-disk `.md` files are the only copy of a local vault.
 # Desktop-only: the crate has no iOS/Android backend (and iOS has no trash).
 trash = "5"
+
+# GitHub device-flow sign-in (`github.rs`): github.com's OAuth endpoints send no
+# CORS headers, so those two POSTs can't come from the webview. Same reqwest +
+# rustls(ring) build the updater already pulls in on desktop, so no new TLS
+# stack there; on iOS it brings its own. Not Android: rustls-platform-verifier
+# needs JNI set-up there that nothing does yet.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+reqwest = { version = "0.13", default-features = false, features = ["json", "form", "rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-single-instance = { version = "2.4.3", features = ["deep-link"] }

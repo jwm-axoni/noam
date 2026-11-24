@@ -82,12 +82,42 @@ describe("MobileShell, compact (iPhone, folded Duo)", () => {
   it("starts on Home with the document, and no tab bar or duplicate vault name", async () => {
     await render("phone-compact");
     expect(host.querySelector("[data-document]")).not.toBeNull();
-    // Home's own title and the side panel's footer name the vault; the shell's
-    // top bar and the panel's head do not repeat it.
+    // Home's own title and the side panel's vault button name the vault; the
+    // shell's top bar and the panel's head do not repeat it.
     expect(host.querySelector(".mobile-drawer-title")).toBeNull();
-    expect(host.textContent).not.toContain("Noam Team");
+    expect(host.querySelector(".mobile-bar")?.textContent).not.toContain("Noam Team");
+    expect(host.querySelector(".mobile-drawer-head")?.textContent).not.toContain("Noam Team");
     expect(host.querySelector(".mobile-tabbar")).toBeNull();
     expect(mounted()).toEqual([]);
+  });
+
+  it("opens the profile sheet from the side panel, with Vaults one tap further", async () => {
+    await render("phone-compact");
+    await click("Open sidebar");
+    const profileButton = host.querySelector<HTMLButtonElement>(".mobile-vault-button")!;
+    expect(profileButton.textContent).toContain("Noam Team");
+    await act(async () => profileButton.click());
+    const profile = document.body.querySelector('[role="dialog"][aria-label="Profile"]');
+    expect(profile).not.toBeNull();
+    // The first page is short: account, current vault, Vaults.
+    expect(profile!.textContent).toContain("Current vault");
+    expect(profile!.textContent).toContain("Noam Team");
+    expect(profile!.textContent).not.toContain("Create a vault");
+    const vaultsRow = [...profile!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
+      b.textContent?.startsWith("Vaults"),
+    )!;
+    await act(async () => vaultsRow.click());
+    const vaults = document.body.querySelector('[role="dialog"][aria-label="Vaults"]');
+    expect(vaults).not.toBeNull();
+    // Every way in: new, an existing folder, a GitHub repo, and Settings.
+    expect(vaults!.textContent).toContain("Create a vault");
+    expect(vaults!.textContent).toContain("Open a folder");
+    expect(vaults!.textContent).toContain("Clone from GitHub");
+    expect(vaults!.textContent).toContain("Manage vaults");
+    await act(async () => vaults!.querySelector<HTMLButtonElement>('[aria-label="Back to profile"]')!.click());
+    expect(document.body.querySelector('[role="dialog"][aria-label="Profile"]')).not.toBeNull();
+    await act(async () => document.body.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Close"]')!.click());
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull();
   });
 
   it("opens Files in a side panel from the top-left button, with Search beside it", async () => {

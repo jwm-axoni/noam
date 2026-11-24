@@ -38,7 +38,15 @@ const AuthDialogLazy = lazy(() =>
  * still owns the Settings and sign-in dialogs; the vault menu reaches them
  * through the `noam:open-settings` event.
  */
-export function AccountMenu({ compact = false }: { compact?: boolean }) {
+export function AccountMenu({
+  compact = false,
+  headless = false,
+}: {
+  compact?: boolean;
+  /** Mount only the Settings and sign-in dialogs this component owns, with no
+   *  trigger: the phone's side panel puts a vault button where the bar was. */
+  headless?: boolean;
+}) {
   const authStatus = useStore((s) => s.authStatus);
   const session = useStore((s) => s.session);
   // See the guard on this component's own AuthDialog below.
@@ -151,6 +159,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
     // state: the name only, until the restore says who is signed in.
     return (
       <div className={`account-menu${compact ? " compact" : ""}`} ref={rootRef}>
+        {!headless && (
         <button
           ref={triggerRef}
           data-settings-return-focus
@@ -207,7 +216,8 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
             ›
           </span>
         </button>
-        {open && (
+        )}
+        {open && !headless && (
           <ViewportMenu
             anchorRef={triggerRef}
             menuRef={menuRef}
@@ -285,6 +295,7 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
 
   return (
     <div className={`account-menu${compact ? " compact" : ""}`} ref={rootRef}>
+      {!headless && (
       <button
         ref={triggerRef}
         data-settings-return-focus
@@ -315,8 +326,9 @@ export function AccountMenu({ compact = false }: { compact?: boolean }) {
           ›
         </span>
       </button>
+      )}
 
-      {open && (
+      {open && !headless && (
         <ViewportMenu
           anchorRef={triggerRef}
           menuRef={menuRef}
