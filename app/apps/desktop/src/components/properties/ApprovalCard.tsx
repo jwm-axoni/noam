@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  APPROVE_BLOCKED_HINT,
   APPROVE_LABEL,
   APPROVED_PREVIEW_ID,
   HIDE_APPROVED_LABEL,
@@ -27,6 +28,7 @@ export function ApprovalCardView({
   model,
   busy = false,
   viewing = false,
+  approveBlocked = false,
   error = null,
   onApprove,
   onToggleView,
@@ -34,6 +36,8 @@ export function ApprovalCardView({
   model: ApprovalCardModel;
   busy?: boolean;
   viewing?: boolean;
+  /** The editor shows a read-only overlay, so the live text is not what is on screen. */
+  approveBlocked?: boolean;
   error?: string | null;
   onApprove?: () => void;
   onToggleView?: () => void;
@@ -55,7 +59,13 @@ export function ApprovalCardView({
       {(model.showApprove || model.showViewApproved) && (
         <div className="approval-actions">
           {model.showApprove && (
-            <button type="button" className="primary sm" disabled={busy} onClick={onApprove}>
+            <button
+              type="button"
+              className="primary sm"
+              disabled={busy || approveBlocked}
+              title={approveBlocked ? APPROVE_BLOCKED_HINT : undefined}
+              onClick={onApprove}
+            >
               {APPROVE_LABEL}
             </button>
           )}
@@ -105,6 +115,10 @@ export function ApprovalCard({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const viewing = useStore((s) => s.versionPreview?.versionId === APPROVED_PREVIEW_ID);
+  // Any read-only overlay (the approved text, or a History version) covers the
+  // live editor. Approving then would bind the decision to text the reviewer
+  // is not looking at, so the action is off until the overlay is gone.
+  const previewing = useStore((s) => s.versionPreview != null);
   const docRef = useRef(docId);
   docRef.current = docId;
   const getTextRef = useRef(getText);
@@ -152,6 +166,7 @@ export function ApprovalCard({
   if (!status) return null;
 
   const approve = async () => {
+    if (useStore.getState().versionPreview != null) return;
     setBusy(true);
     setError(null);
     try {
@@ -200,6 +215,7 @@ export function ApprovalCard({
       model={approvalCardModel(status, editorRevision)}
       busy={busy}
       viewing={viewing}
+      approveBlocked={previewing}
       error={error}
       onApprove={() => void approve()}
       onToggleView={() => void toggleView()}

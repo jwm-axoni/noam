@@ -129,6 +129,23 @@ describe("ApprovalCard", () => {
     expect(host.querySelector(".approval-error")).toBeNull();
   });
 
+  it("Approve this revision is disabled and sends nothing while a read-only overlay covers the live text", async () => {
+    await render();
+    await act(async () => {
+      useStore.setState({ versionPreview: { versionId: 7, content: "an older version" } });
+    });
+    const approve = button("Approve this revision")!;
+    expect(approve.disabled).toBe(true);
+    await act(async () => approve.click());
+    await settle();
+    expect(api.approveNote).not.toHaveBeenCalled();
+
+    await act(async () => {
+      useStore.getState().clearVersionPreview();
+    });
+    expect(button("Approve this revision")!.disabled).toBe(false);
+  });
+
   it("a 409 shows the review-again message inline and reloads the status", async () => {
     await render();
     api.approveNote.mockRejectedValue(

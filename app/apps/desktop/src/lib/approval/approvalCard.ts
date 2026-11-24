@@ -35,6 +35,7 @@ export interface ApprovalCardModel {
 }
 
 export const APPROVE_LABEL = "Approve this revision";
+export const APPROVE_BLOCKED_HINT = "Close the read-only preview to approve the live text.";
 export const VIEW_APPROVED_LABEL = "View approved";
 export const HIDE_APPROVED_LABEL = "Hide approved";
 
