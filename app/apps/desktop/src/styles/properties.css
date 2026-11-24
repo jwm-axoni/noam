@@ -475,6 +475,108 @@
   font-size: var(--type-caption-size);
 }
 
+/* ---- Approval card (top of the dock panel) ---- */
+.approval-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin: var(--sp-1);
+  padding: var(--sp-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+
+.approval-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  max-width: 100%;
+  padding: 2px var(--sp-3);
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-medium);
+}
+
+.approval-chip-dot {
+  flex: 0 0 auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.approval-card.is-draft .approval-chip {
+  background: var(--warning-soft);
+  /* The token alone is too light for text on its own soft fill. */
+  color: color-mix(in srgb, var(--warning) 68%, var(--text-primary));
+}
+
+.approval-card.is-approved .approval-chip {
+  background: var(--success-soft);
+  color: color-mix(in srgb, var(--success) 68%, var(--text-primary));
+}
+
+.approval-meta {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--type-caption-size);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.approval-meta code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+.approval-error {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--type-caption-size);
+  line-height: 1.45;
+}
+
+.approval-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  max-width: 100%;
+}
+
+/* The app's shared `button.primary` / `button.secondary`, squared off and
+   sized for a narrow dock: pills this wide would not fit two to a row. */
+.approval-actions button.primary,
+.approval-actions button.secondary {
+  padding: var(--sp-1) var(--sp-2);
+  border-radius: var(--radius-sm);
+  font-size: var(--type-caption-size);
+  font-weight: var(--type-weight-medium);
+  white-space: nowrap;
+}
+
+.approval-actions button.secondary {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
+
+.approval-actions button.secondary:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+
+.approval-actions button.secondary[aria-pressed="true"] {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.approval-actions button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
 .properties-relationship-error {
   margin: 0;
   color: var(--error-text, var(--text-secondary));
