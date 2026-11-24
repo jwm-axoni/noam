@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "name": "noam",
+  "roots": [
+    "app/apps/server",
+    "app/apps/desktop",
+    "app/packages"
+  ],
+  "environments": [
+    "linux",
+    "macos"
+  ],
+  "toolchain": [
+    "node",
+    "pnpm",
+    "git",
+    "psql"
+  ],
+  "commands": {
+    "setup": "pnpm --dir app install --frozen-lockfile && pnpm --dir app/apps/server run migrate",
+    "build": null,
+    "test": "pnpm --dir app test",
+    "verify": "pnpm --dir app --filter server exec tsc --noEmit -p tsconfig.json && pnpm --dir app --filter desktop exec tsc --noEmit"
+  },
+  "feature_map": ".claude/skills/verify-noam/features",
+  "artifacts": [],
+  "ui_paths": [
+    "app/apps/desktop/src/components/*",
+    "app/apps/desktop/src/*.css",
+    "app/apps/desktop/src/*.tsx"
+  ]
+}
