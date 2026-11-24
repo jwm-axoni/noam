@@ -88,6 +88,26 @@ export function presenceUser(
   return { id: userId, name, color: colorForUser(userId), ...(status ? { status } : {}) };
 }
 
+/** This user's registry row as presence publishes it (`docSession.setParticipantIdentity`). */
+export interface ParticipantIdentity {
+  participantId: string;
+  name: string;
+  color: string;
+}
+
+/**
+ * The awareness `user` with the registry identity applied: the registry's
+ * participantId, name and color win over the account name and hash color.
+ * `null` keeps the base (no registry row known yet).
+ */
+export function withParticipantIdentity(
+  base: PresenceUser,
+  identity: ParticipantIdentity | null,
+): PresenceUser {
+  if (!identity) return base;
+  return { ...base, participantId: identity.participantId, name: identity.name, color: identity.color };
+}
+
 /**
  * The visual tone of a presence indicator — the shared vocabulary the account
  * avatar light and the note-roster rings both speak. It folds the four chosen

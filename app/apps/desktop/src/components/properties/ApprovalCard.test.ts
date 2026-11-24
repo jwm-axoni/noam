@@ -189,6 +189,48 @@ describe("ApprovalCard", () => {
     expect(button("View approved")).not.toBeNull();
   });
 
+  it("a View approved answer that lands after the card unmounted writes no preview", async () => {
+    await render();
+    let answer!: (s: NoteApprovalStatus) => void;
+    api.getNoteApproval.mockImplementation(
+      () => new Promise<NoteApprovalStatus>((resolve) => (answer = resolve)),
+    );
+    await act(async () => button("View approved")!.click());
+    await act(async () => root.unmount());
+    await act(async () => answer({ ...draft, content: APPROVED_TEXT }));
+    await settle();
+    expect(useStore.getState().versionPreview).toBeNull();
+    // afterEach unmounts again; give it a fresh root to unmount.
+    root = createRoot(host);
+  });
+
+  it("a View approved answer that lands after a switch away and back to the note writes no preview", async () => {
+    await render();
+    let answer!: (s: NoteApprovalStatus) => void;
+    api.getNoteApproval.mockImplementationOnce(
+      () => new Promise<NoteApprovalStatus>((resolve) => (answer = resolve)),
+    );
+    await act(async () => button("View approved")!.click());
+    const show = async (docId: string) =>
+      act(async () => {
+        root.render(
+          createElement(ApprovalCard, {
+            docId,
+            getText: () => TEXT,
+            textRevision: 1,
+            api: api as unknown as ApprovalApi,
+          }),
+        );
+      });
+    // The same docId comes back, so a docId comparison alone cannot tell.
+    await show("doc-2");
+    await show("doc-1");
+    await settle();
+    await act(async () => answer({ ...draft, content: APPROVED_TEXT }));
+    await settle();
+    expect(useStore.getState().versionPreview).toBeNull();
+  });
+
   it("renders nothing when the server refuses the status read", async () => {
     api.getNoteApproval.mockRejectedValue(new ApiError(403, "You do not have access to this note"));
     await render();

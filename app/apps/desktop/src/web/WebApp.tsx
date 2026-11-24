@@ -3,7 +3,11 @@ import { ApiClient, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
 import "./web.css";
-import { ReadOnlyNote } from "./ReadOnlyNote";
+import { cacheActionForSession, clearAllDocCache, clearOtherUsersDocCache, indexedDbBackend, type DocCacheBackend } from "./docCache";
+import { LiveNote } from "./LiveNote";
+import type { ParticipantIdentity } from "../lib/presence/color";
+import { presenceV1Enabled } from "../lib/presence/flag";
+import type { Participant } from "../lib/presence/participants";
 import {
   browserStorage,
   decideEntry,
@@ -56,14 +60,25 @@ export function WebApp() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  // The offline copy of opened notes (IndexedDB, one per browser profile).
+  const cache = useMemo(() => indexedDbBackend(), []);
+
   useEffect(() => {
     let cancelled = false;
-    api
-      .getSession()
-      .catch(() => null)
-      .then((s) => {
+    api.getSession().then(
+      (s) => {
+        // Only a CONFIRMED answer touches the cache: signed out → nothing kept;
+        // signed in → nobody else's notes kept. A failed check (below) is not
+        // a sign-out, so it never wipes edits still waiting to reach the server.
+        const plan = cacheActionForSession(s);
+        if (plan.action === "clear-all") void clearAllDocCache(cache).catch(() => {});
+        else if (plan.action === "keep-user") void clearOtherUsersDocCache(cache, plan.userId).catch(() => {});
         if (!cancelled) setSession(s);
-      });
+      },
+      () => {
+        if (!cancelled) setSession(null);
+      },
+    );
     return () => {
       cancelled = true;
     };
@@ -78,8 +93,10 @@ export function WebApp() {
 
   if (!entry || entry.action === "redirect") return <div className="booting">Loading…</div>;
   if (entry.action === "sign-in") return <WebSignIn api={api} next={entry.next} />;
-  return <WebWorkspace api={api} session={session!} route={route} navigate={navigate} />;
+  return <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} />;
 }
+
+const NO_PARTICIPANTS: Participant[] = [];
 
 type Landing =
   | { status: "loading" }
@@ -90,11 +107,13 @@ type Landing =
 
 function WebWorkspace({
   api,
+  cache,
   session,
   route,
   navigate,
 }: {
   api: ApiClient;
+  cache: DocCacheBackend;
   session: SessionInfo;
   route: WebRoute;
   navigate: (to: string, replace?: boolean) => void;
@@ -142,6 +161,30 @@ function WebWorkspace({
   }, [api, openVaultId, decision?.action]);
 
   const open = landing.status === "open" ? landing : null;
+
+  // The vault's participant registry, for registry names/colours on carets
+  // (as the desktop store's `participants` + `selfParticipantId`).
+  const orgId = open?.vault.organizationId ?? null;
+  const [registry, setRegistry] = useState<{ orgId: string; participants: Participant[]; self: string | null } | null>(
+    null,
+  );
+  useEffect(() => {
+    if (!orgId) return;
+    let cancelled = false;
+    api.listParticipants(orgId).then(
+      (r) => !cancelled && setRegistry({ orgId, ...r }),
+      (e) => console.warn("[presence] participants fetch failed", e),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId]);
+  const participants = registry && registry.orgId === orgId ? registry.participants : NO_PARTICIPANTS;
+  const identity = useMemo<ParticipantIdentity | null>(() => {
+    if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
+    const self = registry.participants.find((p) => p.id === registry.self);
+    return self ? { participantId: self.id, name: self.displayName, color: self.color } : null;
+  }, [registry, orgId]);
   const note = open && wantedDocId ? findNote(open.tree, wantedDocId) : null;
 
   // A vault with no note in the URL (or a stale last note): show its first one.
@@ -195,9 +238,14 @@ function WebWorkspace({
         <main className="main web-main">
           <div className="editor-wrap">
             {note ? (
-              <ReadOnlyNote
+              <LiveNote
                 key={note.docId}
                 api={api}
+                cache={cache}
+                userId={userId}
+                userName={session.user.name}
+                identity={identity}
+                participants={participants}
                 vaultId={vault.id}
                 docId={note.docId}
                 title={note.label}

@@ -1,15 +1,23 @@
-// Browser end-to-end for the server-hosted web app (W2).
+// Browser end-to-end for the server-hosted web app (W2 + W3).
 //
 //   pnpm --filter desktop e2e:web      (builds dist-web first, then runs this)
 //
-// 1. Seeds a scratch database (WIPES it): one user, the "Team Handbook" vault
-//    and two notes whose text lives in Yjs updates (server `scripts/web-e2e-seed.ts`).
+// 1. Seeds a scratch database (WIPES it): the owner, a writer and a viewer of
+//    the "Team Handbook" vault and two notes whose text lives in Yjs updates
+//    (server `scripts/web-e2e-seed.ts`).
 // 2. Starts the real server (`src/index.ts`) with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium: `/` → /sign-in; sign in by email/password →
-//    first note; the tree lists both notes; clicking the second opens it
-//    read-only with its text; typing changes nothing (and the server receives
-//    no doc update); `/` reopens the last note; reload keeps session + note;
+//    first note; the tree lists both notes; clicking the second opens it with
+//    its text; `/` reopens the last note; reload keeps session + note;
 //    clicking the `[[Onboarding checklist]]` wikilink opens that note.
+//    W3, live editing: the writer opens the same note in a second context;
+//    owner's typing reaches the writer and the server's stored updates grow;
+//    the writer's caret + name show for the owner; reload keeps the text; the
+//    note paints from the IndexedDB cache with /sync blocked; edits typed
+//    while offline reach the writer on reconnect; the viewer (view-only) sees
+//    a read-only note, typing changes nothing and the server receives no doc
+//    update; downgrading the writer mid-session (a lock, which kicks the doc
+//    in-band) turns their open editor read-only; signing out clears the cache.
 //    Plus two checks against the live server: a cross-origin cookie POST is
 //    refused, and the landing step refuses an external redirect.
 // Fails on any uncaught page error or console error.
@@ -17,7 +25,7 @@
 // Needs the `playwright` devDependency (pinned to 1.63.0) and its Chromium:
 // on a fresh machine run `pnpm exec playwright install chromium` once.
 //
-// Env: DATABASE_URL (default the W2 scratch db), WEB_E2E_PORT (4310),
+// Env: DATABASE_URL (default the W3 scratch db), WEB_E2E_PORT (4310),
 // WEB_E2E_SHOTS (screenshot dir, default /mnt/project-files/noam/mockups).
 
 import { spawn, spawnSync } from "node:child_process";
@@ -34,7 +42,7 @@ const serverDir = join(desktopDir, "..", "server");
 const serverRequire = createRequire(join(serverDir, "package.json"));
 const pg = serverRequire("pg");
 
-const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_w2";
+const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_w3";
 const PORT = Number(process.env.WEB_E2E_PORT || 4310);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const SHOTS = process.env.WEB_E2E_SHOTS || "/mnt/project-files/noam/mockups";
@@ -118,6 +126,7 @@ try {
 
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  const A_context = () => context;
   const page = await context.newPage();
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   page.on("console", (msg) => {
@@ -169,21 +178,12 @@ try {
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(SHOTS, "w2-built-note.png") });
 
-  // The second note opens read-only with its text.
-  const before = await updateCount([first.docId, second.docId]);
+  // The second note opens with its text (editable for the owner since W3; the
+  // read-only checks run as the viewer below).
   await page.locator(".web-tree .tree-row", { hasText: "Welcome" }).click();
   await page.waitForURL(`${ORIGIN}/v/${seed.orgSlug}/n/${second.docId}`, { timeout: 15000 });
   await waitForText("Welcome to the team handbook.");
   check("clicking the second note opens it with its text", (await cmText()).includes("browse the rest at your own pace"));
-  const editable = await page.locator(".web-note .cm-content").getAttribute("contenteditable");
-  check("the note is read-only (contenteditable=false)", editable === "false", `contenteditable=${editable}`);
-  await page.locator(".web-note .cm-content").click();
-  await page.keyboard.type("SHOULD-NOT-APPEAR");
-  await page.keyboard.press("Enter");
-  await page.waitForTimeout(1500);
-  check("typing does not change the note", !(await cmText()).includes("SHOULD-NOT-APPEAR"));
-  const after = await updateCount([first.docId, second.docId]);
-  check("the server received no doc update from the browser", after === before, `stored rows before=${before} after=${after}`);
 
   // `/` goes back to the LAST note (localStorage, per user), not the first.
   await page.goto(`${ORIGIN}/`, { waitUntil: "load" });
@@ -224,6 +224,200 @@ try {
   const stillIn = await fetch(`${ORIGIN}/api/vaults`, { headers: { cookie: cookieHeader } });
   check("session still valid after the refused POST", stillIn.status === 200);
 
+  // ---- W3: live editing ------------------------------------------------
+  const watch = (pg, who) => {
+    pg.on("pageerror", (err) => problems.push(`[${who}] pageerror: ${err.stack || err.message}`));
+    pg.on("console", (msg) => {
+      if (msg.type() === "error") problems.push(`[${who}] console.error: ${msg.text()}`);
+    });
+  };
+  const contentOf = (pg) => pg.locator(".web-note .cm-content");
+  const textOf = async (pg) => (await contentOf(pg).textContent()) ?? "";
+  const waitIn = (pg, fragment, timeout = 15000) =>
+    pg.waitForFunction(
+      (f) => (document.querySelector(".web-note .cm-content")?.textContent ?? "").includes(f),
+      fragment,
+      { timeout },
+    );
+  const waitEditable = (pg, value, timeout = 15000) =>
+    pg.waitForFunction(
+      (v) => document.querySelector(".web-note .cm-content")?.getAttribute("contenteditable") === v,
+      value,
+      { timeout },
+    );
+  const typeAtEnd = async (pg, text) => {
+    await contentOf(pg).click();
+    await pg.keyboard.press("Control+End");
+    await pg.keyboard.type(text);
+  };
+  async function signedInContext(who, email, password) {
+    const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+    const pg = await ctx.newPage();
+    watch(pg, who);
+    await pg.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
+    await pg.getByLabel("Email").fill(email);
+    await pg.getByLabel("Password").fill(password);
+    await pg.getByRole("button", { name: "Sign in" }).click();
+    await pg.waitForURL(/\/v\//, { timeout: 15000 });
+    return { ctx, pg };
+  }
+  const noteUrl = `${ORIGIN}/v/${seed.orgSlug}/n/${first.docId}`;
+
+  // The owner (context A) is on the first note already; it is editable.
+  const pageA = page;
+  await waitEditable(pageA, "true");
+  check("owner's note is editable (contenteditable=true)", true);
+
+  // Context B: the writer, a different user with edit access, on the same note.
+  const B = await signedInContext("B", seed.writer.email, seed.writer.password);
+  const pageB = B.pg;
+  if (new URL(pageB.url()).pathname !== `/v/${seed.orgSlug}/n/${first.docId}`) await pageB.goto(noteUrl);
+  await waitIn(pageB, "Your first week");
+  await waitEditable(pageB, "true");
+  check("writer opens the same note, editable, in a second browser context", true);
+
+  // A types; B sees it within a few seconds; the server stores more updates.
+  const storedBefore = await updateCount([first.docId]);
+  await typeAtEnd(pageA, "Typed in context A.");
+  const t0 = Date.now();
+  await waitIn(pageB, "Typed in context A.", 5000);
+  check("A's typing appears in B within 5 s", true, `${Date.now() - t0} ms`);
+  await pageA.waitForTimeout(800);
+  const storedAfter = await updateCount([first.docId]);
+  check("the server's stored updates grew", storedAfter > storedBefore, `rows ${storedBefore} → ${storedAfter}`);
+
+  // B's caret + name label show in A, in the registry colour.
+  await contentOf(pageB).click();
+  await pageB.keyboard.press("Control+End");
+  await pageB.keyboard.press("Shift+ArrowLeft");
+  const label = pageA.locator(".web-note .cm-remoteCaret-label", { hasText: seed.writer.name });
+  await label.waitFor({ timeout: 10000 });
+  check("B's caret and name label show in A", (await label.count()) === 1, await label.innerText());
+  const participants = await db.query(
+    `SELECT color FROM participants WHERE organization_id = $1 AND user_id = $2`,
+    [seed.orgId, seed.writer.userId],
+  );
+  const labelColor = await label.evaluate((el) => getComputedStyle(el).backgroundColor);
+  const hex = participants.rows[0]?.color ?? "";
+  const rgb = hex ? `rgb(${parseInt(hex.slice(1, 3), 16)}, ${parseInt(hex.slice(3, 5), 16)}, ${parseInt(hex.slice(5, 7), 16)})` : "";
+  check("…tinted with B's registry colour", labelColor === rgb, `${labelColor} vs ${hex}`);
+  const labelOnB = pageB.locator(".web-note .cm-remoteCaret-label", { hasText: "Sample Reader" });
+  await contentOf(pageA).click();
+  await pageA.keyboard.press("Control+Home");
+  await pageA.keyboard.press("End");
+  await labelOnB.waitFor({ timeout: 10000 });
+  check("A's caret and name label show in B", (await labelOnB.count()) === 1);
+  await pageA.waitForTimeout(500);
+  await pageA.screenshot({ path: join(SHOTS, "w3-built-collab.png") });
+  await pageB.screenshot({ path: join(SHOTS, "w3-built-collab-b.png") });
+
+  // Reload A: the text persists.
+  await pageA.reload({ waitUntil: "load" });
+  await waitIn(pageA, "Typed in context A.");
+  check("reload A: the typed text persists", true);
+
+  // Reopen with /sync unreachable: the note paints from the IndexedDB cache.
+  const cached = await A_context().newPage();
+  watch(cached, "A-cache");
+  await cached.routeWebSocket(/\/sync/, () => {
+    /* never connect to the server */
+  });
+  await cached.goto(noteUrl, { waitUntil: "load" });
+  await waitIn(cached, "Typed in context A.", 10000);
+  check("with /sync blocked, the note still paints its latest text (from the cache)", true);
+  await cached.close();
+
+  // Offline in A: type, B must not see it; back online: it reaches B.
+  await waitEditable(pageA, "true");
+  await A_context().setOffline(true);
+  await pageA.waitForTimeout(1500);
+  await typeAtEnd(pageA, " Typed while offline.");
+  await pageA.waitForTimeout(2500);
+  check("while A is offline, B does not get the edit", !(await textOf(pageB)).includes("Typed while offline."));
+  await A_context().setOffline(false);
+  const t1 = Date.now();
+  await waitIn(pageB, "Typed while offline.", 30000);
+  check("back online, A's offline edit reaches B", true, `${Date.now() - t1} ms after reconnect`);
+
+  // Context C: the viewer (view-only) — W2's read-only checks, as that user.
+  const C = await signedInContext("C", seed.viewer.email, seed.viewer.password);
+  const pageC = C.pg;
+  if (new URL(pageC.url()).pathname !== `/v/${seed.orgSlug}/n/${first.docId}`) await pageC.goto(noteUrl);
+  await waitIn(pageC, "Typed while offline.");
+  await pageC.waitForTimeout(1000);
+  const viewEditable = await contentOf(pageC).getAttribute("contenteditable");
+  check("the viewer's note is read-only (contenteditable=false)", viewEditable === "false", `contenteditable=${viewEditable}`);
+  const viewBefore = await updateCount([first.docId, second.docId]);
+  await contentOf(pageC).click();
+  await pageC.keyboard.type("SHOULD-NOT-APPEAR");
+  await pageC.keyboard.press("Enter");
+  await pageC.waitForTimeout(1500);
+  check("viewer typing does not change the note", !(await textOf(pageC)).includes("SHOULD-NOT-APPEAR"));
+  check("…nor anyone else's copy", !(await textOf(pageA)).includes("SHOULD-NOT-APPEAR"));
+  const viewAfter = await updateCount([first.docId, second.docId]);
+  check("the server received no doc update from the viewer", viewAfter === viewBefore, `stored rows before=${viewBefore} after=${viewAfter}`);
+
+  // Downgrade B mid-session: the owner locks the note for B, which kicks the
+  // doc in-band (`disconnectDoc`); B's editor must re-mint and go read-only.
+  const ownerCookie = (await A_context().cookies(ORIGIN)).map((c) => `${c.name}=${c.value}`).join("; ");
+  const lock = await fetch(`${ORIGIN}/api/shares`, {
+    method: "POST",
+    headers: { cookie: ownerCookie, origin: ORIGIN, "content-type": "application/json" },
+    body: JSON.stringify({
+      resourceType: "file",
+      resourceId: first.docId,
+      principalType: "user",
+      principalId: seed.writer.userId,
+      permission: "locked",
+    }),
+  });
+  check("owner locks the note for the writer", lock.status === 200 || lock.status === 201, `status ${lock.status}`);
+  const t2 = Date.now();
+  await waitEditable(pageB, "false", 15000);
+  check("the writer's open editor goes read-only after the downgrade", true, `${Date.now() - t2} ms`);
+  const downBefore = await updateCount([first.docId]);
+  await contentOf(pageB).click();
+  await pageB.keyboard.type("DOWNGRADED-TYPING");
+  await pageB.waitForTimeout(1500);
+  check("…and typing there changes nothing", !(await textOf(pageB)).includes("DOWNGRADED-TYPING"));
+  check("…and the server received no doc update", (await updateCount([first.docId])) === downBefore);
+  await typeAtEnd(pageA, " After the lock.");
+  await waitIn(pageB, "After the lock.", 10000);
+  check("…while the downgraded writer still receives live edits", true);
+
+  // Signing out clears the browser's cache.
+  const cacheKeys = (pg) =>
+    pg.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const r = indexedDB.open("noam-web-cache", 1);
+          r.onupgradeneeded = () => {
+            if (!r.result.objectStoreNames.contains("docs")) r.result.createObjectStore("docs");
+          };
+          r.onsuccess = () => {
+            const q = r.result.transaction("docs", "readonly").objectStore("docs").getAllKeys();
+            q.onsuccess = () => {
+              r.result.close();
+              resolve(q.result.map(String));
+            };
+          };
+        }),
+    );
+  const keysBefore = await cacheKeys(pageC);
+  check("the viewer's browser holds a cached copy", keysBefore.length > 0, JSON.stringify(keysBefore));
+  const signOut = await pageC.evaluate(async () => {
+    const r = await fetch("/api/auth/sign-out", { method: "POST", headers: { "content-type": "application/json" }, body: "{}" });
+    return r.status;
+  });
+  await pageC.goto(`${ORIGIN}/`, { waitUntil: "load" });
+  await pageC.waitForURL(/\/sign-in/, { timeout: 15000 });
+  await pageC.waitForTimeout(500);
+  const keysAfter = await cacheKeys(pageC);
+  check("after sign-out the cache is empty", signOut === 200 && keysAfter.length === 0, `sign-out ${signOut}, keys ${JSON.stringify(keysAfter)}`);
+
+  await B.ctx.close();
+  await C.ctx.close();
+
   if (problems.length) {
     console.error(`FAIL: ${problems.length} page/console problem(s)`);
     for (const p of problems) console.error(`  ${p}`);
@@ -232,7 +426,9 @@ try {
     console.log("PASS: no uncaught page errors, no console errors");
   }
   console.log(`${results.filter((r) => r.ok).length}/${results.length} checks passed`);
-  console.log(`screenshots: ${join(SHOTS, "w2-built-signin.png")} ${join(SHOTS, "w2-built-note.png")}`);
+  console.log(
+    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png"].map((f) => join(SHOTS, f)).join(" ")}`,
+  );
 } catch (err) {
   console.error(err);
   if (problems.length) for (const p of problems) console.error(`  ${p}`);
