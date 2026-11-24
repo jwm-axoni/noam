@@ -11,6 +11,7 @@ import {
   type SubmenuOptions,
 } from "@tauri-apps/api/menu";
 import { platformClass } from "../lib/platform";
+import { platformKind } from "../lib/platform/current";
 import {
   MENU_ACTION_EVENT,
   type MenuActionId,
@@ -44,6 +45,8 @@ let installed = false;
 export async function installNativeMenu(): Promise<void> {
   if (installed) return;
   installed = true;
+  // A browser tab has no native menu bar; the in-page shortcuts still work.
+  if (platformKind() !== "desktop") return;
   try {
     const platform = platformClass();
     // iOS has no menu bar; its commands live in the phone shell.

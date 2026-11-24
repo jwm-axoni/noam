@@ -974,7 +974,9 @@ export default function App() {
           void useStore.getState().refreshTitles();
         }
       } catch (e) {
-        console.error("auto-reopen failed", e);
+        // The web build has no disk vault to reopen: that is the empty state,
+        // not a failure. Desktop never raises this error.
+        if (!ipc.isPlatformUnsupported(e)) console.error("auto-reopen failed", e);
       } finally {
         // The tree is in the store; NOTHING below this line may gate the paint.
         setOpeningLastVault(false);
