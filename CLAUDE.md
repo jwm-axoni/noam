@@ -390,7 +390,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   frame; only a HUMAN deactivation broadcasts it), and marks the disconnect frame `gone: true`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/move_note/delete_note` (15; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/move_note/delete_note` (16; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -403,6 +403,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   registry routes so the two surfaces cannot drift.
   Token = `mcp_…` minted from desktop Vault Settings → MCP; scoped to one (user, vault), gated by
   the **same** per-file ACL. Only a sha256 hash is stored.
+- `approvals/store.ts` + `http/routes/approvals.ts` — **note approvals** (migration 029). `note_approvals`
+  is append-only and is the only source of "approved": a note's current approval is its newest row, which
+  holds the approved markdown and its `revision` (sha256, same as `read_note`'s). It is its own table so
+  version pruning (50 per note) and Yjs compaction never touch it. `POST /api/notes/:id/approvals
+  { expectedRevision }` (session; org owner/admin whose `effectivePermission` is not `none`, a plain
+  member gets 403) stores the LIVE text only if it still hashes to `expectedRevision`, else 409
+  `revision_conflict` + `currentRevision` and no row. MCP `read_approved_note` (same gate, audit and read
+  budget as `read_note`) returns that text, or `status: "none"` with no content, never the live text; it
+  reads `note_approvals` and the doc writer, never `note_index`. `read_note` adds
+  `approval: { status: approved | draft | none, approvedRevision }` for the live text it returns. No
+  desktop UI yet.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.

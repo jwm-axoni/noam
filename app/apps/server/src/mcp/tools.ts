@@ -11,6 +11,7 @@ import {
   listVaults,
   moveFolderTool,
   moveNoteTool,
+  readApprovedNote,
   readNote,
   queryKnowledgeTool,
   searchNotes,
@@ -255,7 +256,7 @@ export const TOOLS: McpTool[] = [
   {
     name: "read_note",
     description:
-      "Read a note's full markdown content by its docId. Also returns its `revision` — pass it as expectedRevision to update_note / append_note / edit_note so a write is refused if the note changed in between.",
+      "Read a note's full markdown content by its docId. Also returns its `revision` — pass it as expectedRevision to update_note / append_note / edit_note so a write is refused if the note changed in between. `approval.status` says whether this live text is the approved one (approved), has moved past an approval (draft), or was never approved (none).",
     inputSchema: {
       type: "object",
       properties: { docId: S("Note docId from list_notes or search_notes") },
@@ -264,6 +265,19 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { readOnlyHint: true },
     handler: (ctx, a) => readNote(ctx, reqStr(a, "docId")),
+  },
+  {
+    name: "read_approved_note",
+    description:
+      "Read a note's APPROVED text: the exact content a vault owner/admin approved, with its `revision`, when and by whom, plus `liveRevision` and `liveChanged` (the live note has been edited since). Returns status \"none\" with no content when the note has never been approved; it never falls back to the live text (use read_note for that).",
+    inputSchema: {
+      type: "object",
+      properties: { docId: S("Note docId from list_notes, search_notes or query_knowledge") },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => readApprovedNote(ctx, reqStr(a, "docId")),
   },
   {
     name: "search_notes",

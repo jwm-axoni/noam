@@ -22,6 +22,7 @@ import { graphRoutes } from "./routes/graph.js";
 import { createMcpRoutes } from "./routes/mcp.js";
 import { createRepairRoutes } from "./routes/repair.js";
 import { createVersionRoutes } from "./routes/versions.js";
+import { createApprovalRoutes } from "./routes/approvals.js";
 import { createBillingRoutes } from "./routes/billing.js";
 import { PolarBillingProvider } from "../billing/polar.js";
 import type { BillingProvider } from "../billing/provider.js";
@@ -116,6 +117,7 @@ function allowedOrigins(): string[] {
  *  - /api/{vaults,folders,notes,files} → registry
  *  - /api/vaults/:id/blobs, /api/blobs/:id → attachment blob store
  *  - /api/notes/:id/versions, /api/vaults/:id/checkpoints → version history
+ *  - /api/notes/:id/approvals → approve the live text at an expected revision (owner/admin)
  *  - /api/shares → folder/file ACL management
  *  - /api/notes/:docId/public-link → mint/inspect/revoke a public note link
  *  - /p/:token → public read-only note page (no auth; token is the capability)
@@ -232,6 +234,7 @@ export function createApp(deps: AppDeps): Hono {
       onRegistryChanged: deps.onRegistryChanged,
     }),
   );
+  app.route("/api", createApprovalRoutes({ docWriter: deps.docWriter }));
   app.route("/api", createRepairRoutes({ evictDoc: deps.evictDoc }));
   app.route("/api", createShareRoutes(deps));
   app.route("/api", publicLinkApiRoutes);
