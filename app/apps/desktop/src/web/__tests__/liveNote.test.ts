@@ -14,12 +14,15 @@ type Handlers = {
   onSynced?: () => void;
   onClose?: (p: { event: { code: number } }) => void;
   onStatus?: (p: { status: string }) => void;
+  onAuthenticationFailed?: (p: { reason?: string }) => void;
 };
 
 const fake = vi.hoisted(() => ({
   handlers: null as Handlers | null,
   connects: 0,
   disconnectListener: null as (() => void) | null,
+  /** WebSocket.readyState the fake reports: 1 = OPEN (an in-band kick), 3 = CLOSED (network loss). */
+  readyState: 1,
 }));
 
 vi.mock("@hocuspocus/provider", () => {
@@ -33,7 +36,9 @@ vi.mock("@hocuspocus/provider", () => {
         // The socket stays OPEN through an in-band kick: that is what tells it
         // apart from a real disconnect.
         status: "connected",
-        webSocket: { readyState: 1, OPEN: 1 },
+        get webSocket() {
+          return { readyState: fake.readyState, OPEN: 1 };
+        },
         connect: () => {
           fake.connects++;
         },
@@ -62,7 +67,17 @@ vi.mock("@hocuspocus/provider", () => {
 
 import { ApiClient } from "../../lib/api";
 import type { SyncStatus } from "../../lib/sync/syncManager";
-import { createWebDocSync, decideWebSeed, liveLoadState, nextGrant, type WebGrant } from "../liveNote";
+import { DocCacheBinding, docCacheKey, memoryBackend } from "../docCache";
+import {
+  applyGrantToCache,
+  createWebDocSync,
+  grantBound,
+  grantEditable,
+  grantOnRecheck,
+  liveLoadState,
+  nextGrant,
+  type WebGrant,
+} from "../liveNote";
 
 /** A cookie-session ApiClient whose sync-token mints answer from `replies`, in order. */
 function cookieApi(replies: Array<{ status: number; body: unknown }>) {
@@ -93,6 +108,9 @@ function open(replies: Array<{ status: number; body: unknown }>) {
       statuses.push(s);
       grant = nextGrant(grant, s, sync.readOnly);
     },
+    onAccessRecheck: () => {
+      grant = grantOnRecheck(grant);
+    },
   });
   return { sync, calls, statuses, grant: () => grant };
 }
@@ -104,6 +122,7 @@ beforeEach(() => {
   fake.handlers = null;
   fake.connects = 0;
   fake.disconnectListener = null;
+  fake.readyState = 1;
 });
 
 describe("web provider setup", () => {
@@ -159,6 +178,11 @@ describe("in-band kick (share downgraded mid-session)", () => {
 
     // The server's `disconnectDoc`: a Close message, the WebSocket stays open.
     fake.handlers!.onClose!({ event: { code: 1000 } });
+    // Locked at once, before the re-mint answers: no keystroke lands in the gap.
+    expect(s.grant()).toBe("rechecking");
+    expect(grantEditable(s.grant())).toBe(false);
+    fake.handlers!.onStatus!({ status: "connecting" });
+    expect(s.grant()).toBe("rechecking");
     expect(fake.connects).toBe(1);
     // The provider asks for a token for that reconnect: a NEW mint.
     expect(await fake.handlers!.token()).toBe("tok-view");
@@ -200,11 +224,95 @@ describe("liveLoadState", () => {
   });
 });
 
-describe("decideWebSeed (the split-brain rule on web)", () => {
-  it("waits for the server, then never seeds: the browser has no file to seed from", () => {
-    expect(decideWebSeed(false, true).action).toBe("wait-for-server");
-    expect(decideWebSeed(false, false).action).toBe("wait-for-server");
-    expect(decideWebSeed(true, true).action).toBe("no-seed");
-    expect(decideWebSeed(true, false).action).toBe("no-seed");
+describe("after a kick the editor is locked until the re-mint answers; a network loss is not a kick", () => {
+  it("a kick whose re-mint still grants edit unlocks once the new connection syncs", async () => {
+    const s = open([edit, edit]);
+    await fake.handlers!.token();
+    fake.handlers!.onSynced!();
+    fake.handlers!.onClose!({ event: { code: 1000 } });
+    expect(s.grant()).toBe("rechecking");
+    await fake.handlers!.token();
+    expect(s.grant()).toBe("rechecking"); // a minted token is not yet a synced connection
+    fake.handlers!.onStatus!({ status: "connecting" });
+    fake.handlers!.onSynced!();
+    expect(s.grant()).toBe("edit");
+  });
+
+  it("a refused token is a recheck too", async () => {
+    const s = open([edit]);
+    await fake.handlers!.token();
+    fake.handlers!.onSynced!();
+    fake.handlers!.onAuthenticationFailed!({ reason: "permission-denied" });
+    expect(s.grant()).toBe("rechecking");
+  });
+
+  it("refreshAccess (an ACL announcement) is a recheck too", async () => {
+    const s = open([edit]);
+    await fake.handlers!.token();
+    fake.handlers!.onSynced!();
+    s.sync.refreshAccess();
+    expect(s.grant()).toBe("rechecking");
+  });
+
+  it("a plain network loss keeps the editor editable (offline editing)", async () => {
+    const s = open([edit]);
+    await fake.handlers!.token();
+    fake.handlers!.onSynced!();
+    // The socket itself went away: closed, not an in-band Close message.
+    fake.readyState = 3;
+    fake.handlers!.onClose!({ event: { code: 1006 } });
+    fake.handlers!.onStatus!({ status: "disconnected" });
+    fake.handlers!.onStatus!({ status: "connecting" });
+    fake.handlers!.onStatus!({ status: "disconnected" });
+    expect(s.statuses).toContain("offline");
+    expect(s.grant()).toBe("edit");
+    expect(grantEditable(s.grant())).toBe(true);
+    expect(fake.connects).toBe(0); // the provider's own backoff reconnects, not a re-mint
+  });
+
+  it("only edit is editable; edit and rechecking keep the bound view", () => {
+    expect((["unknown", "edit", "view", "rechecking", "none"] as const).filter(grantEditable)).toEqual(["edit"]);
+    expect((["unknown", "edit", "view", "rechecking", "none"] as const).filter(grantBound)).toEqual([
+      "edit",
+      "rechecking",
+    ]);
+    expect(grantOnRecheck("view")).toBe("view");
+    expect(grantOnRecheck("unknown")).toBe("unknown");
+    expect(grantOnRecheck("none")).toBe("none");
+  });
+});
+
+describe("applyGrantToCache (the no-access path)", () => {
+  it("a none grant deletes that doc's cache entry and stops writing it", async () => {
+    const backend = memoryBackend();
+    const key = docCacheKey("user-a", "vault-1", "doc-1");
+    const other = docCacheKey("user-a", "vault-1", "doc-2");
+    backend.entries.set(other, new Uint8Array([0, 0]));
+    const doc = new Y.Doc();
+    const { binding } = await DocCacheBinding.open(backend, key, doc, 5, null);
+    doc.getText("content").insert(0, "private text");
+    await binding.flush();
+    expect(backend.entries.has(key)).toBe(true);
+
+    expect(await applyGrantToCache("none", binding)).toBe("dropped");
+    expect(backend.entries.has(key)).toBe(false);
+    expect(backend.entries.has(other)).toBe(true);
+    doc.getText("content").insert(0, "more ");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(backend.entries.has(key)).toBe(false);
+  });
+
+  it("any other grant keeps the entry", async () => {
+    const backend = memoryBackend();
+    const key = docCacheKey("user-a", "vault-1", "doc-1");
+    const doc = new Y.Doc();
+    const { binding } = await DocCacheBinding.open(backend, key, doc, 5, null);
+    doc.getText("content").insert(0, "kept");
+    await binding.flush();
+    for (const g of ["unknown", "edit", "view", "rechecking"] as const) {
+      expect(await applyGrantToCache(g, binding)).toBe("kept");
+    }
+    expect(backend.entries.has(key)).toBe(true);
+    await binding.destroy();
   });
 });

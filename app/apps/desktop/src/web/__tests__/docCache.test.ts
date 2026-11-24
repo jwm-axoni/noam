@@ -7,8 +7,9 @@ import {
   clearAllDocCache,
   clearOtherUsersDocCache,
   docCacheKey,
-  dropDocCache,
   memoryBackend,
+  mergeStored,
+  type PageLifecycle,
   userCachePrefix,
 } from "../docCache";
 
@@ -58,12 +59,6 @@ describe("clearing", () => {
     expect(cacheActionForSession(undefined)).toEqual({ action: "none" });
   });
 
-  it("no access drops that one doc", async () => {
-    const b = seeded();
-    await dropDocCache(b, "user-a", "v", "d1");
-    expect(b.entries.has(docCacheKey("user-a", "v", "d1"))).toBe(false);
-    expect(b.entries.size).toBe(2);
-  });
 });
 
 describe("DocCacheBinding", () => {
@@ -94,14 +89,14 @@ describe("DocCacheBinding", () => {
     const before = new Y.Doc();
     before.getText("content").insert(0, "x");
     b.entries.set(key, Y.encodeStateAsUpdate(before));
-    const set = vi.spyOn(b, "set");
+    const merge = vi.spyOn(b, "merge");
     const doc = new Y.Doc();
     let origin: unknown = null;
     doc.on("update", (_u: Uint8Array, o: unknown) => (origin = o));
     const { binding } = await DocCacheBinding.open(b, key, doc, 10);
     expect(origin).toBe(ORIGIN_CACHE);
     await new Promise((r) => setTimeout(r, 30));
-    expect(set).not.toHaveBeenCalled();
+    expect(merge).not.toHaveBeenCalled();
     binding.discard();
   });
 
@@ -160,5 +155,108 @@ describe("DocCacheBinding", () => {
     expect(doc.getText("content").length).toBe(0);
     warn.mockRestore();
     await binding.discard();
+  });
+});
+
+describe("two tabs on one note (merge on write)", () => {
+  const key = docCacheKey("user-a", "v", "d1");
+
+  it("divergent offline edits written to the same key both survive", async () => {
+    const b = memoryBackend();
+    const base = new Y.Doc();
+    base.getText("content").insert(0, "Agenda\n");
+    const baseState = Y.encodeStateAsUpdate(base);
+
+    const tab1 = new Y.Doc();
+    const tab2 = new Y.Doc();
+    Y.applyUpdate(tab1, baseState);
+    Y.applyUpdate(tab2, baseState);
+    const one = await DocCacheBinding.open(b, key, tab1, 5, null);
+    const two = await DocCacheBinding.open(b, key, tab2, 5, null);
+    tab1.getText("content").insert(7, "tab one\n");
+    await one.binding.flush();
+    // tab2 has never seen tab one's edit; its write must not erase it.
+    tab2.getText("content").insert(7, "tab two\n");
+    await two.binding.flush();
+
+    const reopened = new Y.Doc();
+    await DocCacheBinding.open(b, key, reopened, 5, null);
+    const text = reopened.getText("content").toString();
+    expect(text).toContain("tab one\n");
+    expect(text).toContain("tab two\n");
+    expect(text.split("Agenda").length - 1).toBe(1);
+    await one.binding.destroy();
+    await two.binding.destroy();
+  });
+
+  it("mergeStored folds updates instead of replacing them", () => {
+    const a = new Y.Doc();
+    a.getText("t").insert(0, "a");
+    const c = new Y.Doc();
+    c.getText("t").insert(0, "c");
+    const merged = mergeStored(Y.encodeStateAsUpdate(a), Y.encodeStateAsUpdate(c));
+    const d = new Y.Doc();
+    Y.applyUpdate(d, merged);
+    expect(d.getText("t").toString().split("").sort().join("")).toBe("ac");
+    const only = Y.encodeStateAsUpdate(c);
+    expect(mergeStored(undefined, only)).toBe(only);
+  });
+});
+
+describe("page lifecycle flush", () => {
+  const key = docCacheKey("user-a", "v", "d1");
+  const fakePage = () => {
+    const win = new EventTarget();
+    const doc = Object.assign(new EventTarget(), { visibilityState: "visible" });
+    return { lifecycle: { window: win, document: doc } as PageLifecycle, win, doc };
+  };
+
+  it("pagehide writes edits still inside the debounce at once", async () => {
+    const b = memoryBackend();
+    const page = fakePage();
+    const doc = new Y.Doc();
+    // A debounce far longer than the test: only the pagehide can write.
+    const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, page.lifecycle);
+    doc.getText("content").insert(0, "typed just before closing");
+    expect(b.entries.has(key)).toBe(false);
+    page.win.dispatchEvent(new Event("pagehide"));
+    await Promise.resolve();
+    await Promise.resolve();
+    const stored = new Y.Doc();
+    Y.applyUpdate(stored, b.entries.get(key)!);
+    expect(stored.getText("content").toString()).toBe("typed just before closing");
+    await binding.discard();
+  });
+
+  it("visibilitychange to hidden writes at once; to visible does not", async () => {
+    const b = memoryBackend();
+    const page = fakePage();
+    const doc = new Y.Doc();
+    const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, page.lifecycle);
+    doc.getText("content").insert(0, "x");
+    page.doc.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    expect(b.entries.has(key)).toBe(false);
+    page.doc.visibilityState = "hidden";
+    page.doc.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(b.entries.has(key)).toBe(true);
+    await binding.discard();
+  });
+
+  it("destroy removes the listeners", async () => {
+    const b = memoryBackend();
+    const page = fakePage();
+    const doc = new Y.Doc();
+    const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, page.lifecycle);
+    doc.getText("content").insert(0, "x");
+    await binding.destroy();
+    const merge = vi.spyOn(b, "merge");
+    page.win.dispatchEvent(new Event("pagehide"));
+    page.doc.visibilityState = "hidden";
+    page.doc.dispatchEvent(new Event("visibilitychange"));
+    await Promise.resolve();
+    expect(merge).not.toHaveBeenCalled();
   });
 });

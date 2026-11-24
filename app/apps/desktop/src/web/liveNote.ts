@@ -2,7 +2,8 @@
 // order cannot quietly change what the person can do or is told.
 //
 // The network half is the desktop's own `DocSync` (`lib/sync/syncManager.ts`),
-// unchanged: same doc name `vault:<vaultId>/note:<docId>`, same per-(re)connect
+// the same class (the web only passes its optional `onAccessRecheck` hook,
+// which the desktop leaves unset): same doc name `vault:<vaultId>/note:<docId>`, same per-(re)connect
 // token function over `POST /api/sync-token` (here with the cookie session),
 // same readOnly-from-the-grant, same reconnect-with-a-fresh-token when the
 // server kicks the doc in-band (a share downgrade calls `disconnectDoc`). What
@@ -11,23 +12,47 @@
 
 import type * as Y from "yjs";
 import type { ApiClient } from "../lib/api";
-import { decideSeed, type StartupDecision } from "../lib/sync/startup";
 import { DocSync, type SyncStatus } from "../lib/sync/syncManager";
+import type { DocCacheBinding } from "./docCache";
 import type { NoteLoadState } from "./noteLoad";
+
+// No seed step. The desktop's split-brain rule (`sync/startup.ts`
+// `decideSeed`) governs seeding a doc from a markdown FILE after the server
+// pull. The browser has no file: its only local state is the cached CRDT
+// (`./docCache`), which is the server's own history plus this browser's edits,
+// so applying it is a merge that cannot duplicate text. There is nothing here
+// that could ever seed, so the web calls no seed decision at all.
 
 /**
  * What this person may do with the open note, as far as the client knows.
- * `unknown` until the first token mint answers: the editor stays read-only
- * until then, so nothing typed can race a view-only grant.
+ * - `unknown`: before the first token mint answers. Read-only, unbound view.
+ * - `edit` / `view`: the last grant the server confirmed.
+ * - `rechecking`: the server put an edit grant in question (an in-band kick
+ *   after a share change, a refused token, an ACL announcement) and a re-mint
+ *   is under way. The bound editor stays on screen but takes no keystrokes,
+ *   so nothing typed in that gap can land in the doc or the cache of a user
+ *   who is being downgraded.
+ * - `none`: the server refused this person.
  */
-export type WebGrant = "unknown" | "edit" | "view" | "none";
+export type WebGrant = "unknown" | "edit" | "view" | "rechecking" | "none";
+
+/** Only a confirmed edit grant takes keystrokes. */
+export function grantEditable(grant: WebGrant): boolean {
+  return grant === "edit";
+}
+
+/** Whether the view is bound to the Y.Text (edit, and an edit grant under recheck). */
+export function grantBound(grant: WebGrant): boolean {
+  return grant === "edit" || grant === "rechecking";
+}
 
 /**
  * Fold one `DocSync` status into the grant. A grant is a property of the
  * token, so transport states (connecting, offline, error) keep the last one:
- * an editor that goes offline stays editable, and those edits merge on
- * reconnect. A re-mint after an in-band kick reports `read-only` (downgraded)
- * or `no-access` (revoked), which is what flips a live editor.
+ * an editor that loses its NETWORK stays editable, and those edits merge on
+ * reconnect. A server-initiated recheck is a separate event ({@link
+ * grantOnRecheck}); this only resolves it, when the re-mint's connection
+ * syncs (`synced` / `read-only`) or is refused (`no-access`).
  */
 export function nextGrant(prev: WebGrant, status: SyncStatus, readOnly: boolean): WebGrant {
   switch (status) {
@@ -44,6 +69,29 @@ export function nextGrant(prev: WebGrant, status: SyncStatus, readOnly: boolean)
 }
 
 /**
+ * `DocSync.onAccessRecheck`: the server has questioned the grant. An editor
+ * stops taking keystrokes until the re-mint answers; any other grant is
+ * already read-only (or gone) and stays as it is.
+ */
+export function grantOnRecheck(prev: WebGrant): WebGrant {
+  return prev === "edit" ? "rechecking" : prev;
+}
+
+/**
+ * The cache side of a grant: a `none` grant means the server says this
+ * person may not read the note, so the browser keeps no copy of it. Resolves
+ * with what it did.
+ */
+export async function applyGrantToCache(
+  grant: WebGrant,
+  binding: Pick<DocCacheBinding, "discard"> | null,
+): Promise<"dropped" | "kept"> {
+  if (grant !== "none" || !binding) return "kept";
+  await binding.discard();
+  return "dropped";
+}
+
+/**
  * What the note area shows. Text painted from the cache or an earlier sync
  * stays on screen through a disconnect; only a note that has nothing to show
  * says it could not load.
@@ -56,17 +104,6 @@ export function liveLoadState(status: SyncStatus, hasContent: boolean): NoteLoad
   return "error"; // offline / error with nothing cached
 }
 
-/**
- * The split-brain rule (`decideSeed`) as the browser applies it. The web has
- * no markdown file, so there is never anything to seed a doc from: the only
- * local state is the cached CRDT, which merges with the server's history
- * rather than overwriting it. Whatever the doc holds, the answer is never
- * `seed-from-file`.
- */
-export function decideWebSeed(serverSynced: boolean, docEmpty: boolean): StartupDecision {
-  return decideSeed({ signedIn: true, serverSynced, docEmpty, fileHasContent: false });
-}
-
 /** The provider for one note: the desktop's `DocSync`, over the cookie session. */
 export function createWebDocSync(opts: {
   api: ApiClient;
@@ -74,6 +111,7 @@ export function createWebDocSync(opts: {
   vaultId: string;
   docId: string;
   onStatus: (status: SyncStatus) => void;
+  onAccessRecheck: () => void;
 }): DocSync {
   return new DocSync({
     api: opts.api,
@@ -81,5 +119,6 @@ export function createWebDocSync(opts: {
     vaultId: opts.vaultId,
     docId: opts.docId,
     onStatus: opts.onStatus,
+    onAccessRecheck: opts.onAccessRecheck,
   });
 }

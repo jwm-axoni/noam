@@ -22,12 +22,30 @@ export const ORIGIN_CACHE = "web-cache";
 /** Debounce for writing the doc back after an update (the bridge's egest pace). */
 export const CACHE_WRITE_DEBOUNCE_MS = 300;
 
-/** A tiny async key → bytes store. */
+/**
+ * A tiny async store of Yjs updates per key. Nothing in it can REPLACE what
+ * is stored for a key: two tabs on the same note each write their own doc's
+ * state, and a tab that has not seen the other's offline edit must not erase
+ * it, so every write is a merge.
+ */
 export interface DocCacheBackend {
+  /** Everything stored for `key`, merged into one update (undefined if none). */
   get(key: string): Promise<Uint8Array | undefined>;
-  set(key: string, value: Uint8Array): Promise<void>;
+  /**
+   * Fold `update` into what is stored for `key` (`Y.mergeUpdates`). Starts its
+   * write synchronously and needs no read first, so a flush from a `pagehide`
+   * handler is not lost to the page going away mid-way through.
+   */
+  merge(key: string, update: Uint8Array): Promise<void>;
+  /** Drop everything stored for `key`. */
   delete(key: string): Promise<void>;
+  /** Every stored key (a key may be stored as several parts; each part's key starts with it). */
   keys(): Promise<string[]>;
+}
+
+/** The stored update with `update` folded in (both are Yjs updates). */
+export function mergeStored(stored: Uint8Array | undefined, update: Uint8Array): Uint8Array {
+  return stored && stored.byteLength > 0 ? Y.mergeUpdates([stored, update]) : update;
 }
 
 function part(s: string): string {
@@ -55,22 +73,19 @@ export async function clearOtherUsersDocCache(backend: DocCacheBackend, userId: 
   for (const key of await backend.keys()) if (!key.startsWith(keep)) await backend.delete(key);
 }
 
-/** Drop one doc's entry (the server said this user has no access to it). */
-export async function dropDocCache(
-  backend: DocCacheBackend,
-  userId: string,
-  vaultId: string,
-  docId: string,
-): Promise<void> {
-  await backend.delete(docCacheKey(userId, vaultId, docId));
-}
-
 /**
  * What the shell does to the cache for the session it just resolved.
  * `undefined` = still asking (do nothing). `null` = the server CONFIRMED no
  * session (sign-out, expiry): clear everything. A user: keep only theirs.
  * A failed session check is not `null` (WebApp keeps it apart), so a network
  * blip never wipes edits that have not reached the server yet.
+ *
+ * Trade-off, on purpose: an EXPIRED session also reads as `null`, and the
+ * server cannot say whose session it was, so a person whose session lapsed
+ * while they had offline edits that never reached the server loses those
+ * edits here. On a shared or public computer, leaving one person's notes
+ * readable to whoever signs in next is the worse failure, so sign-out and
+ * expiry both clear everything.
  */
 export type CacheSessionAction = { action: "none" } | { action: "clear-all" } | { action: "keep-user"; userId: string };
 
@@ -81,18 +96,43 @@ export function cacheActionForSession(session: { user: { id: string } } | null |
 }
 
 /**
+ * Where a page announces it is going away: `pagehide` on the window (a tab
+ * close, a reload, navigating away) and `visibilitychange` to hidden on the
+ * document (a tab switched away from, which mobile browsers may then kill).
+ * React cleanup does not run on a tab close, so these are what get the last
+ * keystrokes into the cache. Injected in tests.
+ */
+export interface PageLifecycle {
+  window: Pick<EventTarget, "addEventListener" | "removeEventListener">;
+  document: Pick<EventTarget, "addEventListener" | "removeEventListener"> & { visibilityState?: string };
+}
+
+function browserLifecycle(): PageLifecycle | null {
+  if (typeof window === "undefined" || typeof document === "undefined") return null;
+  return { window, document };
+}
+
+/**
  * One open note bound to its cache entry: `open` applies what is cached (so the
- * note paints before the server answers), then every later update writes the
- * doc's full state back, debounced. `discard` stops writing and deletes the
- * entry (no-access); `destroy` flushes and stops.
+ * note paints before the server answers), then every later update folds the
+ * doc's full state into the entry, debounced, and immediately when the page
+ * is hidden or unloaded. Writes MERGE into what is stored (another tab on the
+ * same note may have written edits this doc has never seen). `discard` stops
+ * writing and deletes the entry (no-access); `destroy` flushes and stops.
  */
 export class DocCacheBinding {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
-  private writing: Promise<void> = Promise.resolve();
+  private readonly pending = new Set<Promise<void>>();
   private readonly onUpdate = (_update: Uint8Array, origin: unknown) => {
     if (this.stopped || origin === ORIGIN_CACHE) return;
     this.schedule();
+  };
+  private readonly onPageHide = () => {
+    void this.flush();
+  };
+  private readonly onVisibility = () => {
+    if (this.lifecycle?.document.visibilityState === "hidden") void this.flush();
   };
 
   private constructor(
@@ -100,6 +140,7 @@ export class DocCacheBinding {
     readonly key: string,
     private readonly doc: Y.Doc,
     private readonly debounceMs: number,
+    private readonly lifecycle: PageLifecycle | null,
   ) {}
 
   /** Bind `doc` to `key`, applying any cached state first. Resolves with whether there was one. */
@@ -108,8 +149,9 @@ export class DocCacheBinding {
     key: string,
     doc: Y.Doc,
     debounceMs = CACHE_WRITE_DEBOUNCE_MS,
+    lifecycle: PageLifecycle | null = browserLifecycle(),
   ): Promise<{ binding: DocCacheBinding; hadCache: boolean }> {
-    const binding = new DocCacheBinding(backend, key, doc, debounceMs);
+    const binding = new DocCacheBinding(backend, key, doc, debounceMs, lifecycle);
     let hadCache = false;
     try {
       const cached = await backend.get(key);
@@ -122,6 +164,8 @@ export class DocCacheBinding {
       console.warn("[web-cache] read failed", e);
     }
     doc.on("update", binding.onUpdate);
+    lifecycle?.window.addEventListener("pagehide", binding.onPageHide);
+    lifecycle?.document.addEventListener("visibilitychange", binding.onVisibility);
     return { binding, hadCache };
   }
 
@@ -133,31 +177,43 @@ export class DocCacheBinding {
     }, this.debounceMs);
   }
 
-  /** Write the doc's current state now (and wait for any write in flight). */
+  /**
+   * Fold the doc's current state into the entry now, and wait for every write
+   * in flight. The write starts at once, not behind a queue of earlier writes,
+   * so a `pagehide` flush gets its transaction in before the page goes; merges
+   * are order-independent, so concurrent writes need no ordering.
+   */
   flush(): Promise<void> {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (this.stopped) return this.writing;
-    const state = Y.encodeStateAsUpdate(this.doc);
-    this.writing = this.writing
-      .then(() => this.backend.set(this.key, state))
-      .catch((e) => console.warn("[web-cache] write failed", e));
-    return this.writing;
+    if (!this.stopped) {
+      const write = this.backend
+        .merge(this.key, Y.encodeStateAsUpdate(this.doc))
+        .catch((e) => console.warn("[web-cache] write failed", e));
+      this.pending.add(write);
+      void write.finally(() => this.pending.delete(write));
+    }
+    return this.idle();
+  }
+
+  private async idle(): Promise<void> {
+    while (this.pending.size > 0) await Promise.all([...this.pending]);
   }
 
   /** Stop and flush the last state. */
   async destroy(): Promise<void> {
-    if (this.stopped) return this.writing;
-    await this.flush();
+    if (this.stopped) return this.idle();
+    const done = this.flush();
     this.stop();
+    await done;
   }
 
   /** Stop and delete this entry: the user may no longer read this note. */
   async discard(): Promise<void> {
     this.stop();
-    await this.writing;
+    await this.idle();
     await this.backend.delete(this.key).catch((e) => console.warn("[web-cache] delete failed", e));
   }
 
@@ -168,6 +224,8 @@ export class DocCacheBinding {
       this.timer = null;
     }
     this.doc.off("update", this.onUpdate);
+    this.lifecycle?.window.removeEventListener("pagehide", this.onPageHide);
+    this.lifecycle?.document.removeEventListener("visibilitychange", this.onVisibility);
   }
 }
 
@@ -177,7 +235,8 @@ export function memoryBackend(): DocCacheBackend & { entries: Map<string, Uint8A
   return {
     entries,
     get: async (k) => entries.get(k),
-    set: async (k, v) => void entries.set(k, v),
+    // One synchronous read-modify-write: atomic within this JS realm.
+    merge: async (k, v) => void entries.set(k, mergeStored(entries.get(k), v)),
     delete: async (k) => void entries.delete(k),
     keys: async () => [...entries.keys()],
   };
@@ -186,20 +245,47 @@ export function memoryBackend(): DocCacheBackend & { entries: Map<string, Uint8A
 const DB_NAME = "noam-web-cache";
 const STORE = "docs";
 
-function req(r: IDBRequest): Promise<unknown> {
+/**
+ * Parts of one key: the compacted base under `key` itself, plus one part per
+ * write under `key + PART + <unique>`. `\u0000` sorts before every character a
+ * cache key contains (they are `encodeURIComponent`-escaped), so the range
+ * `[key, key + "\u0001")` holds exactly this key's parts and no other key.
+ */
+const PART = "\u0000";
+function partRange(key: string): IDBKeyRange {
+  return IDBKeyRange.bound(key, key + "\u0001", false, true);
+}
+
+function asBytes(raw: unknown): Uint8Array | undefined {
+  return raw instanceof Uint8Array ? raw : raw instanceof ArrayBuffer ? new Uint8Array(raw) : undefined;
+}
+
+function done(tx: IDBTransaction): Promise<void> {
   return new Promise((resolve, reject) => {
-    r.onsuccess = () => resolve(r.result);
-    r.onerror = () => reject(r.error);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error);
   });
 }
 
 /**
- * The production backend: one IndexedDB object store, values are the raw
- * bytes. Falls back to memory when IndexedDB is missing or refuses to open (a
- * private window can do either), so the editor still works, just uncached.
+ * The production backend: one IndexedDB object store of Yjs updates. A write
+ * is ONE `put` of a new part, issued synchronously (no read, so nothing for an
+ * unloading page to drop half-way: a read-modify-write needs a second callback
+ * that a closing tab never runs). A read folds the base and every part into
+ * one update and compacts them back into the base, all in one readwrite
+ * transaction; IndexedDB runs overlapping readwrite transactions on a store one
+ * at a time, so a concurrent write from another tab is never lost.
+ *
+ * Falls back to memory when IndexedDB is missing or refuses to open (a private
+ * window can do either), so the editor still works, just uncached.
  */
 export function indexedDbBackend(): DocCacheBackend {
   let dbp: Promise<IDBDatabase> | null = null;
+  // Set once the database is open, so a write can start synchronously.
+  let db: IDBDatabase | null = null;
+  let seq = 0;
+  const tag = Math.random().toString(36).slice(2);
   const fallback = memoryBackend();
   const open = (): Promise<IDBDatabase> => {
     if (!dbp) {
@@ -209,37 +295,73 @@ export function indexedDbBackend(): DocCacheBackend {
         r.onupgradeneeded = () => {
           if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE);
         };
-        r.onsuccess = () => resolve(r.result);
+        r.onsuccess = () => {
+          db = r.result;
+          resolve(r.result);
+        };
         r.onerror = () => reject(r.error);
       });
     }
     return dbp;
   };
-  const run = async (
-    mode: IDBTransactionMode,
-    fn: (s: IDBObjectStore) => IDBRequest,
-    alt: () => Promise<unknown>,
-  ): Promise<unknown> => {
-    let db: IDBDatabase;
+  const ready = async (): Promise<IDBDatabase | null> => {
+    if (db) return db;
     try {
-      db = await open();
+      return await open();
     } catch {
-      return alt();
+      return null;
     }
-    return req(fn(db.transaction(STORE, mode).objectStore(STORE)));
+  };
+  const put = (d: IDBDatabase, k: string, v: Uint8Array): Promise<void> => {
+    const tx = d.transaction(STORE, "readwrite");
+    tx.objectStore(STORE).put(v, `${k}${PART}${Date.now().toString(36)}-${tag}-${seq++}`);
+    const finished = done(tx);
+    (tx as IDBTransaction & { commit?: () => void }).commit?.();
+    return finished;
   };
   return {
     get: async (k) => {
-      const v = await run("readonly", (s) => s.get(k), () => fallback.get(k));
-      return v instanceof Uint8Array ? v : v instanceof ArrayBuffer ? new Uint8Array(v) : undefined;
+      const d = await ready();
+      if (!d) return fallback.get(k);
+      const tx = d.transaction(STORE, "readwrite");
+      const store = tx.objectStore(STORE);
+      const finished = done(tx);
+      const merged = await new Promise<Uint8Array | undefined>((resolve, reject) => {
+        const r = store.getAll(partRange(k));
+        r.onerror = () => reject(r.error);
+        r.onsuccess = () => {
+          const parts = (r.result as unknown[]).map(asBytes).filter((u): u is Uint8Array => !!u && u.byteLength > 0);
+          if (parts.length === 0) return resolve(undefined);
+          const one = parts.length === 1 ? parts[0] : Y.mergeUpdates(parts);
+          if (parts.length > 1) {
+            store.delete(partRange(k));
+            store.put(one, k);
+          }
+          resolve(one);
+        };
+      });
+      await finished;
+      return merged;
     },
-    set: async (k, v) => {
-      await run("readwrite", (s) => s.put(v, k), () => fallback.set(k, v));
-    },
+    merge: (k, v) => (db ? put(db, k, v) : ready().then((d) => (d ? put(d, k, v) : fallback.merge(k, v)))),
     delete: async (k) => {
-      await run("readwrite", (s) => s.delete(k), () => fallback.delete(k));
+      const d = await ready();
+      if (!d) return fallback.delete(k);
+      const tx = d.transaction(STORE, "readwrite");
+      tx.objectStore(STORE).delete(partRange(k));
+      await done(tx);
     },
-    keys: async () =>
-      ((await run("readonly", (s) => s.getAllKeys(), () => fallback.keys())) as IDBValidKey[]).map(String),
+    keys: async () => {
+      const d = await ready();
+      if (!d) return fallback.keys();
+      const tx = d.transaction(STORE, "readonly");
+      const r = tx.objectStore(STORE).getAllKeys();
+      const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
+        r.onsuccess = () => resolve(r.result);
+        r.onerror = () => reject(r.error);
+      });
+      // A key stored in parts is one key.
+      return [...new Set(keys.map((key) => String(key).split(PART)[0]))];
+    },
   };
 }

@@ -70,6 +70,10 @@ export function WebApp() {
         // Only a CONFIRMED answer touches the cache: signed out → nothing kept;
         // signed in → nobody else's notes kept. A failed check (below) is not
         // a sign-out, so it never wipes edits still waiting to reach the server.
+        // Trade-off, on purpose: an EXPIRED session also answers "signed out",
+        // so offline edits that never reached the server are lost with it. On
+        // a shared computer, leaving one person's notes for the next person to
+        // sign in is worse, so expiry clears like a sign-out does.
         const plan = cacheActionForSession(s);
         if (plan.action === "clear-all") void clearAllDocCache(cache).catch(() => {});
         else if (plan.action === "keep-user") void clearOtherUsersDocCache(cache, plan.userId).catch(() => {});

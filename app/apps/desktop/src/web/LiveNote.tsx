@@ -15,7 +15,16 @@ import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
 import { DocCacheBinding, docCacheKey, type DocCacheBackend } from "./docCache";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
-import { createWebDocSync, liveLoadState, nextGrant, type WebGrant } from "./liveNote";
+import {
+  applyGrantToCache,
+  createWebDocSync,
+  grantBound,
+  grantEditable,
+  grantOnRecheck,
+  liveLoadState,
+  nextGrant,
+  type WebGrant,
+} from "./liveNote";
 import type { NoteLoadState } from "./noteLoad";
 import type { WebTreeNote } from "./tree";
 
@@ -37,8 +46,9 @@ interface OpenSession {
  * view is W2's read-only one: unbound from the Y.Doc, its text replaced from
  * the Y.Text on every change, so it can never produce a CRDT edit. A share
  * downgrade mid-session reaches here as `DocSync`'s in-band-kick reconnect with
- * a fresh token: `read-only` rebuilds the view unbound, `no-access` removes it
- * and drops the cached copy.
+ * a fresh token: the kick locks the editor at once (`rechecking`), then
+ * `read-only` rebuilds the view unbound, `synced` with edit unlocks it, and
+ * `no-access` removes it and drops the cached copy.
  */
 export function LiveNote({
   api,
@@ -79,6 +89,19 @@ export function LiveNote({
   // callback and the registry may change identity on any render.
   const context = useRef({ path, notes, onOpenNote, participants });
   context.current = { path, notes, onOpenNote, participants };
+  // The bound editor and its editability compartment, so a grant change can
+  // lock it SYNCHRONOUSLY from the provider callback, before React re-renders:
+  // no keystroke can slip in between a server kick and the next commit.
+  const liveView = useRef<{ view: EditorView; editable: Compartment } | null>(null);
+  const grantRef = useRef<WebGrant>("unknown");
+  const applyGrant = (g: WebGrant) => {
+    grantRef.current = g;
+    const live = liveView.current;
+    if (live) live.view.dispatch({ effects: live.editable.reconfigure(editableExtensions(!grantEditable(g))) });
+    setGrant(g);
+  };
+  const applyGrantRef = useRef(applyGrant);
+  applyGrantRef.current = applyGrant;
 
   // The doc, its cache entry and its provider: once per note.
   useEffect(() => {
@@ -91,7 +114,7 @@ export function LiveNote({
     // (cache, server) is undoable.
     const undo = new Y.UndoManager(text, { trackedOrigins: new Set() });
     setState("loading");
-    setGrant("unknown");
+    applyGrantRef.current("unknown");
     setSession(null);
 
     void DocCacheBinding.open(cache, docCacheKey(userId, vaultId, docId), doc).then(({ binding: b, hadCache }) => {
@@ -106,12 +129,19 @@ export function LiveNote({
         if (disposed) return;
         if (status === "synced" || status === "read-only") everSynced = true;
         g = nextGrant(g, status, sync?.readOnly ?? false);
-        setGrant(g);
+        applyGrantRef.current(g);
         setState(liveLoadState(status, hadCache || everSynced || text.length > 0));
         // The server says this person may not read the note: keep no copy.
-        if (g === "none") void binding?.discard();
+        void applyGrantToCache(g, binding);
       };
-      sync = createWebDocSync({ api, doc, vaultId, docId, onStatus });
+      // A server kick / refused token / ACL change: stop taking keystrokes
+      // until the re-mint's connection answers (see `grantOnRecheck`).
+      const onAccessRecheck = () => {
+        if (disposed) return;
+        g = grantOnRecheck(g);
+        applyGrantRef.current(g);
+      };
+      sync = createWebDocSync({ api, doc, vaultId, docId, onStatus, onAccessRecheck });
       onStatus(sync.status);
       setSession({ doc, text, sync, undo });
     });
@@ -135,11 +165,13 @@ export function LiveNote({
     );
   }, [session, userId, userName, identity]);
 
-  // The view: bound and editable for an edit grant, W2's unbound reading view
-  // otherwise. Rebuilt when the grant flips.
+  // The view: bound to the Y.Text for an edit grant (editable) and while one
+  // is being rechecked (locked), W2's unbound reading view otherwise. Rebuilt
+  // only when that shape changes; editability alone is a compartment flip.
+  const shape = grant === "none" ? "none" : grantBound(grant) ? "bound" : "reading";
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !session || grant === "none") return;
+    if (!host || !session || shape === "none") return;
     const { text, sync, undo } = session;
     const links = {
       getTitles: () => noteTitles(context.current.notes),
@@ -155,8 +187,9 @@ export function LiveNote({
       },
     };
 
-    if (grant === "edit") {
+    if (shape === "bound") {
       const awareness = sync.awareness;
+      const editable = new Compartment();
       const view = new EditorView({
         state: createEditorState({
           doc: text.toString(),
@@ -167,7 +200,7 @@ export function LiveNote({
             yCollab(text, awareness, { undoManager: undo }),
             remoteCursors(text, awareness, (u) => resolveRemoteIdentity(context.current.participants, u)),
             keymap.of(readOnlyGuardedKeymap(yUndoManagerKeymap)),
-            editableExtensions(false),
+            editable.of(editableExtensions(!grantEditable(grantRef.current))),
             EditorView.updateListener.of((u) => {
               if (!u.selectionSet && !u.docChanged && !u.focusChanged) return;
               const line = u.state.doc.lineAt(u.state.selection.main.head).number;
@@ -177,7 +210,9 @@ export function LiveNote({
         }),
         parent: host,
       });
+      liveView.current = { view, editable };
       return () => {
+        liveView.current = null;
         view.destroy();
         // No caret left behind for peers once this view is gone (a downgrade).
         awareness.setLocalStateField("cursor", null);
@@ -205,13 +240,13 @@ export function LiveNote({
       text.unobserve(render);
       view.destroy();
     };
-  }, [session, grant]);
+  }, [session, shape]);
 
   return (
     <div
       className="editor-column web-note"
       style={editorMeasureStyle(EDITOR_MEASURE_DEFAULT)}
-      data-readonly={grant === "edit" ? undefined : "true"}
+      data-readonly={grantEditable(grant) ? undefined : "true"}
     >
       <div className="web-note-head">
         <h1 className="web-note-title">{title}</h1>

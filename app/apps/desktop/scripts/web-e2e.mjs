@@ -17,7 +17,10 @@
 //    while offline reach the writer on reconnect; the viewer (view-only) sees
 //    a read-only note, typing changes nothing and the server receives no doc
 //    update; downgrading the writer mid-session (a lock, which kicks the doc
-//    in-band) turns their open editor read-only; signing out clears the cache.
+//    in-band) turns their open editor read-only; two offline tabs of one
+//    person both keep their edits in the cache (merge on write, pagehide
+//    flush); revoking the writer shows no access and drops that note's cache
+//    entry; signing out clears the cache.
 //    Plus two checks against the live server: a cross-origin cookie POST is
 //    refused, and the landing step refuses an external redirect.
 // Fails on any uncaught page error or console error.
@@ -262,6 +265,23 @@ try {
     return { ctx, pg };
   }
   const noteUrl = `${ORIGIN}/v/${seed.orgSlug}/n/${first.docId}`;
+  const cacheKeys = (pg) =>
+    pg.evaluate(
+      () =>
+        new Promise((resolve) => {
+          const r = indexedDB.open("noam-web-cache", 1);
+          r.onupgradeneeded = () => {
+            if (!r.result.objectStoreNames.contains("docs")) r.result.createObjectStore("docs");
+          };
+          r.onsuccess = () => {
+            const q = r.result.transaction("docs", "readonly").objectStore("docs").getAllKeys();
+            q.onsuccess = () => {
+              r.result.close();
+              resolve([...new Set(q.result.map((k) => String(k).split("\u0000")[0]))]);
+            };
+          };
+        }),
+    );
 
   // The owner (context A) is on the first note already; it is editable.
   const pageA = page;
@@ -339,6 +359,49 @@ try {
   await waitIn(pageB, "Typed while offline.", 30000);
   check("back online, A's offline edit reaches B", true, `${Date.now() - t1} ms after reconnect`);
 
+  // Two tabs of the same person, both offline, each typing something the other
+  // never sees, then both closed: one tab leaves within the cache's write
+  // debounce (only the pagehide flush saves it), and the two writes go to the
+  // same IndexedDB key (only merge-on-write keeps both). Reopened, both edits
+  // are there, and they reach the writer once a tab is back online.
+  const tab1 = await A_context().newPage();
+  const tab2 = await A_context().newPage();
+  watch(tab1, "A-tab1");
+  watch(tab2, "A-tab2");
+  for (const t of [tab1, tab2]) {
+    await t.goto(noteUrl, { waitUntil: "load" });
+    await waitIn(t, "Typed while offline.");
+    await waitEditable(t, "true");
+  }
+  await A_context().setOffline(true);
+  await pageA.waitForTimeout(1500);
+  await typeAtEnd(tab1, " Tab one offline.");
+  await tab1.waitForTimeout(800); // past the 300 ms debounce
+  await typeAtEnd(tab2, " Tab two offline.");
+  await tab2.goto("about:blank"); // leaves at once, inside the debounce
+  await tab1.goto("about:blank");
+  await tab1.close();
+  await tab2.close();
+  await A_context().setOffline(false);
+  const tab3 = await A_context().newPage();
+  watch(tab3, "A-tab3");
+  await tab3.routeWebSocket(/\/sync/, () => {
+    /* never connect: what shows comes from the cache alone */
+  });
+  await tab3.goto(noteUrl, { waitUntil: "load" });
+  await waitIn(tab3, "Tab one offline.", 10000);
+  const tab3Text = await textOf(tab3);
+  check(
+    "two offline tabs on one note: the cache keeps both tabs' edits (merge on write + pagehide flush)",
+    tab3Text.includes("Tab one offline.") && tab3Text.includes("Tab two offline."),
+  );
+  await tab3.close();
+  await pageA.reload({ waitUntil: "load" });
+  await waitIn(pageA, "Tab two offline.");
+  await waitIn(pageB, "Tab one offline.", 15000);
+  await waitIn(pageB, "Tab two offline.", 15000);
+  check("…and once online, both tabs' offline edits reach B", true);
+
   // Context C: the viewer (view-only) — W2's read-only checks, as that user.
   const C = await signedInContext("C", seed.viewer.email, seed.viewer.password);
   const pageC = C.pg;
@@ -385,24 +448,64 @@ try {
   await waitIn(pageB, "After the lock.", 10000);
   check("…while the downgraded writer still receives live edits", true);
 
+  // Revoke the writer entirely: their open note says so and the browser drops
+  // its cached copy of that note.
+  const writerKey = `u:${encodeURIComponent(seed.writer.userId)}/v:${encodeURIComponent(seed.vaultId)}/d:${encodeURIComponent(first.docId)}`;
+  check("the writer's browser holds a cached copy of the note", (await cacheKeys(pageB)).includes(writerKey));
+  // Chromium logs every non-2xx fetch as a console error ("Failed to load
+  // resource … 403"). The re-mint after a revocation SHOULD get a 403; that one
+  // browser log line is the expected outcome, not an app error. It is let
+  // through only inside this window, only for page B, and only when the 403
+  // came from POST /api/sync-token; anything else still fails the run.
+  const revokeWindowStart = problems.length;
+  const forbidden = [];
+  const on403 = (res) => {
+    if (res.status() === 403) forbidden.push(new URL(res.url()).pathname);
+  };
+  pageB.on("response", on403);
+  const revoke = await fetch(`${ORIGIN}/api/shares`, {
+    method: "POST",
+    headers: { cookie: ownerCookie, origin: ORIGIN, "content-type": "application/json" },
+    body: JSON.stringify({
+      resourceType: "file",
+      resourceId: first.docId,
+      principalType: "user",
+      principalId: seed.writer.userId,
+      permission: "denied",
+    }),
+  });
+  check("owner revokes the writer's access to the note", revoke.status === 200 || revoke.status === 201, `status ${revoke.status}`);
+  await pageB
+    .getByText("You don't have access to this note.")
+    .waitFor({ timeout: 15000 });
+  check("the writer's open note shows no access", (await pageB.locator(".web-note .cm-content").count()) === 0);
+  await pageB.waitForFunction(
+    async (k) =>
+      !(await new Promise((resolve) => {
+        const r = indexedDB.open("noam-web-cache", 1);
+        r.onsuccess = () => {
+          const q = r.result.transaction("docs", "readonly").objectStore("docs").getAllKeys();
+          q.onsuccess = () => {
+            r.result.close();
+            resolve([...new Set(q.result.map((k) => String(k).split("\u0000")[0]))]);
+          };
+        };
+      })).includes(k),
+    writerKey,
+    { timeout: 10000 },
+  );
+  check("…and that note's cache entry is gone", !(await cacheKeys(pageB)).includes(writerKey));
+  pageB.off("response", on403);
+  const inWindow = problems.splice(revokeWindowStart);
+  const expected403 = inWindow.filter((p) => /^\[B\] console\.error: Failed to load resource: the server responded with a status of 403/.test(p));
+  problems.push(...inWindow.filter((p) => !expected403.includes(p)));
+  check(
+    "the only console errors in the revoke window are the browser's logs of the sync-token 403s",
+    expected403.length === forbidden.length && forbidden.length > 0 && forbidden.every((p) => p === "/api/sync-token"),
+    `403s: ${JSON.stringify(forbidden)}, logged: ${expected403.length}`,
+  );
+
   // Signing out clears the browser's cache.
-  const cacheKeys = (pg) =>
-    pg.evaluate(
-      () =>
-        new Promise((resolve) => {
-          const r = indexedDB.open("noam-web-cache", 1);
-          r.onupgradeneeded = () => {
-            if (!r.result.objectStoreNames.contains("docs")) r.result.createObjectStore("docs");
-          };
-          r.onsuccess = () => {
-            const q = r.result.transaction("docs", "readonly").objectStore("docs").getAllKeys();
-            q.onsuccess = () => {
-              r.result.close();
-              resolve(q.result.map(String));
-            };
-          };
-        }),
-    );
   const keysBefore = await cacheKeys(pageC);
   check("the viewer's browser holds a cached copy", keysBefore.length > 0, JSON.stringify(keysBefore));
   const signOut = await pageC.evaluate(async () => {
