@@ -359,3 +359,17 @@ export function parseKnowledgeMarkdown(
   }
   return projection;
 }
+
+/**
+ * The first scalar value of one top-level frontmatter key as text, or null.
+ * Read-only helper for callers that need a single `noam_*` key (which
+ * `parseKnowledgeMarkdown` deliberately does not project), e.g. `noam_kind`.
+ */
+export function frontmatterText(markdown: string, key: string): string | null {
+  const entry = entries(markdown).find((candidate) => candidate.key === key);
+  if (!entry) return null;
+  const parsed = scalar(entry.values[0] ?? "");
+  if (!parsed) return null;
+  const text = typeof parsed.value === "string" ? parsed.value : String(parsed.value);
+  return text === "" ? null : text;
+}
