@@ -21,17 +21,17 @@ const shown = (view: EditorView) =>
 
 describe("parseMention", () => {
   it("decodes the display name", () => {
-    expect(parseMention("<@person3:n=Chris%20Jones>")).toEqual({
-      label: "Chris Jones",
+    expect(parseMention("<@person3:n=Alex%20Rivera>")).toEqual({
+      label: "Alex Rivera",
       kind: "person3",
       id: null,
     });
   });
 
   it("reads the name next to a contact id", () => {
-    const m = parseMention("<@person3:c=91bbb562-a9f8-4cc9-942a-852df4a726a0;n=Paul>");
-    expect(m?.label).toBe("Paul");
-    expect(m?.id).toBe("91bbb562-a9f8-4cc9-942a-852df4a726a0");
+    const m = parseMention("<@person3:c=0f6c1d2e-1111-4c9a-9a2b-1234567890ab;n=Sam>");
+    expect(m?.label).toBe("Sam");
+    expect(m?.id).toBe("0f6c1d2e-1111-4c9a-9a2b-1234567890ab");
   });
 
   it("falls back to the id, then the kind, and survives bad escapes", () => {
@@ -48,33 +48,33 @@ describe("parseMention", () => {
 
 describe("mention pills", () => {
   it("shows the name in place of the token, leaving the file text alone", () => {
-    const doc = "- <@person3:n=Chris%20Jones> (CISO) was tasked by <@person3:n=Joe>";
+    const doc = "- <@person3:n=Alex%20Rivera> was tasked by <@person3:n=Jordan>";
     const view = mount(doc);
-    expect(shown(view)).toBe("Chris Jones (CISO) was tasked by Joe");
+    expect(shown(view)).toBe("Alex Rivera was tasked by Jordan");
     const pills = view.contentDOM.querySelectorAll(".cm-mention");
-    expect(Array.from(pills, (p) => p.textContent)).toEqual(["Chris Jones", "Joe"]);
+    expect(Array.from(pills, (p) => p.textContent)).toEqual(["Alex Rivera", "Jordan"]);
     expect(view.state.doc.toString()).toBe(doc);
     view.destroy();
   });
 
   it("renders in a heading too", () => {
-    const view = mount("## <@person3:n=Kafir> and Hosting");
-    expect(shown(view)).toBe("Kafir and Hosting");
+    const view = mount("## <@person3:n=Morgan> and Hosting");
+    expect(shown(view)).toBe("Morgan and Hosting");
     view.destroy();
   });
 
   it("unfolds to the raw token while the caret is on it", () => {
-    const doc = "Ask <@person3:n=Sanam> today";
+    const doc = "Ask <@person3:n=Priya> today";
     const view = mount(doc);
-    view.dispatch({ effects: setFocused.of(true), selection: { anchor: doc.indexOf("Sanam") } });
+    view.dispatch({ effects: setFocused.of(true), selection: { anchor: doc.indexOf("Priya") } });
     expect(shown(view)).toBe(doc);
     view.dispatch({ selection: { anchor: doc.length } });
-    expect(shown(view)).toBe("Ask Sanam today");
+    expect(shown(view)).toBe("Ask Priya today");
     view.destroy();
   });
 
   it("leaves a token inside code as code", () => {
-    const view = mount("`<@person3:n=Joe>`");
+    const view = mount("`<@person3:n=Jordan>`");
     expect(view.contentDOM.querySelector(".cm-mention")).toBeNull();
     view.destroy();
   });

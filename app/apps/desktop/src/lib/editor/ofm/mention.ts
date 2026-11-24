@@ -1,4 +1,4 @@
-// `<@person3:n=Chris%20Jones>` — a person mention, as meeting-notes exports
+// `<@person3:n=Alex%20Rivera>` — a person mention, as meeting-notes exports
 // write them: `<@kind:key=value;key=value>`, where `n` is the display name
 // (percent-encoded) and `c` an opaque contact id. Vault files keep the token
 // exactly as imported; only the editor draws it, as a pill with the name.
