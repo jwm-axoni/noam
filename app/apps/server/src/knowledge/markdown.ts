@@ -374,6 +374,9 @@ export function frontmatterText(markdown: string, key: string): string | null {
   return text === "" ? null : text;
 }
 
+/** The plain YAML 1.2 core-schema null tokens serde_yaml resolves to null. */
+const YAML_NULL = /^(?:~|null|Null|NULL)$/;
+
 /**
  * Every top-level frontmatter key, RAW (no catalog mapping, `noam_*` included),
  * with its non-empty scalar values as text, list members flattened. The shape
@@ -385,6 +388,11 @@ export function frontmatterEntries(markdown: string): Array<{ key: string; value
   return entries(markdown).map(({ key, values }) => ({
     key,
     values: values.flatMap((raw) => {
+      // An UNQUOTED YAML null (`null`/`Null`/`NULL`/`~`, or empty) is not a
+      // value: serde_yaml reads it as `Value::Null`, which Rust
+      // `scalar_to_string` skips. The key itself still counts. A quoted
+      // `"null"` / `'~'` is a string there and stays a value here.
+      if (YAML_NULL.test(stripComment(raw).trim())) return [];
       const parsed = scalar(raw);
       if (!parsed) return [];
       const text = typeof parsed.value === "string" ? parsed.value.trim() : String(parsed.value);

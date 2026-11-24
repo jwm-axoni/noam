@@ -53,9 +53,11 @@ const RECENT_MAX = 50;
 const TITLES_DEFAULT = 500;
 const TITLES_MAX = 1000;
 const MAX_NAME = 1024;
-/** Frontmatter is read from the head of the indexed body only (for `noam_kind`). */
-const HEAD_CHARS = 8192;
-/** Frontmatter window for property keys/values: Rust refuses frontmatter over 64 KiB. */
+/**
+ * Frontmatter window for property keys/values AND `/recent`'s `noam_kind`
+ * check: Rust refuses frontmatter over 64 KiB, so anything shorter must be read
+ * whole or its closing fence is cut off.
+ */
 const FRONTMATTER_CHARS = 64 * 1024 + 16;
 /** Notes per round trip when scanning frontmatter. */
 const SCAN_BATCH = 200;
@@ -201,8 +203,23 @@ vaultReadRoutes.get("/vaults/:vaultId/tags", async (c) => {
 // `list_property_values` (which read each note's frontmatter JSON). NOT from
 // `note_property_values`: its `property_id` is the knowledge-catalog id when a
 // catalog maps the key, and it drops `noam_*` keys the desktop lists. So the
-// readable notes' frontmatter is read from `note_index.content` in id-keyset
-// batches (bounded memory per round trip) and only the OUTPUT is capped.
+// readable notes' frontmatter is read from `note_index.content` in fixed
+// chunks of the readable id set (bounded memory per round trip) and only the
+// OUTPUT is capped.
+
+/**
+ * The readable ids, sorted, split into chunks of `size`. Each chunk is ONE
+ * `n.id = ANY(chunk)` query (served by the `notes` primary key), so a scan is
+ * `ceil(readable / size)` round trips, each touching at most `size` notes. An
+ * SQL keyset over `(n.id COLLATE "C")` had no index behind it, so every batch
+ * re-filtered all remaining readable notes: quadratic in vault size.
+ */
+export function scanChunks(readable: readonly string[], size: number = SCAN_BATCH): string[][] {
+  const sorted = [...readable].sort();
+  const chunks: string[][] = [];
+  for (let i = 0; i < sorted.length; i += size) chunks.push(sorted.slice(i, i + size));
+  return chunks;
+}
 
 /** Visit `frontmatterEntries` of every live readable note that opens with `---`. */
 async function scanFrontmatter(
@@ -210,22 +227,15 @@ async function scanFrontmatter(
   readable: string[],
   visit: (entries: Array<{ key: string; values: string[] }>) => void,
 ): Promise<void> {
-  if (readable.length === 0) return;
-  let after = "";
-  for (;;) {
-    const { rows } = await pool.query<{ id: string; head: string }>(
-      `SELECT (n.id COLLATE "C") AS id, left(ni.content, ${FRONTMATTER_CHARS}) AS head
+  for (const chunk of scanChunks(readable)) {
+    const { rows } = await pool.query<{ head: string }>(
+      `SELECT left(ni.content, ${FRONTMATTER_CHARS}) AS head
          FROM notes n JOIN note_index ni ON ni.doc_id = n.id
         WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-          AND (n.id COLLATE "C") > $3
-          AND (ni.content LIKE '---%' OR ni.content LIKE E'\\uFEFF---%')
-        ORDER BY 1
-        LIMIT ${SCAN_BATCH}`,
-      [vaultId, readable, after],
+          AND (ni.content LIKE '---%' OR ni.content LIKE E'\\uFEFF---%')`,
+      [vaultId, chunk],
     );
     for (const row of rows) visit(frontmatterEntries(row.head));
-    if (rows.length < SCAN_BATCH) return;
-    after = rows.at(-1)!.id;
   }
 }
 
@@ -278,7 +288,7 @@ vaultReadRoutes.get("/vaults/:vaultId/recent", async (c) => {
     }>(
       `SELECT n.id, n.rel_path AS path, ${TITLE_SQL} AS title,
               floor(extract(epoch FROM COALESCE(n.last_edited_at, n.updated_at)))::bigint::text AS mtime,
-              left(ni.content, ${HEAD_CHARS}) AS head
+              left(ni.content, ${FRONTMATTER_CHARS}) AS head
          FROM notes n LEFT JOIN note_index ni ON ni.doc_id = n.id
         WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
         ORDER BY COALESCE(n.last_edited_at, n.updated_at) DESC, n.rel_path ASC, n.id ASC

@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import { createApp } from "../src/http/app.js";
 import { testAppDeps } from "./helpers/app.js";
@@ -9,6 +9,8 @@ import { resetDb } from "./helpers/db.js";
 import { createOrg, signUp, type TestUser } from "./helpers/auth.js";
 import { seedDeny, seedMember, seedNote, seedVault, seedVaultGrant } from "./helpers/seed.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
+import { scanChunks } from "../src/http/routes/vault-reads.js";
+import { frontmatterEntries } from "../src/knowledge/markdown.js";
 
 /**
  * The server read endpoints that stand in for the desktop's local SQLite reads
@@ -242,6 +244,105 @@ describe("vault read endpoints", () => {
     expect((await values(f.owner, "noam_icon")).items).toEqual(["star"]);
   });
 
+  it("properties: a soft-deleted note's keys and values never appear", async () => {
+    const gone = await seedNote(f.vault, null, "Gone.md");
+    await writeBody(gone, "---\nghostkey: ghostvalue\nstatus: ghost-status\n---\nGone.");
+    await indexDoc(gone);
+    await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [gone]);
+    // Precondition: its indexed body is still there, so only the filter hides it.
+    const { rows } = await pool.query("SELECT 1 FROM note_index WHERE doc_id = $1", [gone]);
+    expect(rows).toHaveLength(1);
+
+    for (const user of [f.owner, f.member]) {
+      const keys = await json(await get(user, `/vaults/${f.vault}/properties`));
+      expect(keys.items.map((i: any) => i.key)).not.toContain("ghostkey");
+      expect(JSON.stringify(keys)).not.toContain("ghost");
+      const ghost = await json(await get(user, `/vaults/${f.vault}/properties/ghostkey/values`));
+      expect(ghost.items).toEqual([]);
+      const status = await json(await get(user, `/vaults/${f.vault}/properties/status/values`));
+      expect(status.items).not.toContain("ghost-status");
+    }
+    const ownerKeys = await json(await get(f.owner, `/vaults/${f.vault}/properties`));
+    expect(ownerKeys.items.find((i: any) => i.key === "status")).toEqual({ key: "status", count: 3 });
+  });
+
+  it("properties: a note whose frontmatter follows a UTF-8 BOM is read", async () => {
+    const bom = await seedNote(f.vault, null, "Bom.md");
+    await writeBody(bom, "\uFEFF---\nbomkey: bomvalue\n---\nBody.");
+    await indexDoc(bom);
+    // Precondition: the BOM really is the first character of the indexed body.
+    const { rows } = await pool.query<{ content: string }>(
+      "SELECT content FROM note_index WHERE doc_id = $1",
+      [bom],
+    );
+    expect(rows[0]!.content.startsWith("\uFEFF---")).toBe(true);
+
+    const keys = await json(await get(f.owner, `/vaults/${f.vault}/properties`));
+    expect(keys.items).toContainEqual({ key: "bomkey", count: 1 });
+    const values = await json(await get(f.owner, `/vaults/${f.vault}/properties/bomkey/values`));
+    expect(values.items).toEqual(["bomvalue"]);
+  });
+
+  it("properties: an unquoted YAML null is no value (like Rust scalar_to_string); a quoted one is", async () => {
+    const nulls = await seedNote(f.vault, null, "Nulls.md");
+    const quoted = await seedNote(f.vault, null, "Quoted.md");
+    await writeBody(nulls, "---\nstatus: ~\nreviewer: null\n---\nNulls.");
+    await writeBody(quoted, "---\nstatus: \"null\"\nreviewer: '~'\n---\nQuoted.");
+    for (const id of [nulls, quoted]) await indexDoc(id);
+
+    const keys = await json(await get(f.owner, `/vaults/${f.vault}/properties`));
+    // The key still counts on a null-valued note, as Rust lists every map key.
+    expect(keys.items).toContainEqual({ key: "status", count: 5 });
+    expect(keys.items).toContainEqual({ key: "reviewer", count: 2 });
+    const status = await json(await get(f.owner, `/vaults/${f.vault}/properties/status/values`));
+    expect(status.items).toEqual(["active", "done", "hidden-value", "null"]);
+    const reviewer = await json(await get(f.owner, `/vaults/${f.vault}/properties/reviewer/values`));
+    expect(reviewer.items).toEqual(["~"]);
+  });
+
+  it("frontmatterEntries: skips unquoted null forms in scalars and lists, keeps quoted ones", () => {
+    const md = [
+      "---",
+      "a: null",
+      "b: ~",
+      "c:",
+      "d: \"null\"",
+      "e: '~'",
+      "f: [x, null, ~, NULL, \"~\"]",
+      "g:",
+      "  - Null",
+      "  - y",
+      "h: null # trailing comment",
+      "i: nullable",
+      "---",
+      "body",
+    ].join("\n");
+    expect(frontmatterEntries(md)).toEqual([
+      { key: "a", values: [] },
+      { key: "b", values: [] },
+      { key: "c", values: [] },
+      { key: "d", values: ["null"] },
+      { key: "e", values: ["~"] },
+      { key: "f", values: ["x", "~"] },
+      { key: "g", values: ["y"] },
+      { key: "h", values: [] },
+      { key: "i", values: ["nullable"] },
+    ]);
+  });
+
+  it("scanChunks: sorted, disjoint chunks of at most the batch size that cover every id once", () => {
+    expect(scanChunks([])).toEqual([]);
+    expect(scanChunks(["c", "a", "b", "e", "d"], 2)).toEqual([["a", "b"], ["c", "d"], ["e"]]);
+    const ids = Array.from({ length: 1001 }, (_, i) => `id-${String(1000 - i).padStart(4, "0")}`);
+    const chunks = scanChunks(ids);
+    expect(chunks).toHaveLength(6);
+    expect(chunks.slice(0, 5).every((chunk) => chunk.length === 200)).toBe(true);
+    expect(chunks[5]).toHaveLength(1);
+    expect(chunks.flat()).toEqual([...ids].sort());
+    // The input is not mutated.
+    expect(ids[0]).toBe("id-1000");
+  });
+
   it("caps hold on a vault larger than every limit; backlinks report truncated", async () => {
     const BULK = 1005;
     // SQL-seeded in ONE transaction: notes, their indexed frontmatter (a distinct
@@ -249,69 +350,91 @@ describe("vault read endpoints", () => {
     // `current` knowledge state so no background reprojection re-indexes them.
     // Unique per run: `note_index` has no FK to `notes`, so `resetDb` leaves its rows.
     const prefix = `bulk-${crypto.randomUUID()}-`;
-    const seed = await pool.connect();
     try {
-      await seed.query("BEGIN");
-      const ids = "FROM generate_series(1, $2::int) AS g(i), LATERAL (SELECT $3 || lpad(i::text, 4, '0') AS id) d";
-      await seed.query(
-        `INSERT INTO notes (id, vault_id, title, rel_path, doc_id, last_edited_at)
-         SELECT d.id, $1, NULL, 'Bulk/N' || lpad(i::text, 4, '0') || '.md', d.id,
-                timestamptz '2025-01-01T00:00:00Z' + (i || ' seconds')::interval ${ids}`,
-        [f.vault, BULK, prefix],
+      const seed = await pool.connect();
+      try {
+        await seed.query("BEGIN");
+        const ids = "FROM generate_series(1, $2::int) AS g(i), LATERAL (SELECT $3 || lpad(i::text, 4, '0') AS id) d";
+        await seed.query(
+          `INSERT INTO notes (id, vault_id, title, rel_path, doc_id, last_edited_at)
+           SELECT d.id, $1, NULL, 'Bulk/N' || lpad(i::text, 4, '0') || '.md', d.id,
+                  timestamptz '2025-01-01T00:00:00Z' + (i || ' seconds')::interval ${ids}`,
+          [f.vault, BULK, prefix],
+        );
+        await seed.query(
+          `INSERT INTO note_index (doc_id, vault_id, title, content)
+           SELECT d.id, $1, NULL,
+                  E'---\\nk' || lpad(i::text, 4, '0') || E': x\\nbulk: v' || lpad(i::text, 4, '0') || E'\\n---\\nSee [[Beta]].'
+             ${ids}`,
+          [f.vault, BULK, prefix],
+        );
+        await seed.query(
+          `INSERT INTO note_knowledge_state (doc_id, vault_id, state) SELECT d.id, $1, 'current' ${ids}`,
+          [f.vault, BULK, prefix],
+        );
+        await seed.query(
+          `INSERT INTO note_labels (doc_id, vault_id, property_id, label, kind)
+           SELECT d.id, $1, 'tags', 't' || lpad(i::text, 4, '0'), 'tag' ${ids}`,
+          [f.vault, BULK, prefix],
+        );
+        await seed.query(
+          `INSERT INTO note_links (vault_id, from_doc, to_title) SELECT $1, d.id, 'Beta' ${ids}`,
+          [f.vault, BULK, prefix],
+        );
+        await seed.query("COMMIT");
+      } catch (error) {
+        await seed.query("ROLLBACK");
+        throw error;
+      } finally {
+        seed.release();
+      }
+      const at = (path: string) => get(f.owner, `/vaults/${f.vault}${path}`).then(json);
+
+      const backDefault = await at(`/notes/${f.beta}/backlinks`);
+      expect(backDefault.items).toHaveLength(200);
+      expect(backDefault.truncated).toBe(true);
+      const backMax = await at(`/notes/${f.beta}/backlinks?limit=9999`);
+      expect(backMax.items).toHaveLength(500);
+      expect(backMax.truncated).toBe(true);
+      const backSmall = await at(`/notes/${f.alpha}/backlinks`);
+      expect(backSmall.truncated).toBe(false);
+
+      expect((await at(`/tags`)).items).toHaveLength(500);
+      expect((await at(`/tags?limit=9999`)).items).toHaveLength(1000);
+      expect((await at(`/properties`)).items).toHaveLength(500);
+      expect((await at(`/properties?limit=9999`)).items).toHaveLength(1000);
+      expect((await at(`/properties/bulk/values`)).items).toHaveLength(200);
+      const values = (await at(`/properties/bulk/values?limit=9999`)).items;
+      expect(values).toHaveLength(500);
+      expect(values[0]).toBe("v0001");
+      expect((await at(`/recent`)).items).toHaveLength(20);
+      expect((await at(`/recent?limit=9999`)).items).toHaveLength(50);
+      const titles = await at(`/titles?limit=9999`);
+      expect(titles.items).toHaveLength(1000);
+      expect(titles.nextCursor).not.toBeNull();
+      expect((await at(`/titles`)).items).toHaveLength(500);
+
+      // The frontmatter scan is linear: one query per SCAN_BATCH (200) readable ids.
+      const { rows: [{ total }] } = await pool.query<{ total: number }>(
+        "SELECT count(*)::int AS total FROM notes WHERE vault_id = $1 AND deleted_at IS NULL",
+        [f.vault],
       );
-      await seed.query(
-        `INSERT INTO note_index (doc_id, vault_id, title, content)
-         SELECT d.id, $1, NULL,
-                E'---\\nk' || lpad(i::text, 4, '0') || E': x\\nbulk: v' || lpad(i::text, 4, '0') || E'\\n---\\nSee [[Beta]].'
-           ${ids}`,
-        [f.vault, BULK, prefix],
-      );
-      await seed.query(
-        `INSERT INTO note_knowledge_state (doc_id, vault_id, state) SELECT d.id, $1, 'current' ${ids}`,
-        [f.vault, BULK, prefix],
-      );
-      await seed.query(
-        `INSERT INTO note_labels (doc_id, vault_id, property_id, label, kind)
-         SELECT d.id, $1, 'tags', 't' || lpad(i::text, 4, '0'), 'tag' ${ids}`,
-        [f.vault, BULK, prefix],
-      );
-      await seed.query(
-        `INSERT INTO note_links (vault_id, from_doc, to_title) SELECT $1, d.id, 'Beta' ${ids}`,
-        [f.vault, BULK, prefix],
-      );
-      await seed.query("COMMIT");
-    } catch (error) {
-      await seed.query("ROLLBACK");
-      throw error;
+      expect(total).toBe(BULK + 5);
+      const spy = vi.spyOn(pool, "query");
+      try {
+        expect((await at(`/properties`)).items).toHaveLength(500);
+        const scans = spy.mock.calls.filter(
+          ([sql]) => typeof sql === "string" && sql.includes("FROM notes n JOIN note_index ni"),
+        );
+        expect(scans).toHaveLength(Math.ceil(total / 200));
+        for (const [sql] of scans) expect(sql as string).not.toMatch(/ORDER BY|COLLATE/);
+      } finally {
+        spy.mockRestore();
+      }
     } finally {
-      seed.release();
+      await pool.query("DELETE FROM note_index WHERE starts_with(doc_id, $1)", [prefix]);
+      await pool.query("DELETE FROM note_links WHERE starts_with(from_doc, $1)", [prefix]);
     }
-    const at = (path: string) => get(f.owner, `/vaults/${f.vault}${path}`).then(json);
-
-    const backDefault = await at(`/notes/${f.beta}/backlinks`);
-    expect(backDefault.items).toHaveLength(200);
-    expect(backDefault.truncated).toBe(true);
-    const backMax = await at(`/notes/${f.beta}/backlinks?limit=9999`);
-    expect(backMax.items).toHaveLength(500);
-    expect(backMax.truncated).toBe(true);
-    const backSmall = await at(`/notes/${f.alpha}/backlinks`);
-    expect(backSmall.truncated).toBe(false);
-
-    expect((await at(`/tags`)).items).toHaveLength(500);
-    expect((await at(`/tags?limit=9999`)).items).toHaveLength(1000);
-    expect((await at(`/properties`)).items).toHaveLength(500);
-    expect((await at(`/properties?limit=9999`)).items).toHaveLength(1000);
-    expect((await at(`/properties/bulk/values`)).items).toHaveLength(200);
-    const values = (await at(`/properties/bulk/values?limit=9999`)).items;
-    expect(values).toHaveLength(500);
-    expect(values[0]).toBe("v0001");
-    expect((await at(`/recent`)).items).toHaveLength(20);
-    expect((await at(`/recent?limit=9999`)).items).toHaveLength(50);
-    const titles = await at(`/titles?limit=9999`);
-    expect(titles.items).toHaveLength(1000);
-    expect(titles.nextCursor).not.toBeNull();
-    expect((await at(`/titles`)).items).toHaveLength(500);
-    await pool.query("DELETE FROM note_index WHERE starts_with(doc_id, $1)", [prefix]);
   });
 
   it("session-only: an mcp_ bearer token is 401 on every route", async () => {
@@ -351,6 +474,26 @@ describe("vault read endpoints", () => {
 
     const capped = await json(await get(f.owner, `/vaults/${f.vault}/recent?limit=9999`));
     expect(capped.items.length).toBeLessThanOrEqual(50);
+  });
+
+  it("recent: a folder companion whose frontmatter runs past 8 KiB is still skipped", async () => {
+    const big = await seedNote(f.vault, null, "Big/Big.md");
+    // `noam_kind` first, then ~20 KiB of frontmatter, so the closing fence sits
+    // well past 8 KiB but inside the 64 KiB window Rust parses.
+    const filler = Array.from({ length: 200 }, (_, i) => `k${i}: ${"x".repeat(96)}`).join("\n");
+    await writeBody(big, `---\nnoam_kind: folder-presentation\n${filler}\n---\nBody.`);
+    await indexDoc(big);
+    const { rows } = await pool.query<{ fence: number }>(
+      "SELECT position(E'\\n---\\nBody.' IN content) AS fence FROM note_index WHERE doc_id = $1",
+      [big],
+    );
+    expect(rows[0]!.fence).toBeGreaterThan(8192);
+    expect(rows[0]!.fence).toBeLessThan(64 * 1024);
+    // Newest edit of all, so it would lead the list if it were not skipped.
+    await pool.query("UPDATE notes SET last_edited_at = timestamptz '2027-01-01T00:00:00Z' WHERE id = $1", [big]);
+
+    const owner = await json(await get(f.owner, `/vaults/${f.vault}/recent`));
+    expect(owner.items.map((r: any) => r.id)).toEqual([f.secret, f.gamma, f.beta, f.alpha]);
   });
 
   it("titles: readable notes only, keyset-paginated", async () => {
