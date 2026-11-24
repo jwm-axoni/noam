@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -21,6 +21,7 @@ const INDEX_HTML = "<!doctype html><html><body><div id=\"root\"></div>web-app-in
 const ORIGIN = new URL(config.betterAuthUrl).origin;
 
 let dir: string;
+let outside: string;
 let app: ReturnType<typeof createApp>;
 
 function get(path: string, headers: Record<string, string> = {}) {
@@ -36,11 +37,20 @@ beforeAll(() => {
   // A file whose path collides with an API route must never be served.
   mkdirSync(join(dir, "api"));
   writeFileSync(join(dir, "api", "vaults"), "not-the-api");
+  // Symlinks INSIDE the build that point OUTSIDE it: a file link and a
+  // directory link. Neither target may ever be served.
+  outside = mkdtempSync(join(tmpdir(), "noam-web-outside-"));
+  writeFileSync(join(outside, "secret.txt"), "outside-secret");
+  symlinkSync(join(outside, "secret.txt"), join(dir, "assets", "leak.js"));
+  symlinkSync(outside, join(dir, "linked"));
+  // A link that stays inside the build is still fine.
+  symlinkSync(join(dir, "favicon.svg"), join(dir, "icon-link.svg"));
   app = createApp(testAppDeps({ webAppDir: dir }));
 });
 
 afterAll(() => {
   rmSync(dir, { recursive: true, force: true });
+  rmSync(outside, { recursive: true, force: true });
 });
 
 describe("web app: static files + SPA fallback", () => {
@@ -90,6 +100,17 @@ describe("web app: static files + SPA fallback", () => {
     expect((await get("/assets/missing.js")).status).toBe(404);
     expect((await get("/assets/%2e%2e/%2e%2e/etc/passwd")).status).toBe(404);
     expect((await get("/..%2f..%2fetc%2fpasswd")).status).toBe(404);
+  });
+
+  it("never serves a symlink that resolves outside the build directory", async () => {
+    for (const path of ["/assets/leak.js", "/linked/secret.txt"]) {
+      const res = await get(path);
+      expect(res.status, path).toBe(404);
+      expect(await res.text(), path).not.toContain("outside-secret");
+    }
+    const inside = await get("/icon-link.svg");
+    expect(inside.status).toBe(200);
+    expect(inside.headers.get("content-type")).toBe("image/svg+xml");
   });
 
   it("serves nothing when no web app directory is configured", async () => {
@@ -184,6 +205,16 @@ describe("web app: browser cookie session", () => {
   it("the same routes refuse a request with no cookie", async () => {
     expect((await get("/api/vaults")).status).toBe(401);
     expect((await get(`/api/notes?vaultId=${vaultId}`)).status).toBe(401);
+    expect((await get(`/api/folders?vaultId=${vaultId}`)).status).toBe(401);
+    const token = await app.fetch(
+      new Request(`${ORIGIN}/api/sync-token`, {
+        method: "POST",
+        headers: { origin: ORIGIN, "content-type": "application/json" },
+        body: JSON.stringify({ docId }),
+      }),
+    );
+    expect(token.status).toBe(401);
+    expect(await token.text()).not.toContain("token\":");
   });
 
   // Better Auth skips its own origin check when NODE_ENV=test (vitest), so a

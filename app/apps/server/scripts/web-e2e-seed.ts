@@ -25,7 +25,7 @@ const NOTES = [
   },
   {
     relPath: "Welcome.md",
-    body: "Welcome to the team handbook.\n\nStart with the onboarding checklist, then browse the rest at your own pace.\n",
+    body: "Welcome to the team handbook.\n\nStart with the [[Onboarding checklist]], then browse the rest at your own pace.\n",
   },
 ];
 

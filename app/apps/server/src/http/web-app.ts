@@ -1,4 +1,4 @@
-import { readFile, stat } from "node:fs/promises";
+import { readFile, realpath, stat } from "node:fs/promises";
 import { extname, join, resolve, sep } from "node:path";
 import { Hono, type Context } from "hono";
 import { compress } from "hono/compress";
@@ -107,6 +107,22 @@ export function createWebAppRoutes(opts: WebAppOptions = {}): Hono {
   const dir = opts.dir ? resolve(opts.dir) : null;
   if (!dir) return app;
 
+  // The lexical checks below keep `..` out of the URL, but `stat`/`readFile`
+  // follow symlinks: a link inside the build pointing elsewhere would be
+  // served. So a file is served only if its REAL path is still inside the
+  // directory's real path (resolved once, lazily, since the build may land
+  // after the server starts).
+  let realDir: string | null = null;
+  const insideRealDir = async (file: string): Promise<boolean> => {
+    try {
+      realDir ??= await realpath(dir);
+      const real = await realpath(file);
+      return real.startsWith(realDir + sep);
+    } catch {
+      return false;
+    }
+  };
+
   const serveFile = async (c: Context, file: string, isIndex: boolean) => {
     const body = await readFile(file);
     c.header("Content-Type", CONTENT_TYPES[extname(file).toLowerCase()] ?? "application/octet-stream");
@@ -135,13 +151,15 @@ export function createWebAppRoutes(opts: WebAppOptions = {}): Hono {
       const file = join(dir, decoded);
       if (file.startsWith(dir + sep)) {
         const info = await stat(file).catch(() => null);
-        if (info?.isFile()) return serveFile(c, file, file === join(dir, "index.html"));
+        if (info?.isFile() && (await insideRealDir(file))) {
+          return serveFile(c, file, file === join(dir, "index.html"));
+        }
       }
     }
     if (isAppRoute(pathname)) {
       const index = join(dir, "index.html");
       const info = await stat(index).catch(() => null);
-      if (info?.isFile()) return serveFile(c, index, true);
+      if (info?.isFile() && (await insideRealDir(index))) return serveFile(c, index, true);
     }
     return next();
   });

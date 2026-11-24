@@ -8,10 +8,14 @@
 // 3. Drives headless Chromium: `/` → /sign-in; sign in by email/password →
 //    first note; the tree lists both notes; clicking the second opens it
 //    read-only with its text; typing changes nothing (and the server receives
-//    no doc update); `/` reopens the last note; reload keeps session + note.
+//    no doc update); `/` reopens the last note; reload keeps session + note;
+//    clicking the `[[Onboarding checklist]]` wikilink opens that note.
 //    Plus two checks against the live server: a cross-origin cookie POST is
 //    refused, and the landing step refuses an external redirect.
 // Fails on any uncaught page error or console error.
+//
+// Needs the `playwright` devDependency (pinned to 1.63.0) and its Chromium:
+// on a fresh machine run `pnpm exec playwright install chromium` once.
 //
 // Env: DATABASE_URL (default the W2 scratch db), WEB_E2E_PORT (4310),
 // WEB_E2E_SHOTS (screenshot dir, default /mnt/project-files/noam/mockups).
@@ -192,6 +196,17 @@ try {
   await page.reload({ waitUntil: "load" });
   await waitForText("Welcome to the team handbook.");
   check("reload keeps the session and the note", new URL(page.url()).pathname === `/v/${seed.orgSlug}/n/${second.docId}`);
+
+  // A `[[wikilink]]` in the read-only note resolves against the tree and opens
+  // the other note through the web router.
+  const wikilink = page.locator(".web-note .cm-wikilink", { hasText: "Onboarding checklist" });
+  check("the wikilink renders as a link", (await wikilink.count()) === 1, `count ${await wikilink.count()}`);
+  await wikilink.click();
+  await page.waitForURL(`${ORIGIN}/v/${seed.orgSlug}/n/${first.docId}`, { timeout: 15000 }).catch(() => {});
+  check("clicking [[Onboarding checklist]] opens that note's URL", new URL(page.url()).pathname === `/v/${seed.orgSlug}/n/${first.docId}`, new URL(page.url()).pathname);
+  await waitForText("Your first week");
+  check("…with that note's text", (await cmText()).includes("Meet your onboarding buddy"));
+  check("…and selects it in the tree", (await page.locator(".web-tree .tree-row.selected").innerText()) === "Onboarding checklist");
 
   // Live-server checks with the browser's own cookie.
   const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join("; ");

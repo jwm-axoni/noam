@@ -16,7 +16,7 @@ import {
   type WebRoute,
   type WebVault,
 } from "./routes";
-import { ancestorPaths, findNote, firstNote, loadTree, loadVaults, type WebTreeNode } from "./tree";
+import { ancestorPaths, findNote, firstNote, flattenNotes, loadTree, loadVaults, type WebTreeNode } from "./tree";
 import { WebSignIn } from "./WebSignIn";
 
 /**
@@ -174,6 +174,7 @@ function WebWorkspace({
   if (landing.status === "error") return <WorkspaceMessage text={`Couldn't load this vault: ${landing.message}`} />;
 
   const { vault, tree } = landing;
+  const notes = flattenNotes(tree);
   return (
     <div className="app-shell">
       <div className="app web-workspace">
@@ -194,7 +195,16 @@ function WebWorkspace({
         <main className="main web-main">
           <div className="editor-wrap">
             {note ? (
-              <ReadOnlyNote key={note.docId} api={api} vaultId={vault.id} docId={note.docId} title={note.label} />
+              <ReadOnlyNote
+                key={note.docId}
+                api={api}
+                vaultId={vault.id}
+                docId={note.docId}
+                title={note.label}
+                path={note.path}
+                notes={notes}
+                onOpenNote={(docId) => navigate(noteHref(vaultKey(vault), docId))}
+              />
             ) : wantedDocId && firstNote(tree) ? null : (
               <div className="editor-empty">
                 <p>{wantedDocId ? "This note isn't available." : "This vault has no notes yet."}</p>

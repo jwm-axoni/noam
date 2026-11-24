@@ -10,8 +10,11 @@ import { EDITOR_MEASURE_DEFAULT } from "../lib/prefs";
 import { deriveWsUrl } from "../lib/sync/syncManager";
 import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
+import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
+import { authFailedState, tokenFailureState, type NoteLoadState } from "./noteLoad";
+import type { WebTreeNote } from "./tree";
 
-export type NoteLoadState = "loading" | "ready" | "no-access" | "error";
+export type { NoteLoadState };
 
 /**
  * One note, READ-ONLY, straight from the server's Y.Doc.
@@ -23,20 +26,37 @@ export type NoteLoadState = "loading" | "ready" | "no-access" | "error";
  * Reading-mode view whose text is replaced from the Y.Text on every change. So
  * the provider has nothing local to send: the only doc message it emits is the
  * handshake's empty diff. Live editing in the browser is the next unit (W3).
+ *
+ * Links: `[[wikilinks]]` and relative note links resolve against the vault's
+ * loaded tree (`./links`) and open through the web router (`onOpenNote`);
+ * http(s)/mailto links open in a new tab with `noopener,noreferrer`; every
+ * other scheme does nothing.
  */
 export function ReadOnlyNote({
   api,
   vaultId,
   docId,
   title,
+  path,
+  notes,
+  onOpenNote,
 }: {
   api: ApiClient;
   vaultId: string;
   docId: string;
   title: string;
+  /** This note's vault-relative path, which relative links resolve against. */
+  path: string;
+  /** Every note in the loaded tree, the targets links may resolve to. */
+  notes: readonly WebTreeNote[];
+  onOpenNote: (docId: string) => void;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<NoteLoadState>("loading");
+  // Read through refs: the view is built once per note, while the tree and the
+  // router callback may change identity on any render.
+  const linkContext = useRef({ path, notes, onOpenNote });
+  linkContext.current = { path, notes, onOpenNote };
 
   useEffect(() => {
     const host = hostRef.current;
@@ -48,13 +68,25 @@ export function ReadOnlyNote({
       state: createEditorState({
         doc: "",
         collab: false,
-        getTitles: () => [],
-        onNavigate: () => {},
+        getTitles: () => noteTitles(linkContext.current.notes),
+        onNavigate: (target) => {
+          const hit = resolveWikilink(linkContext.current.notes, target);
+          if (hit) linkContext.current.onOpenNote(hit.docId);
+        },
+        onOpenLink: (href) => {
+          const { notes: list, path: from, onOpenNote: open } = linkContext.current;
+          const action = decideMarkdownLink(list, from, href);
+          if (action.kind === "external") window.open(action.url, "_blank", "noopener,noreferrer");
+          else if (action.kind === "note") open(action.docId);
+        },
         viewMode: { mode: "reading", compartment: new Compartment() },
       }),
       parent: host,
     });
 
+    // Set when minting the sync token failed, so the server's refusal of the
+    // empty token that follows cannot overwrite a connection error.
+    let tokenFailure: "no-access" | "error" | null = null;
     const doc = new Y.Doc();
     const text = doc.getText("content");
     const render = () => {
@@ -72,12 +104,12 @@ export function ReadOnlyNote({
       document: doc,
       token: async () => {
         try {
-          return (await api.syncToken(docId)).token;
+          const minted = (await api.syncToken(docId)).token;
+          tokenFailure = null;
+          return minted;
         } catch (e) {
-          if (!disposed) {
-            const status = (e as { status?: number }).status;
-            setState(status === 403 || status === 404 ? "no-access" : "error");
-          }
+          tokenFailure = tokenFailureState(e);
+          if (!disposed) setState(tokenFailure);
           return "";
         }
       },
@@ -87,7 +119,7 @@ export function ReadOnlyNote({
         setState("ready");
       },
       onAuthenticationFailed: () => {
-        if (!disposed) setState("no-access");
+        if (!disposed) setState(authFailedState(tokenFailure));
       },
     });
 

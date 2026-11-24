@@ -4,6 +4,17 @@
 //
 //   pnpm --filter desktop build:web && pnpm --filter desktop smoke:web
 //
+// `vite preview` serves static files only, so the two calls the signed-out
+// first screen makes (`/api/auth/get-session`, `/api/auth-methods`) are
+// stubbed with `page.route` as a signed-out server would answer them; Chromium
+// logs every 4xx as a console error, so a bare 404 would fail the run. The
+// stubs make this a build smoke only: the REAL server path (sign-in, tree,
+// read-only note) is covered by `pnpm --filter desktop e2e:web`
+// (`scripts/web-e2e.mjs`). The run asserts the "Sign in to Noam" card.
+//
+// Needs the `playwright` devDependency (pinned to 1.63.0) and its Chromium:
+// on a fresh machine run `pnpm exec playwright install chromium` once.
+//
 // Env: WEB_SMOKE_PORT (default 4180), WEB_SMOKE_SCREENSHOT (output path),
 // WEB_SMOKE_SETTLE_MS (how long to watch after load, default 3000).
 
@@ -69,8 +80,21 @@ try {
     if (msg.type() === "error") problems.push(`console.error: ${msg.text()}`);
     else if (msg.type() === "warning") warnings.push(msg.text());
   });
+  // Signed out: no session, and the methods a default server reports
+  // (`GET /api/auth-methods` in the server's `routes/desktop-oauth.ts`).
+  await page.route("**/api/auth/get-session*", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "null" }),
+  );
+  await page.route("**/api/auth-methods*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ emailPassword: true, google: false, passwordReset: false, invitationEmail: false }),
+    }),
+  );
   await page.goto(url, { waitUntil: "load" });
   await page.waitForTimeout(settleMs);
+  const signInCard = await page.locator(".auth-title", { hasText: "Sign in to Noam" }).count();
 
   const state = await page.evaluate(() => ({
     title: document.title,
@@ -86,13 +110,16 @@ try {
   console.log(`screenshot: ${screenshot}`);
   console.log(`console warnings (not failures): ${warnings.length}`);
   for (const w of warnings) console.log(`  warn: ${w.split("\n")[0]}`);
+  console.log(`"Sign in to Noam" card: ${signInCard}`);
   if (state.rootChildren === 0) problems.push("React rendered nothing into #root");
+  if (signInCard !== 1) problems.push(`expected one "Sign in to Noam" card, found ${signInCard}`);
+  if (!new URL(page.url()).pathname.startsWith("/sign-in")) problems.push(`expected /sign-in, at ${page.url()}`);
   if (problems.length) {
     console.error(`FAIL: ${problems.length} problem(s)`);
     for (const p of problems) console.error(`  ${p}`);
     exitCode = 1;
   } else {
-    console.log("PASS: no uncaught page errors, no console errors");
+    console.log("PASS: sign-in card rendered, no uncaught page errors, no console errors");
   }
 } catch (err) {
   console.error(err);
