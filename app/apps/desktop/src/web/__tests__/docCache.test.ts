@@ -8,7 +8,9 @@ import {
   clearOtherUsersDocCache,
   docCacheKey,
   memoryBackend,
+  COMPACT_AFTER_PARTS,
   mergeStored,
+  type DocCacheBackend,
   type PageLifecycle,
   userCachePrefix,
 } from "../docCache";
@@ -245,18 +247,169 @@ describe("page lifecycle flush", () => {
     await binding.discard();
   });
 
-  it("destroy removes the listeners", async () => {
+  it("destroy and discard remove the listeners they added", async () => {
+    // Targets that count what is registered on them, so a missing
+    // removeEventListener shows up as a listener left behind.
+    class CountingTarget extends EventTarget {
+      readonly live = new Set<string>();
+      visibilityState = "visible";
+      override addEventListener(type: string, fn: EventListenerOrEventListenerObject | null, o?: AddEventListenerOptions | boolean) {
+        this.live.add(type);
+        super.addEventListener(type, fn, o);
+      }
+      override removeEventListener(type: string, fn: EventListenerOrEventListenerObject | null, o?: EventListenerOptions | boolean) {
+        this.live.delete(type);
+        super.removeEventListener(type, fn, o);
+      }
+    }
+    for (const end of ["destroy", "discard"] as const) {
+      const win = new CountingTarget();
+      const doc = new CountingTarget();
+      const b = memoryBackend();
+      const ydoc = new Y.Doc();
+      const { binding } = await DocCacheBinding.open(b, key, ydoc, 60_000, { window: win, document: doc });
+      expect([...win.live, ...doc.live].sort()).toEqual(["pagehide", "visibilitychange"]);
+      await binding[end]();
+      expect([...win.live, ...doc.live]).toEqual([]);
+    }
+  });
+});
+
+/** A backend laid out like the IndexedDB one: one part per write, folded by get/compact. */
+function partedBackend(): DocCacheBackend & { parts: Map<string, Uint8Array[]> } {
+  const parts = new Map<string, Uint8Array[]>();
+  const fold = (k: string) => {
+    const list = parts.get(k) ?? [];
+    if (list.length > 1) parts.set(k, [Y.mergeUpdates(list)]);
+    return parts.get(k)?.[0];
+  };
+  return {
+    parts,
+    get: async (k) => fold(k),
+    merge: async (k, v) => void parts.set(k, [...(parts.get(k) ?? []), v]),
+    compact: async (k) => void fold(k),
+    delete: async (k) => void parts.delete(k),
+    keys: async () => [...parts.keys()],
+  };
+}
+
+describe("an open note's writes stay bounded", () => {
+  const key = docCacheKey("user-a", "v", "d1");
+
+  it("a flush with nothing new since the last write writes nothing", async () => {
     const b = memoryBackend();
-    const page = fakePage();
-    const doc = new Y.Doc();
-    const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, page.lifecycle);
-    doc.getText("content").insert(0, "x");
-    await binding.destroy();
     const merge = vi.spyOn(b, "merge");
-    page.win.dispatchEvent(new Event("pagehide"));
-    page.doc.visibilityState = "hidden";
-    page.doc.dispatchEvent(new Event("visibilitychange"));
-    await Promise.resolve();
-    expect(merge).not.toHaveBeenCalled();
+    const doc = new Y.Doc();
+    const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, null);
+    doc.getText("content").insert(0, "hello");
+    await binding.flush();
+    expect(merge).toHaveBeenCalledTimes(1);
+    await binding.flush();
+    await binding.flush();
+    expect(merge).toHaveBeenCalledTimes(1);
+    doc.getText("content").insert(5, "!");
+    await binding.flush();
+    expect(merge).toHaveBeenCalledTimes(2);
+    await binding.discard();
+  });
+
+  it("the first write is the full state; the next is only the delta", async () => {
+    const b = memoryBackend();
+    const merge = vi.spyOn(b, "merge");
+    const doc = new Y.Doc();
+    const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, null);
+    doc.getText("content").insert(0, "x".repeat(20_000));
+    await binding.flush();
+    doc.getText("content").insert(0, "y");
+    await binding.flush();
+    const [first, second] = merge.mock.calls.map((c) => c[1]);
+    expect(first.byteLength).toBeGreaterThan(20_000); // the full state, text and all
+    expect(second.byteLength).toBeLessThan(100);
+    expect(second.byteLength).toBeLessThan(first.byteLength / 100);
+    // The stored entry is still the whole note.
+    const stored = new Y.Doc();
+    Y.applyUpdate(stored, (await b.get(key))!);
+    expect(stored.getText("content").toString()).toBe("y" + "x".repeat(20_000));
+    await binding.discard();
+  });
+
+  it("parts stay bounded across many flushes, and the entry stays whole", async () => {
+    const b = partedBackend();
+    const doc = new Y.Doc();
+    const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, null);
+    let max = 0;
+    for (let i = 0; i < 500; i++) {
+      doc.getText("content").insert(doc.getText("content").length, `${i % 10}`);
+      await binding.flush();
+      max = Math.max(max, b.parts.get(key)?.length ?? 0);
+    }
+    expect(max).toBeLessThanOrEqual(COMPACT_AFTER_PARTS);
+    const stored = new Y.Doc();
+    Y.applyUpdate(stored, (await b.get(key))!);
+    expect(stored.getText("content").toString()).toBe(doc.getText("content").toString());
+    await binding.discard();
+  });
+});
+
+describe("a backend that throws synchronously", () => {
+  const key = docCacheKey("user-a", "v", "d1");
+
+  it("flush neither throws nor leaves an unhandled rejection, from a call, the timer or pagehide", async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (r: unknown) => unhandled.push(r);
+    process.on("unhandledRejection", onUnhandled);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const b = memoryBackend();
+      const dead = Object.assign(new Error("The database connection is closing."), { name: "InvalidStateError" });
+      b.merge = () => {
+        throw dead;
+      };
+      const win = new EventTarget();
+      const page = { window: win, document: Object.assign(new EventTarget(), { visibilityState: "visible" }) };
+      const doc = new Y.Doc();
+      const { binding } = await DocCacheBinding.open(b, key, doc, 5, page);
+      doc.getText("content").insert(0, "a");
+      await expect(binding.flush()).resolves.toBeUndefined();
+      doc.getText("content").insert(0, "b");
+      await new Promise((r) => setTimeout(r, 30)); // the debounce timer's flush
+      doc.getText("content").insert(0, "c");
+      expect(() => win.dispatchEvent(new Event("pagehide"))).not.toThrow();
+      await new Promise((r) => setTimeout(r, 20));
+      expect(unhandled).toEqual([]);
+      expect(warn).toHaveBeenCalledWith("[web-cache] write failed", dead);
+      await binding.discard();
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+      warn.mockRestore();
+    }
+  });
+
+  it("after a failed write the next one is the full state again", async () => {
+    const b = memoryBackend();
+    const real = b.merge;
+    const calls: Uint8Array[] = [];
+    let fail = true;
+    b.merge = (k, v) => {
+      calls.push(v);
+      if (fail) {
+        fail = false;
+        throw new Error("closed");
+      }
+      return real(k, v);
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const doc = new Y.Doc();
+    const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, null);
+    doc.getText("content").insert(0, "x".repeat(5_000));
+    await binding.flush(); // fails
+    doc.getText("content").insert(0, "y");
+    await binding.flush(); // must not be a delta over an unstored base
+    expect(calls[1].byteLength).toBe(Y.encodeStateAsUpdate(doc).byteLength);
+    const stored = new Y.Doc();
+    Y.applyUpdate(stored, (await b.get(key))!);
+    expect(stored.getText("content").toString()).toBe("y" + "x".repeat(5_000));
+    warn.mockRestore();
+    await binding.discard();
   });
 });

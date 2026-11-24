@@ -37,6 +37,11 @@ export interface DocCacheBackend {
    * handler is not lost to the page going away mid-way through.
    */
   merge(key: string, update: Uint8Array): Promise<void>;
+  /**
+   * Fold every part stored for `key` back into one, atomically (the same
+   * transaction `get` compacts in), so an open note's writes do not pile up.
+   */
+  compact(key: string): Promise<void>;
   /** Drop everything stored for `key`. */
   delete(key: string): Promise<void>;
   /** Every stored key (a key may be stored as several parts; each part's key starts with it). */
@@ -95,6 +100,15 @@ export function cacheActionForSession(session: { user: { id: string } } | null |
   return { action: "keep-user", userId: session.user.id };
 }
 
+/** An open note's entry is compacted after this many writes from it. */
+export const COMPACT_AFTER_PARTS = 20;
+
+function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.byteLength !== b.byteLength) return false;
+  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
 /**
  * Where a page announces it is going away: `pagehide` on the window (a tab
  * close, a reload, navigating away) and `visibilitychange` to hidden on the
@@ -115,8 +129,8 @@ function browserLifecycle(): PageLifecycle | null {
 /**
  * One open note bound to its cache entry: `open` applies what is cached (so the
  * note paints before the server answers), then every later update folds the
- * doc's full state into the entry, debounced, and immediately when the page
- * is hidden or unloaded. Writes MERGE into what is stored (another tab on the
+ * doc's changes since its last write into the entry, debounced, and
+ * immediately when the page is hidden or unloaded. Writes MERGE into what is stored (another tab on the
  * same note may have written edits this doc has never seen). `discard` stops
  * writing and deletes the entry (no-access); `destroy` flushes and stops.
  */
@@ -124,6 +138,14 @@ export class DocCacheBinding {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private stopped = false;
   private readonly pending = new Set<Promise<void>>();
+  /**
+   * The doc's state vector as of the last write issued. `null` until the first
+   * write (which is the full state), and again after a failed write, so the
+   * entry never holds a delta whose base was not stored.
+   */
+  private lastWrittenSV: Uint8Array | null = null;
+  /** Parts this binding has written since it last compacted the entry. */
+  private partsSinceCompact = 0;
   private readonly onUpdate = (_update: Uint8Array, origin: unknown) => {
     if (this.stopped || origin === ORIGIN_CACHE) return;
     this.schedule();
@@ -188,14 +210,40 @@ export class DocCacheBinding {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    if (!this.stopped) {
-      const write = this.backend
-        .merge(this.key, Y.encodeStateAsUpdate(this.doc))
-        .catch((e) => console.warn("[web-cache] write failed", e));
-      this.pending.add(write);
-      void write.finally(() => this.pending.delete(write));
-    }
+    if (!this.stopped) this.write();
     return this.idle();
+  }
+
+  /**
+   * One write: nothing when the doc has not moved since the last one, else
+   * the delta since that write (the full state the first time). Every
+   * {@link COMPACT_AFTER_PARTS} parts the entry is compacted, so an open note's
+   * storage stays bounded by its size rather than by how long it stays open.
+   * Never throws: a backend that throws synchronously becomes a logged failure.
+   */
+  private write(): void {
+    const sv = Y.encodeStateVector(this.doc);
+    const base = this.lastWrittenSV;
+    if (base && sameBytes(base, sv)) return;
+    const update = base ? Y.encodeStateAsUpdate(this.doc, base) : Y.encodeStateAsUpdate(this.doc);
+    this.lastWrittenSV = sv;
+    const compactNow = ++this.partsSinceCompact >= COMPACT_AFTER_PARTS;
+    if (compactNow) this.partsSinceCompact = 0;
+    let started: Promise<void>;
+    try {
+      started = this.backend.merge(this.key, update);
+    } catch (e) {
+      started = Promise.reject(e);
+    }
+    const write = started
+      .then(() => (compactNow ? this.backend.compact(this.key) : undefined))
+      .catch((e) => {
+        // The delta may not be stored: next time, write the full state.
+        this.lastWrittenSV = null;
+        console.warn("[web-cache] write failed", e);
+      });
+    this.pending.add(write);
+    void write.finally(() => this.pending.delete(write));
   }
 
   private async idle(): Promise<void> {
@@ -237,6 +285,8 @@ export function memoryBackend(): DocCacheBackend & { entries: Map<string, Uint8A
     get: async (k) => entries.get(k),
     // One synchronous read-modify-write: atomic within this JS realm.
     merge: async (k, v) => void entries.set(k, mergeStored(entries.get(k), v)),
+    // Already one entry per key.
+    compact: async () => {},
     delete: async (k) => void entries.delete(k),
     keys: async () => [...entries.keys()],
   };
@@ -296,13 +346,42 @@ export function indexedDbBackend(): DocCacheBackend {
           if (!r.result.objectStoreNames.contains(STORE)) r.result.createObjectStore(STORE);
         };
         r.onsuccess = () => {
-          db = r.result;
-          resolve(r.result);
+          const opened = r.result;
+          // Another tab upgrading the database, or the browser closing the
+          // connection (storage cleared, a crash): forget it so the next call
+          // reopens instead of throwing on a dead handle.
+          opened.onversionchange = () => {
+            opened.close();
+            forget(opened);
+          };
+          opened.onclose = () => forget(opened);
+          db = opened;
+          resolve(opened);
         };
         r.onerror = () => reject(r.error);
       });
     }
     return dbp;
+  };
+  const forget = (dead: IDBDatabase) => {
+    if (db === dead) {
+      db = null;
+      dbp = null;
+    }
+  };
+  /**
+   * `IDBDatabase.transaction` THROWS (it does not reject) on a closed
+   * connection. Every transaction starts here, so the throw becomes a
+   * rejection, and an InvalidStateError drops the dead connection for the next
+   * call to reopen.
+   */
+  const transaction = (d: IDBDatabase, mode: IDBTransactionMode): IDBTransaction => {
+    try {
+      return d.transaction(STORE, mode);
+    } catch (e) {
+      if ((e as { name?: string } | null)?.name === "InvalidStateError") forget(d);
+      throw e;
+    }
   };
   const ready = async (): Promise<IDBDatabase | null> => {
     if (db) return db;
@@ -313,48 +392,61 @@ export function indexedDbBackend(): DocCacheBackend {
     }
   };
   const put = (d: IDBDatabase, k: string, v: Uint8Array): Promise<void> => {
-    const tx = d.transaction(STORE, "readwrite");
-    tx.objectStore(STORE).put(v, `${k}${PART}${Date.now().toString(36)}-${tag}-${seq++}`);
+    try {
+      const tx = transaction(d, "readwrite");
+      tx.objectStore(STORE).put(v, `${k}${PART}${Date.now().toString(36)}-${tag}-${seq++}`);
+      const finished = done(tx);
+      (tx as IDBTransaction & { commit?: () => void }).commit?.();
+      return finished;
+    } catch (e) {
+      return Promise.reject(e);
+    }
+  };
+  /** Read every part of `k`, merge them, and (if there were several) store them back as one, in ONE readwrite transaction. */
+  const readCompacted = async (d: IDBDatabase, k: string): Promise<Uint8Array | undefined> => {
+    const tx = transaction(d, "readwrite");
+    const store = tx.objectStore(STORE);
     const finished = done(tx);
-    (tx as IDBTransaction & { commit?: () => void }).commit?.();
-    return finished;
+    const merged = await new Promise<Uint8Array | undefined>((resolve, reject) => {
+      const r = store.getAll(partRange(k));
+      r.onerror = () => reject(r.error);
+      r.onsuccess = () => {
+        const parts = (r.result as unknown[]).map(asBytes).filter((u): u is Uint8Array => !!u && u.byteLength > 0);
+        if (parts.length === 0) return resolve(undefined);
+        const one = parts.length === 1 ? parts[0] : Y.mergeUpdates(parts);
+        if (parts.length > 1) {
+          store.delete(partRange(k));
+          store.put(one, k);
+        }
+        resolve(one);
+      };
+    });
+    await finished;
+    return merged;
   };
   return {
     get: async (k) => {
       const d = await ready();
       if (!d) return fallback.get(k);
-      const tx = d.transaction(STORE, "readwrite");
-      const store = tx.objectStore(STORE);
-      const finished = done(tx);
-      const merged = await new Promise<Uint8Array | undefined>((resolve, reject) => {
-        const r = store.getAll(partRange(k));
-        r.onerror = () => reject(r.error);
-        r.onsuccess = () => {
-          const parts = (r.result as unknown[]).map(asBytes).filter((u): u is Uint8Array => !!u && u.byteLength > 0);
-          if (parts.length === 0) return resolve(undefined);
-          const one = parts.length === 1 ? parts[0] : Y.mergeUpdates(parts);
-          if (parts.length > 1) {
-            store.delete(partRange(k));
-            store.put(one, k);
-          }
-          resolve(one);
-        };
-      });
-      await finished;
-      return merged;
+      return readCompacted(d, k);
     },
     merge: (k, v) => (db ? put(db, k, v) : ready().then((d) => (d ? put(d, k, v) : fallback.merge(k, v)))),
+    compact: async (k) => {
+      const d = await ready();
+      if (!d) return fallback.compact(k);
+      await readCompacted(d, k);
+    },
     delete: async (k) => {
       const d = await ready();
       if (!d) return fallback.delete(k);
-      const tx = d.transaction(STORE, "readwrite");
+      const tx = transaction(d, "readwrite");
       tx.objectStore(STORE).delete(partRange(k));
       await done(tx);
     },
     keys: async () => {
       const d = await ready();
       if (!d) return fallback.keys();
-      const tx = d.transaction(STORE, "readonly");
+      const tx = transaction(d, "readonly");
       const r = tx.objectStore(STORE).getAllKeys();
       const keys = await new Promise<IDBValidKey[]>((resolve, reject) => {
         r.onsuccess = () => resolve(r.result);
