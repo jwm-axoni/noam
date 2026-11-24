@@ -8,7 +8,7 @@ import {
   KnowledgeQueryError,
   type KnowledgeErrorCode,
 } from "../../knowledge/query.js";
-import { frontmatterText } from "../../knowledge/markdown.js";
+import { frontmatterEntries, frontmatterText } from "../../knowledge/markdown.js";
 import { parseKnowledgeArgs } from "../../mcp/tools.js";
 import { McpToolError } from "../../mcp/service.js";
 
@@ -55,6 +55,10 @@ const TITLES_MAX = 1000;
 const MAX_NAME = 1024;
 /** Frontmatter is read from the head of the indexed body only (for `noam_kind`). */
 const HEAD_CHARS = 8192;
+/** Frontmatter window for property keys/values: Rust refuses frontmatter over 64 KiB. */
+const FRONTMATTER_CHARS = 64 * 1024 + 16;
+/** Notes per round trip when scanning frontmatter. */
+const SCAN_BATCH = 200;
 
 type Gate =
   | { ok: true; userId: string; vaultId: string; readable: string[] }
@@ -193,21 +197,51 @@ vaultReadRoutes.get("/vaults/:vaultId/tags", async (c) => {
 });
 
 // ── properties ──────────────────────────────────────────────────────────────
+// Keyed on the RAW frontmatter key, like Rust `list_property_keys` /
+// `list_property_values` (which read each note's frontmatter JSON). NOT from
+// `note_property_values`: its `property_id` is the knowledge-catalog id when a
+// catalog maps the key, and it drops `noam_*` keys the desktop lists. So the
+// readable notes' frontmatter is read from `note_index.content` in id-keyset
+// batches (bounded memory per round trip) and only the OUTPUT is capped.
+
+/** Visit `frontmatterEntries` of every live readable note that opens with `---`. */
+async function scanFrontmatter(
+  vaultId: string,
+  readable: string[],
+  visit: (entries: Array<{ key: string; values: string[] }>) => void,
+): Promise<void> {
+  if (readable.length === 0) return;
+  let after = "";
+  for (;;) {
+    const { rows } = await pool.query<{ id: string; head: string }>(
+      `SELECT (n.id COLLATE "C") AS id, left(ni.content, ${FRONTMATTER_CHARS}) AS head
+         FROM notes n JOIN note_index ni ON ni.doc_id = n.id
+        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+          AND (n.id COLLATE "C") > $3
+          AND (ni.content LIKE '---%' OR ni.content LIKE E'\\uFEFF---%')
+        ORDER BY 1
+        LIMIT ${SCAN_BATCH}`,
+      [vaultId, readable, after],
+    );
+    for (const row of rows) visit(frontmatterEntries(row.head));
+    if (rows.length < SCAN_BATCH) return;
+    after = rows.at(-1)!.id;
+  }
+}
+
 vaultReadRoutes.get("/vaults/:vaultId/properties", async (c) => {
   const g = await gate(c);
   if (!g.ok) return g.res;
   const limit = limitParam(c, PROPERTIES_DEFAULT, PROPERTIES_MAX);
-  const { rows } = await pool.query<{ key: string; count: number }>(
-    `SELECT pv.property_id AS key, count(DISTINCT pv.doc_id)::int AS count
-       FROM note_property_values pv
-       JOIN notes n ON n.id = pv.doc_id AND n.vault_id = $1 AND n.deleted_at IS NULL
-      WHERE pv.vault_id = $1 AND pv.doc_id = ANY($2::text[])
-      GROUP BY pv.property_id
-      ORDER BY count DESC, pv.property_id ASC
-      LIMIT $3`,
-    [g.vaultId, g.readable, limit],
-  );
-  return c.json({ items: rows });
+  const counts = new Map<string, number>();
+  await scanFrontmatter(g.vaultId, g.readable, (entries) => {
+    for (const { key } of entries) counts.set(key, (counts.get(key) ?? 0) + 1);
+  });
+  const items = [...counts]
+    .map(([key, count]) => ({ key, count }))
+    .sort((a, b) => b.count - a.count || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+    .slice(0, limit);
+  return c.json({ items });
 });
 
 vaultReadRoutes.get("/vaults/:vaultId/properties/:key/values", async (c) => {
@@ -216,17 +250,12 @@ vaultReadRoutes.get("/vaults/:vaultId/properties/:key/values", async (c) => {
   const key = c.req.param("key");
   if (key.length > 256) return c.json({ error: "key too long" }, 400);
   const limit = limitParam(c, VALUES_DEFAULT, VALUES_MAX);
-  const { rows } = await pool.query<{ value: string }>(
-    `SELECT DISTINCT pv.text_value AS value
-       FROM note_property_values pv
-       JOIN notes n ON n.id = pv.doc_id AND n.vault_id = $1 AND n.deleted_at IS NULL
-      WHERE pv.vault_id = $1 AND pv.doc_id = ANY($2::text[])
-        AND pv.property_id = $3 AND pv.text_value IS NOT NULL AND pv.text_value <> ''
-      ORDER BY pv.text_value
-      LIMIT $4`,
-    [g.vaultId, g.readable, key, limit],
-  );
-  return c.json({ items: rows.map((r) => r.value) });
+  const values = new Set<string>();
+  await scanFrontmatter(g.vaultId, g.readable, (entries) => {
+    for (const value of entries.find((entry) => entry.key === key)?.values ?? []) values.add(value);
+  });
+  const items = [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, limit);
+  return c.json({ items });
 });
 
 // ── recent ──────────────────────────────────────────────────────────────────

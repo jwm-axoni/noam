@@ -373,3 +373,22 @@ export function frontmatterText(markdown: string, key: string): string | null {
   const text = typeof parsed.value === "string" ? parsed.value : String(parsed.value);
   return text === "" ? null : text;
 }
+
+/**
+ * Every top-level frontmatter key, RAW (no catalog mapping, `noam_*` included),
+ * with its non-empty scalar values as text, list members flattened. The shape
+ * the desktop's `list_property_keys` / `list_property_values` read from its own
+ * frontmatter JSON; `parseKnowledgeMarkdown` is not that, because it keys rows
+ * by catalog id and drops `noam_*`.
+ */
+export function frontmatterEntries(markdown: string): Array<{ key: string; values: string[] }> {
+  return entries(markdown).map(({ key, values }) => ({
+    key,
+    values: values.flatMap((raw) => {
+      const parsed = scalar(raw);
+      if (!parsed) return [];
+      const text = typeof parsed.value === "string" ? parsed.value.trim() : String(parsed.value);
+      return text === "" ? [] : [text];
+    }),
+  }));
+}

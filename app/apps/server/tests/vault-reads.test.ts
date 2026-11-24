@@ -168,16 +168,19 @@ describe("vault read endpoints", () => {
   });
 
   it("properties: keys and values come only from readable notes", async () => {
+    // `noam_kind` comes from the folder companion: the desktop lists `noam_*` keys too.
     const owner = await json(await get(f.owner, `/vaults/${f.vault}/properties`));
     expect(owner.items).toEqual([
       { key: "status", count: 3 },
       { key: "tags", count: 3 },
       { key: "codename", count: 1 },
+      { key: "noam_kind", count: 1 },
     ]);
     const member = await json(await get(f.member, `/vaults/${f.vault}/properties`));
     expect(member.items).toEqual([
       { key: "status", count: 2 },
       { key: "tags", count: 2 },
+      { key: "noam_kind", count: 1 },
     ]);
 
     const ownerValues = await json(await get(f.owner, `/vaults/${f.vault}/properties/status/values`));
@@ -188,6 +191,152 @@ describe("vault read endpoints", () => {
     expect(hiddenKey.items).toEqual([]);
     const limited = await json(await get(f.owner, `/vaults/${f.vault}/properties/status/values?limit=1`));
     expect(limited.items).toEqual(["active"]);
+  });
+
+  it("properties: keyed on the raw frontmatter key (incl. noam_*), not the knowledge-catalog id", async () => {
+    const catalog = await seedNote(f.vault, null, "_Noam/Knowledge schema.md");
+    await writeBody(
+      catalog,
+      `---\nnoam_kind: knowledge-schema\nnoam_knowledge_version: 1\n---\n\n\`\`\`json\n${JSON.stringify({
+        version: 1,
+        properties: [
+          { id: "workflow", key: "project_status", name: "Status", type: { kind: "text", cardinality: "one" } },
+        ],
+        labels: [],
+        relationships: [],
+      })}\n\`\`\``,
+    );
+    await indexDoc(catalog);
+    const open = await seedNote(f.vault, null, "Open.md");
+    const closed = await seedNote(f.vault, null, "Closed.md");
+    await writeBody(open, "---\nproject_status: active\nnoam_icon: star\n---\nOpen.");
+    await writeBody(closed, "---\nproject_status: archived-secret\n---\nClosed.");
+    for (const id of [open, closed]) await indexDoc(id);
+    await seedDeny(f.orgId, "file", closed, f.member.userId);
+
+    // Precondition: the knowledge index really did key these rows by the catalog id.
+    const { rows } = await pool.query<{ property_id: string }>(
+      "SELECT DISTINCT property_id FROM note_property_values WHERE doc_id = ANY($1::text[])",
+      [[open, closed]],
+    );
+    expect(rows.map((r) => r.property_id)).toEqual(["workflow"]);
+
+    const ownerKeys = (await json(await get(f.owner, `/vaults/${f.vault}/properties`))).items;
+    const keyOf = (items: any[]) => Object.fromEntries(items.map((i: any) => [i.key, i.count]));
+    expect(keyOf(ownerKeys)).toMatchObject({
+      project_status: 2,
+      noam_kind: 2,
+      noam_knowledge_version: 1,
+      noam_icon: 1,
+    });
+    expect(keyOf(ownerKeys)).not.toHaveProperty("workflow");
+    const memberKeys = keyOf((await json(await get(f.member, `/vaults/${f.vault}/properties`))).items);
+    expect(memberKeys.project_status).toBe(1);
+
+    const values = (user: TestUser, key: string) =>
+      get(user, `/vaults/${f.vault}/properties/${encodeURIComponent(key)}/values`).then(json);
+    expect((await values(f.owner, "project_status")).items).toEqual(["active", "archived-secret"]);
+    expect((await values(f.member, "project_status")).items).toEqual(["active"]);
+    expect((await values(f.owner, "workflow")).items).toEqual([]);
+    expect((await values(f.member, "noam_kind")).items).toEqual(["folder-presentation", "knowledge-schema"]);
+    expect((await values(f.owner, "noam_icon")).items).toEqual(["star"]);
+  });
+
+  it("caps hold on a vault larger than every limit; backlinks report truncated", async () => {
+    const BULK = 1005;
+    // SQL-seeded in ONE transaction: notes, their indexed frontmatter (a distinct
+    // key AND a distinct value each), a tag each, a [[Beta]] link each, and a
+    // `current` knowledge state so no background reprojection re-indexes them.
+    // Unique per run: `note_index` has no FK to `notes`, so `resetDb` leaves its rows.
+    const prefix = `bulk-${crypto.randomUUID()}-`;
+    const seed = await pool.connect();
+    try {
+      await seed.query("BEGIN");
+      const ids = "FROM generate_series(1, $2::int) AS g(i), LATERAL (SELECT $3 || lpad(i::text, 4, '0') AS id) d";
+      await seed.query(
+        `INSERT INTO notes (id, vault_id, title, rel_path, doc_id, last_edited_at)
+         SELECT d.id, $1, NULL, 'Bulk/N' || lpad(i::text, 4, '0') || '.md', d.id,
+                timestamptz '2025-01-01T00:00:00Z' + (i || ' seconds')::interval ${ids}`,
+        [f.vault, BULK, prefix],
+      );
+      await seed.query(
+        `INSERT INTO note_index (doc_id, vault_id, title, content)
+         SELECT d.id, $1, NULL,
+                E'---\\nk' || lpad(i::text, 4, '0') || E': x\\nbulk: v' || lpad(i::text, 4, '0') || E'\\n---\\nSee [[Beta]].'
+           ${ids}`,
+        [f.vault, BULK, prefix],
+      );
+      await seed.query(
+        `INSERT INTO note_knowledge_state (doc_id, vault_id, state) SELECT d.id, $1, 'current' ${ids}`,
+        [f.vault, BULK, prefix],
+      );
+      await seed.query(
+        `INSERT INTO note_labels (doc_id, vault_id, property_id, label, kind)
+         SELECT d.id, $1, 'tags', 't' || lpad(i::text, 4, '0'), 'tag' ${ids}`,
+        [f.vault, BULK, prefix],
+      );
+      await seed.query(
+        `INSERT INTO note_links (vault_id, from_doc, to_title) SELECT $1, d.id, 'Beta' ${ids}`,
+        [f.vault, BULK, prefix],
+      );
+      await seed.query("COMMIT");
+    } catch (error) {
+      await seed.query("ROLLBACK");
+      throw error;
+    } finally {
+      seed.release();
+    }
+    const at = (path: string) => get(f.owner, `/vaults/${f.vault}${path}`).then(json);
+
+    const backDefault = await at(`/notes/${f.beta}/backlinks`);
+    expect(backDefault.items).toHaveLength(200);
+    expect(backDefault.truncated).toBe(true);
+    const backMax = await at(`/notes/${f.beta}/backlinks?limit=9999`);
+    expect(backMax.items).toHaveLength(500);
+    expect(backMax.truncated).toBe(true);
+    const backSmall = await at(`/notes/${f.alpha}/backlinks`);
+    expect(backSmall.truncated).toBe(false);
+
+    expect((await at(`/tags`)).items).toHaveLength(500);
+    expect((await at(`/tags?limit=9999`)).items).toHaveLength(1000);
+    expect((await at(`/properties`)).items).toHaveLength(500);
+    expect((await at(`/properties?limit=9999`)).items).toHaveLength(1000);
+    expect((await at(`/properties/bulk/values`)).items).toHaveLength(200);
+    const values = (await at(`/properties/bulk/values?limit=9999`)).items;
+    expect(values).toHaveLength(500);
+    expect(values[0]).toBe("v0001");
+    expect((await at(`/recent`)).items).toHaveLength(20);
+    expect((await at(`/recent?limit=9999`)).items).toHaveLength(50);
+    const titles = await at(`/titles?limit=9999`);
+    expect(titles.items).toHaveLength(1000);
+    expect(titles.nextCursor).not.toBeNull();
+    expect((await at(`/titles`)).items).toHaveLength(500);
+    await pool.query("DELETE FROM note_index WHERE starts_with(doc_id, $1)", [prefix]);
+  });
+
+  it("session-only: an mcp_ bearer token is 401 on every route", async () => {
+    const { token } = await createMcpToken({ userId: f.owner.userId, organizationId: f.orgId }, "test");
+    expect(token.startsWith("mcp_")).toBe(true);
+    const asMcp: TestUser = { ...f.owner, token };
+    const paths = [
+      `/notes/${f.alpha}/backlinks`,
+      `/tags`,
+      `/properties`,
+      `/properties/status/values`,
+      `/recent`,
+      `/titles`,
+      `/resolve-link?name=Alpha`,
+    ];
+    for (const path of paths) {
+      const res = await get(asMcp, `/vaults/${f.vault}${path}`);
+      expect(res.status, path).toBe(401);
+      expect(JSON.stringify(await res.json())).not.toMatch(/Alpha|Beta|project/);
+    }
+    expect((await post(asMcp, `/vaults/${f.vault}/knowledge/query`, {})).status).toBe(401);
+    // The same token does work where it is meant to: the MCP endpoint.
+    expect((await mcpQueryKnowledge(token, { vaultId: f.vault })).isError).toBe(false);
+    // And the owner's real session still reads.
+    expect((await get(f.owner, `/vaults/${f.vault}/tags`)).status).toBe(200);
   });
 
   it("recent: newest edit first, skips folder companions and unreadable notes, bounded", async () => {
