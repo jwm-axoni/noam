@@ -118,6 +118,7 @@ function allowedOrigins(): string[] {
  *  - /api/vaults/:id/blobs, /api/blobs/:id → attachment blob store
  *  - /api/notes/:id/versions, /api/vaults/:id/checkpoints → version history
  *  - /api/notes/:id/approvals → approve the live text at an expected revision (owner/admin)
+ *  - /api/notes/:id/approval  → the note's approval status (any reader); ?content=1 adds the approved text
  *  - /api/shares → folder/file ACL management
  *  - /api/notes/:docId/public-link → mint/inspect/revoke a public note link
  *  - /p/:token → public read-only note page (no auth; token is the capability)

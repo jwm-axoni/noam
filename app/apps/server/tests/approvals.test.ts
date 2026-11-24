@@ -16,6 +16,7 @@ import {
   seedAgentParticipant,
   seedDeny,
   seedMember,
+  seedNote,
   seedOrg,
   seedVault,
   seedVaultGrant,
@@ -78,6 +79,16 @@ async function approve(user: TestUser | null, docId: string, body: unknown) {
       headers,
       body: JSON.stringify(body),
     }),
+  );
+  return { status: res.status, body: (await res.json()) as any };
+}
+
+/** The status read behind the desktop card, as a signed-in user (or anonymously). */
+async function approvalStatus(user: TestUser | null, docId: string, query = "") {
+  const headers: Record<string, string> = {};
+  if (user) headers.authorization = `Bearer ${user.token}`;
+  const res = await app.fetch(
+    new Request(`http://local/api/notes/${docId}/approval${query}`, { headers }),
   );
   return { status: res.status, body: (await res.json()) as any };
 }
@@ -437,5 +448,121 @@ describe("note approvals", () => {
       `read_approved_note:rate_limited:${f.sop}`,
     ]);
     expect(rows[0].bytes_out).toBeGreaterThan(0);
+  });
+
+  // ── content that never reached the server ────────────────────────────────
+
+  it("unsynced: a note whose content never reached the server cannot be approved (409 content_not_on_server, no row)", async () => {
+    const f = await fixture();
+    // A registry row with no CRDT state: registered, content not uploaded yet.
+    const pending = await seedNote(f.vault, null, "Pending upload.md", f.reviewer.userId);
+    expect(await docWriter.peekContent(f.vault, pending)).toBeNull();
+
+    // The revision of "" is what readContent's fallback would have matched.
+    const refused = await approve(f.reviewer, pending, { expectedRevision: revisionOf("") });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("content_not_on_server");
+    expect(await approvalRows(pending)).toEqual([]);
+
+    const status = await approvalStatus(f.reviewer, pending);
+    expect(status.status).toBe(200);
+    expect(status.body).toMatchObject({ status: "none", liveRevision: null, approvedRevision: null });
+  });
+
+  // ── the status read (GET /api/notes/:id/approval) ────────────────────────
+
+  it("status: GET reports none, then approved, then draft as the note is approved and edited past it", async () => {
+    const f = await fixture();
+    const revA = revisionOf(TEXT_A);
+    const revB = revisionOf(TEXT_B);
+
+    const none = await approvalStatus(f.reviewer, f.sop);
+    expect(none.status).toBe(200);
+    expect(none.body).toEqual({
+      status: "none",
+      approvedRevision: null,
+      approvedAt: null,
+      approvedBy: null,
+      liveRevision: revA,
+      canApprove: true,
+    });
+
+    const approved = await approve(f.reviewer, f.sop, { expectedRevision: revA });
+    expect(approved.status).toBe(201);
+    const matching = await approvalStatus(f.reviewer, f.sop);
+    expect(matching.body).toEqual({
+      status: "approved",
+      approvedRevision: revA,
+      approvedAt: approved.body.approvedAt,
+      approvedBy: { id: f.reviewer.userId, name: "Rita Reviewer" },
+      liveRevision: revA,
+      canApprove: true,
+    });
+
+    const edit = await call(f.contributorToken, "update_note", { docId: f.sop, content: TEXT_B });
+    expect(edit.isError, edit.text).toBe(false);
+    const draft = await approvalStatus(f.reviewer, f.sop);
+    expect(draft.body).toEqual({
+      status: "draft",
+      approvedRevision: revA,
+      approvedAt: approved.body.approvedAt,
+      approvedBy: { id: f.reviewer.userId, name: "Rita Reviewer" },
+      liveRevision: revB,
+      canApprove: true,
+    });
+  });
+
+  it("status: GET is 401 anonymously, 404 for an unknown or deleted note, and 403 without read access", async () => {
+    const f = await fixture();
+    expect((await approve(f.reviewer, f.sop, { expectedRevision: revisionOf(TEXT_A) })).status).toBe(201);
+    expect((await approvalStatus(null, f.sop)).status).toBe(401);
+    expect((await approvalStatus(f.reviewer, crypto.randomUUID())).status).toBe(404);
+
+    // A signed-in user who is not in the vault at all.
+    const outsider = await signUp(`outsider-${crypto.randomUUID()}@approvals.test`);
+    const outside = await approvalStatus(outsider, f.sop, "?content=1");
+    expect(outside.status).toBe(403);
+    expect(JSON.stringify(outside.body)).not.toContain("Qualify every opportunity");
+
+    // A member (and the owner) once the vault is sealed.
+    await sealVault(f.org);
+    const sealedMember = await approvalStatus(f.contributor, f.sop, "?content=1");
+    expect(sealedMember.status).toBe(403);
+    expect(JSON.stringify(sealedMember.body)).not.toContain("Qualify every opportunity");
+    expect((await approvalStatus(f.reviewer, f.sop)).status).toBe(403);
+
+    const g = await fixture();
+    const deleted = await call(g.reviewerToken, "delete_note", { docId: g.sop });
+    expect(deleted.isError, deleted.text).toBe(false);
+    expect((await approvalStatus(g.reviewer, g.sop)).status).toBe(404);
+  });
+
+  it("status: canApprove is false for a plain member who can read and edit the note", async () => {
+    const f = await fixture();
+    const read = await call(f.contributorToken, "read_note", { docId: f.sop });
+    expect(read.data.permission).toBe("edit");
+    const status = await approvalStatus(f.contributor, f.sop);
+    expect(status.status).toBe(200);
+    expect(status.body.canApprove).toBe(false);
+    expect((await approvalStatus(f.reviewer, f.sop)).body.canApprove).toBe(true);
+  });
+
+  it("status: the approved content is returned only with ?content=1", async () => {
+    const f = await fixture();
+    expect((await approve(f.reviewer, f.sop, { expectedRevision: revisionOf(TEXT_A) })).status).toBe(201);
+    await call(f.contributorToken, "update_note", { docId: f.sop, content: TEXT_B });
+
+    const plain = await approvalStatus(f.contributor, f.sop);
+    expect(plain.body).not.toHaveProperty("content");
+    expect(JSON.stringify(plain.body)).not.toContain("Qualify every opportunity");
+
+    const full = await approvalStatus(f.contributor, f.sop, "?content=1");
+    expect(full.status).toBe(200);
+    expect(full.body.content).toBe(TEXT_A);
+    expect(full.body.status).toBe("draft");
+
+    // No approval: no content key even when asked for.
+    const fresh = await fixture();
+    expect((await approvalStatus(fresh.reviewer, fresh.sop, "?content=1")).body).not.toHaveProperty("content");
   });
 });

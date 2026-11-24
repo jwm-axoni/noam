@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  APPROVE_LABEL,
+  APPROVED_PREVIEW_ID,
+  HIDE_APPROVED_LABEL,
+  VIEW_APPROVED_LABEL,
+  approvalCardModel,
+  approveFailureMessage,
+  approvedPreviewLabel,
+  type ApprovalCardModel,
+  type NoteApprovalStatus,
+} from "../../lib/approval/approvalCard";
+import { ApiError } from "../../lib/api";
+import { authManager } from "../../lib/auth/authManager";
+import { sha256Hex } from "../../lib/bridge/adapter";
+import { useStore } from "../../store";
+import "../../styles/properties.css";
+
+/** The two server calls the card makes; injectable so tests need no network. */
+export interface ApprovalApi {
+  getNoteApproval(docId: string, opts?: { content?: boolean }): Promise<NoteApprovalStatus>;
+  approveNote(docId: string, expectedRevision: string): Promise<unknown>;
+}
+
+/** The card itself: paints one model, owns no state. */
+export function ApprovalCardView({
+  model,
+  busy = false,
+  viewing = false,
+  error = null,
+  onApprove,
+  onToggleView,
+}: {
+  model: ApprovalCardModel;
+  busy?: boolean;
+  viewing?: boolean;
+  error?: string | null;
+  onApprove?: () => void;
+  onToggleView?: () => void;
+}) {
+  return (
+    <div className={`approval-card is-${model.tone}`}>
+      <span className="approval-chip">
+        <span className="approval-chip-dot" aria-hidden="true" />
+        {model.chip}
+      </span>
+      <p className="approval-meta">
+        {model.meta.map((part, i) =>
+          part.mono ? <code key={i}>{part.text}</code> : <span key={i}>{part.text}</span>,
+        )}
+      </p>
+      {error && (
+        <p className="approval-error" role="alert">{error}</p>
+      )}
+      {(model.showApprove || model.showViewApproved) && (
+        <div className="approval-actions">
+          {model.showApprove && (
+            <button type="button" className="primary sm" disabled={busy} onClick={onApprove}>
+              {APPROVE_LABEL}
+            </button>
+          )}
+          {model.showViewApproved && (
+            <button
+              type="button"
+              className="secondary approval-view"
+              aria-pressed={viewing}
+              disabled={busy}
+              onClick={onToggleView}
+            >
+              {viewing ? HIDE_APPROVED_LABEL : VIEW_APPROVED_LABEL}
+            </button>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * Loads the open note's approval status and wires the two actions. Renders
+ * nothing until the server has answered, and nothing if it refuses (no read
+ * access, or a note the server does not hold).
+ *
+ * `getText` returns the exact markdown in the editor right now; its sha256 is
+ * the `expectedRevision` an approve sends, so the decision binds to the text on
+ * screen and a concurrent edit turns into a 409 instead of a silent approval.
+ */
+export function ApprovalCard({
+  docId,
+  getText,
+  textRevision,
+  api = authManager.api,
+  wrap,
+}: {
+  docId: string;
+  getText: () => string;
+  /** Changes whenever the editor's text may have changed. */
+  textRevision: number;
+  api?: ApprovalApi;
+  /** Wraps the card (the panel's section chrome), so nothing renders without one. */
+  wrap?: (card: ReactNode) => ReactNode;
+}) {
+  const [status, setStatus] = useState<NoteApprovalStatus | null>(null);
+  const [editorRevision, setEditorRevision] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const viewing = useStore((s) => s.versionPreview?.versionId === APPROVED_PREVIEW_ID);
+  const docRef = useRef(docId);
+  docRef.current = docId;
+  const getTextRef = useRef(getText);
+  getTextRef.current = getText;
+
+  const refresh = useCallback(async () => {
+    try {
+      const next = await api.getNoteApproval(docId);
+      if (docRef.current === docId) setStatus(next);
+    } catch (e) {
+      console.warn("[approval] status failed", e);
+      if (docRef.current === docId) setStatus(null);
+    }
+  }, [api, docId]);
+
+  const hidePreview = useCallback(() => {
+    if (useStore.getState().versionPreview?.versionId === APPROVED_PREVIEW_ID) {
+      useStore.getState().clearVersionPreview();
+    }
+  }, []);
+
+  useEffect(() => {
+    setStatus(null);
+    setError(null);
+    void refresh();
+    // Leaving the note (or closing the panel) must drop the read-only overlay.
+    return hidePreview;
+  }, [refresh, hidePreview]);
+
+  // Hash of the editor's text, settled for a beat so typing does not re-hash
+  // on every keystroke. The approve action hashes again at click time.
+  useEffect(() => {
+    let cancelled = false;
+    const timer = window.setTimeout(() => {
+      void sha256Hex(getTextRef.current()).then((hash) => {
+        if (!cancelled) setEditorRevision(hash);
+      });
+    }, 250);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [docId, textRevision]);
+
+  if (!status) return null;
+
+  const approve = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const expectedRevision = await sha256Hex(getTextRef.current());
+      setEditorRevision(expectedRevision);
+      await api.approveNote(docId, expectedRevision);
+    } catch (e) {
+      const body = e instanceof ApiError ? (e.body as { code?: string } | undefined) : undefined;
+      setError(
+        approveFailureMessage({
+          status: e instanceof ApiError ? e.status : undefined,
+          code: body?.code ?? null,
+          message: e instanceof Error ? e.message : String(e),
+        }),
+      );
+    }
+    await refresh();
+    if (docRef.current === docId) setBusy(false);
+  };
+
+  const toggleView = async () => {
+    if (viewing) {
+      hidePreview();
+      return;
+    }
+    setError(null);
+    try {
+      const full = await api.getNoteApproval(docId, { content: true });
+      if (docRef.current !== docId) return;
+      setStatus(full);
+      if (full.content == null || full.approvedRevision == null) return;
+      useStore.setState({
+        versionPreview: {
+          versionId: APPROVED_PREVIEW_ID,
+          content: full.content,
+          label: approvedPreviewLabel(full.approvedRevision),
+        },
+      });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const card = (
+    <ApprovalCardView
+      model={approvalCardModel(status, editorRevision)}
+      busy={busy}
+      viewing={viewing}
+      error={error}
+      onApprove={() => void approve()}
+      onToggleView={() => void toggleView()}
+    />
+  );
+  return <>{wrap ? wrap(card) : card}</>;
+}

@@ -28,7 +28,7 @@ import {
   KnowledgeQueryError,
   type KnowledgeQuery,
 } from "../knowledge/query.js";
-import { currentApproval } from "../approvals/store.js";
+import { currentApproval, currentApprovalRevision } from "../approvals/store.js";
 import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
 import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./doc-writer.js";
@@ -555,7 +555,8 @@ export async function readNote(ctx: McpContext, docId: string) {
   }
   const content = await ctx.docWriter.readContent(note.vault_id, docId);
   const revision = revisionOf(content);
-  const approval = await currentApproval(docId);
+  // Revision only: the approved text itself is `read_approved_note`'s to fetch.
+  const approvedRevision = await currentApprovalRevision(docId);
   return {
     docId,
     vaultId: note.vault_id,
@@ -570,8 +571,9 @@ export async function readNote(ctx: McpContext, docId: string) {
     // Whether THIS text is the approved one. `draft` = an approval exists but
     // the live text has moved past it (fetch it with read_approved_note).
     approval: {
-      status: !approval ? "none" : approval.revision === revision ? "approved" : "draft",
-      approvedRevision: approval?.revision ?? null,
+      status:
+        approvedRevision == null ? "none" : approvedRevision === revision ? "approved" : "draft",
+      approvedRevision,
     },
   };
 }

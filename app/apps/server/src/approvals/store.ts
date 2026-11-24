@@ -72,6 +72,44 @@ export async function currentApproval(
 }
 
 /**
+ * Only the current approval's revision. For callers that label live text
+ * (`read_note`) and must not drag the whole approved markdown out of Postgres
+ * to compare one hash.
+ */
+export async function currentApprovalRevision(
+  docId: string,
+  db: Queryable = defaultPool,
+): Promise<string | null> {
+  const { rows } = await db.query<{ revision: string }>(
+    `SELECT revision FROM note_approvals WHERE doc_id = $1 ORDER BY id DESC LIMIT 1`,
+    [docId],
+  );
+  return rows[0]?.revision ?? null;
+}
+
+/** The current approval without its text: what a status display needs. */
+export type NoteApprovalSummary = Omit<NoteApproval, "content">;
+
+export async function currentApprovalSummary(
+  docId: string,
+  db: Queryable = defaultPool,
+): Promise<NoteApprovalSummary | null> {
+  const { rows } = await db.query<Omit<ApprovalRow, "content">>(
+    `SELECT a.id, a.doc_id, a.vault_id, a.revision, a.approved_at,
+            a.approved_by, u.name AS approver_name
+       FROM note_approvals a
+       LEFT JOIN "user" u ON u.id = a.approved_by
+      WHERE a.doc_id = $1
+      ORDER BY a.id DESC
+      LIMIT 1`,
+    [docId],
+  );
+  if (!rows[0]) return null;
+  const { content: _content, ...summary } = fromRow({ ...rows[0], content: "" });
+  return summary;
+}
+
+/**
  * Append an approval of exactly `content`. The revision is computed HERE from
  * the text being stored, so a row can never claim a revision its content does
  * not hash to.

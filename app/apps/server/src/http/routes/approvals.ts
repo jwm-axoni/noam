@@ -1,5 +1,10 @@
 import { Hono } from "hono";
-import { recordApproval, UnstorableApprovalError } from "../../approvals/store.js";
+import {
+  currentApproval,
+  currentApprovalSummary,
+  recordApproval,
+  UnstorableApprovalError,
+} from "../../approvals/store.js";
 import { pool } from "../../db/pool.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
@@ -16,9 +21,27 @@ import { getSession } from "../session.js";
  * current revision and no row written. What is stored is exactly the text that
  * hashed to `expectedRevision`, so the decision is bound to what was reviewed.
  *
+ * A note whose content has never reached this server (no live session, no
+ * persisted CRDT) is refused with 409 `content_not_on_server`: "not uploaded
+ * yet" is not "empty", and approving "" for it would bind the decision to text
+ * nobody reviewed.
+ *
  * Gate: an org owner/admin who can also READ the note (`effectivePermission`
  * is not `none`) — the role alone no longer implies content access (a Private
  * vault). A plain member cannot approve, whatever their edit rights.
+ *
+ * The status read behind the desktop's Approval card:
+ *
+ *   GET /api/notes/:id/approval[?content=1]
+ *
+ * Anyone who can read the note (`effectivePermission` is not `none`, else 403)
+ * gets `{ status, approvedRevision, approvedAt, approvedBy, liveRevision,
+ * canApprove }`. `status` compares the newest `note_approvals` row with the
+ * live text: `approved` (same revision), `draft` (an approval exists and the
+ * live text is something else) or `none`. `liveRevision` is null while the
+ * note's content has not reached the server. `canApprove` is the POST's gate
+ * for this caller. The approved markdown is returned as `content` only with
+ * `?content=1`.
  */
 
 export interface ApprovalRouteDeps {
@@ -55,7 +78,16 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
       return c.json({ error: "expectedRevision is required", code: "expected_revision_required" }, 400);
     }
 
-    const content = await deps.docWriter.readContent(note.vault_id, docId);
+    const content = await deps.docWriter.peekContent(note.vault_id, docId);
+    if (content === null) {
+      return c.json(
+        {
+          error: "This note's content has not reached the server yet. Let it finish syncing, then approve it.",
+          code: "content_not_on_server",
+        },
+        409,
+      );
+    }
     const currentRevision = revisionOf(content);
     if (currentRevision !== expectedRevision) {
       return c.json(
@@ -90,6 +122,42 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
       }
       throw err;
     }
+  });
+
+  routes.get("/notes/:id/approval", async (c) => {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: "Authentication required" }, 401);
+    const docId = c.req.param("id");
+    const { rows } = await pool.query<{ vault_id: string; organization_id: string }>(
+      `SELECT n.vault_id, v.organization_id
+         FROM notes n JOIN vaults v ON v.id = n.vault_id
+        WHERE n.id = $1 AND n.deleted_at IS NULL`,
+      [docId],
+    );
+    const note = rows[0];
+    if (!note) return c.json({ error: "Unknown note" }, 404);
+    if ((await effectivePermission(session.userId, docId)) === "none") {
+      return c.json({ error: "You do not have access to this note" }, 403);
+    }
+
+    const role = await orgRole(note.organization_id, session.userId);
+    const canApprove = role === "owner" || role === "admin";
+    const live = await deps.docWriter.peekContent(note.vault_id, docId);
+    const liveRevision = live === null ? null : revisionOf(live);
+    const withContent = c.req.query("content") === "1";
+    const approval = withContent
+      ? await currentApproval(docId)
+      : await currentApprovalSummary(docId);
+
+    return c.json({
+      status: !approval ? "none" : approval.revision === liveRevision ? "approved" : "draft",
+      approvedRevision: approval?.revision ?? null,
+      approvedAt: approval?.approvedAt ?? null,
+      approvedBy: approval?.approvedBy ?? null,
+      liveRevision,
+      canApprove,
+      ...(withContent && approval && "content" in approval ? { content: approval.content } : {}),
+    });
   });
 
   return routes;

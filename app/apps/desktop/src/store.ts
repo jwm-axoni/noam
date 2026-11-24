@@ -370,7 +370,9 @@ interface AppStore {
   /** The open panel's versions, newest first. `null` = still loading. */
   noteVersions: NoteVersion[] | null;
   /** The version being hovered/previewed in the editor overlay (read-only). */
-  versionPreview: { versionId: number; content: string } | null;
+  /** `label` replaces the pill's "Viewing version from …" (the Approval card's
+   *  "View approved" reuses this overlay; its `versionId` is not a real version). */
+  versionPreview: { versionId: number; content: string; label?: string } | null;
   /** The active vault's checkpoints, newest first. `null` = unknown (not synced,
    *  or not fetched yet). */
   checkpoints: VaultCheckpoint[] | null;
