@@ -8,6 +8,10 @@
     "./access": {
       "types": "./src/access.d.ts",
       "default": "./src/access.js"
+    },
+    "./blocks": {
+      "types": "./src/blocks.d.ts",
+      "default": "./src/blocks.js"
     }
   }
 }

@@ -68,7 +68,7 @@ function toolError(message: string, data?: unknown): Record<string, unknown> {
 }
 
 /** Tools that draw on the per-token read budget (ADR 0003 item 6). */
-const BUDGETED_TOOLS = new Set(["read_note", "read_approved_note", "search_notes"]);
+const BUDGETED_TOOLS = new Set(["read_note", "read_approved_note", "list_blocks", "search_notes"]);
 
 /** How a tool refusal lands in the audit log. */
 function outcomeFor(code: McpToolErrorCode): McpAuditOutcome {

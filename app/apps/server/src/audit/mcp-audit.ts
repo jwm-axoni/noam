@@ -74,7 +74,7 @@ export interface McpAuditOptions {
 }
 
 /** The tools that draw on the shared read budget (ADR 0003 item 6). */
-export const READ_BUDGET_TOOLS = ["read_note", "read_approved_note", "search_notes"] as const;
+export const READ_BUDGET_TOOLS = ["read_note", "read_approved_note", "list_blocks", "search_notes"] as const;
 
 /** Delete audit rows older than `retentionDays`. Returns how many went. */
 export async function pruneMcpAudit(db: Queryable, retentionDays: number): Promise<number> {

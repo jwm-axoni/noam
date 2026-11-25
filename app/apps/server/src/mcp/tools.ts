@@ -1,6 +1,9 @@
 import {
   McpToolError,
+  anchorBlock,
   appendNote,
+  editBlock,
+  listBlocks,
   createFolder,
   createNote,
   deleteFolder,
@@ -456,6 +459,81 @@ export const TOOLS: McpTool[] = [
     },
     handler: (ctx, a) =>
       editNote(ctx, reqStr(a, "docId"), parseEdits(a.edits), optStr(a, "expectedRevision")),
+  },
+  {
+    name: "list_blocks",
+    description:
+      "List a note's top-level Markdown blocks in order (headings, paragraphs, lists, tables, code, images, embeds, …), each with its markdown, kind, `^id` anchor (or null) and index, plus the note's `revision`. A heading's block id names its whole section. Embeds report the image/attachment blob or the embedded note's docId only when you may read it; otherwise {kind: \"embed\", restricted: true}. An agent token scoped to folders or notes (not the whole vault) never gets blob metadata: file references come back as {kind: \"blob\", ref: <as written>, resolved: false}. At most 200 embeds are resolved per call; a block with more reports the rest as `unresolvedEmbeds` and the result sets `embedsTruncated`. Use edit_block to change one block; give an un-anchored block an id with anchor_block first.",
+    inputSchema: {
+      type: "object",
+      properties: { docId: S("Note docId from list_notes or search_notes") },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listBlocks(ctx, reqStr(a, "docId")),
+  },
+  {
+    name: "edit_block",
+    description:
+      "Change ONE block of a note by its ^id, leaving the rest of the note untouched so a teammate editing elsewhere merges cleanly. op: replace (a heading replaces its whole section; the block keeps its id), insert_before, insert_after (a heading: after its section) or delete (no markdown needed). An unknown blockId is refused. Pass expectedRevision from list_blocks/read_note to refuse the edit if the note changed.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        blockId: S("The block's id from list_blocks / anchor_block (with or without the leading ^)"),
+        op: {
+          type: "string",
+          enum: ["replace", "insert_before", "insert_after", "delete"],
+          description: "What to do with the block.",
+        },
+        markdown: S("The new markdown (replace / insert_before / insert_after)"),
+        expectedRevision: S("Optional `revision` from list_blocks or read_note; refuses the edit if the note changed."),
+      },
+      required: ["docId", "blockId", "op"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) => {
+      const op = reqStr(a, "op");
+      if (!["replace", "insert_before", "insert_after", "delete"].includes(op)) {
+        throw new McpToolError("op must be one of replace, insert_before, insert_after, delete");
+      }
+      return editBlock(ctx, reqStr(a, "docId"), {
+        blockId: reqStr(a, "blockId"),
+        op: op as "replace" | "insert_before" | "insert_after" | "delete",
+        markdown: optStr(a, "markdown"),
+        expectedRevision: optStr(a, "expectedRevision"),
+      });
+    },
+  },
+  {
+    name: "anchor_block",
+    description:
+      "Give one block a stable ^id so edit_block can target it, changing nothing else in the note. Pick the block by index (from list_blocks) or by text (its exact markdown, or text that occurs in exactly one block). Returns the id; a block that already has one returns it without writing.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        index: { type: "integer", minimum: 0, description: "The block's index from list_blocks" },
+        text: S("The block's exact markdown, or text found in exactly one block"),
+        expectedRevision: S("Optional `revision` from list_blocks; refuses if the note changed."),
+      },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) => {
+      const index = optNum(a, "index");
+      const text = optStr(a, "text");
+      if ((index === undefined) === (text === undefined)) {
+        throw new McpToolError("anchor_block needs exactly one of index or text");
+      }
+      return anchorBlock(
+        ctx,
+        reqStr(a, "docId"),
+        index !== undefined ? { index } : { text },
+        optStr(a, "expectedRevision"),
+      );
+    },
   },
   {
     name: "delete_note",

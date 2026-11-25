@@ -62,6 +62,23 @@ export async function mcpReadableDocsInVault(
 }
 
 /**
+ * Is the caller's reach the minter's whole readable set? True for user tokens
+ * and sessions, and for an agent token with a vault-wide scope row (any
+ * permission: the readable set is the same). False for an agent scoped to
+ * folders or notes, which is what keeps derived metadata (MCP `list_blocks`
+ * blob references) from leaking past its scope.
+ */
+export async function mcpScopeIsVaultWide(
+  auth: McpAuth,
+  vaultId: string,
+  db: Queryable = defaultPool,
+): Promise<boolean> {
+  const tokenId = agentTokenId(auth);
+  if (!tokenId) return true;
+  return (await listScopedDocsInVault(tokenId, vaultId, db)) === "all";
+}
+
+/**
  * The scope cap on a FOLDER (create/delete/move inside it; `null` = the vault
  * root). `edit` for non-agent callers, i.e. no cap: the caller's own folder
  * gate (`canEditFolder` / `vaultRootWritable`) is the whole answer for them.

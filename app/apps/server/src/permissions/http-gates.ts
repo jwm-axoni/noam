@@ -16,7 +16,7 @@ type Queryable = Pick<pg.Pool, "query">;
 
 /** Escape SQL LIKE metacharacters so a value is matched literally under
  *  `LIKE … ESCAPE '\'`. */
-function likeEscape(s: string): string {
+export function likeEscape(s: string): string {
   return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
