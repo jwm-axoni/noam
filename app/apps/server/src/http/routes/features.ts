@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { pool } from "../../db/pool.js";
-import { orgRole, vaultOrg } from "../../permissions/lookup.js";
+import { docsForResource, orgRole, vaultOrg } from "../../permissions/lookup.js";
 import { FEATURE_CATALOG, FEATURE_CATALOG_VERSION } from "../../features/catalog.js";
 import {
   FeatureConfigError,
@@ -42,6 +42,10 @@ import { ORIGIN_HEADER } from "./registry.js";
  */
 export interface FeatureRouteDeps {
   onRegistryChanged?: (vaultId: string, originId: string | null) => void;
+  /** Force-close live sync sockets for a doc (a narrowing must reach open editors). */
+  disconnectDoc?: (vaultId: string, docId: string) => void;
+  /** Tell the vault channel the readable sets changed. */
+  onAclChanged?: (vaultId: string) => void;
 }
 
 function isAdmin(role: string | null): boolean {
@@ -193,6 +197,13 @@ export function createFeatureRoutes(deps: FeatureRouteDeps = {}): Hono {
     const result = await ensurePersonalSpace(vaultId, org, session.userId);
     if (!result.ok) return c.json({ error: result.error, code: result.code }, result.status);
     if (result.created) deps.onRegistryChanged?.(vaultId, c.req.header(ORIGIN_HEADER) ?? null);
+    if (result.denyRestored) {
+      // The team just lost reach on everything inside: kick live editors like
+      // a narrowing share does (shares.ts POST /shares), then let background
+      // subscribers recompute.
+      for (const d of await docsForResource("folder", result.folderId)) deps.disconnectDoc?.(d.vaultId, d.docId);
+      deps.onAclChanged?.(vaultId);
+    }
     return c.json({ folderId: result.folderId, path: result.path, created: result.created }, result.created ? 201 : 200);
   });
 

@@ -789,7 +789,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   plus a per-user `edit` row for its owner, so the resolver gives everyone else — admins and the vault
   owner included — `none` under any posture or team/group grant (`registry/personal-space.ts`).
   Calling it again re-asserts both rows without overwriting either (a rejoined member gets their notes
-  back; a team share or per-member deny stays). Creation takes a per-VAULT advisory lock, so two people
+  back; a team share or per-member deny stays); when the org deny itself was missing and is put back, it
+  disconnects every doc under the space and fires `onAclChanged`, like a narrowing share. A factory
+  trigger scoped to someone ELSE's space (or a folder in one) is refused at create/PATCH (400
+  `personal_space_folder`, judged for the caller). Creation takes a per-VAULT advisory lock, so two people
   of the same name get distinct paths. `PUT /orgs/:orgId/team-access` never clears the org DENY row
   (`shares.ts itemOverrides` skips only that row); an org grant on a personal folder (an admin shared it
   with the team) is cleared like any item row and the deny is put back, with a kick. Service identities

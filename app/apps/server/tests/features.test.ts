@@ -760,6 +760,97 @@ describe("personal space (My notes)", () => {
     expect(notes).toContain("open.md");
   });
 
+  it("kicks live teammates when it restores a missing deny, and only then", async () => {
+    const { folderId, path } = (await (await create(alice)).json()) as { folderId: string; path: string };
+    const doc = await seedNote(vault, folderId, `${path}/x.md`, alice.userId);
+    // An admin deleted the deny: the Shared vault reaches it and Bob connects.
+    await pool.query("DELETE FROM shares WHERE resource_id = $1 AND principal_type = 'org'", [folderId]);
+    expect(await effectivePermission(bob.userId, doc)).toBe("edit");
+    rec.reset();
+    const res = await create(alice);
+    expect(res.status).toBe(200);
+    expect(await effectivePermission(bob.userId, doc)).toBe("none");
+    expect(rec.disconnected).toContainEqual({ vaultId: vault, docId: doc });
+    expect(rec.aclBroadcasts).toContain(vault);
+    // Nothing changed this time: no kick, no broadcast.
+    rec.reset();
+    expect((await create(alice)).status).toBe(200);
+    expect(rec.disconnected).toEqual([]);
+    expect(rec.aclBroadcasts).toEqual([]);
+  });
+
+  it("never overwrites a team share on the space when it re-asserts on rejoin", async () => {
+    const { folderId, path } = (await (await create(alice)).json()) as { folderId: string; path: string };
+    const doc = await seedNote(vault, folderId, `${path}/x.md`, alice.userId);
+    const shared = await req("POST", owner, "/api/shares", {
+      resourceType: "folder",
+      resourceId: folderId,
+      principalType: "org",
+      principalId: org,
+      permission: "view",
+    });
+    expect(shared.status).toBeLessThan(300);
+    // Alice leaves (per-user rows go) and comes back.
+    await pool.query("DELETE FROM shares WHERE principal_type = 'user' AND principal_id = $1", [alice.userId]);
+    rec.reset();
+    expect((await create(alice)).status).toBe(200);
+    const { rows } = await pool.query(
+      "SELECT permission FROM shares WHERE resource_id = $1 AND principal_type = 'org'",
+      [folderId],
+    );
+    expect(rows).toEqual([{ permission: "view" }]);
+    // Still shared (no deny came back), so the Shared vault reaches it.
+    expect(await effectivePermission(bob.userId, doc)).toBe("edit");
+    expect(await effectivePermission(alice.userId, doc)).toBe("edit");
+    expect(rec.disconnected).toEqual([]);
+  });
+
+  it("refuses a factory trigger scoped to someone else's personal space", async () => {
+    const alicesSpace = (await (await create(alice)).json()) as { folderId: string; path: string };
+    const inner = (
+      await (
+        await req("POST", alice, "/api/folders", {
+          vaultId: vault,
+          name: "Deals",
+          path: `${alicesSpace.path}/Deals`,
+          parentId: alicesSpace.folderId,
+        })
+      ).json()
+    ) as { id: string };
+    const ownSpace = (await (await create(owner)).json()) as { folderId: string };
+    const out = (await (await req("POST", owner, "/api/folders", { vaultId: vault, name: "Updates", path: "Updates" })).json()) as { id: string };
+    const src = await seedNote(vault, null, "src.md", owner.userId);
+    const factory = await req("POST", owner, "/api/factories", {
+      vaultId: vault,
+      name: "Weekly",
+      outputFolderId: out.id,
+      recipe: { instructions: "Sum.", sourceSelector: { docIds: [src] }, outputTemplate: "# {{factory}}\n" },
+    });
+    expect(factory.status, await factory.clone().text()).toBe(201);
+    const fid = ((await factory.json()) as { factory: { id: string } }).factory.id;
+    const add = (folderId: string) =>
+      req("POST", owner, `/api/factories/${fid}/triggers`, { kind: "note_created", config: { folderId } });
+    for (const folderId of [alicesSpace.folderId, inner.id]) {
+      const r = await add(folderId);
+      expect(r.status).toBe(400);
+      expect(((await r.json()) as { code?: string; error?: string })).toMatchObject({ code: "personal_space_folder" });
+    }
+    const mine = await add(ownSpace.folderId); // the creator's own space is fine
+    expect(mine.status).toBe(201);
+    const tid = ((await mine.json()) as { trigger: { id: string } }).trigger.id;
+    const patch = await req("PATCH", owner, `/api/factories/${fid}/triggers/${tid}`, {
+      config: { folderId: alicesSpace.folderId },
+    });
+    expect(patch.status).toBe(400);
+    expect(((await patch.json()) as { code?: string })).toMatchObject({ code: "personal_space_folder" });
+    // Judged for whoever PATCHES: an admin re-setting the owner's own space is refused.
+    const byAdmin = await req("PATCH", admin, `/api/factories/${fid}/triggers/${tid}`, {
+      config: { folderId: ownSpace.folderId },
+    });
+    expect(byAdmin.status).toBe(400);
+    expect(((await byAdmin.json()) as { code?: string })).toMatchObject({ code: "personal_space_folder" });
+  });
+
   it("never adopts a folder that already has its path", async () => {
     const name = ((await pool.query<{ name: string }>('SELECT name FROM "user" WHERE id = $1', [alice.userId])).rows[0]).name;
     await pool.query(

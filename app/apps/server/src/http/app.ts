@@ -279,7 +279,11 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createGroupAdminRoutes());
   app.route("/api", createEgressRoutes({ liveConnections: deps.liveConnections }));
   // Feature presets (visibility only), sidebar prefs, personal spaces (migration 037).
-  app.route("/api", createFeatureRoutes({ onRegistryChanged: deps.onRegistryChanged }));
+  app.route("/api", createFeatureRoutes({
+      onRegistryChanged: deps.onRegistryChanged,
+      disconnectDoc: deps.disconnectDoc,
+      onAclChanged: deps.onAclChanged,
+    }));
   app.route(
     "/scim/v2",
     createScimRoutes({

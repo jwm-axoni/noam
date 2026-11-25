@@ -34,7 +34,18 @@ import { canCreateIn } from "../permissions/http-gates.js";
  */
 
 export type PersonalSpaceResult =
-  | { ok: true; created: boolean; folderId: string; path: string }
+  | {
+      ok: true;
+      created: boolean;
+      folderId: string;
+      path: string;
+      /**
+       * True when an existing space's org deny was missing and was put back.
+       * Teammates may hold live sockets on its notes from before (Hocuspocus
+       * checks access at connect only), so the caller must disconnect them.
+       */
+      denyRestored: boolean;
+    }
   | { ok: false; status: 403; code: "no_write_access" | "root_frozen"; error: string };
 
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f/\\:*?"<>|]/g;
@@ -69,9 +80,15 @@ export async function ensurePersonalSpace(
       // came back would otherwise find their own notes locked away. Neither
       // insert overwrites an existing row: an org row the owner turned into a
       // team share, or a per-member deny an admin set, stays as it is.
-      await assertPrivacyRows(client, organizationId, existing.rows[0].id, userId);
+      const { denyRestored } = await assertPrivacyRows(client, organizationId, existing.rows[0].id, userId);
       await client.query("COMMIT");
-      return { ok: true, created: false, folderId: existing.rows[0].id, path: existing.rows[0].path };
+      return {
+        ok: true,
+        created: false,
+        folderId: existing.rows[0].id,
+        path: existing.rows[0].path,
+        denyRestored,
+      };
     }
 
     // Created at the vault root, so the root's normal create rules apply: a
@@ -131,7 +148,7 @@ export async function ensurePersonalSpace(
       folderId,
     ]);
     await client.query("COMMIT");
-    return { ok: true, created: true, folderId, path };
+    return { ok: true, created: true, folderId, path, denyRestored: false };
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     throw err;
@@ -141,12 +158,12 @@ export async function ensurePersonalSpace(
 }
 
 async function assertPrivacyRows(
-  client: { query: (sql: string, params: unknown[]) => Promise<unknown> },
+  client: { query: (sql: string, params: unknown[]) => Promise<{ rowCount: number | null }> },
   organizationId: string,
   folderId: string,
   userId: string,
-): Promise<void> {
-  await client.query(
+): Promise<{ denyRestored: boolean }> {
+  const deny = await client.query(
     `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
      VALUES ($1, $2, 'folder', $3, 'org', $2, 'denied', $4)
      ON CONFLICT (resource_type, resource_id, principal_type, principal_id) DO NOTHING`,
@@ -158,4 +175,5 @@ async function assertPrivacyRows(
      ON CONFLICT (resource_type, resource_id, principal_type, principal_id) DO NOTHING`,
     [randomUUID(), organizationId, folderId, userId],
   );
+  return { denyRestored: (deny.rowCount ?? 0) > 0 };
 }
