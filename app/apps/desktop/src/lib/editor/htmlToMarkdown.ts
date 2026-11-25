@@ -80,6 +80,35 @@ function unwrapWholeBold(text: string): string {
 /** Marks currently open on the ancestors of the node being rendered. */
 const openMarks = { bold: 0, italic: 0, strike: 0 };
 
+type Marks = { bold: boolean; italic: boolean; strike: boolean };
+
+/** The marks `el` opens that are not already open on an ancestor. */
+function marksOpenedBy(el: Element, style = styleOf(el)): Marks {
+  const tag = el.tagName;
+  const isB = tag === "STRONG" || tag === "B";
+  const isI = tag === "EM" || tag === "I";
+  const isS = tag === "S" || tag === "DEL" || tag === "STRIKE";
+  return {
+    bold: (isB ? !style.notBold : style.bold) && openMarks.bold === 0,
+    italic: (isI || style.italic) && openMarks.italic === 0,
+    strike: (isS || style.strike) && openMarks.strike === 0,
+  };
+}
+
+/** Marks opened by inline wrappers that hold whole paragraphs
+ *  (`<b><p>a</p><p>b</p></b>`); each paragraph inside gets them. */
+const blockMarks: Marks[] = [];
+
+function applyBlockMarks(text: string): string {
+  let out = text;
+  for (const m of blockMarks) {
+    if (m.strike) out = emphasize(out, "~~");
+    if (m.italic) out = emphasize(out, "*");
+    if (m.bold) out = emphasize(out, "**");
+  }
+  return out;
+}
+
 /** Render the inline (character-level) content of a node to Markdown. */
 function inline(node: Node): string {
   if (isText(node)) return collapse(node.data);
@@ -91,12 +120,7 @@ function inline(node: Node): string {
   // opened again (`<b><span style="font-weight:700">x</span></b>` → `**x**`),
   // which is tracked as depth rather than by inspecting the rendered text, so
   // a literal `**kwargs` inside bold is never touched.
-  const isB = tag === "STRONG" || tag === "B";
-  const isI = tag === "EM" || tag === "I";
-  const isS = tag === "S" || tag === "DEL" || tag === "STRIKE";
-  const bold = (isB ? !style.notBold : style.bold) && openMarks.bold === 0;
-  const italic = (isI || style.italic) && openMarks.italic === 0;
-  const strike = (isS || style.strike) && openMarks.strike === 0;
+  const { bold, italic, strike } = marksOpenedBy(node, style);
   if (bold) openMarks.bold++;
   if (italic) openMarks.italic++;
   if (strike) openMarks.strike++;
@@ -153,7 +177,10 @@ function inline(node: Node): string {
 function childrenInline(el: Element): string {
   let out = "";
   el.childNodes.forEach((c) => {
-    out += inline(c);
+    const piece = inline(c);
+    // `**x**` + `*y*` would glue into an ambiguous `**x***y*` run.
+    if (/[*~]$/.test(out) && /^[*~]/.test(piece) && isElement(c)) out += " ";
+    out += piece;
   });
   return out;
 }
@@ -215,7 +242,7 @@ function renderTable(table: Element): string {
       // 1234); only block children (a cell's paragraphs) get a space between.
       Array.from(c.childNodes)
         .map((n) => (isElement(n) && BLOCK_TAGS.has(n.tagName) ? ` ${inline(n)} ` : inline(n)))
-        .join("")
+        .reduce((acc, piece) => acc + (/[*~]$/.test(acc) && /^[*~]/.test(piece) ? " " : "") + piece, "")
         .replace(/\|/g, "\\|")
         .replace(/\s*\n\s*/g, " ")
         .replace(/ {2,}/g, " ")
@@ -279,7 +306,7 @@ function renderBlock(el: Element, depth: number): string[] {
     case "P":
     case "FIGCAPTION": {
       const text = childrenInline(el).trim();
-      return text ? [text] : [];
+      return text ? [applyBlockMarks(text)] : [];
     }
     case "FIGURE":
     case "DIV":
@@ -311,7 +338,7 @@ function renderChildren(parent: Element, depth: number): string[] {
   let buf = "";
   const flush = () => {
     const s = buf.trim();
-    if (s) out.push(s);
+    if (s) out.push(applyBlockMarks(s));
     buf = "";
   };
   parent.childNodes.forEach((c) => {
@@ -320,7 +347,21 @@ function renderChildren(parent: Element, depth: number): string[] {
       out.push(...renderBlock(c, depth));
     } else if (isElement(c) && containsBlock(c)) {
       flush();
-      out.push(...renderChildren(c, depth));
+      // An inline wrapper around paragraphs (`<b><p>…</p></b>`): its marks
+      // apply to each paragraph inside, opened once.
+      const marks = marksOpenedBy(c);
+      if (marks.bold) openMarks.bold++;
+      if (marks.italic) openMarks.italic++;
+      if (marks.strike) openMarks.strike++;
+      blockMarks.push(marks);
+      try {
+        out.push(...renderChildren(c, depth));
+      } finally {
+        blockMarks.pop();
+        if (marks.bold) openMarks.bold--;
+        if (marks.italic) openMarks.italic--;
+        if (marks.strike) openMarks.strike--;
+      }
     } else {
       buf += inline(c);
     }
@@ -351,7 +392,10 @@ function wordListLevel(p: Element): number {
 
 /** Which Word list a paragraph belongs to (`mso-list:l3 …` → "l3"). */
 function wordListId(p: Element): string {
-  return /mso-list:\s*(l\d+)/i.exec(p.getAttribute("style") ?? "")?.[1] ?? "";
+  // The definition (lN) AND the instance (lfoN): two lists can share a
+  // definition yet number separately.
+  const m = /mso-list:\s*(l\d+)(?:\s+level\d+)?(?:\s+(lfo\d+))?/i.exec(p.getAttribute("style") ?? "");
+  return m ? `${m[1]}:${m[2] ?? ""}` : "";
 }
 
 /**

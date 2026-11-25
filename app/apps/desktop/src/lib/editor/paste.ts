@@ -64,10 +64,11 @@ export function inCodeBlock(state: EditorState, pos: number): boolean {
     if (node.name !== "FencedCode") continue;
     const openEnd = state.doc.lineAt(node.from).to;
     if (pos <= openEnd) return false;
-    const fenceChar = /^\s*(`|~)/.exec(state.doc.lineAt(node.from).text)?.[1] ?? "`";
+    const opener = /^\s*(`{3,}|~{3,})/.exec(state.doc.lineAt(node.from).text)?.[1] ?? "```";
     const last = state.doc.lineAt(node.to);
-    const closeRe = fenceChar === "`" ? /^\s*`{3,}\s*$/ : /^\s*~{3,}\s*$/;
-    const closed = last.from > openEnd && closeRe.test(last.text);
+    // A closing fence is the same character, at least as long as the opener.
+    const run = /^\s*(`+|~+)\s*$/.exec(last.text)?.[1] ?? "";
+    const closed = last.from > openEnd && run[0] === opener[0] && run.length >= opener.length;
     // Column 0 of the closing fence still lands the paste inside the block.
     return !closed || pos <= last.from;
   }
