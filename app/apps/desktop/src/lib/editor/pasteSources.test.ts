@@ -363,6 +363,12 @@ describe("follow-up edge cases", () => {
     expect(htmlClipboardToMarkdown("<p><b>a</b> <b>b</b></p>")).toBe("**a** **b**");
   });
 
+  it("puts a list item's block children on their own lines", () => {
+    expect(htmlClipboardToMarkdown("<b><ul><li><p>one</p><p>two</p></li></ul></b>")).toBe("- **one**\n  **two**");
+    expect(htmlClipboardToMarkdown("<b><ul><li>a<p>b</p>c</li></ul></b>")).toBe("- **a**\n  **b**\n  **c**");
+    expect(htmlClipboardToMarkdown("<ul><li><p>one</p><p>two</p></li></ul>")).toBe("- one\n  two");
+  });
+
   it("never merges runs whose edges hold an inner mark", () => {
     expect(htmlClipboardToMarkdown("<p><b><i>a</i></b><b><i>b</i></b></p>")).toBe("***a******b***");
     expect(htmlClipboardToMarkdown("<div><b><i>a</i></b><b><i>b</i></b></div>")).toBe("***a******b***");

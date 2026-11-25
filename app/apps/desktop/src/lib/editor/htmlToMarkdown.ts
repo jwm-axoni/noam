@@ -281,7 +281,9 @@ function renderList(list: Element, depth: number): string {
         nested.push(renderList(c, depth + 1));
       } else if (isElement(c) && BLOCK_TAGS.has(c.tagName)) {
         flushRun();
-        ownParts.push(...renderBlock(c, depth));
+        // Each block child on its own line, so neighbouring blocks never glue
+        // (`**one****two**`); the item keeps one paragraph of lines.
+        ownParts.push(...renderBlock(c, depth).map((b) => `\n${b}\n`));
       } else {
         piece = joinInline(piece, renderInline(c));
       }
