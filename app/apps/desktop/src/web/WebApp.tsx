@@ -398,6 +398,11 @@ function WebWorkspace({
   const [verifyOpen, setVerifyOpen] = useState(false);
   const verifyDocId = note?.docId ?? null;
   useEffect(() => setVerifyOpen(false), [verifyDocId]);
+  // Opening the window always re-reads, so it never shows a verdict another person has since changed.
+  const refreshVerification = verification.refresh;
+  useEffect(() => {
+    if (verifyOpen) refreshVerification();
+  }, [verifyOpen, refreshVerification]);
   const [role, setRole] = useState<{ orgId: string; role: string | null } | null>(null);
   const vaultForPanels = open ? { id: open.vault.id, organizationId: open.vault.organizationId } : null;
   // Bound on first open of the drawer (per vault), not on load: a person who
@@ -1034,7 +1039,7 @@ function WebWorkspace({
           orgId={vault.organizationId}
           docId={note.docId}
           knownTypes={(sidebarData.types ?? []).map((t) => t.value)}
-          state={verification.state}
+          state={verification.refreshing ? { status: "loading" } : verification.state}
           editHandle={editHandle}
           onView={verification.set}
           onChanged={() => {

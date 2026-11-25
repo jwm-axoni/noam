@@ -73,15 +73,40 @@ export type VerificationState =
 export function useNoteVerification(api: ApiClient, docId: string | null) {
   const [state, setState] = useState<{ docId: string; value: VerificationState } | null>(null);
   const seq = useRef(0);
+  // True from `refresh()` until its answer lands: the setup window waits for it, while the byline
+  // keeps showing the last answer.
+  const [refreshing, setRefreshing] = useState(false);
   const reload = useCallback(() => {
     if (!docId) return;
     const mine = ++seq.current;
+    const land = (value: VerificationState) => {
+      if (mine !== seq.current) return;
+      setState({ docId, value });
+      setRefreshing(false);
+    };
     Promise.all([api.getNoteVerification(docId), api.getNoteApproval(docId).catch(() => null)]).then(
-      ([view, approval]) => mine === seq.current && setState({ docId, value: { status: "ready", view, approval } }),
-      (e) => mine === seq.current && setState({ docId, value: { status: "error", message: verificationErrorText(e) } }),
+      ([view, approval]) => land({ status: "ready", view, approval }),
+      (e) => land({ status: "error", message: verificationErrorText(e) }),
     );
   }, [api, docId]);
+  const refresh = useCallback(() => {
+    if (!docId) return;
+    setRefreshing(true);
+    reload();
+  }, [docId, reload]);
   useEffect(() => reload(), [reload]);
+  // Someone else may request a review, approve or retire the note while it stays open here:
+  // re-read whenever the tab comes back into view (opening the window re-reads too).
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisible = () => document.visibilityState === "visible" && reload();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [reload]);
   const value: VerificationState = state && state.docId === docId ? state.value : { status: "loading" };
   const set = useCallback((view: NoteVerification) => {
     if (!docId) return;
@@ -90,7 +115,7 @@ export function useNoteVerification(api: ApiClient, docId: string | null) {
       value: { status: "ready", view, approval: s?.docId === docId && s.value.status === "ready" ? s.value.approval : null },
     }));
   }, [docId]);
-  return { state: value, reload, set };
+  return { state: value, reload, refresh, refreshing, set };
 }
 
 /** The byline under the title: the badge, which opens the setup window. Nothing when no rule applies. */

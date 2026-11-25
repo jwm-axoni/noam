@@ -352,7 +352,7 @@ after each save), not another person's. Every decision is in the pure `governanc
 `scripts/web-e2e-governance.mjs` (review seed + a managed HR space, a group, and notes aged 200 days).
 Above the folder table sits **By note type** (type, how it stays accurate, every, verified by): rows edit the
 policy's `types` inside the same one full PUT (every updater carries the stored `types`, so nothing drops them).
-**Note verification** (picked option A, `Verification.tsx`): a `GET /api/notes/:id/verification` + approval read
+**Note verification** (picked option A, mockup `docs/design/verification/`, `Verification.tsx`): a `GET /api/notes/:id/verification` + approval read
 per open note draws the byline badge under the title ("Verified · <date>", or In review / Overdue / Obsolete …),
 and the rail's check-shield (⋯ "Verification…" at phone width) or the badge opens one setup window, portalled to
 `<body>`, a bottom sheet below 700 px. Verify PUTs a page rule ONLY when it differs from what applies now (never
