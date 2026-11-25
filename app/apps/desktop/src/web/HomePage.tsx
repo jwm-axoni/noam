@@ -108,16 +108,16 @@ export function HomePage({
   navigate: (to: string) => void;
 }) {
   const orgId = vault.organizationId;
-  const [home, setHome] = useState<{ orgId: string; home: OrgHome | null } | null>(null);
+  const [home, setHome] = useState<{ orgId: string; home: OrgHome | null; version: number } | null>(null);
   const [homeVersion, setHomeVersion] = useState(0);
   const [editing, setEditing] = useState<EditTab | null>(null);
   useEffect(() => {
     let cancelled = false;
     api.getOrgHome(orgId).then(
-      (h) => !cancelled && setHome({ orgId, home: h }),
+      (h) => !cancelled && setHome({ orgId, home: h, version: homeVersion }),
       (e) => {
         console.warn("[home] settings fetch failed", e);
-        if (!cancelled) setHome({ orgId, home: null });
+        if (!cancelled) setHome({ orgId, home: null, version: homeVersion });
       },
     );
     return () => {
@@ -173,7 +173,9 @@ export function HomePage({
     navigate(noteHref(vaultKey(v), row.open.docId));
   };
 
-  const canEdit = settings?.canEdit === true;
+  // Not while a re-read after a save is in flight: a draft opened from the
+  // previous Home would PUT it back over the save (PUT replaces in full).
+  const canEdit = settings?.canEdit === true && home?.version === homeVersion;
   const editButton = (tab: EditTab, label: string) =>
     canEdit && (
       <button type="button" className="web-home-edit-btn" onClick={() => setEditing(tab)}>

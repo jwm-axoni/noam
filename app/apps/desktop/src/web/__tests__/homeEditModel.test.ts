@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { OrgHome } from "../../lib/homeTypes";
 import {
+  deadLinkIds,
+  markDeadLinks,
   draftChanged,
   draftToHome,
   emptyGroup,
@@ -74,6 +76,11 @@ describe("what a link opens", () => {
       expect(resolveTarget(link({ target: bad }), NOTES, V).ok).toBe(false);
     }
   });
+  it("a note name with a colon is a note, not a web address", () => {
+    const notes = [...NOTES, { docId: "d-q3", path: "Q3: plan.md" }];
+    expect(resolveTarget(link({ target: "Q3: plan" }), notes, V)).toEqual({ ok: true, target: { kind: "note", docId: "d-q3", vaultId: V } });
+    expect(resolveTarget(link({ target: "javascript:alert(1)" }), notes, V).ok).toBe(false);
+  });
   it("editing a kept note's text re-resolves it", () => {
     const l = link({ target: "Handbook", kept: { docId: "d-week", vaultId: V, text: "Your first week" } });
     expect(resolveTarget(l, NOTES, V)).toEqual({ ok: true, target: { kind: "note", docId: "d-hb", vaultId: V } });
@@ -129,5 +136,23 @@ describe("refusals and changes", () => {
     expect(draftChanged(a, b)).toBe(false);
     b.groups[0].links[0].color = 5;
     expect(draftChanged(a, b)).toBe(true);
+  });
+});
+
+describe("a link to a deleted note", () => {
+  it("reads the refused id from the server's answer", () => {
+    expect(deadLinkIds({ status: 400, body: { code: "unknown_note", error: "Linked note d-gone is not a note in that vault" } })).toEqual(["d-gone"]);
+    expect(deadLinkIds({ status: 400, body: { code: "unknown_note", docId: "d-x" } })).toEqual(["d-x"]);
+    expect(deadLinkIds({ status: 400, body: { code: "invalid_url" } })).toEqual([]);
+    expect(deadLinkIds(new Error("x"))).toEqual([]);
+  });
+  it("marks only the untouched kept link to it, by name", () => {
+    const d = homeToDraft(home);
+    const { draft, names } = markDeadLinks(d, ["d-hidden"]);
+    expect(names).toEqual(["Secret"]);
+    expect(draft.groups[0].links.map((l) => !!l.dead)).toEqual([false, true, false]);
+    // Once its text is edited it is no longer the refused link.
+    d.groups[0].links[1].target = "Handbook";
+    expect(markDeadLinks(d, ["d-hidden"]).names).toEqual([]);
   });
 });

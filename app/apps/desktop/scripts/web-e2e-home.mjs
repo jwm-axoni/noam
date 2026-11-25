@@ -110,8 +110,16 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
+  // The one refused PUT the run provokes on purpose (a link to a deleted note)
+  // is logged by the browser itself; nothing else may be.
+  let expectedRefusals = 0;
   page.on("console", (msg) => {
-    if (msg.type() === "error") problems.push(`console.error: ${msg.text()}`);
+    if (msg.type() !== "error") return;
+    if (expectedRefusals > 0 && msg.text().includes("status of 400")) {
+      expectedRefusals--;
+      return;
+    }
+    problems.push(`console.error: ${msg.text()}`);
   });
 
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
@@ -290,6 +298,33 @@ try {
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
   check("a missing note lands on Home", true);
   await page.locator(".web-home-banner").waitFor({ timeout: 15000 });
+
+  // A linked note is deleted: saving names that link and marks its row
+  // instead of failing blind; removing it lets the save through.
+  await db.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [welcome.docId]);
+  await page.reload({ waitUntil: "load" });
+  await page.getByRole("button", { name: "Edit banner" }).click();
+  await panel.waitFor();
+  await panel.getByLabel("Title").fill("Welcome to Sample Org!");
+  expectedRefusals = 1;
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.locator(".web-home-edit-error").waitFor({ timeout: 10000 });
+  const deadText = await panel.locator(".web-home-edit-error").innerText();
+  check(
+    "a link to a deleted note is named on the Links tab, its row marked",
+    deadText.includes('"Start here"') && deadText.includes("deleted") &&
+      (await panel.locator("[role=tab][aria-selected=true]").innerText()) === "Links" &&
+      (await panel.locator(".web-home-edit-link.is-dead").count()) === 1,
+    deadText,
+  );
+  check("…and the browser logged only that one refusal", expectedRefusals === 0);
+  await panel.getByRole("button", { name: "Remove Start here" }).click();
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.waitFor({ state: "detached", timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector(".web-home-banner h1")?.textContent?.includes("Sample Org!"), null, { timeout: 10000 });
+  const tilesAfter = await page.locator(".web-home-tile-label").allInnerTexts();
+  check("…removing it lets the save through", JSON.stringify(tilesAfter) === JSON.stringify(["VPN setup", "Help center"]), JSON.stringify(tilesAfter));
+  check("…and focus goes back to the button that opened the panel", await page.evaluate(() => document.activeElement?.textContent?.includes("Edit banner") ?? false));
 
   // Dark mode.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));

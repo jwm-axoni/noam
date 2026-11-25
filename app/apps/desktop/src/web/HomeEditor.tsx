@@ -16,7 +16,9 @@ import {
   draftToHome,
   emptyGroup,
   emptyLink,
+  deadLinkIds,
   homeToDraft,
+  markDeadLinks,
   saveErrorText,
   type EditTab,
   type GroupDraft,
@@ -60,7 +62,11 @@ export function HomeEditor({
   const listId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const changed = draftChanged(draft, loaded);
-  useEffect(() => setError(null), [draft]);
+  /** Every change the person makes clears the last problem shown. */
+  const edit = (next: (d: HomeDraft) => HomeDraft) => {
+    setError(null);
+    setDraft(next);
+  };
 
   // Names a note can be picked by: its stem, or its path where two share one.
   const noteNames = useMemo(() => {
@@ -81,9 +87,14 @@ export function HomeEditor({
   useEffect(() => {
     panelRef.current?.querySelector<HTMLElement>("input, textarea")?.focus();
   }, [tab]);
+  // Give focus back to whatever opened the panel when it closes.
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    return () => opener?.focus();
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
+      if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();
       if (picker) setPicker(null);
       else if (confirmDiscard) setConfirmDiscard(false);
@@ -94,9 +105,9 @@ export function HomeEditor({
   });
 
   const setGroup = (gi: number, next: (g: GroupDraft) => GroupDraft) =>
-    setDraft((d) => ({ ...d, groups: d.groups.map((g, i) => (i === gi ? next(g) : g)) }));
+    edit((d) => ({ ...d, groups: d.groups.map((g, i) => (i === gi ? next(g) : g)) }));
   const setLink = (gi: number, li: number, patch: Partial<LinkDraft>) =>
-    setGroup(gi, (g) => ({ ...g, links: g.links.map((l, i) => (i === li ? { ...l, ...patch } : l)) }));
+    setGroup(gi, (g) => ({ ...g, links: g.links.map((l, i) => (i === li ? { ...l, ...patch, dead: false } : l)) }));
 
   const save = async () => {
     setError(null);
@@ -112,6 +123,15 @@ export function HomeEditor({
       onSaved();
       onClose();
     } catch (e) {
+      const dead = markDeadLinks(draft, deadLinkIds(e));
+      if (dead.names.length > 0) {
+        setDraft(dead.draft);
+        setTab("links");
+        setError(
+          `${dead.names.map((n) => `"${n}"`).join(", ")} ${dead.names.length === 1 ? "points" : "point"} at a note that was deleted. Remove it, or type another note, then save.`,
+        );
+        return;
+      }
       const why = saveErrorText(e);
       if (why.tab) setTab(why.tab);
       setError(why.message);
@@ -145,6 +165,7 @@ export function HomeEditor({
         <header className="web-home-edit-head">
           <h2 id={titleId}>Edit Home</h2>
           <p>Everyone in {vaultName} sees this page. Changes show as soon as you save.</p>
+          <fieldset className="web-home-edit-lock" disabled={saving}>
           <div className="web-home-edit-tabs" role="tablist" aria-label="Part of Home">
             {EDIT_TABS.map((t) => (
               <button
@@ -162,16 +183,17 @@ export function HomeEditor({
               </button>
             ))}
           </div>
+          </fieldset>
         </header>
 
-        <div className="web-home-edit-body" role="tabpanel">
+        <fieldset className="web-home-edit-body web-home-edit-lock" role="tabpanel" disabled={saving}>
           {tab === "banner" && (
             <>
-              {textField("Title", draft.banner.title, (v) => setDraft((d) => ({ ...d, banner: { ...d.banner, title: v } })), {
+              {textField("Title", draft.banner.title, (v) => edit((d) => ({ ...d, banner: { ...d.banner, title: v } })), {
                 max: LIMITS.title,
                 placeholder: `Welcome to ${vaultName}`,
               })}
-              {textField("Message", draft.banner.body, (v) => setDraft((d) => ({ ...d, banner: { ...d.banner, body: v } })), {
+              {textField("Message", draft.banner.body, (v) => edit((d) => ({ ...d, banner: { ...d.banner, body: v } })), {
                 multiline: true,
                 max: LIMITS.body,
                 hint: "Plain text, up to 1,000 characters. Leave both empty to hide the banner.",
@@ -184,13 +206,13 @@ export function HomeEditor({
               {textField(
                 "Title",
                 draft.announcement.title,
-                (v) => setDraft((d) => ({ ...d, announcement: { ...d.announcement, title: v } })),
+                (v) => edit((d) => ({ ...d, announcement: { ...d.announcement, title: v } })),
                 { max: LIMITS.title, placeholder: "Office closed Friday" },
               )}
               {textField(
                 "Message",
                 draft.announcement.body,
-                (v) => setDraft((d) => ({ ...d, announcement: { ...d.announcement, body: v } })),
+                (v) => edit((d) => ({ ...d, announcement: { ...d.announcement, body: v } })),
                 {
                   multiline: true,
                   max: LIMITS.body,
@@ -225,7 +247,7 @@ export function HomeEditor({
                       type="button"
                       className="web-home-edit-x"
                       aria-label={`Remove group ${g.title || gi + 1}`}
-                      onClick={() => setDraft((d) => ({ ...d, groups: d.groups.filter((_, i) => i !== gi) }))}
+                      onClick={() => edit((d) => ({ ...d, groups: d.groups.filter((_, i) => i !== gi) }))}
                     >
                       ✕
                     </button>
@@ -240,7 +262,7 @@ export function HomeEditor({
                     const tint = tileTint(l.color);
                     const name = l.label.trim() || `link ${li + 1}`;
                     return (
-                      <div key={l.key} className="web-home-edit-link">
+                      <div key={l.key} className={`web-home-edit-link${l.dead ? " is-dead" : ""}`}>
                         <div className="web-home-edit-icon-wrap">
                           <button
                             type="button"
@@ -305,6 +327,7 @@ export function HomeEditor({
                         >
                           ✕
                         </button>
+                        {l.dead && <small className="web-home-edit-dead">This note was deleted.</small>}
                       </div>
                     );
                   })}
@@ -323,14 +346,14 @@ export function HomeEditor({
                 <button
                   type="button"
                   className="web-home-edit-add"
-                  onClick={() => setDraft((d) => ({ ...d, groups: [...d.groups, emptyGroup()] }))}
+                  onClick={() => edit((d) => ({ ...d, groups: [...d.groups, emptyGroup()] }))}
                 >
                   + Add group
                 </button>
               )}
             </>
           )}
-        </div>
+        </fieldset>
 
         <footer className="web-home-edit-foot">
           {error && (

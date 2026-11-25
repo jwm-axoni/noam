@@ -52,6 +52,8 @@ export interface LinkDraft {
    * survive a save it was never part of.
    */
   kept: { docId: string; vaultId: string; text: string } | null;
+  /** The server refused this kept link: its note was deleted. */
+  dead?: boolean;
 }
 
 export interface GroupDraft {
@@ -125,7 +127,10 @@ export function emptyGroup(): GroupDraft {
 
 export type DraftResult = { ok: true; home: HomePut } | { ok: false; tab: EditTab; message: string };
 
-const looksLikeUrl = (s: string) => /^[a-z][a-z0-9+.-]*:/i.test(s) || /^www\./i.test(s);
+// "scheme://…", a bare dangerous scheme, or "www." reads as a web address; a
+// note named "Q3: plan" does not.
+const looksLikeUrl = (s: string) =>
+  /^[a-z][a-z0-9+.-]*:\/\//i.test(s) || /^(javascript|data|vbscript|mailto|file|tel):/i.test(s) || /^www\./i.test(s);
 
 /**
  * Resolve what someone typed in "Opens": a web address (https only), or the
@@ -229,6 +234,36 @@ export function saveErrorText(e: unknown): { tab: EditTab | null; message: strin
       return { tab: "links", message: "A link's icon or colour wasn't accepted. Pick it again." };
   }
   return { tab: null, message: e instanceof Error && e.message ? e.message : "Couldn't save Home. Try again." };
+}
+
+/**
+ * The doc ids of links the server refused as deleted (400 `unknown_note`):
+ * the body's `docId` when the server names it, else the id in its message.
+ */
+export function deadLinkIds(e: unknown): string[] {
+  const body = typeof e === "object" && e !== null && "body" in e ? (e as { body: unknown }).body : null;
+  if (typeof body !== "object" || body === null || (body as { code?: unknown }).code !== "unknown_note") return [];
+  const b = body as { docId?: unknown; docIds?: unknown; error?: unknown };
+  if (Array.isArray(b.docIds)) return b.docIds.filter((x): x is string => typeof x === "string");
+  if (typeof b.docId === "string") return [b.docId];
+  const m = typeof b.error === "string" ? /Linked note (\S+) is not/.exec(b.error) : null;
+  return m ? [m[1]] : [];
+}
+
+/** Mark the kept links pointing at `ids` as dead; returns the draft and how many matched. */
+export function markDeadLinks(draft: HomeDraft, ids: readonly string[]): { draft: HomeDraft; names: string[] } {
+  const names: string[] = [];
+  const groups = draft.groups.map((g) => ({
+    ...g,
+    links: g.links.map((l) => {
+      if (l.kept && ids.includes(l.kept.docId) && l.target.trim() === l.kept.text) {
+        names.push(l.label.trim() || "A link");
+        return { ...l, dead: true };
+      }
+      return l;
+    }),
+  }));
+  return { draft: { ...draft, groups }, names };
 }
 
 /** Did the draft change from what was loaded? (Cancel asks before throwing edits away.) */
