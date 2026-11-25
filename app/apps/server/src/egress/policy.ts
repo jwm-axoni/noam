@@ -312,6 +312,11 @@ function actorColumns(p: EgressPrincipal): {
     return { actorKind: "user", actorId: p.userId, tokenId: null, participantId: null };
   }
   const a = p.auth;
+  // The web Ask is a signed-in SESSION reading through the MCP layer, not an
+  // MCP credential: audited as the person, like any other session action.
+  if (a.channel === "ask") {
+    return { actorKind: "user", actorId: a.userId, tokenId: null, participantId: a.participantId };
+  }
   if (a.kind === "service") {
     return {
       actorKind: "service",
@@ -524,6 +529,11 @@ export async function managedMoveCheck(
  * after the window. Waiting out the window is the honest limit.
  */
 function runKey(auth: McpAuth): string {
+  // The web Ask never writes, but its reads are a run of their own: they must
+  // not taint (or be cleared by) the same person's OAuth MCP connection. Per
+  // ORG too: an ask in one org must not withhold suggestions in another, nor
+  // write the first org's folder ids into the second's audit.
+  if (auth.channel === "ask") return `ask:${auth.organizationId}:${auth.userId}`;
   // A service identity is ONE run whichever of its tokens made the call: a
   // second token of the same identity must not start clean.
   if (auth.kind === "service") return `service:${auth.serviceIdentityId ?? auth.userId}`;
@@ -561,9 +571,19 @@ export async function liveTaint(auth: McpAuth, db: Queryable = defaultPool): Pro
   return rows.map((r) => r.managed_folder_id);
 }
 
+/**
+ * Does this caller name the model its reads are sent to? A service token
+ * declares one at mint; the web Ask (`channel: "ask"`) is the server itself
+ * sending the reader's notes to the configured model. Both are checked against
+ * the allowlist on every managed read; a user/agent `mcp_` token is not.
+ */
+function sendsToModel(auth: McpAuth): boolean {
+  return auth.kind === "service" || auth.channel === "ask";
+}
+
 /** The destination an MCP read of managed content goes to. */
 function readDestination(auth: McpAuth): EgressDestination {
-  if (auth.kind === "service") return { type: "model", name: auth.model ?? "undeclared" };
+  if (sendsToModel(auth)) return { type: "model", name: auth.model ?? "undeclared" };
   // A user/agent `mcp_` token declares no model: recorded as the MCP client,
   // audited, not allowlist-checked (a known gap; see CLAUDE.md).
   return { type: "tool", name: "mcp-client" };
@@ -585,7 +605,7 @@ export async function mcpReadEgress(
   if (managed.size === 0) return;
   const principal: EgressPrincipal = { kind: "mcp", auth };
   const dest = readDestination(auth);
-  if (auth.kind === "service") {
+  if (sendsToModel(auth)) {
     const decision = await egressCheck(principal, [...managed.keys()], dest, { action: "read", tool, db });
     // Bare: the refused doc ids are in the audit row, not in the answer.
     if (!decision.allowed) throw new EgressBlockedError(decision.reason);
@@ -626,7 +646,7 @@ export async function mcpFilterReadable(
   tool: string,
   db: Queryable = defaultPool,
 ): Promise<Set<string>> {
-  if (auth.kind !== "service") return readable;
+  if (!sendsToModel(auth)) return readable;
   const managed = await managedDocsInVault(vaultId, db);
   const inSet = new Map([...managed].filter(([id]) => readable.has(id)));
   const withheld = await withholdForModel(auth, inSet, tool, db);
@@ -646,7 +666,7 @@ export async function mcpWithheldDocs(
   tool: string,
   db: Queryable = defaultPool,
 ): Promise<Set<string>> {
-  if (auth.kind !== "service" || docIds.length === 0) return new Set();
+  if (!sendsToModel(auth) || docIds.length === 0) return new Set();
   return withholdForModel(auth, await managedRootsOfDocs([...new Set(docIds)], db), tool, db);
 }
 
@@ -662,7 +682,7 @@ export async function mcpFilterFolders(
   tool: string,
   db: Queryable = defaultPool,
 ): Promise<Set<string>> {
-  if (auth.kind !== "service" || folderIds.size === 0) return folderIds;
+  if (!sendsToModel(auth) || folderIds.size === 0) return folderIds;
   const rootsOf = await managedRootsOfFolders(vaultId, folderIds, db);
   if (rootsOf.size === 0) return folderIds;
   const withheld = await withholdForModel(auth, rootsOf, tool, db, "folders");

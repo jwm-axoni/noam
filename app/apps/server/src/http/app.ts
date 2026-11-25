@@ -35,6 +35,9 @@ import { createMcpAudit, type McpAudit } from "../audit/mcp-audit.js";
 import { createWebAppRoutes } from "./web-app.js";
 import { createGroupAdminRoutes, createScimRoutes } from "./routes/scim.js";
 import { createEgressRoutes } from "./routes/egress.js";
+import { createAskRoutes } from "./routes/ask.js";
+import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
+import type { AskLimits } from "../ask/service.js";
 import { createFeatureRoutes } from "./routes/features.js";
 import type { LiveConnection } from "../sync/hocuspocus.js";
 
@@ -52,6 +55,14 @@ export interface AppDeps extends ShareDeps {
   evictDoc: (vaultId: string, docId: string) => Promise<void> | void;
   /** Payment provider. Defaults to Polar; tests inject a fake. */
   billingProvider?: BillingProvider;
+  /**
+   * The web Ask's model provider. Undefined = from the environment
+   * (`ASK_ANTHROPIC_API_KEY` / `ASK_MODEL`, `ask/provider.ts`); null = Ask off
+   * (503 `ask_not_configured`). Tests inject a fake: no network.
+   */
+  askProvider?: AskProvider | null;
+  /** Overrides for the Ask's budget (tests). */
+  askLimits?: Partial<AskLimits>;
   /**
    * Structure changed (folder/note create/rename/move/delete) → broadcast.
    * `originId` identifies the client that made the change (x-noam-origin), so
@@ -271,6 +282,14 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createGovernanceRoutes({ docWriter: deps.docWriter }));
   // The Home portal page: org banner/links/announcement + the What's new feed (migration 039).
   app.route("/api", createHomeRoutes({ docWriter: deps.docWriter }));
+  app.route(
+    "/api",
+    createAskRoutes({
+      docWriter: deps.docWriter,
+      provider: deps.askProvider === undefined ? askProviderFromEnv() : deps.askProvider,
+      limits: deps.askLimits,
+    }),
+  );
   app.route(
     "/api",
     createFactoryRoutes({ docWriter: deps.docWriter, onRegistryChanged: deps.onRegistryChanged }),
