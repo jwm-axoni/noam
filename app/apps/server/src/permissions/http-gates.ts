@@ -11,6 +11,7 @@ import {
   vaultBaseline,
 } from "./resolver.js";
 import { listReadableDocsInVault, vaultAccess } from "./vault-docs.js";
+import { userGroupIdsSql } from "./groups.js";
 
 type Queryable = Pick<pg.Pool, "query">;
 
@@ -413,10 +414,18 @@ export async function vaultRootWritable(
   const posture = await vaultBaseline(db, organizationId);
   if (posture !== "view" && posture !== "sealed") return true;
   const { rows } = await db.query<{ ok: number }>(
+    // A per-user vault `edit` lifts one person out; a group's vault `edit`
+    // lifts its members, gated on membership exactly as the resolver gates it.
     `SELECT 1 AS ok FROM shares
       WHERE resource_type = 'vault' AND resource_id = $1
-        AND principal_type = 'user' AND principal_id = $2
         AND permission = 'edit'
+        AND (
+          (principal_type = 'user' AND principal_id = $2)
+          OR (principal_type = 'group'
+              AND principal_id IN ${userGroupIdsSql("$2", "$1")}
+              AND EXISTS (SELECT 1 FROM member m
+                           WHERE m."organizationId" = $1 AND m."userId" = $2))
+        )
       LIMIT 1`,
     [organizationId, userId],
   );

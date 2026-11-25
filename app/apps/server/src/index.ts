@@ -6,6 +6,7 @@ import {
   createSyncServer,
   disconnectDoc,
   disconnectParticipant,
+  disconnectUserDoc,
   evictDoc,
 } from "./sync/hocuspocus.js";
 import { pool } from "./db/pool.js";
@@ -94,6 +95,7 @@ async function main() {
 
   const app = createApp({
     disconnectDoc: (vaultId, docId) => disconnectDoc(sync, vaultId, docId),
+    disconnectUserDoc: (vaultId, docId, userId) => void disconnectUserDoc(sync, vaultId, docId, userId),
     evictDoc: (vaultId, docId) => evictDoc(sync, vaultId, docId),
     // Share create/revoke → subscribers re-evaluate their readable-doc set.
     onAclChanged: (vaultId) =>

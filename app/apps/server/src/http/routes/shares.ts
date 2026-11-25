@@ -13,6 +13,7 @@ import {
   resolveAccessForUser,
 } from "../../permissions/resolver.js";
 import { getSession } from "../session.js";
+import { isStewardFor } from "../../groups/store.js";
 
 /**
  * Share management API (session-authenticated) — spec 04 §3/§4.
@@ -236,7 +237,17 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       resourceType !== "vault" &&
       info.createdBy !== null &&
       info.createdBy === userId;
-    if (!isAdmin && !isCreator) {
+    // A department STEWARD manages shares on content granted to their
+    // department (the resource itself or an ancestor folder carries a
+    // view/edit row for it) — never the vault posture. See
+    // `groups/store.ts isStewardFor`.
+    let isSteward = false;
+    if (!isAdmin && !isCreator && resourceType !== "vault" && role !== null) {
+      const ctx = await buildAccessContext(resourceType, resourceId);
+      isSteward =
+        !!ctx && (await isStewardFor(userId, info.organizationId, ctx.docId, ctx.folderIds));
+    }
+    if (!isAdmin && !isCreator && !isSteward) {
       return { ok: false, status: 403, error: "Not allowed to manage shares here" };
     }
     const vaultIds =
@@ -267,7 +278,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     if (
       (resourceType !== "folder" && resourceType !== "file" && resourceType !== "vault") ||
       typeof resourceId !== "string" ||
-      (principalType !== "user" && principalType !== "org") ||
+      (principalType !== "user" && principalType !== "org" && principalType !== "group") ||
       (permission !== "view" &&
         permission !== "edit" &&
         permission !== "locked" &&
@@ -276,7 +287,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       return c.json(
         {
           error:
-            "resourceType(folder|file|vault), resourceId, principalType(user|org), permission(view|edit|locked|denied) required",
+            "resourceType(folder|file|vault), resourceId, principalType(user|org|group), permission(view|edit|locked|denied) required",
         },
         400,
       );
@@ -305,13 +316,28 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       return c.json({ error: "a vault-wide block applies to the team" }, 400);
     }
 
+    // A group (or department) principal GRANTS only. `locked` and `denied`
+    // stay user/org overlays: the resolver's caps (`isLocked`, `isDenied`) read
+    // those two principal types and nothing else, so a group lock or block
+    // would be a row that looks like a restriction and restricts nothing.
+    if (principalType === "group" && permission !== "view" && permission !== "edit") {
+      return c.json({ error: "a group share grants view or edit only" }, 400);
+    }
+
     const gate = await canManage(session.userId, resourceType, resourceId);
     if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
 
     const principalId =
       principalType === "org" ? gate.organizationId : body.principalId;
     if (typeof principalId !== "string" || !principalId) {
-      return c.json({ error: "principalId required for user shares" }, 400);
+      return c.json({ error: "principalId required for user and group shares" }, 400);
+    }
+    if (principalType === "group") {
+      const { rows: g } = await pool.query(
+        "SELECT 1 FROM groups WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL",
+        [principalId, gate.organizationId],
+      );
+      if (!g[0]) return c.json({ error: "Unknown group" }, 404);
     }
 
     // Locks are subsumption-aware: an Everyone/org lock on a resource makes any

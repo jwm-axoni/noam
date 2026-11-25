@@ -328,7 +328,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `COMPACTION_THRESHOLD`).
 - `permissions/resolver.ts` — `effectivePermission(userId, docId)`: owner/admin → edit; a note's
   **creator** → edit on their own note; else max of file/folder shares (walk `parent_id` up) — either
-  per-user or an org-wide "share with team" grant — plus any vault-wide grant; a `locked` share caps at
+  per-user, a group/department grant, or an org-wide "share with team" grant — plus any vault-wide grant; a `locked` share caps at
   view even for admins. **The vault posture is a baseline for everyone** (`vaultBaseline`): Read-only
   caps every shortcut at view; a vault that was never shared withdraws the owner/admin shortcut but
   keeps authorship (the private-by-default space); and **`sealed`** — an org `denied` row on the
@@ -385,6 +385,36 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   Each resolves `listReadableDocsInVault` FIRST and computes every row, count and link target over it;
   an unreadable note's backlinks are 404. Tags are frontmatter `tags` only (inline `#tags` are not
   indexed server-side); no tasks endpoint (the server has no task index). Every list is capped.
+- **Groups, departments and SCIM** (migration 030; `groups/store.ts`, `scim/`, `http/routes/scim.ts`).
+  `groups` are org-scoped (`kind` `group` | `department`, immutable; `external_id` = SCIM `externalId`;
+  soft-deleted via `deleted_at`, which also drops the group's memberships, stewards and share rows in one
+  transaction). `group_members` copies `org_id`/`kind` under a composite FK, so a partial unique index
+  keeps a user in **at most one department per org**; joining a department LEAVES the previous one in the
+  same transaction (IdPs send add/remove in no guaranteed order). `shares.principal_type` gains
+  **`group`**: view/edit only (`POST /api/shares` refuses a group `locked`/`denied`, and a group of
+  another org is 404). Both `resolver.ts sharePermission` and `vault-docs.ts` (`vaultAccess`,
+  `scopedDocs`, `listVisibleFolders`) read group membership through ONE SQL fragment,
+  `permissions/groups.ts userGroupIdsSql`, and gate it exactly like the org grant: members only, dropped
+  by item-Private, still lifts out of a sealed vault, capped by locks and user denies; a vault-resource
+  group grant is vault-wide (`vaultRootWritable` honours a group vault `edit` too). Pinned by
+  `tests/group-grants.test.ts` (resolver ⇔ readable set ⇔ who-can-access on the same fixtures).
+  **Stewards** (`group_stewards`, departments only, members only; `PUT /api/orgs/:orgId/groups/:id/stewards`,
+  owner/admin) pass `shares.ts canManage` on a folder/file that their department holds a view/edit row on
+  (itself or an ancestor folder) — never on the vault posture. Every membership write goes through
+  `withAccessChange`: resolve the affected users on every doc their groups are granted, commit, resolve
+  again, close only THAT user's sockets (`hocuspocus.ts disconnectUserDoc`, AppDeps
+  `disconnectUserDoc`) on docs whose rank dropped, then `onAclChanged` every collection of the org; a
+  widening kicks nobody; past `EXACT_KICK_BUDGET` (2000 resolutions) it kicks every candidate instead.
+  **SCIM 2.0** at `/scim/v2` (`Users`, `Groups`, `ServiceProviderConfig`; filters `userName`/`externalId`
+  (Users) and `displayName`/`externalId` (Groups) `eq` only, anything else 400 `invalidFilter`) is
+  authenticated by an org's `scim_…` bearer (`scim_tokens`, sha256 + prefix only, minted/listed/revoked by
+  owner/admin at `/api/orgs/:orgId/scim-tokens`). The department marker is the extension
+  `urn:noam:params:scim:schemas:extension:2.0:Group` `{ kind }`. A SCIM User's `id` is the Noam user id
+  (`scim_users` holds userName/externalId/active per org; POST links an existing account by email).
+  `active: false` / DELETE run `orgs.ts revokeMembership` (member row, per-user shares, every doc socket,
+  `acl-changed`), delete the user's `session` rows and their `mcp_tokens` in that org; the owner cannot be
+  deactivated (400 `mutability`); `active: true` re-inserts the `member` row. Proof:
+  `tests/scim-department-move.test.ts`.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
   `kind IN ('human','agent')`. Human rows are created by a Postgres **trigger on `member` inserts** (all
@@ -456,7 +486,8 @@ camelCase quoted, migration 001), app tables (all ids `TEXT`, migration 002+): `
 (id==doc_id, soft-delete via `deleted_at`), `files` (id==doc_id), `shares`, `doc_updates`, `doc_snapshots`,
 `blobs`, `org_join_codes`, `note_index`, `note_links`, `mcp_tokens`, `public_links` (one plaintext
 token per note; revoke = DELETE), `note_approvals` (append-only; newest row per `doc_id` is the current
-approval).
+approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares.principal_type` is
+`user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

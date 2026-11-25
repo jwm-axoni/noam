@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { vaultBaseline } from "./resolver.js";
+import { userGroupIdsSql } from "./groups.js";
 
 type Queryable = Pick<pg.Pool, "query">;
 
@@ -58,7 +59,12 @@ export async function vaultAccess(
   const row = org.rows[0];
   if (!row) return null;
   const base = { organizationId: row.organization_id, role: row.role };
-  const orgClause = row.role !== null ? "principal_type = 'org' OR" : "";
+  // A group's vault-scoped grant is vault-wide for its members, gated on
+  // membership like the org grant (mirrors `resolver.ts sharePermission`).
+  const orgClause =
+    row.role !== null
+      ? `principal_type = 'org' OR (principal_type = 'group' AND principal_id IN ${userGroupIdsSql("$2", "$1")}) OR`
+      : "";
   const grant = await db.query(
     `SELECT 1 FROM shares
       WHERE resource_type = 'vault' AND resource_id = $1
@@ -254,6 +260,8 @@ async function listDocsInVault(
              AND (
                (principal_type = 'user' AND principal_id = $1)
                OR ($4 AND $5 AND principal_type = 'org' AND principal_id = $3)
+               OR ($4 AND $5 AND principal_type = 'group'
+                   AND principal_id IN ${userGroupIdsSql("$1", "$3")})
              )
        ),
        subtree AS (
@@ -267,6 +275,8 @@ async function listDocsInVault(
              AND (
                (principal_type = 'user' AND principal_id = $1)
                OR ($4 AND $5 AND principal_type = 'org' AND principal_id = $3)
+               OR ($4 AND $5 AND principal_type = 'group'
+                   AND principal_id IN ${userGroupIdsSql("$1", "$3")})
              )
        )${deadFolderCte}
        SELECT n.id FROM notes n
@@ -432,6 +442,8 @@ export async function listVisibleFolders(
            AND (
              (principal_type = 'user' AND principal_id = $1)
              OR ($4 AND principal_type = 'org' AND principal_id = $3)
+             OR ($4 AND principal_type = 'group'
+                 AND principal_id IN ${userGroupIdsSql("$1", "$3")})
            )
      ),
      down AS (

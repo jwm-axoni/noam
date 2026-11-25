@@ -121,7 +121,11 @@ async function resolveActiveOrg(
  * Shares the user *created for others* (`created_by`) are untouched — only
  * grants TO this user (`principal_id`) go.
  */
-async function revokeMembership(deps: OrgDeps, orgId: string, userId: string): Promise<void> {
+export async function revokeMembership(
+  deps: Pick<OrgDeps, "disconnectDoc" | "onAclChanged">,
+  orgId: string,
+  userId: string,
+): Promise<void> {
   // Snapshot the org's docs so we can kill any live sockets the departing
   // member holds. closeConnections on a doc with no live socket is a cheap
   // no-op, so covering every doc in the org is fine (this is rare).
