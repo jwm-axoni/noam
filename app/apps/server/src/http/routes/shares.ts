@@ -15,6 +15,7 @@ import {
 import { getSession } from "../session.js";
 import { stewardCapFor } from "../../groups/store.js";
 import { userGroupIdsSql } from "../../permissions/groups.js";
+import { egressBody, egressCheck } from "../../egress/policy.js";
 
 /**
  * Share management API (session-authenticated) — spec 04 §3/§4.
@@ -440,6 +441,23 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         );
         if (!m[0]) return c.json({ error: "A steward can only share with members of this vault" }, 403);
       }
+    }
+
+    // Managed spaces (S3c): a team-scoped GRANT (group, department or the
+    // whole org) on managed content is a share out of the space unless it
+    // names the space's owning department; only an owner/admin may make it.
+    // Judged over every doc the grant would reach (a folder's whole subtree),
+    // so sharing a parent cannot carry a managed child along. Audited.
+    if ((permission === "view" || permission === "edit") && principalType !== "user") {
+      const role = await orgRole(gate.organizationId!, session.userId);
+      const reach = await docsForResource(resourceType, resourceId);
+      const egress = await egressCheck(
+        { kind: "user", userId: session.userId, organizationId: gate.organizationId! },
+        reach.map((d) => d.docId),
+        { type: "share", principalType, principalId },
+        { isAdmin: role === "owner" || role === "admin" },
+      );
+      if (!egress.allowed) return c.json(egressBody(egress.reason), 403);
     }
 
     // Locks are subsumption-aware: an Everyone/org lock on a resource makes any

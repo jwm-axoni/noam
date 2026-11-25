@@ -7,6 +7,7 @@ import {
   disconnectDoc,
   disconnectParticipant,
   disconnectUserDoc,
+  listLiveConnections,
   evictDoc,
 } from "./sync/hocuspocus.js";
 import { pool } from "./db/pool.js";
@@ -97,6 +98,7 @@ async function main() {
     disconnectDoc: (vaultId, docId) => disconnectDoc(sync, vaultId, docId),
     disconnectUserDoc: (vaultId, docId, userId) => void disconnectUserDoc(sync, vaultId, docId, userId),
     evictDoc: (vaultId, docId) => evictDoc(sync, vaultId, docId),
+    liveConnections: () => listLiveConnections(sync),
     // Share create/revoke → subscribers re-evaluate their readable-doc set.
     onAclChanged: (vaultId) =>
       void vaultChannel.publishAclChanged(vaultId).catch(broadcastFailed("acl-changed")),

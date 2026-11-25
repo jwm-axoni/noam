@@ -1,0 +1,711 @@
+import type pg from "pg";
+import { pool as defaultPool } from "../db/pool.js";
+import { config } from "../config.js";
+import { anyDocEmbeds } from "../permissions/http-gates.js";
+import { ancestorFolderIds } from "../permissions/resolver.js";
+import type { McpAuth } from "../mcp/tokens.js";
+
+/**
+ * Checks before data leaves (S3c; migration 033).
+ *
+ * A MANAGED folder (`managed_folders`) marks its subtree as content that must
+ * not leave company control. This module is the one place that decides
+ * whether managed content may go somewhere, and the one writer of the
+ * append-only `egress_audit` table. It never decides who may READ: the
+ * resolver and `vault-docs.ts` do not know managed folders exist, and every
+ * caller here has already passed its ordinary permission check.
+ *
+ * The rules, by destination:
+ *
+ *  - `public_link` — refused for managed content, owners and admins included
+ *    (the open web is outside the company). `/p/:token` also stops serving a
+ *    note that is managed NOW, and its embedded attachments, so a link minted
+ *    before the folder was marked dies with the marking.
+ *  - `export`      — whole-note download. No such route exists today; the rule
+ *    (owner/admin only, audited) is here so the first one has a gate to call.
+ *  - `share`       — a group/department/org grant on managed content: allowed
+ *    to the space's owning department, else owner/admin only (audited).
+ *  - `model:<n>` / `tool:<n>` — n must be on the org allowlist AND on every
+ *    applicable space's own list when it has one (a space can only narrow).
+ *    Applied to service-identity tokens, which declare their model at mint.
+ *
+ * Moves (`managedMoveCheck`): a non-admin cannot move a note or folder out of
+ * a managed space, nor move a folder that is or contains one (its contents
+ * would inherit the destination's grants). Writes by an MCP credential
+ * (`mcpWriteCheck`) are refused outside the managed spaces it touched in the
+ * current RUN WINDOW (`egress_taint`, see below).
+ *
+ * Every refusal and every allowed egress of managed content writes one
+ * `egress_audit` row.
+ */
+
+type Queryable = Pick<pg.Pool, "query">;
+
+export type EgressPrincipal =
+  | { kind: "user"; userId: string; organizationId: string }
+  | { kind: "mcp"; auth: McpAuth };
+
+export type EgressDestination =
+  | { type: "public_link" }
+  | { type: "export" }
+  | { type: "share"; principalType: "group" | "org" | "user"; principalId: string }
+  | { type: "model"; name: string }
+  | { type: "tool"; name: string };
+
+export type EgressAction = "public_link" | "export" | "share" | "read" | "write" | "move";
+
+export type EgressDecision =
+  | { allowed: true; managedDocIds: string[]; managedFolderIds: string[] }
+  | { allowed: false; reason: string; managedDocIds: string[]; managedFolderIds: string[] };
+
+/** A refusal an MCP tool or a route turns into `egress_blocked`. */
+export class EgressBlockedError extends Error {
+  constructor(
+    readonly reason: string,
+    readonly detail: Record<string, unknown> = {},
+  ) {
+    super(`egress_blocked: ${reason}`);
+  }
+}
+
+/** The JSON body every HTTP refusal carries. */
+export function egressBody(reason: string): { error: "egress_blocked"; reason: string } {
+  return { error: "egress_blocked", reason };
+}
+
+function destinationString(d: EgressDestination): string {
+  switch (d.type) {
+    case "public_link":
+    case "export":
+      return d.type;
+    case "share":
+      return `share:${d.principalType}:${d.principalId}`;
+    case "model":
+      return `model:${d.name}`;
+    case "tool":
+      return `tool:${d.name}`;
+  }
+}
+
+// ── managed lookups ─────────────────────────────────────────────────────────
+
+interface ManagedRow {
+  folderId: string;
+  ownerGroupId: string | null;
+  allowedModels: string[] | null;
+  allowedTools: string[] | null;
+}
+
+async function managedRows(db: Queryable, folderIds: string[]): Promise<Map<string, ManagedRow>> {
+  if (folderIds.length === 0) return new Map();
+  const { rows } = await db.query<{
+    folder_id: string;
+    owner_group_id: string | null;
+    allowed_models: string[] | null;
+    allowed_tools: string[] | null;
+  }>(
+    `SELECT folder_id, owner_group_id, allowed_models, allowed_tools
+       FROM managed_folders WHERE folder_id = ANY($1::text[])`,
+    [folderIds],
+  );
+  return new Map(
+    rows.map((r) => [
+      r.folder_id,
+      {
+        folderId: r.folder_id,
+        ownerGroupId: r.owner_group_id,
+        allowedModels: r.allowed_models,
+        allowedTools: r.allowed_tools,
+      },
+    ]),
+  );
+}
+
+/** The managed folders among `folderId` and its ancestors (inclusive). */
+export async function managedRootsOfFolder(
+  folderId: string | null,
+  db: Queryable = defaultPool,
+): Promise<string[]> {
+  const chain = await ancestorFolderIds(db, folderId);
+  return [...(await managedRows(db, chain)).keys()];
+}
+
+/** For each doc (live note or file) the managed folders above it; unmanaged docs are absent. */
+export async function managedRootsOfDocs(
+  docIds: string[],
+  db: Queryable = defaultPool,
+): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (docIds.length === 0) return out;
+  const { rows } = await db.query<{ doc_id: string; managed: string[] }>(
+    `WITH RECURSIVE loc AS (
+        SELECT id AS doc_id, folder_id FROM notes WHERE id = ANY($1::text[]) AND deleted_at IS NULL
+        UNION ALL
+        SELECT id, folder_id FROM files WHERE id = ANY($1::text[])
+     ), chain AS (
+        SELECT l.doc_id, f.id, f.parent_id FROM loc l JOIN folders f ON f.id = l.folder_id
+        UNION ALL
+        SELECT c.doc_id, f.id, f.parent_id FROM chain c JOIN folders f ON f.id = c.parent_id
+     )
+     SELECT c.doc_id, array_agg(DISTINCT m.folder_id) AS managed
+       FROM chain c JOIN managed_folders m ON m.folder_id = c.id
+      GROUP BY c.doc_id`,
+    [docIds],
+  );
+  for (const r of rows) out.set(r.doc_id, r.managed);
+  return out;
+}
+
+/** Every managed doc of one collection → its managed roots (one walk, in memory). */
+export async function managedDocsInVault(
+  vaultId: string,
+  db: Queryable = defaultPool,
+): Promise<Map<string, string[]>> {
+  const { rows: managed } = await db.query<{ folder_id: string }>(
+    `SELECT m.folder_id FROM managed_folders m JOIN folders f ON f.id = m.folder_id
+      WHERE f.vault_id = $1`,
+    [vaultId],
+  );
+  const out = new Map<string, string[]>();
+  if (managed.length === 0) return out;
+  const marked = new Set(managed.map((m) => m.folder_id));
+  const { rows: folders } = await db.query<{ id: string; parent_id: string | null }>(
+    "SELECT id, parent_id FROM folders WHERE vault_id = $1",
+    [vaultId],
+  );
+  const parent = new Map(folders.map((f) => [f.id, f.parent_id]));
+  const rootsOf = new Map<string, string[]>();
+  const roots = (folderId: string): string[] => {
+    const hit = rootsOf.get(folderId);
+    if (hit) return hit;
+    const acc: string[] = [];
+    const seen = new Set<string>();
+    let cur: string | null = folderId;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      if (marked.has(cur)) acc.push(cur);
+      cur = parent.get(cur) ?? null;
+    }
+    rootsOf.set(folderId, acc);
+    return acc;
+  };
+  const { rows: docs } = await db.query<{ id: string; folder_id: string }>(
+    `SELECT id, folder_id FROM notes WHERE vault_id = $1 AND deleted_at IS NULL AND folder_id IS NOT NULL
+     UNION ALL
+     SELECT id, folder_id FROM files WHERE vault_id = $1 AND folder_id IS NOT NULL`,
+    [vaultId],
+  );
+  for (const d of docs) {
+    const r = roots(d.folder_id);
+    if (r.length > 0) out.set(d.id, r);
+  }
+  return out;
+}
+
+/** Managed folders in a folder's subtree, itself included. */
+async function managedInSubtree(db: Queryable, folderId: string): Promise<string[]> {
+  const { rows } = await db.query<{ folder_id: string }>(
+    `WITH RECURSIVE sub AS (
+        SELECT id FROM folders WHERE id = $1
+        UNION ALL
+        SELECT f.id FROM folders f JOIN sub s ON f.parent_id = s.id
+     )
+     SELECT m.folder_id FROM managed_folders m JOIN sub ON sub.id = m.folder_id`,
+    [folderId],
+  );
+  return rows.map((r) => r.folder_id);
+}
+
+// ── allowlist ───────────────────────────────────────────────────────────────
+
+export interface Allowlist {
+  models: string[];
+  tools: string[];
+}
+
+export async function readAllowlist(organizationId: string, db: Queryable = defaultPool): Promise<Allowlist> {
+  const { rows } = await db.query<{ kind: "model" | "tool"; name: string }>(
+    "SELECT kind, name FROM egress_allowlist WHERE org_id = $1 ORDER BY kind, name",
+    [organizationId],
+  );
+  return {
+    models: rows.filter((r) => r.kind === "model").map((r) => r.name),
+    tools: rows.filter((r) => r.kind === "tool").map((r) => r.name),
+  };
+}
+
+/**
+ * Is `name` an approved model/tool for content under `roots`? It must be on
+ * the org list and on every root's own list where that list is set.
+ */
+async function approved(
+  db: Queryable,
+  organizationId: string,
+  kind: "model" | "tool",
+  name: string,
+  roots: string[],
+): Promise<boolean> {
+  const { rows } = await db.query(
+    "SELECT 1 FROM egress_allowlist WHERE org_id = $1 AND kind = $2 AND name = $3",
+    [organizationId, kind, name],
+  );
+  if (rows.length === 0) return false;
+  const info = await managedRows(db, roots);
+  for (const r of info.values()) {
+    const list = kind === "model" ? r.allowedModels : r.allowedTools;
+    if (list && !list.includes(name)) return false;
+  }
+  return true;
+}
+
+// ── audit ───────────────────────────────────────────────────────────────────
+
+/** Cap on ids written per audit row (a search can withhold a whole vault). */
+const AUDIT_ID_CAP = 200;
+
+function principalOrg(p: EgressPrincipal): string {
+  return p.kind === "user" ? p.organizationId : p.auth.organizationId;
+}
+
+function actorColumns(p: EgressPrincipal): {
+  actorKind: string;
+  actorId: string;
+  tokenId: string | null;
+  participantId: string | null;
+} {
+  if (p.kind === "user") {
+    return { actorKind: "user", actorId: p.userId, tokenId: null, participantId: null };
+  }
+  const a = p.auth;
+  if (a.kind === "service") {
+    return {
+      actorKind: "service",
+      actorId: a.serviceIdentityId ?? a.userId,
+      tokenId: a.tokenId ?? null,
+      participantId: a.participantId,
+    };
+  }
+  if (a.kind === "agent") {
+    return {
+      actorKind: "agent_token",
+      actorId: a.participantId ?? a.userId,
+      tokenId: a.tokenId ?? null,
+      participantId: a.participantId,
+    };
+  }
+  return {
+    actorKind: a.tokenId ? "user_token" : "oauth",
+    actorId: a.userId,
+    tokenId: a.tokenId ?? null,
+    participantId: a.participantId,
+  };
+}
+
+export async function recordEgress(
+  entry: {
+    principal: EgressPrincipal;
+    action: EgressAction;
+    destination: string;
+    docIds: string[];
+    managedFolderIds: string[];
+    outcome: "allowed" | "refused";
+    reason?: string | null;
+    tool?: string | null;
+  },
+  db: Queryable = defaultPool,
+): Promise<void> {
+  const actor = actorColumns(entry.principal);
+  await db.query(
+    `INSERT INTO egress_audit
+       (org_id, actor_kind, actor_id, token_id, participant_id, action, destination,
+        doc_ids, managed_folder_ids, outcome, reason, tool)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+    [
+      principalOrg(entry.principal),
+      actor.actorKind,
+      actor.actorId,
+      actor.tokenId,
+      actor.participantId,
+      entry.action,
+      entry.destination,
+      entry.docIds.slice(0, AUDIT_ID_CAP),
+      [...new Set(entry.managedFolderIds)].slice(0, AUDIT_ID_CAP),
+      entry.outcome,
+      entry.reason ?? null,
+      entry.tool ?? null,
+    ],
+  );
+}
+
+// ── the one check ───────────────────────────────────────────────────────────
+
+/**
+ * May `docIds` go to `destination` on behalf of `principal`? Unmanaged docs
+ * always may (and are not audited). For managed ones the rule of the
+ * destination applies (see the module comment); the decision is audited.
+ * `isAdmin` is the caller's CURRENT owner/admin role in the org.
+ */
+export async function egressCheck(
+  principal: EgressPrincipal,
+  docIds: string[],
+  destination: EgressDestination,
+  opts: { isAdmin?: boolean; action?: EgressAction; tool?: string | null; db?: Queryable } = {},
+): Promise<EgressDecision> {
+  const db = opts.db ?? defaultPool;
+  const managed = await managedRootsOfDocs([...new Set(docIds)], db);
+  const managedDocIds = [...managed.keys()];
+  const managedFolderIds = [...new Set([...managed.values()].flat())];
+  if (managedDocIds.length === 0) return { allowed: true, managedDocIds, managedFolderIds };
+
+  const org = principalOrg(principal);
+  let reason: string | null = null;
+  switch (destination.type) {
+    case "public_link":
+      reason = "managed_space_no_public_link";
+      break;
+    case "export":
+      if (!opts.isAdmin) reason = "managed_space_no_export";
+      break;
+    case "share": {
+      if (destination.principalType === "user") break;
+      const info = await managedRows(db, managedFolderIds);
+      const inside =
+        destination.principalType === "group" &&
+        [...info.values()].every((r) => r.ownerGroupId === destination.principalId);
+      if (!inside && !opts.isAdmin) reason = "share_outside_department";
+      break;
+    }
+    case "model":
+      if (!(await approved(db, org, "model", destination.name, managedFolderIds))) {
+        reason = "model_not_approved";
+      }
+      break;
+    case "tool":
+      if (!(await approved(db, org, "tool", destination.name, managedFolderIds))) {
+        reason = "tool_not_approved";
+      }
+      break;
+  }
+  const action: EgressAction =
+    opts.action ??
+    (destination.type === "model" || destination.type === "tool" ? "read" : destination.type);
+  await recordEgress(
+    {
+      principal,
+      action,
+      destination: destinationString(destination),
+      docIds: managedDocIds,
+      managedFolderIds,
+      outcome: reason ? "refused" : "allowed",
+      reason,
+      tool: opts.tool ?? null,
+    },
+    db,
+  );
+  return reason
+    ? { allowed: false, reason, managedDocIds, managedFolderIds }
+    : { allowed: true, managedDocIds, managedFolderIds };
+}
+
+// ── moves ───────────────────────────────────────────────────────────────────
+
+/**
+ * May this move happen? `kind: "note"` judges the note's folder chain;
+ * `kind: "folder"` judges the folder's own chain (itself included) AND every
+ * managed folder inside it, since all of them would sit under new ancestors.
+ * Anything managed that does not stay above the destination is "leaving".
+ * Nothing leaving → allowed, not audited. Leaving → owner/admin allowed and
+ * audited; anyone else refused (`leaves_managed_space`) and audited.
+ */
+export async function managedMoveCheck(
+  principal: EgressPrincipal,
+  input: {
+    kind: "note" | "folder";
+    id: string;
+    /** The note's current folder (note moves). */
+    sourceFolderId: string | null;
+    destFolderId: string | null;
+    isAdmin: boolean;
+    tool?: string | null;
+  },
+  db: Queryable = defaultPool,
+): Promise<EgressDecision> {
+  const sourceChain =
+    input.kind === "note" ? input.sourceFolderId : input.id;
+  const managed = new Set(await managedRootsOfFolder(sourceChain, db));
+  if (input.kind === "folder") for (const m of await managedInSubtree(db, input.id)) managed.add(m);
+  const destChain = new Set(await ancestorFolderIds(db, input.destFolderId));
+  const leaving = [...managed].filter((m) => !destChain.has(m));
+  const docIds = input.kind === "note" ? [input.id] : [];
+  if (leaving.length === 0) return { allowed: true, managedDocIds: [], managedFolderIds: [] };
+  const reason = input.isAdmin ? null : "leaves_managed_space";
+  await recordEgress(
+    {
+      principal,
+      action: "move",
+      destination: input.destFolderId ? `folder:${input.destFolderId}` : "root",
+      docIds,
+      managedFolderIds: leaving,
+      outcome: reason ? "refused" : "allowed",
+      reason,
+      tool: input.tool ?? null,
+    },
+    db,
+  );
+  return reason
+    ? { allowed: false, reason, managedDocIds: docIds, managedFolderIds: leaving }
+    : { allowed: true, managedDocIds: docIds, managedFolderIds: leaving };
+}
+
+// ── MCP runs: taint, reads, writes ──────────────────────────────────────────
+
+/**
+ * THE RUN WINDOW. An MCP credential has no explicit "run": a client makes
+ * independent HTTP calls. So a run is defined per credential (the token id,
+ * or `user:<id>` for OAuth) as every call within `EGRESS_RUN_WINDOW_MINUTES`
+ * (default 30) of its last touch of a managed space: reading or writing a
+ * managed doc upserts `egress_taint (run_key, managed_folder_id, last_at)`,
+ * and a taint row is live while `last_at` is inside the window. While any row
+ * is live, a write is allowed only into a folder that lies inside EVERY live
+ * tainted space. It is deliberately coarse: it does not look at the text
+ * written (a paraphrase or a summary is caught the same as a paste), it
+ * cannot see a second credential or a human copying by hand, and it forgets
+ * after the window. Waiting out the window is the honest limit.
+ */
+function runKey(auth: McpAuth): string {
+  return auth.tokenId ?? `user:${auth.userId}`;
+}
+
+async function touchTaint(auth: McpAuth, roots: string[], db: Queryable): Promise<void> {
+  for (const r of new Set(roots)) {
+    await db.query(
+      `INSERT INTO egress_taint (run_key, org_id, managed_folder_id, last_at)
+       VALUES ($1, $2, $3, now())
+       ON CONFLICT (run_key, managed_folder_id) DO UPDATE SET last_at = now()`,
+      [runKey(auth), auth.organizationId, r],
+    );
+  }
+}
+
+/** The managed spaces this credential's current run has touched (still managed). */
+export async function liveTaint(auth: McpAuth, db: Queryable = defaultPool): Promise<string[]> {
+  const { rows } = await db.query<{ managed_folder_id: string }>(
+    `SELECT t.managed_folder_id FROM egress_taint t
+       JOIN managed_folders m ON m.folder_id = t.managed_folder_id
+      WHERE t.run_key = $1 AND t.last_at > now() - make_interval(mins => $2)`,
+    [runKey(auth), config.egressRunWindowMinutes],
+  );
+  return rows.map((r) => r.managed_folder_id);
+}
+
+/** The destination an MCP read of managed content goes to. */
+function readDestination(auth: McpAuth): EgressDestination {
+  if (auth.kind === "service") return { type: "model", name: auth.model ?? "undeclared" };
+  // A user/agent `mcp_` token declares no model: recorded as the MCP client,
+  // audited, not allowlist-checked (a known gap; see CLAUDE.md).
+  return { type: "tool", name: "mcp-client" };
+}
+
+/**
+ * Gate an MCP READ of `docIds`. Unmanaged → nothing. Managed:
+ *  - a service token whose model (or declared tool) is not approved → refused;
+ *  - otherwise allowed, audited, and the run is tainted with those spaces.
+ * Throws {@link EgressBlockedError} on refusal.
+ */
+export async function mcpReadEgress(
+  auth: McpAuth,
+  docIds: string[],
+  tool: string,
+  db: Queryable = defaultPool,
+): Promise<void> {
+  const managed = await managedRootsOfDocs([...new Set(docIds)], db);
+  if (managed.size === 0) return;
+  const principal: EgressPrincipal = { kind: "mcp", auth };
+  const dest = readDestination(auth);
+  if (auth.kind === "service") {
+    const decision = await egressCheck(principal, [...managed.keys()], dest, { action: "read", tool, db });
+    if (!decision.allowed) throw new EgressBlockedError(decision.reason, { docIds: decision.managedDocIds });
+    if (auth.tool) {
+      const t = await egressCheck(principal, [...managed.keys()], { type: "tool", name: auth.tool }, {
+        action: "read",
+        tool,
+        db,
+      });
+      if (!t.allowed) throw new EgressBlockedError(t.reason, { docIds: t.managedDocIds });
+    }
+  } else {
+    await recordEgress(
+      {
+        principal,
+        action: "read",
+        destination: destinationString(dest),
+        docIds: [...managed.keys()],
+        managedFolderIds: [...new Set([...managed.values()].flat())],
+        outcome: "allowed",
+        tool,
+      },
+      db,
+    );
+  }
+  await touchTaint(auth, [...managed.values()].flat(), db);
+}
+
+/**
+ * Narrow a readable set BEFORE a search/list/query for a service token whose
+ * model is not approved: managed docs it may not send to that model drop out
+ * (one `refused` audit row names them). Others' sets pass through untouched.
+ */
+export async function mcpFilterReadable(
+  auth: McpAuth,
+  vaultId: string,
+  readable: Set<string>,
+  tool: string,
+  db: Queryable = defaultPool,
+): Promise<Set<string>> {
+  if (auth.kind !== "service") return readable;
+  const managed = await managedDocsInVault(vaultId, db);
+  const inSet = [...managed.keys()].filter((id) => readable.has(id));
+  if (inSet.length === 0) return readable;
+  // Group by root set so each distinct override is judged once.
+  const withheld: string[] = [];
+  const folders = new Set<string>();
+  const verdict = new Map<string, boolean>();
+  for (const id of inSet) {
+    const roots = managed.get(id)!;
+    const key = [...roots].sort().join(",");
+    let ok = verdict.get(key);
+    if (ok === undefined) {
+      ok = await approved(db, auth.organizationId, "model", auth.model ?? "undeclared", roots);
+      if (ok && auth.tool) ok = await approved(db, auth.organizationId, "tool", auth.tool, roots);
+      verdict.set(key, ok);
+    }
+    if (!ok) {
+      withheld.push(id);
+      roots.forEach((r) => folders.add(r));
+    }
+  }
+  if (withheld.length === 0) return readable;
+  await recordEgress(
+    {
+      principal: { kind: "mcp", auth },
+      action: "read",
+      destination: destinationString(readDestination(auth)),
+      docIds: withheld,
+      managedFolderIds: [...folders],
+      outcome: "refused",
+      reason: "model_not_approved",
+      tool,
+    },
+    db,
+  );
+  const out = new Set(readable);
+  for (const id of withheld) out.delete(id);
+  return out;
+}
+
+/**
+ * Gate an MCP WRITE that lands in `destFolderId` (null = root).
+ *  1. Run taint: refused (`managed_taint`) unless the destination lies inside
+ *     every managed space this credential touched in the run window.
+ *  2. A write INTO a managed space is allowed, audited, and taints the run.
+ */
+export async function mcpWriteCheck(
+  auth: McpAuth,
+  destFolderId: string | null,
+  docIds: string[],
+  tool: string,
+  db: Queryable = defaultPool,
+): Promise<void> {
+  const principal: EgressPrincipal = { kind: "mcp", auth };
+  const destChain = new Set(await ancestorFolderIds(db, destFolderId));
+  const taint = await liveTaint(auth, db);
+  const outside = taint.filter((t) => !destChain.has(t));
+  const destination = destFolderId ? `folder:${destFolderId}` : "root";
+  if (outside.length > 0) {
+    await recordEgress(
+      {
+        principal,
+        action: "write",
+        destination,
+        docIds,
+        managedFolderIds: outside,
+        outcome: "refused",
+        reason: "managed_taint",
+        tool,
+      },
+      db,
+    );
+    throw new EgressBlockedError("managed_taint", { managedFolderIds: outside });
+  }
+  const destRoots = [...(await managedRows(db, [...destChain])).keys()];
+  if (destRoots.length > 0) {
+    await recordEgress(
+      {
+        principal,
+        action: "write",
+        destination,
+        docIds,
+        managedFolderIds: destRoots,
+        outcome: "allowed",
+        tool,
+      },
+      db,
+    );
+    await touchTaint(auth, destRoots, db);
+  }
+}
+
+/**
+ * Record what a search/query actually RETURNED: managed docs in it are an
+ * allowed egress to the caller's destination and taint the run.
+ */
+export async function mcpRecordReturned(
+  auth: McpAuth,
+  docIds: string[],
+  tool: string,
+  db: Queryable = defaultPool,
+): Promise<void> {
+  if (docIds.length === 0) return;
+  const managed = await managedRootsOfDocs([...new Set(docIds)], db);
+  if (managed.size === 0) return;
+  await recordEgress(
+    {
+      principal: { kind: "mcp", auth },
+      action: "read",
+      destination: destinationString(readDestination(auth)),
+      docIds: [...managed.keys()],
+      managedFolderIds: [...new Set([...managed.values()].flat())],
+      outcome: "allowed",
+      tool,
+    },
+    db,
+  );
+  await touchTaint(auth, [...managed.values()].flat(), db);
+}
+
+// ── public serving ──────────────────────────────────────────────────────────
+
+export async function isDocManaged(docId: string, db: Queryable = defaultPool): Promise<boolean> {
+  return (await managedRootsOfDocs([docId], db)).size > 0;
+}
+
+/**
+ * Must the public page withhold this attachment? Yes when its path lies in a
+ * managed folder, or when any live managed note of the collection embeds it
+ * (so an unmanaged note cannot publish an image a managed note uses).
+ */
+export async function isBlobWithheldFromPublic(
+  vaultId: string,
+  relPath: string,
+  db: Queryable = defaultPool,
+): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM managed_folders m JOIN folders f ON f.id = m.folder_id
+      WHERE f.vault_id = $1 AND left(lower($2), length(f.path) + 1) = lower(f.path) || '/'
+      LIMIT 1`,
+    [vaultId, relPath],
+  );
+  if (rows.length > 0) return true;
+  const managed = await managedDocsInVault(vaultId, db);
+  return anyDocEmbeds(vaultId, [...managed.keys()], relPath, db);
+}

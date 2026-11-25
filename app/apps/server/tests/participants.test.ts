@@ -119,8 +119,19 @@ describe("participant registry", () => {
       // Roll this database back to 026: no participants objects, no record.
       // 028 (ADR 0003) references `participants` from three tables, so it has
       // to come off first — the same statements as
-      // scripts/rollback/028_agent_tokens.down.sql.
+      // scripts/rollback/028_agent_tokens.down.sql. 033 (S3c) binds service
+      // identities to a participant, so its rollback runs first
+      // (scripts/rollback/033_managed_spaces_egress.down.sql).
       await pool.query(`
+        DROP TABLE IF EXISTS egress_audit;
+        DROP FUNCTION IF EXISTS egress_audit_append_only();
+        DROP TABLE IF EXISTS egress_taint;
+        DROP TABLE IF EXISTS service_tokens;
+        DROP TABLE IF EXISTS service_identity_folders;
+        DROP TABLE IF EXISTS service_identities;
+        DROP TABLE IF EXISTS egress_allowlist;
+        DROP TABLE IF EXISTS managed_folders;
+        DELETE FROM _migrations WHERE name = '033_managed_spaces_egress.sql';
         ALTER TABLE note_versions DROP COLUMN IF EXISTS author_participant;
         ALTER TABLE notes DROP COLUMN IF EXISTS last_edited_participant;
         DROP TABLE IF EXISTS mcp_audit;
@@ -167,7 +178,11 @@ describe("participant registry", () => {
       await seedMember(orgs[2], blank, "member");
       await seedMember(orgs[0], cy, "member");
 
-      expect(await runMigrations()).toEqual(["027_participants.sql", "028_agent_tokens.sql"]);
+      expect(await runMigrations()).toEqual([
+        "027_participants.sql",
+        "028_agent_tokens.sql",
+        "033_managed_spaces_egress.sql",
+      ]);
 
       // Exactly one live human row per member row, checked by count query.
       const { rows: perMember } = await pool.query<{ n: number }>(

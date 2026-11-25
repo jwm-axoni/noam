@@ -390,6 +390,38 @@ export function disconnectUserDoc(
   return closed;
 }
 
+/** One live doc socket, as `GET /api/orgs/:orgId/activity` reports it. */
+export interface LiveConnection {
+  vaultId: string;
+  docId: string;
+  userId: string | null;
+  participantId: string | null;
+  readOnly: boolean;
+}
+
+/**
+ * Every live doc socket on THIS process (one walk of the in-memory document
+ * map). Behind Redis each instance sees only its own sockets.
+ */
+export function listLiveConnections(server: Server<SyncContext>): LiveConnection[] {
+  const out: LiveConnection[] = [];
+  for (const [name, doc] of server.hocuspocus.documents) {
+    const parsed = parseDocName(name);
+    if (!parsed) continue;
+    for (const conn of doc.connections.keys()) {
+      const ctx = conn.context as Partial<SyncContext> | undefined;
+      out.push({
+        vaultId: parsed.vaultId,
+        docId: parsed.docId,
+        userId: ctx?.userId ?? null,
+        participantId: ctx?.participantId ?? null,
+        readOnly: ctx?.readOnly === true,
+      });
+    }
+  }
+  return out;
+}
+
 /**
  * Close every doc socket whose connection context carries `participantId`
  * (ADR 0003 item 5). Fired on agent-token revocation: an agent holds no doc

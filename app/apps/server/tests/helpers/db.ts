@@ -16,6 +16,7 @@ const TABLES = [
   "billing_events",
   "subscriptions",
   "mcp_audit",
+  "egress_audit",
   "mcp_tokens",
   "shares",
   "notes",
