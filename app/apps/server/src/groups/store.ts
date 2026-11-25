@@ -119,6 +119,35 @@ export async function lockUsers(client: Queryable, orgId: string, userIds: strin
   }
 }
 
+/**
+ * True when the org's identity provider has deactivated this person (SCIM
+ * `active:false`). A join code or an invitation must not bring them back: the
+ * IdP is the authority on whether they belong, and their kept department
+ * memberships would otherwise grant access again the moment a member row
+ * exists.
+ */
+export async function scimDeactivated(orgId: string, userId: string, client: Queryable = pool): Promise<boolean> {
+  const { rows } = await client.query<{ active: boolean }>(
+    "SELECT active FROM scim_users WHERE org_id = $1 AND user_id = $2",
+    [orgId, userId],
+  );
+  return rows.length > 0 && !rows[0].active;
+}
+
+/**
+ * A manual rejoin (join code or invitation) starts with no group grants: any
+ * group row for this person was written while they were not a member (an IdP
+ * resync after an admin removed them), and the admin's removal wins over it
+ * until the IdP sends the assignment again. Takes the per-user lock so it
+ * serializes with department moves, and deletes in the same table order as
+ * `addMembers` (members, then stewards).
+ */
+export async function clearGroupRowsForRejoin(client: Queryable, orgId: string, userId: string): Promise<void> {
+  await lockUsers(client, orgId, [userId]);
+  await client.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+  await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+}
+
 export interface AccessChangePlan<T> {
   /** Users whose access the write can change (over-including is harmless). */
   users: string[];
