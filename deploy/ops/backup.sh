@@ -48,18 +48,23 @@ mkdir -p "$out"
 stamp="$(date -u +%Y%m%dT%H%M%SZ)"
 base="$out/noam-$stamp"
 dump="$base.dump"
-partial="$dump.partial"
 work="$(mktemp -d)"
+# Each run writes into its own staging folder beside the backups (same
+# filesystem, so publishing is a hard link) and claims the final names with
+# `ln`, which refuses a name that already exists. Two runs in the same second
+# cannot overwrite each other's files: the second one stops instead.
+stage="$(mktemp -d "$out/.noam-backup.XXXXXX")"
+partial="$stage/dump"
+fpart="$stage/fingerprint"
 holder=""
 
 cleanup() {
   exec 3>&- 2>/dev/null || true
   [[ -n "$holder" ]] && kill "$holder" 2>/dev/null || true
-  rm -rf "$work"
-  rm -f "$partial" "$base.fingerprint.partial"
+  rm -rf "$work" "$stage"
 }
-# Write to .partial and rename only on success, so a failed or interrupted run
-# never leaves a file that looks like a good backup.
+# Write into the staging folder and publish only on success, so a failed or
+# interrupted run never leaves a file that looks like a good backup.
 trap cleanup EXIT
 
 note "Backing up $(target_label)"
@@ -87,17 +92,19 @@ done
 # cleanup would not end the holder.
 pg pg_dump --snapshot="$snap" --format=custom --compress=6 --no-owner --no-acl >"$partial" 3>&-
 [[ -s "$partial" ]] || die "pg_dump produced an empty file"
-fingerprint "$snap" >"$base.fingerprint.partial" 3>&-
-[[ -s "$base.fingerprint.partial" ]] || die "fingerprint came back empty"
+fingerprint "$snap" >"$fpart" 3>&-
+[[ -s "$fpart" ]] || die "fingerprint came back empty"
 
 echo "COMMIT;" >&3
 exec 3>&-
 wait "$holder" || die "snapshot transaction failed: $(cat "$work/err")"
 holder=""
 
-mv "$partial" "$dump"
-mv "$base.fingerprint.partial" "$base.fingerprint"
-sha256_of "$dump" >"$dump.sha256"
+sha256_of "$partial" >"$stage/sha256"
+# The dump's name is the claim; once it is ours, so are its two sidecars.
+ln "$partial" "$dump" 2>/dev/null || die "$dump already exists (another backup in the same second?); nothing was written"
+ln "$stage/sha256" "$dump.sha256"
+ln "$fpart" "$base.fingerprint"
 
 tables=$(wc -l <"$base.fingerprint" | tr -d ' ')
 size=$(du -h "$dump" | cut -f1)

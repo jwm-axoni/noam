@@ -576,6 +576,12 @@ class VU {
         if (!stopping && !(ws as WebSocket & { ownClose?: boolean }).ownClose) {
           m.disconnects++;
           if (!ready) fail("vault-sync closed before ready");
+        } else if (!ready) {
+          // The run ended while this desktop was still in its first sync. That
+          // is a failure, and its wait so far goes in as a ready sample (a lower
+          // bound), so one quick desktop cannot pass the check for 69 stuck ones.
+          m.desktopReady.add(performance.now() - t0);
+          fail("desktop not ready when the run ended");
         }
       });
       ws.on("error", () => {});
