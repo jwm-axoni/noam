@@ -480,7 +480,26 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     // row, RETURNING is empty, and the request is refused. In the same
     // statement as the write, so an admin's lock landing a moment earlier is
     // seen rather than overwritten.
-    const { rows } = await pool.query<{ id: string }>(
+    // A group grant takes the group's row lock first, the lock every
+    // membership write holds until it commits (`withAccessChange`). So a grant
+    // never lands inside a concurrent removal's window: either the removal's
+    // candidate snapshot sees it, or the grant waits and the departed member
+    // no longer counts.
+    const writer = await pool.connect();
+    let rows: Array<{ id: string }>;
+    try {
+      await writer.query("BEGIN");
+      if (principalType === "group") {
+        const { rows: g } = await writer.query(
+          "SELECT 1 FROM groups WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL FOR UPDATE",
+          [principalId, gate.organizationId],
+        );
+        if (!g[0]) {
+          await writer.query("ROLLBACK");
+          return c.json({ error: "Unknown group" }, 404);
+        }
+      }
+      ({ rows } = await writer.query<{ id: string }>(
       `INSERT INTO shares
          (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -505,7 +524,14 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         permission,
         session.userId,
       ],
-    );
+    ));
+      await writer.query("COMMIT");
+    } catch (err) {
+      await writer.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      writer.release();
+    }
     if (!rows[0]) {
       return c.json(
         { error: "A steward can only change view/edit shares they created", code: "steward_not_creator" },

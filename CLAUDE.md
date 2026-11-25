@@ -458,7 +458,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   because a group row written while they were not a member (an IdP resync after an admin removed them)
   must not outrank the admin's removal. `revokeMembership` takes that per-user lock too, and deletes
   `group_members` before `group_stewards` like `addMembers`, so an admin removal and an IdP department
-  move serialize. (`tests/scim-rejoin-gates.test.ts`.) A steward grants view/edit only, at most the cap (org-wide included),
+  move serialize. (`tests/scim-rejoin-gates.test.ts`.) A group grant (`POST /api/shares` with a group principal) takes the group's row lock (`FOR UPDATE`) in the same transaction as its upsert, so it never lands inside a concurrent membership write's kick window. A SCIM user DELETE forgets the record under its `scim_users` row lock, the lock `reactivate` holds, and re-deactivates if an `active: true` re-added the member in between (409 after 3 tries); `reactivate` on a record that is gone is 404 (`tests/scim-races-followup.test.ts`). A steward grants view/edit only, at most the cap (org-wide included),
   only to a member or a live group of the org, and changes or deletes ONLY a view/edit row they created
   (`created_by`; a row with no creator counts as admin-made). An owner/admin upsert sets `created_by` to
   the admin, so a grant an admin narrowed cannot be put back by the steward who first wrote it. Those last rules live in the write itself —
