@@ -64,7 +64,18 @@ scope row, so its reach is `min(minter's grant, own scope rows ∪ the agent's
 Access grants)`. It still never exceeds the minter. A token with no scope rows
 whose agent holds no grants still lists vaults and nothing else. The same
 grants reach the agent's service identity, if it is one. `GET
-/api/resolve-access` lists the agents a resource is granted to.
+/api/resolve-access` lists the agents a resource is granted to, with the
+grant and what the agent's live credentials can actually do there.
+
+Only an owner or admin may create or delete an agent's Access grant.
+
+**Known asymmetry: personal spaces.** An agent token is capped by its minter,
+and nothing else stops it reaching inside the MINTER's own personal space
+("My notes"): a vault-wide Access grant (or a vault-wide scope row, as before
+migration 041) reaches that minter's personal notes, because the minter can
+read them. A service identity never reaches inside any personal space,
+whatever its grants. If an agent must not see your personal notes, do not mint
+its token yourself, or scope it to folders.
 
 ## Attribution is server-stamped
 

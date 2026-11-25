@@ -34,6 +34,8 @@ export interface AgentPresenceDeps {
   db?: Queryable;
   minIntervalMs?: number;
   cacheMs?: number;
+  /** Hard cap on each in-memory map (throttle keys, participant cache). Default 10 000. */
+  maxEntries?: number;
   now?: () => number;
 }
 
@@ -42,6 +44,8 @@ export interface AgentPresence {
   touch(vaultId: string, docId: string, participantId: string | null | undefined): Promise<void>;
   /** Forget a participant's throttle + cache entries (after a revoke). */
   forget(participantId: string): void;
+  /** Current map sizes (tests). */
+  sizes(): { throttle: number; cache: number };
 }
 
 interface Row {
@@ -59,6 +63,26 @@ export function createAgentPresence(deps: AgentPresenceDeps): AgentPresence {
   const now = deps.now ?? Date.now;
   const cache = new Map<string, { at: number; row: Row | null }>();
   const lastSent = new Map<string, number>();
+  const maxEntries = deps.maxEntries ?? 10_000;
+
+  /**
+   * Keep both maps bounded. Entries are (re)inserted on every write, so Map
+   * order is oldest-first: drop the expired ones from the front, then, if a
+   * burst of distinct keys still exceeds the cap, the oldest live ones (losing
+   * a throttle entry only means one extra frame).
+   */
+  function prune<V>(map: Map<string, V>, at: (v: V) => number, ttl: number): void {
+    const t = now();
+    for (const [k, v] of map) {
+      if (t - at(v) < ttl) break;
+      map.delete(k);
+    }
+    while (map.size > maxEntries) {
+      const first = map.keys().next();
+      if (first.done) break;
+      map.delete(first.value);
+    }
+  }
 
   async function lookup(participantId: string): Promise<Row | null> {
     const hit = cache.get(participantId);
@@ -83,7 +107,9 @@ export function createAgentPresence(deps: AgentPresenceDeps): AgentPresence {
           organizationId: r.organization_id,
         }
       : null;
+    cache.delete(participantId);
     cache.set(participantId, { at: now(), row });
+    prune(cache, (v) => v.at, cacheMs);
     return row;
   }
 
@@ -105,7 +131,9 @@ export function createAgentPresence(deps: AgentPresenceDeps): AgentPresence {
         [vaultId],
       );
       if (v[0]?.organization_id !== fresh.organizationId) return;
+      lastSent.delete(key);
       lastSent.set(key, now());
+      prune(lastSent, (v) => v, minInterval);
       await deps.publish(vaultId, {
         userId: `agent:${participantId}`,
         participantId,
@@ -114,6 +142,9 @@ export function createAgentPresence(deps: AgentPresenceDeps): AgentPresence {
         color: fresh.color,
         status: "online",
       });
+    },
+    sizes() {
+      return { throttle: lastSent.size, cache: cache.size };
     },
     forget(participantId) {
       cache.delete(participantId);

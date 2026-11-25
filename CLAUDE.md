@@ -619,7 +619,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
 - **Agents as participants** (migration 041, S8; server only, no UI). An agent participant row is a
   share principal: `shares.principal_type = 'agent'`, `principal_id` = `participants.id`, grant only
   (`view`/`edit`; a CHECK and `POST /api/shares` refuse `locked`/`denied`, 400 `agent_grant_only`).
-  Only an owner/admin may write one (a note's creator or a steward gets 403 `owner_or_admin_required`),
+  Only an owner/admin may write OR delete one (a note's creator or a steward gets 403
+  `owner_or_admin_required` on `POST /api/shares` and `DELETE /api/shares/:id`),
   naming a LIVE agent of the same org (else 404 `participant_not_found`); a grant reaching managed
   content is an audited `share:agent:<id>` egress like any team grant. `permissions/agent-grants.ts`
   (`loadAgentGrants`, which also requires the agent live and in the share's org; `grantCovering`) is the
@@ -629,11 +630,16 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `decide` adds them as a per-principal grant (survives item-Private, then `max_permission`, then org
   locks, never inside a personal space). `resolver.ts` / `vault-docs.ts` are untouched: they name
   `user`/`org`/`group` explicitly, so no human answer can move. `GET /api/resolve-access` adds
-  `agents: [{ participantId, displayName, color, harness, permission, capped }]` (the grant before each
-  credential's own cap; org lock ⇒ view). **Deactivation** of an agent (registry PATCH, service-identity
+  `agents: [{ participantId, displayName, color, harness, grant, permission, capped }]`: `grant` is the
+  widest grant covering the resource, `permission` what its live credentials can actually do there,
+  resolved by the enforcing code (`servicePermission`/`serviceFolderPermission` for a service identity,
+  so personal spaces, `max_permission`, locks; for agent tokens the widest `min(minter's
+  resolveAccessForUser, grant)`), `none` with no live credential. **Deactivation** of an agent (registry PATCH, service-identity
   revoke, anything) fires the `participants_agent_deactivated_trg` trigger in the same statement: its
-  `mcp_tokens` are deleted, its service identity + service tokens revoked, its agent shares deleted and
-  any `factories.run_as_participant_id` cleared; the PATCH and `DELETE …/service-identities/:id` then call
+  `mcp_tokens` are deleted, its service identity + service tokens revoked and its agent shares deleted.
+  `factories.run_as_participant_id` is deliberately KEPT pointing at the dead agent, so every request of
+  that factory (queued or new) fails its source read closed until the owner re-points or clears it —
+  clearing it would widen the factory to the owner's whole reach. The PATCH and `DELETE …/service-identities/:id` then call
   `disconnectParticipant` + `onParticipantGone`. **Attribution**: `notes.created_participant` (MCP
   `create_note` stamps `auth.participantId`; factory publication stamps the draft's run-as agent);
   What's new `actor` gains `kind: human|agent`, `participantId`, `color` — an agent's own create/update
@@ -641,7 +647,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `agent: { participantId, name, color } | null`. **Presence**: `sync/agent-presence.ts`, hung off
   `noteEdited` in `index.ts` (both write paths), publishes a registry-stamped frame (`userId
   agent:<id>`, no `connId`, so `publishParticipantGone` retracts it) for a LIVE agent actor on a
-  collection of its own org, throttled to one per (vault, agent, doc) per 10 s. **Factories** may run as
+  collection of its own org, throttled to one per (vault, agent, doc) per 10 s; its throttle and
+  participant maps drop expired entries on write and are capped at `maxEntries` (10 000). **Factories** may run as
   an agent: `factories.run_as_participant_id` (create body `runAsParticipantId`, or `POST
   /api/factories/:id/run-as { participantId | null }`, factory owner only, 400 `invalid_run_as`);
   sources are then `min(owner, agent grant)` (a dead run-as agent fails the read closed), the draft

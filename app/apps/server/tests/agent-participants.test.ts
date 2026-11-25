@@ -13,6 +13,8 @@ import {
 import { createAgentPresence } from "../src/sync/agent-presence.js";
 import type { PresenceState } from "../src/sync/vault-protocol.js";
 import { createFactoryWorker } from "../src/factory/worker.js";
+import { ensurePersonalSpace } from "../src/registry/personal-space.js";
+import { agentGrantPermission, loadAgentGrants } from "../src/permissions/agent-grants.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
@@ -374,10 +376,22 @@ describe("agent participants (migration 041)", () => {
   it("who-can-access lists agents with their grant, lock-capped", async () => {
     const f = await base();
     expect((await grantAgent(f, "folder", f.projects, "edit")).status).toBe(201);
+    // A grant with no live credential is listed, but can do nothing.
+    const noCred = await http(f.owner, "GET", `/resolve-access?resourceType=file&resourceId=${f.nested}`);
+    expect(noCred.body.agents).toEqual([
+      expect.objectContaining({ participantId: f.agent, grant: "edit", permission: "none" }),
+    ]);
+    await agentTokenFor(f, f.owner.userId);
     const onNested = await http(f.owner, "GET", `/resolve-access?resourceType=file&resourceId=${f.nested}`);
     expect(onNested.status).toBe(200);
     expect(onNested.body.agents).toEqual([
-      expect.objectContaining({ participantId: f.agent, displayName: "Drafting agent", permission: "edit", capped: false }),
+      expect.objectContaining({
+        participantId: f.agent,
+        displayName: "Drafting agent",
+        grant: "edit",
+        permission: "edit",
+        capped: false,
+      }),
     ]);
     await seedLock(f.org, "folder", f.deep, { type: "org" });
     const locked = await http(f.owner, "GET", `/resolve-access?resourceType=file&resourceId=${f.nested}`);
@@ -584,11 +598,39 @@ describe("agent participants (migration 041)", () => {
       agent: { participantId: f.agent },
     });
 
-    // Deactivating the agent clears the run-as (trigger), and the factory
-    // then reads as its owner alone, as before migration 041.
+    // A request already QUEUED when the agent is deactivated, and one
+    // submitted after: both fail closed. The trigger leaves run-as pointing at
+    // the dead agent, so the factory never falls back to the owner's reach.
+    const queued = await http(f.owner, "POST", `/factories/${factoryId}/requests`, { inputs: { n: "1" } });
+    expect(queued.status).toBe(201);
     await http(f.owner, "PATCH", `/orgs/${f.org}/participants/${f.agent}`, { deactivated: true });
     const after = await http(f.owner, "GET", `/factories/${factoryId}`);
-    expect(after.body.factory.runAsParticipantId).toBeNull();
+    expect(after.body.factory.runAsParticipantId).toBe(f.agent);
+    const later = await http(f.owner, "POST", `/factories/${factoryId}/requests`, { inputs: { n: "2" } });
+    expect(later.status).toBe(201);
+    const { rows: receiptsBefore } = await pool.query("SELECT count(*)::int AS n FROM factory_receipts");
+    for (let i = 0; i < 12; i++) {
+      const out = await createFactoryWorker({ docWriter: mem, workerId: `w${i}` }).runOnce();
+      expect(out).not.toBe("draft_ready");
+      if (out === "idle") break;
+    }
+    for (const rid of [queued.body.request.id, later.body.request.id]) {
+      const t = (await http(f.owner, "GET", `/factories/${factoryId}/requests/${rid}`)).body;
+      expect(t.draft).toBeNull();
+      expect(t.sources ?? []).toEqual([]);
+      const { rows: src } = await pool.query(
+        "SELECT count(*)::int AS n FROM factory_sources s JOIN factory_attempts a ON a.id = s.attempt_id WHERE a.request_id = $1",
+        [rid],
+      );
+      expect(src[0].n).toBe(0);
+    }
+    const { rows: drafts } = await pool.query(
+      "SELECT count(*)::int AS n FROM factory_drafts WHERE request_id = ANY($1::text[])",
+      [[queued.body.request.id, later.body.request.id]],
+    );
+    expect(drafts[0].n).toBe(0);
+    const { rows: receiptsAfter } = await pool.query("SELECT count(*)::int AS n FROM factory_receipts");
+    expect(receiptsAfter[0].n).toBe(receiptsBefore[0].n);
   });
 
   it("a factory whose run-as agent died mid-flight fails its read closed", async () => {
@@ -615,5 +657,117 @@ describe("agent participants (migration 041)", () => {
     expect(outcome).not.toBe("draft_ready");
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM factory_drafts");
     expect(rows[0].n).toBe(0);
+  });
+  // ── fix round 1 ────────────────────────────────────────────────────────
+
+  it("who-can-access reports what the credential can do: personal space, max_permission, item-Private", async () => {
+    const f = await base();
+    const ps = await ensurePersonalSpace(f.vault, f.org, f.member.userId);
+    if (!ps.ok) throw new Error("personal space");
+    const mine = await seedNote(f.vault, ps.folderId, `${ps.path}/Mine.md`, f.member.userId);
+    await seedItemPrivate(f.org, "folder", f.other);
+    const svc = await serviceFor(f);
+    const capped = await http(f.owner, "POST", `/orgs/${f.org}/service-identities`, {
+      name: "Viewer", maxPermission: "view", folderIds: [],
+    });
+    expect(capped.status).toBe(201);
+    for (const p of [svc.participantId, capped.body.participantId]) {
+      expect((await grantAgent(f, "vault", f.org, "edit", f.owner, p)).status).toBe(201);
+    }
+    const byId = async (docId: string) => {
+      const r = await http(f.owner, "GET", `/resolve-access?resourceType=file&resourceId=${docId}`);
+      expect(r.status).toBe(200);
+      return new Map<string, any>(r.body.agents.map((a: any) => [a.participantId, a]));
+    };
+    // Inside a personal space nothing reaches a service identity, whatever the grant.
+    const inPersonal = await byId(mine);
+    expect(inPersonal.get(svc.participantId)).toMatchObject({ grant: "edit", permission: "none" });
+    expect(await servicePermission(svc.id, mine)).toBe("none");
+    // max_permission view caps the edit grant.
+    const onPlan = await byId(f.plan);
+    expect(onPlan.get(svc.participantId)).toMatchObject({ permission: "edit" });
+    expect(onPlan.get(capped.body.participantId)).toMatchObject({ grant: "edit", permission: "view", capped: true });
+    // Item-Private does not drop a per-principal grant (same as servicePermission).
+    const onSecret = await byId(f.secret);
+    expect(onSecret.get(svc.participantId).permission).toBe(await servicePermission(svc.id, f.secret));
+  });
+
+  it("only an owner/admin deletes an agent grant, even on a note the caller created", async () => {
+    const f = await base();
+    const admin = await signUp(`admin-${crypto.randomUUID()}@example.com`);
+    await seedMember(f.org, admin.userId, "admin");
+    const mine = await seedNote(f.vault, null, "Mine.md", f.member.userId);
+    const g = await grantAgent(f, "file", mine, "edit", admin);
+    expect(g.status).toBe(201);
+    const byCreator = await http(f.member, "DELETE", `/shares/${g.body.id}`);
+    expect(byCreator.status).toBe(403);
+    expect(byCreator.body.code).toBe("owner_or_admin_required");
+    const { rows } = await pool.query("SELECT 1 FROM shares WHERE id = $1", [g.body.id]);
+    expect(rows).toHaveLength(1);
+    // The creator still manages their own non-agent shares.
+    const human = await http(f.member, "POST", "/shares", {
+      resourceType: "file", resourceId: mine, principalType: "user", principalId: f.owner.userId, permission: "view",
+    });
+    expect(human.status).toBe(201);
+    expect((await http(f.member, "DELETE", `/shares/${human.body.id}`)).status).toBe(200);
+    expect((await http(admin, "DELETE", `/shares/${g.body.id}`)).status).toBe(200);
+  });
+
+  it("agent presence keeps its throttle map bounded", async () => {
+    const f = await base();
+    let t = 5_000_000;
+    const presence = createAgentPresence({ publish: () => {}, now: () => t, maxEntries: 5 });
+    const docs: string[] = [];
+    for (let i = 0; i < 12; i++) docs.push(await seedNote(f.vault, null, `Bulk ${i}.md`, f.owner.userId));
+    for (const d of docs) await presence.touch(f.vault, d, f.agent);
+    expect(presence.sizes().throttle).toBeLessThanOrEqual(5);
+    t += 10_001;
+    await presence.touch(f.vault, docs[0], f.agent);
+    // Everything older than the window is gone; only the fresh entry remains.
+    expect(presence.sizes().throttle).toBe(1);
+    expect(presence.sizes().cache).toBeLessThanOrEqual(5);
+  });
+
+  it("M11: a service identity's max_permission view caps an agent edit grant", async () => {
+    const f = await base();
+    const created = await http(f.owner, "POST", `/orgs/${f.org}/service-identities`, {
+      name: "S", maxPermission: "view", folderIds: [],
+    });
+    expect(created.status).toBe(201);
+    expect((await grantAgent(f, "folder", f.projects, "edit", f.owner, created.body.participantId)).status).toBe(201);
+    expect(await servicePermission(created.body.id, f.plan)).toBe("view");
+    expect((await listServiceReadableDocsInVault(created.body.id, f.vault)).has(f.plan)).toBe(true);
+  });
+
+  it("M21: the run-as endpoint refuses another org's agent", async () => {
+    const f = await base();
+    const g = await base();
+    const updates = await seedFolder(f.vault, null, "Updates", "Updates", f.owner.userId);
+    const c = await http(f.owner, "POST", "/factories", { vaultId: f.vault, name: "W", outputFolderId: updates });
+    expect(c.status).toBe(201);
+    const r = await http(f.owner, "POST", `/factories/${c.body.factory.id}/run-as`, { participantId: g.agent });
+    expect(r.status).toBe(400);
+    expect(r.body.code).toBe("invalid_run_as");
+    const created = await http(f.owner, "POST", "/factories", {
+      vaultId: f.vault, name: "W2", outputFolderId: updates, runAsParticipantId: g.agent,
+    });
+    expect(created.status).toBe(400);
+  });
+
+  it("M5: a forged share row on a dead agent grants nothing, and re-granting is refused", async () => {
+    const f = await base();
+    const { token } = await agentTokenFor(f, f.owner.userId);
+    await http(f.owner, "PATCH", `/orgs/${f.org}/participants/${f.agent}`, { deactivated: true });
+    await pool.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission)
+       VALUES ('forged-dead', $1, 'vault', $1, 'agent', $2, 'edit')`,
+      [f.org, f.agent],
+    );
+    expect(await loadAgentGrants(f.agent)).toEqual([]);
+    expect(await agentGrantPermission(f.agent, f.plan)).toBe("none");
+    expect((await grantAgent(f, "vault", f.org, "edit")).status).toBe(404);
+    expect((await mcp(token, "read_note", { docId: f.plan })).status).toBe(401);
+    const ra = await http(f.owner, "GET", `/resolve-access?resourceType=file&resourceId=${f.plan}`);
+    expect(ra.body.agents).toEqual([]);
   });
 });

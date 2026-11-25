@@ -37,6 +37,11 @@ ALTER TABLE factories
 --    later): its agent tokens are deleted, its service identity and service
 --    tokens are revoked, and its Access grants are removed. The verify paths
 --    already refuse a deactivated participant; this makes the rows say so too.
+--    A factory that runs AS the agent is deliberately left pointing at it: the
+--    source read (`factory/sources.ts`) refuses a dead run-as agent, so every
+--    request fails closed until the factory owner re-points or clears it.
+--    Clearing the column here would silently widen the factory to the owner's
+--    whole reach.
 CREATE OR REPLACE FUNCTION participants_agent_deactivated() RETURNS trigger AS $$
 BEGIN
   DELETE FROM mcp_tokens WHERE participant_id = NEW.id;
@@ -45,7 +50,6 @@ BEGIN
   UPDATE service_identities SET revoked_at = COALESCE(revoked_at, now())
    WHERE participant_id = NEW.id;
   DELETE FROM shares WHERE principal_type = 'agent' AND principal_id = NEW.id;
-  UPDATE factories SET run_as_participant_id = NULL WHERE run_as_participant_id = NEW.id;
   RETURN NEW;
 END;
 $$ LANGUAGE plpgsql;
