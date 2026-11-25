@@ -279,9 +279,17 @@ tag becomes visible but unsearchable.
 
 The **page editor** (S2b, `lib/editor/pageEditor.ts` + the pure `pageBlocks.ts`) hides block `^id`s at
 LINE scope, draws hover handles (grip + "+") over the S2a block model, and moves a block as ONE transaction
-(`planBlockMove`, re-parsed before it is applied; Ctrl/Cmd+Shift+Alt+Arrow moves by keyboard). The "/" menu's
-Insert block section (`insertMenu.ts`) writes plain Markdown; `fileCard.ts` and `relatedRecords.ts` are the
-attachment card and the ```` ```noam-related ```` view. Below 700 px there is no hover gutter.
+(`planBlockMove`, re-parsed before it is applied; Ctrl/Cmd+Shift+Alt+Arrow moves by keyboard). The "/" menu
+(picked option B: list + live preview) is the pure `slashItems.ts` — groups Basic / Layout / Media / Noam
+(workflows join Noam), each item's icon, description and the exact Markdown it writes (`savedAs`, shown
+under "Saved as" in the `slashPreview.ts` pane beside the list; no pane below 700 px). Every block writes
+plain Markdown: Toggle = `> [!note]- Title` (a callout whose `-` folds it when the note opens,
+`folding.ts collapsedCalloutEffects`), Callout = `> [!note] Title`, N columns = a `::: columns` fence with
+`+++` between columns (`ofm/columns.ts`: a line-scan StateField draws it side by side, stacked below
+700 px, raw while a selection touches any of its lines; livePreview's block widgets skip a drawn fence).
+`insertMenu.ts` keeps the six kinds the gutter "+" and the phone sheet offer; `fileCard.ts` and
+`relatedRecords.ts` are the attachment card and the ```` ```noam-related ```` view. Below 700 px there is
+no hover gutter. Browser proof: `scripts/web-e2e-slash.mjs` (review seed).
 
 Above the body sit two more block decorations, both React inside a CM6 widget (`lib/editor/noteHeader.ts`;
 `updateDOM` returns **true** so the host node — and the focused `<input>` — survives a remote keystroke,

@@ -61,27 +61,31 @@ function accept(v: EditorView, label: string) {
 }
 
 describe("insert menu items", () => {
-  it("offers exactly the six kinds first, under Insert block", () => {
+  it("offers the insert kinds the '/' menu routes through applyInsert, in their groups", () => {
     const v = view("/", 1);
     const result = complete(v)!;
-    const first = result.options.slice(0, 6);
-    expect(first.map((o) => o.displayLabel)).toEqual(["Text", "Heading", "List", "Image", "File", "Related records view"]);
-    expect(first.every((o) => (o.section as { name: string }).name === "Insert block")).toBe(true);
+    const section = (label: string) =>
+      (result.options.find((o) => o.displayLabel === label)!.section as { name: string }).name;
+    expect(section("Text")).toBe("Basic");
+    expect(section("Image")).toBe("Media");
+    expect(section("File")).toBe("Media");
+    expect(section("Related records view")).toBe("Noam");
+    // The gutter "+" and the phone sheet keep all six kinds.
     expect(INSERT_ITEMS.map((i) => i.hint)).toEqual(["", "#", "- or 1.", "Paste or upload", "PDF, DOCX, XLSX", "Live"]);
   });
 
   it("filters by what was typed", () => {
-    expect(complete(view("/head", 5))!.options.map((o) => o.label)).toContain("/Heading");
+    expect(complete(view("/head", 5))!.options.map((o) => o.label)).toEqual(["/Heading 1", "/Heading 2", "/Heading 3"]);
     expect(complete(view("/rel", 4))!.options[0].label).toBe("/Related records view");
   });
 
   it("Heading, List and Text replace the /query with plain Markdown", () => {
     const h = view("Intro\n\n/", 8);
-    accept(h, "/Heading");
+    accept(h, "/Heading 2");
     expect(h.state.doc.toString()).toBe("Intro\n\n## ");
     expect(h.state.selection.main.head).toBe(10);
     const l = view("/li", 3);
-    accept(l, "/List");
+    accept(l, "/Bullet list");
     expect(l.state.doc.toString()).toBe("- ");
     const t = view("/", 1);
     accept(t, "/Text");

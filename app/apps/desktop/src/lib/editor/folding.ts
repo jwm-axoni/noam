@@ -45,6 +45,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
+import { CALLOUT_RE } from "./ofm/callout";
 import { viewMode } from "./viewMode";
 
 // ---- Which blocks own a fold ----------------------------------------------
@@ -369,7 +370,56 @@ export function persistFolds(save: (json: string) => void): Extension {
   })());
 }
 
+// ---- Folded callouts (toggles) ---------------------------------------------
+
+/**
+ * Fold effects for every `> [!type]- Title` callout that is not folded yet.
+ * The `-` is Obsidian's "starts collapsed" marker, and it is what the "/"
+ * menu's Toggle writes: the body is hidden whenever the note opens, and the
+ * chevron (or the placeholder pill) opens it. A `+` or no marker starts open.
+ */
+export function collapsedCalloutEffects(state: EditorState): StateEffect<unknown>[] {
+  const effects: StateEffect<unknown>[] = [];
+  const doc = state.doc;
+  for (let n = 1; n <= doc.lines; n++) {
+    const line = doc.line(n);
+    if (!line.text.includes("[!")) continue;
+    const m = CALLOUT_RE.exec(line.text);
+    if (!m || m[2] !== "-") continue;
+    const range = chevronRange(state, line);
+    if (!range || isFolded(state, line)) continue;
+    effects.push(foldEffect.of(range));
+  }
+  return effects;
+}
+
+/** Views whose toggles were already folded once: a mode switch must not refold. */
+const collapsedOnce = new WeakSet<EditorView>();
+
+/**
+ * Fold the note's toggles once per view, as it opens. Dispatched from a
+ * microtask because a plugin may not dispatch while the view is being built;
+ * a microtask still runs before the first paint, so nothing visibly collapses.
+ */
+const collapseToggles = ViewPlugin.fromClass(
+  class {
+    dead = false;
+    constructor(view: EditorView) {
+      if (collapsedOnce.has(view)) return;
+      collapsedOnce.add(view);
+      queueMicrotask(() => {
+        if (this.dead) return;
+        const effects = collapsedCalloutEffects(view.state);
+        if (effects.length) view.dispatch({ effects });
+      });
+    }
+    destroy() {
+      this.dead = true;
+    }
+  },
+);
+
 // ---- The extension ---------------------------------------------------------
 
 /** Folding, ready to drop into the editor's extension list. */
-export const folding: Extension[] = [codeFolding({ placeholderDOM }), foldChevrons];
+export const folding: Extension[] = [codeFolding({ placeholderDOM }), foldChevrons, collapseToggles];

@@ -1,6 +1,8 @@
 // Slash-command block menu. Type `/` at the start of a line to open a menu of
-// block templates (headings, lists, tasks, quote, code, table, divider) plus
-// the vault's own workflows. It reuses CodeMirror's autocomplete surface, so it
+// blocks grouped Basic / Layout / Media / Noam (the list itself, with the exact
+// Markdown each one writes, is the pure `slashItems.ts`) plus the vault's own
+// workflows under Noam. The highlighted item gets a preview pane beside the
+// list (`slashPreview.ts`, dropped below 700 px). It reuses CodeMirror's autocomplete surface, so it
 // looks and keys like the `[[wiki-link]]` menu. A block option replaces the
 // `/query` it was triggered from with the block's markdown and parks the caret
 // where you'd start typing; a workflow option removes the `/query` and hands
@@ -18,8 +20,9 @@ import type {
 } from "@codemirror/autocomplete";
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
-import { INSERT_ITEMS } from "./insertMenu";
 import { applyInsert } from "./pageEditor";
+import { filterSlashItems, SLASH_ITEMS, type SlashGroupId, type SlashItem, slashGroup } from "./slashItems";
+import { buildSlashPreview, type SlashPreviewInput, slashPreviewFits } from "./slashPreview";
 
 /** Build an `apply` that replaces the trigger with `insert`, caret at `caret`
  *  (offset from the insert start) or selecting [selFrom, selTo). */
@@ -43,41 +46,6 @@ function applyBlock(
     });
   };
 }
-
-interface Block {
-  label: string;
-  detail: string;
-  keywords: string;
-  insert: string;
-  caret: number;
-  selTo?: number;
-}
-
-const BLOCKS: Block[] = [
-  { label: "Heading 1", detail: "#", keywords: "h1 title", insert: "# ", caret: 2 },
-  { label: "Heading 2", detail: "##", keywords: "h2", insert: "## ", caret: 3 },
-  { label: "Heading 3", detail: "###", keywords: "h3", insert: "### ", caret: 4 },
-  { label: "Bullet list", detail: "-", keywords: "ul unordered", insert: "- ", caret: 2 },
-  { label: "Numbered list", detail: "1.", keywords: "ol ordered", insert: "1. ", caret: 3 },
-  { label: "Task", detail: "- [ ]", keywords: "todo checkbox", insert: "- [ ] ", caret: 6 },
-  { label: "Quote", detail: ">", keywords: "blockquote", insert: "> ", caret: 2 },
-  {
-    label: "Code block",
-    detail: "```",
-    keywords: "fence pre",
-    insert: "```\n\n```",
-    caret: 4, // inside the fences (after "```\n")
-  },
-  {
-    label: "Table",
-    detail: "columns",
-    keywords: "grid",
-    insert: "| Column | Column |\n| --- | --- |\n|  |  |",
-    caret: 2, // select the first header cell
-    selTo: 8,
-  },
-  { label: "Divider", detail: "---", keywords: "hr rule separator", insert: "---\n", caret: 4 },
-];
 
 /** One workflow, as the slash menu needs to see it. */
 export interface SlashWorkflowItem {
@@ -148,26 +116,58 @@ function applyWorkflow(
   };
 }
 
-/** The page editor's six block kinds (S2b), first, under "Insert block". */
-const INSERT_SECTION = { name: "Insert block", rank: 0 };
-const MORE_SECTION = { name: "More", rank: 1 };
+/**
+ * Marks the completions this menu made, so `slashOptionClass` can style them
+ * (icon tile, two-line label) without touching the `[[link]]` or `#tag` menus
+ * that share the same tooltip.
+ */
+const SLASH_OPTIONS = new WeakSet<Completion>();
 
-const INSERT_COMPLETIONS: Completion[] = INSERT_ITEMS.map((item) => ({
-  label: `/${item.label}`,
-  displayLabel: item.label,
-  detail: item.hint || undefined,
-  type: `noam-insert-${item.kind}`,
-  section: INSERT_SECTION,
-  apply: (view: EditorView, _c: Completion, from: number, to: number) => applyInsert(view, item.kind, from, to),
-}));
+/** `autocompletion({ optionClass })`: the class every "/" option carries. */
+export function slashOptionClass(c: Completion): string {
+  return SLASH_OPTIONS.has(c) ? "cm-slash-option" : "";
+}
 
-const COMPLETIONS: Completion[] = BLOCKS.map((b) => ({
-  label: `/${b.label}`,
-  detail: b.detail,
-  type: "keyword",
-  section: MORE_SECTION,
-  apply: applyBlock(b.insert, b.caret, b.selTo),
-}));
+function section(group: SlashGroupId) {
+  const g = slashGroup(group);
+  return { name: g.name, rank: g.rank };
+}
+
+/** The preview pane, or nothing on a phone-width viewport. */
+function infoFor(item: SlashPreviewInput["item"]): Completion["info"] {
+  return () => (slashPreviewFits() ? buildSlashPreview({ item }) : null);
+}
+
+function applyItem(item: SlashItem): (view: EditorView, c: Completion, from: number, to: number) => void {
+  if (item.action.type === "kind") {
+    const kind = item.action.kind;
+    return (view, _c, from, to) => applyInsert(view, kind, from, to);
+  }
+  const t = item.action.text;
+  return applyBlock(t.insert, t.caret, t.selectTo);
+}
+
+/** One completion per item, built once: the list is static. */
+const ITEM_COMPLETIONS = new Map<string, Completion>(
+  SLASH_ITEMS.map((item) => {
+    const c: Completion = {
+      label: `/${item.label}`,
+      displayLabel: item.label,
+      detail: item.description,
+      type: `noam-insert-${item.icon}`,
+      section: section(item.group),
+      info: infoFor(item),
+      apply: applyItem(item),
+    };
+    SLASH_OPTIONS.add(c);
+    return [item.id, c];
+  }),
+);
+
+/** The completion for one item id. Exported for tests. */
+export function slashCompletionFor(id: string): Completion | undefined {
+  return ITEM_COMPLETIONS.get(id);
+}
 
 /** Completion source: only fires for a `/…` that begins a line. */
 export function slashCompletions(context: CompletionContext): CompletionResult | null {
@@ -183,32 +183,30 @@ export function slashCompletions(context: CompletionContext): CompletionResult |
   if (before.from === before.to && !context.explicit) return null;
 
   const typed = before.text.slice(1).toLowerCase();
-  const inserts = INSERT_COMPLETIONS.filter((_, i) => {
-    if (!typed) return true;
-    const item = INSERT_ITEMS[i];
-    return item.label.toLowerCase().includes(typed) || item.keywords.includes(typed);
-  });
-  const blocks = COMPLETIONS.filter((_, i) => {
-    if (!typed) return true;
-    const b = BLOCKS[i];
-    return (
-      b.label.toLowerCase().includes(typed) || b.keywords.includes(typed)
-    );
-  });
-  const options = [...inserts, ...blocks];
+  const options: Completion[] = filterSlashItems(typed).map((item) => ITEM_COMPLETIONS.get(item.id)!);
 
   // Workflows are built per call: the registry re-scans whenever a `.md`
   // changes, so a cached list would offer a command the vault no longer has.
   for (const item of slashWorkflows()) {
     const name = item.name.toLowerCase();
     if (typed && !name.includes(typed) && !item.id.toLowerCase().includes(typed)) continue;
-    options.push({
+    const c: Completion = {
       label: `/${item.name}`,
-      detail: item.description ?? "Workflow",
-      type: "function",
-      section: MORE_SECTION,
+      displayLabel: item.name,
+      detail: item.description ?? "Run this workflow.",
+      type: "noam-insert-workflow",
+      section: section("noam"),
+      info: infoFor({
+        id: `workflow:${item.id}`,
+        label: item.name,
+        preview: "workflow",
+        previewText: "Runs the workflow. It asks for anything it needs first.",
+        savedAs: "",
+      }),
       apply: applyWorkflow(item),
-    });
+    };
+    SLASH_OPTIONS.add(c);
+    options.push(c);
   }
 
   return { from: before.from, to: before.to, options, filter: false };

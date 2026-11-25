@@ -50,6 +50,7 @@ import { LazyPdfViewer as PdfViewer } from "../../components/filePreview/LazyPdf
 import { previewKind } from "../preview";
 import { frontmatterField } from "./frontmatter";
 import { CALLOUT_RE } from "./ofm/callout";
+import { columnsRangesFor, columnsSpansFor } from "./ofm/columns";
 import { isReading } from "./viewMode";
 import {
   activeLineChecker,
@@ -354,6 +355,13 @@ function buildBlockDecorations(
   const blocks: Array<[number, number]> = [];
   const isActive = activeLineChecker(state);
   const inFrontmatter = frontmatterChecker(state);
+  // A `::: columns` fence drawn as one widget (ofm/columns.ts) owns its lines:
+  // a second block replace inside it would overlap that one.
+  const columnRanges = columnsRangesFor(state);
+  const inColumns = (from: number, to: number) => columnRanges.some(([f, t]) => from >= f && to <= t);
+  // Whether a fence is drawn depends on the selection, so every fence is a
+  // selection-dependent block for the memo below.
+  blocks.push(...columnsSpansFor(state));
 
   // Force-parse the whole doc if the background parse hasn't caught up yet —
   // notes are small, and a partially-parsed tree would silently drop widgets.
@@ -362,6 +370,7 @@ function buildBlockDecorations(
     enter: (node) => {
       // Nothing decorates inside the frontmatter region (see frontmatter.ts).
       if (inFrontmatter(node.from, node.to)) return false;
+      if (inColumns(node.from, node.to)) return false;
       // Record the selection-dependent candidates for the memo before the
       // branches decide anything, so the bookkeeping stays out of the rendering
       // logic. Over-recording (a non-html fence) only costs a rebuild.
