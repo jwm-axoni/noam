@@ -13,6 +13,9 @@ export interface WebTreeNote {
   docId: string;
   path: string;
   label: string;
+  /** A generated index page or folder companion: kept so links and URLs
+   *  still resolve to it, but the folder tree and quick open leave it out. */
+  hidden?: boolean;
 }
 
 export interface WebTreeFolder {
@@ -80,6 +83,7 @@ export function buildTree(
       docId: noteDocId(n),
       path,
       label: noteLabel(path),
+      ...(n.hidden === true ? { hidden: true } : {}),
     });
   }
 
@@ -168,6 +172,9 @@ export async function loadVaults(api: ApiClient): Promise<WebVault[]> {
 }
 
 export async function loadTree(api: ApiClient, vaultId: string): Promise<WebTreeNode[]> {
-  const [folders, notes] = await Promise.all([api.listFolders(vaultId), api.listNotes(vaultId)]);
+  // Index pages and folder companions are flagged by the server (never guessed
+  // from a filename). They stay in the tree data so links resolve to them; the
+  // folder tree and quick open skip them.
+  const [folders, notes] = await Promise.all([api.listFolders(vaultId), api.listNotes(vaultId, { flagHidden: true })]);
   return buildTree(folders, notes);
 }

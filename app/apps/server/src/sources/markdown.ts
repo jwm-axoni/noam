@@ -311,6 +311,21 @@ function renderBlocks(nodes: HtmlNode[], ctx: ConvertContext): string[] {
  */
 export const MAX_VISUAL_NESTING = 16;
 let nesting = 0;
+/**
+ * A block's text past the page cap can never be kept (the wrappers around it
+ * only add characters before it, and the page is cut at that cap), so it is
+ * cut BEFORE being indented again: otherwise each of the 16 levels re-pads
+ * megabytes the final cut throws away. `cutEarly` records it, so the page
+ * still ends with the truncation marker. Known edge: a table cell trims its
+ * lines, so a single cell holding over 4M chars of indented list can lose
+ * text the trimmed cell would have fitted; it is still marked as truncated.
+ */
+let cutEarly = false;
+function capped(s: string): string {
+  if (s.length <= MAX_MARKDOWN_CHARS) return s;
+  cutEarly = true;
+  return s.slice(0, MAX_MARKDOWN_CHARS);
+}
 function nested<T>(fn: () => T): T {
   nesting++;
   try {
@@ -322,10 +337,14 @@ function nested<T>(fn: () => T): T {
 
 function quote(lines: string, prefix = "> "): string {
   if (nesting > MAX_VISUAL_NESTING) return lines;
-  return lines
-    .split("\n")
-    .map((l) => (l ? `${prefix}${l}` : prefix.trimEnd()))
-    .join("\n");
+  lines = capped(lines);
+  // One regex pass instead of split/map/join: this runs once per nesting
+  // level over everything below it, and a per-line array at every level was
+  // most of the cost (and the garbage) of a deeply nested page.
+  const bare = prefix.trimEnd();
+  // Only the start and LF boundaries: a multiline `^` would also match after
+  // a lone CR and split a CRLF line inside imported code.
+  return lines.replace(/(?:^|(?<=\n))(?=([^\n]?))/g, (_m, next: string) => (next ? prefix : bare));
 }
 
 function renderBlock(e: HtmlElement, ctx: ConvertContext): string[] {
@@ -381,13 +400,14 @@ function renderList(e: HtmlElement, ordered: boolean, ctx: ConvertContext): stri
     if (c.name !== "li" && (c.name === "ul" || c.name === "ol") && items.length) {
       // A list nested directly in a list (no <li>): attach to the previous item.
       const pad = flat ? "" : " ".repeat(ordered ? `${start + idx - 1}. `.length : 2);
-      items[items.length - 1] += "\n" + blocks.join("\n").split("\n").map((l) => pad + l).join("\n");
+      const sub = capped(blocks.join("\n"));
+      items[items.length - 1] += "\n" + (pad ? pad + sub.replace(/\n(?=[^\n])/g, "\n" + pad) : sub);
       continue;
     }
-    const body = blocks.join("\n") || "";
+    const body = capped(blocks.join("\n"));
     const pad = flat ? "" : " ".repeat(marker.length);
-    const lines = body.split("\n");
-    items.push(marker + lines[0] + lines.slice(1).map((l) => "\n" + (l ? pad + l : "")).join(""));
+    // Every non-empty line after the first is indented under the marker.
+    items.push(marker + (pad ? body.replace(/\n(?=[^\n])/g, "\n" + pad) : body));
     idx++;
   }
   return items.join("\n");
@@ -513,14 +533,61 @@ export function htmlToMarkdown(src: string, ctx: ConvertContext): string {
 export const MAX_MARKDOWN_CHARS = 4_000_000;
 
 export function nodesToMarkdown(nodes: HtmlNode[], ctx: ConvertContext): string {
+  cutEarly = false;
   let joined = renderBlocks(nodes, ctx).join("\n\n");
-  if (joined.length > MAX_MARKDOWN_CHARS) {
+  if (joined.length > MAX_MARKDOWN_CHARS || cutEarly) {
+    cutEarly = false;
     gap(ctx, "page_truncated");
     joined = joined.slice(0, MAX_MARKDOWN_CHARS) + "\n\n*(page truncated: the rest was not imported)*";
   }
-  const md = joined
-    .replace(/[ \t]+$/gm, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+  const md = tidyOutsideFences(joined).trim();
   return md ? md + "\n" : "";
+}
+
+/**
+ * A line that opens (or closes) a fenced code block, after any container
+ * prefix our own output gives it (indent, `>`, a list marker): the backtick
+ * run's length, or 0. An opener's info string has no backticks (CommonMark),
+ * which keeps an inline code span at the start of a line from counting.
+ */
+function fenceRun(line: string): { ticks: number; rest: string } | null {
+  const m = /^(?:[ \t]|>|[-*+](?= )|\d{1,9}[.)](?= ))*(`{3,})([^`]*)$/.exec(line);
+  return m ? { ticks: m[1].length, rest: m[2] } : null;
+}
+
+/**
+ * Drop trailing spaces/tabs and collapse runs of blank lines to one — but only
+ * OUTSIDE fenced code, whose text (a Python string with blank lines, trailing
+ * spaces that mean something) is kept byte for byte. One forward pass over the
+ * lines, so it stays linear however deep the indentation.
+ */
+export function tidyOutsideFences(src: string): string {
+  const out: string[] = [];
+  let open = 0; // the open fence's backtick count, 0 outside a fence
+  let blank = false;
+  for (let start = 0; start <= src.length; ) {
+    let end = src.indexOf("\n", start);
+    if (end < 0) end = src.length;
+    const raw = src.slice(start, end);
+    start = end + 1;
+    if (open) {
+      out.push(raw);
+      const f = raw.includes("```") ? fenceRun(raw) : null;
+      if (f && f.ticks >= open && !f.rest.trim()) open = 0;
+      continue;
+    }
+    let cut = raw.length;
+    while (cut > 0 && (raw.charCodeAt(cut - 1) === 32 || raw.charCodeAt(cut - 1) === 9)) cut--;
+    const line = cut === raw.length ? raw : raw.slice(0, cut);
+    if (!line) {
+      if (!blank && out.length) out.push("");
+      blank = true;
+      continue;
+    }
+    blank = false;
+    out.push(line);
+    const f = line.includes("```") ? fenceRun(line) : null;
+    if (f) open = f.ticks;
+  }
+  return out.join("\n");
 }
