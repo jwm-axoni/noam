@@ -6,6 +6,7 @@ import { createDocWriter } from "../src/mcp/doc-writer.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
 import { runSweepTick, sweepOrg } from "../src/governance/sweep.js";
+import { requestView } from "../src/factory/store.js";
 import {
   FACTORY_QUEUE_CAP,
   runTrigger,
@@ -244,6 +245,9 @@ describe("factory triggers", () => {
 
     // The governance PUT sweeps but never runs triggers inline (an HTTP path)...
     expect((await http(f.owner, "PUT", `/orgs/${f.org}/governance`, policy(30))).status).toBe(200);
+    expect(await requestsOf(t.id)).toHaveLength(0);
+    // FACTORY_TRIGGER_POLL_SECONDS=0 (fireTriggers: false) keeps the sweep from firing them...
+    expect((await runSweepTick(undefined, { fireTriggers: false })).ran).toBe(true);
     expect(await requestsOf(t.id)).toHaveLength(0);
     // ...the interval sweep tick fires them after each org's sweep commits.
     expect((await runSweepTick()).ran).toBe(true);
@@ -658,3 +662,26 @@ describe("factory triggers", () => {
     expect((await runTriggerTick(pool, { now: later() })).created).toBe(0);
   });
 });
+
+describe("trigger follow-ups", () => {
+  it("requestView redacts a note-trigger request's event inputs unless the caller checked", () => {
+    const row = {
+      id: "r1",
+      factory_id: "f1",
+      status: "queued",
+      submitted_by: "u1",
+      submitted_via: "trigger",
+      trigger_id: "t1",
+      trigger_doc_id: "d1",
+      idempotency_key: "trigger:t1:abc:2026",
+      inputs: { mode: "refresh", docId: "d1", title: "Secret.md", reasons: "no_edit" },
+    } as any;
+    const hidden = requestView(row) as any;
+    expect(hidden.inputs).toEqual({ mode: "refresh" });
+    expect(hidden.inputsRedacted).toBe(true);
+    expect(JSON.stringify(hidden)).not.toContain("Secret.md");
+    const shown = requestView(row, { triggerDocVisible: true }) as any;
+    expect(shown.inputs.title).toBe("Secret.md");
+  });
+});
+

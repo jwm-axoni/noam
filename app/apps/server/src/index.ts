@@ -162,7 +162,9 @@ async function main() {
 
   // Freshness sweep (FRESHNESS_SWEEP_MINUTES, 0 = off): one instance per tick
   // via a Postgres advisory lock.
-  const freshnessSweeper = startFreshnessSweeper(config.freshnessSweepMinutes);
+  const freshnessSweeper = startFreshnessSweeper(config.freshnessSweepMinutes, undefined, {
+    fireTriggers: config.factoryTriggerPollSeconds > 0,
+  });
 
   // Factory triggers (FACTORY_TRIGGER_POLL_SECONDS, 0 = off): schedules and
   // note events submit requests; one instance per tick via an advisory lock.

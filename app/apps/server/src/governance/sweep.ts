@@ -306,7 +306,10 @@ export interface TickResult {
  * does nothing. `pg_try_advisory_lock` on a dedicated connection; released in
  * `finally` (and by Postgres if the connection dies).
  */
-export async function runSweepTick(db: pg.Pool = defaultPool, opts: { now?: Date } = {}): Promise<TickResult> {
+export async function runSweepTick(
+  db: pg.Pool = defaultPool,
+  opts: { now?: Date; fireTriggers?: boolean } = {},
+): Promise<TickResult> {
   const lockClient = await db.connect();
   let locked = false;
   try {
@@ -322,7 +325,7 @@ export async function runSweepTick(db: pg.Pool = defaultPool, opts: { now?: Date
     const out: SweepSummary[] = [];
     for (const o of orgs) {
       try {
-        out.push(await sweepOrg(o.org_id, { now: opts.now, fireTriggers: true }, db));
+        out.push(await sweepOrg(o.org_id, { now: opts.now, fireTriggers: opts.fireTriggers ?? true }, db));
       } catch (err) {
         console.error(`[freshness] sweep of org ${o.org_id} failed:`, err);
       }
@@ -344,13 +347,21 @@ export async function runSweepTick(db: pg.Pool = defaultPool, opts: { now?: Date
 }
 
 /** The in-process interval (FRESHNESS_SWEEP_MINUTES; 0 = off). */
-export function startFreshnessSweeper(minutes: number, db: pg.Pool = defaultPool): { stop(): void } | null {
+/**
+ * `fireTriggers: false` (FACTORY_TRIGGER_POLL_SECONDS=0 on this instance) keeps the
+ * sweep from firing note_stale factory triggers, so 0 turns every trigger off.
+ */
+export function startFreshnessSweeper(
+  minutes: number,
+  db: pg.Pool = defaultPool,
+  opts: { fireTriggers?: boolean } = {},
+): { stop(): void } | null {
   if (!(minutes > 0)) return null;
   let running = false;
   const timer = setInterval(() => {
     if (running) return;
     running = true;
-    runSweepTick(db)
+    runSweepTick(db, { fireTriggers: opts.fireTriggers ?? true })
       .catch((err) => console.error("[freshness] sweep tick failed:", err))
       .finally(() => {
         running = false;
