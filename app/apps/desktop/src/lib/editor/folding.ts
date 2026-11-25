@@ -35,7 +35,7 @@ import {
   foldEffect,
   unfoldEffect,
 } from "@codemirror/language";
-import { EditorState, StateField, type Extension, type Line, type StateEffect } from "@codemirror/state";
+import { EditorState, StateField, Transaction, type Extension, type Line, type StateEffect } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import {
   Decoration,
@@ -393,24 +393,46 @@ export function collapsedCalloutEffects(state: EditorState): StateEffect<unknown
   return effects;
 }
 
-/** Views whose toggles were already folded once: a mode switch must not refold. */
-const collapsedOnce = new WeakSet<EditorView>();
+/**
+ * Per view: `done` once its toggles were folded (a mode switch rebuilds the
+ * plugin and must not refold what the reader opened), `waiting` while the
+ * view opened on an empty doc whose content has not arrived yet.
+ */
+const toggleFoldState = new WeakMap<EditorView, "waiting" | "done">();
 
 /**
- * Fold the note's toggles once per view, as it opens. Dispatched from a
- * microtask because a plugin may not dispatch while the view is being built;
- * a microtask still runs before the first paint, so nothing visibly collapses.
+ * Fold the note's toggles once per view: as it opens, or, when it opens empty
+ * (a synced note whose text arrives after the view is built, like the web
+ * reading view), when its content first arrives. A doc filled by the user's
+ * own typing or a menu insert is left open, and nothing refolds after that,
+ * so a toggle the reader opened stays open. Dispatched from a microtask
+ * because a plugin may not dispatch while the view is being built or updated;
+ * a microtask still runs before the next paint, so nothing visibly collapses.
  */
 const collapseToggles = ViewPlugin.fromClass(
   class {
     dead = false;
-    constructor(view: EditorView) {
-      if (collapsedOnce.has(view)) return;
-      collapsedOnce.add(view);
+    constructor(readonly view: EditorView) {
+      if (toggleFoldState.has(view)) return;
+      if (view.state.doc.length === 0) {
+        toggleFoldState.set(view, "waiting");
+        return;
+      }
+      toggleFoldState.set(view, "done");
+      this.foldSoon();
+    }
+    update(u: ViewUpdate) {
+      if (!u.docChanged || toggleFoldState.get(this.view) !== "waiting") return;
+      if (u.state.doc.length === 0) return;
+      toggleFoldState.set(this.view, "done");
+      if (u.transactions.some((tr) => tr.annotation(Transaction.userEvent) != null)) return;
+      this.foldSoon();
+    }
+    foldSoon() {
       queueMicrotask(() => {
         if (this.dead) return;
-        const effects = collapsedCalloutEffects(view.state);
-        if (effects.length) view.dispatch({ effects });
+        const effects = collapsedCalloutEffects(this.view.state);
+        if (effects.length) this.view.dispatch({ effects });
       });
     }
     destroy() {

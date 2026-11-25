@@ -6,9 +6,9 @@
 // overlapping block widget. Plus the folded callout (`[!note]-`) the "/" menu's
 // Toggle writes, which starts closed when the note opens.
 
-import { foldedRanges } from "@codemirror/language";
-import { EditorSelection } from "@codemirror/state";
-import { EditorView } from "@codemirror/view";
+import { foldedRanges, unfoldEffect } from "@codemirror/language";
+import { Compartment, EditorSelection } from "@codemirror/state";
+import { type DecorationSet, EditorView } from "@codemirror/view";
 import { beforeAll, describe, expect, it } from "vitest";
 import { collapsedCalloutEffects } from "../folding";
 import { createEditorState } from "../index";
@@ -124,6 +124,91 @@ describe("columns in live preview", () => {
   });
 });
 
+/** Every block replace the view draws right now, from every decoration source. */
+function blockReplaces(view: EditorView): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  for (const source of view.state.facet(EditorView.decorations)) {
+    const set = (typeof source === "function" ? source(view) : source) as DecorationSet;
+    set.between(0, view.state.doc.length, (from, to, deco) => {
+      if (deco.spec.block && from < to) out.push([from, to]);
+    });
+  }
+  return out.sort((a, b) => a[0] - b[0]);
+}
+
+function expectNoOverlap(view: EditorView) {
+  const ranges = blockReplaces(view);
+  for (let i = 1; i < ranges.length; i++) expect(ranges[i][0]).toBeGreaterThanOrEqual(ranges[i - 1][1]);
+  return ranges;
+}
+
+describe("links inside a drawn column", () => {
+  for (const mode of ["live", "reading"] as const) {
+    it(`follows a [[wikilink]] and a [link](dest) in ${mode} mode`, () => {
+      const navigated: string[] = [];
+      const opened: string[] = [];
+      const parent = document.createElement("div");
+      document.body.appendChild(parent);
+      const doc = "Top\n\n::: columns\nSee [[Travel policy|the policy]]\n+++\nOr [the form](Forms/Expense.md)\n:::\n\nEnd";
+      const state = createEditorState({
+        doc,
+        getTitles: () => [],
+        onNavigate: (t: string) => navigated.push(t),
+        onOpenLink: (h: string) => opened.push(h),
+        viewMode: { mode, compartment: new Compartment() },
+      } as never);
+      const view = new EditorView({ state, parent });
+      const widget = view.dom.querySelector(".cm-columns")!;
+      expect(widget).not.toBeNull();
+      const wiki = widget.querySelector(".cm-wikilink")!;
+      const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 });
+      wiki.dispatchEvent(down);
+      expect(navigated).toEqual(["Travel policy"]);
+      expect(down.defaultPrevented).toBe(true);
+      widget.querySelector(".cm-md-link")!.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+      expect(opened).toEqual(["Forms/Expense.md"]);
+      // The click did not reveal the fence.
+      expect(view.dom.querySelector(".cm-columns")).not.toBeNull();
+      view.destroy();
+    });
+  }
+});
+
+describe("columns next to block nodes that cross the fence", () => {
+  it("a table that swallows the closing ::: leaves the fence as text", () => {
+    const doc = "::: columns\nA\n+++\n| a | b |\n| --- | --- |\n| 1 | 2 |\n:::\nEnd";
+    const view = mount(doc, doc.length);
+    expect(view.dom.querySelector(".cm-columns")).toBeNull();
+    expectNoOverlap(view);
+    view.destroy();
+  });
+
+  it("an HTML block inside the fence that runs past it is drawn once, the fence not at all", () => {
+    const doc = "::: columns\n<div>hi</div>\n+++\nB\n:::\nafter";
+    const view = mount(doc, doc.length);
+    expect(view.dom.querySelector(".cm-columns")).toBeNull();
+    const ranges = expectNoOverlap(view);
+    expect(ranges.filter(([f]) => f === doc.indexOf("<div>"))).toHaveLength(1);
+    view.destroy();
+  });
+
+  it("an HTML block above the fence that swallows ::: columns leaves the fence as text", () => {
+    const doc = "<div>x</div>\n::: columns\nA\n+++\nB\n:::\n\nEnd";
+    const view = mount(doc, doc.length);
+    expect(view.dom.querySelector(".cm-columns")).toBeNull();
+    expectNoOverlap(view);
+    view.destroy();
+  });
+
+  it("a fence with a blank line before its table still draws, with no overlap", () => {
+    const doc = "Top\n\n::: columns\n| a | b |\n| --- | --- |\n| 1 | 2 |\n\n+++\nText\n:::\n\nEnd";
+    const view = mount(doc, 0);
+    expect(view.dom.querySelector(".cm-columns")).not.toBeNull();
+    expectNoOverlap(view);
+    view.destroy();
+  });
+});
+
 describe("folded callouts (the Toggle block)", () => {
   it("folds a [!type]- callout's body and leaves plain callouts open", () => {
     const doc = "> [!note]- Title\n> Hidden body\n\n> [!tip] Open\n> Visible";
@@ -149,6 +234,42 @@ describe("folded callouts (the Toggle block)", () => {
       folded++;
     });
     expect(folded).toBe(1);
+    view.destroy();
+  });
+
+  function foldCount(view: EditorView): number {
+    let n = 0;
+    foldedRanges(view.state).between(0, view.state.doc.length, () => {
+      n++;
+    });
+    return n;
+  }
+
+  it("folds toggles when a note that opened empty gets its content later (sync)", async () => {
+    const view = mount("");
+    await Promise.resolve();
+    const doc = "> [!note]- Title\n> Hidden body\n\n> [!tip]- Second\n> More";
+    view.dispatch({ changes: { from: 0, insert: doc } });
+    await Promise.resolve();
+    expect(foldCount(view)).toBe(2);
+
+    // The reader opens one; a later remote edit does not fold it again.
+    const first: Array<[number, number]> = [];
+    foldedRanges(view.state).between(0, 20, (from, to) => {
+      first.push([from, to]);
+    });
+    view.dispatch({ effects: unfoldEffect.of({ from: first[0][0], to: first[0][1] }) });
+    view.dispatch({ changes: { from: view.state.doc.length, insert: "\n\nTail" } });
+    await Promise.resolve();
+    expect(foldCount(view)).toBe(1);
+    view.destroy();
+  });
+
+  it("leaves a toggle the user writes into an empty note open", async () => {
+    const view = mount("");
+    view.dispatch({ changes: { from: 0, insert: "> [!note]- Title\n> Content" }, userEvent: "input.complete" });
+    await Promise.resolve();
+    expect(foldCount(view)).toBe(0);
     view.destroy();
   });
 });

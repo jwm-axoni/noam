@@ -12,6 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { insertText } from "./insertMenu";
 import { slashCompletionFor, slashCompletions, slashOptionClass } from "./slash";
 import {
+  blockPadding,
   calloutMarkdown,
   columnsMarkdown,
   filterSlashItems,
@@ -195,6 +196,36 @@ describe("slash menu: completions", () => {
     expect(v.state.sliceDoc(sel.from, sel.to)).toBe("Column 1");
   });
 
+  it("pads columns with blank lines when the neighbours are not blank", () => {
+    const fence = "::: columns\nColumn 1\n+++\nColumn 2\n:::";
+    const v = view("Intro\n/col\n| a | b |", 10);
+    accept(v, "2 columns");
+    expect(v.state.doc.toString()).toBe(`Intro\n\n${fence}\n\n| a | b |`);
+    expect(v.state.sliceDoc(v.state.selection.main.from, v.state.selection.main.to)).toBe("Column 1");
+    expect(parseColumnBlocks(v.state.doc.toString())[0].columns).toEqual(["Column 1", "Column 2"]);
+
+    // Text on the same line after the trigger.
+    const inline = view("Intro\n/col after", 10);
+    accept(inline, "2 columns");
+    expect(inline.state.doc.toString()).toBe(`Intro\n\n${fence}\n\n after`);
+
+    // Already blank around it, or at the edges of the note: nothing added.
+    const blank = view("Intro\n\n/col\n\nNext", 11);
+    accept(blank, "2 columns");
+    expect(blank.state.doc.toString()).toBe(`Intro\n\n${fence}\n\nNext`);
+    const alone = view("/col", 4);
+    accept(alone, "2 columns");
+    expect(alone.state.doc.toString()).toBe(fence);
+  });
+
+  it("blockPadding decides the lead and trail from the neighbours", () => {
+    expect(blockPadding("", "", true)).toEqual({ lead: "", trail: "" });
+    expect(blockPadding("\n", "\n", true)).toEqual({ lead: "", trail: "" });
+    expect(blockPadding("x\n", "\nnext", false)).toEqual({ lead: "\n", trail: "\n" });
+    expect(blockPadding("\n\n", "\n  \nnext", false)).toEqual({ lead: "", trail: "" });
+    expect(blockPadding("xy", "z", false)).toEqual({ lead: "\n\n", trail: "\n\n" });
+  });
+
   it("inserts a toggle and a callout with the title selected", () => {
     const t = view("/tog", 4);
     accept(t, "Toggle");
@@ -213,6 +244,21 @@ describe("slash menu: completions", () => {
     expect(pane.querySelector(".cm-slash-preview-desc")!.textContent).toBe("Split content side by side. On phones it stacks.");
     expect(pane.querySelector(".cm-slash-preview-md")!.textContent).toBe("::: columns\nColumn 1\n+++\nColumn 2\n:::");
     expect([...pane.querySelectorAll(".cm-slash-preview-label")].map((n) => n.textContent)).toEqual(["Preview", "Saved as"]);
+  });
+
+  it("shows a readable example where the bare insert is only a marker or nothing", () => {
+    const md = (id: string) => {
+      const option = slashCompletionFor(id)!;
+      const pane = (option.info as (c: Completion) => Node | null)(option) as HTMLElement;
+      return pane.querySelector(".cm-slash-preview-md")!;
+    };
+    expect(md("heading-1").textContent).toBe("# Heading");
+    expect(md("heading-3").textContent).toBe("### Heading");
+    expect(md("task").textContent).toBe("- [ ] Task");
+    expect(md("text").textContent).toBe("Plain paragraph text");
+    expect(md("text").classList.contains("is-empty")).toBe(false);
+    // The insert itself is unchanged: the caret still lands after the marker.
+    expect(SLASH_ITEMS.find((i) => i.id === "heading-1")!.savedAs).toBe("# ");
   });
 
   it("never parses a workflow's name as markup in the preview", () => {

@@ -27,6 +27,7 @@
 // anything inside a rendered fence (`columnsRangesFor`), so two block replaces
 // never overlap.
 
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
 import { type EditorState, type Range, StateField } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
 import { frontmatterField } from "../frontmatter";
@@ -201,12 +202,38 @@ interface ColumnsValue {
   rendered: Array<[number, number]>;
 }
 
+/** The block nodes livePreview draws as widgets of their own. */
+const WIDGET_NODES = new Set(["Table", "HTMLBlock", "FencedCode"]);
+
+/**
+ * Whether a widget-drawn block node crosses the fence's first or last line:
+ * a GFM table or an HTML block runs to the next blank line, so it can swallow
+ * the closing `:::` (or start above `::: columns` and swallow it). Drawing the
+ * fence then would overlap that node's own widget, so the fence stays text.
+ */
+function crossedByBlock(state: EditorState, b: ColumnsBlock): boolean {
+  const tree = ensureSyntaxTree(state, b.to, 100) ?? syntaxTree(state);
+  let crossed = false;
+  tree.iterate({
+    from: b.from,
+    to: b.to,
+    enter: (n) => {
+      if (crossed) return false;
+      if (!WIDGET_NODES.has(n.name)) return;
+      if ((n.from < b.from && n.to > b.from) || (n.from < b.to && n.to > b.to)) crossed = true;
+      return false;
+    },
+  });
+  return crossed;
+}
+
 function build(state: EditorState, blocks: ColumnsBlock[]): ColumnsValue {
   const isActive = activeLineChecker(state);
   const decos: Range<Decoration>[] = [];
   const rendered: Array<[number, number]> = [];
   for (const b of blocks) {
     if (isActive(b.from, b.to)) continue;
+    if (crossedByBlock(state, b)) continue;
     rendered.push([b.from, b.to]);
     decos.push(Decoration.replace({ widget: new ColumnsWidget(b.columns), block: true }).range(b.from, b.to));
   }

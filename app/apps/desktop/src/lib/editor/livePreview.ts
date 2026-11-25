@@ -356,9 +356,11 @@ function buildBlockDecorations(
   const isActive = activeLineChecker(state);
   const inFrontmatter = frontmatterChecker(state);
   // A `::: columns` fence drawn as one widget (ofm/columns.ts) owns its lines:
-  // a second block replace inside it would overlap that one.
+  // a second block replace touching any of them would overlap that one. (The
+  // field already leaves a fence that a block node crosses undrawn; the
+  // overlap test keeps this side safe on its own.)
   const columnRanges = columnsRangesFor(state);
-  const inColumns = (from: number, to: number) => columnRanges.some(([f, t]) => from >= f && to <= t);
+  const inColumns = (from: number, to: number) => columnRanges.some(([f, t]) => from < t && to > f);
   // Whether a fence is drawn depends on the selection, so every fence is a
   // selection-dependent block for the memo below.
   blocks.push(...columnsSpansFor(state));

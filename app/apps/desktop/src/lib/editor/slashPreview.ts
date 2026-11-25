@@ -124,7 +124,7 @@ function visual(kind: SlashPreviewKind, item: Pick<SlashItem, "columns" | "label
 }
 
 export interface SlashPreviewInput {
-  item: Pick<SlashItem, "id" | "label" | "preview" | "previewText" | "savedAs" | "columns">;
+  item: Pick<SlashItem, "id" | "label" | "preview" | "previewText" | "savedAs" | "columns" | "example">;
 }
 
 /** The preview pane's DOM for one item. */
@@ -136,8 +136,9 @@ export function buildSlashPreview({ item }: SlashPreviewInput): HTMLElement {
   pane.appendChild(el("p", "cm-slash-preview-desc", item.previewText));
   if (item.preview !== "workflow") {
     pane.appendChild(el("div", "cm-slash-preview-label", "Saved as"));
+    const shown = item.example ?? item.savedAs;
     pane.appendChild(
-      el("pre", `cm-slash-preview-md${item.savedAs === "" ? " is-empty" : ""}`, item.savedAs === "" ? "Plain text, no markup" : item.savedAs),
+      el("pre", `cm-slash-preview-md${shown === "" ? " is-empty" : ""}`, shown === "" ? "Plain text, no markup" : shown),
     );
   }
   return pane;

@@ -21,7 +21,7 @@ import type {
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import { applyInsert } from "./pageEditor";
-import { filterSlashItems, SLASH_ITEMS, type SlashGroupId, type SlashItem, slashGroup } from "./slashItems";
+import { blockPadding, filterSlashItems, SLASH_ITEMS, type SlashGroupId, type SlashItem, slashGroup } from "./slashItems";
 import { buildSlashPreview, type SlashPreviewInput, slashPreviewFits } from "./slashPreview";
 
 /** Build an `apply` that replaces the trigger with `insert`, caret at `caret`
@@ -29,18 +29,31 @@ import { buildSlashPreview, type SlashPreviewInput, slashPreviewFits } from "./s
 function applyBlock(
   insert: string,
   caret: number,
-  selTo?: number
+  selTo?: number,
+  ownBlock = false,
 ): (view: EditorView, c: Completion, from: number, to: number) => void {
   return (view, _c, from, to) => {
     // A completion can be accepted with the pointer after the editor became
     // read-only. Enter is guarded by CodeMirror, custom apply callbacks are not.
     if (view.state.readOnly) return;
+    // Padding is per accept (it depends on the neighbours), never folded back
+    // into the captured insert.
+    let lead = "";
+    let trail = "";
+    if (ownBlock) {
+      const doc = view.state.doc;
+      const before = doc.sliceString(Math.max(0, from - 2), from);
+      const line = doc.lineAt(to);
+      const afterEnd = line.number < doc.lines ? doc.line(line.number + 1).to : line.to;
+      ({ lead, trail } = blockPadding(before, doc.sliceString(to, afterEnd), from <= 2));
+    }
+    const at = from + lead.length;
     view.dispatch({
-      changes: { from, to, insert },
+      changes: { from, to, insert: lead + insert + trail },
       selection:
         selTo != null
-          ? EditorSelection.range(from + caret, from + selTo)
-          : EditorSelection.cursor(from + caret),
+          ? EditorSelection.range(at + caret, at + selTo)
+          : EditorSelection.cursor(at + caret),
       scrollIntoView: true,
       userEvent: "input.complete",
     });
@@ -144,7 +157,7 @@ function applyItem(item: SlashItem): (view: EditorView, c: Completion, from: num
     return (view, _c, from, to) => applyInsert(view, kind, from, to);
   }
   const t = item.action.text;
-  return applyBlock(t.insert, t.caret, t.selectTo);
+  return applyBlock(t.insert, t.caret, t.selectTo, t.ownBlock);
 }
 
 /** One completion per item, built once: the list is static. */

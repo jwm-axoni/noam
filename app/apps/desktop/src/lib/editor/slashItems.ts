@@ -7,10 +7,12 @@
 // callout and columns as a `::: columns` fence: nothing in the file needs Noam
 // to make sense of it.
 //
-// The menu's preview pane shows `savedAs` verbatim under "Saved as". For a
-// block that inserts text, `savedAs` IS the inserted text (a test holds that);
-// the three items that need a file or a lookup first (Image, File, Related
-// records view) delegate to `insertMenu.ts` and show its output.
+// `savedAs` is the Markdown an item writes. For a block that inserts text,
+// `savedAs` IS the inserted text (a test holds that); the three items that
+// need a file or a lookup first (Image, File, Related records view) delegate
+// to `insertMenu.ts` and show its output. The preview pane shows it under
+// "Saved as", or the item's `example` where the bare insert would read as
+// nothing (a lone `# ` marker, an empty paragraph).
 
 import { type InsertKind, insertText } from "./insertMenu";
 
@@ -63,6 +65,31 @@ export interface SlashInsert {
   caret: number;
   /** Select [caret, selectTo) so typing replaces a placeholder. */
   selectTo?: number;
+  /**
+   * The insert must sit between blank lines (a `::: columns` fence: a line
+   * right above or below it would join the fence's first or last paragraph,
+   * and a table below it would swallow the closing `:::`). The menu pads it
+   * with what `blockPadding` says; `insert` itself stays unpadded.
+   */
+  ownBlock?: boolean;
+}
+
+/**
+ * The blank lines to add around an `ownBlock` insert so it is separated from
+ * its neighbours. `before` is the text right before the insert (at least its
+ * last two characters, all of it near the start), `after` the rest of the line
+ * after it plus the next line.
+ */
+export function blockPadding(before: string, after: string, atDocStart: boolean): { lead: string; trail: string } {
+  let lead: string;
+  if (before === "" || before.endsWith("\n\n") || (atDocStart && before === "\n")) lead = "";
+  else if (before.endsWith("\n")) lead = "\n";
+  else lead = "\n\n";
+  let trail: string;
+  if (after === "" || /^\r?\n[ \t]*(\r?\n|$)/.test(after)) trail = "";
+  else if (after.startsWith("\n") || after.startsWith("\r\n")) trail = "\n";
+  else trail = "\n\n";
+  return { lead, trail };
 }
 
 export interface SlashItem {
@@ -81,8 +108,13 @@ export interface SlashItem {
   preview: SlashPreviewKind;
   /** Column count, for `preview: "columns"`. */
   columns?: number;
-  /** The Markdown shown under "Saved as". */
+  /** The Markdown the item writes. */
   savedAs: string;
+  /**
+   * What the preview shows under "Saved as" instead of `savedAs`, when the
+   * bare insert is only a marker the caret follows (`# `) or nothing at all.
+   */
+  example?: string;
   /** Either text to insert, or an insert-menu kind that knows how. */
   action: { type: "text"; text: SlashInsert } | { type: "kind"; kind: InsertKind };
 }
@@ -100,7 +132,12 @@ export function columnsMarkdown(n: number): SlashInsert {
   const count = Math.max(2, Math.min(5, Math.floor(n)));
   const head = "::: columns\n";
   const body = Array.from({ length: count }, (_, i) => columnPlaceholder(i)).join("\n+++\n");
-  return { insert: `${head}${body}\n:::`, caret: head.length, selectTo: head.length + columnPlaceholder(0).length };
+  return {
+    insert: `${head}${body}\n:::`,
+    caret: head.length,
+    selectTo: head.length + columnPlaceholder(0).length,
+    ownBlock: true,
+  };
 }
 
 /** A callout, folded (`-`) for a toggle. The title is selected. */
@@ -152,6 +189,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "paragraph plain",
     preview: "text",
     savedAs: "",
+    example: "Plain paragraph text",
     action: { type: "kind", kind: "text" },
   },
   {
@@ -164,6 +202,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "h1 title heading",
     preview: "heading1",
     savedAs: "# ",
+    example: "# Heading",
     action: text("# ", 2),
   },
   {
@@ -176,6 +215,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "h2 heading section",
     preview: "heading2",
     savedAs: "## ",
+    example: "## Heading",
     action: text("## ", 3),
   },
   {
@@ -188,6 +228,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "h3 heading",
     preview: "heading3",
     savedAs: "### ",
+    example: "### Heading",
     action: text("### ", 4),
   },
   {
@@ -200,6 +241,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "ul unordered bullet list",
     preview: "bullet",
     savedAs: "- ",
+    example: "- Item",
     action: text("- ", 2),
   },
   {
@@ -212,6 +254,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "ol ordered numbered list",
     preview: "numbered",
     savedAs: "1. ",
+    example: "1. Item",
     action: text("1. ", 3),
   },
   {
@@ -224,6 +267,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "todo checkbox task check",
     preview: "task",
     savedAs: "- [ ] ",
+    example: "- [ ] Task",
     action: text("- [ ] ", 6),
   },
   {
@@ -236,6 +280,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     keywords: "blockquote quote",
     preview: "quote",
     savedAs: "> ",
+    example: "> Quote",
     action: text("> ", 2),
   },
   {
