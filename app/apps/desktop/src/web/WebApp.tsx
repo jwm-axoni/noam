@@ -355,7 +355,11 @@ function WebWorkspace({
     const home = vaultHref(vaultKey(open.vault));
     if (refreshedFor.current !== wantedDocId) {
       refreshedFor.current = wantedDocId;
-      reloadTree(open.vault).catch(() => navigate(home, true));
+      const here = window.location.pathname;
+      // A failure only redirects if the user is still on that note's URL.
+      reloadTree(open.vault).catch(() => {
+        if (window.location.pathname === here) navigate(home, true);
+      });
       return;
     }
     navigate(home, true);
