@@ -32,7 +32,7 @@ import { blockMoveKeymap, pageEditorPresentation, pageHost } from "./pageEditor"
 import type { RelatedSource } from "./relatedRecords";
 import { noteHeader, type NoteHeaderOptions } from "./noteHeader";
 import { ofmDecorations, ofmMarkdown, tagCompletions, type TagSuggestion } from "./ofm";
-import { smartPaste, type SaveAttachment } from "./paste";
+import { smartPaste, type ImportImage, type SaveAttachment } from "./paste";
 import { tableAtomicRanges } from "./table/atomic";
 import { tripleClickLine } from "./selection";
 import { revealState } from "./reveal";
@@ -69,6 +69,11 @@ export interface CreateEditorOptions {
    * `src` to embed. Omitted → image paste/drop falls back to default handling.
    */
   saveAttachment?: SaveAttachment;
+  /**
+   * Store a web image a converted paste embeds in the vault and return the
+   * `src` to embed instead. Omitted → pasted web images stay hotlinked.
+   */
+  importImage?: ImportImage;
   /**
    * Resolve a `noam-related` view's rows for THIS viewer (S2b). Omitted → the
    * view renders a neutral "open in Noam" line.
@@ -289,7 +294,7 @@ export function baseExtensions(opts: CreateEditorOptions): Extension[] {
       ? [opts.viewMode.compartment.of(presentationExtensions(mode, opts))]
       : presentationExtensions(mode, opts)),
     // Paste a URL over a selection → link; paste/drop an image → attachment.
-    smartPaste(opts.saveAttachment),
+    smartPaste(opts.saveAttachment, opts.importImage),
     // The insert menu's Image / File reuse the same attachment save.
     pageHost.of({ saveAttachment: opts.saveAttachment }),
     editorTheme,
