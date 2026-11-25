@@ -257,7 +257,8 @@ function renderList(list: Element, depth: number): string {
     const flushRun = () => {
       const run = piece.text;
       const t = run.trim();
-      if (t) ownParts.push(run.replace(t, applyBlockMarks(t)));
+      // A function replacer: `$$`, `$&` in the item are text, not patterns.
+      if (t) ownParts.push(run.replace(t, () => applyBlockMarks(t)));
       else if (run) ownParts.push(run);
       piece = EMPTY;
     };
@@ -397,11 +398,11 @@ function renderBlock(el: Element, depth: number): string[] {
  *  and rendering block children on their own. Returns a list of Markdown blocks. */
 function renderChildren(parent: Element, depth: number): string[] {
   const out: string[] = [];
-  let buf = "";
+  let buf: Piece = EMPTY;
   const flush = () => {
-    const s = buf.trim();
+    const s = buf.text.trim();
     if (s) out.push(applyBlockMarks(s));
-    buf = "";
+    buf = EMPTY;
   };
   parent.childNodes.forEach((c) => {
     if (isElement(c) && BLOCK_TAGS.has(c.tagName)) {
@@ -425,7 +426,7 @@ function renderChildren(parent: Element, depth: number): string[] {
         if (marks.strike) openMarks.strike--;
       }
     } else {
-      buf += inline(c);
+      buf = joinInline(buf, renderInline(c));
     }
   });
   flush();

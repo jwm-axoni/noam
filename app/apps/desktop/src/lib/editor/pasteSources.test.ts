@@ -363,6 +363,12 @@ describe("follow-up edge cases", () => {
     expect(htmlClipboardToMarkdown("<p><b>a</b> <b>b</b></p>")).toBe("**a** **b**");
   });
 
+  it("keeps $ sequences in list items and merges runs loose in a container", () => {
+    expect(htmlClipboardToMarkdown("<ul><li>math $$x^2$$ and $& and $' x</li></ul>")).toBe("- math $$x^2$$ and $& and $' x");
+    expect(htmlClipboardToMarkdown("<b><ul><li>cost $$5</li></ul></b>")).toBe("- **cost $$5**");
+    expect(htmlClipboardToMarkdown("<div><b>wo</b><b>rd</b><p>x</p></div>")).toBe("**word**\n\nx");
+  });
+
   it("a wrapper around a list, table or heading keeps the marks inside it", () => {
     expect(htmlClipboardToMarkdown("<b><ul><li><b>Bold item</b></li></ul></b>")).toBe("- **Bold item**");
     expect(htmlClipboardToMarkdown("<b><ul><li>plain item</li></ul></b>")).toBe("- **plain item**");
