@@ -77,7 +77,7 @@ import {
   liveLoadState,
   nextGrant,
   type WebGrant,
-} from "../liveNote";
+} from "../liveNoteModel";
 
 /** A cookie-session ApiClient whose sync-token mints answer from `replies`, in order. */
 function cookieApi(replies: Array<{ status: number; body: unknown }>) {
