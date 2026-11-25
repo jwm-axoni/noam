@@ -13,7 +13,8 @@
 //    a group is given a preset; Preview as shows what Lena's app leaves out
 //    and why; a new preset is renamed and deleted; the no-group default
 //    moves; an Advanced audience hides a feature in the preview. Then Lena
-//    signs in and sees no Settings link and no settings page. Dark mode and
+//    signs in: her Settings link opens her own settings, and Vault settings
+//    sends her there instead. Dark mode and
 //    390 px render without horizontal scroll.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-features).
 // Fails on any uncaught page error or console error.
@@ -265,7 +266,7 @@ try {
   check("phone: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
   await phone.close();
 
-  // Lena: no Settings link, and the page says so.
+  // Lena: Settings is her own page; Vault settings is not offered.
   const lenaCtx = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const p3 = await lenaCtx.newPage();
   checkLayoutOnScreenshots(p3, problems, "p3 ");
@@ -280,10 +281,12 @@ try {
   await p3.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
   await p3.locator(".web-side-nav").getByRole("link", { name: "Home" }).waitFor({ timeout: 15000 });
   await p3.waitForTimeout(500);
-  check("a member sees no Settings link", (await p3.locator(".web-side-nav").getByRole("link", { name: "Settings" }).count()) === 0);
+  const lenaSettings = p3.locator(".web-side-nav").getByRole("link", { name: "Settings" });
+  check("a member's Settings link opens their own settings", (await lenaSettings.getAttribute("href")) === "/v/sample-org/settings/me");
   await p3.goto(`${ORIGIN}/v/sample-org/settings/features`, { waitUntil: "load" });
-  await p3.getByText("Only vault owners and admins can change settings.").waitFor({ timeout: 15000 });
-  check("…and the settings page says who can", true);
+  await p3.waitForURL(`${ORIGIN}/v/sample-org/settings/me`, { timeout: 15000 });
+  await p3.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 15000 });
+  check("…and Vault settings sends a member to their own instead", (await p3.locator(".web-settings-nav").getByText("Vault settings").count()) === 0);
   await lenaCtx.close();
 
   check("no page or console errors", problems.length === 0, problems.join(" | "));

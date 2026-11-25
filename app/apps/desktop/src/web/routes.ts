@@ -4,6 +4,7 @@
 //   /sign-in[?next=…]   signed out
 //   /v/:vault/n/:docId  one note (`:vault` is the vault's slug, or its id)
 //   /v/:vault/review    the Needs review inbox (pages this person looks after)
+//   /v/:vault/settings/me        your own settings: profile, appearance, My notes, password (everyone)
 //   /v/:vault/settings/features  vault settings: Features (owners/admins; `/settings` lands here)
 //   /v/:vault/settings/governance  vault settings: Governance (review rules)
 //   /v/:vault           a vault's Home page (banner, What's new, Find your way)
@@ -21,8 +22,8 @@ export type WebRoute =
   | { kind: "settings"; vault: string; tab: SettingsTab }
   | { kind: "unknown" };
 
-export type SettingsTab = "features" | "governance";
-const SETTINGS_TABS: readonly SettingsTab[] = ["features", "governance"];
+export type SettingsTab = "me" | "features" | "governance";
+const SETTINGS_TABS: readonly SettingsTab[] = ["me", "features", "governance"];
 
 function decodeSegment(raw: string): string | null {
   try {

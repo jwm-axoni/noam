@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { FactorySummary, NoteListItem, SidebarPrefs, TeamRow, TypeCount } from "../lib/sidebarTypes";
 import { agoFromIso } from "../components/versionFormat";
@@ -152,6 +152,7 @@ export function SidebarSections({
   list,
   onList,
   folders,
+  myNotes = null,
 }: {
   data: SidebarData;
   enabledFeatures: readonly string[] | null;
@@ -163,6 +164,8 @@ export function SidebarSections({
   list: ListSelection | null;
   onList: (s: ListSelection) => void;
   folders: ReactNode;
+  /** The person's private folder row, drawn under All notes; null when the feature is off. */
+  myNotes?: { count: number | null; active: boolean; onOpen: () => void } | null;
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = (s: DrawnSection) =>
@@ -249,14 +252,24 @@ export function SidebarSections({
         }
         if (s === "all_notes") {
           return (
-            <Row
-              key={s}
-              icon={ICON.file}
-              label="All notes"
-              count={countLabel(noteCount)}
-              active={sameList(list, { kind: "all" })}
-              onClick={() => onList({ kind: "all" })}
-            />
+            <Fragment key={s}>
+              <Row
+                icon={ICON.file}
+                label="All notes"
+                count={countLabel(noteCount)}
+                active={sameList(list, { kind: "all" })}
+                onClick={() => onList({ kind: "all" })}
+              />
+              {myNotes && (
+                <Row
+                  icon={ICON.lock}
+                  label="My notes"
+                  count={myNotes.count ? countLabel(myNotes.count) : null}
+                  active={myNotes.active}
+                  onClick={myNotes.onOpen}
+                />
+              )}
+            </Fragment>
           );
         }
         if (!COLLAPSIBLE.has(s)) return null;

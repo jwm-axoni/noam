@@ -56,6 +56,10 @@ import { GovernancePage } from "./GovernancePage";
 import { NoteListColumn, SidebarSections, useSidebarData } from "./WebSidebar";
 import { parseSelection, type ListSelection } from "./sidebarModel";
 import { isAdminRole } from "./featuresModel";
+import { MySettingsPage } from "./MySettingsPage";
+import { MoveToTeamDialog } from "./MoveToTeam";
+import { inSpace, moveTargets } from "./mySettingsModel";
+import { Avatar } from "../components/Avatar";
 
 /**
  * Root of the browser build (chosen in `main.tsx` when the platform seam says
@@ -273,6 +277,34 @@ function WebWorkspace({
     };
   }, [api, orgId]);
   const isVaultAdmin = myRole !== null && myRole.orgId === orgId && isAdminRole(myRole.role);
+  // My notes: the person's private folder in this vault. The server makes it
+  // on first ask (idempotent), so it is asked once per vault while the feature is on.
+  const myNotesOn = !!(myRole && myRole.orgId === orgId && myRole.enabled?.includes("personal_space"));
+  const [space, setSpace] = useState<{ vaultId: string; folderId: string; path: string } | null>(null);
+  const [spaceBusy, setSpaceBusy] = useState(false);
+  const ensureSpace = useCallback(async (vaultId: string) => {
+    const r = await api.ensurePersonalSpace(vaultId);
+    const next = { vaultId, folderId: r.folderId, path: r.path };
+    setSpace(next);
+    return next;
+  }, [api]);
+  useEffect(() => {
+    if (!myNotesOn || !openVaultId) return;
+    let cancelled = false;
+    api.ensurePersonalSpace(openVaultId).then(
+      (r) => !cancelled && setSpace({ vaultId: openVaultId, folderId: r.folderId, path: r.path }),
+      () => {
+        /* a frozen root or a refusal: the row still offers it, and says why on click */
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, myNotesOn, openVaultId]);
+  const mySpace = space && space.vaultId === openVaultId ? space : null;
+  // A name saved on Your settings shows everywhere at once, before the next session read.
+  const [savedName, setSavedName] = useState<string | null>(null);
+  const [moving, setMoving] = useState(false);
   const sidebarData = useSidebarData(api, orgId, openVaultId);
   // The middle list column's selection, remembered per vault on this device.
   const [listSel, setListSel] = useState<{ vaultId: string; list: ListSelection | null } | null>(null);
@@ -441,6 +473,12 @@ function WebWorkspace({
     const canonical = settingsHref(vaultKey(open.vault), settingsTab);
     if (window.location.pathname !== canonical) navigate(canonical, true);
   }, [open, showSettings, settingsTab, openVaultId, navigate]);
+  // Vault settings are for owners and admins; anyone else on `/settings` gets their own.
+  const notAdmin = myRole !== null && myRole.orgId === orgId && myRole.role !== "unknown" && !isAdminRole(myRole.role);
+  useEffect(() => {
+    if (!open || !showSettings || settingsTab === "me" || !notAdmin) return;
+    navigate(settingsHref(vaultKey(open.vault), "me"), true);
+  }, [open, showSettings, settingsTab, notAdmin, navigate]);
 
   // Home's URL names its vault too: `/` becomes `/v/<slug>`.
   useEffect(() => {
@@ -462,7 +500,7 @@ function WebWorkspace({
     if (window.location.pathname !== canonical) navigate(canonical, true);
   }, [open, note, route, navigate]);
 
-  const user = { name: session.user.name, email: session.user.email };
+  const user = { name: savedName ?? session.user.name, email: session.user.email };
 
   // ---- The sidebar sheet (phone width), Search, New note, Properties ------
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -520,6 +558,29 @@ function WebWorkspace({
     setListUp(false);
     navigate(noteHref(vaultKey(vault), docId));
   };
+  // Picking a list: review and settings have no list column, so go where the chosen list shows.
+  const pickList = (next: ListSelection | null) => {
+    setSheetOpen(false);
+    chooseList(next);
+    if (next && (showReview || showSettings)) {
+      keepListUp.current = true;
+      navigate(vaultHref(vaultKey(vault)));
+    }
+  };
+  const myNotesCount = mySpace ? notes.filter((n) => inSpace(n.path, mySpace.path)).length : null;
+  const openMyNotes = async () => {
+    if (spaceBusy) return;
+    setSpaceBusy(true);
+    try {
+      const sp = mySpace ?? (await ensureSpace(vault.id));
+      pickList({ kind: "mine", folderId: sp.folderId });
+    } catch (e) {
+      toast(`Couldn't open My notes: ${e instanceof Error ? e.message : String(e)}`, "error");
+    } finally {
+      setSpaceBusy(false);
+    }
+  };
+  const noteInMySpace = !!(note && mySpace && inSpace(note.path, mySpace.path));
   // A new, empty note at the vault root, then open it. The server decides
   // whether this person may create there; a refusal is reported, not hidden.
   const newNote = async () => {
@@ -560,6 +621,9 @@ function WebWorkspace({
         setPropsMode(next);
       },
     },
+    ...(noteInMySpace
+      ? (["separator", { key: "move-to-team", label: "Move to a team…", onSelect: () => setMoving(true) }] as const)
+      : []),
   ];
   const sidebarTop = (
     <SidebarTop
@@ -600,8 +664,23 @@ function WebWorkspace({
                 <span className="web-settings-back">{ICON.chevron}</span>
                 <span>Back to notes</span>
               </a>
-              <div className="web-side-label">Vault settings</div>
-              {([
+              <div className="web-side-label">Your settings</div>
+              <a
+                href={settingsHref(vaultKey(vault), "me")}
+                className={`web-side-nav-row${settingsTab === "me" ? " is-active" : ""}`}
+                aria-current={settingsTab === "me" ? "page" : undefined}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setSheetOpen(false);
+                  navigate(settingsHref(vaultKey(vault), "me"));
+                }}
+              >
+                {ICON.person}
+                <span>Profile and appearance</span>
+              </a>
+              {isVaultAdmin && <div className="web-side-label">Vault settings</div>}
+              {isVaultAdmin && ([
                 ["features", "Features", ICON.sliders],
                 ["governance", "Governance", ICON.shield],
               ] as const).map(([tab, label, icon]) => (
@@ -639,21 +718,19 @@ function WebWorkspace({
               {ICON.home}
               <span>Home</span>
             </a>
-            {isVaultAdmin && (
-              <a
-                href={settingsHref(vaultKey(vault))}
-                className="web-side-nav-row"
-                onClick={(e) => {
-                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                  e.preventDefault();
-                  setSheetOpen(false);
-                  navigate(settingsHref(vaultKey(vault)));
-                }}
-              >
-                {ICON.sliders}
-                <span>Settings</span>
-              </a>
-            )}
+            <a
+              href={settingsHref(vaultKey(vault), notAdmin ? "me" : "features")}
+              className="web-side-nav-row"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                setSheetOpen(false);
+                navigate(settingsHref(vaultKey(vault), notAdmin ? "me" : "features"));
+              }}
+            >
+              {ICON.sliders}
+              <span>Settings</span>
+            </a>
           </nav>
           )}
           {!showSettings && (
@@ -670,18 +747,29 @@ function WebWorkspace({
                 navigate(reviewHref(vaultKey(vault)));
               }}
               list={list}
-              onList={(next) => {
-                setSheetOpen(false);
-                chooseList(next);
-                // Review and settings have no list column: go where the chosen list shows.
-                if (next && (showReview || showSettings)) {
-                  keepListUp.current = true;
-                  navigate(vaultHref(vaultKey(vault)));
-                }
-              }}
+              onList={pickList}
+              myNotes={
+                myNotesOn
+                  ? { count: myNotesCount, active: list?.kind === "mine", onOpen: () => void openMyNotes() }
+                  : null
+              }
               folders={<WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />}
             />
           )}
+          <a
+            href={settingsHref(vaultKey(vault), "me")}
+            className={`web-side-me${showSettings && settingsTab === "me" ? " is-active" : ""}`}
+            aria-label={`Your settings (${user.name || user.email})`}
+            onClick={(e) => {
+              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+              e.preventDefault();
+              setSheetOpen(false);
+              navigate(settingsHref(vaultKey(vault), "me"));
+            }}
+          >
+            <Avatar label={user.name || user.email} />
+            <span>{user.name || user.email}</span>
+          </a>
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
         {showList && list && (
@@ -705,16 +793,25 @@ function WebWorkspace({
                 : showHome
                   ? { label: "Home", icon: ICON.home }
                   : showSettings
-                    ? settingsTab === "governance"
-                      ? { label: "Governance", icon: ICON.shield }
-                      : { label: "Features", icon: ICON.sliders }
+                    ? settingsTab === "me"
+                      ? { label: "Your settings", icon: ICON.person }
+                      : settingsTab === "governance"
+                        ? { label: "Governance", icon: ICON.shield }
+                        : { label: "Features", icon: ICON.sliders }
                     : null
             }
             onOpenSidebar={() => setSheetOpen(true)}
             menuItems={menuItems}
           />
           <div className="editor-wrap">
-            {showSettings ? (
+            {showSettings && settingsTab === "me" ? (
+              <MySettingsPage
+                api={api}
+                user={user}
+                onNameSaved={setSavedName}
+                myNotes={myNotesOn ? { count: myNotesCount, busy: spaceBusy, onOpen: () => void openMyNotes() } : null}
+              />
+            ) : showSettings ? (
               isVaultAdmin ? (
                 settingsTab === "governance" ? (
                   <GovernancePage
@@ -805,6 +902,19 @@ function WebWorkspace({
         </main>
       </div>
       {searchOpen && <QuickOpen notes={notes} onOpen={openNote} onClose={() => setSearchOpen(false)} />}
+      {moving && note && noteInMySpace && (
+        <MoveToTeamDialog
+          api={api}
+          note={{ docId: note.docId, path: note.path, label: note.label }}
+          targets={moveTargets(tree, mySpace?.path ?? null)}
+          onClose={() => setMoving(false)}
+          onMoved={() => {
+            setMoving(false);
+            toast(`Moved "${note.label}" out of My notes.`);
+            void reloadTree(vault);
+          }}
+        />
+      )}
       <Toasts />
     </div>
   );
