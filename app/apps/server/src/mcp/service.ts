@@ -41,9 +41,11 @@ import { purgeNoteIndex, searchNoteIndex } from "../index/indexer.js";
 import {
   createKnowledgeQuery,
   KnowledgeQueryError,
+  passage as knowledgePassages,
   type KnowledgeQuery,
 } from "../knowledge/query.js";
 import { currentApproval, currentApprovalRevision } from "../approvals/store.js";
+import { aiGovernance, hiddenStaleDocs } from "../governance/ai.js";
 import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
 import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./doc-writer.js";
@@ -568,7 +570,28 @@ export async function readNote(ctx: McpContext, docId: string) {
   if (perm === "none") {
     throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   }
-  const content = await ctx.docWriter.readContent(note.vault_id, docId);
+  // Freshness governance (src/governance/ai.ts): null when the org has no policy.
+  const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
+  const freshness = gov?.freshness(docId) ?? null;
+  if (gov?.mode === "hidden" && gov.isStale(docId)) {
+    throw new McpToolError(
+      "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
+      { code: "forbidden", data: { code: "stale_hidden", freshness } },
+    );
+  }
+  const live = await ctx.docWriter.readContent(note.vault_id, docId);
+  const liveRevision = revisionOf(live);
+  let content = live;
+  let servedText: "live" | "approved" = "live";
+  if (gov?.mode === "approved_text_flag" && gov.isStale(docId)) {
+    const approval = await currentApproval(docId);
+    if (approval) {
+      content = approval.content;
+      servedText = "approved";
+    }
+  }
+  // The revision of the text RETURNED: a write against served approved text
+  // fails as stale unless the live note still is that text.
   const revision = revisionOf(content);
   // Revision only: the approved text itself is `read_approved_note`'s to fetch.
   const approvedRevision = await currentApprovalRevision(docId);
@@ -590,6 +613,7 @@ export async function readNote(ctx: McpContext, docId: string) {
         approvedRevision == null ? "none" : approvedRevision === revision ? "approved" : "draft",
       approvedRevision,
     },
+    ...(gov ? { freshness, servedText, liveRevision } : {}),
   };
 }
 
@@ -1371,7 +1395,12 @@ export async function searchNotes(
   //    LIMIT and then pinned that whole array across the permission loop.
   // For an agent token the set is further intersected with its scopes.
   const readable = await mcpReadableDocsInVault(ctx.auth, vaultId);
-  return searchNoteIndex({ vaultId, query, k: limit, readableDocIds: readable });
+  // ai_stale_mode 'hidden': stale notes are not candidates at all.
+  for (const id of await hiddenStaleDocs(ctx.auth.organizationId, vaultId)) readable.delete(id);
+  const hits = await searchNoteIndex({ vaultId, query, k: limit, readableDocIds: readable });
+  const gov = await aiGovernance(ctx.auth.organizationId, hits.map((h) => h.docId));
+  if (!gov) return hits;
+  return hits.map((h) => ({ ...h, freshness: gov.freshness(h.docId) }));
 }
 
 /**
@@ -1387,11 +1416,40 @@ export async function queryKnowledgeTool(
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
   try {
-    return await createKnowledgeQuery(
+    const result = await createKnowledgeQuery(
       { actorId: ctx.auth.userId, vaultId },
-      // The caller's MCP readable set: an agent's query cannot see past its scopes.
-      { readableDocs: (_actorId, vid, db) => mcpReadableDocsInVault(ctx.auth, vid, db) },
+      // The caller's MCP readable set: an agent's query cannot see past its
+      // scopes. Under ai_stale_mode 'hidden' stale notes leave it too, so they
+      // drop out of filters, traversal, counts and evidence alike.
+      {
+        readableDocs: async (_actorId, vid, db) => {
+          const readable = await mcpReadableDocsInVault(ctx.auth, vid, db);
+          for (const id of await hiddenStaleDocs(ctx.auth.organizationId, vid, db)) readable.delete(id);
+          return readable;
+        },
+      },
     )(query);
+    const gov = await aiGovernance(ctx.auth.organizationId, result.items.map((i) => i.docId));
+    if (!gov) return result;
+    const items = await Promise.all(
+      result.items.map(async (item) => {
+        const freshness = gov.freshness(item.docId);
+        if (gov.mode === "approved_text_flag" && gov.isStale(item.docId)) {
+          const approval = await currentApproval(item.docId);
+          if (approval) {
+            return {
+              ...item,
+              passages: knowledgePassages(approval.content, query.text),
+              freshness,
+              servedText: "approved" as const,
+              approvedRevision: approval.revision,
+            };
+          }
+        }
+        return { ...item, freshness, servedText: "live" as const };
+      }),
+    );
+    return { ...result, items };
   } catch (error) {
     if (error instanceof KnowledgeQueryError) {
       throw new McpToolError(`${error.code}: ${error.message}`);

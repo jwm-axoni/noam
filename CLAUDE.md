@@ -649,6 +649,33 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   retry|eval-case`, `GET …/:id/eval-cases`, `POST …/:id/recipes/:version/eval-runs` (dry run, no
   publish). MCP: `list_factories`, `submit_factory_request` (idempotencyKey), `get_factory_request`
   (budgeted like `read_note`).
+- `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
+  (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer
+  `owner | group | admins`; org stale criteria `stale_after_no_edit_days`, `approval_drift_days`,
+  `review_due_counts`, `flag_unapproved_in_managed_after_days`, each NULL = off; `feed_recipients` ⊆
+  `note_owner, admins` — `stewards` is refused 400 `unsupported_recipient`, folders have no owning
+  department yet; `ai_stale_mode` `normal | approved_text_flag | hidden`; `updated_by/at`) and
+  `governance_folder_rules` (per folder; the CLOSEST rule up `parent_id` wins; a NULL interval there
+  EXEMPTS the subtree from every criterion, while a NULL vault default only means no periodic review).
+  `GET/PUT /api/orgs/:orgId/governance` (owner/admin, PUT replaces in full, validates folder/group ids
+  against the org, then sweeps) and `POST …/governance/sweep`. **Sweep** (`sweep.ts sweepOrg`): ONE
+  set-based statement per org under a per-org `pg_advisory_xact_lock`, upserting `note_freshness`
+  (`state` fresh|due|overdue|stale|unapproved, `reasons[]`, `since`, `last_reviewed_at`,
+  `review_due_at`, effective reviewer). Every clock starts no earlier than `last_reviewed` = newest of
+  the current approval and the newest "Still accurate", so both reset it; drift compares the approval
+  with `note_knowledge_state.source_revision`; precedence stale > overdue > unapproved > due. The
+  interval (`FRESHNESS_SWEEP_MINUTES`, 0 = off) runs `runSweepTick`, which takes a session
+  `pg_try_advisory_lock` so one instance sweeps per tick. The approvals route and the review action
+  re-sweep their note. **Feed** `GET /api/orgs/:orgId/needs-review` (any member) is computed over
+  `listReadableDocsInVault` FIRST, then recipients (effective reviewer ∪ `feed_recipients`; an owner-less
+  note falls to admins, a dead group to admins), minus the caller's live snoozes; overdue first, counts
+  per state, capped at 500. `POST /api/notes/:docId/review { action: still_accurate | snooze, days? }`:
+  still_accurate needs `edit` (403 `no_write_access`), snooze any reader, 1–90 days, per user; both
+  append to `note_reviews`. **AI** (`governance/ai.ts`, only when the org has a policy): MCP `read_note`,
+  `search_notes`, `query_knowledge` add `freshness: { state, reasons }`; `approved_text_flag` serves a
+  stale note's approved text (`servedText: "approved"`, `revision` = the served text's, `liveRevision`);
+  `hidden` drops stale notes from the search/query readable set and `read_note` refuses `stale_hidden`.
+  Proofs: `tests/governance-freshness.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -661,7 +688,8 @@ token per note; revoke = DELETE), `note_approvals` (append-only; newest row per 
 approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares.principal_type` is
 `user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user; migration 031 adds
 `created_account`, `deactivated_role`, `orgs_at_deactivation`), and the `factory_*` tables (migration 034, see
-`factory/` above).
+`factory/` above), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
+`note_reviews` (migration 035; `note_reviews` is append-only).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -674,7 +702,7 @@ and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Go
 `OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`) ·
 `FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
 or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
-`FACTORY_MAX_ATTEMPTS` (3).
+`FACTORY_MAX_ATTEMPTS` (3) · `FRESHNESS_SWEEP_MINUTES` (60; 0 = off).
 
 ## Conventions & gotchas
 

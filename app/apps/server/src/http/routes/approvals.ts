@@ -6,6 +6,7 @@ import {
   UnstorableApprovalError,
 } from "../../approvals/store.js";
 import { pool } from "../../db/pool.js";
+import { resweepNotes } from "../../governance/sweep.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
@@ -106,6 +107,8 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
         content,
         approvedBy: session.userId,
       });
+      // An approval resets the note's freshness clocks (src/governance/sweep.ts).
+      await resweepNotes(note.organization_id, [docId]);
       return c.json(
         {
           id: approval.id,

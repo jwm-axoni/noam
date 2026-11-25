@@ -272,6 +272,12 @@ export const config = {
   factoryPollMs: int("FACTORY_POLL_MS", 2_000),
   /** Attempts per request before it is marked failed (a manual retry grants as many again). */
   factoryMaxAttempts: int("FACTORY_MAX_ATTEMPTS", 3),
+  /**
+   * Freshness sweep interval in minutes (src/governance/sweep.ts); 0 = off.
+   * Safe on every instance: each tick takes a Postgres advisory lock, so only
+   * one instance sweeps per tick.
+   */
+  freshnessSweepMinutes: int("FRESHNESS_SWEEP_MINUTES", 60),
 } as const;
 
 /**

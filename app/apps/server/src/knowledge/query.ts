@@ -136,7 +136,7 @@ function revision(content: string): string {
   return hash(content);
 }
 
-function passage(content: string, query: string | undefined): AnswerEvidence["passages"] {
+export function passage(content: string, query: string | undefined): AnswerEvidence["passages"] {
   if (content.length === 0) return [];
   const needle = query?.trim().toLowerCase() ?? "";
   const match = needle ? content.toLowerCase().indexOf(needle) : 0;

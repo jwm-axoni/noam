@@ -19,6 +19,7 @@ import { createDocWriter } from "./mcp/doc-writer.js";
 import { createVersionCapture, type EditActor, type VersionCapture } from "./versions/capture.js";
 import { maybeDailyCheckpoint } from "./versions/checkpoints.js";
 import { createFactoryWorker } from "./factory/worker.js";
+import { startFreshnessSweeper } from "./governance/sweep.js";
 
 /**
  * Entry point. Runs two listeners in one Node process:
@@ -156,6 +157,10 @@ async function main() {
   factoryWorker?.start();
   if (factoryWorker) console.log(`Factory worker ${factoryWorker.id} started`);
 
+  // Freshness sweep (FRESHNESS_SWEEP_MINUTES, 0 = off): one instance per tick
+  // via a Postgres advisory lock.
+  const freshnessSweeper = startFreshnessSweeper(config.freshnessSweepMinutes);
+
   const httpServer = serve({ fetch: app.fetch, port: config.port }, (info) => {
     console.log(`HTTP API listening on http://localhost:${info.port}`);
     console.log(`Hocuspocus sync listening on ws://localhost:${config.hocuspocusPort}`);
@@ -179,6 +184,7 @@ async function main() {
     console.log("Shutting down…");
     versionCapture?.stop();
     await factoryWorker?.stop();
+    freshnessSweeper?.stop();
     syncWss.close();
     vaultWss.close();
     await pubsub.close();
