@@ -102,6 +102,23 @@ export async function lockGroups(client: Queryable, groupIds: string[]): Promise
   await client.query("SELECT id FROM groups WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE", [groupIds]);
 }
 
+/**
+ * Serialize membership writes per (org, user), for the rest of the
+ * transaction. The group lock alone is not enough: two moves of the SAME
+ * person into two DIFFERENT departments (A→B and A→C) lock different groups,
+ * both read "in A" as the prior state, and the second commit deletes the B
+ * membership the first had just written — without ever having counted B's
+ * docs as candidates, so the person keeps their sockets there. Taking this
+ * lock BEFORE the prior read makes the second writer read B. Keys are taken
+ * in sorted order, after any group lock and never before one, so two writers
+ * cannot wait on each other in a cycle.
+ */
+export async function lockUsers(client: Queryable, orgId: string, userIds: string[]): Promise<void> {
+  for (const u of [...new Set(userIds)].sort()) {
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`noam-group-user:${orgId}:${u}`]);
+  }
+}
+
 export interface AccessChangePlan<T> {
   /** Users whose access the write can change (over-including is harmless). */
   users: string[];
@@ -133,6 +150,7 @@ export async function withAccessChange<T>(
     await lockGroups(client, lockGroupIds);
     const p = await plan(client);
     users = [...new Set(p.users)];
+    await lockUsers(client, orgId, users);
     const before = [...new Set([...(await groupsOfUsers(orgId, users, client)), ...(p.extraGroupIds ?? [])])];
     candidates = await docsGrantedToGroups(orgId, before, client);
     exact = users.length * candidates.length <= EXACT_KICK_BUDGET;
@@ -156,28 +174,56 @@ export async function withAccessChange<T>(
   }
 
   const kick = (vaultId: string, docId: string, userId: string) => {
-    if (deps.disconnectUserDoc) deps.disconnectUserDoc(vaultId, docId, userId);
-    else deps.disconnectDoc(vaultId, docId);
-  };
-  for (const u of users) {
-    for (const d of candidates) {
-      if (!exact) {
-        kick(d.vaultId, d.docId, u);
-        continue;
-      }
-      const was = prior.get(`${u}\u0000${d.docId}`) ?? "none";
-      if (was === "none") continue;
-      const now = await effectivePermission(u, d.docId);
-      if (RANK[now] < RANK[was]) kick(d.vaultId, d.docId, u);
+    try {
+      if (deps.disconnectUserDoc) deps.disconnectUserDoc(vaultId, docId, userId);
+      else deps.disconnectDoc(vaultId, docId);
+    } catch (err) {
+      console.error("[groups] socket kick failed", { vaultId, docId, userId, err });
     }
+  };
+  // The write is COMMITTED: from here nothing may skip the kick or the
+  // broadcast, because a retry would see no change and never kick again. If
+  // the exact comparison fails part-way (the resolver throws, the pool is
+  // gone), fail closed — kick every affected user off every candidate doc
+  // (an over-kick costs a reconnect, which re-mints against the new state).
+  try {
+    for (const u of users) {
+      for (const d of candidates) {
+        if (!exact) {
+          kick(d.vaultId, d.docId, u);
+          continue;
+        }
+        const was = prior.get(`${u}\u0000${d.docId}`) ?? "none";
+        if (was === "none") continue;
+        const now = await effectivePermission(u, d.docId);
+        if (RANK[now] < RANK[was]) kick(d.vaultId, d.docId, u);
+      }
+    }
+  } catch (err) {
+    console.error("[groups] post-commit permission check failed; kicking every candidate", err);
+    for (const u of users) for (const d of candidates) kick(d.vaultId, d.docId, u);
   }
 
   if (deps.onAclChanged) {
-    const { rows } = await pool.query<{ id: string }>(
-      "SELECT id FROM vaults WHERE organization_id = $1",
-      [orgId],
-    );
-    for (const v of rows) deps.onAclChanged(v.id);
+    // The candidates' vaults first (known without a query), then every
+    // collection of the org; a failure of the lookup still leaves those told.
+    const told = new Set<string>();
+    const tell = (v: string) => {
+      if (told.has(v)) return;
+      told.add(v);
+      try {
+        deps.onAclChanged!(v);
+      } catch (err) {
+        console.error("[groups] acl-changed broadcast failed", { vaultId: v, err });
+      }
+    };
+    for (const d of candidates) tell(d.vaultId);
+    try {
+      const { rows } = await pool.query<{ id: string }>("SELECT id FROM vaults WHERE organization_id = $1", [orgId]);
+      for (const v of rows) tell(v.id);
+    } catch (err) {
+      console.error("[groups] listing the org's vaults for acl-changed failed", err);
+    }
   }
   return result;
 }
@@ -321,7 +367,19 @@ export async function removeMembers(client: Queryable, group: GroupRow, userIds:
   await client.query("UPDATE groups SET updated_at = now() WHERE id = $1", [group.id]);
 }
 
-export async function replaceMembers(client: Queryable, group: GroupRow, userIds: string[]): Promise<void> {
+/**
+ * Make `userIds` the group's members. Only `toAdd` (the users this write
+ * changes, which the caller locked and compares) are inserted: a member kept
+ * from the caller's snapshot who has since left (a concurrent move into another
+ * department committed meanwhile) is NOT put back, because re-adding them
+ * would pull them out of that department without locking or kicking them.
+ */
+export async function replaceMembers(
+  client: Queryable,
+  group: GroupRow,
+  userIds: string[],
+  toAdd: string[] = userIds,
+): Promise<void> {
   await client.query("DELETE FROM group_members WHERE group_id = $1 AND NOT (user_id = ANY($2::text[]))", [
     group.id,
     userIds,
@@ -330,7 +388,8 @@ export async function replaceMembers(client: Queryable, group: GroupRow, userIds
     group.id,
     userIds,
   ]);
-  await addMembers(client, group, userIds);
+  const keep = new Set(userIds);
+  await addMembers(client, group, toAdd.filter((u) => keep.has(u)));
 }
 
 /**
