@@ -16,7 +16,7 @@ import { authPool } from "../src/auth/auth.js";
 import { closePool, pool } from "../src/db/pool.js";
 import { indexDoc } from "../src/index/indexer.js";
 import { appendUpdate } from "../src/yjs/persistence.js";
-import { seedGroup, seedGroupMember, seedGroupShare } from "../tests/helpers/seed.js";
+import { seedGroup, seedGroupMember, seedGroupShare, seedNote } from "../tests/helpers/seed.js";
 
 const TYPES: Record<string, string> = {
   "Parental leave": "policy",
@@ -47,6 +47,12 @@ async function main() {
   const { orgId, vaultId } = seed;
   const { rows: owners } = await pool.query(`SELECT "userId" AS id FROM member WHERE "organizationId" = $1 AND role = 'owner'`, [orgId]);
   const ownerId = owners[0].id;
+
+  // A generated index page in HR: the web tree must leave it out (the server
+  // flags it from `noam_kind`, never from the "_" in its name).
+  const { rows: hrRows } = await pool.query("SELECT id FROM folders WHERE vault_id = $1 AND path = 'HR'", [vaultId]);
+  const indexId = await seedNote(vaultId, hrRows[0].id, "HR/_Index.md", ownerId);
+  await setBody(indexId, "---\nnoam_kind: index\n---\n# HR\n");
 
   const { rows: notes } = await pool.query("SELECT id, rel_path FROM notes WHERE vault_id = $1 AND deleted_at IS NULL", [vaultId]);
   for (const n of notes) {

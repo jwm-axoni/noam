@@ -7,6 +7,7 @@ import type { NeedsReviewFeed, ReviewAction } from "./reviewTypes";
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
+import type { FactoryInfo, FactoryRequest, FactoryTrace } from "./factoryTypes";
 
 // The ONE typed HTTP boundary to the Noam server. Every `fetch`
 // to the server lives here — auth, organizations, registry, shares, sync-token.
@@ -156,6 +157,9 @@ export interface RegisteredNote {
   title: string | null;
   relPath?: string;
   rel_path?: string;
+  /** Only with `listNotes(…, { flagHidden: true })`: a generated index page or a
+   *  folder companion (`noam_kind`), which the web tree leaves out. */
+  hidden?: boolean;
   /** Who last *edited* the note's content (never a rename/move), server-stamped
    *  from the authenticated editor — a teammate or an AI over MCP. Null until
    *  the note has been edited at least once since versioning shipped. */
@@ -1185,6 +1189,62 @@ export class ApiClient {
     return Array.isArray(data?.factories) ? data.factories : [];
   }
 
+  /** Same list, full rows (the factory review page). */
+  async listFactoryInfo(vaultId: string): Promise<FactoryInfo[]> {
+    const { data } = await this.request<{ factories: FactoryInfo[] }>("GET", `/api/factories?vaultId=${encodeURIComponent(vaultId)}`);
+    return Array.isArray(data?.factories) ? data.factories : [];
+  }
+
+  /** A factory's requests, newest first, each with its attempts. */
+  async listFactoryRequests(factoryId: string): Promise<FactoryRequest[]> {
+    const { data } = await this.request<{ requests: FactoryRequest[] }>(
+      "GET",
+      `/api/factories/${encodeURIComponent(factoryId)}/requests?limit=100`,
+    );
+    return Array.isArray(data?.requests) ? data.requests : [];
+  }
+
+  /** One request's trace: attempts, sources, draft (withheld when restricted), review, receipt. */
+  async getFactoryTrace(factoryId: string, requestId: string): Promise<FactoryTrace> {
+    const { data } = await this.request<FactoryTrace>(
+      "GET",
+      `/api/factories/${encodeURIComponent(factoryId)}/requests/${encodeURIComponent(requestId)}`,
+    );
+    return data;
+  }
+
+  async submitFactoryRequest(factoryId: string, inputs: Record<string, string>, idempotencyKey: string): Promise<FactoryRequest> {
+    const { data } = await this.request<{ request: FactoryRequest }>("POST", `/api/factories/${encodeURIComponent(factoryId)}/requests`, {
+      body: { via: "ui", inputs, idempotencyKey },
+    });
+    return data.request;
+  }
+
+  /** Approve (publishes into the output folder) or reject the draft the reviewer saw. */
+  async reviewFactoryRequest(
+    factoryId: string,
+    requestId: string,
+    input: { decision: "approve" | "reject"; expectedRevision: string; reason?: string },
+  ): Promise<{ decision: string; receipt: { id: number; status: string } | null }> {
+    const { data } = await this.request<{ decision: string; receipt: { id: number; status: string } | null }>(
+      "POST",
+      `/api/factories/${encodeURIComponent(factoryId)}/requests/${encodeURIComponent(requestId)}/reviews`,
+      { body: input },
+    );
+    return data;
+  }
+
+  async retryFactoryRequest(factoryId: string, requestId: string): Promise<void> {
+    await this.request<unknown>("POST", `/api/factories/${encodeURIComponent(factoryId)}/requests/${encodeURIComponent(requestId)}/retry`);
+  }
+
+  /** Keep a rejected draft as an eval case, so the next recipe is checked against it. */
+  async saveFactoryEvalCase(factoryId: string, requestId: string, reason: string | null): Promise<void> {
+    await this.request<unknown>("POST", `/api/factories/${encodeURIComponent(factoryId)}/requests/${encodeURIComponent(requestId)}/eval-case`, {
+      body: reason ? { reason } : {},
+    });
+  }
+
   /** One page of the middle list column (newest edit first). */
   async listNotesPage(vaultId: string, q: NoteListQuery): Promise<NoteListPage> {
     const params = new URLSearchParams({ sort: "updated" });
@@ -1771,9 +1831,9 @@ export class ApiClient {
     return data.none ?? [];
   }
 
-  async listNotes(vaultId: string): Promise<RegisteredNote[]> {
+  async listNotes(vaultId: string, opts: { flagHidden?: boolean } = {}): Promise<RegisteredNote[]> {
     const { data } = await this.request<{ notes: RegisteredNote[] }>("GET", "/api/notes", {
-      query: { vaultId },
+      query: opts.flagHidden ? { vaultId, flags: "hidden" } : { vaultId },
     });
     return data.notes ?? [];
   }

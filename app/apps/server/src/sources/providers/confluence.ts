@@ -238,8 +238,12 @@ export function exportLimits(): ExportLimits {
   };
 }
 
-/** Parse an export zip into items (exported for tests). */
-export function parseExport(zip: Buffer, limits: ExportLimits = exportLimits()): SourceItem[] {
+/**
+ * Parse an export zip into items (exported for tests). Async only to yield to
+ * the event loop between pages: each page is parsed (for its title and
+ * breadcrumbs) synchronously, and an export holds thousands of them.
+ */
+export async function parseExport(zip: Buffer, limits: ExportLimits = exportLimits()): Promise<SourceItem[]> {
   let entries;
   try {
     entries = readZip(zip, (n) => /\.html?$/i.test(n) && !SKIP_DIRS.test(n), {
@@ -265,6 +269,7 @@ export function parseExport(zip: Buffer, limits: ExportLimits = exportLimits()):
     const id = byFile.get(baseName(p.name))!;
     if (seen.has(id)) continue;
     seen.add(id);
+    await new Promise<void>((r) => setImmediate(r));
     const html = p.data.toString("utf8");
     const doc = parseHtml(html);
     const parent = tree.has(id) ? tree.get(id)! : breadcrumbParent(doc, byFile, id);
@@ -297,7 +302,7 @@ export const confluenceExport: SourceProvider = {
 
   async pull(_config, _secret, _cursor, env) {
     if (!env.upload) throw new SourceError(400, "upload_required", "This source imports an uploaded export");
-    return { items: parseExport(env.upload), nextCursor: null };
+    return { items: await parseExport(env.upload), nextCursor: null };
   },
 
   toMarkdown(item, links, gaps) {

@@ -2,7 +2,14 @@ import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { htmlToMarkdown, type ConvertContext } from "../src/sources/markdown.js";
 import { guardedGetJson, isPrivateAddress, parseBaseUrl } from "../src/sources/net.js";
-import { TABLE_MAX_CHARS } from "../src/sources/markdown.js";
+import {
+  MAX_MARKDOWN_CHARS,
+  MAX_VISUAL_NESTING,
+  TABLE_MAX_CHARS,
+  TABLE_MAX_COLUMNS,
+  TABLE_MAX_ROWS,
+} from "../src/sources/markdown.js";
+import { MAX_ITEM_BYTES } from "../src/sources/types.js";
 import { confluenceCloud, confluenceExport, parseExport } from "../src/sources/providers/confluence.js";
 import { readZip } from "../src/sources/zip.js";
 import { stemOf, minimalOps } from "../src/sources/runner.js";
@@ -145,6 +152,120 @@ describe("parser stays linear on hostile input", () => {
   });
 });
 
+describe("a page at the size cap converts in bounded time", () => {
+  // The worst shapes found for the converter: every nesting level re-pads the
+  // text below it, so deep quotes/callouts/lists of `x<br>` cost the most.
+  const fill = (unit: string) => unit.repeat(Math.ceil(MAX_ITEM_BYTES / unit.length)).slice(0, MAX_ITEM_BYTES);
+  const info = ['<ac:structured-macro ac:name="info"><ac:rich-text-body>', "</ac:rich-text-body></ac:structured-macro>"];
+  const shapes: Record<string, string> = {
+    "deep lists": fill("<ul><li>".repeat(60) + "x<br>".repeat(500) + "</li></ul>".repeat(60)),
+    "quotes in lists, never closed": (() => {
+      const head = "<blockquote><ul><li>".repeat(25);
+      return (head + "x<br>".repeat(MAX_ITEM_BYTES / 5)).slice(0, MAX_ITEM_BYTES);
+    })(),
+    "nested callouts": fill(info[0].repeat(30) + "x<br>".repeat(500) + info[1].repeat(30)),
+    "nested quotes": fill("<blockquote>".repeat(60) + "x<br>".repeat(200) + "</blockquote>".repeat(60)),
+  };
+  for (const [name, src] of Object.entries(shapes)) {
+    it(`${name} (2 MB) in under 3 s`, () => {
+      expect(MAX_ITEM_BYTES).toBe(2 * 1024 * 1024);
+      expect(src.length).toBe(MAX_ITEM_BYTES);
+      const t = performance.now();
+      const md = htmlToMarkdown(src, ctx());
+      expect(performance.now() - t).toBeLessThan(5000);
+      expect(md.length).toBeLessThan(MAX_MARKDOWN_CHARS + 1000);
+    });
+  }
+});
+
+describe("caps", () => {
+  it("table row cap: rows past TABLE_MAX_ROWS are dropped with a marker", () => {
+    const c = ctx();
+    const md = htmlToMarkdown(`<table>${"<tr><td>r</td></tr>".repeat(TABLE_MAX_ROWS + 50)}</table>`, c);
+    const rows = md.split("\n").filter((l) => l.startsWith("|"));
+    expect(rows.length).toBe(TABLE_MAX_ROWS + 1); // header + separator + TABLE_MAX_ROWS - 1 data rows
+    expect(md).toContain("*(table truncated: 50 more rows not imported)*");
+    expect(c.gaps.get("table_truncated")).toBe(1);
+  });
+
+  it("table char cap: rows stop once the table would pass TABLE_MAX_CHARS", () => {
+    const c = ctx();
+    const cell = "w".repeat(20_000);
+    const md = htmlToMarkdown(`<table>${`<tr><td>${cell}</td></tr>`.repeat(100)}</table>`, c);
+    const table = md.split("\n\n")[0];
+    expect(table.length).toBeLessThanOrEqual(TABLE_MAX_CHARS);
+    const kept = table.split("\n").length - 1; // minus the separator
+    expect(kept).toBeGreaterThan(40);
+    expect(kept).toBeLessThan(100);
+    expect(md).toContain(`*(table truncated: ${100 - kept} more rows not imported)*`);
+  });
+
+  it("colspan is bounded by the column cap", () => {
+    const c = ctx();
+    const md = htmlToMarkdown('<table><tr><td colspan="1000000">x</td><td>y</td></tr></table>', c);
+    const header = md.split("\n")[0];
+    expect(header.split(" | ").length).toBe(TABLE_MAX_COLUMNS);
+    expect(header).not.toContain("y");
+    expect(md).toContain("extra columns");
+    // A span that fits is honoured exactly.
+    expect(htmlToMarkdown('<table><tr><td colspan="3">x</td><td>y</td></tr></table>', ctx()).split("\n")[0]).toBe(
+      "| x |  |  | y |",
+    );
+  });
+
+  it("quotes CRLF code without splitting the line ending", () => {
+    const md = htmlToMarkdown("<blockquote><pre>a = 1\r\nb = 2</pre></blockquote>", ctx());
+    expect(md).not.toContain("\r>");
+    expect(md).toContain("> b = 2");
+  });
+
+  it("quotes and callouts stop adding a level past MAX_VISUAL_NESTING", () => {
+    const deepest = (md: string) => md.split("\n").find((l) => l.includes("leaf"))!;
+    const quotes = deepest(htmlToMarkdown("<blockquote>".repeat(40) + "leaf", ctx()));
+    expect((quotes.match(/>/g) ?? []).length).toBe(MAX_VISUAL_NESTING + 1);
+    const info = '<ac:structured-macro ac:name="info"><ac:rich-text-body>';
+    const callouts = deepest(htmlToMarkdown(info.repeat(30) + "<p>leaf</p>", ctx()));
+    expect((callouts.match(/>/g) ?? []).length).toBe(MAX_VISUAL_NESTING + 1);
+    // Shallow nesting is untouched.
+    expect(htmlToMarkdown("<blockquote><blockquote>leaf</blockquote></blockquote>", ctx())).toBe("> > leaf\n");
+  });
+
+  it("page char cap: a page past MAX_MARKDOWN_CHARS is cut with a marker", () => {
+    const c = ctx();
+    const md = htmlToMarkdown(`<p>${"a".repeat(999)}</p>`.repeat(5000), c);
+    expect(md.length).toBeLessThan(MAX_MARKDOWN_CHARS + 100);
+    expect(md.trimEnd().endsWith("*(page truncated: the rest was not imported)*")).toBe(true);
+    expect(c.gaps.get("page_truncated")).toBe(1);
+    // Also when the cut happens inside a nested block, before it is indented.
+    const c2 = ctx();
+    const nested = htmlToMarkdown(`<blockquote>${`<p>${"b".repeat(999)}</p>`.repeat(4500)}</blockquote>`, c2);
+    expect(nested.length).toBeLessThan(MAX_MARKDOWN_CHARS + 100);
+    expect(nested).toContain("page truncated");
+    expect(c2.gaps.get("page_truncated")).toBe(1);
+  });
+});
+
+describe("fenced code is kept byte for byte", () => {
+  const code =
+    '<ac:structured-macro ac:name="code"><ac:parameter ac:name="language">python</ac:parameter>' +
+    '<ac:plain-text-body><![CDATA[DOC = """first\n\n\n\nlast   \n"""\nprint(DOC)]]></ac:plain-text-body></ac:structured-macro>';
+  it("blank lines and trailing spaces inside a Python string literal survive", () => {
+    expect(htmlToMarkdown(code, ctx())).toBe('```python\nDOC = """first\n\n\n\nlast   \n"""\nprint(DOC)\n```\n');
+  });
+  it("inside a list and a callout too, while text outside is still tidied", () => {
+    expect(htmlToMarkdown(`<ul><li>${code}</li></ul><p>after   </p>\n\n\n<p>x</p>`, ctx())).toBe(
+      '- ```python\n  DOC = """first\n\n\n\n  last   \n  """\n  print(DOC)\n  ```\n\nafter\n\nx\n',
+    );
+    expect(
+      htmlToMarkdown(`<ac:structured-macro ac:name="info"><ac:rich-text-body>${code}</ac:rich-text-body></ac:structured-macro>`, ctx()),
+    ).toBe('> [!info]\n> ```python\n> DOC = """first\n>\n>\n>\n> last   \n> """\n> print(DOC)\n> ```\n');
+  });
+  it("an inline code span at the start of a line does not open a fence", () => {
+    const md = htmlToMarkdown("<p><code>a``b</code> tail   </p><p>one</p><p></p><p></p><p>two   </p>", ctx());
+    expect(md).toBe("```a``b``` tail\n\none\n\ntwo\n");
+  });
+});
+
 describe("helpers", () => {
   it("stemOf makes a file stem every client can hold", () => {
     expect(stemOf("Q3 / Q4: Plans?")).toBe("Q3 Q4 Plans");
@@ -226,6 +347,36 @@ describe("bounded upstream reads", () => {
   });
 });
 
+describe("declared Content-Length", () => {
+  it("refuses an answer whose declared size passes the cap without reading its body", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          pulled++;
+          controller.enqueue(new Uint8Array(1024));
+        },
+        cancel() {
+          cancelled = true;
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const env = {
+      fetch: (async () =>
+        new Response(body, { status: 200, headers: { "content-length": String(64 * 1024 * 1024) } })) as typeof fetch,
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      allowPrivateNetworks: false,
+    };
+    await expect(
+      guardedGetJson("https://wiki.example.com/wiki/api/v2/x", env, { origin: "https://wiki.example.com", maxBytes: 1024 * 1024 }),
+    ).rejects.toMatchObject({ code: "upstream_too_large" });
+    expect(pulled).toBe(0);
+    expect(cancelled).toBe(true);
+  });
+});
+
 describe("zip reader", () => {
   it("reads stored and deflated entries", () => {
     const z = makeZip([
@@ -275,8 +426,8 @@ describe("zip reader", () => {
 });
 
 describe("HTML space export", () => {
-  it("parses pages, titles and the tree from the index page", () => {
-    const items = parseExport(sampleExportZip());
+  it("parses pages, titles and the tree from the index page", async () => {
+    const items = await parseExport(sampleExportZip());
     const byId = Object.fromEntries(items.map((i) => [i.externalId, i]));
     expect(Object.keys(byId).sort()).toEqual(["100", "200", "300", "400"]);
     expect(byId["100"].title).toBe("Engineering Handbook");
@@ -286,17 +437,17 @@ describe("HTML space export", () => {
     expect(byId["400"].parentId).toBeNull();
   });
 
-  it("falls back to breadcrumbs without an index page", () => {
+  it("falls back to breadcrumbs without an index page", async () => {
     const zip = sampleExportZip();
     const entries = readZip(zip, () => true, { maxEntries: 100, maxTotalBytes: 1e7 }).filter(
       (e) => !e.name.endsWith("index.html"),
     );
-    const items = parseExport(makeZip(entries.map((e) => ({ name: e.name, data: e.data }))));
+    const items = await parseExport(makeZip(entries.map((e) => ({ name: e.name, data: e.data }))));
     expect(items.find((i) => i.externalId === "300")?.parentId).toBe("200");
   });
 
-  it("converts the main content only, rewriting page links to wikilinks", () => {
-    const items = parseExport(sampleExportZip());
+  it("converts the main content only, rewriting page links to wikilinks", async () => {
+    const items = await parseExport(sampleExportZip());
     const page = items.find((i) => i.externalId === "100")!;
     const gaps = new Map<string, number>();
     const stems: Record<string, string> = { "200": "Onboarding", "400": "Release Process" };
@@ -310,7 +461,7 @@ describe("HTML space export", () => {
     expect(gaps.get("attachment")).toBe(1);
   });
 
-  it("refuses an archive with no pages", () => {
-    expect(() => parseExport(makeZip([{ name: "x/readme.txt", data: "hi" }]))).toThrow(/no exported pages/);
+  it("refuses an archive with no pages", async () => {
+    await expect(parseExport(makeZip([{ name: "x/readme.txt", data: "hi" }]))).rejects.toThrow(/no exported pages/);
   });
 });
