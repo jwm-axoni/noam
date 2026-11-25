@@ -11,7 +11,8 @@ import { frontmatterText } from "../knowledge/markdown.js";
  *                        `<Folder>/_Index.md` and `_Vault Index.md`)
  *
  * Skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams`
- * counts and What's new. NOT by Needs review: a hidden-kind note governance
+ * counts and What's new; `GET /api/notes?flags=hidden` keeps them but flags
+ * them `hidden: true` (the web folder tree drops those). NOT by Needs review: a hidden-kind note governance
  * flags still needs a reviewer. Never by filename, since people may name real
  * notes with a leading "_".
  */

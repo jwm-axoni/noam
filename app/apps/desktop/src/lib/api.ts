@@ -1,3 +1,4 @@
+import type { FactorySummary, NoteListPage, NoteListQuery, SidebarPrefs, TeamRow, TypeCount } from "./sidebarTypes";
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
 import type { RelatedRecord } from "./editor/relatedRecords";
@@ -1145,6 +1146,38 @@ export class ApiClient {
       `/api/orgs/${encodeURIComponent(organizationId)}/managed-folders`,
     );
     return Array.isArray(data?.managedFolders) ? data.managedFolders : [];
+  }
+
+  /** Frontmatter `type` values with readable-note counts, most used first. */
+  async listTypes(vaultId: string): Promise<TypeCount[]> {
+    const { data } = await this.request<{ types: TypeCount[] }>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/types`);
+    return Array.isArray(data?.types) ? data.types : [];
+  }
+
+  /** Groups and departments that reach something the caller can read. */
+  async listTeams(organizationId: string): Promise<TeamRow[]> {
+    const { data } = await this.request<{ teams: TeamRow[] }>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/teams`);
+    return Array.isArray(data?.teams) ? data.teams : [];
+  }
+
+  /** Factories in this vault the caller may view. */
+  async listFactories(vaultId: string): Promise<FactorySummary[]> {
+    const { data } = await this.request<{ factories: FactorySummary[] }>("GET", `/api/factories?vaultId=${encodeURIComponent(vaultId)}`);
+    return Array.isArray(data?.factories) ? data.factories : [];
+  }
+
+  /** One page of the middle list column (newest edit first). */
+  async listNotesPage(vaultId: string, q: NoteListQuery): Promise<NoteListPage> {
+    const params = new URLSearchParams({ sort: "updated" });
+    for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") params.set(k, String(v));
+    const { data } = await this.request<NoteListPage>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/notes-list?${params}`);
+    return { items: Array.isArray(data?.items) ? data.items : [], nextCursor: data?.nextCursor ?? null, total: Number(data?.total ?? 0) };
+  }
+
+  /** The caller's own sidebar layout in this org. */
+  async getSidebarPrefs(organizationId: string): Promise<SidebarPrefs> {
+    const { data } = await this.request<SidebarPrefs>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/sidebar-prefs`);
+    return data;
   }
 
   /** Owner/admin: the org's groups and departments with their member ids. */

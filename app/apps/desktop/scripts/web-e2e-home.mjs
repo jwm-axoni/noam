@@ -24,6 +24,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -109,6 +110,7 @@ try {
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
+  checkLayoutOnScreenshots(page, problems, "page ");
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   // The one refused PUT the run provokes on purpose (a link to a deleted note)
   // is logged by the browser itself; nothing else may be.
@@ -285,13 +287,15 @@ try {
     `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by) VALUES ($1, $2, NULL, $3, $3, $1, NULL)`,
     [lateId, seed.vaultId, "Q4 plan.md"],
   );
-  await page.locator(".web-side-nav-row", { hasText: "Needs review" }).click();
+  await page.locator(".web-side-nav-row", { hasText: "Inbox" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/review`, { timeout: 15000 });
   await page.locator(".web-side-nav-row", { hasText: "Home" }).click();
   await page.locator(".web-home-item-title a", { hasText: "Q4 plan" }).click({ timeout: 15000 });
   await page.waitForURL(`${ORIGIN}/v/sample-org/n/${lateId}`, { timeout: 15000 });
   await page.waitForTimeout(1500);
   check("a note created after the tree loaded opens from the feed", new URL(page.url()).pathname === `/v/sample-org/n/${lateId}`, new URL(page.url()).pathname);
+  const foldersHead = page.locator(".web-sec-head", { hasText: "Folders" });
+  if ((await foldersHead.getAttribute("aria-expanded")) !== "true") await foldersHead.click();
   check("…and now shows in the tree", (await page.locator(".web-tree .tree-row", { hasText: "Q4 plan" }).count()) === 1);
   // A note that does not exist still falls back to Home.
   await page.goto(`${ORIGIN}/v/sample-org/n/${crypto.randomUUID()}`, { waitUntil: "load" });
@@ -335,6 +339,7 @@ try {
   // Phone.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await context.storageState() });
   const p2 = await phone.newPage();
+  checkLayoutOnScreenshots(p2, problems, "p2 ");
   p2.on("pageerror", (err) => problems.push(`pageerror(phone): ${err.message}`));
   p2.on("console", (msg) => {
     if (msg.type() === "error") problems.push(`console.error(phone): ${msg.text()}`);
