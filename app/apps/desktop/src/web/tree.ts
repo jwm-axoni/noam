@@ -4,6 +4,7 @@
 // adapters over the shared `ApiClient`.
 
 import type { ApiClient, Organization, RegisteredFolder, RegisteredNote, Vault } from "../lib/api";
+import type { AccessEntry } from "../lib/accessTree";
 import { noteLabel } from "../lib/notePath";
 import type { WebVault } from "./routes";
 
@@ -118,6 +119,29 @@ export function findNote(nodes: readonly WebTreeNode[], docId: string): WebTreeN
 export function ancestorPaths(path: string): string[] {
   const parts = path.split("/").slice(0, -1);
   return parts.map((_, i) => parts.slice(0, i + 1).join("/"));
+}
+
+/**
+ * The Access panel's item list for someone who can't manage the vault (the
+ * server's full structure is only fetched for owners/admins): exactly the
+ * tree this person can read, keyed by doc_id and folder id. A folder the
+ * registry did not name (an implied parent) has no id to set access on, so it
+ * is left out; its notes still list under their paths.
+ */
+export function webTreeAccessEntries(nodes: readonly WebTreeNode[]): AccessEntry[] {
+  const out: AccessEntry[] = [];
+  const walk = (list: readonly WebTreeNode[]) => {
+    for (const node of list) {
+      if (node.kind === "note") {
+        out.push({ kind: "file", id: node.docId, path: node.path });
+        continue;
+      }
+      if (node.id) out.push({ kind: "folder", id: node.id, path: node.path, hasChildren: node.children.length > 0 });
+      walk(node.children);
+    }
+  };
+  walk(nodes);
+  return out;
 }
 
 /** Join the registry's collections with their organizations' slugs. */

@@ -193,7 +193,33 @@ function shareResId(s: Share): string {
   return s.resourceId ?? s.resource_id ?? "";
 }
 
-export function AccessPanel({ canManage }: { canManage: boolean }) {
+export function AccessPanel({
+  canManage,
+  vaultId: vaultIdProp,
+  focusId,
+  entries: entriesProp,
+}: {
+  canManage: boolean;
+  /**
+   * The server vault (note collection) to read the structure of. The desktop
+   * leaves it out and uses the sync registry's; the browser build has no
+   * registry, so it names the open vault here.
+   */
+  vaultId?: string | null;
+  /**
+   * A folder id or doc_id to select once the structure arrives (the browser
+   * build opens Access on the open note). Selected once per id; the person can
+   * pick another row afterwards. Absent on the desktop.
+   */
+  focusId?: string | null;
+  /**
+   * The items to list when the server's structure isn't loaded (it is only
+   * fetched for someone who can manage). The desktop leaves it out and reads
+   * its local tree through the sync registry; the browser build has neither,
+   * so it passes the reader's own readable tree here.
+   */
+  entries?: readonly AccessEntry[] | null;
+}) {
   const session = useStore((s) => s.session);
   const members = useStore((s) => s.members);
   const locks = useStore((s) => s.locks);
@@ -281,7 +307,7 @@ export function AccessPanel({ canManage }: { canManage: boolean }) {
     //
     // Both requests go at once: settling the mode and the rows in two steps made
     // the badges change twice on every open.
-    const vaultId = syncManager.registry.vaultId;
+    const vaultId = vaultIdProp ?? syncManager.registry.vaultId;
     const [ta, st] = await Promise.all([
       authManager.api.getTeamAccess(orgId).catch(async (): Promise<TeamAccess | null> => {
         // A server without /team-access still answers the vault's share rows, so
@@ -357,11 +383,13 @@ export function AccessPanel({ canManage }: { canManage: boolean }) {
     () =>
       serverTree
         ? entriesFromServer(serverTree)
-        : entriesFromTree(tree, {
-            folderId: (path) => syncManager.registry.getFolderId(path),
-            docId: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
-          }),
-    [serverTree, tree],
+        : entriesProp
+          ? [...entriesProp]
+          : entriesFromTree(tree, {
+              folderId: (path) => syncManager.registry.getFolderId(path),
+              docId: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
+            }),
+    [serverTree, tree, entriesProp],
   );
   const resources = useMemo<Resource[]>(
     () => rowsFromEntries(entries, expanded),
@@ -421,6 +449,22 @@ export function AccessPanel({ canManage }: { canManage: boolean }) {
     if (above.length === 0) return;
     setExpanded((prev) => new Set([...prev, ...above]));
   };
+
+  // `focusId`: select that item once its row exists, opening its folders first.
+  const focusedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!focusId || focusedRef.current === focusId) return;
+    const entry = entries.find((e) => e.id === focusId);
+    if (!entry) return;
+    const row = resources.find((r) => r.id === focusId);
+    if (!row) {
+      revealPath(entry.path);
+      return;
+    }
+    focusedRef.current = focusId;
+    selectRow(row);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusId, entries, resources]);
 
   const lockMap = useMemo(() => buildLockMap(tree, locks), [tree, locks]);
   /** Every ORG row in the vault, by path — see `lib/accessMode`. */

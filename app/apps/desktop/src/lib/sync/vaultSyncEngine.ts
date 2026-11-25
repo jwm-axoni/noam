@@ -182,6 +182,9 @@ export interface VaultSyncEngineOptions {
    * one is about what the session is allowed to remove from disk.
    */
   onServerDrop?: (docId: string) => void;
+  /** `hello.caps`. Defaults to {@link CLIENT_CAPS}; the browser build sends
+   *  `["presence-only"]` (it keeps no vault-wide CRDT copy, see `web/vaultPresence.ts`). */
+  caps?: string[];
   /** Injected in tests. Defaults to the global WebSocket. */
   wsFactory?: WsFactory;
   /** Backoff bounds (ms). */
@@ -339,6 +342,7 @@ export class VaultSyncEngine {
   /** True while the socket is closed *because* the queue overflowed: the drain
    *  loop reconnects once it has caught up. */
   private backpressured = false;
+  private readonly caps: string[];
 
   constructor(opts: VaultSyncEngineOptions) {
     this.api = opts.api;
@@ -357,6 +361,7 @@ export class VaultSyncEngine {
     this.onServerBehind = opts.onServerBehind;
     this.onServerRevoked = opts.onServerRevoked;
     this.onServerDrop = opts.onServerDrop;
+    this.caps = opts.caps ?? CLIENT_CAPS;
     this.inboundMaxBytes = opts.inboundQueueMaxBytes ?? INBOUND_QUEUE_MAX_BYTES;
     this.wsFactory =
       opts.wsFactory ?? ((url) => new WebSocket(url) as unknown as WebSocketLike);
@@ -602,7 +607,7 @@ export class VaultSyncEngine {
         origin: this.api.getClientId(),
         // Opt in to the frame types this build understands. Without it the
         // server withholds them (see `CLIENT_CAPS`).
-        caps: CLIENT_CAPS,
+        caps: this.caps,
       }),
     );
     this.helloSent = true;

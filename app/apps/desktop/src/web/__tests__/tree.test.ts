@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiClient, type RegisteredFolder, type RegisteredNote } from "../../lib/api";
-import { ancestorPaths, buildTree, findNote, firstNote, flattenNotes, loadTree, loadVaults, toWebVaults } from "../tree";
+import { ancestorPaths, buildTree, findNote, firstNote, flattenNotes, loadTree, loadVaults, toWebVaults, webTreeAccessEntries } from "../tree";
 
 // Rows exactly as the server's registry routes return them (snake_case).
 const folders = [
@@ -42,6 +42,28 @@ describe("buildTree", () => {
     expect(firstNote([])).toBeNull();
     expect(ancestorPaths("Engineering/Ops/On-call guide.md")).toEqual(["Engineering", "Engineering/Ops"]);
     expect(ancestorPaths("Welcome.md")).toEqual([]);
+  });
+});
+
+describe("webTreeAccessEntries (the Access list for a non-manager)", () => {
+  it("lists exactly the readable tree, keyed by doc_id and folder id", () => {
+    expect(webTreeAccessEntries(buildTree(folders, notes))).toEqual([
+      { kind: "folder", id: "f-eng", path: "Engineering", hasChildren: true },
+      { kind: "folder", id: "f-ops", path: "Engineering/Ops", hasChildren: true },
+      { kind: "file", id: "n-oncall", path: "Engineering/Ops/On-call guide.md" },
+      { kind: "file", id: "n-release", path: "Engineering/Release process.md" },
+      { kind: "file", id: "n-check", path: "Onboarding checklist.md" },
+      { kind: "file", id: "n-welcome", path: "Welcome.md" },
+    ]);
+  });
+
+  it("leaves out a folder the registry never named (no id to set access on), keeping its notes", () => {
+    const implied = buildTree([], [{ id: "n-x", doc_id: "n-x", title: "x", rel_path: "Drafts/Idea.md" }] as unknown as RegisteredNote[]);
+    expect(webTreeAccessEntries(implied)).toEqual([{ kind: "file", id: "n-x", path: "Drafts/Idea.md" }]);
+  });
+
+  it("is empty for an empty vault", () => {
+    expect(webTreeAccessEntries([])).toEqual([]);
   });
 });
 

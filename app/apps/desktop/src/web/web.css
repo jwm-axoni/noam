@@ -83,7 +83,158 @@
   background: var(--bg-app);
 }
 
+/* ---- The note drawer (W5b, Option B) ----
+   The toggles sit beside the title (or alone above the message when there is
+   no note); the drawer is pinned to the right of the note area with the
+   desktop dock's own tab strip. Above phone width the note reflows into the
+   space it leaves (`.has-drawer` below); at phone width it covers the note,
+   full width, and traps Tab (NoteDrawer). */
+.web-note-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+}
+.web-note-head .web-note-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.web-note-tools {
+  display: inline-flex;
+  flex: none;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  font-size: var(--fs-md, 14px);
+}
+.web-note-tools .icon-btn.active,
+.web-note-tools .icon-btn[aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+/* History with no note to describe. */
+.web-note-tools .icon-btn:disabled,
+.web-drawer .workspace-dock-tab:disabled {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
+.web-note-tools .icon-btn:focus-visible,
+.web-drawer .workspace-panel-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* No note to show: the same icon group, top right, above the message. */
+.web-empty-note {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: var(--sp-8);
+  background: var(--bg-surface);
+}
+.web-empty-note .web-note-head {
+  justify-content: flex-end;
+}
+.web-empty-note .editor-empty {
+  flex: 1;
+  height: auto;
+}
+/* A screen with no vault: the drawer footer's account row under the message. */
+.web-message-card {
+  display: grid;
+  gap: var(--sp-4);
+  justify-items: center;
+}
+.web-message-card p {
+  margin: 0;
+}
+.web-message-account {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  min-width: min(360px, 100%);
+}
+.web-main {
+  position: relative;
+  overflow: hidden;
+}
+.web-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 20;
+  width: min(440px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border-left: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+}
+/* Above phone width the note reflows into the space the drawer leaves, so no
+   line (and no version-preview pill) runs underneath it. */
+@media (min-width: 701px) {
+  .web-main.has-drawer .editor-wrap {
+    margin-right: min(440px, 100%);
+  }
+}
+.web-drawer-head {
+  flex: none;
+  cursor: default;
+}
+.web-drawer-head:active {
+  cursor: default;
+}
+.web-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+}
+.web-drawer-members {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+}
+.web-drawer-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  padding: 10px 14px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.web-drawer-account {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.web-drawer-account .avatar {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+.web-drawer-account-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 @media (max-width: 700px) {
+  /* Phone width: the drawer covers the note, full width (no phone shell). */
+  .web-drawer {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    border-left: none;
+  }
   .web-workspace {
     grid-template-columns: 1fr;
     grid-template-rows: auto minmax(0, 1fr);

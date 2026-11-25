@@ -31,6 +31,10 @@ export interface HelloFrame {
 /** What this build can handle beyond the original protocol. Sent in `hello`. */
 export const CLIENT_CAPS = ["voice"];
 
+/** Mirror of the server's `CAP_PRESENCE_ONLY`: a client that wants presence and
+ *  the control frames only — no backfill, no live doc updates, no `ready.empty`. */
+export const CAP_PRESENCE_ONLY = "presence-only";
+
 /** A teammate's live "who's viewing what" state (mirror of the server type).
  *  `docId` null means the user isn't viewing anything (or left) — clear them. */
 export interface PresenceState {

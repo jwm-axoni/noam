@@ -9,6 +9,7 @@ import { listReadableDocsInVault } from "../permissions/vault-docs.js";
 import { listEmptyDocs, loadDocDiff } from "../yjs/persistence.js";
 import { resolvePresenceIdentity, type PresenceIdentity } from "../registry/participants.js";
 import {
+  CAP_PRESENCE_ONLY,
   parseHello,
   parsePresence,
   encodeWsUpdate,
@@ -358,6 +359,10 @@ class VaultConnection {
   /** Feature flags from `hello.caps`. Gates new binary frame types, which older
    *  clients would misparse as doc updates (see {@link HelloFrame.caps}). */
   private caps = new Set<string>();
+  /** `hello.caps` carried {@link CAP_PRESENCE_ONLY}: never send doc content. */
+  private get presenceOnly(): boolean {
+    return this.caps.has(CAP_PRESENCE_ONLY);
+  }
   private readable = new Set<string>();
   private unsubscribe: (() => void) | null = null;
   private helloSeen = false;
@@ -545,12 +550,15 @@ class VaultConnection {
 
     let empty: string[] = [];
     let emptyTruncated = false;
-    try {
-      const probe = await this.deps.listEmpty([...this.readable]);
-      empty = probe.empty;
-      emptyTruncated = probe.truncated;
-    } catch (err) {
-      console.error("Vault channel empty-doc probe failed:", err);
+    // A presence-only client holds no content to seed, so it needs no hint.
+    if (!this.presenceOnly) {
+      try {
+        const probe = await this.deps.listEmpty([...this.readable]);
+        empty = probe.empty;
+        emptyTruncated = probe.truncated;
+      } catch (err) {
+        console.error("Vault channel empty-doc probe failed:", err);
+      }
     }
     // Docs the backfill found this client AHEAD on — it holds ops the server has
     // never received. Named so the client pushes them; the feed itself cannot.
@@ -776,7 +784,7 @@ class VaultConnection {
   }
 
   private async sendDocBackfill(docId: string, clientSvB64: string | undefined): Promise<void> {
-    if (this.ws.readyState !== this.ws.OPEN) return;
+    if (this.ws.readyState !== this.ws.OPEN || this.presenceOnly) return;
     // Producer-side backpressure. `loadDiff` rebuilds the whole Y.Doc and encodes
     // its state into memory, so parking BEFORE it is what actually bounds the
     // heap: we never materialize a doc we have nowhere to put. Parking here (not
@@ -1017,6 +1025,7 @@ class VaultConnection {
    * missing is silently discarded rather than parked.
    */
   private forwardLive(docId: string, update: Uint8Array): void {
+    if (this.presenceOnly) return;
     if (this.pendingResync.has(docId) || this.resyncing.has(docId)) {
       // A resend for this doc is already owed. Re-mark (a resend now in flight
       // may have read Postgres before this op landed) and forward nothing.

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Compartment } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
 import type { ApiClient } from "../lib/api";
+import type { NoteTitle } from "../lib/ipc";
 import { createEditorState, editableExtensions, presentationExtensions, readOnlyGuardedKeymap } from "../lib/editor";
 import { remoteCursors } from "../lib/editor/remoteCursors";
 import { editorMeasureStyle } from "../lib/editorMeasure";
@@ -64,6 +65,8 @@ export function LiveNote({
   path,
   notes,
   onOpenNote,
+  headerTools,
+  versionPreview,
 }: {
   api: ApiClient;
   cache: DocCacheBackend;
@@ -81,6 +84,13 @@ export function LiveNote({
   /** Every note in the loaded tree, the targets links may resolve to. */
   notes: readonly WebTreeNote[];
   onOpenNote: (docId: string) => void;
+  /** Controls beside the title (the drawer toggles, W5b). */
+  headerTools?: ReactNode;
+  /**
+   * A past version shown OVER the live text (History tab hover), read-only and
+   * unbound, as the desktop editor's version-preview overlay. Null: none.
+   */
+  versionPreview?: { content: string; label: string } | null;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<NoteLoadState>("loading");
@@ -290,9 +300,18 @@ export function LiveNote({
     >
       <div className="web-note-head">
         <h1 className="web-note-title">{title}</h1>
+        {headerTools}
       </div>
       <div className="editor-host-wrap">
         <div className="editor-host" ref={hostRef} aria-busy={state === "loading" || undefined} />
+        {versionPreview && assets && (
+          <VersionPreview
+            content={versionPreview.content}
+            label={versionPreview.label}
+            resolveAsset={(src) => assets.resolve(context.current.path, src)}
+            getTitles={() => noteTitles(context.current.notes)}
+          />
+        )}
       </div>
       {state === "loading" && <EditorSkeleton />}
       {state === "no-access" && (
@@ -305,6 +324,50 @@ export function LiveNote({
           Couldn't load this note. Check your connection and reload.
         </p>
       )}
+    </div>
+  );
+}
+
+/**
+ * The desktop editor's hover preview of a past version: a second, throwaway
+ * CodeMirror over the live one. Read-only and never bound to the Y.Text, so
+ * showing old text can never become an edit; destroyed when the hover ends.
+ */
+function VersionPreview({
+  content,
+  label,
+  resolveAsset,
+  getTitles,
+}: {
+  content: string;
+  label: string;
+  resolveAsset: (src: string) => string;
+  getTitles: () => NoteTitle[];
+}) {
+  const host = useRef<HTMLDivElement>(null);
+  const deps = useRef({ resolveAsset, getTitles });
+  deps.current = { resolveAsset, getTitles };
+  useEffect(() => {
+    if (!host.current) return;
+    const view = new EditorView({
+      state: createEditorState({
+        doc: content,
+        collab: false,
+        getTitles: () => deps.current.getTitles(),
+        onNavigate: () => {},
+        resolveAsset: (src: string) => deps.current.resolveAsset(src),
+        viewMode: { mode: "reading", compartment: new Compartment() },
+      }),
+      parent: host.current,
+    });
+    return () => view.destroy();
+  }, [content]);
+  return (
+    <div className="version-preview">
+      <div className="version-preview-host" ref={host} />
+      <span className="version-preview-pill" role="status">
+        {label}
+      </span>
     </div>
   );
 }
