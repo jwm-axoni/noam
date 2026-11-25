@@ -314,6 +314,13 @@ describe("freshness governance", () => {
     await sweepOrg(f.org, { now: inDays(4) });
     expect(await fresh(doc)).toMatchObject({ state: "stale", reasons: ["approval_drift"] });
 
+    // Pruned history must not restart the clock: drop every captured version
+    // and make the last edit recent, as 50 fresh edits would after pruning.
+    await pool.query("DELETE FROM note_versions WHERE doc_id = $1", [doc]);
+    await pool.query("UPDATE notes SET last_edited_at = $2 WHERE id = $1", [doc, inDays(4)]);
+    await sweepOrg(f.org, { now: inDays(5) });
+    expect(await fresh(doc)).toMatchObject({ state: "stale", reasons: ["approval_drift"] });
+
     // Approving the live text ends the drift (the route re-sweeps the note).
     await pool.query("UPDATE note_freshness SET state = 'stale' WHERE doc_id = $1", [doc]);
     expect((await req(f.owner, "POST", `/notes/${doc}/approvals`, { expectedRevision: revisionOf("B\n") })).status).toBe(201);
@@ -508,6 +515,9 @@ describe("freshness governance", () => {
       const q = await call(f.token, "query_knowledge", { vaultId: f.vault, text: "pricing" });
       const item = q.data.items.find((i: any) => i.docId === f.doc);
       expect(item.servedText).toBe("approved");
+      // The evidence names the revision it was taken from, not the live one.
+      expect(item.sourceRevision).toBe(revisionOf("pricing approved text\n"));
+      expect(item.liveRevision).toBe(revisionOf("pricing draft text\n"));
       expect(JSON.stringify(item.passages)).toContain("approved");
       expect(JSON.stringify(item.passages)).not.toContain("draft");
       // A fresh note is served live.

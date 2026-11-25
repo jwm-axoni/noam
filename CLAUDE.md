@@ -726,7 +726,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (`state` fresh|due|overdue|stale|unapproved, `reasons[]`, `since`, `last_reviewed_at`,
   `review_due_at`, effective reviewer). Every clock starts no earlier than `last_reviewed` = newest of
   the current approval and the newest "Still accurate", so both reset it; drift compares the approval
-  with `note_knowledge_state.source_revision`; precedence stale > overdue > unapproved > due. The
+  with `note_knowledge_state.source_revision`, and its start is persisted in `note_freshness.drift_since` so version pruning never restarts it; precedence stale > overdue > unapproved > due. The
   interval (`FRESHNESS_SWEEP_MINUTES`, 0 = off) runs `runSweepTick`, which takes a session
   `pg_try_advisory_lock` so one instance sweeps per tick. The approvals route and the review action
   re-sweep their note. **Feed** `GET /api/orgs/:orgId/needs-review` (any member) is computed over

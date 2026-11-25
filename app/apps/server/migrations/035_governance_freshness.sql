@@ -60,6 +60,9 @@ CREATE TABLE note_freshness (
   since             TIMESTAMPTZ,
   last_reviewed_at  TIMESTAMPTZ,
   review_due_at     TIMESTAMPTZ,
+  -- When the live text first moved off the current approval. Persisted so the
+  -- drift clock survives version pruning (note_versions keeps only 50 per note).
+  drift_since       TIMESTAMPTZ,
   -- The effective reviewer (closest folder rule, else the vault default).
   reviewer_kind     TEXT,
   reviewer_group_id TEXT,

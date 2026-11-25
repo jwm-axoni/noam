@@ -1707,6 +1707,11 @@ export async function queryKnowledgeTool(
           if (approval) {
             return {
               ...item,
+              // The evidence is the APPROVED text, so its revision is the
+              // approval's; the live text's revision (which the index
+              // fields describe) is reported separately.
+              sourceRevision: approval.revision,
+              liveRevision: item.sourceRevision,
               passages: knowledgePassages(approval.content, query.text),
               freshness,
               servedText: "approved" as const,

@@ -79,6 +79,7 @@ base AS (
          ks.source_revision AS live_rev,
          ap.revision AS appr_rev, ap.approved_at,
          sa.at AS sa_at,
+         prev.drift_since AS prev_drift_since,
          pol.stale_after_no_edit_days, pol.approval_drift_days, pol.review_due_counts,
          pol.flag_unapproved_in_managed_after_days
     FROM notes n
@@ -86,6 +87,7 @@ base AS (
     CROSS JOIN pol
     LEFT JOIN folder_rule fr ON fr.folder_id = n.folder_id
     LEFT JOIN note_knowledge_state ks ON ks.doc_id = n.id
+    LEFT JOIN note_freshness prev ON prev.doc_id = n.id
     LEFT JOIN LATERAL (
       SELECT a.revision, a.approved_at FROM note_approvals a
        WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
@@ -105,13 +107,19 @@ clk AS (
            GREATEST(b.created_at, b.approved_at, b.sa_at) + make_interval(days => b.interval_days)
          END AS due_at,
          CASE WHEN b.appr_rev IS NOT NULL AND b.live_rev IS NOT NULL AND b.live_rev <> b.appr_rev THEN
-           GREATEST(
-             COALESCE(
-               (SELECT min(nv.created_at) FROM note_versions nv
-                 WHERE nv.doc_id = b.doc_id AND nv.created_at > b.approved_at AND nv.sha256 <> b.appr_rev),
-               CASE WHEN b.last_edited_at > b.approved_at THEN b.last_edited_at END,
-               b.approved_at),
-             b.sa_at)
+           LEAST(
+             -- The persisted start wins while it still post-dates the current
+             -- approval and "Still accurate": version pruning must never
+             -- move an outstanding drift's clock forward.
+             CASE WHEN b.prev_drift_since >= GREATEST(b.approved_at, COALESCE(b.sa_at, b.approved_at))
+                  THEN b.prev_drift_since END,
+             GREATEST(
+               COALESCE(
+                 (SELECT min(nv.created_at) FROM note_versions nv
+                   WHERE nv.doc_id = b.doc_id AND nv.created_at > b.approved_at AND nv.sha256 <> b.appr_rev),
+                 CASE WHEN b.last_edited_at > b.approved_at THEN b.last_edited_at END,
+                 b.approved_at),
+               b.sa_at))
          END AS drift_start
     FROM base b
 ),
@@ -153,7 +161,7 @@ verdict AS (
 upserted AS (
   INSERT INTO note_freshness AS nf (
     doc_id, org_id, vault_id, state, reasons, since, last_reviewed_at, review_due_at,
-    reviewer_kind, reviewer_group_id, swept_at)
+    reviewer_kind, reviewer_group_id, swept_at, drift_since)
   SELECT v.doc_id, $1, v.vault_id, v.state,
          array_remove(ARRAY[
            CASE WHEN v.f_overdue THEN 'review_overdue' WHEN v.f_due THEN 'review_due' END,
@@ -179,7 +187,8 @@ upserted AS (
               THEN 'admins'
               ELSE v.rk END,
          CASE WHEN v.exempt OR v.rk <> 'group' THEN NULL ELSE v.rg END,
-         $2
+         $2,
+         v.drift_start
     FROM verdict v
   ON CONFLICT (doc_id) DO UPDATE SET
     org_id = EXCLUDED.org_id,
@@ -191,7 +200,8 @@ upserted AS (
     review_due_at = EXCLUDED.review_due_at,
     reviewer_kind = EXCLUDED.reviewer_kind,
     reviewer_group_id = EXCLUDED.reviewer_group_id,
-    swept_at = EXCLUDED.swept_at
+    swept_at = EXCLUDED.swept_at,
+    drift_since = EXCLUDED.drift_since
   RETURNING nf.state
 )
 SELECT state, count(*)::int AS n FROM upserted GROUP BY state
