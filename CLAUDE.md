@@ -644,7 +644,11 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `create_note` stamps `auth.participantId`; factory publication stamps the draft's run-as agent);
   What's new `actor` gains `kind: human|agent`, `participantId`, `color` — an agent's own create/update
   is the AGENT (`id` = participant id), a `factory_output` stays its human reviewer — and every item has
-  `agent: { participantId, name, color } | null`. **Presence**: `sync/agent-presence.ts`, hung off
+  `agent: { participantId, name, color } | null`. **Presence** (behind `AGENT_PRESENCE_ENABLED`,
+  default OFF, and it stays off until the agent presence UI is picked: with it on, the desktop's
+  People panel would list agents and count them in "Online now" / "In this note"; off, no agent
+  frame is sent at all, while the revoke/deactivate `gone` frame still is and is harmless):
+  `sync/agent-presence.ts`, hung off
   `noteEdited` in `index.ts` (both write paths), publishes a registry-stamped frame (`userId
   agent:<id>`, no `connId`, so `publishParticipantGone` retracts it) for a LIVE agent actor on a
   collection of its own org, throttled to one per (vault, agent, doc) per 10 s; its throttle and
@@ -1017,6 +1021,8 @@ and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Go
 `FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
 or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
 `FACTORY_MAX_ATTEMPTS` (3) · `FACTORY_TRIGGER_POLL_SECONDS` (30; 0 = off) ·
+`AGENT_PRESENCE_ENABLED` (`on`|`off`, default off; presence frames for agent writes, off until the
+agent presence UI is picked) ·
 `FRESHNESS_SWEEP_MINUTES` (60; 0 = off) ·
 `ASK_ANTHROPIC_API_KEY` (optional; unset ⇒ the web Ask is off, 503) · `ASK_MODEL` (`claude-sonnet-5-5`) ·
 `ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000).

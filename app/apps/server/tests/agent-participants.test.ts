@@ -11,6 +11,7 @@ import {
   servicePermission,
 } from "../src/permissions/service-scope.js";
 import { createAgentPresence } from "../src/sync/agent-presence.js";
+import { config } from "../src/config.js";
 import type { PresenceState } from "../src/sync/vault-protocol.js";
 import { createFactoryWorker } from "../src/factory/worker.js";
 import { ensurePersonalSpace } from "../src/registry/personal-space.js";
@@ -489,6 +490,7 @@ describe("agent participants (migration 041)", () => {
     const frames: Array<{ vaultId: string; frame: PresenceState }> = [];
     let t = 1_000_000;
     const presence = createAgentPresence({
+      enabled: true,
       publish: (vaultId, frame) => void frames.push({ vaultId, frame }),
       now: () => t,
       cacheMs: 0,
@@ -713,10 +715,27 @@ describe("agent participants (migration 041)", () => {
     expect((await http(admin, "DELETE", `/shares/${g.body.id}`)).status).toBe(200);
   });
 
+  it("AGENT_PRESENCE_ENABLED off (the default): an agent edit publishes nothing", async () => {
+    const f = await base();
+    expect(config.agentPresenceEnabled).toBe(false);
+    const frames: PresenceState[] = [];
+    const queries: string[] = [];
+    const db = { query: (sql: string, params?: unknown[]) => (queries.push(sql), pool.query(sql, params)) };
+    const presence = createAgentPresence({ publish: (_v, frame) => void frames.push(frame), db: db as any });
+    for (let i = 0; i < 3; i++) await presence.touch(f.vault, f.plan, f.agent);
+    expect(frames).toEqual([]);
+    expect(queries).toEqual([]);
+    expect(presence.sizes()).toEqual({ throttle: 0, cache: 0 });
+    // Revocation still announces `gone` (the route fires it regardless of the flag).
+    await http(f.owner, "PATCH", `/orgs/${f.org}/participants/${f.agent}`, { deactivated: true });
+    expect(rec.participantGone).toContainEqual({ organizationId: f.org, participantId: f.agent });
+  });
+
   it("agent presence keeps its throttle map bounded", async () => {
     const f = await base();
     let t = 5_000_000;
-    const presence = createAgentPresence({ publish: () => {}, now: () => t, maxEntries: 5 });
+    const presence = createAgentPresence({
+      enabled: true, publish: () => {}, now: () => t, maxEntries: 5 });
     const docs: string[] = [];
     for (let i = 0; i < 12; i++) docs.push(await seedNote(f.vault, null, `Bulk ${i}.md`, f.owner.userId));
     for (const d of docs) await presence.touch(f.vault, d, f.agent);

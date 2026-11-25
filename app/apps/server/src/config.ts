@@ -275,6 +275,15 @@ export const config = {
    * any number of workers share one queue safely.
    */
   factoryWorker: onOff("FACTORY_WORKER", true),
+  /**
+   * Publish registry-stamped presence frames for AGENT writes
+   * (`sync/agent-presence.ts`, migration 041). Default OFF: the desktop's
+   * People panel would start listing agents and counting them in "Online now"
+   * / "In this note", a visible change that waits on a picked agent-presence
+   * UI. The revoke/deactivate `gone` frame is sent either way (harmless when
+   * no agent chip was ever shown).
+   */
+  agentPresenceEnabled: onOff("AGENT_PRESENCE_ENABLED", false),
   /** Seconds an attempt holds its request before another worker may take it over. */
   factoryLeaseSeconds: int("FACTORY_LEASE_SECONDS", 120),
   /** How often an idle worker polls the queue (ms). */

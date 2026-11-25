@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
+import { config } from "../config.js";
 import type { PresenceState } from "./vault-protocol.js";
 
 /**
@@ -34,6 +35,12 @@ export interface AgentPresenceDeps {
   db?: Queryable;
   minIntervalMs?: number;
   cacheMs?: number;
+  /**
+   * Publish at all? Default `config.agentPresenceEnabled` (env
+   * `AGENT_PRESENCE_ENABLED`, off): until the agent presence UI is picked, no
+   * agent frame leaves the server, so the desktop's People panel is unchanged.
+   */
+  enabled?: boolean;
   /** Hard cap on each in-memory map (throttle keys, participant cache). Default 10 000. */
   maxEntries?: number;
   now?: () => number;
@@ -64,6 +71,7 @@ export function createAgentPresence(deps: AgentPresenceDeps): AgentPresence {
   const cache = new Map<string, { at: number; row: Row | null }>();
   const lastSent = new Map<string, number>();
   const maxEntries = deps.maxEntries ?? 10_000;
+  const enabled = deps.enabled ?? config.agentPresenceEnabled;
 
   /**
    * Keep both maps bounded. Entries are (re)inserted on every write, so Map
@@ -115,7 +123,8 @@ export function createAgentPresence(deps: AgentPresenceDeps): AgentPresence {
 
   return {
     async touch(vaultId, docId, participantId) {
-      if (!participantId) return;
+      // Off: nothing is looked up and nothing is published.
+      if (!enabled || !participantId) return;
       const row = await lookup(participantId);
       if (!row || row.kind !== "agent") return;
       // Never trust a cached "live" for the frame itself: re-read a live agent

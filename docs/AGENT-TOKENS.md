@@ -87,8 +87,9 @@ and history panel show the participant's registry name. `last_edited_by` keeps
 naming the minting human for readers that predate migration 028. Since migration 041 a note an
 agent creates records it in `notes.created_participant`, the Home page's
 "What's new" names the agent (not the minter) as the actor of its creates and
-edits, and each agent write publishes a presence frame stamped from the
-registry, so the agent's chip shows on the note it is editing.
+edits. With `AGENT_PRESENCE_ENABLED=on` (default off, until the agent
+presence UI is picked) each agent write also publishes a presence frame stamped
+from the registry, so the agent's chip shows on the note it is editing.
 
 ## Every call is logged
 
