@@ -84,8 +84,11 @@
 }
 
 /* ---- The note drawer (W5b, Option B) ----
-   The toggles sit beside the title; the drawer overlays the right of the note
-   area (it does not reflow the text), with the desktop dock's own tab strip. */
+   The toggles sit beside the title (or alone above the message when there is
+   no note); the drawer is pinned to the right of the note area with the
+   desktop dock's own tab strip. Above phone width the note reflows into the
+   space it leaves (`.has-drawer` below); at phone width it covers the note,
+   full width, and traps Tab (NoteDrawer). */
 .web-note-head {
   display: flex;
   align-items: center;
@@ -110,10 +113,49 @@
   background: var(--bg-active);
   color: var(--text-primary);
 }
+/* History with no note to describe. */
+.web-note-tools .icon-btn:disabled,
+.web-drawer .workspace-dock-tab:disabled {
+  opacity: 0.4;
+  cursor: default;
+  pointer-events: none;
+}
 .web-note-tools .icon-btn:focus-visible,
 .web-drawer .workspace-panel-close:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
+}
+/* No note to show: the same icon group, top right, above the message. */
+.web-empty-note {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  padding-top: var(--sp-8);
+  background: var(--bg-surface);
+}
+.web-empty-note .web-note-head {
+  justify-content: flex-end;
+}
+.web-empty-note .editor-empty {
+  flex: 1;
+  height: auto;
+}
+/* A screen with no vault: the drawer footer's account row under the message. */
+.web-message-card {
+  display: grid;
+  gap: var(--sp-4);
+  justify-items: center;
+}
+.web-message-card p {
+  margin: 0;
+}
+.web-message-account {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  min-width: min(360px, 100%);
 }
 .web-main {
   position: relative;

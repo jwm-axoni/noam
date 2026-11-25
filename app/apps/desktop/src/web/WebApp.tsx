@@ -9,8 +9,8 @@ import { Toasts } from "../components/Toasts";
 import { agoFromIso } from "../components/versionFormat";
 import { presenceUser, type ParticipantIdentity } from "../lib/presence/color";
 import { useStore } from "../store";
-import { canManageVault, drawerReducer, escClosesDrawer } from "./drawer";
-import { NoteDrawer, NoteDrawerToggles } from "./NoteDrawer";
+import { canManageVault, drawerReducer, drawerTabNeedsNote, escClosesDrawer } from "./drawer";
+import { DrawerAccountRow, NoteDrawer, NoteDrawerToggles } from "./NoteDrawer";
 import { webPanelApi } from "./panelApi";
 import { bindWebPanelStore, setWebPanelNote, setWebPresence, unbindWebPanelStore } from "./panelStore";
 import { startWebVaultPresence, type WebVaultPresence } from "./vaultPresence";
@@ -28,7 +28,16 @@ import {
   type WebRoute,
   type WebVault,
 } from "./routes";
-import { ancestorPaths, findNote, firstNote, flattenNotes, loadTree, loadVaults, type WebTreeNode } from "./tree";
+import {
+  ancestorPaths,
+  findNote,
+  firstNote,
+  flattenNotes,
+  loadTree,
+  loadVaults,
+  webTreeAccessEntries,
+  type WebTreeNode,
+} from "./tree";
 import { WebSignIn } from "./WebSignIn";
 
 /**
@@ -268,10 +277,12 @@ function WebWorkspace({
     setWebPanelNote(note ? { docId: note.docId, path: note.path, title: note.label } : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [note?.docId, note?.path, note?.label]);
-  // No note, no drawer: it describes the open note.
+  // History describes the open note: with none left, it closes. Access, People
+  // and the footer (Sign out) stay reachable without a note.
   useEffect(() => {
-    if (!noteDocId) dispatchDrawer({ type: "close" });
-  }, [noteDocId]);
+    if (!noteDocId && drawer && drawerTabNeedsNote(drawer)) dispatchDrawer({ type: "close" });
+  }, [noteDocId, drawer]);
+  const accessEntries = useMemo(() => (open ? webTreeAccessEntries(open.tree) : []), [open]);
   useEffect(() => {
     if (!drawer) return;
     const onKey = (e: KeyboardEvent) => {
@@ -317,13 +328,16 @@ function WebWorkspace({
     if (window.location.pathname !== canonical) navigate(canonical, true);
   }, [open, note, route, navigate]);
 
-  if (vaultsError) return <WorkspaceMessage text={`Couldn't load your vaults: ${vaultsError}`} />;
+  const user = { name: session.user.name, email: session.user.email };
+  const toggles = (hasNote: boolean) => (
+    <NoteDrawerToggles open={drawer} hasNote={hasNote} onToggle={(tab) => dispatchDrawer({ type: "toggle", tab })} />
+  );
+  const message = (text: string) => <WorkspaceMessage text={text} user={user} onSignOut={onSignOut} />;
+  if (vaultsError) return message(`Couldn't load your vaults: ${vaultsError}`);
   if (landing.status === "loading") return <div className="booting">Loading…</div>;
-  if (landing.status === "no-vaults") {
-    return <WorkspaceMessage text="You're not a member of any vault yet. Ask a teammate to invite you." />;
-  }
-  if (landing.status === "not-found") return <WorkspaceMessage text="That vault isn't one of yours." />;
-  if (landing.status === "error") return <WorkspaceMessage text={`Couldn't load this vault: ${landing.message}`} />;
+  if (landing.status === "no-vaults") return message("You're not a member of any vault yet. Ask a teammate to invite you.");
+  if (landing.status === "not-found") return message("That vault isn't one of yours.");
+  if (landing.status === "error") return message(`Couldn't load this vault: ${landing.message}`);
 
   const { vault, tree } = landing;
   const notes = flattenNotes(tree);
@@ -344,7 +358,7 @@ function WebWorkspace({
             onOpen={(docId) => navigate(noteHref(vaultKey(vault), docId))}
           />
         </aside>
-        <main className={`main web-main${drawer && note ? " has-drawer" : ""}`}>
+        <main className={`main web-main${drawer ? " has-drawer" : ""}`}>
           <div className="editor-wrap">
             {note ? (
               <LiveNote
@@ -361,16 +375,21 @@ function WebWorkspace({
                 path={note.path}
                 notes={notes}
                 onOpenNote={(docId) => navigate(noteHref(vaultKey(vault), docId))}
-                headerTools={<NoteDrawerToggles open={drawer} onToggle={(tab) => dispatchDrawer({ type: "toggle", tab })} />}
+                headerTools={toggles(true)}
                 versionPreview={drawer === "history" ? preview : null}
               />
             ) : wantedDocId && firstNote(tree) ? null : (
-              <div className="editor-empty">
-                <p>{wantedDocId ? "This note isn't available." : "This vault has no notes yet."}</p>
+              // The same icons as beside a note's title, so the drawer (People,
+              // Access, and Sign out in its footer) is reachable with no note.
+              <div className="web-empty-note">
+                <div className="web-note-head">{toggles(false)}</div>
+                <div className="editor-empty">
+                  <p>{wantedDocId ? "This note isn't available." : "This vault has no notes yet."}</p>
+                </div>
               </div>
             )}
           </div>
-          {drawer && note && (
+          {drawer && (
             <NoteDrawer
               ready={panelsReady}
               tab={drawer}
@@ -380,11 +399,12 @@ function WebWorkspace({
                 dispatchDrawer({ type: "close" });
                 document.querySelector<HTMLButtonElement>(`[data-drawer-toggle="${was}"]`)?.focus();
               }}
-              docId={note.docId}
-              notePath={note.path}
+              docId={note?.docId ?? null}
+              notePath={note?.path ?? null}
               vaultId={vault.id}
               canManage={canManage}
-              user={{ name: session.user.name, email: session.user.email }}
+              accessEntries={accessEntries}
+              user={user}
               onSignOut={onSignOut}
             />
           )}
@@ -395,10 +415,27 @@ function WebWorkspace({
   );
 }
 
-function WorkspaceMessage({ text }: { text: string }) {
+/**
+ * A screen with no vault to open. It has no note area for the drawer, so the
+ * drawer footer's account row (with Sign out) sits under the message.
+ */
+function WorkspaceMessage({
+  text,
+  user,
+  onSignOut,
+}: {
+  text: string;
+  user: { name: string; email: string };
+  onSignOut: () => Promise<void>;
+}) {
   return (
-    <div className="web-message" role="status">
-      <p>{text}</p>
+    <div className="web-message">
+      <div className="web-message-card">
+        <p role="status">{text}</p>
+        <div className="web-drawer-foot web-message-account">
+          <DrawerAccountRow user={user} onSignOut={onSignOut} />
+        </div>
+      </div>
     </div>
   );
 }

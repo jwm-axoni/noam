@@ -15,6 +15,9 @@
 // name (a per-user deny, in the team-shared vault), and two stored versions of
 // the second note for the version-history calls.
 //
+// W5b adds a newcomer who owns a vault of their own with no notes in it, for
+// the drawer (and Sign out) with no note open.
+//
 //   DATABASE_URL=postgres://…/<scratch db> pnpm exec tsx scripts/web-e2e-seed.ts
 
 import * as Y from "yjs";
@@ -35,6 +38,7 @@ const PASSWORD = "sample-password-123";
 const WRITER_EMAIL = "writer@example.com";
 const VIEWER_EMAIL = "viewer@example.com";
 const GUEST_EMAIL = "guest@example.com";
+const NEWCOMER_EMAIL = "newcomer@example.com";
 
 const IMAGE_NOTE = {
   relPath: "Whiteboard.md",
@@ -171,6 +175,11 @@ async function main() {
     await recordVersion({ vaultId, docId: welcome.docId, content: welcome.body, cause: "idle", authorId: user.userId }),
   ];
 
+  // A vault with no notes, owned by someone who is in no other vault.
+  const newcomer = await signUp(NEWCOMER_EMAIL, PASSWORD, "Sample Newcomer");
+  const emptyOrg = await createOrg(newcomer, "Empty Vault", "empty-vault");
+  const emptyVaultId = await seedVault(emptyOrg.id, "Empty Vault");
+
   console.log(
     JSON.stringify({
       email: EMAIL,
@@ -186,6 +195,7 @@ async function main() {
       imageNote: { docId: imageDocId, relPath: IMAGE_NOTE.relPath, body: IMAGE_NOTE.body },
       blob: { id: blobId, relPath: IMAGE_REL_PATH, size: png.byteLength, sha256: createHash("sha256").update(png).digest("hex") },
       versions: { docId: welcome.docId, olderText: olderWelcome, ids: versionIds },
+      newcomer: { email: NEWCOMER_EMAIL, password: PASSWORD, userId: newcomer.userId, name: "Sample Newcomer", orgSlug: "empty-vault", vaultId: emptyVaultId },
     }),
   );
 }

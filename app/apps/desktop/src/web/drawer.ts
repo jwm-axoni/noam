@@ -34,25 +34,63 @@ export function drawerReducer(state: DrawerState, action: DrawerAction): DrawerS
   }
 }
 
+/** History describes one note; Access and People (and the footer) work without one. */
+export function drawerTabNeedsNote(tab: DrawerTab): boolean {
+  return tab === "history";
+}
+
+/** The tabs that can be chosen: all of them with a note open, else those that don't need one. */
+export function enabledDrawerTabs(hasNote: boolean): readonly DrawerTab[] {
+  return hasNote ? DRAWER_TABS : DRAWER_TABS.filter((t) => !drawerTabNeedsNote(t));
+}
+
 /**
- * Arrow keys / Home / End across the tab strip (the WAI-ARIA tabs pattern),
- * wrapping at both ends. `null` for any other key.
+ * Arrow keys / Home / End across a row of `count` items (the WAI-ARIA tabs and
+ * toolbar patterns), wrapping at both ends. `null` for any other key.
  */
-export function nextDrawerTab(current: DrawerTab, key: string): DrawerTab | null {
-  const i = DRAWER_TABS.indexOf(current);
-  const n = DRAWER_TABS.length;
+export function nextRovingIndex(current: number, count: number, key: string): number | null {
+  if (count <= 0) return null;
   switch (key) {
     case "ArrowRight":
-      return DRAWER_TABS[(i + 1) % n];
+      return (current + 1) % count;
     case "ArrowLeft":
-      return DRAWER_TABS[(i - 1 + n) % n];
+      return (current - 1 + count) % count;
     case "Home":
-      return DRAWER_TABS[0];
+      return 0;
     case "End":
-      return DRAWER_TABS[n - 1];
+      return count - 1;
     default:
       return null;
   }
+}
+
+/**
+ * The drawer's tab strip: arrow keys / Home / End over the enabled tabs only
+ * (a disabled tab is skipped, as it can't take focus). `null` for any other key.
+ */
+export function nextDrawerTab(
+  current: DrawerTab,
+  key: string,
+  enabled: readonly DrawerTab[] = DRAWER_TABS,
+): DrawerTab | null {
+  const i = enabled.indexOf(current);
+  const next = nextRovingIndex(i < 0 ? 0 : i, enabled.length, key);
+  return next === null ? null : enabled[next];
+}
+
+/**
+ * A focus trap for the full-screen (phone-width) drawer: where Tab should go
+ * instead of leaving it. `focused` is the index of the focused element among
+ * the drawer's `count` focusable ones (-1 when focus is outside it). `null`
+ * means let the browser move focus as usual.
+ */
+export function trapTabTarget(focused: number, count: number, shift: boolean): number | null {
+  if (count === 0) return null;
+  if (focused < 0) return shift ? count - 1 : 0;
+  if (shift && focused === 0) return count - 1;
+
+  if (!shift && focused === count - 1) return 0;
+  return null;
 }
 
 /**

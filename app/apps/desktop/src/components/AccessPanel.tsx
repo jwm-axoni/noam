@@ -197,6 +197,7 @@ export function AccessPanel({
   canManage,
   vaultId: vaultIdProp,
   focusId,
+  entries: entriesProp,
 }: {
   canManage: boolean;
   /**
@@ -211,6 +212,13 @@ export function AccessPanel({
    * pick another row afterwards. Absent on the desktop.
    */
   focusId?: string | null;
+  /**
+   * The items to list when the server's structure isn't loaded (it is only
+   * fetched for someone who can manage). The desktop leaves it out and reads
+   * its local tree through the sync registry; the browser build has neither,
+   * so it passes the reader's own readable tree here.
+   */
+  entries?: readonly AccessEntry[] | null;
 }) {
   const session = useStore((s) => s.session);
   const members = useStore((s) => s.members);
@@ -375,11 +383,13 @@ export function AccessPanel({
     () =>
       serverTree
         ? entriesFromServer(serverTree)
-        : entriesFromTree(tree, {
-            folderId: (path) => syncManager.registry.getFolderId(path),
-            docId: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
-          }),
-    [serverTree, tree],
+        : entriesProp
+          ? [...entriesProp]
+          : entriesFromTree(tree, {
+              folderId: (path) => syncManager.registry.getFolderId(path),
+              docId: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
+            }),
+    [serverTree, tree, entriesProp],
   );
   const resources = useMemo<Resource[]>(
     () => rowsFromEntries(entries, expanded),

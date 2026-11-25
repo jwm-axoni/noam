@@ -29,6 +29,15 @@
 //    blob from the server; pasting an image uploads it and it renders live for
 //    a second user; the version history, Access and invite calls succeed with
 //    the browser's own session cookie.
+//    W5b, the note drawer: the icons beside the title open one drawer on
+//    History / Access / People (toggle, switch, close, Esc, keyboard, toolbar
+//    arrows); Access shows the vault mode and the open note, and a plain member
+//    sees their own readable notes with the open one selected; People shows
+//    vault presence, the join code and members; History lists, previews and
+//    reverts; an access change made there reaches the guest; a no-vault user
+//    sees Sign out under the message; an empty vault still opens the drawer
+//    (History disabled) and signs out; at 390 px the drawer is full screen and
+//    traps Tab; Sign out in the footer ends the session and empties the cache.
 // Fails on any uncaught page error or console error.
 //
 // Needs the `playwright` devDependency (pinned to 1.63.0) and its Chromium:
@@ -835,6 +844,19 @@ try {
     `focus ${focused}, after arrow ${afterArrow}, back on ${focusBack}`,
   );
 
+  // The icon group is a toolbar: the arrow keys move focus between its icons.
+  await toggle(pageA, "history").focus();
+  await pageA.keyboard.press("ArrowRight");
+  const toolRight = await pageA.evaluate(() => document.activeElement?.getAttribute("data-drawer-toggle") ?? "");
+  await pageA.keyboard.press("ArrowLeft");
+  await pageA.keyboard.press("ArrowLeft");
+  const toolWrap = await pageA.evaluate(() => document.activeElement?.getAttribute("data-drawer-toggle") ?? "");
+  check(
+    "keyboard: in the icon toolbar ArrowRight moves History → Access, ArrowLeft wraps History → People (drawer stays closed)",
+    toolRight === "access" && toolWrap === "people" && (await drawer(pageA).count()) === 0,
+    `right ${toolRight}, wrap ${toolWrap}`,
+  );
+
   // People: the writer (online in this vault, on this note) and the join code.
   await toggle(pageA, "people").click();
   await drawer(pageA).waitFor({ timeout: 5000 });
@@ -894,6 +916,28 @@ try {
   const G2 = await signedInContext("G2", seed.guest.email, seed.guest.password);
   await G2.pg.waitForSelector(".web-tree .tree-row");
   check("before: the guest's tree has no Whiteboard", !(await G2.pg.locator(".web-tree .tree-row").allInnerTexts()).includes("Whiteboard"));
+  // The guest is a plain member: Access lists what they can read (not the
+  // server's full structure, which only managers fetch), on the open note.
+  await G2.pg.locator(".web-note .cm-content").first().waitFor({ timeout: 15000 });
+  const guestNote = (await G2.pg.locator(".web-note-title").innerText()).trim();
+  await toggle(G2.pg, "access").click();
+  await drawer(G2.pg).waitFor({ timeout: 10000 });
+  await G2.pg.locator(".web-drawer .access-list .access-row.sel").waitFor({ timeout: 15000 });
+  const guestAccessRows = await G2.pg.locator(".web-drawer .access-list .access-row").allInnerTexts();
+  const guestSelected = await G2.pg.locator(".web-drawer .access-list .access-row.sel").allInnerTexts();
+  const guestDrawerText = await drawer(G2.pg).innerText();
+  check(
+    "a member (not a manager) opens Access on a note they can read: it is selected, their readable notes are listed, the note hidden from them is not",
+    guestNote.length > 0 &&
+      guestSelected.length === 1 &&
+      guestSelected[0].includes(guestNote) &&
+      ["Onboarding checklist", "Welcome"].every((n) => guestAccessRows.some((r) => r.includes(n))) &&
+      !guestAccessRows.some((r) => r.includes("Whiteboard")) &&
+      !guestDrawerText.includes("Nothing synced yet"),
+    `note ${JSON.stringify(guestNote)}, selected ${JSON.stringify(guestSelected)}, rows ${JSON.stringify(guestAccessRows)}`,
+  );
+  await toggle(G2.pg, "access").click();
+  await drawer(G2.pg).waitFor({ state: "detached", timeout: 5000 });
   await pageA.goto(imageUrl, { waitUntil: "load" });
   await waitIn(pageA, "Notes from the planning session.");
   await toggle(pageA, "access").click();
@@ -931,6 +975,15 @@ try {
   watch(pageJ, "J");
   await pageJ.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
   const signUp = await call(pageJ, "POST", "/api/auth/sign-up/email", { email: "joiner@example.com", password: seed.password, name: "Sample Joiner" });
+  await pageJ.goto(`${ORIGIN}/`, { waitUntil: "load" });
+  await pageJ.locator(".web-message").waitFor({ timeout: 15000 });
+  const noVaultText = await pageJ.locator(".web-message").innerText();
+  check(
+    "a signed-in user in no vault sees the message with the drawer footer's account row and Sign out under it",
+    noVaultText.includes("not a member of any vault") &&
+      (await pageJ.locator(".web-message .web-message-account", { hasText: "Sample Joiner" }).getByRole("button", { name: "Sign out" }).count()) === 1,
+    JSON.stringify(noVaultText),
+  );
   const joined = await call(pageJ, "POST", "/api/orgs/join", { code: joinCode });
   check("a new user signs up and joins with the drawer's join code", signUp.status === 200 && joined.status === 200, `sign-up ${signUp.status}, join ${joined.status} ${JSON.stringify(joined.json)}`);
   await pageJ.goto(`${ORIGIN}/`, { waitUntil: "load" });
@@ -954,12 +1007,73 @@ try {
   await pageP.locator(".web-drawer .access-seg").first().waitFor({ timeout: 15000 });
   const box = await drawer(pageP).boundingBox();
   check("at 390 px the drawer covers the whole viewport", !!box && Math.round(box.x) === 0 && Math.round(box.width) === 390 && Math.round(box.height) === 844, JSON.stringify(box));
+  // …and traps Tab: forwards and backwards, focus never leaves it, and wraps.
+  await pageP.locator(".web-drawer .workspace-panel-close").focus();
+  const trapStops = await pageP.locator(".web-drawer").evaluate(
+    (el) =>
+      [...el.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')].filter(
+        (n) => n.tabIndex >= 0 && n.getClientRects().length > 0,
+      ).length,
+  );
+  const inDrawer = () => pageP.evaluate(() => !!document.activeElement?.closest(".web-drawer"));
+  let trapped = true;
+  for (let i = 0; i < trapStops + 3; i++) {
+    await pageP.keyboard.press("Tab");
+    if (!(await inDrawer())) trapped = false;
+  }
+  for (let i = 0; i < trapStops + 3; i++) {
+    await pageP.keyboard.press("Shift+Tab");
+    if (!(await inDrawer())) trapped = false;
+  }
+  check(`at 390 px Tab and Shift+Tab stay inside the open drawer (${trapStops} stops, each way past the end)`, trapped && trapStops > 2, `${trapStops} stops`);
   await settle(pageP);
   await pageP.locator(".web-drawer-body").evaluate((el) => el.scrollTo({ top: 0 }));
   await pageP.mouse.move(0, 0);
   await settle(pageP);
   await pageP.screenshot({ path: join(SHOTS, "w5b-built-phone.png") });
   await P.close();
+
+  // A vault with no notes: the same icons, People and the footer still open,
+  // History is disabled, and Sign out works.
+  const N = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  const pageN = await N.newPage();
+  watch(pageN, "N");
+  await pageN.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
+  await pageN.getByLabel("Email").fill(seed.newcomer.email);
+  await pageN.getByLabel("Password").fill(seed.newcomer.password);
+  await pageN.getByRole("button", { name: "Sign in" }).click();
+  await pageN.locator(".web-empty-note").waitFor({ timeout: 15000 });
+  const emptyText = await pageN.locator(".web-empty-note .editor-empty").innerText();
+  const emptyTools = await pageN.locator(".web-empty-note .web-note-tools button").evaluateAll((bs) => bs.map((b) => `${b.getAttribute("aria-label")}${b.disabled ? ":disabled" : ""}`));
+  check(
+    "a vault with no notes shows the drawer icons above its message, History disabled",
+    emptyText.includes("This vault has no notes yet.") && JSON.stringify(emptyTools) === JSON.stringify(["Version history:disabled", "Access", "People"]),
+    `${JSON.stringify(emptyText)} ${JSON.stringify(emptyTools)}`,
+  );
+  await toggle(pageN, "people").click();
+  await drawer(pageN).waitFor({ timeout: 10000 });
+  await pageN.locator(".web-drawer .join-code").waitFor({ timeout: 15000 });
+  const emptyTabs = await pageN.locator('.web-drawer [role="tab"]').evaluateAll((ts) => ts.map((t) => `${t.textContent}${t.disabled ? ":disabled" : ""}`));
+  const emptyFooter = await pageN.locator(".web-drawer-foot").innerText();
+  check(
+    "…the drawer opens there on People (History tab disabled) with the account and Sign out in its footer",
+    (await activeTab(pageN)) === "People" &&
+      JSON.stringify(emptyTabs) === JSON.stringify(["History:disabled", "Access", "People"]) &&
+      emptyFooter.includes(seed.newcomer.name) &&
+      emptyFooter.includes(seed.newcomer.email),
+    `${JSON.stringify(emptyTabs)} ${JSON.stringify(emptyFooter)}`,
+  );
+  await pageN.locator(".web-drawer-body").evaluate((el) => el.scrollTo({ top: 0 }));
+  await pageN.mouse.move(0, 0);
+  await settle(pageN);
+  await pageN.screenshot({ path: join(SHOTS, "w5b-built-empty.png") });
+  const newcomerCookie = (await N.cookies(ORIGIN)).map((c) => `${c.name}=${c.value}`).join("; ");
+  await pageN.locator(".web-drawer-foot").getByRole("button", { name: "Sign out" }).click();
+  await pageN.waitForURL(`${ORIGIN}/sign-in`, { timeout: 15000 });
+  await pageN.getByRole("button", { name: "Sign in" }).waitFor({ timeout: 15000 });
+  const newcomerAfter = await fetch(`${ORIGIN}/api/vaults`, { headers: { cookie: newcomerCookie } });
+  check("…and a user with no readable notes signs out from it: sign-in card, old cookie 401", newcomerAfter.status === 401, `status ${newcomerAfter.status}`);
+  await N.close();
 
   // Sign out from the drawer's footer: back to the sign-in card, and the old
   // session cookie no longer works.
@@ -989,7 +1103,7 @@ try {
   }
   console.log(`${results.filter((r) => r.ok).length}/${results.length} checks passed`);
   console.log(
-    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png", "w5-built-image.png", "w5b-built-access.png", "w5b-built-history.png", "w5b-built-people.png", "w5b-built-phone.png"].map((f) => join(SHOTS, f)).join(" ")}`,
+    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png", "w5-built-image.png", "w5b-built-access.png", "w5b-built-history.png", "w5b-built-people.png", "w5b-built-phone.png", "w5b-built-empty.png"].map((f) => join(SHOTS, f)).join(" ")}`,
   );
 } catch (err) {
   console.error(err);
