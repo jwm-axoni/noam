@@ -1,0 +1,210 @@
+// The web Ask panel (picked option A: a rail panel "on this page"). Every
+// decision the panel makes is here, pure, so it is testable without a DOM:
+// how a suggestion is drawn, how an Apply is planned against the live text,
+// what a refusal says, what history goes back to the server.
+//
+// The server (`POST /api/orgs/:orgId/ask`) never writes. Its suggestions are
+// exact-anchor `edit_note` edits planned together, in order, against the
+// note's text at `revision`. The panel applies them in the browser, through
+// the open editor, only while the editor's text still hashes to that
+// revision: a page that moved on since the ask is refused, never patched.
+
+import type { AskEdit, AskSuggestion, AskCitation, AskReply, AskStatus, AskHistoryTurn } from "../lib/askTypes";
+
+export type { AskEdit, AskSuggestion, AskCitation, AskReply, AskStatus, AskHistoryTurn };
+
+/** One question and what came back. */
+export interface AskTurn {
+  id: number;
+  question: string;
+  state: "asking" | "answered" | "failed";
+  reply?: AskReply;
+  error?: string;
+  /** What happened to this turn's suggested changes. */
+  changes?: "applied" | "rejected" | "stale" | "failed";
+}
+
+/** The server's caps (`ASK_MAX_QUESTION_CHARS`, 12 history turns). */
+export const ASK_MAX_QUESTION_CHARS = 4000;
+export const ASK_MAX_HISTORY_TURNS = 12;
+
+/**
+ * What earlier turns go back as `history`: the answered ones only, newest last,
+ * at most 12 entries, each cut to the server's per-turn limit, starting with a
+ * user turn (the server drops a leading assistant turn anyway).
+ */
+export function historyFor(turns: readonly AskTurn[]): AskHistoryTurn[] {
+  const out: AskHistoryTurn[] = [];
+  for (const t of turns) {
+    if (t.state !== "answered" || !t.reply) continue;
+    out.push({ role: "user", content: t.question.slice(0, ASK_MAX_QUESTION_CHARS) });
+    out.push({ role: "assistant", content: t.reply.answer.slice(0, ASK_MAX_QUESTION_CHARS) });
+  }
+  return out.slice(-ASK_MAX_HISTORY_TURNS);
+}
+
+/** A text change, relative to the text as left by the ops before it. */
+export interface TextOp {
+  index: number;
+  deleteLength: number;
+  insert: string;
+}
+
+function anchorOf(edit: AskEdit): string {
+  return edit.type === "replace" || edit.type === "delete" ? edit.find : edit.anchor;
+}
+
+function occurrences(haystack: string, needle: string): number[] {
+  const out: number[] = [];
+  let from = 0;
+  for (;;) {
+    const i = haystack.indexOf(needle, from);
+    if (i === -1) return out;
+    out.push(i);
+    from = i + needle.length;
+  }
+}
+
+/**
+ * The server's `planEdits`, ported: each edit matched in the text as left by
+ * the previous ones, an anchor found EXACTLY once unless `all`. Null when any
+ * edit no longer fits (the panel then refuses the whole Apply).
+ */
+export function planAskEdits(current: string, edits: readonly AskEdit[]): TextOp[] | null {
+  if (edits.length === 0) return null;
+  const ops: TextOp[] = [];
+  let text = current;
+  for (const edit of edits) {
+    const anchor = anchorOf(edit);
+    if (typeof anchor !== "string" || anchor.length === 0) return null;
+    const hits = occurrences(text, anchor);
+    const all = (edit.type === "replace" || edit.type === "delete") && edit.all === true;
+    if (hits.length === 0 || (hits.length > 1 && !all)) return null;
+    const targets = all ? hits : [hits[0]];
+    for (const at of [...targets].reverse()) {
+      let op: TextOp;
+      switch (edit.type) {
+        case "replace":
+          op = { index: at, deleteLength: anchor.length, insert: edit.replace };
+          break;
+        case "delete":
+          op = { index: at, deleteLength: anchor.length, insert: "" };
+          break;
+        case "insert_before":
+          op = { index: at, deleteLength: 0, insert: edit.text };
+          break;
+        case "insert_after":
+          op = { index: at + anchor.length, deleteLength: 0, insert: edit.text };
+          break;
+      }
+      ops.push(op);
+      text = text.slice(0, op.index) + op.insert + text.slice(op.index + op.deleteLength);
+    }
+  }
+  return ops;
+}
+
+/** The text after `ops` (each relative to the text before it). */
+export function applyOps(text: string, ops: readonly TextOp[]): string {
+  let out = text;
+  for (const op of ops) out = out.slice(0, op.index) + op.insert + out.slice(op.index + op.deleteLength);
+  return out;
+}
+
+/** What one suggestion shows: the text it removes and the text it adds. */
+export function suggestionDiff(edit: AskEdit): { before: string; after: string } {
+  switch (edit.type) {
+    case "replace":
+      return { before: edit.find, after: edit.replace };
+    case "delete":
+      return { before: edit.find, after: "" };
+    case "insert_before":
+    case "insert_after":
+      return { before: "", after: edit.text };
+  }
+}
+
+/**
+ * Why an Apply can't go ahead, in plain words, or null when it can.
+ * `liveRevision` is the sha256 of the editor's text right now.
+ */
+export function applyRefusal(input: {
+  editable: boolean;
+  sameNote: boolean;
+  liveRevision: string;
+  suggestions: readonly AskSuggestion[];
+  planned: boolean;
+}): string | null {
+  if (!input.sameNote) return "Open this page again to apply these changes.";
+  if (!input.editable) return "You can read this page but not edit it, so these changes can't be applied.";
+  if (input.suggestions.some((s) => s.revision !== input.liveRevision) || !input.planned) {
+    return "This page changed after Claude read it. Ask again to get changes for the current text.";
+  }
+  return null;
+}
+
+/** Why there are no suggestions although the person asked for an edit. */
+export function withheldMessage(reason: AskReply["suggestionsWithheld"]): string | null {
+  switch (reason) {
+    case "managed_taint":
+      return "Claude read protected pages from another space for this answer, so it can't suggest edits here.";
+    case "open_note_served_approved_text":
+      return "Claude answered from this page's approved version, so it can't suggest edits to the current draft.";
+    default:
+      return null;
+  }
+}
+
+/** A refused or failed ask, in plain words. `code` is the server's `error`. */
+export function askErrorMessage(status: number, code: string | undefined, reason?: string): string {
+  switch (code) {
+    case "rate_limited":
+      return "You've asked a lot in the last minute. Wait a moment and try again.";
+    case "ask_not_configured":
+      return "Ask isn't set up on this server yet.";
+    case "egress_blocked":
+      return reason === "model_not_approved"
+        ? "Your organization's AI rules don't allow the model Ask uses."
+        : "This page is in a protected space that Ask's model may not read.";
+    case "no_access":
+      return "You don't have access to this page.";
+    case "stale_hidden":
+      return "This page is out of date and hidden from AI answers until someone reviews it.";
+    case "note_not_found":
+    case "vault_not_found":
+      return "This page isn't available any more.";
+    case "question_too_long":
+      return "That question is too long. Shorten it and try again.";
+    case "ask_refused":
+      return "Claude declined to answer that.";
+    case "ask_provider_error":
+      return "Claude couldn't be reached. Try again in a moment.";
+    case "not_a_member":
+      return "You're not a member of this vault.";
+  }
+  if (status === 0) return "Couldn't reach the server. Check your connection.";
+  return "Something went wrong. Try again.";
+}
+
+/** The panel's note when Ask can't be used here at all, or null when it can. */
+export function statusMessage(status: AskStatus | null): string | null {
+  if (!status) return null;
+  if (!status.configured) return "Ask isn't set up on this server yet. An administrator turns it on with an Anthropic API key.";
+  if (!status.allowed) return "Your organization's AI rules don't allow the model Ask uses.";
+  return null;
+}
+
+/** `**bold**` in an answer, the one emphasis drawn; everything else stays text. */
+export function boldParts(text: string): { text: string; bold: boolean }[] {
+  const out: { text: string; bold: boolean }[] = [];
+  const re = /\*\*([^*\n]+)\*\*/g;
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const at = m.index ?? 0;
+    if (at > last) out.push({ text: text.slice(last, at), bold: false });
+    out.push({ text: m[1], bold: true });
+    last = at + m[0].length;
+  }
+  if (last < text.length) out.push({ text: text.slice(last), bold: false });
+  return out;
+}

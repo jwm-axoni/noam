@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { Compartment } from "@codemirror/state";
+import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { ChangeSet, Compartment } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
@@ -82,6 +82,7 @@ export function LiveNote({
   onOpenNote,
   propertiesMode = "visible",
   versionPreview,
+  editHandle,
 }: {
   api: ApiClient;
   cache: DocCacheBackend;
@@ -110,6 +111,12 @@ export function LiveNote({
    * unbound, as the desktop editor's version-preview overlay. Null: none.
    */
   versionPreview?: { content: string; label: string } | null;
+  /**
+   * Filled with this note's bound editor while there is one, so the Ask panel
+   * can apply accepted suggestions as ONE ordinary editor transaction (Yjs
+   * undo, live sync); null while the note is read-only or not loaded.
+   */
+  editHandle?: MutableRefObject<LiveEditHandle | null>;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<NoteLoadState>("loading");
@@ -122,6 +129,8 @@ export function LiveNote({
   // The bound editor and its editability compartment, so a grant change can
   // lock it SYNCHRONOUSLY from the provider callback, before React re-renders:
   // no keystroke can slip in between a server kick and the next commit.
+  const editHandleRef = useRef(editHandle);
+  editHandleRef.current = editHandle;
   const liveView = useRef<{ view: EditorView; editable: Compartment } | null>(null);
   const grantRef = useRef<WebGrant>("unknown");
   const applyGrant = (g: WebGrant) => {
@@ -316,6 +325,21 @@ export function LiveNote({
         parent: host,
       });
       liveView.current = { view, editable };
+      const handle: LiveEditHandle = {
+        docId,
+        text: () => view.state.doc.toString(),
+        editable: () => grantEditable(grantRef.current),
+        apply: (ops) => {
+          let changes = ChangeSet.empty(view.state.doc.length);
+          for (const op of ops) {
+            changes = changes.compose(
+              ChangeSet.of({ from: op.index, to: op.index + op.deleteLength, insert: op.insert }, changes.newLength),
+            );
+          }
+          view.dispatch({ changes, userEvent: "input.ask" });
+        },
+      };
+      if (editHandleRef.current) editHandleRef.current.current = handle;
       current = view;
       currentView.current = view;
       refreshTitles.current = () => {
@@ -328,6 +352,7 @@ export function LiveNote({
         redrawEmbeds.current = () => {};
         refreshTitles.current = () => {};
         liveView.current = null;
+        if (editHandleRef.current?.current === handle) editHandleRef.current.current = null;
         view.destroy();
         // No caret left behind for peers once this view is gone (a downgrade).
         awareness.setLocalStateField("cursor", null);
@@ -445,4 +470,14 @@ function VersionPreview({
       </span>
     </div>
   );
+}
+
+/** The open note's bound editor, as the Ask panel uses it. */
+export interface LiveEditHandle {
+  docId: string;
+  /** The editor's text now (equal to the Y.Text's). */
+  text: () => string;
+  editable: () => boolean;
+  /** Apply sequential ops (each relative to the text after the previous) as one transaction. */
+  apply: (ops: readonly { index: number; deleteLength: number; insert: string }[]) => void;
 }

@@ -17,6 +17,7 @@ import {
   trapTabTarget,
   type DrawerTab,
 } from "./drawer";
+import { ICON } from "./WebChrome";
 
 /** The Access panel's own shield (`AccessPanel` ICON.shield), at tab size. */
 const SHIELD = (
@@ -30,6 +31,7 @@ export const DRAWER_TAB_ICON: Record<DrawerTab, ReactNode> = {
   history: panelRegistry.history.icon,
   access: SHIELD,
   people: panelRegistry.presence.icon,
+  ask: ICON.sparkle,
 };
 
 export const DRAWER_PANEL_ID = "web-drawer-panel";
@@ -97,6 +99,7 @@ export const DRAWER_TAB_TITLE: Record<DrawerTab, string> = {
   history: "Version history",
   access: DRAWER_TAB_LABEL.access,
   people: DRAWER_TAB_LABEL.people,
+  ask: DRAWER_TAB_LABEL.ask,
 };
 
 /**
@@ -113,6 +116,7 @@ export function NoteDrawer({
   vaultId,
   canManage,
   accessEntries,
+  ask,
 }: {
   /** The store has been bound to this vault (role known); the panels wait for it. */
   ready: boolean;
@@ -125,6 +129,8 @@ export function NoteDrawer({
   canManage: boolean;
   /** The reader's own tree, for Access when the server's structure isn't fetched (non-managers). */
   accessEntries: readonly AccessEntry[];
+  /** The Ask tab's panel (it needs no store binding, so it shows before `ready`). */
+  ask?: ReactNode;
 }) {
   const asideRef = useRef<HTMLElement>(null);
   const headingId = `web-drawer-title-${tab}`;
@@ -159,7 +165,15 @@ export function NoteDrawer({
     >
       <header className="web-drawer-head">
         <h2 className="web-drawer-title" id={headingId} tabIndex={-1}>
-          {DRAWER_TAB_TITLE[tab]}
+          {tab === "ask" ? (
+            <>
+              <span className="web-drawer-title-icon">{ICON.sparkle}</span>
+              Ask
+              {docId && <span className="web-drawer-title-sub"> · on this page</span>}
+            </>
+          ) : (
+            DRAWER_TAB_TITLE[tab]
+          )}
         </h2>
         <button type="button" className="icon-btn web-drawer-close" aria-label="Close" title="Close (Esc)" onClick={onClose}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -168,7 +182,8 @@ export function NoteDrawer({
         </button>
       </header>
       <div className="web-drawer-body" id={DRAWER_PANEL_ID} role="region" aria-labelledby={headingId}>
-        {!ready && <div className="muted version-panel-empty">Loading…</div>}
+        {tab === "ask" && ask}
+        {!ready && tab !== "ask" && <div className="muted version-panel-empty">Loading…</div>}
         {ready && tab === "history" && docId && <HistoryTab key={docId} docId={docId} onClose={onClose} />}
         {ready && tab === "access" && (
           <AccessPanel

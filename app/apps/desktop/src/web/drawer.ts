@@ -1,15 +1,16 @@
 // The browser build's note drawer: an icon rail on the right edge (History,
-// Access, People) and one slim panel beside it for the tool that is open.
+// Access, People, Ask) and one slim panel beside it for the tool that is open.
 // Pure state so the open/close rules are testable without a DOM.
 
-export type DrawerTab = "history" | "access" | "people";
+export type DrawerTab = "history" | "access" | "people" | "ask";
 
-export const DRAWER_TABS: readonly DrawerTab[] = ["history", "access", "people"];
+export const DRAWER_TABS: readonly DrawerTab[] = ["history", "access", "people", "ask"];
 
 export const DRAWER_TAB_LABEL: Record<DrawerTab, string> = {
   history: "History",
   access: "Access",
   people: "People",
+  ask: "Ask",
 };
 
 /** At most one drawer, on one tab. `null` = closed. */
@@ -34,7 +35,7 @@ export function drawerReducer(state: DrawerState, action: DrawerAction): DrawerS
   }
 }
 
-/** History describes one note; Access and People (and the footer) work without one. */
+/** History describes one note; Access, People and Ask (and the footer) work without one. */
 export function drawerTabNeedsNote(tab: DrawerTab): boolean {
   return tab === "history";
 }

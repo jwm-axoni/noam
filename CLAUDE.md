@@ -383,6 +383,17 @@ Both send the draft's `expectedRevision`. A draft or source the viewer cannot re
 readable. The page re-reads every 3 s while a request is queued or running. Every decision is in the
 pure `factoryReviewModel.ts`. Browser proof: `scripts/web-e2e-factory.mjs` (review seed + a factory
 created over HTTP, with `FACTORY_WORKER=on`).
+**Ask** (picked option A, a rail panel "on this page") is the note rail's fourth tool (`AskPanel.tsx`). It
+reads `GET /api/orgs/:orgId/ask/status` (not set up / model not allowed → a plain notice, box disabled) and
+sends `POST …/ask` with the open `docId` and the earlier answered turns as `history`. Answers are text
+(`[[wikilinks]]` open notes, `**bold**` only); other pages it read are chips. Suggested changes are a
+numbered word-level diff (`DiffText`), and Apply is ALL of them as ONE editor transaction through
+`LiveNote`'s `editHandle` (so Yjs undo and live sync), only while the editor is editable and its text's
+sha256 still equals every suggestion's `revision` and the edits still plan (`planAskEdits`, the server's
+`planEdits` ported); otherwise it is refused in plain words and nothing is written. One conversation per
+page while the panel is mounted. Every decision is in the pure `askModel.ts`. Browser proof:
+`scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
+no model key, with suggestions planned against the note's real live revision).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same

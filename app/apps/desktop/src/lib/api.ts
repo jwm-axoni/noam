@@ -1,3 +1,4 @@
+import type { AskHistoryTurn, AskReply, AskStatus } from "./askTypes";
 import type { FactorySummary, NoteListPage, NoteListQuery, SidebarPrefs, TeamRow, TypeCount } from "./sidebarTypes";
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
@@ -1283,6 +1284,34 @@ export class ApiClient {
       `/api/vaults/${encodeURIComponent(vaultId)}/search?${params}`,
     );
     return { items: Array.isArray(data?.items) ? data.items : [], nextCursor: data?.nextCursor ?? null, total: Number(data?.total ?? 0) };
+  }
+
+  /** Whether this server's web Ask is on, and allowed for this org. */
+  async askStatus(organizationId: string): Promise<AskStatus> {
+    const { data } = await this.request<AskStatus>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/ask/status`);
+    return { configured: !!data?.configured, model: data?.model ?? null, allowed: !!data?.allowed };
+  }
+
+  /**
+   * Ask the org's model about this vault (and the open note). The server never
+   * writes; `suggestions` are edits for the caller to apply. Refusals are
+   * `ApiError`s whose body carries `error` (and `reason` for egress).
+   */
+  async ask(
+    organizationId: string,
+    body: { question: string; vaultId: string; docId?: string; history?: AskHistoryTurn[] },
+  ): Promise<AskReply> {
+    const { data } = await this.request<AskReply>("POST", `/api/orgs/${encodeURIComponent(organizationId)}/ask`, {
+      body,
+      timeoutMs: 120_000,
+    });
+    return {
+      answer: typeof data?.answer === "string" ? data.answer : "",
+      model: data?.model ?? "",
+      citations: Array.isArray(data?.citations) ? data.citations : [],
+      ...(Array.isArray(data?.suggestions) ? { suggestions: data.suggestions } : {}),
+      ...(data?.suggestionsWithheld ? { suggestionsWithheld: data.suggestionsWithheld } : {}),
+    };
   }
 
   /** The caller's own sidebar layout in this org. */
