@@ -286,7 +286,14 @@ export function FactoryReviewPage({
     setTrace((prev) => (prev && prev.id === requestId ? prev : { id: requestId, load: { status: "loading" } }));
     api.getFactoryTrace(f.id, requestId).then(
       (t) => mine === seq.current && setTrace({ id: requestId, load: { status: "ready", value: t } }),
-      () => mine === seq.current && setTrace({ id: requestId, load: { status: "error", message: "Couldn't load this request." } }),
+      // A failed re-read keeps what is on screen (and any pending-publish polling).
+      () =>
+        mine === seq.current &&
+        setTrace((prev) =>
+          prev && prev.id === requestId && prev.load.status === "ready"
+            ? prev
+            : { id: requestId, load: { status: "error", message: "Couldn't load this request." } },
+        ),
     );
   }, [api, f, requestId, rowKey, tick]);
 
@@ -296,6 +303,9 @@ export function FactoryReviewPage({
   const receipt = trace && trace.id === requestId && trace.load.status === "ready" ? trace.load.value.receipt : null;
   const pending = !!receipt && receipt.status !== "published";
   const wasPending = useRef(false);
+  useEffect(() => {
+    wasPending.current = false;
+  }, [requestId]);
   useEffect(() => {
     if (!pending) return;
     const t = window.setInterval(() => setTick((x) => x + 1), 3000);
