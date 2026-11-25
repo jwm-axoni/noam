@@ -362,6 +362,8 @@ function WebWorkspace({
       });
       return;
     }
+    // Forget it, so a later click on the same note (shared since) re-reads again.
+    refreshedFor.current = null;
     navigate(home, true);
     // reloadTree is a fresh closure each render; the inputs above decide.
     // eslint-disable-next-line react-hooks/exhaustive-deps
