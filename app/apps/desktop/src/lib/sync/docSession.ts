@@ -18,7 +18,7 @@ import type { NoteLastEdited, SessionInfo } from "../api";
 import * as ipc from "../ipc";
 import { markOnce } from "../perf";
 import { api } from "../auth/authManager";
-import { colorForUser, presenceUser, type PresenceUser } from "../presence/color";
+import { colorForUser, presenceUser, withParticipantIdentity, type PresenceUser } from "../presence/color";
 import { PresenceRoster, hasEvents, type PresenceFrame, type RosterEvents } from "../presence/roster";
 import type { ActivityStatus } from "../prefs";
 import { toast } from "../toast";
@@ -2876,14 +2876,7 @@ export class SyncManager implements InboundHost {
   private localPresenceUser(): PresenceUser | null {
     if (!this.presence) return null;
     const base = presenceUser(this.presence.id, this.presence.name, this.status);
-    const identity = this.participantIdentity;
-    if (!identity) return base;
-    return {
-      ...base,
-      participantId: identity.participantId,
-      name: identity.name,
-      color: identity.color,
-    };
+    return withParticipantIdentity(base, this.participantIdentity);
   }
 
   /** Fold an incoming teammate presence update into the roster and notify the UI. */

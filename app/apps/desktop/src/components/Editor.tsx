@@ -10,8 +10,7 @@ import { WORKSPACE_RESIZE_EVENT } from "../layout/types";
 import { Compartment, EditorState } from "@codemirror/state";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import { remoteCursors, type RemoteUserFields } from "../lib/editor/remoteCursors";
-import { directoryFor } from "../lib/presence/participants";
-import { presenceV1Enabled } from "../lib/presence/flag";
+import { resolveRemoteIdentity } from "../lib/presence/participants";
 import type { Awareness } from "y-protocols/awareness";
 import {
   createEditorState,
@@ -94,9 +93,7 @@ function resolveRemoteUser(
   user: RemoteUserFields,
   fallbackColor = "#30bced",
 ): { name: string; color: string } {
-  const asserted = { name: user.name || "Someone", color: user.color ?? fallbackColor };
-  if (!presenceV1Enabled()) return asserted;
-  return directoryFor(useStore.getState().participants).resolve(user.participantId, asserted);
+  return resolveRemoteIdentity(useStore.getState().participants, user, fallbackColor);
 }
 
 /** Derive the unique peers currently present in a doc from awareness states. */

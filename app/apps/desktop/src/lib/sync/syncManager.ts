@@ -97,7 +97,19 @@ export interface DocSyncOptions {
   settleDelayMs?: number;
   /** Injected in tests (Node lacks a global WebSocket the provider likes). */
   webSocketPolyfill?: unknown;
+  /**
+   * Fired when the SERVER has put this doc's grant in question and a re-mint
+   * is about to decide it again: an in-band kick (`disconnectDoc` after a share
+   * change), a refused token, or `refreshAccess()` (an ACL announcement). Not
+   * fired for a plain network loss (the provider's own reconnect) or the
+   * client's own TTL refresh. The browser uses it to stop accepting keystrokes
+   * until the re-mint answers; the desktop does not pass it.
+   */
+  onAccessRecheck?: (reason: AccessRecheckReason) => void;
 }
+
+/** Why {@link DocSyncOptions.onAccessRecheck} fired. */
+export type AccessRecheckReason = "kick" | "auth-failed" | "acl-changed";
 
 /** Decode a JWT's `exp` (seconds since epoch) without verifying the signature. */
 export function jwtExpSeconds(token: string): number | null {
@@ -167,6 +179,7 @@ export class DocSync {
   private readonly onStatus?: (status: SyncStatus) => void;
   private readonly onPending?: (pending: boolean) => void;
   private readonly onFlushed?: () => void;
+  private readonly onAccessRecheck?: (reason: AccessRecheckReason) => void;
   private readonly settleDelayMs: number;
   private readonly refresher: TokenRefreshScheduler;
 
@@ -200,6 +213,7 @@ export class DocSync {
     this.onStatus = opts.onStatus;
     this.onPending = opts.onPending;
     this.onFlushed = opts.onFlushed;
+    this.onAccessRecheck = opts.onAccessRecheck;
     this.settleDelayMs = opts.settleDelayMs ?? 700;
 
     const wsUrl = opts.wsUrl ?? deriveWsUrl(this.api.getBaseUrl());
@@ -227,6 +241,7 @@ export class DocSync {
         // socket can cycle. That spins the CPU, floods the server log, and — since
         // each lap flips status error→connecting→error — strobes the sync badge.
         if (!this.destroyed && !isTerminalSyncStatus(this._status)) {
+          this.onAccessRecheck?.("auth-failed");
           this.setStatus("error");
           this.scheduleAuthRetry();
         }
@@ -265,6 +280,7 @@ export class DocSync {
         }
         const ws = this.provider.configuration.websocketProvider?.webSocket;
         if (event.code === 1000 && ws && ws.readyState === ws.OPEN) {
+          this.onAccessRecheck?.("kick");
           this.reconnectWithFreshToken();
         }
       },
@@ -501,6 +517,7 @@ export class DocSync {
    * signals an ACL change. Uses the same proven path as the expiry refresher.
    */
   refreshAccess(): void {
+    if (!this.destroyed && !isTerminalSyncStatus(this._status)) this.onAccessRecheck?.("acl-changed");
     this.reconnectWithFreshToken();
   }
 

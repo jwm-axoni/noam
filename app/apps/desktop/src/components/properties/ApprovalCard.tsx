@@ -123,6 +123,11 @@ export function ApprovalCard({
   docRef.current = docId;
   const getTextRef = useRef(getText);
   getTextRef.current = getText;
+  // "View approved" request token: bumped by every click, by a note switch and
+  // by unmount. A response whose token is no longer current belongs to a card
+  // or a note that is gone, and must not paint the overlay (a late answer used
+  // to write a stale `versionPreview` over whatever the editor showed next).
+  const viewRequest = useRef(0);
 
   const refresh = useCallback(async () => {
     try {
@@ -144,8 +149,12 @@ export function ApprovalCard({
     setStatus(null);
     setError(null);
     void refresh();
-    // Leaving the note (or closing the panel) must drop the read-only overlay.
-    return hidePreview;
+    // Leaving the note (or closing the panel) must drop the read-only overlay,
+    // and any "View approved" still in flight for it.
+    return () => {
+      viewRequest.current++;
+      hidePreview();
+    };
   }, [refresh, hidePreview]);
 
   // Hash of the editor's text, settled for a beat so typing does not re-hash
@@ -193,9 +202,10 @@ export function ApprovalCard({
       return;
     }
     setError(null);
+    const token = ++viewRequest.current;
     try {
       const full = await api.getNoteApproval(docId, { content: true });
-      if (docRef.current !== docId) return;
+      if (viewRequest.current !== token || docRef.current !== docId) return;
       setStatus(full);
       if (full.content == null || full.approvedRevision == null) return;
       useStore.setState({
@@ -206,6 +216,7 @@ export function ApprovalCard({
         },
       });
     } catch (e) {
+      if (viewRequest.current !== token) return;
       setError(e instanceof Error ? e.message : String(e));
     }
   };

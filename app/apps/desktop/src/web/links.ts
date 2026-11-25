@@ -1,6 +1,6 @@
-// Link activation for the browser's read-only note. Pure: no DOM, so every
+// Link activation for the browser's note view. Pure: no DOM, so every
 // decision (which scheme may leave the app, which note a link names) is
-// unit-tested in Node. `ReadOnlyNote` wires the results to `window.open` and
+// unit-tested in Node. `LiveNote` wires the results to `window.open` and
 // the web router.
 
 import type { NoteTitle } from "../lib/ipc";
