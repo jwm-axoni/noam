@@ -223,6 +223,13 @@ try {
   await expand(page, "Folders");
   await page.locator(".web-tree .tree-row", { hasText: "Welcome" }).waitFor({ timeout: 10000 });
   check("Folders holds the vault tree", true);
+  {
+    const hr = page.locator(".web-tree .tree-row", { hasText: /^HR$/ }).first();
+    if (await hr.count()) await hr.click();
+    await page.waitForTimeout(300);
+    const idx = await page.locator(".web-tree .tree-row", { hasText: "_Index" }).count();
+    check("the tree leaves out the generated index page", idx === 0, `${idx} rows`);
+  }
 
   // ── From the Inbox, picking a list goes where the list shows ─────────────
   await row(page, "Inbox").click();
