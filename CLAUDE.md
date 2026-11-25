@@ -277,6 +277,12 @@ lives in `lib/editor/ofm/` — note the node names `OfmComment*`, because `@leze
 (`ofm/hashtag.ts`) and Rust's `TAG_RE` (`parse.rs`) are ONE contract: change one, change both, or a
 tag becomes visible but unsearchable.
 
+The **page editor** (S2b, `lib/editor/pageEditor.ts` + the pure `pageBlocks.ts`) hides block `^id`s at
+LINE scope, draws hover handles (grip + "+") over the S2a block model, and moves a block as ONE transaction
+(`planBlockMove`, re-parsed before it is applied; Ctrl/Cmd+Shift+Alt+Arrow moves by keyboard). The "/" menu's
+Insert block section (`insertMenu.ts`) writes plain Markdown; `fileCard.ts` and `relatedRecords.ts` are the
+attachment card and the ```` ```noam-related ```` view. Below 700 px there is no hover gutter.
+
 Above the body sit two more block decorations, both React inside a CM6 widget (`lib/editor/noteHeader.ts`;
 `updateDOM` returns **true** so the host node — and the focused `<input>` — survives a remote keystroke,
 and the title widget's `eq()` compares only `{path, readOnly, hasFrontmatter, mode}`, never doc content):
@@ -413,7 +419,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (keyset cursor), `resolve-link?name=` (path → basename → title, case-insensitive, like `index.rs`) and
   `POST knowledge/query` (MCP `query_knowledge` input via `parseKnowledgeArgs` + `createKnowledgeQuery`).
   Each resolves `listReadableDocsInVault` FIRST and computes every row, count and link target over it;
-  an unreadable note's backlinks are 404. Tags are frontmatter `tags` only (inline `#tags` are not
+  an unreadable note's backlinks are 404. `notes/:docId/related?relation=&columns=` feeds the page
+  editor's related records view (S2b): the note's typed `noam_relationships` edges of one relation, each
+  target only if readable (else absent), with up to two frontmatter properties and approval status.
+  Tags are frontmatter `tags` only (inline `#tags` are not
   indexed server-side); no tasks endpoint (the server has no task index). Every list is capped.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
@@ -428,7 +437,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   frame; only a HUMAN deactivation broadcasts it), and marks the disconnect frame `gone: true`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note` (19; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request` (22; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -477,6 +486,82 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `lib/approval/approvalCard.ts`), shown only for a synced note of a signed-in user. "Approve this
   revision" sends the sha256 of the text in the editor as `expectedRevision`; "View approved" reuses the
   version-preview overlay (`versionPreview` with a `label`).
+- `factory/` + `http/routes/factories.ts` — **factories** (migration 034): a repeatable server-side job
+  (e.g. a weekly project update) a team submits, inspects, maintains and improves, with no client
+  connected. Tables: `factories` (org, vault, name, `owner_user_id`, status `active|paused`,
+  `output_folder_id`), `factory_recipes` (versioned; an UPDATE trigger makes a published version
+  immutable; `source_selector` = a `query_knowledge` query without `vaultId` and/or explicit `docIds`,
+  validated at publish by `selector.ts` through `parseKnowledgeArgs`; `output_template`; `generator`),
+  `factory_recipe_pins` (the NEWEST row is the pin; rollback = a new row naming an older version, kind
+  `rollback`; v1 auto-pins, later versions only with `pin: true` or `POST …/pin`), `factory_requests`
+  (the queue: `submitted_via ui|mcp|api`, `inputs`, status `queued|running|draft_ready|approved|rejected|
+  failed|cancelled`, unique `(factory_id, submitted_by, idempotency_key)` so a key is per submitter,
+  the lease, and `attempt_count` as the fencing token), `factory_attempts` (one per try: worker id, lease, recipe version, step
+  `claimed → sources_read → draft_written`), `factory_sources` (per attempt: doc id, path, title,
+  `revision` = sha256 like `read_note`, approval status + approved revision AT READ TIME, and whether the
+  approved or live text was used), `factory_drafts` (UNIQUE per request), `factory_reviews` (UNIQUE per
+  request, with the `draft_revision` seen), `factory_receipts` (UNIQUE per request; note id, revision,
+  recipe version, frozen sources; `pending → published`), `factory_eval_cases` (a rejected draft +
+  reason + expected properties `mustInclude/mustNotInclude/differsFromRejected/minSources/maxChars`),
+  `factory_eval_runs`/`factory_eval_results`. **Worker** (`worker.ts`, `FACTORY_WORKER`): claims the
+  oldest claimable request (queued, or running with an EXPIRED lease, in an ACTIVE factory, attempts
+  left) with `FOR UPDATE SKIP LOCKED`, binds the pin at the FIRST claim, heartbeats the lease; every
+  write re-checks `status='running' AND attempt_count AND lease_owner` under the row lock, so a worker
+  that lost its lease writes nothing. A paused factory's requests stay queued; a running attempt stops
+  at the draft write (attempt `paused`, request re-queued, budget refunded). **Sources are read AS THE
+  FACTORY OWNER** (`sources.ts`: the knowledge query's actor is the owner, then
+  `effectivePermission(owner, docId)` per doc, explicit ids included; unreadable → skipped and
+  counted; the output folder is excluded from query results, and `maxSources` counts ELIGIBLE sources,
+  so the query keeps paging past prior outputs until the cap is filled or it runs out; an explicit id
+  outside the factory's vault is skipped). The generation step is a
+  `FactoryGenerator` (`generator.ts`; `id`, `model: string | null`, `generate`); the only one shipped is
+  the deterministic `builtin:assemble` (template placeholders `factory/date/week/instructions/
+  source_count/sources/links/inputs.<key>`, approved-text excerpts, wikilinks); a generator naming a
+  model is refused by `assertEgressAllowed` (TODO S3c); an unknown generator id is 400
+  `unknown_generator` at publish. **Review** (`review.ts`) is HTTP only:
+  `expectedRevision` must equal the draft's (409 `revision_conflict` + `currentRevision`); approve writes
+  review + `notes` row (created through `canCreateIn` AS THE REVIEWER, who is `created_by`) + pending
+  receipt in one transaction, then the body through the doc writer; a second approve is 409
+  `already_reviewed`; a crash before the body lands is finished by the worker's publication sweep.
+  Both paths run `finishPublication`, which holds `pg_advisory_xact_lock` on the note id plus a row lock
+  on the receipt through the body read, the body write and `pending → published`, so two INSTANCES
+  cannot both write the body (the doc writer's own lock is per process); inside it the body is written
+  only into a still-empty note, and the sweep skips receipts younger than
+  `PUBLICATION_SWEEP_GRACE_SECONDS` (30). With `FACTORY_WORKER=off` on every instance nothing sweeps,
+  so a pending receipt stays pending. **Borrowed access is closed off**: a factory is owned by the
+  admin/owner who CREATES it (`ownerUserId` naming anyone else is 400 `invalid_owner`), and only the
+  factory owner may publish a recipe, pin or roll back (403 `not_factory_owner`), since those decide
+  what it reads as them. A draft's content (trace over HTTP and MCP `get_factory_request`) and an eval
+  run's output are returned only to a viewer who can read EVERY source behind them, else `content:
+  null` with `restricted: true`; approving AND rejecting need the same (403 `sources_restricted`).
+  Eval expectations are a substring oracle over the owner's reads, so saving a case and running cases
+  need it too (403 `sources_restricted`, the run checks once before generating), listing cases
+  returns a case the caller cannot read every source of as `{ id, restricted: true }` only (an eval run
+  checks those original sources too, not only the ones it reads), a review's `reason` follows the draft's
+  gate in the trace, and a case whose
+  sources the caller cannot read mid-run returns only `{ caseId, restricted: true }` with the run's
+  totals `null`. Every-source checks FAIL CLOSED: `factory_attempts.source_count` is written in the
+  same transaction as the attempt's `factory_sources` rows, and `store.ts attemptSources` /
+  `sourceIdsIfComplete` treat a draft whose visible rows do not match it (or a NULL count) as
+  restricted; the trace reads attempts, sources, draft, review and receipt in one REPEATABLE READ
+  snapshot. Publication's empty-note check and insert are one `editContent` plan under the doc
+  writer's per-doc lock, and `factory_receipts.body_written` is false when a human edit landed first.
+  It passes `durable: true`, so when the note is open live on this instance the doc writer itself
+  appends what the live doc holds that `doc_updates` lacks before returning (Hocuspocus's `onChange`
+  persist is never awaited), and a receipt only turns `published` once the body is stored.
+  The recipe immutability trigger lets through only the FK's `published_by -> NULL` (account delete).
+  `GET …/:id/requests` shows every request's `inputs` to anyone who can view the factory, so
+  submitters see each other's inputs (user text, not source text).
+  Who: CREATE + pause/resume = org owner/admin; RECIPES/PIN = the factory owner; REVIEW (review, eval
+  cases, eval runs) = factory owner + org owner/admin; SUBMIT/VIEW = any member who can read the output
+  folder (plus, for an agent token, scope on it). Anyone who may not view a factory gets 404 on every
+  `:id` route, including review and eval routes. Routes:
+  `POST/GET /api/factories`, `GET /api/factories/:id`, `POST …/:id/recipes`, `…/:id/pin`,
+  `…/:id/pause|resume`, `POST/GET …/:id/requests`, `GET …/:id/requests/:rid` (trace; sources the
+  viewer cannot read keep id/revision/status only, `restricted`), `POST …/requests/:rid/reviews|cancel|
+  retry|eval-case`, `GET …/:id/eval-cases`, `POST …/:id/recipes/:version/eval-runs` (dry run, no
+  publish). MCP: `list_factories`, `submit_factory_request` (idempotencyKey), `get_factory_request`
+  (budgeted like `read_note`).
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -486,7 +571,7 @@ camelCase quoted, migration 001), app tables (all ids `TEXT`, migration 002+): `
 (id==doc_id, soft-delete via `deleted_at`), `files` (id==doc_id), `shares`, `doc_updates`, `doc_snapshots`,
 `blobs`, `org_join_codes`, `note_index`, `note_links`, `mcp_tokens`, `public_links` (one plaintext
 token per note; revoke = DELETE), `note_approvals` (append-only; newest row per `doc_id` is the current
-approval).
+approval), and the `factory_*` tables (migration 034, see `factory/` above).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -496,7 +581,10 @@ change in prod) · `BETTER_AUTH_URL` · `PORT` (3010) · `HOCUSPOCUS_PORT` (3011
 and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Google OAuth) ·
 `OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET` (optional, all or none; workforce SSO) with
 `OIDC_DISPLAY_NAME`, `OIDC_SCOPES` (default `openid email profile`), `OIDC_JIT` (default false) and
-`OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`).
+`OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`) ·
+`FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
+or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
+`FACTORY_MAX_ATTEMPTS` (3).
 
 ## Conventions & gotchas
 

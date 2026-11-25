@@ -78,6 +78,15 @@ function optional(name: string): string | undefined {
   return v === undefined || v === "" ? undefined : v;
 }
 
+/** `on` / `off` (also true/false, 1/0). Anything else is a startup error. */
+function onOff(name: string, fallback: boolean): boolean {
+  const v = optional(name)?.toLowerCase();
+  if (v === undefined) return fallback;
+  if (v === "on" || v === "true" || v === "1") return true;
+  if (v === "off" || v === "false" || v === "0") return false;
+  throw new Error(`Env var ${name} must be on or off`);
+}
+
 export const config = {
   databaseUrl: required(
     "DATABASE_URL",
@@ -250,6 +259,19 @@ export const config = {
    *  rolling minute and result bytes per rolling hour (ADR 0003 item 6). */
   mcpReadCallsPerMinute: int("MCP_READ_CALLS_PER_MINUTE", 120),
   mcpReadBytesPerHour: int("MCP_READ_BYTES_PER_HOUR", 50 * 1024 * 1024),
+  /**
+   * Factories (src/factory/): the in-process worker that drains the request
+   * queue. `on` (the default, dev and self-host alike) or `off` — run it on one
+   * instance, several, or none; claims use FOR UPDATE SKIP LOCKED + a lease, so
+   * any number of workers share one queue safely.
+   */
+  factoryWorker: onOff("FACTORY_WORKER", true),
+  /** Seconds an attempt holds its request before another worker may take it over. */
+  factoryLeaseSeconds: int("FACTORY_LEASE_SECONDS", 120),
+  /** How often an idle worker polls the queue (ms). */
+  factoryPollMs: int("FACTORY_POLL_MS", 2_000),
+  /** Attempts per request before it is marked failed (a manual retry grants as many again). */
+  factoryMaxAttempts: int("FACTORY_MAX_ATTEMPTS", 3),
 } as const;
 
 /**

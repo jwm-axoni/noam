@@ -10,7 +10,7 @@ import { createOrg, signUp, type TestUser } from "./helpers/auth.js";
 import { seedDeny, seedMember, seedNote, seedVault, seedVaultGrant } from "./helpers/seed.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
 import { scanChunks } from "../src/http/routes/vault-reads.js";
-import { frontmatterEntries } from "../src/knowledge/markdown.js";
+import { frontmatterEntries, frontmatterTags } from "../src/knowledge/markdown.js";
 
 /**
  * The server read endpoints that stand in for the desktop's local SQLite reads
@@ -166,7 +166,93 @@ describe("vault read endpoints", () => {
       { name: "shared", count: 1 },
     ]);
     const limited = await json(await get(f.owner, `/vaults/${f.vault}/tags?limit=1`));
-    expect(limited.items).toHaveLength(1);
+    expect(limited.items).toEqual([{ name: "project", count: 3 }]);
+  });
+
+  it("tags: an unindented block list under `tags:` is read, for tags and property values", async () => {
+    const flat = await seedNote(f.vault, null, "Flat.md");
+    await writeBody(flat, "---\ntags:\n- alpha\n- beta\n---\nFlat.");
+    await indexDoc(flat);
+
+    const tags = await json(await get(f.owner, `/vaults/${f.vault}/tags`));
+    expect(tags.items).toContainEqual({ name: "alpha", count: 1 });
+    expect(tags.items).toContainEqual({ name: "beta", count: 1 });
+    const values = await json(await get(f.owner, `/vaults/${f.vault}/properties/tags/values`));
+    expect(values.items).toEqual(expect.arrayContaining(["alpha", "beta"]));
+  });
+
+  it("tags: read like the desktop's frontmatter_tags, deduped per note, ordered by count then name", async () => {
+    const scalar = await seedNote(f.vault, null, "Scalar.md");
+    const mixed = await seedNote(f.vault, null, "Mixed.md");
+    const hidden = await seedNote(f.vault, null, "HiddenTags.md");
+    const gone = await seedNote(f.vault, null, "GoneTags.md");
+    // A string is split on commas and spaces; `#` prefixes are dropped.
+    await writeBody(scalar, "---\ntags: \"#shared, beta  beta\"\n---\nScalar.");
+    // List members: only strings count (a quoted number is a string); no splitting.
+    await writeBody(mixed, "---\ntags: [shared, 7, true, null, \"8\", '#two words', shared]\n---\nMixed.");
+    await writeBody(hidden, "---\ntags: [shared, hidden-tag]\n---\nHidden.");
+    await writeBody(gone, "---\ntags: [shared, ghost-tag]\n---\nGone.");
+    for (const id of [scalar, mixed, hidden, gone]) await indexDoc(id);
+    await seedDeny(f.orgId, "file", hidden, f.member.userId);
+    await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [gone]);
+
+    const member = await json(await get(f.member, `/vaults/${f.vault}/tags`));
+    expect(member.items).toEqual([
+      { name: "shared", count: 3 },
+      { name: "project", count: 2 },
+      { name: "8", count: 1 },
+      { name: "beta", count: 1 },
+      { name: "two words", count: 1 },
+    ]);
+    const owner = await json(await get(f.owner, `/vaults/${f.vault}/tags`));
+    expect(owner.items).toContainEqual({ name: "shared", count: 4 });
+    expect(owner.items).toContainEqual({ name: "hidden-tag", count: 1 });
+    expect(JSON.stringify(owner)).not.toContain("ghost-tag");
+    const limited = await json(await get(f.member, `/vaults/${f.vault}/tags?limit=2`));
+    expect(limited.items).toEqual([
+      { name: "shared", count: 3 },
+      { name: "project", count: 2 },
+    ]);
+  });
+
+  it("tags: the raw `tags` key only, whatever type the knowledge catalog gives a property", async () => {
+    const catalog = await seedNote(f.vault, null, "_Noam/Knowledge schema.md");
+    await writeBody(
+      catalog,
+      `---\nnoam_kind: knowledge-schema\nnoam_knowledge_version: 1\n---\n\n\`\`\`json\n${JSON.stringify({
+        version: 1,
+        properties: [
+          { id: "topics", key: "topic_names", name: "Topics", type: { kind: "tag", cardinality: "many" } },
+          { id: "kinds", key: "tags", name: "Kinds", type: { kind: "label", cardinality: "many" } },
+        ],
+        labels: [],
+        relationships: [],
+      })}\n\`\`\``,
+    );
+    await indexDoc(catalog);
+    const topical = await seedNote(f.vault, null, "Topical.md");
+    await writeBody(topical, "---\ntopic_names: [astronomy, botany]\n---\nTopical.");
+    const labelled = await seedNote(f.vault, null, "Labelled.md");
+    await writeBody(labelled, "---\ntags: [kept-label]\n---\nLabelled.");
+    for (const id of [topical, labelled]) await indexDoc(id);
+
+    // Precondition: the knowledge index typed `topic_names` as tags and `tags` as labels.
+    const { rows } = await pool.query<{ label: string; kind: string }>(
+      "SELECT label, kind FROM note_labels WHERE doc_id = ANY($1::text[]) ORDER BY label",
+      [[topical, labelled]],
+    );
+    expect(rows).toEqual([
+      { label: "astronomy", kind: "tag" },
+      { label: "botany", kind: "tag" },
+      { label: "kept-label", kind: "label" },
+    ]);
+
+    const tags = await json(await get(f.owner, `/vaults/${f.vault}/tags`));
+    const names = tags.items.map((t: any) => t.name);
+    expect(names).not.toContain("astronomy");
+    expect(names).not.toContain("botany");
+    expect(tags.items).toContainEqual({ name: "kept-label", count: 1 });
+    expect(tags.items).toContainEqual({ name: "project", count: 3 });
   });
 
   it("properties: keys and values come only from readable notes", async () => {
@@ -330,7 +416,41 @@ describe("vault read endpoints", () => {
     ]);
   });
 
-  it("scanChunks: sorted, disjoint chunks of at most the batch size that cover every id once", () => {
+  it("frontmatterEntries: an unindented block list reads like an indented one", () => {
+    const md = (lines: string[]) => ["---", ...lines, "---", "body"].join("\n");
+    expect(frontmatterEntries(md(["status:", "- active", "- done", "next: x"]))).toEqual([
+      { key: "status", values: ["active", "done"] },
+      { key: "next", values: ["x"] },
+    ]);
+    expect(frontmatterEntries(md(["status:", "  - active", "  - done"]))).toEqual([
+      { key: "status", values: ["active", "done"] },
+    ]);
+    expect(frontmatterEntries(md(["status: [active, done]"]))).toEqual([
+      { key: "status", values: ["active", "done"] },
+    ]);
+    expect(frontmatterEntries(md(["status: active"]))).toEqual([{ key: "status", values: ["active"] }]);
+    // A key that starts with a dash is still a key, not a list item.
+    expect(frontmatterEntries(md(["status:", "-1: x"]))).toEqual([
+      { key: "status", values: [] },
+      { key: "-1", values: ["x"] },
+    ]);
+  });
+
+  it("frontmatterTags: lists keep members whole, a string is split, only strings count", () => {
+    const md = (lines: string[]) => ["---", ...lines, "---", "body"].join("\n");
+    expect(frontmatterTags(md(["tags:", "- alpha", "- beta"]))).toEqual(["alpha", "beta"]);
+    expect(frontmatterTags(md(["tags:", "  - '#a b'", "  - 3", "  - c # note"]))).toEqual(["a b", "c"]);
+    expect(frontmatterTags(md(["tags: a, b c,,#d"]))).toEqual(["a", "b", "c", "d"]);
+    expect(frontmatterTags(md(["tags: [x, x, 1.5, FALSE, ~, \"2\"]"]))).toEqual(["x", "2"]);
+    for (const value of ["42", "true", "null", "~", ""]) {
+      expect(frontmatterTags(md([`tags: ${value}`])), value).toEqual([]);
+    }
+    expect(frontmatterTags(md(["tags: \"42\""]))).toEqual(["42"]);
+    expect(frontmatterTags(md(["labels: [x]", "topic_names: [y]"]))).toEqual([]);
+    expect(frontmatterTags("no frontmatter, tags: x")).toEqual([]);
+  });
+
+  it("scanChunks: sorted,disjoint chunks of at most the batch size that cover every id once", () => {
     expect(scanChunks([])).toEqual([]);
     expect(scanChunks(["c", "a", "b", "e", "d"], 2)).toEqual([["a", "b"], ["c", "d"], ["e"]]);
     const ids = Array.from({ length: 1001 }, (_, i) => `id-${String(1000 - i).padStart(4, "0")}`);
@@ -346,7 +466,7 @@ describe("vault read endpoints", () => {
   it("caps hold on a vault larger than every limit; backlinks report truncated", async () => {
     const BULK = 1005;
     // SQL-seeded in ONE transaction: notes, their indexed frontmatter (a distinct
-    // key AND a distinct value each), a tag each, a [[Beta]] link each, and a
+    // key, a distinct value AND a distinct `tags` value each), a [[Beta]] link each, and a
     // `current` knowledge state so no background reprojection re-indexes them.
     // Unique per run: `note_index` has no FK to `notes`, so `resetDb` leaves its rows.
     const prefix = `bulk-${crypto.randomUUID()}-`;
@@ -364,17 +484,13 @@ describe("vault read endpoints", () => {
         await seed.query(
           `INSERT INTO note_index (doc_id, vault_id, title, content)
            SELECT d.id, $1, NULL,
-                  E'---\\nk' || lpad(i::text, 4, '0') || E': x\\nbulk: v' || lpad(i::text, 4, '0') || E'\\n---\\nSee [[Beta]].'
+                  E'---\\nk' || lpad(i::text, 4, '0') || E': x\\nbulk: v' || lpad(i::text, 4, '0') ||
+                  E'\\ntags: t' || lpad(i::text, 4, '0') || E'\\n---\\nSee [[Beta]].'
              ${ids}`,
           [f.vault, BULK, prefix],
         );
         await seed.query(
           `INSERT INTO note_knowledge_state (doc_id, vault_id, state) SELECT d.id, $1, 'current' ${ids}`,
-          [f.vault, BULK, prefix],
-        );
-        await seed.query(
-          `INSERT INTO note_labels (doc_id, vault_id, property_id, label, kind)
-           SELECT d.id, $1, 'tags', 't' || lpad(i::text, 4, '0'), 'tag' ${ids}`,
           [f.vault, BULK, prefix],
         );
         await seed.query(
@@ -420,16 +536,18 @@ describe("vault read endpoints", () => {
         [f.vault],
       );
       expect(total).toBe(BULK + 5);
-      const spy = vi.spyOn(pool, "query");
-      try {
-        expect((await at(`/properties`)).items).toHaveLength(500);
-        const scans = spy.mock.calls.filter(
-          ([sql]) => typeof sql === "string" && sql.includes("FROM notes n JOIN note_index ni"),
-        );
-        expect(scans).toHaveLength(Math.ceil(total / 200));
-        for (const [sql] of scans) expect(sql as string).not.toMatch(/ORDER BY|COLLATE/);
-      } finally {
-        spy.mockRestore();
+      for (const path of [`/properties`, `/tags`]) {
+        const spy = vi.spyOn(pool, "query");
+        try {
+          expect((await at(path)).items, path).toHaveLength(500);
+          const scans = spy.mock.calls.filter(
+            ([sql]) => typeof sql === "string" && sql.includes("FROM notes n JOIN note_index ni"),
+          );
+          expect(scans, path).toHaveLength(Math.ceil(total / 200));
+          for (const [sql] of scans) expect(sql as string).not.toMatch(/ORDER BY|COLLATE/);
+        } finally {
+          spy.mockRestore();
+        }
       }
     } finally {
       await pool.query("DELETE FROM note_index WHERE starts_with(doc_id, $1)", [prefix]);

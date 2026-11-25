@@ -1,14 +1,19 @@
 import { describe, expect, it } from "vitest";
+import { ApiError } from "../../lib/api";
 import {
   decideEntry,
   decideLanding,
   findVault,
+  joinErrorText,
+  joinedVaultHref,
   landingHref,
+  normalizeJoinCode,
   noteHref,
   parseRoute,
   readLastLocation,
   safeNext,
   signInHref,
+  vaultHref,
   vaultKey,
   writeLastLocation,
   type KeyValueStore,
@@ -158,5 +163,35 @@ describe("last location storage", () => {
     expect(readLastLocation(junk, "u1")).toBeNull();
     junk.data.set("noam.web.last:u1", JSON.stringify({ vaultId: 3 }));
     expect(readLastLocation(junk, "u1")).toBeNull();
+  });
+});
+
+describe("joining with a code (the no-vault screen)", () => {
+  it("lands in the joined organization's vault, by slug when known", () => {
+    expect(joinedVaultHref([eng, handbook], "org-1")).toBe("/v/team-handbook");
+    expect(joinedVaultHref([eng, handbook], "org-2")).toBe("/v/vault-2");
+    expect(vaultHref("team handbook")).toBe("/v/team%20handbook");
+    expect(parseRoute(joinedVaultHref([handbook], "org-1")!)).toEqual({ kind: "vault", vault: "team-handbook" });
+  });
+
+  it("has nowhere to land while the vault list lacks the joined organization", () => {
+    expect(joinedVaultHref([], "org-1")).toBeNull();
+    expect(joinedVaultHref([eng], "org-1")).toBeNull();
+  });
+
+  it("upper-cases what is typed, like the desktop's Join with a code step", () => {
+    expect(normalizeJoinCode("q4tz8hwn")).toBe("Q4TZ8HWN");
+    expect(normalizeJoinCode("Ab1")).toBe("AB1");
+    expect(normalizeJoinCode("")).toBe("");
+  });
+
+  it("shows the server's message, and words the seat cap for people", () => {
+    expect(joinErrorText(new ApiError(404, "Unknown join code", { error: "Unknown join code" }))).toBe("Unknown join code");
+    expect(joinErrorText(new ApiError(402, "member_limit_reached", { error: "member_limit_reached", limit: 3 }))).toBe(
+      "This vault has no free seat left. Ask its owner to make room.",
+    );
+    expect(joinErrorText(new Error("Failed to fetch"))).toBe("Failed to fetch");
+    expect(joinErrorText("offline")).toBe("offline");
+    expect(joinErrorText(null)).toBe("null");
   });
 });
