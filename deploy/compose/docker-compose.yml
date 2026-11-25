@@ -1,4 +1,4 @@
-# Noam server — production Compose bundle (server + Postgres).
+# Noam — production Compose bundle (server + browser app + Postgres).
 #
 #   cp .env.example .env    # then edit it: JWT_SECRET and POSTGRES_PASSWORD are required
 #   docker compose up -d
@@ -9,16 +9,31 @@
 #
 # What you get: Postgres with a persistent volume, migrations applied before the
 # server ever accepts traffic, and exactly one HTTP port exposed. The Hocuspocus
-# WebSocket rides that same port at /sync, so there is no second port to open and
-# no second hostname to configure.
+# WebSocket rides that same port at /sync, and the browser app is served from
+# `/` on it too, so there is no second port to open and no second hostname to
+# configure.
+#
+# Optional: `docker compose --profile tls up -d` adds Caddy in front, which gets
+# a certificate for NOAM_DOMAIN automatically and is the only thing published
+# on 80/443. See README.md.
 name: thread
 
 # The server and the migration job are the same image with the same environment;
 # only the command differs. Anchors keep them from drifting apart.
+# deploy/Dockerfile is the full image: the server plus the browser app it
+# serves (WEB_APP_DIR is set inside it). app/apps/server/Dockerfile is the
+# server alone, for API-only deployments.
 x-server-image: &server-image
+  image: ${NOAM_IMAGE:-noam:local}
   build:
     context: ../..
-    dockerfile: app/apps/server/Dockerfile
+    dockerfile: deploy/Dockerfile
+  # Every optional server setting in .env (Google sign-in, email, CORS, pool
+  # size, token TTL, Redis…) reaches the container. The `environment` block
+  # below wins for the four values Compose derives itself.
+  env_file:
+    - path: .env
+      required: false
 
 x-server-env: &server-env
   NODE_ENV: production
@@ -28,11 +43,24 @@ x-server-env: &server-env
   JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env — openssl rand -base64 32}
   BETTER_AUTH_URL: ${BETTER_AUTH_URL:?set BETTER_AUTH_URL in .env — the public https URL clients reach}
   PORT: "3010"
+  # Connections this server holds for its own queries; the sign-in layer holds
+  # up to 10 more. Keep the sum well under Postgres's max_connections (set on
+  # the postgres service below). Check a host with deploy/load before relying
+  # on any size.
+  PG_POOL_MAX: ${PG_POOL_MAX:-20}
 
 services:
   postgres:
     image: postgres:16-alpine
     restart: unless-stopped
+    # Defaults suit a 2–4 GB host. Raise PG_SHARED_BUFFERS to about a quarter of
+    # RAM on a bigger one.
+    command:
+      - postgres
+      - -c
+      - max_connections=${PG_MAX_CONNECTIONS:-100}
+      - -c
+      - shared_buffers=${PG_SHARED_BUFFERS:-256MB}
     environment:
       POSTGRES_USER: thread
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
@@ -84,5 +112,29 @@ services:
       retries: 5
       start_period: 30s
 
+  # Optional TLS front door: `docker compose --profile tls up -d`. Caddy gets
+  # and renews a certificate for NOAM_DOMAIN (its DNS must already point here,
+  # with 80 and 443 open) and proxies everything, WebSockets included, to the
+  # server over the Compose network. The server's own port stays on localhost.
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["tls"]
+    restart: unless-stopped
+    environment:
+      NOAM_DOMAIN: ${NOAM_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - thread_caddy_data:/data
+      - thread_caddy_config:/config
+    depends_on:
+      server:
+        condition: service_healthy
+
 volumes:
   thread_pgdata:
+  thread_caddy_data:
+  thread_caddy_config:

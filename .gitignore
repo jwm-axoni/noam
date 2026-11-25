@@ -40,3 +40,6 @@ app/apps/desktop/src-tauri/tauri.staging.build.conf.json
 
 # Local review artifacts
 .lavish/
+
+# Load harness fixtures (hold session tokens) and reports
+.load/

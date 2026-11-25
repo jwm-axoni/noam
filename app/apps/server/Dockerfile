@@ -32,12 +32,15 @@ RUN pnpm fetch
 COPY app/apps/server ./apps/server
 COPY app/apps/desktop/package.json ./apps/desktop/package.json
 COPY app/packages/contracts ./packages/contracts
-RUN pnpm install --frozen-lockfile --offline --filter server
+# `--ignore-scripts` (here and on `deploy`) skips the root `prepare` hook,
+# which installs git hooks from a script this image does not copy; without it
+# the build fails. The server's deps need no install scripts.
+RUN pnpm install --frozen-lockfile --offline --ignore-scripts --filter server
 RUN pnpm --filter server run build
 # `pnpm deploy` emits a self-contained server bundle (source + dist +
 # migrations + prod-only hard-linked node_modules) that survives a cross-stage
 # COPY — and, unlike the old npm layout, contains none of desktop's deps.
-RUN pnpm --filter server --prod deploy --legacy /out
+RUN pnpm --filter server --prod deploy --legacy --ignore-scripts /out
 
 # ---- runtime: node + the deployed bundle, no package manager ---------------
 FROM node:22-alpine AS runtime

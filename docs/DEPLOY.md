@@ -110,6 +110,29 @@ volumes:
 Generate a real `JWT_SECRET` for anything beyond local testing:
 `openssl rand -base64 32`.
 
+### Server plus the browser app, in one image
+
+`app/apps/server/Dockerfile` builds the server alone. `deploy/Dockerfile`
+builds the same server with the web app baked in (`WEB_APP_DIR=/app/web`), so
+opening the server's URL in a browser gets you Noam with nothing else to host:
+
+```bash
+docker build -f deploy/Dockerfile -t noam .
+```
+
+It runs exactly like the server image above and is what the Compose bundle in
+[`deploy/compose`](../deploy/compose/README.md) uses. That folder also has an
+optional Caddy profile for automatic TLS.
+
+### Backups, restores and load checks
+
+- [`deploy/ops`](../deploy/ops/README.md): `backup.sh` and `restore.sh`, with a
+  checksum and a per-table fingerprint so a restore proves it matches, plus a
+  self-contained round-trip test.
+- [`deploy/load`](../deploy/load/README.md): a load harness that drives a
+  server with a company's worth of simulated people (web and desktop clients,
+  editors and readers) and reports latency against pass/fail limits.
+
 ## Option B: Railway
 
 The server's Railway settings are checked in as Infrastructure as Code at
