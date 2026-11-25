@@ -8,7 +8,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Compartment } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import type { ApiClient } from "../lib/api";
+import { ApiError, type ApiClient } from "../lib/api";
 import type { FactoryInfo, FactoryRequest, FactoryTrace } from "../lib/factoryTypes";
 import { createEditorState } from "../lib/editor";
 import "../components/editor.css";
@@ -286,11 +286,14 @@ export function FactoryReviewPage({
     setTrace((prev) => (prev && prev.id === requestId ? prev : { id: requestId, load: { status: "loading" } }));
     api.getFactoryTrace(f.id, requestId).then(
       (t) => mine === seq.current && setTrace({ id: requestId, load: { status: "ready", value: t } }),
-      // A failed re-read keeps what is on screen (and any pending-publish polling).
-      () =>
+      // A failed re-read keeps what is on screen (and any pending-publish
+      // polling), but only for a failure that says nothing about access: a
+      // 401/403/404 means this person may no longer see the draft or its
+      // sources, so what was on screen goes.
+      (err: unknown) =>
         mine === seq.current &&
         setTrace((prev) =>
-          prev && prev.id === requestId && prev.load.status === "ready"
+          prev && prev.id === requestId && prev.load.status === "ready" && !accessRefused(err)
             ? prev
             : { id: requestId, load: { status: "error", message: "Couldn't load this request." } },
         ),
@@ -601,4 +604,9 @@ function ReadingDoc({ content, notes, onOpenNote }: { content: string; notes: re
     return () => view.destroy();
   }, [content]);
   return <div className="web-factory-reading" ref={host} />;
+}
+
+/** The server refused this person (signed out, no access, or not visible to them). */
+function accessRefused(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 401 || err.status === 403 || err.status === 404);
 }
