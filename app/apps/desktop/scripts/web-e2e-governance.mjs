@@ -101,6 +101,7 @@ async function waitForHealth(ms = 30000) {
 }
 
 const problems = [];
+let failingOnPurpose = false;
 let browser;
 let exitCode = 0;
 // Each edit is one PUT; wait for the next one to come back and the status to show it.
@@ -149,7 +150,8 @@ try {
     if (r.request().method() === "PUT" && r.url().endsWith("/governance")) puts++;
   });
   page.on("console", (msg) => {
-    if (msg.type() === "error") problems.push(`console.error: ${msg.text()}`);
+    // The one 500 this run fakes on purpose is logged by the browser; anything else is a problem.
+    if (msg.type() === "error" && !(failingOnPurpose && msg.text().includes("status of 500"))) problems.push(`console.error: ${msg.text()}`);
   });
 
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
@@ -185,6 +187,18 @@ try {
   const line = await settled(page);
   check("a good one saves and reports the sweep", /^Saved · \d+ notes? needs? review/.test(line), line);
   check("…stored", (await policyRow()).review_interval_days === 180);
+
+  // A failed save does not leave its number on screen.
+  await page.route("**/api/orgs/*/governance", (route) =>
+    route.request().method() === "PUT" ? route.fulfill({ status: 500, body: "{}" }) : route.fallback(),
+  );
+  failingOnPurpose = true;
+  await def.fill("30");
+  await def.press("Enter");
+  check("a failed save says so", (await settled(page)).length > 0 && (await page.locator(".web-features-status.is-error").count()) === 1);
+  check("…and the field goes back to what is stored", (await def.inputValue()) === "180");
+  await page.unroute("**/api/orgs/*/governance");
+  failingOnPurpose = false;
 
   // A folder rule on the managed HR space, reviewed by a group.
   await page.getByRole("button", { name: "+ Add folder or space" }).click();
