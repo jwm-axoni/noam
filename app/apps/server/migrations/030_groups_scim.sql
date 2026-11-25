@@ -80,8 +80,10 @@ CREATE TABLE scim_tokens (
 CREATE INDEX scim_tokens_org_idx ON scim_tokens (org_id);
 
 -- 6. The SCIM view of a user in one org: the IdP's userName/externalId and
---    the `active` flag. `active = false` means the `member` row has been
---    removed (src/scim/users.ts); reactivation re-inserts it.
+--    the last `active` value it set. The `active` a SCIM client READS is
+--    derived from the `member` row (src/scim/service.ts), so an admin removing
+--    someone by hand is reflected; deactivation removes the row, reactivation
+--    re-inserts it.
 CREATE TABLE scim_users (
   org_id      TEXT NOT NULL REFERENCES organization (id) ON DELETE CASCADE,
   user_id     TEXT NOT NULL REFERENCES "user" (id) ON DELETE CASCADE,

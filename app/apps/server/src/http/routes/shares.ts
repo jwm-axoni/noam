@@ -13,7 +13,8 @@ import {
   resolveAccessForUser,
 } from "../../permissions/resolver.js";
 import { getSession } from "../session.js";
-import { isStewardFor } from "../../groups/store.js";
+import { stewardCapFor } from "../../groups/store.js";
+import { userGroupIdsSql } from "../../permissions/groups.js";
 
 /**
  * Share management API (session-authenticated) — spec 04 §3/§4.
@@ -98,6 +99,70 @@ async function teamOverrides(
   orgId: string,
   vaultIds: string[],
 ): Promise<TeamAccessOverride[]> {
+  return itemOverrides(db, orgId, vaultIds, "s.principal_type = 'org' AND s.principal_id = $2");
+}
+
+/**
+ * The same rows for GROUP principals of this org: a group grant is a team
+ * grant scoped to part of the team, so the vault-level control enforces over
+ * it exactly as it does over org rows. Reported separately (`groupOverrides`)
+ * rather than inside `overrides`, because the desktop reads every `overrides`
+ * row as the item's TEAM mode (`lib/accessMode.ts buildOrgRowsByPath`) and a
+ * department's grant on a folder is not "this folder is shared with the team".
+ *
+ * Includes a group's VAULT-scoped row (`resourceType: 'vault'`), which is the
+ * one that otherwise survived Private: a sealed vault with a group's vault-wide
+ * `edit` still in place.
+ */
+export interface GroupAccessOverride {
+  id: string;
+  groupId: string;
+  vaultId: string | null;
+  resourceType: "folder" | "file" | "vault";
+  resourceId: string;
+  permission: "edit" | "view";
+}
+
+async function groupOverrides(
+  db: Queryable,
+  orgId: string,
+  vaultIds: string[],
+): Promise<GroupAccessOverride[]> {
+  const clause = "s.principal_type = 'group' AND s.principal_id IN (SELECT id FROM groups WHERE org_id = $2)";
+  const items = await itemOverrides(db, orgId, vaultIds, clause, true);
+  const { rows: vaultRows } = await db.query<{ id: string; principal_id: string; permission: "edit" | "view" }>(
+    `SELECT s.id, s.principal_id, s.permission FROM shares s
+      WHERE s.resource_type = 'vault' AND s.resource_id = $1 AND ${clause.replaceAll("$2", "$1")}
+      ORDER BY s.id`,
+    [orgId],
+  );
+  return [
+    ...items.map((o) => ({
+      id: o.id,
+      groupId: o.principalId as string,
+      vaultId: o.vaultId,
+      resourceType: o.resourceType,
+      resourceId: o.resourceId,
+      permission: o.permission as "edit" | "view",
+    })),
+    ...vaultRows.map((r) => ({
+      id: r.id,
+      groupId: r.principal_id,
+      vaultId: null,
+      resourceType: "vault" as const,
+      resourceId: orgId,
+      permission: r.permission,
+    })),
+  ];
+}
+
+async function itemOverrides(
+  db: Queryable,
+  orgId: string,
+  vaultIds: string[],
+  principalClause: string,
+  withPrincipal = false,
+): Promise<Array<TeamAccessOverride & { principalId?: string }>> {
   if (vaultIds.length === 0) return [];
   const { rows } = await db.query<{
     id: string;
@@ -105,8 +170,9 @@ async function teamOverrides(
     resource_type: "folder" | "file";
     resource_id: string;
     permission: "edit" | "view" | "locked" | "denied";
+    principal_id: string;
   }>(
-    `SELECT s.id, loc.vault_id, s.resource_type, s.resource_id, s.permission
+    `SELECT s.id, loc.vault_id, s.resource_type, s.resource_id, s.permission, s.principal_id
        FROM shares s
        JOIN LATERAL (
          SELECT f.vault_id FROM folders f
@@ -120,8 +186,7 @@ async function teamOverrides(
           WHERE s.resource_type = 'file' AND fi.id = s.resource_id
          LIMIT 1
        ) loc ON TRUE
-      WHERE s.principal_type = 'org'
-        AND s.principal_id = $2
+      WHERE ${principalClause}
         AND s.resource_type IN ('folder', 'file')
         AND loc.vault_id = ANY($1::text[])
       ORDER BY s.resource_type, s.resource_id`,
@@ -133,6 +198,7 @@ async function teamOverrides(
     resourceType: r.resource_type,
     resourceId: r.resource_id,
     permission: r.permission,
+    ...(withPrincipal ? { principalId: r.principal_id } : {}),
   }));
 }
 
@@ -161,8 +227,10 @@ async function deadNoteOverrideIds(
     `SELECT s.id
        FROM shares s
        JOIN notes n ON n.id = s.resource_id
-      WHERE s.principal_type = 'org'
-        AND s.principal_id = $2
+      WHERE (
+              (s.principal_type = 'org' AND s.principal_id = $2)
+              OR (s.principal_type = 'group' AND s.principal_id IN (SELECT id FROM groups WHERE org_id = $2))
+            )
         AND s.resource_type = 'file'
         AND n.deleted_at IS NOT NULL
         AND n.vault_id = ANY($1::text[])`,
@@ -226,6 +294,13 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     vaultIds?: string[];
     status?: number;
     error?: string;
+    /**
+     * Set when the caller manages this resource ONLY as a department steward:
+     * the highest permission their department holds on it. Everything a
+     * steward writes is capped at this, and they never touch `locked` /
+     * `denied` rows (see `POST /shares` and `DELETE /shares/:id`).
+     */
+    stewardCap?: "view" | "edit";
   }> {
     const info = await resolveResource(resourceType, resourceId);
     if (!info) return { ok: false, status: 404, error: "Unknown resource" };
@@ -240,12 +315,16 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     // A department STEWARD manages shares on content granted to their
     // department (the resource itself or an ancestor folder carries a
     // view/edit row for it) — never the vault posture. See
-    // `groups/store.ts isStewardFor`.
+    // `groups/store.ts stewardCapFor`.
     let isSteward = false;
+    let stewardCap: "view" | "edit" | undefined;
     if (!isAdmin && !isCreator && resourceType !== "vault" && role !== null) {
       const ctx = await buildAccessContext(resourceType, resourceId);
-      isSteward =
-        !!ctx && (await isStewardFor(userId, info.organizationId, ctx.docId, ctx.folderIds));
+      const cap = ctx
+        ? await stewardCapFor(userId, info.organizationId, ctx.docId, ctx.folderIds)
+        : "none";
+      isSteward = cap !== "none";
+      if (cap !== "none") stewardCap = cap;
     }
     if (!isAdmin && !isCreator && !isSteward) {
       return { ok: false, status: 403, error: "Not allowed to manage shares here" };
@@ -259,7 +338,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
             )
           ).rows.map((r) => r.id)
         : [info.vaultId];
-    return { ok: true, organizationId: info.organizationId, vaultIds };
+    return { ok: true, organizationId: info.organizationId, vaultIds, stewardCap };
   }
 
   // Create or update a share (upsert on the unique resource+principal key).
@@ -338,6 +417,35 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         [principalId, gate.organizationId],
       );
       if (!g[0]) return c.json({ error: "Unknown group" }, 404);
+    }
+
+    // A steward is a delegate, not an admin. They can pass on what their
+    // department holds here and no more: a grant (never a lock or a block),
+    // at most at the department's own level, to a member or a live group of
+    // this org (the org-wide principal included, at that same ceiling) — and
+    // they cannot overwrite a `locked`/`denied` row someone else set.
+    if (gate.stewardCap) {
+      if (permission !== "view" && permission !== "edit") {
+        return c.json({ error: "A steward cannot set locks or blocks" }, 403);
+      }
+      if (grantRank(permission) > grantRank(gate.stewardCap)) {
+        return c.json({ error: `A steward can grant at most ${gate.stewardCap} here` }, 403);
+      }
+      if (principalType === "user") {
+        const { rows: m } = await pool.query(
+          `SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
+          [gate.organizationId, principalId],
+        );
+        if (!m[0]) return c.json({ error: "A steward can only share with members of this vault" }, 403);
+      }
+      const { rows: prev } = await pool.query<{ permission: string }>(
+        `SELECT permission FROM shares
+          WHERE resource_type = $1 AND resource_id = $2 AND principal_type = $3 AND principal_id = $4`,
+        [resourceType, resourceId, principalType, principalId],
+      );
+      if (prev[0] && (prev[0].permission === "locked" || prev[0].permission === "denied")) {
+        return c.json({ error: "A steward cannot change a lock or block" }, 403);
+      }
     }
 
     // Locks are subsumption-aware: an Everyone/org lock on a resource makes any
@@ -526,6 +634,9 @@ export function createShareRoutes(deps: ShareDeps): Hono {
             AND (
               (s.principal_type = 'org' AND s.principal_id = $2)
               OR (s.principal_type = 'user' AND s.principal_id = $3)
+              -- the caller's own groups/departments lift too; other groups'
+              -- rows are, like other people's, nobody else's business
+              OR (s.principal_type = 'group' AND s.principal_id IN ${userGroupIdsSql("$3", "$2")})
             )
             AND (
               (s.resource_type = 'folder' AND s.resource_id IN
@@ -579,6 +690,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       mode: modeOf(posture?.permission),
       grantId: posture?.id ?? null,
       overrides: await teamOverrides(pool, orgId, gate.vaultIds ?? []),
+      groupOverrides: await groupOverrides(pool, orgId, gate.vaultIds ?? []),
     });
   });
 
@@ -624,6 +736,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       await client.query("BEGIN");
 
       const overrides = await teamOverrides(client, orgId, vaultIds);
+      const groupRows = await groupOverrides(client, orgId, vaultIds);
       const dead = await deadNoteOverrideIds(client, orgId, vaultIds);
       const posture = await vaultPostureRow(client, orgId);
       // Compared as RAW permissions, not as modes. Sealing a vault that was
@@ -632,21 +745,26 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       // as a no-op would skip the `onAclChanged` fan-out and leave every open
       // client on its old readable set.
       postureChanged = (posture?.permission ?? null) !== permission;
-      cleared = overrides.length;
+      cleared = overrides.length + groupRows.length;
 
       // Nothing deletes the posture row any more: all three modes upsert it in
       // place (Private writes `denied`), which keeps `grantId` stable for the
       // client and leaves no instant inside the transaction where the vault has
       // no row at all — an instant that used to read as "never shared", the one
       // state whose meaning is different.
-      const ids = [...overrides.map((o) => o.id), ...dead];
-      itemKick = overrides
+      const ids = [...overrides.map((o) => o.id), ...groupRows.map((o) => o.id), ...dead];
+      itemKick = [...overrides, ...groupRows.filter((o) => o.resourceType !== "vault")]
         .filter((o) => grantRank(o.permission) > grantRank(permission))
-        .map((o) => ({ resourceType: o.resourceType, resourceId: o.resourceId }));
+        .map((o) => ({ resourceType: o.resourceType as "folder" | "file", resourceId: o.resourceId }));
+      // A group's vault-wide grant narrowed is a narrowing of every doc.
+      const groupVaultKick = groupRows.some(
+        (o) => o.resourceType === "vault" && grantRank(o.permission) > grantRank(permission),
+      );
       // Sealing narrows even from no row at all: `denied` and absence both rank
       // 0, but absence lets people read what they wrote and `denied` does not,
       // so an author with the note open has to be disconnected.
       vaultKick =
+        groupVaultKick ||
         grantRank(posture?.permission) > grantRank(permission) ||
         (permission === "denied" && posture?.permission !== "denied");
       if (ids.length > 0) {
@@ -778,12 +896,17 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     const { rows } = await pool.query<{
       resource_type: "folder" | "file" | "vault";
       resource_id: string;
-    }>("SELECT resource_type, resource_id FROM shares WHERE id = $1", [shareId]);
+      permission: string;
+    }>("SELECT resource_type, resource_id, permission FROM shares WHERE id = $1", [shareId]);
     const share = rows[0];
     if (!share) return c.json({ error: "Share not found" }, 404);
 
     const gate = await canManage(session.userId, share.resource_type, share.resource_id);
     if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
+    // Removing a lock or a block WIDENS access; a steward may never do it.
+    if (gate.stewardCap && share.permission !== "view" && share.permission !== "edit") {
+      return c.json({ error: "A steward cannot change a lock or block" }, 403);
+    }
 
     // Compute affected docs BEFORE deleting (folder subtree join needs the rows).
     const docs = await docsForResource(share.resource_type, share.resource_id);

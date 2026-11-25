@@ -400,9 +400,14 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `tests/group-grants.test.ts` (resolver ⇔ readable set ⇔ who-can-access on the same fixtures).
   **Stewards** (`group_stewards`, departments only, members only; `PUT /api/orgs/:orgId/groups/:id/stewards`,
   owner/admin) pass `shares.ts canManage` on a folder/file that their department holds a view/edit row on
-  (itself or an ancestor folder) — never on the vault posture. Every membership write goes through
-  `withAccessChange`: resolve the affected users on every doc their groups are granted, commit, resolve
-  again, close only THAT user's sockets (`hocuspocus.ts disconnectUserDoc`, AppDeps
+  (itself or an ancestor folder) — never on the vault posture — as a capped delegate (`stewardCapFor`,
+  `canManage.stewardCap`): they grant view/edit only, at most the department's own level there (org-wide
+  included), only to a member or a live group of the org, and never create, overwrite or delete a
+  `locked`/`denied` row. Every membership write and every group delete goes through `withAccessChange`,
+  which takes `SELECT … FOR UPDATE` on the group row (`lockGroups`) and reads the members UNDER it, so a
+  delete cannot miss a member a concurrent PATCH added; a PATCH folds its operations in order over that
+  membership and writes the result once. It resolves the affected users on every doc their groups are
+  granted, applies, commits, resolves again, and closes only THAT user's sockets (`hocuspocus.ts disconnectUserDoc`, AppDeps
   `disconnectUserDoc`) on docs whose rank dropped, then `onAclChanged` every collection of the org; a
   widening kicks nobody; past `EXACT_KICK_BUDGET` (2000 resolutions) it kicks every candidate instead.
   **SCIM 2.0** at `/scim/v2` (`Users`, `Groups`, `ServiceProviderConfig`; filters `userName`/`externalId`
@@ -410,11 +415,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   authenticated by an org's `scim_…` bearer (`scim_tokens`, sha256 + prefix only, minted/listed/revoked by
   owner/admin at `/api/orgs/:orgId/scim-tokens`). The department marker is the extension
   `urn:noam:params:scim:schemas:extension:2.0:Group` `{ kind }`. A SCIM User's `id` is the Noam user id
-  (`scim_users` holds userName/externalId/active per org; POST links an existing account by email).
-  `active: false` / DELETE run `orgs.ts revokeMembership` (member row, per-user shares, every doc socket,
-  `acl-changed`), delete the user's `session` rows and their `mcp_tokens` in that org; the owner cannot be
-  deactivated (400 `mutability`); `active: true` re-inserts the `member` row. Proof:
-  `tests/scim-department-move.test.ts`.
+  (`scim_users` holds userName/externalId per org). POST links an existing account by email ONLY when it
+  is already a member of the token's org or belongs to no org (else 409 `uniqueness`), and SCIM renames
+  `"user".name` only for a user in no OTHER org. `active` is DERIVED from the `member` row (an admin's manual
+  removal reads as inactive, and `active: true` restores it). `active: false` — on PATCH/PUT, on a POST
+  that links an existing member, or via DELETE — runs `orgs.ts revokeMembership` (member row, per-user
+  shares, every doc socket, `acl-changed`), deletes their `mcp_tokens` in that org, and deletes their
+  `session` rows only when no org membership remains; the owner cannot be deactivated (400 `mutability`).
+  `PUT /orgs/:orgId/team-access` enforces over GROUP rows too (folder/file and vault-scoped): reported as
+  `groupOverrides` (kept out of `overrides`, which the desktop reads as the item's team mode), cleared,
+  counted in `cleared`, kicked on a narrowing; `/locks` lifts include the caller's own groups' `edit` rows.
+  Proofs: `tests/scim-department-move.test.ts`, `tests/scim-hardening.test.ts`.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
   `kind IN ('human','agent')`. Human rows are created by a Postgres **trigger on `member` inserts** (all

@@ -91,34 +91,59 @@ async function groupsOfUsers(orgId: string, userIds: string[], db: Queryable): P
 }
 
 /**
- * Run `mutate` in a transaction and apply the narrowing-only kick for
- * `userIds` (see the module comment). `extraGroupIds` names groups the write
- * touches that the users may not be in yet (harmless to over-include).
+ * Lock group rows for the rest of the transaction. Every membership write and
+ * every group delete takes this lock FIRST and reads the group's members only
+ * after it, so a delete can never miss a member that a concurrent PATCH added
+ * between its snapshot and its delete (the delete waits, then sees them).
+ * Ordered by id so two writers locking several groups cannot deadlock.
+ */
+export async function lockGroups(client: Queryable, groupIds: string[]): Promise<void> {
+  if (groupIds.length === 0) return;
+  await client.query("SELECT id FROM groups WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE", [groupIds]);
+}
+
+export interface AccessChangePlan<T> {
+  /** Users whose access the write can change (over-including is harmless). */
+  users: string[];
+  /** Groups the write touches that the users may not be in yet. */
+  extraGroupIds?: string[];
+  apply: (client: pg.PoolClient) => Promise<T>;
+}
+
+/**
+ * Run a membership write with the narrowing-only kick (see the module
+ * comment). Inside one transaction: lock `lockGroupIds`, let `plan` read the
+ * current state UNDER the lock and decide who is affected, resolve those users'
+ * prior permissions, apply, commit; then kick and broadcast.
  */
 export async function withAccessChange<T>(
   deps: AccessChangeDeps,
   orgId: string,
-  userIds: string[],
-  mutate: (client: pg.PoolClient) => Promise<T>,
-  extraGroupIds: string[] = [],
+  lockGroupIds: string[],
+  plan: (client: pg.PoolClient) => Promise<AccessChangePlan<T>>,
 ): Promise<T> {
-  const users = [...new Set(userIds)];
-  const before = [...new Set([...(await groupsOfUsers(orgId, users, pool)), ...extraGroupIds])];
-  const candidates = await docsGrantedToGroups(orgId, before, pool);
-  const exact = users.length * candidates.length <= EXACT_KICK_BUDGET;
-
-  const prior = new Map<string, Permission>();
-  if (exact) {
-    for (const u of users) {
-      for (const d of candidates) prior.set(`${u}\u0000${d.docId}`, await effectivePermission(u, d.docId));
-    }
-  }
-
   const client = await pool.connect();
   let result: T;
+  let users: string[] = [];
+  let candidates: Array<{ docId: string; vaultId: string }> = [];
+  let exact = true;
+  const prior = new Map<string, Permission>();
   try {
     await client.query("BEGIN");
-    result = await mutate(client);
+    await lockGroups(client, lockGroupIds);
+    const p = await plan(client);
+    users = [...new Set(p.users)];
+    const before = [...new Set([...(await groupsOfUsers(orgId, users, client)), ...(p.extraGroupIds ?? [])])];
+    candidates = await docsGrantedToGroups(orgId, before, client);
+    exact = users.length * candidates.length <= EXACT_KICK_BUDGET;
+    if (exact) {
+      // Nothing is written yet, so the transaction still sees the committed
+      // state; resolving on the pool keeps the resolver's own queries simple.
+      for (const u of users) {
+        for (const d of candidates) prior.set(`${u}\u0000${d.docId}`, await effectivePermission(u, d.docId));
+      }
+    }
+    result = await p.apply(client);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -316,23 +341,24 @@ export async function setStewards(client: Queryable, group: GroupRow, userIds: s
 }
 
 /**
- * Is `userId` a steward of a live department that holds a view/edit grant on
- * this resource — the folder/file itself or any ancestor folder? That is the
- * whole steward rule: a steward manages shares on content granted to their
- * department, nowhere else, and never the vault-wide posture.
+ * The steward rule. `userId` may manage shares on a folder/file only as a
+ * steward of a live department that holds a view/edit grant on it — the
+ * resource itself or any ancestor folder — and only up to that grant: the
+ * return value is the highest such department permission (`none` = not a
+ * steward here). Never the vault-wide posture.
  *
  * The steward must still be a member of the org: a deactivated steward
  * manages nothing.
  */
-export async function isStewardFor(
+export async function stewardCapFor(
   userId: string,
   organizationId: string,
   docId: string | null,
   folderIds: string[],
   db: Queryable = pool,
-): Promise<boolean> {
-  const { rows } = await db.query(
-    `SELECT 1 FROM group_stewards st
+): Promise<Permission> {
+  const { rows } = await db.query<{ permission: string }>(
+    `SELECT s.permission FROM group_stewards st
        JOIN groups g ON g.id = st.group_id AND g.deleted_at IS NULL AND g.kind = 'department'
        JOIN shares s ON s.principal_type = 'group' AND s.principal_id = g.id
                     AND s.permission IN ('view', 'edit')
@@ -341,9 +367,18 @@ export async function isStewardFor(
         AND (
           ($3::text IS NOT NULL AND s.resource_type = 'file' AND s.resource_id = $3)
           OR (s.resource_type = 'folder' AND s.resource_id = ANY($4::text[]))
-        )
-      LIMIT 1`,
+        )`,
     [userId, organizationId, docId, folderIds],
   );
-  return rows.length > 0;
+  return rows.some((r) => r.permission === "edit") ? "edit" : rows.length ? "view" : "none";
+}
+
+export async function isStewardFor(
+  userId: string,
+  organizationId: string,
+  docId: string | null,
+  folderIds: string[],
+  db: Queryable = pool,
+): Promise<boolean> {
+  return (await stewardCapFor(userId, organizationId, docId, folderIds, db)) !== "none";
 }

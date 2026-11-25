@@ -10,7 +10,6 @@ import {
   groupMembers,
   insertGroup,
   listGroups,
-  removeMembers,
   replaceMembers,
   unknownUsers,
   updateGroupFields,
@@ -105,7 +104,13 @@ interface ScimUserRow {
   updated_at: Date;
 }
 
-const USER_SELECT = `SELECT s.user_id, s.user_name, s.external_id, s.active, u.name, u.email,
+// `active` is DERIVED from membership, never read from `scim_users.active`:
+// an admin can remove a member by hand, and a stored flag would then report an
+// active user with no access — and turn the IdP's `active: true` into a no-op.
+const USER_SELECT = `SELECT s.user_id, s.user_name, s.external_id,
+                            EXISTS (SELECT 1 FROM member m
+                                     WHERE m."organizationId" = s.org_id AND m."userId" = s.user_id) AS active,
+                            u.name, u.email,
                             s.created_at, s.updated_at
                        FROM scim_users s JOIN "user" u ON u.id = s.user_id`;
 
@@ -236,6 +241,22 @@ export async function createUser(deps: ScimDeps, orgId: string, body: Json): Pro
       [email],
     );
     userId = existing[0]?.id ?? randomUUID();
+    if (existing[0]) {
+      // An org's SCIM token may adopt an existing account only when that
+      // account is already ITS member or belongs to no org at all. Anyone
+      // else is another org's person: linking them would let this org's IdP
+      // rename them and sign them out everywhere.
+      const { rows: memberships } = await client.query<{ organizationId: string; role: string }>(
+        `SELECT "organizationId", role FROM member WHERE "userId" = $1`,
+        [userId],
+      );
+      if (memberships.some((m) => m.organizationId !== orgId) && !memberships.some((m) => m.organizationId === orgId)) {
+        throw new ScimError(409, "User already exists", "uniqueness");
+      }
+      if (!active && memberships.some((m) => m.organizationId === orgId && m.role === "owner")) {
+        throw new ScimError(400, "The vault owner cannot be deactivated through SCIM", "mutability");
+      }
+    }
     if (!existing[0]) {
       // No password and no account row: a provisioned person signs in through
       // the IdP (a later unit) or sets a password through the reset flow,
@@ -260,6 +281,9 @@ export async function createUser(deps: ScimDeps, orgId: string, body: Json): Pro
     client.release();
   }
   if (active) await broadcastOrg(deps, orgId);
+  // Linking an existing member as inactive is a deactivation, and takes the
+  // same path a later `active: false` would (membership, sessions, tokens).
+  else await setActive(deps, orgId, userId, false);
   return getUser(orgId, userId);
 }
 
@@ -278,7 +302,15 @@ async function setActive(deps: ScimDeps, orgId: string, userId: string, active: 
       throw new ScimError(400, "The vault owner cannot be deactivated through SCIM", "mutability");
     }
     if (rows[0]) await revokeMembership(deps, orgId, userId);
-    await pool.query(`DELETE FROM session WHERE "userId" = $1`, [userId]);
+    // Sign the person out only when no org membership remains. Removing the
+    // member row already cuts every route into THIS org (sync tokens, MCP,
+    // blobs, the registry); a user who still belongs to another org keeps
+    // their sessions there — this org's IdP does not own them.
+    await pool.query(
+      `DELETE FROM session WHERE "userId" = $1
+          AND NOT EXISTS (SELECT 1 FROM member WHERE "userId" = $1)`,
+      [userId],
+    );
     await pool.query("DELETE FROM mcp_tokens WHERE user_id = $1 AND organization_id = $2", [userId, orgId]);
     await pool.query("UPDATE scim_users SET active = false, updated_at = now() WHERE org_id = $1 AND user_id = $2", [
       orgId,
@@ -316,7 +348,14 @@ async function applyUserPatch(deps: ScimDeps, orgId: string, row: ScimUserRow, p
     throw err;
   }
   if (p.displayName !== undefined) {
-    await pool.query(`UPDATE "user" SET name = $2, "updatedAt" = now() WHERE id = $1`, [row.user_id, p.displayName]);
+    // `"user".name` is global. Only an account no OTHER org has a say in is
+    // renamed from here; for anyone else the name is silently left alone.
+    await pool.query(
+      `UPDATE "user" SET name = $2, "updatedAt" = now()
+        WHERE id = $1
+          AND NOT EXISTS (SELECT 1 FROM member WHERE "userId" = $1 AND "organizationId" <> $3)`,
+      [row.user_id, p.displayName, orgId],
+    );
   }
   if (p.active !== undefined && p.active !== row.active) await setActive(deps, orgId, row.user_id, p.active);
 }
@@ -473,15 +512,18 @@ export async function createGroup(deps: ScimDeps, orgId: string, body: Json): Pr
   const members = memberIds(body.members);
   await requireKnownUsers(orgId, members);
   try {
-    const g = await withAccessChange(deps, orgId, members, async (client) => {
-      const created = await insertGroup(client, orgId, {
-        name,
-        kind: kindOf(body) ?? "group",
-        externalId: str(body.externalId) ?? null,
-      });
-      await addMembers(client, created, members);
-      return created;
-    });
+    const g = await withAccessChange(deps, orgId, [], async () => ({
+      users: members,
+      apply: async (client) => {
+        const created = await insertGroup(client, orgId, {
+          name,
+          kind: kindOf(body) ?? "group",
+          externalId: str(body.externalId) ?? null,
+        });
+        await addMembers(client, created, members);
+        return created;
+      },
+    }));
     return groupResource(g);
   } catch (err) {
     if (uniqueViolation(err)) throw new ScimError(409, "A group with that name or externalId exists", "uniqueness");
@@ -489,34 +531,49 @@ export async function createGroup(deps: ScimDeps, orgId: string, body: Json): Pr
   }
 }
 
+/** The group and its members, read inside the locking transaction. */
+async function lockedGroup(
+  client: pg.PoolClient,
+  orgId: string,
+  groupId: string,
+): Promise<{ g: GroupRow; current: string[] }> {
+  const g = await getGroup(orgId, groupId, client);
+  if (!g) throw new ScimError(404, "Group not found");
+  return { g, current: (await groupMembers(g.id, client)).map((m) => m.user_id) };
+}
+
+/** Users whose membership differs between two sets. */
+function changed(a: Iterable<string>, b: Iterable<string>): string[] {
+  const A = new Set(a);
+  const B = new Set(b);
+  return [...[...A].filter((u) => !B.has(u)), ...[...B].filter((u) => !A.has(u))];
+}
+
 export async function replaceGroup(deps: ScimDeps, orgId: string, groupId: string, body: Json): Promise<Json> {
-  const g = await requireGroup(orgId, groupId);
   const name = str(body.displayName);
   if (!name) throw new ScimError(400, "displayName is required", "invalidValue");
-  const kind = kindOf(body);
-  if (kind && kind !== g.kind) throw new ScimError(400, "A group's kind cannot change", "mutability");
   const members = memberIds(body.members);
   await requireKnownUsers(orgId, members);
-  const current = (await groupMembers(g.id)).map((m) => m.user_id);
   try {
-    await withAccessChange(
-      deps,
-      orgId,
-      [...current, ...members],
-      async (client) => {
-        await updateGroupFields(client, g, { name, externalId: str(body.externalId) ?? null });
-        await replaceMembers(client, g, members);
-      },
-      [g.id],
-    );
+    await withAccessChange(deps, orgId, [groupId], async (client) => {
+      const { g, current } = await lockedGroup(client, orgId, groupId);
+      const kind = kindOf(body);
+      if (kind && kind !== g.kind) throw new ScimError(400, "A group's kind cannot change", "mutability");
+      return {
+        users: changed(current, members),
+        extraGroupIds: [g.id],
+        apply: async (c) => {
+          await updateGroupFields(c, g, { name, externalId: str(body.externalId) ?? null });
+          await replaceMembers(c, g, members);
+        },
+      };
+    });
   } catch (err) {
     if (uniqueViolation(err)) throw new ScimError(409, "A group with that name or externalId exists", "uniqueness");
     throw err;
   }
   return getGroupResource(orgId, groupId);
 }
-
-type GroupStep = (client: pg.PoolClient) => Promise<void>;
 
 /**
  * PATCH on a Group. Supported (the RFC 7644 §3.5.2 forms IdPs send):
@@ -525,81 +582,74 @@ type GroupStep = (client: pg.PoolClient) => Promise<void>;
  *   remove  members                  value: [{ value }]  — or no value: all
  *   replace members                  value: [{ value }]
  *   replace displayName | externalId, or no path with { displayName, externalId }
- * All operations of one request apply in one transaction, with one kick pass.
+ *
+ * The operations are folded, in order, over the membership read under the
+ * group lock — so `add` then a valueless `remove members` empties the group,
+ * the added user included — and the result is written once, in one
+ * transaction, with one kick pass over the users whose membership changed.
  */
 export async function patchGroup(deps: ScimDeps, orgId: string, groupId: string, body: Json): Promise<Json> {
-  const g = await requireGroup(orgId, groupId);
   const ops = Array.isArray(body.Operations) ? (body.Operations as Json[]) : null;
   if (!ops) throw new ScimError(400, "Operations is required", "invalidSyntax");
-  const current = (await groupMembers(g.id)).map((m) => m.user_id);
-  const touched = new Set<string>();
-  const steps: GroupStep[] = [];
-
-  const fieldsStep = (v: Json) => {
-    const kind = kindOf(v);
-    if (kind && kind !== g.kind) throw new ScimError(400, "A group's kind cannot change", "mutability");
-    const fields: { name?: string; externalId?: string | null } = {};
-    for (const [k, val] of Object.entries(v)) {
-      if (k.toLowerCase() === "displayname") fields.name = str(val);
-      if (k.toLowerCase() === "externalid") fields.externalId = str(val) ?? null;
-    }
-    if (fields.name !== undefined || fields.externalId !== undefined) {
-      steps.push((c) => updateGroupFields(c, g, fields));
-    }
-  };
-
-  for (const o of ops) {
-    const op = String(o.op ?? "").toLowerCase();
-    const path = str(o.path);
-    const filtered = path ? /^members\s*\[\s*value\s+eq\s+"([^"]+)"\s*\]$/i.exec(path) : null;
-    if (op === "add" || op === "replace") {
-      if (path && path.toLowerCase() === "members") {
-        const ids = memberIds(o.value);
-        await requireKnownUsers(orgId, ids);
-        if (op === "replace") current.forEach((u) => touched.add(u));
-        ids.forEach((u) => touched.add(u));
-        steps.push((c) => (op === "add" ? addMembers(c, g, ids) : replaceMembers(c, g, ids)));
-      } else if (path) {
-        fieldsStep({ [path]: o.value });
-      } else if (o.value && typeof o.value === "object") {
-        const v = o.value as Json;
-        const membersKey = Object.keys(v).find((k) => k.toLowerCase() === "members");
-        if (membersKey) {
-          const ids = memberIds(v[membersKey]);
-          await requireKnownUsers(orgId, ids);
-          if (op === "replace") current.forEach((u) => touched.add(u));
-          ids.forEach((u) => touched.add(u));
-          steps.push((c) => (op === "add" ? addMembers(c, g, ids) : replaceMembers(c, g, ids)));
-        }
-        fieldsStep(v);
-      } else {
-        throw new ScimError(400, "a PATCH operation without a path needs an object value", "invalidSyntax");
-      }
-    } else if (op === "remove") {
-      let ids: string[];
-      if (filtered) ids = [filtered[1]];
-      else if (path && path.toLowerCase() === "members") ids = o.value === undefined ? [...current] : memberIds(o.value);
-      else if (path && path.toLowerCase() === "externalid") {
-        steps.push((c) => updateGroupFields(c, g, { externalId: null }));
-        continue;
-      } else throw new ScimError(400, `Unsupported remove path: ${String(o.path)}`, "invalidPath");
-      ids.forEach((u) => touched.add(u));
-      steps.push((c) => removeMembers(c, g, ids));
-    } else {
-      throw new ScimError(400, `Unsupported op: ${String(o.op)}`, "invalidSyntax");
-    }
-  }
-
   try {
-    await withAccessChange(
-      deps,
-      orgId,
-      [...touched],
-      async (client) => {
-        for (const s of steps) await s(client);
-      },
-      [g.id],
-    );
+    await withAccessChange(deps, orgId, [groupId], async (client) => {
+      const { g, current } = await lockedGroup(client, orgId, groupId);
+      const working = new Set(current);
+      const fields: { name?: string; externalId?: string | null } = {};
+      const takeFields = (v: Json) => {
+        const kind = kindOf(v);
+        if (kind && kind !== g.kind) throw new ScimError(400, "A group's kind cannot change", "mutability");
+        for (const [k, val] of Object.entries(v)) {
+          if (k.toLowerCase() === "displayname" && str(val)) fields.name = str(val);
+          if (k.toLowerCase() === "externalid") fields.externalId = str(val) ?? null;
+        }
+      };
+      const putMembers = async (op: string, value: unknown) => {
+        const ids = memberIds(value);
+        await requireKnownUsers(orgId, ids);
+        if (op === "replace") working.clear();
+        ids.forEach((u) => working.add(u));
+      };
+
+      for (const o of ops) {
+        const op = String(o.op ?? "").toLowerCase();
+        const path = str(o.path);
+        const filtered = path ? /^members\s*\[\s*value\s+eq\s+"([^"]+)"\s*\]$/i.exec(path) : null;
+        if (op === "add" || op === "replace") {
+          if (path && path.toLowerCase() === "members") {
+            await putMembers(op, o.value);
+          } else if (path) {
+            takeFields({ [path]: o.value });
+          } else if (o.value && typeof o.value === "object") {
+            const v = o.value as Json;
+            const membersKey = Object.keys(v).find((k) => k.toLowerCase() === "members");
+            if (membersKey) await putMembers(op, v[membersKey]);
+            takeFields(v);
+          } else {
+            throw new ScimError(400, "a PATCH operation without a path needs an object value", "invalidSyntax");
+          }
+        } else if (op === "remove") {
+          if (filtered) working.delete(filtered[1]);
+          else if (path && path.toLowerCase() === "members") {
+            if (o.value === undefined) working.clear();
+            else memberIds(o.value).forEach((u) => working.delete(u));
+          } else if (path && path.toLowerCase() === "externalid") fields.externalId = null;
+          else throw new ScimError(400, `Unsupported remove path: ${String(o.path)}`, "invalidPath");
+        } else {
+          throw new ScimError(400, `Unsupported op: ${String(o.op)}`, "invalidSyntax");
+        }
+      }
+
+      const users = changed(current, working);
+      return {
+        users,
+        extraGroupIds: [g.id],
+        apply: async (c) => {
+          if (fields.name !== undefined || fields.externalId !== undefined) await updateGroupFields(c, g, fields);
+          if (users.length) await replaceMembers(c, g, [...working]);
+        },
+      };
+    });
   } catch (err) {
     if (uniqueViolation(err)) throw new ScimError(409, "A group with that name or externalId exists", "uniqueness");
     throw err;
@@ -607,8 +657,10 @@ export async function patchGroup(deps: ScimDeps, orgId: string, groupId: string,
   return getGroupResource(orgId, groupId);
 }
 
+/** DELETE: the members are read under the group lock, so none is missed. */
 export async function deleteGroup(deps: ScimDeps, orgId: string, groupId: string): Promise<void> {
-  const g = await requireGroup(orgId, groupId);
-  const members = (await groupMembers(g.id)).map((m) => m.user_id);
-  await withAccessChange(deps, orgId, members, (client) => deleteGroupRows(client, g), [g.id]);
+  await withAccessChange(deps, orgId, [groupId], async (client) => {
+    const { g, current } = await lockedGroup(client, orgId, groupId);
+    return { users: current, extraGroupIds: [g.id], apply: (c) => deleteGroupRows(c, g) };
+  });
 }
