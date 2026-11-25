@@ -9,7 +9,9 @@ import {
 } from "react";
 import { Avatar } from "../components/Avatar";
 import { nextRovingIndex } from "./drawer";
-import { breadcrumbFor, matchNotes, searchShortcutLabel, vaultMonogram } from "./shell";
+import { breadcrumbFor, matchNotes, SEARCH_MIN_CHARS, searchShortcutLabel, snippetParts, textHits, vaultMonogram } from "./shell";
+import type { VaultSearchItem } from "../lib/api";
+import { noteLabel } from "../lib/notePath";
 import type { WebVault } from "./routes";
 import type { WebTreeNote } from "./tree";
 
@@ -345,23 +347,59 @@ export function NoteTopBar({
 }
 
 /**
- * Jump to a note by name: a small dialog over the page that filters the notes
- * already in the sidebar (no request). Enter opens the highlighted one.
+ * Jump to a note: a small dialog over the page. Names come from the notes
+ * already in the sidebar (no request); with `search`, the notes whose TEXT
+ * matches follow under "In note text", read from the server's full-text search
+ * (debounced, and only the newest answer lands). Enter opens the highlighted one.
  */
 export function QuickOpen({
   notes,
   onOpen,
   onClose,
+  search,
 }: {
   notes: readonly WebTreeNote[];
   onOpen: (docId: string) => void;
   onClose: () => void;
+  search?: (q: string) => Promise<VaultSearchItem[]>;
 }) {
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
+  const [found, setFound] = useState<{ q: string; items: VaultSearchItem[] } | { q: string; error: true } | null>(null);
   const listId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
+  const seq = useRef(0);
   const results = useMemo(() => matchNotes(notes, query), [notes, query]);
+  const q = query.trim();
+  const wantText = !!search && q.length >= SEARCH_MIN_CHARS;
+  // Held in a ref so a new function each parent render doesn't re-ask.
+  const searchRef = useRef(search);
+  searchRef.current = search;
+  const canSearch = !!search;
+  useEffect(() => {
+    if (!canSearch || q.length < SEARCH_MIN_CHARS) return;
+    const mine = ++seq.current;
+    const t = setTimeout(() => {
+      const run = searchRef.current;
+      if (!run) return;
+      run(q).then(
+        (items) => mine === seq.current && setFound({ q, items }),
+        () => mine === seq.current && setFound({ q, error: true }),
+      );
+    }, 200);
+    return () => clearTimeout(t);
+  }, [canSearch, q]);
+  const current = wantText && found && found.q === q ? found : null;
+  const hits = current && "items" in current ? textHits(current.items, results) : [];
+  const rows: { docId: string; label: string; folder: string; snippet?: VaultSearchItem["snippet"] }[] = [
+    ...results.map((n) => ({ docId: n.docId, label: n.label, folder: n.path.includes("/") ? n.path.slice(0, n.path.lastIndexOf("/")) : "" })),
+    ...hits.map((h) => ({
+      docId: h.docId,
+      label: noteLabel(h.relPath),
+      folder: h.relPath.includes("/") ? h.relPath.slice(0, h.relPath.lastIndexOf("/")) : "",
+      snippet: h.snippet,
+    })),
+  ];
   const restoreFocus = useRef<HTMLElement | null>(
     typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null,
   );
@@ -373,11 +411,32 @@ export function QuickOpen({
   }, []);
   useEffect(() => setActive(0), [query]);
 
-  const pick = (note: WebTreeNote | undefined) => {
-    if (!note) return;
+  const pick = (row: { docId: string } | undefined) => {
+    if (!row) return;
     onClose();
-    onOpen(note.docId);
+    onOpen(row.docId);
   };
+  const textStatus = !wantText ? null : !current ? "Searching note text…" : "error" in current ? "Couldn't search note text." : null;
+
+  const option = (row: (typeof rows)[number], i: number) => (
+    <li
+      key={row.docId}
+      id={`${listId}-${i}`}
+      role="option"
+      aria-selected={i === active}
+      className={`${i === active ? "active" : ""}${row.snippet ? " web-quick-hit" : ""}`.trim() || undefined}
+      onPointerMove={() => setActive(i)}
+      onClick={() => pick(row)}
+    >
+      <span className="web-quick-name">{row.label}</span>
+      {row.folder && <span className="web-quick-path">{row.folder}</span>}
+      {row.snippet && (
+        <span className="web-quick-snippet">
+          {snippetParts(row.snippet.text, row.snippet.matches).map((p, k) => (p.mark ? <mark key={k}>{p.text}</mark> : <span key={k}>{p.text}</span>))}
+        </span>
+      )}
+    </li>
+  );
 
   return (
     <div className="web-quick-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -392,7 +451,7 @@ export function QuickOpen({
             role="combobox"
             aria-expanded="true"
             aria-controls={listId}
-            aria-activedescendant={results[active] ? `${listId}-${active}` : undefined}
+            aria-activedescendant={rows[active] ? `${listId}-${active}` : undefined}
             autoComplete="off"
             spellCheck={false}
             onChange={(e) => setQuery(e.target.value)}
@@ -403,11 +462,11 @@ export function QuickOpen({
                 onClose();
               } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
                 e.preventDefault();
-                if (results.length === 0) return;
-                setActive((i) => (i + (e.key === "ArrowDown" ? 1 : results.length - 1)) % results.length);
+                if (rows.length === 0) return;
+                setActive((i) => (i + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length);
               } else if (e.key === "Enter") {
                 e.preventDefault();
-                pick(results[active]);
+                pick(rows[active]);
               } else if (e.key === "Tab") {
                 e.preventDefault();
               }
@@ -415,23 +474,19 @@ export function QuickOpen({
           />
         </div>
         <ul className="web-quick-list" id={listId} role="listbox" aria-label="Notes">
-          {results.map((n, i) => (
-            <li
-              key={n.docId}
-              id={`${listId}-${i}`}
-              role="option"
-              aria-selected={i === active}
-              className={i === active ? "active" : undefined}
-              onPointerMove={() => setActive(i)}
-              onClick={() => pick(n)}
-            >
-              <span className="web-quick-name">{n.label}</span>
-              {n.path.includes("/") && (
-                <span className="web-quick-path">{n.path.slice(0, n.path.lastIndexOf("/"))}</span>
-              )}
+          {results.map((_, i) => option(rows[i], i))}
+          {hits.length > 0 && (
+            <li className="web-quick-section" role="presentation">
+              In note text
             </li>
-          ))}
-          {results.length === 0 && <li className="web-quick-empty">No matching notes</li>}
+          )}
+          {hits.map((_, j) => option(rows[results.length + j], results.length + j))}
+          {textStatus && (
+            <li className="web-quick-empty" role="presentation" aria-live="polite">
+              {textStatus}
+            </li>
+          )}
+          {rows.length === 0 && (!wantText || (current && "items" in current)) && <li className="web-quick-empty">No matching notes</li>}
         </ul>
       </div>
     </div>

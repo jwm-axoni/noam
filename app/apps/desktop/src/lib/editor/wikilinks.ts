@@ -276,6 +276,14 @@ export function wikilinks(opts: WikilinkOptions) {
             ".cm-wikilink"
           ) as HTMLElement | null;
           if (!target) return false;
+          // A link drawn inside a `::: columns` widget has no position of its
+          // own (posAtDOM lands on the widget's edge), so the renderer keeps
+          // its target on the element: follow that, as the table cells do.
+          if (target.closest(".cm-columns") && target.dataset.target) {
+            event.preventDefault();
+            opts.onNavigate(target.dataset.target);
+            return true;
+          }
           const pos = view.posAtDOM(target);
           const name = targetAtPos(view, pos);
           if (name) {

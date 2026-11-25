@@ -5,7 +5,7 @@
 // hovering a block shows the grip and "+"; dragging a paragraph above the
 // heading reorders the blocks in the server's Yjs text with its ids intact,
 // and ONE undo puts it back; the keyboard move does the same; "/" at the start
-// of a line opens the insert menu with the six kinds and Heading inserts `## `;
+// of a line opens the grouped insert menu (Basic first) and Heading 2 inserts `## `;
 // a pasted image uploads and shows; the seeded attachment link is a PDF card
 // (name, type, size); the related view lists the three governed records.
 // Member: the same view lists two (the handoff, which they may not read, is
@@ -173,14 +173,14 @@ export async function runS2b({ browser, ORIGIN, seed, db, check, watch, serverDi
   await po.waitForTimeout(300);
   const labels = (await menu.locator("li .cm-completionLabel").allInnerTexts()).slice(0, 6);
   check(
-    "S2b: '/' at the start of a line opens the insert menu with the six kinds",
-    JSON.stringify(labels) === JSON.stringify(["Text", "Heading", "List", "Image", "File", "Related records view"]),
+    "S2b: '/' at the start of a line opens the grouped insert menu, Basic first",
+    JSON.stringify(labels) === JSON.stringify(["Text", "Heading 1", "Heading 2", "Heading 3", "Bullet list", "Numbered list"]),
     JSON.stringify(labels),
   );
   await po.screenshot({ path: join(SHOTS, "s2b-built-menu.png") });
   await po.keyboard.press("Escape");
   check("S2b: Esc closes the menu", (await menu.count()) === 0 || !(await menu.isVisible()));
-  await po.keyboard.type("hea");
+  await po.keyboard.type("h2");
   await menu.waitFor({ state: "visible", timeout: 5000 });
   await po.keyboard.press("Enter");
   await po.keyboard.type("Pricing notes");

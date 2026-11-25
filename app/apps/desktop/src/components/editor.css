@@ -859,6 +859,82 @@
   font: inherit;
   font-size: var(--type-ui-size);
 }
+.cm-page-sheet-item:active { background: var(--accent-soft); }
+
+/* Insert menu ("/"): grouped rows (Basic / Layout / Media / Noam), each an
+   icon tile, a label and a one-line description; the highlighted row gets a
+   preview pane beside the list (`slashPreview.ts`). The pane and the list read
+   as one card: the pane is the list tooltip's child, pinned to its top and
+   bottom, and below 700 px it is not drawn. */
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+  font-family: var(--font-body);
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:has(.cm-slash-option) {
+  /* The pane sits outside the list's box; hidden overflow would clip it. */
+  overflow: visible;
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete:has(.cm-slash-option) > ul {
+  min-width: 300px;
+  max-width: min(340px, calc(100vw - 32px));
+  max-height: min(26em, 60vh);
+  border-radius: var(--radius-sm);
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li.cm-slash-option {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  column-gap: var(--sp-3);
+  align-items: center;
+  padding: 6px var(--sp-2);
+  line-height: 1.35;
+}
+.cm-tooltip-autocomplete li.cm-slash-option .cm-completionIcon {
+  grid-row: 1 / span 2;
+  display: inline-grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  opacity: 1;
+  box-sizing: border-box;
+}
+.cm-tooltip-autocomplete li.cm-slash-option .cm-completionLabel {
+  grid-column: 2;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--type-ui-size);
+  color: var(--text-primary);
+}
+.cm-tooltip-autocomplete li.cm-slash-option .cm-completionDetail {
+  grid-column: 2;
+  margin: 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-tertiary);
+  font-size: var(--type-chrome-size);
+}
+.cm-tooltip-autocomplete li.cm-slash-option.cm-slash-option[aria-selected] .cm-completionIcon {
+  color: var(--text-primary);
+}
+.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > completion-section {
+  display: block;
+  padding: var(--sp-2) var(--sp-2) var(--sp-1);
+  border: 0;
+  color: var(--text-tertiary);
+  font: var(--type-weight-semibold) var(--type-micro-size, 11px) / 1.4 var(--font-body);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  opacity: 1;
+}
 .cm-page-sheet-item::before,
 .cm-tooltip-autocomplete .cm-completionIcon[class*="cm-completionIcon-noam-insert-"]::after {
   content: "";
@@ -869,55 +945,255 @@
   -webkit-mask: var(--insert-icon) center / contain no-repeat;
   mask: var(--insert-icon) center / contain no-repeat;
 }
-.cm-page-sheet-item:active { background: var(--accent-soft); }
+.cm-tooltip-autocomplete li.cm-slash-option:has(.cm-completionIcon-noam-insert-related) .cm-completionIcon,
+.cm-tooltip-autocomplete li.cm-slash-option:has(.cm-completionIcon-noam-insert-workflow) .cm-completionIcon {
+  color: var(--accent);
+}
 
-/* Insert menu ("/"): the "Insert block" section with an icon per kind. */
-.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul {
+/* The preview pane. `!important` beats the inline `top`/`max-width` the
+   autocomplete measure writes: the pane is a fixed column, not a tooltip
+   that follows the highlighted row. */
+.cm-editor .cm-tooltip.cm-completionInfo:has(> .cm-slash-preview) {
+  top: -1px !important;
+  bottom: -1px;
+  width: 300px;
+  max-width: 300px !important;
+  padding: var(--sp-3) var(--sp-4);
+  overflow-y: auto;
+  box-sizing: border-box;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-primary);
+}
+.cm-editor .cm-tooltip.cm-completionInfo.cm-completionInfo-right:has(> .cm-slash-preview) {
+  left: calc(100% - 1px);
+  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+}
+.cm-editor .cm-tooltip.cm-completionInfo.cm-completionInfo-left:has(> .cm-slash-preview) {
+  right: calc(100% - 1px);
+  border-radius: var(--radius-md) 0 0 var(--radius-md);
+}
+/* No room beside the list (a narrow window): drop the pane rather than
+   stacking it over the rows. Phones never draw it. */
+.cm-editor .cm-tooltip.cm-completionInfo.cm-completionInfo-right-narrow:has(> .cm-slash-preview),
+.cm-editor .cm-tooltip.cm-completionInfo.cm-completionInfo-left-narrow:has(> .cm-slash-preview) {
+  display: none;
+}
+@media (max-width: 699.98px) {
+  .cm-editor .cm-tooltip.cm-completionInfo:has(> .cm-slash-preview) { display: none; }
+}
+.cm-slash-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
   font-family: var(--font-body);
+  font-size: var(--type-chrome-size);
+  line-height: 1.45;
 }
-.cm-editor .cm-tooltip.cm-tooltip-autocomplete:has([class*="cm-completionIcon-noam-insert-"]) > ul {
-  min-width: 340px;
-  max-height: 26em;
-}
-.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > li:has([class*="cm-completionIcon-noam-insert-"]) {
-  padding: 5px var(--sp-3);
-  line-height: 1.6;
-}
-.cm-editor .cm-tooltip.cm-tooltip-autocomplete > ul > completion-section {
-  display: block;
-  padding: var(--sp-2) var(--sp-3) var(--sp-1);
-  border: 0;
+.cm-slash-preview-label {
   color: var(--text-tertiary);
   font: var(--type-weight-semibold) var(--type-micro-size, 11px) / 1.4 var(--font-body);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  opacity: 1;
 }
-.cm-tooltip-autocomplete .cm-completionIcon[class*="cm-completionIcon-noam-insert-"] {
-  display: inline-grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  margin-right: var(--sp-2);
-  padding: 0;
+.cm-slash-preview-label + .cm-slash-preview-md,
+.cm-slash-preview-label + .cm-slash-visual { margin-top: calc(-1 * var(--sp-1)); }
+.cm-slash-preview-desc {
+  margin: 0;
+  color: var(--text-secondary);
+}
+.cm-slash-preview-md {
+  margin: 0;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-sm);
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font: 12px / 1.45 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cm-slash-preview-md.is-empty { color: var(--text-tertiary); font-family: var(--font-body); }
+
+/* The little drawings. */
+.cm-slash-visual {
+  min-height: 72px;
+  padding: var(--sp-3);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  opacity: 1;
-  vertical-align: middle;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-sizing: border-box;
+  overflow: hidden;
+}
+.cm-slash-v-text { margin: 0; color: var(--text-secondary); }
+.cm-slash-v-h { font-weight: var(--type-weight-bold); line-height: 1.2; }
+.cm-slash-v-h1 { font-size: 22px; }
+.cm-slash-v-h2 { font-size: 18px; }
+.cm-slash-v-h3 { font-size: 15px; }
+.cm-slash-v-bar {
+  height: 6px;
+  margin-top: var(--sp-2);
+  border-radius: var(--radius-pill);
+  background: var(--bg-active);
+}
+.cm-slash-v-bar + .cm-slash-v-hr, .cm-slash-v-hr + .cm-slash-v-bar { margin-top: var(--sp-2); }
+.cm-slash-v-hr { border: 0; border-top: 1px solid var(--border-strong); margin: var(--sp-2) 0 0; }
+.cm-slash-v-item { display: flex; align-items: center; gap: var(--sp-2); padding: 2px 0; }
+.cm-slash-v-mark { min-width: 1.4em; color: var(--text-tertiary); }
+.cm-slash-v-check {
+  width: 13px;
+  height: 13px;
+  border: 1.5px solid var(--text-tertiary);
+  border-radius: 4px;
   box-sizing: border-box;
 }
-.cm-tooltip-autocomplete li:has(.cm-completionIcon-noam-insert-related) .cm-completionDetail { color: var(--accent); }
-.cm-tooltip-autocomplete li:has([class*="cm-completionIcon-noam-insert-"]) { display: flex; align-items: center; }
-.cm-tooltip-autocomplete li:has([class*="cm-completionIcon-noam-insert-"]) .cm-completionDetail { margin-left: auto; padding-left: var(--sp-4); }
+.cm-slash-v-check.is-done { background: var(--accent); border-color: var(--accent); }
+.cm-slash-v-done { color: var(--text-tertiary); text-decoration: line-through; }
+.cm-slash-v-quote {
+  margin: 0;
+  padding-left: var(--sp-3);
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.cm-slash-v-table {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.cm-slash-v-table > span {
+  min-height: 22px;
+  padding: 2px 6px;
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+}
+.cm-slash-v-table > span:nth-child(-n + 2) { background: var(--bg-subtle); font-weight: var(--type-weight-semibold); }
+.cm-slash-v-code {
+  margin: 0;
+  padding: var(--sp-2);
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  font: 12px / 1.4 var(--font-mono);
+}
+.cm-slash-v-toggle { display: flex; align-items: center; gap: var(--sp-2); font-weight: var(--type-weight-semibold); }
+.cm-slash-v-chevron { display: inline-block; color: var(--text-tertiary); font-size: 16px; line-height: 1; }
+.cm-slash-v-hidden {
+  margin: var(--sp-2) 0 0 calc(var(--sp-2) + 10px);
+  padding: 4px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-tertiary);
+}
+.cm-slash-v-callout {
+  padding: var(--sp-2) var(--sp-3);
+  border-left: 3px solid var(--link);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--link) 10%, var(--bg-surface));
+}
+.cm-slash-v-callout-title { font-weight: var(--type-weight-semibold); color: var(--link); }
+.cm-slash-v-columns {
+  display: grid;
+  grid-template-columns: repeat(var(--slash-cols, 2), minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+.cm-slash-v-col {
+  min-height: 56px;
+  padding: 4px 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 6px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.cm-slash-v-image {
+  display: grid;
+  place-items: center;
+  height: 64px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+}
+.cm-slash-v-image .cm-completionIcon { opacity: 1; }
+.cm-slash-v-image .cm-completionIcon::after {
+  content: "";
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  background: currentColor;
+  -webkit-mask: var(--insert-icon) center / contain no-repeat;
+  mask: var(--insert-icon) center / contain no-repeat;
+}
+.cm-slash-v-file { display: flex; align-items: center; gap: var(--sp-3); }
+.cm-slash-v-file-ext {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 40px;
+  border-radius: 6px;
+  background: var(--danger-soft);
+  color: var(--danger);
+  font-size: 10px;
+  font-weight: var(--type-weight-bold);
+}
+.cm-slash-v-file-name { font-weight: var(--type-weight-semibold); }
+.cm-slash-v-file-size { color: var(--text-tertiary); font-size: 11px; }
+.cm-slash-v-workflow {
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: 6px;
+  background: var(--accent-soft);
+  font-weight: var(--type-weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+/* Icons. */
 .cm-completionIcon-noam-insert-text, .cm-insert-icon-text {
   --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M4 7V5h16v2M9 19h6M12 5v14'/></svg>");
 }
 .cm-completionIcon-noam-insert-heading, .cm-insert-icon-heading {
   --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M6 4v16M18 4v16M6 12h12'/></svg>");
 }
+.cm-completionIcon-noam-insert-h1 {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6v12M12 6v12M4 12h8M17 10l3-2v10'/></svg>");
+}
+.cm-completionIcon-noam-insert-h2 {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6v12M12 6v12M4 12h8M16 10a2.5 2.5 0 0 1 5 .5c0 2-5 4.5-5 7.5h5'/></svg>");
+}
+.cm-completionIcon-noam-insert-h3 {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M4 6v12M12 6v12M4 12h8M16 8.5a2.5 2.5 0 1 1 2.5 4 2.5 2.5 0 1 1-2.5 4M18.5 12.5h-1'/></svg>");
+}
 .cm-completionIcon-noam-insert-list, .cm-insert-icon-list {
   --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01'/></svg>");
+}
+.cm-completionIcon-noam-insert-numbered {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M10 6h10M10 12h10M10 18h10M4 4.5l1.5-1V9M3.5 15a1.5 1.5 0 0 1 3 .3c0 1.2-3 2.2-3 3.7h3'/></svg>");
+}
+.cm-completionIcon-noam-insert-task {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4' width='16' height='16' rx='3'/><path d='m7.5 12 3 3 5-6'/></svg>");
+}
+.cm-completionIcon-noam-insert-quote {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M5 5v14M10 8h9M10 12h9M10 16h6'/></svg>");
+}
+.cm-completionIcon-noam-insert-divider {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'><path d='M3 12h18M8 6h8M8 18h8'/></svg>");
+}
+.cm-completionIcon-noam-insert-table {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4' width='18' height='16' rx='2'/><path d='M3 10h18M3 15h18M9 4v16M15 4v16'/></svg>");
+}
+.cm-completionIcon-noam-insert-code {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m9 8-4 4 4 4M15 8l4 4-4 4'/></svg>");
+}
+.cm-completionIcon-noam-insert-toggle {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='m5 7 4 3-4 3M12 10h8M8 17h12'/></svg>");
+}
+.cm-completionIcon-noam-insert-callout {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4' width='18' height='16' rx='3'/><path d='M8 9v.01M11 9h6M8 14h9'/></svg>");
+}
+.cm-completionIcon-noam-insert-columns {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='4' width='18' height='16' rx='2'/><path d='M9 4v16M15 4v16'/></svg>");
 }
 .cm-completionIcon-noam-insert-image, .cm-insert-icon-image {
   --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='18' height='18' rx='2'/><circle cx='9' cy='9' r='2'/><path d='m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21'/></svg>");
@@ -928,7 +1204,40 @@
 .cm-completionIcon-noam-insert-related, .cm-insert-icon-related {
   --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><rect x='3' y='3' width='7' height='7' rx='1.5'/><rect x='14' y='14' width='7' height='7' rx='1.5'/><path d='M6.5 10v4.5a2 2 0 0 0 2 2H14'/></svg>");
 }
-.cm-tooltip-autocomplete .cm-completionIcon-noam-insert-related { color: var(--accent); border-color: var(--accent); }
+.cm-completionIcon-noam-insert-workflow {
+  --insert-icon: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2'/></svg>");
+}
+
+/* Columns (`::: columns`, ofm/columns.ts): side by side, stacked on phones. */
+.cm-columns {
+  display: grid;
+  grid-template-columns: repeat(var(--cm-columns, 2), minmax(0, 1fr));
+  gap: var(--sp-6, 32px);
+  margin: var(--sp-2) 0;
+  cursor: text;
+}
+.cm-columns-col { min-width: 0; overflow-wrap: anywhere; }
+.cm-columns-col > :first-child { margin-top: 0; }
+.cm-columns-col > :last-child { margin-bottom: 0; }
+.cm-columns-col p { margin: 0 0 var(--sp-2); }
+.cm-columns-col ul, .cm-columns-col ol { margin: 0 0 var(--sp-2); padding-left: 1.4em; }
+.cm-columns-col blockquote {
+  margin: 0 0 var(--sp-2);
+  padding-left: var(--sp-3);
+  border-left: 3px solid var(--border-strong);
+  color: var(--text-secondary);
+}
+.cm-columns-task { list-style: none; margin-left: -1.4em; }
+.cm-columns-task::before { content: "\2610\00a0"; color: var(--text-tertiary); }
+.cm-columns-task.is-done::before { content: "\2611\00a0"; }
+.cm-columns-task.is-done { color: var(--text-tertiary); text-decoration: line-through; }
+.cm-columns-h { margin: 0 0 var(--sp-2); font-weight: var(--type-weight-bold); line-height: 1.3; }
+.cm-columns-h1 { font-size: 1.6em; }
+.cm-columns-h2 { font-size: 1.3em; }
+.cm-columns-h3 { font-size: 1.12em; }
+@media (max-width: 699.98px) {
+  .cm-columns { grid-template-columns: minmax(0, 1fr); gap: var(--sp-3); }
+}
 
 /* File preview card: an attachment link alone on its line. */
 .cm-file-card {

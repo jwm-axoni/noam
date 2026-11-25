@@ -40,25 +40,91 @@ function emphasize(inner: string, marker: string): string {
   return `${m[1]}${marker}${m[2]}${marker}${m[3]}`;
 }
 
+/** Emphasis an element's inline `style` asks for (Docs/Word use spans). */
+function styleOf(el: Element): { bold: boolean; notBold: boolean; italic: boolean; strike: boolean } {
+  const css = (el.getAttribute("style") ?? "").toLowerCase();
+  const weight = /font-weight\s*:\s*([a-z0-9]+)/.exec(css)?.[1] ?? "";
+  const numeric = Number(weight);
+  return {
+    bold: weight === "bold" || weight === "bolder" || numeric >= 600,
+    notBold: weight === "normal" || (numeric > 0 && numeric < 600),
+    italic: /font-style\s*:\s*(italic|oblique)/.test(css),
+    strike: /text-decoration[a-z-]*\s*:[^;]*line-through/.test(css),
+  };
+}
+
+/** A link/image address safe to keep: never `javascript:`/`vbscript:`, and
+ *  never an inline `data:` blob (an image pasted that way would dump kilobytes
+ *  of base64 into the note). Protocol-relative `//host/x` gets `https:`. */
+function safeUrl(raw: string | null): string | null {
+  const v = (raw ?? "").trim();
+  if (!v || /^(javascript|vbscript|data):/i.test(v.replace(/[\s\u0000-\u001f]/g, ""))) return null;
+  return v.startsWith("//") ? `https:${v}` : v;
+}
+
+/** Does any descendant start a block? An inline wrapper (Google Docs' outer
+ *  `<b>`, a `<span>`) holding paragraphs must be walked as a container. */
+function containsBlock(el: Element): boolean {
+  for (const c of Array.from(el.children)) {
+    if (BLOCK_TAGS.has(c.tagName) || containsBlock(c)) return true;
+  }
+  return false;
+}
+
+/** `**whole text**` → `whole text` (a heading or header cell is already bold). */
+function unwrapWholeBold(text: string): string {
+  const m = /^\*\*([^*]+)\*\*$/.exec(text);
+  return m ? m[1] : text;
+}
+
+/** Marks currently open on the ancestors of the node being rendered. */
+const openMarks = { bold: 0, italic: 0, strike: 0 };
+
 /** Render the inline (character-level) content of a node to Markdown. */
 function inline(node: Node): string {
   if (isText(node)) return collapse(node.data);
   if (!isElement(node)) return "";
 
   const tag = node.tagName;
-  const kids = childrenInline(node);
+  const style = styleOf(node);
+  // Which marks this element opens. A mark already open on an ancestor is not
+  // opened again (`<b><span style="font-weight:700">x</span></b>` → `**x**`),
+  // which is tracked as depth rather than by inspecting the rendered text, so
+  // a literal `**kwargs` inside bold is never touched.
+  const isB = tag === "STRONG" || tag === "B";
+  const isI = tag === "EM" || tag === "I";
+  const isS = tag === "S" || tag === "DEL" || tag === "STRIKE";
+  const bold = (isB ? !style.notBold : style.bold) && openMarks.bold === 0;
+  const italic = (isI || style.italic) && openMarks.italic === 0;
+  const strike = (isS || style.strike) && openMarks.strike === 0;
+  if (bold) openMarks.bold++;
+  if (italic) openMarks.italic++;
+  if (strike) openMarks.strike++;
+  let kids: string;
+  try {
+    kids = childrenInline(node);
+  } finally {
+    if (bold) openMarks.bold--;
+    if (italic) openMarks.italic--;
+    if (strike) openMarks.strike--;
+  }
+  const marked = (text: string) => {
+    let out = text;
+    if (strike) out = emphasize(out, "~~");
+    if (italic) out = emphasize(out, "*");
+    if (bold) out = emphasize(out, "**");
+    return out;
+  };
 
   switch (tag) {
     case "STRONG":
     case "B":
-      return emphasize(kids, "**");
     case "EM":
     case "I":
-      return emphasize(kids, "*");
     case "S":
     case "DEL":
     case "STRIKE":
-      return emphasize(kids, "~~");
+      return marked(kids);
     case "CODE":
     case "KBD":
     case "SAMP":
@@ -67,17 +133,19 @@ function inline(node: Node): string {
     case "BR":
       return "  \n";
     case "A": {
-      const href = (node.getAttribute("href") ?? "").trim();
-      const text = kids.trim() || href;
-      return href && !href.startsWith("javascript:") ? `[${text}](${href})` : text;
+      const href = safeUrl(node.getAttribute("href"));
+      const text = kids.trim() || href || "";
+      return marked(href ? `[${text}](${href})` : kids);
     }
     case "IMG": {
-      const src = (node.getAttribute("src") ?? "").trim();
+      const src = safeUrl(node.getAttribute("src"));
       const alt = (node.getAttribute("alt") ?? "").trim();
       return src ? `![${alt}](${src})` : "";
     }
     default:
-      return kids;
+      // Rich editors (Google Docs, Word) carry emphasis as inline styles on
+      // plain spans rather than as <b>/<i> tags.
+      return marked(kids);
   }
 }
 
@@ -88,11 +156,6 @@ function childrenInline(el: Element): string {
     out += inline(c);
   });
   return out;
-}
-
-/** Are any of this node's children block-level? (drives para grouping). */
-function hasBlockChild(el: Element): boolean {
-  return Array.from(el.childNodes).some((c) => isElement(c) && BLOCK_TAGS.has(c.tagName));
 }
 
 /** Prefix every line of `text` with `prefix` (first line included). */
@@ -148,7 +211,15 @@ function renderTable(table: Element): string {
   if (!rows.length) return "";
   const cellsOf = (tr: Element) =>
     Array.from(tr.querySelectorAll("th,td")).map((c) =>
-      childrenInline(c).replace(/\|/g, "\\|").replace(/\n/g, " ").trim()
+      // Inline runs keep their adjacency (`<span>12</span><span>34</span>` is
+      // 1234); only block children (a cell's paragraphs) get a space between.
+      Array.from(c.childNodes)
+        .map((n) => (isElement(n) && BLOCK_TAGS.has(n.tagName) ? ` ${inline(n)} ` : inline(n)))
+        .join("")
+        .replace(/\|/g, "\\|")
+        .replace(/\s*\n\s*/g, " ")
+        .replace(/ {2,}/g, " ")
+        .trim()
     );
 
   const grid = rows.map(cellsOf).filter((r) => r.length);
@@ -156,7 +227,7 @@ function renderTable(table: Element): string {
   const width = Math.max(...grid.map((r) => r.length));
   const pad = (r: string[]) => r.concat(Array(width - r.length).fill(""));
 
-  const header = pad(grid[0]);
+  const header = pad(grid[0]).map(unwrapWholeBold);
   const bodyRows = grid.slice(1).map(pad);
   const lines = [
     `| ${header.join(" | ")} |`,
@@ -178,7 +249,7 @@ function renderBlock(el: Element, depth: number): string[] {
     case "H5":
     case "H6": {
       const level = Number(tag[1]);
-      const text = childrenInline(el).trim();
+      const text = unwrapWholeBold(childrenInline(el).trim());
       return text ? [`${"#".repeat(level)} ${text}`] : [];
     }
     case "HR":
@@ -247,6 +318,9 @@ function renderChildren(parent: Element, depth: number): string[] {
     if (isElement(c) && BLOCK_TAGS.has(c.tagName)) {
       flush();
       out.push(...renderBlock(c, depth));
+    } else if (isElement(c) && containsBlock(c)) {
+      flush();
+      out.push(...renderChildren(c, depth));
     } else {
       buf += inline(c);
     }
@@ -260,10 +334,76 @@ function renderChildren(parent: Element, depth: number): string[] {
  * unit tests; the paste path uses {@link htmlClipboardToMarkdown}.
  */
 export function htmlElementToMarkdown(root: Element): string {
-  const blocks = hasBlockChild(root)
+  const blocks = containsBlock(root)
     ? renderChildren(root, 0)
     : [childrenInline(root).trim()].filter(Boolean);
   return blocks.join("\n\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** Word's list level for a paragraph (`mso-list:l0 level2 lfo1` → 2), or 0
+ *  when the paragraph is not one of Word's fake list items. */
+function wordListLevel(p: Element): number {
+  const css = p.getAttribute("style") ?? "";
+  const m = /mso-list:\s*l\d+\s+level(\d+)/i.exec(css);
+  // A MsoListParagraph class alone is continuation text under an item.
+  return m ? Number(m[1]) : 0;
+}
+
+/** Which Word list a paragraph belongs to (`mso-list:l3 …` → "l3"). */
+function wordListId(p: Element): string {
+  return /mso-list:\s*(l\d+)/i.exec(p.getAttribute("style") ?? "")?.[1] ?? "";
+}
+
+/**
+ * Word does not copy lists as `<ul>`/`<ol>`. Each item is a `<p>` styled
+ * `mso-list:…` whose bullet ("·", "o", "1.") is typed text inside a
+ * `mso-list:Ignore` span. Rebuild real lists from runs of those paragraphs and
+ * drop the typed bullets, plus Word's empty `<o:p>` tags.
+ */
+function normalizeWordLists(doc: Document): void {
+  doc.querySelectorAll("o\\:p").forEach((n) => n.remove());
+  const paras = Array.from(doc.querySelectorAll("p")).filter((p) => wordListLevel(p) > 0);
+  if (!paras.length) return;
+  // Every list rooted at depth 0 of the current run, deepest last.
+  let stack: Element[] = [];
+  let lastPara: Element | null = null;
+  let lastId = "";
+  for (const p of paras) {
+    const id = wordListId(p);
+    const ignore = Array.from(p.querySelectorAll("span")).find((s) =>
+      /mso-list:\s*ignore/i.test(s.getAttribute("style") ?? ""),
+    );
+    const marker = (ignore?.textContent ?? "").replace(/\u00a0/g, " ").trim();
+    ignore?.remove();
+    const ordered = /^(\d+|[a-z]|[ivxlc]+)[.)]$/i.test(marker);
+    // A paragraph that does not directly follow the previous list item starts
+    // a fresh list.
+    if (!lastPara || p.previousElementSibling !== lastPara || id !== lastId) stack = [];
+    lastId = id;
+    // A run that opens below level 1 starts at the top, not under an empty item.
+    const level = Math.min(wordListLevel(p), stack.length + 1);
+    while (stack.length > level) stack.pop();
+    while (stack.length < level) {
+      const list = doc.createElement(ordered ? "ol" : "ul");
+      const start = /^(\d+)/.exec(marker)?.[1];
+      if (ordered && start && start !== "1") list.setAttribute("start", start);
+      const parentList = stack[stack.length - 1];
+      if (parentList) {
+        const host = parentList.lastElementChild ?? parentList.appendChild(doc.createElement("li"));
+        host.appendChild(list);
+      } else {
+        p.before(list);
+      }
+      stack.push(list);
+    }
+    const li = doc.createElement("li");
+    while (p.firstChild) li.appendChild(p.firstChild);
+    stack[stack.length - 1].appendChild(li);
+    // Keep the emptied <p> as the run's anchor until the next item is checked.
+    lastPara?.remove();
+    lastPara = p;
+  }
+  lastPara?.remove();
 }
 
 /**
@@ -280,5 +420,6 @@ export function htmlClipboardToMarkdown(html: string): string {
   }
   // Drop anything that could carry script/style noise before walking.
   doc.querySelectorAll("script,style,noscript,head").forEach((n) => n.remove());
+  normalizeWordLists(doc);
   return htmlElementToMarkdown(doc.body);
 }

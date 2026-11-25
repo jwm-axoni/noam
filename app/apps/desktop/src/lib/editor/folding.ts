@@ -35,7 +35,7 @@ import {
   foldEffect,
   unfoldEffect,
 } from "@codemirror/language";
-import { EditorState, StateField, type Extension, type Line, type StateEffect } from "@codemirror/state";
+import { EditorState, StateField, Transaction, type Extension, type Line, type StateEffect } from "@codemirror/state";
 import type { SyntaxNode } from "@lezer/common";
 import {
   Decoration,
@@ -45,6 +45,7 @@ import {
   type ViewUpdate,
   WidgetType,
 } from "@codemirror/view";
+import { CALLOUT_RE } from "./ofm/callout";
 import { viewMode } from "./viewMode";
 
 // ---- Which blocks own a fold ----------------------------------------------
@@ -369,7 +370,78 @@ export function persistFolds(save: (json: string) => void): Extension {
   })());
 }
 
+// ---- Folded callouts (toggles) ---------------------------------------------
+
+/**
+ * Fold effects for every `> [!type]- Title` callout that is not folded yet.
+ * The `-` is Obsidian's "starts collapsed" marker, and it is what the "/"
+ * menu's Toggle writes: the body is hidden whenever the note opens, and the
+ * chevron (or the placeholder pill) opens it. A `+` or no marker starts open.
+ */
+export function collapsedCalloutEffects(state: EditorState): StateEffect<unknown>[] {
+  const effects: StateEffect<unknown>[] = [];
+  const doc = state.doc;
+  for (let n = 1; n <= doc.lines; n++) {
+    const line = doc.line(n);
+    if (!line.text.includes("[!")) continue;
+    const m = CALLOUT_RE.exec(line.text);
+    if (!m || m[2] !== "-") continue;
+    const range = chevronRange(state, line);
+    if (!range || isFolded(state, line)) continue;
+    effects.push(foldEffect.of(range));
+  }
+  return effects;
+}
+
+/**
+ * Per view: `done` once its toggles were folded (a mode switch rebuilds the
+ * plugin and must not refold what the reader opened), `waiting` while the
+ * view opened on an empty doc whose content has not arrived yet.
+ */
+const toggleFoldState = new WeakMap<EditorView, "waiting" | "done">();
+
+/**
+ * Fold the note's toggles once per view: as it opens, or, when it opens empty
+ * (a synced note whose text arrives after the view is built, like the web
+ * reading view), when its content first arrives. A doc filled by the user's
+ * own typing or a menu insert is left open, and nothing refolds after that,
+ * so a toggle the reader opened stays open. Dispatched from a microtask
+ * because a plugin may not dispatch while the view is being built or updated;
+ * a microtask still runs before the next paint, so nothing visibly collapses.
+ */
+const collapseToggles = ViewPlugin.fromClass(
+  class {
+    dead = false;
+    constructor(readonly view: EditorView) {
+      if (toggleFoldState.has(view)) return;
+      if (view.state.doc.length === 0) {
+        toggleFoldState.set(view, "waiting");
+        return;
+      }
+      toggleFoldState.set(view, "done");
+      this.foldSoon();
+    }
+    update(u: ViewUpdate) {
+      if (!u.docChanged || toggleFoldState.get(this.view) !== "waiting") return;
+      if (u.state.doc.length === 0) return;
+      toggleFoldState.set(this.view, "done");
+      if (u.transactions.some((tr) => tr.annotation(Transaction.userEvent) != null)) return;
+      this.foldSoon();
+    }
+    foldSoon() {
+      queueMicrotask(() => {
+        if (this.dead) return;
+        const effects = collapsedCalloutEffects(this.view.state);
+        if (effects.length) this.view.dispatch({ effects });
+      });
+    }
+    destroy() {
+      this.dead = true;
+    }
+  },
+);
+
 // ---- The extension ---------------------------------------------------------
 
 /** Folding, ready to drop into the editor's extension list. */
-export const folding: Extension[] = [codeFolding({ placeholderDOM }), foldChevrons];
+export const folding: Extension[] = [codeFolding({ placeholderDOM }), foldChevrons, collapseToggles];
