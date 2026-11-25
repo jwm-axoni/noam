@@ -853,7 +853,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `linkGroups` (≤ 8 groups, ≤ 12 links each; a link is `{ label, icon, color 0–7, target }`, icon one
   of `HOME_ICONS`, target `{kind:"note", docId, vaultId}` or `{kind:"url", href}` https only, no credentials)
   and `announcement { title, body }`; every refusal is 400 with a `code`, and a note link must name a
-  vault of THIS org (`unknown_vault`) and a live note in that vault (`unknown_note`). The server stamps `banner.updatedBy/At` and
+  vault of THIS org (`unknown_vault`) and a live note in that vault (`unknown_note`, whose body lists every missing link's id in `docIds`). The server stamps `banner.updatedBy/At` and
   `announcement.pinnedBy/At`, and moves a stamp only when that block's text changed. Note links store
   only the doc id and are resolved PER READER on every GET: readable → `{ restricted:false, vaultId,
   title, relPath }`, anything else (`effectivePermission` none, another org, deleted) →
