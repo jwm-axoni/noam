@@ -1217,3 +1217,327 @@
 .is-note-first .access-ws .access-st-sub {
   display: none;
 }
+
+/* ---- Sidebar page links (Needs review) ---- */
+.web-side-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 2px 0 0;
+}
+.web-side-nav-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  text-decoration: none;
+}
+.web-side-nav-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.web-side-nav-row.is-active {
+  background: var(--bg-active);
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.web-side-nav-row svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.web-side-nav-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.web-side-nav-badge {
+  margin-left: auto;
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+  color: var(--accent);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 18px;
+  text-align: center;
+}
+.web-crumb-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.web-crumb-page svg {
+  width: 15px;
+  height: 15px;
+}
+
+/* ---- Needs review (picked option B: list + preview) ---- */
+.web-main.is-page .editor-wrap {
+  margin-right: 0;
+}
+.web-review {
+  display: grid;
+  grid-template-columns: minmax(300px, 380px) minmax(0, 1fr);
+  height: 100%;
+  padding-top: var(--web-bar-height);
+  color: var(--text-primary);
+}
+.web-review-quiet {
+  display: block;
+  padding: 72px 40px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+.web-review-list {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 20px 12px 24px;
+  border-right: 1px solid var(--web-hairline);
+}
+.web-review-list h1 {
+  margin: 4px 8px 12px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.web-review-count {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.web-review-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 4px 14px;
+}
+.web-review-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 13px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.web-review-chip span {
+  opacity: 0.7;
+}
+.web-review-chip:hover {
+  border-color: var(--border-strong);
+  color: var(--text-primary);
+}
+.web-review-chip.is-active {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--bg-surface);
+}
+.web-review-items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.web-review-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  margin-bottom: 2px;
+  padding: 9px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.web-review-item:hover {
+  background: var(--bg-hover);
+}
+.web-review-item.is-selected {
+  background: var(--bg-active);
+}
+.web-review-item:focus-visible,
+.web-review-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.web-review-item-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+.web-review-item-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+.web-review-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 500;
+}
+.web-review-pill.is-overdue {
+  background: #fbeaea;
+  color: #a23b3b;
+}
+.web-review-pill.is-stale {
+  background: #fdf1dc;
+  color: #8a5a12;
+}
+.web-review-pill.is-unapproved {
+  background: #ece8f8;
+  color: #5b46a8;
+}
+.web-review-pill.is-due {
+  background: #eef1f5;
+  color: #4a5a70;
+}
+:root[data-theme="dark"] .web-review-pill.is-overdue {
+  background: rgba(220, 90, 90, 0.18);
+  color: #f0a0a0;
+}
+:root[data-theme="dark"] .web-review-pill.is-stale {
+  background: rgba(220, 160, 60, 0.18);
+  color: #ecc57e;
+}
+:root[data-theme="dark"] .web-review-pill.is-unapproved {
+  background: rgba(150, 125, 230, 0.2);
+  color: #c4b5f5;
+}
+:root[data-theme="dark"] .web-review-pill.is-due {
+  background: rgba(140, 160, 190, 0.18);
+  color: #b9c6d8;
+}
+.web-review-empty,
+.web-review-foot {
+  margin: 12px 8px;
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+.web-review-preview {
+  min-height: 0;
+  overflow-y: auto;
+  padding: 28px 40px 40px;
+}
+.web-review-back {
+  display: none;
+}
+.web-review-crumb {
+  color: var(--text-tertiary);
+  font-size: 13px;
+}
+.web-review-preview h2 {
+  margin: 2px 0 8px;
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.web-review-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.web-review-card {
+  max-width: 760px;
+  margin: 16px 0;
+  padding: 14px 18px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+.web-review-card h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.web-review-reason {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 6px 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.45;
+}
+.web-review-reason svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  margin-top: 2px;
+}
+.web-review-excerpt {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.55;
+  white-space: pre-line;
+}
+.web-review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.web-review-snooze {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.web-review-caret svg {
+  width: 13px;
+  height: 13px;
+}
+.web-review-note {
+  margin: 12px 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+@media (max-width: 700px) {
+  .web-review {
+    display: block;
+    overflow-y: auto;
+  }
+  .web-review-list {
+    border-right: 0;
+    padding: 12px 8px 24px;
+  }
+  .web-review-preview {
+    display: none;
+    padding: 12px 16px 32px;
+  }
+  .web-review.is-previewing .web-review-list {
+    display: none;
+  }
+  .web-review.is-previewing .web-review-preview {
+    display: block;
+  }
+  .web-review-back {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-bottom: 10px;
+  }
+  .web-review-back svg {
+    width: 13px;
+    height: 13px;
+    transform: rotate(180deg);
+  }
+  .web-review-preview h2 {
+    font-size: 22px;
+  }
+}

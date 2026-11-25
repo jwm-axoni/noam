@@ -31,6 +31,7 @@ import {
   noteHref,
   parseRoute,
   readLastLocation,
+  reviewHref,
   vaultHref,
   vaultKey,
   writeLastLocation,
@@ -48,6 +49,7 @@ import {
   type WebTreeNode,
 } from "./tree";
 import { WebSignIn } from "./WebSignIn";
+import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
 
 /**
  * Root of the browser build (chosen in `main.tsx` when the platform seam says
@@ -185,13 +187,15 @@ function WebWorkspace({
     () => (vaults ? decideLanding(route, vaults, readLastLocation(browserStorage(), userId)) : null),
     [vaults, route, userId],
   );
-  const openVaultId = decision?.action === "open" ? decision.vault.id : null;
+  const vaultOpen = decision?.action === "open" || decision?.action === "review";
+  const openVaultId = vaultOpen ? decision.vault.id : null;
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
+  const showReview = decision?.action === "review";
 
   // Load the tree whenever the vault changes (not on every note click).
   useEffect(() => {
     if (!decision) return;
-    if (decision.action !== "open") {
+    if (decision.action !== "open" && decision.action !== "review") {
       setLanding({ status: decision.action });
       return;
     }
@@ -205,7 +209,7 @@ function WebWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [api, openVaultId, decision?.action]);
+  }, [api, openVaultId, vaultOpen]);
 
   const open = landing.status === "open" ? landing : null;
 
@@ -234,6 +238,8 @@ function WebWorkspace({
     };
   }, [api, orgId]);
   const participants = registry && registry.orgId === orgId ? registry.participants : NO_PARTICIPANTS;
+  const review = useNeedsReview(api, orgId);
+  const reviewCount = review.feed.status === "ready" ? review.feed.counts.total : null;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -330,11 +336,11 @@ function WebWorkspace({
 
   // A vault with no note in the URL (or a stale last note): show its first one.
   useEffect(() => {
-    if (!open || open.vault.id !== openVaultId) return;
+    if (!open || open.vault.id !== openVaultId || showReview) return;
     if (wantedDocId && note) return;
     const first = firstNote(open.tree);
     if (first) navigate(noteHref(vaultKey(open.vault), first.docId), true);
-  }, [open, openVaultId, wantedDocId, note, navigate]);
+  }, [open, openVaultId, wantedDocId, note, navigate, showReview]);
 
   // Remember where this person is, so `/` brings them back here next time.
   useEffect(() => {
@@ -471,18 +477,51 @@ function WebWorkspace({
       <div className="app web-workspace">
         <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
           {sidebarTop}
+          <nav className="web-side-nav" aria-label="Pages">
+            <a
+              href={reviewHref(vaultKey(vault))}
+              className={`web-side-nav-row${showReview ? " is-active" : ""}`}
+              aria-current={showReview ? "page" : undefined}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                setSheetOpen(false);
+                navigate(reviewHref(vaultKey(vault)));
+              }}
+            >
+              {INBOX_ICON}
+              <span>Needs review</span>
+              {reviewCount !== null && reviewCount > 0 && (
+                <span className="web-side-nav-badge" aria-label={`${reviewCount} to review`}>
+                  {reviewCount}
+                </span>
+              )}
+            </a>
+          </nav>
           {notes.length > 0 && <div className="web-side-label">Notes</div>}
           <WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
-        <main className={`main web-main${drawer ? " has-drawer" : ""}`}>
+        <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${showReview ? " is-page" : ""}`}>
           <NoteTopBar
-            note={note ? { path: note.path, label: note.label } : null}
+            note={!showReview && note ? { path: note.path, label: note.label } : null}
+            page={showReview ? { label: "Needs review", icon: INBOX_ICON } : null}
             onOpenSidebar={() => setSheetOpen(true)}
             menuItems={menuItems}
           />
           <div className="editor-wrap">
-            {note ? (
+            {showReview ? (
+              <ReviewPage
+                api={api}
+                feed={review.feed}
+                reload={review.reload}
+                remove={review.remove}
+                onOpenNote={(item) => {
+                  const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
+                  navigate(noteHref(vaultKey(v), item.docId));
+                }}
+              />
+            ) : note ? (
               <LiveNote
                 key={note.docId}
                 api={api}
@@ -524,8 +563,8 @@ function WebWorkspace({
               </div>
             )}
           </div>
-          <NoteRail open={drawer} hasNote={!!note} onToggle={toggleTool} />
-          {drawer && (
+          {!showReview && <NoteRail open={drawer} hasNote={!!note} onToggle={toggleTool} />}
+          {drawer && !showReview && (
             <NoteDrawer
               ready={panelsReady}
               tab={drawer}

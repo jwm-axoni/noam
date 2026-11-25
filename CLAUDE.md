@@ -303,6 +303,16 @@ waits for the real GET) — falling back to Private flashed the opposite of the 
 a shared vault. `lib/accessMode.ts` `effectiveTeamMode` is the single authority for both the row
 badges and the detail pane's tri-state, mirroring `permissions/resolver.ts` at the org level.
 
+### Web client pages (`src/web/`)
+The browser shell's non-note pages share the sidebar's page links (`.web-side-nav`) and a top bar
+that names the page instead of a note (`NoteTopBar page`, no ⋯ menu, no note rail). **Needs review**
+(`/v/:vault/review`, picked option B: list + preview) reads `GET /api/orgs/:orgId/needs-review` once per
+org (`useNeedsReview`, also the sidebar badge) and acts through `POST /api/notes/:docId/review`; every
+on-screen decision (pills, reasons in plain words, chip counts, next selection) is in the pure
+`reviewModel.ts`. Titles show the filename stem (`noteLabel`), never the server's `title`. Browser proof:
+`scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (run with
+`FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold).
+
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
 Hocuspocus instance is also served on the HTTP port at `/sync` (`sync/http-upgrade.ts`) so the whole
