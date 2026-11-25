@@ -186,7 +186,7 @@ export async function createSource(
 
 /**
  * PATCH. A change to what the source reads or where it writes (config, token,
- * target) re-binds `created_by` to the caller, after the caller's own
+ * target, deleteMissing) re-binds `created_by` to the caller, after the caller's own
  * `canCreateIn` on the target: nobody points another person's source at a
  * place only that person may write.
  */
@@ -207,7 +207,12 @@ export async function updateSource(
   let rebind = false;
   if (body.name !== undefined) set("name", parseName(body.name));
   if (body.enabled !== undefined) set("enabled", parseBool(body.enabled, "enabled"));
-  if (body.deleteMissing !== undefined) set("delete_missing", parseBool(body.deleteMissing, "deleteMissing"));
+  if (body.deleteMissing !== undefined) {
+    const v = parseBool(body.deleteMissing, "deleteMissing");
+    set("delete_missing", v);
+    // Deleting notes is a write AS the creator: whoever turns it on owns it.
+    if (v !== source.delete_missing) rebind = true;
+  }
   if (body.scheduleMinutes !== undefined) {
     const s = parseSchedule(body.scheduleMinutes);
     if (s !== null && provider.upload) {

@@ -31,7 +31,6 @@ const VOID = new Set([
   "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param",
   "source", "track", "wbr",
 ]);
-const RAW_DROP = new Set(["script", "style"]);
 const BLOCKS_CLOSING_P = new Set([
   "p", "div", "ul", "ol", "table", "pre", "blockquote", "h1", "h2", "h3", "h4", "h5", "h6",
   "hr", "section", "article", "header", "footer", "dl",
@@ -82,28 +81,70 @@ function parseAttrs(src: string): Record<string, string> {
   return out;
 }
 
-/** Parse a fragment or document. Never throws. */
+/** Deepest element nesting kept; deeper elements attach to the deepest open one. */
+export const MAX_HTML_DEPTH = 128;
+/** Longest start tag looked for; past it the `<` is text (no quadratic quote scans). */
+const MAX_TAG_LENGTH = 8192;
+const RAW_END: Record<string, RegExp> = {
+  script: /<\/script\b[^>]*>/gi,
+  style: /<\/style\b[^>]*>/gi,
+};
+const P_STOP = new Set(["div", "li", "td", "th", "blockquote", "table"]);
+const LI_STOP = new Set(["ul", "ol"]);
+const CELL_STOP = new Set(["tr", "table"]);
+const TR_STOP = new Set(["table"]);
+const NO_STOP = new Set<string>();
+
+/**
+ * Parse a fragment or document. Never throws, and runs in linear time: one
+ * forward scan, raw-text end tags found by a forward regex search from the
+ * current position, end tags matched against a stack with per-name open
+ * counts (an unmatched closer costs O(1)), and a nesting cap so no walk up the
+ * stack is longer than {@link MAX_HTML_DEPTH}.
+ */
 export function parseHtml(src: string): HtmlElement {
   const root = el("#root", {}, null);
-  let cur = root;
+  const stack: HtmlElement[] = [root];
+  const open = new Map<string, number>();
   let i = 0;
   const n = src.length;
+  const cur = () => stack[stack.length - 1];
+  // `indexOf(">", from)` memoised: positions only move forward, so a run of
+  // `<` with no `>` after them costs one scan, not one per `<`.
+  let gtFrom = -1;
+  let gtAt = -1;
+  const nextGt = (from: number): number => {
+    if (gtFrom >= 0 && from >= gtFrom && (gtAt < 0 || from <= gtAt)) return gtAt;
+    gtFrom = from;
+    gtAt = src.indexOf(">", from);
+    return gtAt;
+  };
+  // Start tags before this index (inside a region where a quote-aware scan
+  // already failed) end at the next `>`, quotes ignored. Keeps the scan linear.
+  let plainUntil = 0;
 
   const pushText = (text: string, cdata = false) => {
     if (!text) return;
-    const last = cur.children[cur.children.length - 1];
+    const c = cur();
+    const last = c.children[c.children.length - 1];
     if (!cdata && last && last.type === "text" && !last.cdata) last.text += text;
-    else cur.children.push({ type: "text", text, ...(cdata ? { cdata: true } : {}) });
+    else c.children.push({ type: "text", text, ...(cdata ? { cdata: true } : {}) });
   };
-  const inScope = (name: string, stopAt: Set<string>): HtmlElement | null => {
-    for (let e: HtmlElement | null = cur; e && e !== root; e = e.parent) {
-      if (e.name === name) return e;
-      if (stopAt.has(e.name)) return null;
+  const popTo = (idx: number) => {
+    while (stack.length > idx) {
+      const e = stack.pop()!;
+      open.set(e.name, (open.get(e.name) ?? 1) - 1);
     }
-    return null;
   };
-  const closeTo = (target: HtmlElement) => {
-    cur = target.parent ?? root;
+  /** Stack index of the nearest open `name` above any `stopAt` element, or -1. */
+  const inScope = (name: string, stopAt: Set<string>): number => {
+    if (!open.get(name)) return -1;
+    for (let k = stack.length - 1; k > 0; k--) {
+      const e = stack[k];
+      if (e.name === name) return k;
+      if (stopAt.has(e.name)) return -1;
+    }
+    return -1;
   };
 
   while (i < n) {
@@ -126,34 +167,52 @@ export function parseHtml(src: string): HtmlElement {
       continue;
     }
     if (src[i + 1] === "!" || src[i + 1] === "?") {
-      const end = src.indexOf(">", i);
+      const end = nextGt(i);
       i = end < 0 ? n : end + 1;
       continue;
     }
     if (src[i + 1] === "/") {
-      const end = src.indexOf(">", i);
+      const end = nextGt(i);
       const name = src.slice(i + 2, end < 0 ? n : end).trim().toLowerCase();
       i = end < 0 ? n : end + 1;
-      const open = inScope(name, new Set());
-      if (open) closeTo(open);
+      const k = inScope(name, NO_STOP);
+      if (k > 0) popTo(k);
       continue;
     }
-    const m = /^<([a-zA-Z][a-zA-Z0-9:_-]*)/.exec(src.slice(i, i + 200));
+    const m = /^<([a-zA-Z][a-zA-Z0-9:_-]{0,100})/.exec(src.slice(i, i + 102));
     if (!m) {
       pushText("<");
       i += 1;
       continue;
     }
-    // Find the tag end, respecting quotes.
+    // Find the tag end, respecting quotes, within MAX_TAG_LENGTH.
     let j = i + m[0].length;
-    let quote: string | null = null;
-    while (j < n) {
-      const ch = src[j];
-      if (quote) {
-        if (ch === quote) quote = null;
-      } else if (ch === '"' || ch === "'") quote = ch;
-      else if (ch === ">") break;
-      j++;
+    if (i < plainUntil) {
+      j = nextGt(j);
+      if (j < 0 || j - i > MAX_TAG_LENGTH) {
+        pushText("<");
+        i += 1;
+        continue;
+      }
+    } else {
+      const limit = Math.min(n, i + MAX_TAG_LENGTH);
+      let quote: string | null = null;
+      while (j < limit) {
+        const ch = src[j];
+        if (quote) {
+          if (ch === quote) quote = null;
+        } else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === ">") break;
+        j++;
+      }
+      if (j >= limit) {
+        // No end in reach (an unclosed quote, a stray `<`): it is text, and
+        // tags starting inside the region just scanned end at a plain `>`.
+        plainUntil = limit;
+        pushText("<");
+        i += 1;
+        continue;
+      }
     }
     const inner = src.slice(i + m[0].length, j);
     i = j + 1;
@@ -161,37 +220,39 @@ export function parseHtml(src: string): HtmlElement {
     const selfClosing = inner.trimEnd().endsWith("/");
     const attrs = parseAttrs(selfClosing ? inner.trimEnd().slice(0, -1) : inner);
 
-    if (RAW_DROP.has(name)) {
-      const close = src.toLowerCase().indexOf(`</${name}`, i);
-      if (close < 0) i = n;
-      else {
-        const gt = src.indexOf(">", close);
-        i = gt < 0 ? n : gt + 1;
-      }
+    const rawEnd = RAW_END[name];
+    if (rawEnd && !selfClosing) {
+      rawEnd.lastIndex = i;
+      const hit = rawEnd.exec(src);
+      i = hit ? hit.index + hit[0].length : n;
       continue;
     }
 
     // Implied end tags.
     if (BLOCKS_CLOSING_P.has(name)) {
-      const p = inScope("p", new Set(["div", "li", "td", "th", "blockquote", "table"]));
-      if (p) closeTo(p);
+      const k = inScope("p", P_STOP);
+      if (k > 0) popTo(k);
     }
     if (name === "li") {
-      const li = inScope("li", new Set(["ul", "ol"]));
-      if (li) closeTo(li);
+      const k = inScope("li", LI_STOP);
+      if (k > 0) popTo(k);
     }
     if (name === "td" || name === "th") {
-      const cell = inScope("td", new Set(["tr", "table"])) ?? inScope("th", new Set(["tr", "table"]));
-      if (cell) closeTo(cell);
+      const k = Math.max(inScope("td", CELL_STOP), inScope("th", CELL_STOP));
+      if (k > 0) popTo(k);
     }
     if (name === "tr") {
-      const tr = inScope("tr", new Set(["table"]));
-      if (tr) closeTo(tr);
+      const k = inScope("tr", TR_STOP);
+      if (k > 0) popTo(k);
     }
 
-    const node = el(name, attrs, cur);
-    cur.children.push(node);
-    if (!selfClosing && !VOID.has(name)) cur = node;
+    const parent = cur();
+    const node = el(name, attrs, parent);
+    parent.children.push(node);
+    if (!selfClosing && !VOID.has(name) && stack.length < MAX_HTML_DEPTH) {
+      stack.push(node);
+      open.set(name, (open.get(name) ?? 0) + 1);
+    }
   }
   return root;
 }

@@ -20,6 +20,9 @@ export class SourceError extends Error {
   }
 }
 
+/** Largest item body (HTML / storage XML) converted; a bigger one is skipped as `page_too_large`. */
+export const MAX_ITEM_BYTES = 8 * 1024 * 1024;
+
 /** One upstream item (a page). `body` is provider-native (HTML, storage XML…). */
 export interface SourceItem {
   externalId: string;

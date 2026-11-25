@@ -4,12 +4,22 @@ import { config } from "../config.js";
 import { revisionOf, type DocWriter, type TextOp } from "../mcp/doc-writer.js";
 import { canCreateIn, canEditDoc } from "../permissions/http-gates.js";
 import { orgRole } from "../permissions/lookup.js";
-import { basename, dirname, findFolderByPath, moveNote, resolveFolderParent, TreeOpError } from "../registry/tree-ops.js";
+import {
+  basename,
+  dirname,
+  findFolder,
+  findFolderByPath,
+  findNote,
+  moveNote,
+  resolveFolderParent,
+  TreeOpError,
+} from "../registry/tree-ops.js";
+import { managedMoveCheck } from "../egress/policy.js";
 import { purgeNoteIndex } from "../index/indexer.js";
 import { defaultLookup, type LookupFn } from "./net.js";
 import { decryptSecret } from "./secrets.js";
 import { providerFor } from "./registry.js";
-import { SourceError, type LinkIndex, type ProviderEnv, type SourceItem } from "./types.js";
+import { MAX_ITEM_BYTES, SourceError, type LinkIndex, type ProviderEnv, type SourceItem } from "./types.js";
 import type { SourceRow } from "./store.js";
 
 /**
@@ -68,6 +78,8 @@ interface Problem {
 }
 
 const REPORT_CAP = 100;
+/** The revision of an empty body: what a freshly created, not yet filled note holds. */
+const EMPTY_REVISION = revisionOf("");
 const WRITE_CONCURRENCY = 4;
 const MAX_DEPTH = 20;
 
@@ -141,6 +153,10 @@ interface Placement {
   /** The mapped note's current path, when it is live. */
   livePath: string | null;
   move: boolean;
+  /** The `planned_path` to store: `desired`, unless a move is still pending. */
+  plannedNext: string;
+  /** Destination refused: nothing is written. */
+  refused?: boolean;
 }
 
 /**
@@ -186,7 +202,9 @@ export async function runSource(
       if (counts.failed > 0 || !report.complete) status = "partial";
     } catch (err) {
       status = "failed";
-      if (err instanceof SourceError) error = `${err.code}: ${err.message}`;
+      // Stored and shown to admins: a code and the error's fixed message, never
+      // raw upstream or driver text.
+      if (err instanceof SourceError) error = `${err.code}: ${err.message}`.slice(0, 300);
       else {
         console.error(`[sources] run ${runId} of ${sourceId} failed:`, err);
         error = "internal_error";
@@ -228,7 +246,7 @@ async function execute(
   },
 ): Promise<void> {
   const provider = providerFor(source.provider);
-  if (!provider) throw new SourceError(409, "unknown_provider", `Unknown provider ${source.provider}`);
+  if (!provider) throw new SourceError(409, "unknown_provider", "Unknown provider");
   if (provider.upload && !opts.upload) {
     throw new SourceError(400, "upload_required", "This source imports an uploaded export");
   }
@@ -319,14 +337,14 @@ async function execute(
   };
   visit(null, target.path, 0);
   // Anything left (a cycle, or deeper than MAX_DEPTH) lands flat in the target.
+  const desiredSet = new Set([...desiredOf.values()].map((p) => p.toLowerCase()));
   for (const it of items) {
     if (!desiredOf.has(it.externalId)) {
       let stem = stemOf(it.title);
       const base = stem;
-      for (let n = 2; [...desiredOf.values()].some((p) => p.toLowerCase() === `${target.path}/${stem}.md`.toLowerCase()); n++) {
-        stem = `${base} (${n})`;
-      }
+      for (let n = 2; desiredSet.has(`${target.path}/${stem}.md`.toLowerCase()); n++) stem = `${base} (${n})`;
       desiredOf.set(it.externalId, `${target.path}/${stem}.md`);
+      desiredSet.add(`${target.path}/${stem}.md`.toLowerCase());
     }
   }
 
@@ -351,6 +369,10 @@ async function execute(
     }
     return p;
   };
+  const conflict = (it: SourceItem, docId: string | undefined, reason: string) => {
+    counts.conflicts++;
+    pushCapped(report.conflicts, { externalId: it.externalId, title: it.title, ...(docId ? { docId } : {}), reason });
+  };
   // Mapped live notes first, so their current paths are reserved before new ones pick.
   const ordered = items.slice().sort((a, b) => Number(!byExt.get(a.externalId)?.live_path) - Number(!byExt.get(b.externalId)?.live_path));
   for (const it of ordered) {
@@ -359,23 +381,25 @@ async function execute(
     const livePath = existing?.live_path ?? null;
     if (existing && !livePath) {
       // Deleted in Noam: respect that, never resurrect it.
-      placements.push({ item: it, desired, final: "", existing, livePath: null, move: false });
+      placements.push({ item: it, desired, final: "", existing, livePath: null, move: false, plannedNext: existing.planned_path });
       continue;
     }
     if (existing && livePath) {
       let final = livePath;
       let move = false;
+      let plannedNext = desired;
       if (existing.planned_path.toLowerCase() !== desired.toLowerCase() && livePath.toLowerCase() !== desired.toLowerCase()) {
         if (!(await pathTaken(desired, existing.doc_id))) {
           final = desired;
           move = true;
         } else {
-          pushCapped(report.conflicts, { externalId: it.externalId, title: it.title, docId: existing.doc_id, reason: "move_target_taken" });
-          counts.conflicts++;
+          // Keep the move pending (planned_path unchanged) so a later run retries it.
+          plannedNext = existing.planned_path;
+          conflict(it, existing.doc_id, "move_target_taken");
         }
       }
       reserved.add(final.toLowerCase());
-      placements.push({ item: it, desired, final, existing, livePath, move });
+      placements.push({ item: it, desired, final, existing, livePath, move, plannedNext });
       continue;
     }
     const final = await freeVariant(desired, null);
@@ -385,7 +409,63 @@ async function execute(
       continue;
     }
     reserved.add(final.toLowerCase());
-    placements.push({ item: it, desired, final, existing: null, livePath: null, move: false });
+    placements.push({ item: it, desired, final, existing: null, livePath: null, move: false, plannedNext: desired });
+  }
+
+  // ── destination folders: create what is missing, gate every one ──
+  // Every folder a note is created in or moved into must pass `canCreateIn`
+  // for the creator (a locked or denied subfolder, a personal space, …), not
+  // just the target. A folder is only created under one that passes, and a
+  // refused destination skips its notes (reported), never writes them.
+  let structural = false;
+  const destDirs = new Set<string>();
+  for (const p of placements) {
+    if (!p.final || (p.existing && !p.move)) continue;
+    for (let d = dirname(p.final); d.length > target.path.length; d = dirname(d)) destDirs.add(d);
+  }
+  const allowedDir = new Map<string, { ok: boolean; folderId: string | null }>([
+    [target.path.toLowerCase(), { ok: true, folderId: target.id }],
+  ]);
+  for (const fp of [...destDirs].sort((a, b) => a.split("/").length - b.split("/").length)) {
+    const parent = allowedDir.get(dirname(fp).toLowerCase());
+    if (!parent?.ok) {
+      allowedDir.set(fp.toLowerCase(), { ok: false, folderId: null });
+      continue;
+    }
+    let folder = await findFolderByPath(pool, source.vault_id, fp);
+    if (!folder) {
+      const loc = await resolveFolderParent(pool, source.vault_id, fp, null);
+      try {
+        await pool.query(
+          `INSERT INTO folders (id, vault_id, parent_id, name, path, sort, created_by)
+           VALUES ($1, $2, $3, $4, $5, 0, $6)`,
+          [randomUUID(), source.vault_id, loc.folderId, basename(fp), loc.relPath, creator],
+        );
+        structural = true;
+      } catch (err) {
+        if ((err as { code?: string }).code !== "23505") throw err; // lost a race: it exists now
+      }
+      folder = await findFolderByPath(pool, source.vault_id, fp);
+    }
+    const ok = !!folder && (await canCreateIn(creator, source.vault_id, folder.id));
+    allowedDir.set(fp.toLowerCase(), { ok, folderId: folder?.id ?? null });
+  }
+  for (const p of placements) {
+    if (!p.final || (p.existing && !p.move)) continue;
+    if (allowedDir.get(dirname(p.final).toLowerCase())?.ok) continue;
+    if (p.existing) {
+      // Refused move: stay put, keep the move pending.
+      reserved.delete(p.final.toLowerCase());
+      p.final = p.livePath!;
+      p.move = false;
+      p.plannedNext = p.existing.planned_path;
+      conflict(p.item, p.existing.doc_id, "no_write_access");
+    } else {
+      reserved.delete(p.final.toLowerCase());
+      p.final = "";
+      p.refused = true;
+      conflict(p.item, undefined, "no_write_access");
+    }
   }
 
   // ── links ──
@@ -403,33 +483,13 @@ async function execute(
     byTitle: (t) => stemByTitle.get(t.trim().toLowerCase()) ?? null,
   };
 
-  // ── folders ──
-  let structural = false;
-  const folderPaths = new Set<string>();
-  for (const p of placements) {
-    if (!p.final || (p.existing && !p.move)) continue;
-    for (let d = dirname(p.final); d.length > target.path.length; d = dirname(d)) folderPaths.add(d);
-  }
-  for (const fp of [...folderPaths].sort((a, b) => a.split("/").length - b.split("/").length)) {
-    if (await findFolderByPath(pool, source.vault_id, fp)) continue;
-    const loc = await resolveFolderParent(pool, source.vault_id, fp, null);
-    try {
-      await pool.query(
-        `INSERT INTO folders (id, vault_id, parent_id, name, path, sort, created_by)
-         VALUES ($1, $2, $3, $4, $5, 0, $6)`,
-        [randomUUID(), source.vault_id, loc.folderId, basename(fp), loc.relPath, creator],
-      );
-      structural = true;
-    } catch (err) {
-      if ((err as { code?: string }).code !== "23505") throw err; // lost a race: it exists now
-    }
-  }
-
   // ── write ──
   const gapMap = new Map<string, number>();
   const actor = { userId: creator };
+  const principal = { kind: "user" as const, userId: creator, organizationId: source.org_id };
   await mapLimit(placements, WRITE_CONCURRENCY, async (p) => {
     const it = p.item;
+    if (p.refused) return;
     try {
       if (p.existing && !p.livePath) {
         counts.skipped++;
@@ -440,25 +500,42 @@ async function execute(
         );
         return;
       }
+      if (it.body.length > MAX_ITEM_BYTES) throw new SourceError(422, "page_too_large", "Page too large");
       const body = frontmatter(provider.id, it) + provider.toMarkdown(it, links, gapMap);
       const hash = createHash("sha256").update(body).digest("hex");
 
       if (p.existing) {
         const docId = p.existing.doc_id;
         if (!(await canEditDoc(creator, docId))) {
-          counts.conflicts++;
-          pushCapped(report.conflicts, { externalId: it.externalId, title: it.title, docId, reason: "no_write_access" });
+          conflict(it, docId, "no_write_access");
           return;
         }
+        let plannedNext = p.plannedNext;
         if (p.move) {
-          try {
-            await moveNote(pool, docId, { relPath: p.final });
-            counts.moved++;
-            structural = true;
-          } catch (err) {
-            if (!(err instanceof TreeOpError)) throw err;
-            counts.conflicts++;
-            pushCapped(report.conflicts, { externalId: it.externalId, title: it.title, docId, reason: "move_failed" });
+          const note = await findNote(pool, docId);
+          const destFolderId = allowedDir.get(dirname(p.final).toLowerCase())?.folderId ?? null;
+          const egress = note
+            ? await managedMoveCheck(principal, {
+                kind: "note",
+                id: docId,
+                sourceFolderId: note.folder_id,
+                destFolderId,
+                isAdmin: true,
+              })
+            : { allowed: false as const, reason: "unknown_note" };
+          if (!egress.allowed) {
+            plannedNext = p.existing.planned_path;
+            conflict(it, docId, egress.reason);
+          } else {
+            try {
+              await moveNote(pool, docId, { relPath: p.final });
+              counts.moved++;
+              structural = true;
+            } catch (err) {
+              if (!(err instanceof TreeOpError)) throw err;
+              plannedNext = p.existing.planned_path;
+              conflict(it, docId, "move_failed");
+            }
           }
         }
         let revision = p.existing.last_revision;
@@ -470,6 +547,8 @@ async function execute(
               source.vault_id,
               docId,
               (current) => {
+                // Already the text we want (a retry after a lost bookkeeping write).
+                if (current === body) return [];
                 if (revisionOf(current) !== p.existing!.last_revision) throw new LockedEdit();
                 return minimalOps(current, body);
               },
@@ -480,15 +559,14 @@ async function execute(
             counts.updated++;
           } catch (err) {
             if (!(err instanceof LockedEdit)) throw err;
-            counts.conflicts++;
-            pushCapped(report.conflicts, { externalId: it.externalId, title: it.title, docId, reason: "edited_in_noam" });
+            conflict(it, docId, "edited_in_noam");
             // Keep the old hash and revision: the next run reports it again
             // until someone resolves it (or the upstream text matches).
             await pool.query(
               `UPDATE source_items SET external_version = $3, missing_since = NULL, last_synced_at = now(),
                       planned_path = $4, upstream_url = $5
                 WHERE source_id = $1 AND external_id = $2`,
-              [source.id, it.externalId, it.version, p.desired, it.url],
+              [source.id, it.externalId, it.version, plannedNext, it.url],
             );
             return;
           }
@@ -497,20 +575,40 @@ async function execute(
           `UPDATE source_items SET external_version = $3, content_hash = $4, last_revision = $5, planned_path = $6,
                   upstream_url = $7, missing_since = NULL, last_synced_at = now()
             WHERE source_id = $1 AND external_id = $2`,
-          [source.id, it.externalId, it.version, hash, revision, p.desired, it.url],
+          [source.id, it.externalId, it.version, hash, revision, plannedNext, it.url],
         );
         return;
       }
 
-      // New note.
+      // New note. The note row AND its mapping commit together, BEFORE the
+      // fallible content write: if that write fails (or the process dies), the
+      // next run finds the mapping, sees an untouched empty note (last_revision
+      // = the empty text's) and fills in the SAME doc instead of a duplicate.
       const docId = randomUUID();
-      const loc = await findFolderByPath(pool, source.vault_id, dirname(p.final));
-      if (!loc) throw new Error(`folder missing for ${p.final}`);
-      await pool.query(
-        `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
-         VALUES ($1, $2, $3, NULL, $4, $1, $5)`,
-        [docId, source.vault_id, loc.id, `${loc.path}/${basename(p.final)}`, creator],
-      );
+      const dest = allowedDir.get(dirname(p.final).toLowerCase());
+      const loc = dest?.folderId ? await findFolder(pool, dest.folderId) : null;
+      if (!loc) throw new SourceError(409, "folder_missing", "Destination folder missing");
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await client.query(
+          `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+           VALUES ($1, $2, $3, NULL, $4, $1, $5)`,
+          [docId, source.vault_id, loc.id, `${loc.path}/${basename(p.final)}`, creator],
+        );
+        await client.query(
+          `INSERT INTO source_items
+             (source_id, external_id, doc_id, external_version, content_hash, last_revision, upstream_url, planned_path)
+           VALUES ($1, $2, $3, $4, '', $5, $6, $7)`,
+          [source.id, it.externalId, docId, it.version, EMPTY_REVISION, it.url, p.plannedNext],
+        );
+        await client.query("COMMIT");
+      } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
+        throw err;
+      } finally {
+        client.release();
+      }
       structural = true;
       const res = await deps.docWriter.editContent(
         source.vault_id,
@@ -520,10 +618,9 @@ async function execute(
         { durable: true },
       );
       await pool.query(
-        `INSERT INTO source_items
-           (source_id, external_id, doc_id, external_version, content_hash, last_revision, upstream_url, planned_path)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [source.id, it.externalId, docId, it.version, hash, res.revision, it.url, p.desired],
+        `UPDATE source_items SET content_hash = $3, last_revision = $4, last_synced_at = now()
+          WHERE source_id = $1 AND external_id = $2`,
+        [source.id, it.externalId, hash, res.revision],
       );
       counts.created++;
     } catch (err) {
@@ -548,21 +645,47 @@ async function execute(
         await pool.query("DELETE FROM source_items WHERE source_id = $1 AND external_id = $2", [source.id, g.external_id]);
         continue;
       }
+      let reason = "kept";
       if (source.delete_missing) {
-        const current = await deps.docWriter.peekContent(source.vault_id, g.doc_id);
-        const untouched = current === null || revisionOf(current) === g.last_revision;
-        if (untouched && (await canEditDoc(creator, g.doc_id))) {
-          await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL", [g.doc_id]);
-          await pool.query("DELETE FROM source_items WHERE source_id = $1 AND external_id = $2", [source.id, g.external_id]);
-          purge.push(g.doc_id);
-          counts.deleted++;
-          structural = true;
-          continue;
+        if (!(await canEditDoc(creator, g.doc_id))) reason = "no_write_access";
+        else {
+          // The untouched check and the soft delete run under the doc
+          // writer's per-doc lock, like the conflict check of an update: no
+          // writer edit can land between them.
+          let deleted = false;
+          try {
+            await deps.docWriter.editContent(
+              source.vault_id,
+              g.doc_id,
+              (current) => {
+                if (revisionOf(current) !== g.last_revision) throw new LockedEdit();
+                return [];
+              },
+              actor,
+              {
+                afterApply: async () => {
+                  const r = await pool.query(
+                    "UPDATE notes SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL",
+                    [g.doc_id],
+                  );
+                  deleted = (r.rowCount ?? 0) > 0;
+                },
+              },
+            );
+          } catch (err) {
+            if (!(err instanceof LockedEdit)) throw err;
+            reason = "edited_in_noam";
+          }
+          if (deleted) {
+            await pool.query("DELETE FROM source_items WHERE source_id = $1 AND external_id = $2", [source.id, g.external_id]);
+            purge.push(g.doc_id);
+            counts.deleted++;
+            structural = true;
+            continue;
+          }
         }
-        pushCapped(report.missing, { externalId: g.external_id, docId: g.doc_id, reason: untouched ? "no_write_access" : "edited_in_noam" });
-      } else {
-        pushCapped(report.missing, { externalId: g.external_id, docId: g.doc_id, reason: "kept" });
       }
+      pushCapped(report.missing, { externalId: g.external_id, docId: g.doc_id, reason });
       counts.missing++;
       await pool.query(
         "UPDATE source_items SET missing_since = COALESCE(missing_since, now()) WHERE source_id = $1 AND external_id = $2",

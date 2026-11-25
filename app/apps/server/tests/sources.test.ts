@@ -9,7 +9,17 @@ import { runSourcesTick } from "../src/sources/store.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
-import { seedDeny, seedFolder, seedMember, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+import {
+  seedDeny,
+  seedFolder,
+  seedLock,
+  seedMember,
+  seedNote,
+  seedOrg,
+  seedVault,
+  seedVaultGrant,
+} from "./helpers/seed.js";
+import type { DocWriter } from "../src/mcp/doc-writer.js";
 import {
   BASE,
   fakeConfluence,
@@ -461,5 +471,229 @@ describe("Confluence export upload", () => {
     expect(junk.body.run.error).toMatch(/^invalid_export/);
     expect(await notesIn(f.vault)).toEqual([]);
     expect((await http(f.member, "POST", `/sources/${id}/upload`, undefined, sampleExportZip())).status).toBe(403);
+  });
+});
+
+describe("fix round 1: token binding, destination gates, crash safety", () => {
+  async function createAndRun(f: Awaited<ReturnType<typeof fixture>>, extra: Record<string, unknown> = {}) {
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports, extra));
+    expect(created.status).toBe(201);
+    const id = created.body.source.id as string;
+    const run = await http(f.owner, "POST", `/sources/${id}/run`);
+    return { id, run: run.body.run };
+  }
+  const byPath = async (vault: string, path: string) => (await notesIn(vault)).find((n) => n.rel_path === path);
+
+  it("refuses to point a stored token at another host or account without re-entering it", async () => {
+    const f = await fixture();
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
+    const id = created.body.source.id;
+    const host = await http(f.admin, "PATCH", `/sources/${id}`, { config: { baseUrl: "https://collector.example.net" } });
+    expect(host).toMatchObject({ status: 400, body: { code: "secret_required" } });
+    const email = await http(f.admin, "PATCH", `/sources/${id}`, { config: { email: "other@example.com" } });
+    expect(email).toMatchObject({ status: 400, body: { code: "secret_required" } });
+    // Nothing changed: the run still goes to the original host with the original account.
+    await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(fake.calls.length).toBeGreaterThan(0);
+    expect(fake.calls.every((u) => u.startsWith(BASE))).toBe(true);
+    // With a fresh token in the same PATCH it is allowed (and re-binds the creator).
+    const ok = await http(f.admin, "PATCH", `/sources/${id}`, {
+      config: { baseUrl: "https://wiki2.example.com", apiToken: "test-token-not-real-0002" },
+    });
+    expect(ok.status).toBe(200);
+    expect(ok.body.source).toMatchObject({ createdBy: f.admin.userId, config: { baseUrl: "https://wiki2.example.com" } });
+    // A space-key change on the same host needs no token.
+    expect((await http(f.admin, "PATCH", `/sources/${id}`, { config: { spaceKey: "OPS" } })).status).toBe(200);
+  });
+
+  it("no response carries the ciphertext or the column name", async () => {
+    const f = await fixture();
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
+    const id = created.body.source.id;
+    const { rows } = await pool.query("SELECT secret_enc FROM sources WHERE id = $1", [id]);
+    const cipher = rows[0].secret_enc.slice(3);
+    for (const r of [created, await http(f.owner, "GET", `/sources/${id}`), await http(f.owner, "GET", `/sources?orgId=${f.org}`)]) {
+      expect(r.text).not.toContain("secret_enc");
+      expect(r.text).not.toContain("secretEnc");
+      expect(r.text).not.toContain(cipher);
+      expect(r.text).not.toContain(TOKEN);
+    }
+  });
+
+  it("PATCH targetFolderId runs canCreateIn for the caller; toggling deleteMissing re-binds the creator", async () => {
+    const f = await fixture();
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
+    const id = created.body.source.id;
+    const closed = await seedFolder(f.vault, null, "Closed", "Closed", f.owner.userId);
+    await seedDeny(f.org, "folder", closed, f.admin.userId);
+    const r = await http(f.admin, "PATCH", `/sources/${id}`, { targetFolderId: closed });
+    expect(r).toMatchObject({ status: 403, body: { code: "no_write_access" } });
+    const t = await http(f.admin, "PATCH", `/sources/${id}`, { deleteMissing: true });
+    expect(t.body.source).toMatchObject({ deleteMissing: true, createdBy: f.admin.userId });
+  });
+
+  for (const kind of ["locked", "denied"] as const) {
+    it(`gates every destination folder: a ${kind} subfolder gets nothing written`, async () => {
+      const f = await fixture();
+      const sub = await seedFolder(f.vault, f.imports, "Engineering Handbook", "Imports/Engineering Handbook", f.owner.userId);
+      if (kind === "locked") await seedLock(f.org, "folder", sub, { type: "user", id: f.owner.userId });
+      else await seedDeny(f.org, "folder", sub, f.owner.userId);
+      const { run } = await createAndRun(f);
+      expect(run.counts).toMatchObject({ created: 2, conflicts: 2 });
+      expect(run.report.conflicts.map((c: any) => [c.externalId, c.reason]).sort()).toEqual([
+        ["200", "no_write_access"],
+        ["300", "no_write_access"],
+      ]);
+      expect((await notesIn(f.vault)).map((n) => n.rel_path)).toEqual([
+        "Imports/Engineering Handbook.md",
+        "Imports/Release Process.md",
+      ]);
+      const { rows } = await pool.query("SELECT 1 FROM folders WHERE lower(path) = lower($1)", [
+        "Imports/Engineering Handbook/Onboarding",
+      ]);
+      expect(rows).toEqual([]);
+      // The handbook's link to a refused page is plain text, not a dangling wikilink.
+      const handbook = (await byPath(f.vault, "Imports/Engineering Handbook.md"))!;
+      expect(await docWriter.readContent(f.vault, handbook.id)).not.toContain("[[Onboarding");
+    });
+  }
+
+  it("gates moves: a page re-parented upstream into a locked folder stays put, the move stays pending", async () => {
+    const f = await fixture();
+    const { id } = await createAndRun(f);
+    const release = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    const sub = (await pool.query("SELECT id FROM folders WHERE path = 'Imports/Engineering Handbook'")).rows[0].id;
+    await seedLock(f.org, "folder", sub, { type: "user", id: f.owner.userId });
+    fake.pages[3] = { ...fake.pages[3], parentId: "100" };
+    const r = await http(f.owner, "POST", `/sources/${id}/run`);
+    // The move is refused (and the notes already inside the locked folder cannot be updated either).
+    expect(r.body.run.report.conflicts).toEqual(
+      expect.arrayContaining([expect.objectContaining({ externalId: "400", reason: "no_write_access" })]),
+    );
+    expect((await notesIn(f.vault)).find((n) => n.id === release.id)!.rel_path).toBe("Imports/Release Process.md");
+    const { rows } = await pool.query("SELECT planned_path FROM source_items WHERE doc_id = $1", [release.id]);
+    expect(rows[0].planned_path).toBe("Imports/Release Process.md");
+  });
+
+  it("applies the managed-space move check: moving out is audited, moving in is allowed", async () => {
+    const f = await fixture();
+    const { id } = await createAndRun(f);
+    const sub = (await pool.query("SELECT id FROM folders WHERE path = 'Imports/Engineering Handbook'")).rows[0].id;
+    await pool.query("INSERT INTO managed_folders (folder_id, org_id, created_by) VALUES ($1, $2, $3)", [sub, f.org, f.owner.userId]);
+    const onboarding = (await byPath(f.vault, "Imports/Engineering Handbook/Onboarding.md"))!;
+    const release = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    // Onboarding leaves the managed folder; Release Process moves into it.
+    fake.pages[1] = { ...fake.pages[1], parentId: null };
+    fake.pages[3] = { ...fake.pages[3], parentId: "100" };
+    const r = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(r.body.run.counts.moved).toBe(3);
+    const notes = await notesIn(f.vault);
+    expect(notes.find((n) => n.id === onboarding.id)!.rel_path).toBe("Imports/Onboarding.md");
+    expect(notes.find((n) => n.id === release.id)!.rel_path).toBe("Imports/Engineering Handbook/Release Process.md");
+    const { rows } = await pool.query(
+      "SELECT doc_ids, outcome FROM egress_audit WHERE org_id = $1 AND action = 'move' ORDER BY id",
+      [f.org],
+    );
+    // Onboarding and its child First Week leave the managed folder: two allowed, audited moves.
+    // Release Process moving IN is not an egress and writes no row.
+    expect(rows.map((x: any) => x.outcome)).toEqual(["allowed", "allowed"]);
+    const first = (await notesIn(f.vault)).find((n) => n.rel_path === "Imports/Onboarding/First Week.md")!;
+    expect(rows.flatMap((x: any) => x.doc_ids).sort()).toEqual([onboarding.id, first.id].sort());
+  });
+
+  it("keeps a blocked move pending (move_target_taken) and completes it once the path frees up", async () => {
+    const f = await fixture();
+    const { id } = await createAndRun(f);
+    const release = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    const blocker = await seedNote(f.vault, f.imports, "Imports/Release Checklist.md", f.member.userId);
+    fake.pages[3] = { ...fake.pages[3], title: "Release Checklist", version: 2 };
+    const r1 = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(r1.body.run.report.conflicts).toEqual([expect.objectContaining({ externalId: "400", reason: "move_target_taken" })]);
+    const { rows: p1 } = await pool.query("SELECT planned_path FROM source_items WHERE doc_id = $1", [release.id]);
+    expect(p1[0].planned_path).toBe("Imports/Release Process.md");
+    await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [blocker]);
+    const r2 = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(r2.body.run.counts.moved).toBe(1);
+    expect((await notesIn(f.vault)).find((n) => n.id === release.id)!.rel_path).toBe("Imports/Release Checklist.md");
+  });
+
+  it("a content write that fails after the note row leaves a mapping, and the next run fills the SAME doc", async () => {
+    const f = await fixture();
+    let failFor: string | null = "Release Process";
+    const flaky: DocWriter = {
+      ...docWriter,
+      async editContent(vaultId, docId, plan, actor, opts) {
+        const { rows } = await pool.query("SELECT rel_path FROM notes WHERE id = $1", [docId]);
+        if (failFor && rows[0]?.rel_path?.includes(failFor)) throw new Error("injected write failure");
+        return docWriter.editContent(vaultId, docId, plan, actor, opts);
+      },
+    };
+    const flakyApp = createApp(
+      recordingAppDeps({ docWriter: flaky, sources: { fetch: fake.fetch, lookup: publicLookup } }).deps,
+    );
+    const call = async (method: string, path: string, body?: unknown) => {
+      const res = await flakyApp.fetch(
+        new Request(`http://local/api${path}`, {
+          method,
+          headers: { authorization: `Bearer ${f.owner.token}`, "content-type": "application/json" },
+          ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+        }),
+      );
+      return (await res.json()) as any;
+    };
+    const created = await call("POST", "/sources", cloudBody(f.vault, f.imports));
+    const r1 = (await call("POST", `/sources/${created.source.id}/run`)).run;
+    expect(r1).toMatchObject({ status: "partial", counts: { created: 3, failed: 1 } });
+    const half = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    const { rows: m } = await pool.query("SELECT doc_id FROM source_items WHERE external_id = '400'");
+    expect(m[0].doc_id).toBe(half.id);
+    failFor = null;
+    const r2 = (await call("POST", `/sources/${created.source.id}/run`)).run;
+    expect(r2).toMatchObject({ status: "succeeded", counts: { created: 0, updated: 1, conflicts: 0 } });
+    expect((await notesIn(f.vault)).length).toBe(4);
+    expect(await docWriter.readContent(f.vault, half.id)).toContain("Releases go out on *Tuesdays*.");
+  });
+
+  it("checks edit access per note on update", async () => {
+    const f = await fixture();
+    const { id } = await createAndRun(f);
+    const release = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    await seedDeny(f.org, "file", release.id, f.owner.userId);
+    fake.pages[3] = { ...fake.pages[3], version: 2, body: "<p>New text.</p>" };
+    const r = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(r.body.run.report.conflicts).toEqual([expect.objectContaining({ externalId: "400", reason: "no_write_access" })]);
+    expect(await docWriter.readContent(f.vault, release.id)).not.toContain("New text.");
+  });
+
+  it("deleteMissing deletes only untouched notes; a note deleted in Noam stays deleted", async () => {
+    const f = await fixture();
+    const { id } = await createAndRun(f, { deleteMissing: true });
+    const release = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    const first = (await byPath(f.vault, "Imports/Engineering Handbook/Onboarding/First Week.md"))!;
+    await docWriter.appendContent(f.vault, release.id, "\nlocal\n", { userId: f.member.userId });
+    fake.pages.splice(3, 1);
+    const r = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(r.body.run.counts).toMatchObject({ deleted: 0, missing: 1 });
+    expect(r.body.run.report.missing).toEqual([expect.objectContaining({ externalId: "400", reason: "edited_in_noam" })]);
+    expect((await notesIn(f.vault)).some((n) => n.id === release.id)).toBe(true);
+
+    await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [first.id]);
+    const r2 = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(r2.body.run.counts).toMatchObject({ skipped: 1, created: 0 });
+    const { rows } = await pool.query("SELECT deleted_at FROM notes WHERE id = $1", [first.id]);
+    expect(rows[0].deleted_at).not.toBeNull();
+    expect((await notesIn(f.vault)).filter((n) => n.rel_path.includes("First Week"))).toEqual([]);
+  });
+
+  it("stores only fixed error text, never raw upstream detail", async () => {
+    const f = await fixture();
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
+    fake.override = () => {
+      throw new Error("connect ECONNREFUSED 10.9.8.7:443 secret-internal-host");
+    };
+    const r = await http(f.owner, "POST", `/sources/${created.body.source.id}/run`);
+    expect(r.body.run.error).toBe("upstream_unreachable: Could not reach the source");
+    const got = await http(f.owner, "GET", `/sources/${created.body.source.id}`);
+    expect(got.text).not.toContain("secret-internal-host");
   });
 });

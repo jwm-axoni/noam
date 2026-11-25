@@ -112,7 +112,9 @@ function wikilink(target: string, text: string): string {
 
 function safeUrl(href: string): string | null {
   const h = href.trim();
-  if (/^(https?:|mailto:)/i.test(h)) return h.replace(/[()\s]/g, (c) => encodeURIComponent(c));
+  if (/^(https?:|mailto:)/i.test(h)) {
+    return h.replace(/[()\s<>"`\\]/g, (c) => (c === "(" ? "%28" : c === ")" ? "%29" : encodeURIComponent(c)));
+  }
   return null;
 }
 

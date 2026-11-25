@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { findAll, findElement, parseHtml, textContent, type HtmlElement } from "../html.js";
 import { htmlToMarkdown, nodesToMarkdown, type ConvertContext, type PageRef } from "../markdown.js";
 import { assertPublicHost, guardedGetJson, parseBaseUrl } from "../net.js";
-import { SourceError, type LinkIndex, type PullPage, type SourceItem, type SourceProvider } from "../types.js";
+import { MAX_ITEM_BYTES, SourceError, type LinkIndex, type PullPage, type SourceItem, type SourceProvider } from "../types.js";
 import { readZip, ZipError } from "../zip.js";
 
 /**
@@ -70,7 +70,7 @@ export const confluenceCloud: SourceProvider = {
 
   async validateConfig(raw, previous, env) {
     const merged = { ...(previous ?? {}), ...raw };
-    const baseUrl = parseBaseUrl(merged.baseUrl);
+    const baseUrl = parseBaseUrl(merged.baseUrl, env.allowPrivateNetworks);
     await assertPublicHost(new URL(baseUrl).hostname, env.lookup, env.allowPrivateNetworks);
     const spaceKey = merged.spaceKey;
     if (typeof spaceKey !== "string" || !SPACE_KEY.test(spaceKey)) {
@@ -79,6 +79,20 @@ export const confluenceCloud: SourceProvider = {
     const email = merged.email;
     if (typeof email !== "string" || email.length > 254 || !/^[^\s@]+@[^\s@]+$/.test(email)) {
       throw new SourceError(400, "invalid_email", "email must be the Confluence account's email address");
+    }
+    // The stored token is only ever sent to the host (and as the account) it
+    // was entered for. Pointing a source at another host or account without
+    // re-entering the token would let any admin replay it somewhere else.
+    if (
+      previous &&
+      raw.apiToken === undefined &&
+      (previous.baseUrl !== baseUrl || previous.email !== email)
+    ) {
+      throw new SourceError(
+        400,
+        "secret_required",
+        "Changing the URL or email needs the API token entered again in the same change",
+      );
     }
     let secret: string | undefined;
     if (raw.apiToken !== undefined) {
@@ -106,7 +120,7 @@ export const confluenceCloud: SourceProvider = {
       )) as { results?: Array<{ id?: string | number }> };
       const spaceId = spaces?.results?.[0]?.id;
       if (spaceId === undefined || spaceId === null) {
-        throw new SourceError(502, "space_not_found", `No space with key ${String(config.spaceKey)} is visible to this account`);
+        throw new SourceError(502, "space_not_found", "No space with that key is visible to this account");
       }
       path = `/wiki/api/v2/spaces/${encodeURIComponent(String(spaceId))}/pages?body-format=storage&status=current&limit=${PAGE_LIMIT}`;
     } else {
@@ -212,12 +226,15 @@ function breadcrumbParent(doc: HtmlElement, byFile: Map<string, string>, self: s
 export interface ExportLimits {
   maxEntries: number;
   maxUnzippedBytes: number;
+  /** Largest single page; also the cap on any HTML parsed. */
+  maxPageBytes?: number;
 }
 
 export function exportLimits(): ExportLimits {
   return {
     maxEntries: Number(process.env.SOURCES_EXPORT_MAX_ENTRIES ?? 20000) || 20000,
-    maxUnzippedBytes: (Number(process.env.SOURCES_EXPORT_MAX_UNZIPPED_MB ?? 500) || 500) * 1024 * 1024,
+    maxUnzippedBytes: (Number(process.env.SOURCES_EXPORT_MAX_UNZIPPED_MB ?? 100) || 100) * 1024 * 1024,
+    maxPageBytes: MAX_ITEM_BYTES,
   };
 }
 
@@ -228,6 +245,7 @@ export function parseExport(zip: Buffer, limits: ExportLimits = exportLimits()):
     entries = readZip(zip, (n) => /\.html?$/i.test(n) && !SKIP_DIRS.test(n), {
       maxEntries: limits.maxEntries,
       maxTotalBytes: limits.maxUnzippedBytes,
+      maxEntryBytes: limits.maxPageBytes ?? MAX_ITEM_BYTES,
     });
   } catch (err) {
     if (err instanceof ZipError) throw new SourceError(422, "invalid_export", err.message);

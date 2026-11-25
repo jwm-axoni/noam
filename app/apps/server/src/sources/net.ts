@@ -74,18 +74,26 @@ export function isPrivateAddress(ip: string): boolean {
   const h = expandV6(ip);
   if (!h) return true;
   const embeddedV4 = () => `${h[6] >> 8}.${h[6] & 255}.${h[7] >> 8}.${h[7] & 255}`;
-  if (h.slice(0, 7).every((x) => x === 0)) return true; // :: , ::1 and ::a.b.c.d (deprecated compat)
+  if (h.slice(0, 6).every((x) => x === 0)) return true; // ::, ::1, ::a.b.c.d (IPv4-compatible)
   if (h.slice(0, 5).every((x) => x === 0) && h[5] === 0xffff) return v4Private(embeddedV4()); // ::ffff:a.b.c.d
-  if (h[0] === 0x64 && h[1] === 0xff9b && h.slice(2, 6).every((x) => x === 0)) return v4Private(embeddedV4()); // NAT64
+  if (h.slice(0, 4).every((x) => x === 0) && h[4] === 0xffff && h[5] === 0) return true; // ::ffff:0:a.b.c.d (SIIT)
+  if (h[0] === 0x64 && h[1] === 0xff9b) return true; // 64:ff9b::/96 and 64:ff9b:1::/48 (NAT64)
+  if (h[0] === 0x2002) return true; // 6to4 (embeds an IPv4 we cannot vouch for)
+  if (h[0] === 0x2001 && h[1] === 0x0000) return true; // Teredo
+  if (h[0] === 0x2001 && h[1] === 0x0db8) return true; // documentation
   if ((h[0] & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
   if ((h[0] & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
+  if ((h[0] & 0xffc0) === 0xfec0) return true; // fec0::/10 site-local (deprecated)
   if ((h[0] & 0xff00) === 0xff00) return true; // multicast
-  if (h[0] === 0x2001 && h[1] === 0x0db8) return true; // documentation
   return false;
 }
 
-/** Validate a configured base URL; returns its origin (no path, no trailing slash). */
-export function parseBaseUrl(raw: unknown): string {
+/**
+ * Validate a configured base URL; returns its origin (no path, no trailing
+ * slash). Port 443 only, unless the instance allows private networks (a wiki on
+ * the LAN may well listen elsewhere).
+ */
+export function parseBaseUrl(raw: unknown, allowAnyPort = false): string {
   if (typeof raw !== "string" || raw.length > 2048) {
     throw new SourceError(400, "invalid_base_url", "baseUrl must be an https URL");
   }
@@ -99,6 +107,7 @@ export function parseBaseUrl(raw: unknown): string {
   if (u.username || u.password) {
     throw new SourceError(400, "invalid_base_url", "baseUrl must not carry credentials");
   }
+  if (u.port && !allowAnyPort) throw new SourceError(400, "invalid_base_url", "baseUrl must use the default https port");
   return u.origin;
 }
 
@@ -112,7 +121,7 @@ export async function assertPublicHost(host: string, lookup: LookupFn, allowPriv
     try {
       addrs = await lookup(bare);
     } catch {
-      throw new SourceError(502, "host_unresolvable", `Could not resolve ${bare}`);
+      throw new SourceError(502, "host_unresolvable", "Could not resolve the source's host");
     }
   }
   if (!addrs.length || addrs.some((a) => isPrivateAddress(a.address))) {
@@ -134,7 +143,13 @@ export interface GuardedFetchOptions {
 /** GET a JSON document from `url`, which must be on `opts.origin`. */
 export async function guardedGetJson(url: string, env: { fetch: typeof fetch; lookup: LookupFn; allowPrivateNetworks: boolean }, opts: GuardedFetchOptions): Promise<unknown> {
   const u = new URL(url);
-  if (u.origin !== opts.origin || u.protocol !== "https:" || u.username || u.password) {
+  if (
+    u.origin !== opts.origin ||
+    u.protocol !== "https:" ||
+    u.username ||
+    u.password ||
+    (u.port && !env.allowPrivateNetworks)
+  ) {
     throw new SourceError(400, "off_origin", "Refused a request outside the source's configured URL");
   }
   await assertPublicHost(u.hostname, env.lookup, env.allowPrivateNetworks);
@@ -146,17 +161,17 @@ export async function guardedGetJson(url: string, env: { fetch: typeof fetch; lo
       headers: { accept: "application/json", ...(opts.headers ?? {}) },
       signal: AbortSignal.timeout(opts.timeoutMs ?? 30_000),
     });
-  } catch (err) {
-    throw new SourceError(502, "upstream_unreachable", `Could not reach the source: ${(err as Error).message}`);
+  } catch {
+    throw new SourceError(502, "upstream_unreachable", "Could not reach the source");
   }
   if (res.status >= 300 && res.status < 400) {
     throw new SourceError(502, "upstream_redirect", "The source answered with a redirect, which is not followed");
   }
   if (res.status === 401 || res.status === 403) {
-    throw new SourceError(502, "upstream_auth", `The source refused the credentials (HTTP ${res.status})`);
+    throw new SourceError(502, "upstream_auth", "The source refused the credentials");
   }
   if (res.status === 404) throw new SourceError(502, "upstream_not_found", "The source answered 404");
-  if (!res.ok) throw new SourceError(502, "upstream_error", `The source answered HTTP ${res.status}`);
+  if (!res.ok) throw new SourceError(502, "upstream_error", "The source answered with an error");
   const max = opts.maxBytes ?? 32 * 1024 * 1024;
   const declared = Number(res.headers.get("content-length") ?? "0");
   if (declared > max) throw new SourceError(502, "upstream_too_large", "The source's answer is too large");

@@ -75,9 +75,42 @@ describe("storage format → Markdown", () => {
     expect(md).toBe("> [!note]- More\n> Hidden detail\n");
   });
 
+  it("escapes < and percent-encodes unsafe URL characters", () => {
+    const md = htmlToMarkdown(`<p>a &lt; c &lt;script&gt;</p><p><a href='https://example.org/a b"<x>'>x</a></p>`, ctx());
+    expect(md).toContain("a \\< c \\<script>");
+    expect(md).toContain("[x](https://example.org/a%20b%22%3Cx%3E)");
+  });
+
   it("never emits javascript: links", () => {
     const md = htmlToMarkdown(`<p><a href="javascript:alert(1)">click</a></p>`, ctx());
     expect(md).toBe("click\n");
+  });
+});
+
+describe("parser stays linear on hostile input", () => {
+  const time = (fn: () => void) => {
+    const t = performance.now();
+    fn();
+    return performance.now() - t;
+  };
+  it("20k script blocks (~2.3 MB)", () => {
+    const src = "<script>var x = 1; /* padding padding padding padding padding padding padding padding padding */</script>".repeat(20_000);
+    expect(src.length).toBeGreaterThan(2_000_000);
+    expect(time(() => htmlToMarkdown(src, ctx()))).toBeLessThan(1000);
+  });
+  it("unmatched closers under deep nesting", () => {
+    const src = "<div><span>".repeat(20_000) + "</em>".repeat(100_000) + "<ul><li>x</li></ul>".repeat(20_000);
+    expect(time(() => htmlToMarkdown(src, ctx()))).toBeLessThan(2000);
+  });
+  it("unclosed quotes and stray angle brackets", () => {
+    const src = '<a href="'.repeat(50_000) + "< ".repeat(100_000) + "</x".repeat(50_000) + "<!x".repeat(50_000);
+    expect(time(() => htmlToMarkdown(src, ctx()))).toBeLessThan(1000);
+  });
+  it("very deep nesting converts without a stack overflow", () => {
+    const src = "<blockquote><ul><li>".repeat(50_000) + "deep";
+    let md = "";
+    expect(time(() => (md = htmlToMarkdown(src, ctx())))).toBeLessThan(2000);
+    expect(md).toContain("deep");
   });
 });
 
@@ -101,6 +134,12 @@ describe("SSRF guard", () => {
     ]) {
       expect(isPrivateAddress(ip), ip).toBe(true);
     }
+    for (const ip of [
+      "::93.184.216.34", "2002:5db8:d822::1", "::ffff:0:93.184.216.34", "64:ff9b::5db8:d822", "64:ff9b:1::1",
+      "2001:0:4136:e378::1", "fec0::1", "2001:db8::1",
+    ]) {
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    }
     for (const ip of ["93.184.216.34", "1.1.1.1", "2606:4700::1111", "::ffff:93.184.216.34"]) {
       expect(isPrivateAddress(ip), ip).toBe(false);
     }
@@ -111,6 +150,9 @@ describe("SSRF guard", () => {
     expect(() => parseBaseUrl("http://wiki.example.com")).toThrow(/https/);
     expect(() => parseBaseUrl("https://user:pw@wiki.example.com")).toThrow(/credentials/);
     expect(() => parseBaseUrl("file:///etc/passwd")).toThrow();
+    expect(() => parseBaseUrl("https://wiki.example.com:8443")).toThrow(/port/);
+    expect(parseBaseUrl("https://wiki.example.com:443")).toBe("https://wiki.example.com");
+    expect(parseBaseUrl("https://wiki.example.com:8443", true)).toBe("https://wiki.example.com:8443");
   });
 
   it("refuses a base URL that resolves to a private address, unless the instance allows it", async () => {
@@ -144,7 +186,10 @@ describe("zip reader", () => {
     const big = Buffer.alloc(5 * 1024 * 1024);
     const z = makeZip([{ name: "bomb.html", data: big }]);
     expect(z.length).toBeLessThan(64 * 1024);
-    expect(() => readZip(z, () => true, { maxEntries: 10, maxTotalBytes: 1024 * 1024 })).toThrow(/size limit/);
+    expect(() => readZip(z, () => true, { maxEntries: 10, maxTotalBytes: 1024 * 1024 })).toThrow(/limit/);
+    expect(() =>
+      readZip(z, () => true, { maxEntries: 10, maxTotalBytes: 10 * 1024 * 1024, maxEntryBytes: 1024 * 1024 }),
+    ).toThrow(/per-file limit/);
     // An entry that lies about its size is caught too.
     const liar = Buffer.from(z);
     const cd = liar.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
@@ -152,6 +197,15 @@ describe("zip reader", () => {
     expect(() => readZip(liar, () => true, { maxEntries: 10, maxTotalBytes: 1024 * 1024 })).toThrow();
     const many = makeZip(Array.from({ length: 5 }, (_, i) => ({ name: `${i}.html`, data: "x" })));
     expect(() => readZip(many, () => true, { maxEntries: 3, maxTotalBytes: 1000 })).toThrow(/more than 3/);
+  });
+
+  it("refuses entries that share or overlap their bytes", () => {
+    const z = Buffer.from(makeZip([{ name: "a.html", data: "<p>a</p>".repeat(50) }, { name: "b.html", data: "<p>b</p>" }]));
+    // Point the second directory entry at the first entry's local header.
+    let cd = -1;
+    for (let i = z.length - 22; i >= 0; i--) if (z.readUInt32LE(i) === 0x02014b50) { cd = i; break; }
+    z.writeUInt32LE(0, cd + 42);
+    expect(() => readZip(z, () => true, { maxEntries: 10, maxTotalBytes: 1e6 })).toThrow(/Overlapping/);
   });
 
   it("refuses encrypted entries and garbage", () => {
