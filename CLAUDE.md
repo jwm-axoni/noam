@@ -812,6 +812,38 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   one query by the approval row id its feed query selected. Home PUT bodies are capped at 64 KB (413
   `body_too_large`), and bidi controls (and, in one-line fields, zero-width characters) are 400
   `invalid_characters`. Proofs: `tests/home.test.ts`.
+- `sources/` + `http/routes/sources.ts` — **connected sources** (migration 040, server only): import
+  another system's pages into a target folder and keep them updated. `types.ts` is the provider contract
+  (`SourceProvider`: `validateConfig`, `pull(config, secret, cursor, env)` page by page, `toMarkdown`);
+  `registry.ts` lists providers — today `confluence` (Cloud REST v2: `{ baseUrl, spaceKey, email }` +
+  `apiToken`, every current page with its storage body, `parentId` = the tree) and `confluence_export`
+  (an uploaded HTML space export zip, parsed offline by the dependency-free `zip.ts`, which caps entries
+  and TOTAL inflated bytes; tree from the export's index page, else breadcrumbs). `html.ts` + `markdown.ts`
+  convert storage/HTML (headings, lists, task lists, GFM tables, code macros → fences, info/note/tip/
+  warning/panel/expand → callouts; links to imported pages → `[[wikilinks]]`; any other macro → ONE short
+  callout naming it, never raw XML; attachments/images are NOT imported yet — a placeholder plus a
+  `gaps` count in the run report). `runner.ts runSource`: per-source session advisory lock (409
+  `run_in_progress`), writes AS the source's creator (still owner/admin, `canCreateIn` on the target, each
+  update `canEditDoc`; notes and folders get `created_by`), through `createDocWriter` (`editContent`,
+  one minimal span, `durable`), then one `registry-changed`. `source_items` maps upstream id → `doc_id`,
+  so a re-run updates the SAME note: unchanged `content_hash` writes nothing; a note is moved only when
+  upstream asks for a different place than last time (`planned_path`), never back from where a person
+  put it; a note edited in Noam since the import (`last_revision`, checked inside the edit plan under the
+  doc lock) is a reported conflict, never overwritten; a note deleted in Noam stays deleted. Pages gone
+  upstream are reported (`missing`) and soft-deleted only with `deleteMissing` (and only if untouched).
+  Imported notes carry `source` / `source_id` / `source_url` frontmatter and no approval (drafts for
+  Needs review). `net.ts` is the SSRF guard: https only, no URL credentials, requests stay on the
+  configured origin (an off-origin pagination link is refused), every resolved address must be public
+  (private/loopback/link-local/CGNAT/ULA/mapped refused unless `SOURCES_ALLOW_PRIVATE_NETWORKS`),
+  redirects are never followed, responses are time-boxed and capped; known gap: DNS rebinding between
+  the check and `fetch`. Secrets are AES-256-GCM in `sources.secret_enc` (HKDF of `SOURCES_SECRET_KEY`,
+  else `JWT_SECRET`; `secrets.ts`) and no response carries them (`sourceView` → `hasSecret`). Routes
+  (org owner/admin; member 403, non-member 404): `GET /api/sources/providers`, `POST/GET /api/sources`
+  (`?orgId=`), `GET/PATCH/DELETE /api/sources/:id` (a PATCH of config or target re-binds `created_by` to
+  the caller after their `canCreateIn`), `POST …/:id/run` (inline), `POST …/:id/upload` (raw zip,
+  `SOURCES_UPLOAD_MAX_MB`, 413 `upload_too_large`), `GET …/:id/runs`. Schedules (`schedule_minutes`
+  15–10080, pulling providers only) run from `runSourcesTick` (`SOURCES_POLL_SECONDS`, 0 = off; tick
+  advisory lock, 5 runs per tick). Proofs: `tests/sources.test.ts`, `tests/sources-convert.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -827,7 +859,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
-`note_reviews` (migration 035; `note_reviews` is append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement).
+`note_reviews` (migration 035; `note_reviews` is append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -842,7 +874,10 @@ and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Go
 `FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
 or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
 `FACTORY_MAX_ATTEMPTS` (3) · `FACTORY_TRIGGER_POLL_SECONDS` (30; 0 = off) ·
-`FRESHNESS_SWEEP_MINUTES` (60; 0 = off).
+`FRESHNESS_SWEEP_MINUTES` (60; 0 = off) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
+`SOURCES_ALLOW_PRIVATE_NETWORKS` (off) · `SOURCES_UPLOAD_MAX_MB` (50) · `SOURCES_MAX_ITEMS` (5000) ·
+`SOURCES_SECRET_KEY` (optional; else `JWT_SECRET`) · `SOURCES_EXPORT_MAX_UNZIPPED_MB` (500) ·
+`SOURCES_EXPORT_MAX_ENTRIES` (20000).
 
 ## Conventions & gotchas
 

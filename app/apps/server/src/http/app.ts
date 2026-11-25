@@ -35,6 +35,7 @@ import { createMcpAudit, type McpAudit } from "../audit/mcp-audit.js";
 import { createWebAppRoutes } from "./web-app.js";
 import { createGroupAdminRoutes, createScimRoutes } from "./routes/scim.js";
 import { createEgressRoutes } from "./routes/egress.js";
+import { createSourceRoutes, type SourceRouteDeps } from "./routes/sources.js";
 import type { LiveConnection } from "../sync/hocuspocus.js";
 
 export interface AppDeps extends ShareDeps {
@@ -108,6 +109,12 @@ export interface AppDeps extends ShareDeps {
    * `WEB_APP_DIR` (`config.webAppDir`); `null` turns it off. Tests pass a temp dir.
    */
   webAppDir?: string | null;
+  /**
+   * Connected sources (src/sources/): test seams for outbound I/O (`fetch`,
+   * `lookup`), the private-network switch and the upload cap. Production
+   * passes nothing and gets the real fetch/DNS and the env config.
+   */
+  sources?: Omit<SourceRouteDeps, "docWriter" | "onRegistryChanged">;
 }
 
 /**
@@ -155,6 +162,7 @@ function allowedOrigins(): string[] {
  *  - /forgot-password, /reset-password, /email-verified, /invite/:id → account pages
  *  - /api/vaults/:id/graph, /api/vaults/:id/search → note index (links+vectors)
  *  - /api/mcp → Model Context Protocol endpoint (AI clients); /api/mcp/tokens → token mgmt
+ *  - /api/sources[/:id[/run|/upload|/runs]] → connected sources: imports (owner/admin; migration 040)
  *  - /api/orgs/:orgId/{managed-folders,egress-allowlist,egress-audit,service-identities,activity}
  *    → managed spaces, egress checks, service identities, activity (owner/admin; S3c)
  *  - /app/after-sign-in → the shared "session exists, go into the app" landing step
@@ -273,6 +281,14 @@ export function createApp(deps: AppDeps): Hono {
   app.route(
     "/api",
     createFactoryRoutes({ docWriter: deps.docWriter, onRegistryChanged: deps.onRegistryChanged }),
+  );
+  app.route(
+    "/api",
+    createSourceRoutes({
+      ...deps.sources,
+      docWriter: deps.docWriter,
+      onRegistryChanged: deps.onRegistryChanged,
+    }),
   );
   app.route("/api", createRepairRoutes({ evictDoc: deps.evictDoc }));
   app.route("/api", createShareRoutes(deps));

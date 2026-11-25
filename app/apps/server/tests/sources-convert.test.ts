@@ -1,0 +1,204 @@
+import { deflateRawSync } from "node:zlib";
+import { describe, expect, it } from "vitest";
+import { htmlToMarkdown, type ConvertContext } from "../src/sources/markdown.js";
+import { isPrivateAddress, parseBaseUrl } from "../src/sources/net.js";
+import { confluenceCloud, confluenceExport, parseExport } from "../src/sources/providers/confluence.js";
+import { readZip } from "../src/sources/zip.js";
+import { stemOf, minimalOps } from "../src/sources/runner.js";
+import { HANDBOOK_STORAGE, ONBOARDING_STORAGE, sampleExportZip } from "./fixtures/sources/confluence.js";
+import { makeZip } from "./helpers/zip.js";
+
+/**
+ * Connected sources, pure parts (no DB, no network): storage/HTML → Markdown,
+ * the zip reader's caps, the SSRF address classifier, the export parser.
+ */
+
+function ctx(pages: Record<string, string> = {}): ConvertContext {
+  return {
+    gaps: new Map(),
+    resolvePage: (r) => (r.title ? pages[r.title] ?? null : null),
+    resolveHref: () => null,
+  };
+}
+
+describe("storage format → Markdown", () => {
+  it("converts the handbook fixture: headings, links, callouts, lists, tables, code, macros, images", () => {
+    const c = ctx({ Onboarding: "Onboarding", "Release Process": "Release Process" });
+    const md = htmlToMarkdown(HANDBOOK_STORAGE, c);
+    expect(md).toContain("# Engineering Handbook\n");
+    expect(md).toContain("Welcome to the **handbook**. Start with [[Onboarding|our onboarding guide]].");
+    expect(md).toContain("> [!info] Heads up\n> Read this first.");
+    expect(md).toContain("- Code review\n  - Two approvals\n- Testing");
+    expect(md).toContain("| Area | Owner |\n| --- | --- |\n| Build | Platform team |");
+    expect(md).toContain("```bash\nmake test && make lint\n```");
+    expect(md).toContain('> [!note] Confluence macro "roadmap-planner" was not imported');
+    expect(md).toContain("[external docs](https://example.org/docs) and [[Release Process]].");
+    expect(md).toContain("*(image not imported: diagram.png)*");
+    // Never raw storage XML.
+    expect(md).not.toMatch(/<\/?(ac|ri):/);
+    expect(c.gaps.get("macro:roadmap-planner")).toBe(1);
+    expect(c.gaps.get("attachment")).toBe(1);
+  });
+
+  it("renders task lists and leaves unresolved page links as plain text", () => {
+    const md = htmlToMarkdown(ONBOARDING_STORAGE, ctx());
+    expect(md).toContain("- [x] Get a laptop\n- [ ] Read the Engineering Handbook");
+  });
+
+  it("escapes Markdown-significant text and keeps snake_case readable", () => {
+    const md = htmlToMarkdown("<p>Use *stars* and [brackets] with snake_case and _lead</p>", ctx());
+    expect(md).toBe("Use \\*stars\\* and \\[brackets\\] with snake_case and \\_lead\n");
+  });
+
+  it("handles ordered lists, nested emphasis, inline code, pipes in cells, breaks and entities", () => {
+    const md = htmlToMarkdown(
+      `<ol start="3"><li>one</li><li>two <code>a|b</code></li></ol><p>a<br/>b &amp; c&nbsp;d &#8212; e</p>
+       <table><tr><td>x | y</td><td><p>p1</p><p>p2</p></td></tr></table><hr/><blockquote><p>quoted</p></blockquote>
+       <h3>Title <em>it</em></h3><pre>  keep
+  indent</pre>`,
+      ctx(),
+    );
+    expect(md).toContain("3. one\n4. two `a|b`");
+    expect(md).toContain("a\nb & c d \u2014 e");
+    expect(md).toContain("| x \\| y | p1 <br> p2 |");
+    expect(md).toContain("---");
+    expect(md).toContain("> quoted");
+    expect(md).toContain("### Title *it*");
+    expect(md).toContain("```\n  keep\n  indent\n```");
+  });
+
+  it("drops scripts, styles and toc, and turns expand into a folded callout", () => {
+    const md = htmlToMarkdown(
+      `<script>alert(1)</script><style>p{}</style><ac:structured-macro ac:name="toc"/><ac:structured-macro ac:name="expand"><ac:parameter ac:name="title">More</ac:parameter><ac:rich-text-body><p>Hidden detail</p></ac:rich-text-body></ac:structured-macro>`,
+      ctx(),
+    );
+    expect(md).toBe("> [!note]- More\n> Hidden detail\n");
+  });
+
+  it("never emits javascript: links", () => {
+    const md = htmlToMarkdown(`<p><a href="javascript:alert(1)">click</a></p>`, ctx());
+    expect(md).toBe("click\n");
+  });
+});
+
+describe("helpers", () => {
+  it("stemOf makes a file stem every client can hold", () => {
+    expect(stemOf("Q3 / Q4: Plans?")).toBe("Q3 Q4 Plans");
+    expect(stemOf("  ...  ")).toBe("Untitled");
+    expect(stemOf("x".repeat(300)).length).toBe(120);
+  });
+  it("minimalOps is one span", () => {
+    expect(minimalOps("hello world", "hello brave world")).toEqual([{ index: 6, deleteLength: 0, insert: "brave " }]);
+    expect(minimalOps("same", "same")).toEqual([]);
+  });
+});
+
+describe("SSRF guard", () => {
+  it("classifies private, loopback, link-local and mapped addresses", () => {
+    for (const ip of [
+      "127.0.0.1", "10.1.2.3", "172.16.0.1", "192.168.1.1", "169.254.169.254", "100.64.0.1", "0.0.0.0",
+      "224.0.0.1", "::1", "::", "fe80::1", "fd00::1", "::ffff:10.0.0.1", "::ffff:7f00:1", "64:ff9b::a00:1", "not-an-ip",
+    ]) {
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    }
+    for (const ip of ["93.184.216.34", "1.1.1.1", "2606:4700::1111", "::ffff:93.184.216.34"]) {
+      expect(isPrivateAddress(ip), ip).toBe(false);
+    }
+  });
+
+  it("accepts only https base URLs without credentials", () => {
+    expect(parseBaseUrl("https://wiki.example.com/wiki/home")).toBe("https://wiki.example.com");
+    expect(() => parseBaseUrl("http://wiki.example.com")).toThrow(/https/);
+    expect(() => parseBaseUrl("https://user:pw@wiki.example.com")).toThrow(/credentials/);
+    expect(() => parseBaseUrl("file:///etc/passwd")).toThrow();
+  });
+
+  it("refuses a base URL that resolves to a private address, unless the instance allows it", async () => {
+    const env = { fetch, lookup: async () => [{ address: "10.0.0.5", family: 4 }], allowPrivateNetworks: false };
+    const body = { baseUrl: "https://wiki.example.com", spaceKey: "ENG", email: "a@example.com", apiToken: "test-token" };
+    await expect(confluenceCloud.validateConfig(body, null, env)).rejects.toMatchObject({ code: "private_address" });
+    await expect(
+      confluenceCloud.validateConfig({ ...body, baseUrl: "https://127.0.0.1" }, null, env),
+    ).rejects.toMatchObject({ code: "private_address" });
+    const ok = await confluenceCloud.validateConfig(body, null, { ...env, allowPrivateNetworks: true });
+    expect(ok.config).toEqual({ baseUrl: "https://wiki.example.com", spaceKey: "ENG", email: "a@example.com" });
+    expect(ok.secret).toBe("test-token");
+  });
+});
+
+describe("zip reader", () => {
+  it("reads stored and deflated entries", () => {
+    const z = makeZip([
+      { name: "a.html", data: "<p>a</p>" },
+      { name: "b.html", data: "<p>b</p>", store: true },
+      { name: "c.css", data: "x" },
+    ]);
+    const out = readZip(z, (n) => n.endsWith(".html"), { maxEntries: 10, maxTotalBytes: 1000 });
+    expect(out.map((e) => [e.name, e.data.toString()])).toEqual([
+      ["a.html", "<p>a</p>"],
+      ["b.html", "<p>b</p>"],
+    ]);
+  });
+
+  it("stops a zip bomb at the inflated-size cap and refuses too many entries", () => {
+    const big = Buffer.alloc(5 * 1024 * 1024);
+    const z = makeZip([{ name: "bomb.html", data: big }]);
+    expect(z.length).toBeLessThan(64 * 1024);
+    expect(() => readZip(z, () => true, { maxEntries: 10, maxTotalBytes: 1024 * 1024 })).toThrow(/size limit/);
+    // An entry that lies about its size is caught too.
+    const liar = Buffer.from(z);
+    const cd = liar.lastIndexOf(Buffer.from([0x50, 0x4b, 0x01, 0x02]));
+    liar.writeUInt32LE(10, cd + 24);
+    expect(() => readZip(liar, () => true, { maxEntries: 10, maxTotalBytes: 1024 * 1024 })).toThrow();
+    const many = makeZip(Array.from({ length: 5 }, (_, i) => ({ name: `${i}.html`, data: "x" })));
+    expect(() => readZip(many, () => true, { maxEntries: 3, maxTotalBytes: 1000 })).toThrow(/more than 3/);
+  });
+
+  it("refuses encrypted entries and garbage", () => {
+    const enc = makeZip([{ name: "a.html", data: "x", flags: 1 }]);
+    expect(() => readZip(enc, () => true, { maxEntries: 10, maxTotalBytes: 1000 })).toThrow(/Encrypted/);
+    expect(() => readZip(Buffer.from("not a zip at all, sorry"), () => true, { maxEntries: 1, maxTotalBytes: 1 })).toThrow();
+    expect(deflateRawSync).toBeDefined();
+  });
+});
+
+describe("HTML space export", () => {
+  it("parses pages, titles and the tree from the index page", () => {
+    const items = parseExport(sampleExportZip());
+    const byId = Object.fromEntries(items.map((i) => [i.externalId, i]));
+    expect(Object.keys(byId).sort()).toEqual(["100", "200", "300", "400"]);
+    expect(byId["100"].title).toBe("Engineering Handbook");
+    expect(byId["100"].parentId).toBeNull();
+    expect(byId["200"].parentId).toBe("100");
+    expect(byId["300"].parentId).toBe("200");
+    expect(byId["400"].parentId).toBeNull();
+  });
+
+  it("falls back to breadcrumbs without an index page", () => {
+    const zip = sampleExportZip();
+    const entries = readZip(zip, () => true, { maxEntries: 100, maxTotalBytes: 1e7 }).filter(
+      (e) => !e.name.endsWith("index.html"),
+    );
+    const items = parseExport(makeZip(entries.map((e) => ({ name: e.name, data: e.data }))));
+    expect(items.find((i) => i.externalId === "300")?.parentId).toBe("200");
+  });
+
+  it("converts the main content only, rewriting page links to wikilinks", () => {
+    const items = parseExport(sampleExportZip());
+    const page = items.find((i) => i.externalId === "100")!;
+    const gaps = new Map<string, number>();
+    const stems: Record<string, string> = { "200": "Onboarding", "400": "Release Process" };
+    const md = confluenceExport.toMarkdown(page, { byId: (id) => stems[id] ?? null, byTitle: () => null }, gaps);
+    expect(md).toContain("Welcome. See [[Onboarding]] and [[Release Process|the release process]].");
+    expect(md).toContain("```\nnpm run build\n```");
+    expect(md).toContain("| Team | Channel |");
+    expect(md).toContain("*(image not imported: architecture.png)*");
+    expect(md).not.toContain("Created by");
+    expect(md).not.toContain("Engineering : ");
+    expect(gaps.get("attachment")).toBe(1);
+  });
+
+  it("refuses an archive with no pages", () => {
+    expect(() => parseExport(makeZip([{ name: "x/readme.txt", data: "hi" }]))).toThrow(/no exported pages/);
+  });
+});
