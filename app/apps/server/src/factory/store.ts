@@ -34,7 +34,7 @@ export type RequestStatus =
   | "rejected"
   | "failed"
   | "cancelled";
-export type SubmitVia = "ui" | "mcp" | "api";
+export type SubmitVia = "ui" | "mcp" | "api" | "trigger";
 
 export interface FactoryRow extends FactoryAccessRow {
   name: string;
@@ -63,6 +63,8 @@ export interface RequestRow {
   submitted_via: SubmitVia;
   inputs: Record<string, string>;
   idempotency_key: string | null;
+  /** The trigger that submitted it (submitted_via = 'trigger'), else null. */
+  trigger_id: string | null;
   status: RequestStatus;
   recipe_version: number | null;
   attempt_count: number;
@@ -352,6 +354,8 @@ export async function submitRequest(input: {
   via: SubmitVia;
   inputs: unknown;
   idempotencyKey?: string | null;
+  /** Set only by src/factory/triggers.ts (with via = 'trigger'). */
+  triggerId?: string | null;
 }): Promise<{ request: RequestRow; created: boolean }> {
   const inputs = normalizeInputs(input.inputs);
   const key = input.idempotencyKey ?? null;
@@ -363,11 +367,20 @@ export async function submitRequest(input: {
   }
   const { rows } = await pool.query<RequestRow>(
     `INSERT INTO factory_requests
-       (id, factory_id, submitted_by, submitted_via, inputs, idempotency_key, max_attempts)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+       (id, factory_id, submitted_by, submitted_via, inputs, idempotency_key, max_attempts, trigger_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
      ON CONFLICT (factory_id, submitted_by, idempotency_key) DO NOTHING
      RETURNING *`,
-    [randomUUID(), input.factory.id, input.userId, input.via, JSON.stringify(inputs), key, config.factoryMaxAttempts],
+    [
+      randomUUID(),
+      input.factory.id,
+      input.userId,
+      input.via,
+      JSON.stringify(inputs),
+      key,
+      config.factoryMaxAttempts,
+      input.triggerId ?? null,
+    ],
   );
   if (rows[0]) return { request: rows[0], created: true };
   const { rows: existing } = await pool.query<RequestRow>(
@@ -472,6 +485,7 @@ export function requestView(r: RequestRow) {
     submittedVia: r.submitted_via,
     inputs: r.inputs,
     idempotencyKey: r.idempotency_key,
+    triggerId: r.trigger_id ?? null,
     recipeVersion: r.recipe_version,
     attemptCount: r.attempt_count,
     maxAttempts: r.max_attempts,

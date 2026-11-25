@@ -644,7 +644,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   validated at publish by `selector.ts` through `parseKnowledgeArgs`; `output_template`; `generator`),
   `factory_recipe_pins` (the NEWEST row is the pin; rollback = a new row naming an older version, kind
   `rollback`; v1 auto-pins, later versions only with `pin: true` or `POST …/pin`), `factory_requests`
-  (the queue: `submitted_via ui|mcp|api`, `inputs`, status `queued|running|draft_ready|approved|rejected|
+  (the queue: `submitted_via ui|mcp|api|trigger`, `inputs`, status `queued|running|draft_ready|approved|rejected|
   failed|cancelled`, unique `(factory_id, submitted_by, idempotency_key)` so a key is per submitter,
   the lease, and `attempt_count` as the fencing token), `factory_attempts` (one per try: worker id, lease, recipe version, step
   `claimed → sources_read → draft_written`), `factory_sources` (per attempt: doc id, path, title,
@@ -712,6 +712,34 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   retry|eval-case`, `GET …/:id/eval-cases`, `POST …/:id/recipes/:version/eval-runs` (dry run, no
   publish). MCP: `list_factories`, `submit_factory_request` (idempotencyKey), `get_factory_request`
   (budgeted like `read_note`).
+  **Triggers** (`factory/triggers.ts` + `cron.ts`, migration 036, server only): `factory_triggers`
+  (`kind schedule|note_stale|note_created`, `enabled`, `created_by`, `config` JSONB, `last_fired_at`,
+  `next_fire_at` for schedules, a `(watermark_at, watermark_id)` for note_created, `last_error`).
+  Configs: schedule `{ cron, timezone, inputs }` (a dependency-free 5-field cron: `*`, `n`, `a-b`,
+  `/step`, lists; dom/dow OR'd when both restricted; IANA timezone; a DST-skipped wall time fires
+  shifted by the gap, a repeated one fires once at the first occurrence); note_stale `{ folderId?,
+  states ⊆ stale|overdue|unapproved, inputs }`; note_created `{ folderId?, inputs }` (subtree scope;
+  note events add `inputs.docId/title` (+ `reasons` for stale), which fixed inputs may not use). A
+  fire is an ordinary `submitRequest` with `submitted_via = 'trigger'`, `submitted_by` = the creator
+  and `factory_requests.trigger_id` (FK, SET NULL on delete; `requestView.triggerId`, so the HTTP and
+  MCP traces show it); exactly-once rides on the `(factory_id, submitted_by, idempotency_key)` index
+  with keys `trigger:<id>:<scheduled instant>` and `trigger:<id>:<docId>:<since | created_at>` (one
+  fire per stale episode; a review moves `since`). The tick (`runTriggerTick`,
+  `FACTORY_TRIGGER_POLL_SECONDS`, 0 = off) takes a session `pg_try_advisory_lock`; a due schedule fires
+  ONCE however many windows it missed, then `next_fire_at` moves past now (compare-and-set on the old
+  window); note_stale also fires from `sweep.ts sweepOrg` after its COMMIT; note_created looks at
+  notes older than `NOTE_CREATED_SETTLE_MS` (10 s) past the watermark, oldest first, 50 per tick, and
+  never at the factory's own output folder. Never escalates: a paused factory or disabled trigger fires
+  and records nothing (the window/watermark waits); a creator who cannot SUBMIT any more (`canSubmit`)
+  or is deleted gets `last_error` (`creator_cannot_submit`/`creator_missing`) and no request; a note
+  event only fires for a note in the creator's `listReadableDocsInVault` set (an unreadable
+  note_created note is passed over for good). Flood guards: `TRIGGER_MAX_PER_TICK` (20) requests per
+  trigger per tick and nothing while the factory has `FACTORY_QUEUE_CAP` (100) queued (`queue_full`).
+  Enabling a trigger restarts it from now. Routes (factory owner or org owner/admin manage; the
+  caller becomes the creator and must be able to submit; anyone who can view the factory lists):
+  `GET/POST /api/factories/:id/triggers`, `PATCH/DELETE …/triggers/:tid`, `POST …/:tid/fire` (manual
+  test fire, schedule only, leaves the window alone). No new MCP tools. Proofs:
+  `tests/factory-triggers.test.ts`, `tests/factory-cron.test.ts`.
 - `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
   (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer
   `owner | group | admins`; org stale criteria `stale_after_no_edit_days`, `approval_drift_days`,
@@ -753,7 +781,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `created_account`, `deactivated_role`, `orgs_at_deactivation`), `managed_folders`, `egress_allowlist`,
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
-`factory/` above), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
+`factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only).
 
 ## Server env vars (`app/apps/server/.env`)
@@ -768,7 +796,8 @@ and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Go
 `OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`) ·
 `FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
 or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
-`FACTORY_MAX_ATTEMPTS` (3) · `FRESHNESS_SWEEP_MINUTES` (60; 0 = off).
+`FACTORY_MAX_ATTEMPTS` (3) · `FACTORY_TRIGGER_POLL_SECONDS` (30; 0 = off) ·
+`FRESHNESS_SWEEP_MINUTES` (60; 0 = off).
 
 ## Conventions & gotchas
 

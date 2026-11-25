@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
+import { fireNoteStaleTriggersForOrg } from "../factory/triggers.js";
 
 /**
  * The freshness sweep: evaluates every live note of an org against its
@@ -210,11 +211,30 @@ SELECT state, count(*)::int AS n FROM upserted GROUP BY state
 /** Lock-key namespace for per-org sweeps (two-int4 advisory keys). */
 const ORG_LOCK_CLASS = 0x6e6f6631; // "nof1"
 
-/** Sweep one org. Serialised per org with a transaction-scoped advisory lock. */
+/**
+ * Sweep one org. Serialised per org with a transaction-scoped advisory lock.
+ * After the sweep COMMITS (and its connection is released), the org's
+ * `note_stale` factory triggers fire (src/factory/triggers.ts); a trigger
+ * failure is logged and never fails the sweep.
+ */
 export async function sweepOrg(
   orgId: string,
   opts: SweepOptions = {},
   db: pg.Pool = defaultPool,
+): Promise<SweepSummary> {
+  const summary = await sweepOrgCommitted(orgId, opts, db);
+  try {
+    await fireNoteStaleTriggersForOrg(orgId);
+  } catch (err) {
+    console.error(`[freshness] note_stale triggers for org ${orgId} failed:`, err);
+  }
+  return summary;
+}
+
+async function sweepOrgCommitted(
+  orgId: string,
+  opts: SweepOptions,
+  db: pg.Pool,
 ): Promise<SweepSummary> {
   const client = await db.connect();
   try {

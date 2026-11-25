@@ -31,6 +31,15 @@ import {
 import { pool } from "../../db/pool.js";
 import { BUILTIN_GENERATORS, GeneratorError } from "../../factory/generator.js";
 import { getSession, type SessionInfo } from "../session.js";
+import {
+  createTrigger,
+  deleteTrigger,
+  fireTriggerNow,
+  listTriggers,
+  requireTriggerOf,
+  triggerView,
+  updateTrigger,
+} from "../../factory/triggers.js";
 
 /**
  * Factories over HTTP (session-authenticated). Who may do what is in
@@ -54,6 +63,11 @@ import { getSession, type SessionInfo } from "../session.js";
  *   POST /factories/:id/requests/:rid/eval-case { reason, expected }  (review)
  *   GET  /factories/:id/eval-cases                     (review)
  *   POST /factories/:id/recipes/:version/eval-runs     dry run over saved cases (review)
+ *   GET  /factories/:id/triggers                       list (anyone who can view the factory)
+ *   POST /factories/:id/triggers       { kind, config, enabled }  (review: factory owner + org owner/admin;
+ *                                                       the caller becomes the creator, who must be able to submit)
+ *   PATCH/DELETE /factories/:id/triggers/:tid          { enabled, config } (review)
+ *   POST /factories/:id/triggers/:tid/fire             manual test fire, schedule only (review)
  */
 
 export interface FactoryRouteDeps {
@@ -394,6 +408,76 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
         docWriter: deps.docWriter,
       });
       return c.json(out, 201);
+    }),
+  );
+
+  // ── triggers ─────────────────────────────────────────────────────────────
+
+  async function requireTriggerManager(userId: string, f: FactoryRow) {
+    if (!(await isReviewer(userId, f))) {
+      throw new FactoryError(403, "not_trigger_manager", "Only the factory owner or a vault owner/admin can manage triggers");
+    }
+  }
+
+  r.get(
+    "/factories/:id/triggers",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      return c.json({ triggers: (await listTriggers(f.id)).map(triggerView) });
+    }),
+  );
+
+  r.post(
+    "/factories/:id/triggers",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      await requireTriggerManager(s.userId, f);
+      // A trigger submits AS its creator, so the creator must be able to submit.
+      if (!(await canSubmit(s.userId, f))) {
+        throw new FactoryError(403, "not_submitter", "You need read access to this factory's output folder");
+      }
+      const b = await body(c);
+      const t = await createTrigger({ factory: f, kind: b.kind, config: b.config, enabled: b.enabled, userId: s.userId });
+      return c.json({ trigger: triggerView(t) }, 201);
+    }),
+  );
+
+  r.patch(
+    "/factories/:id/triggers/:tid",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      await requireTriggerManager(s.userId, f);
+      const t = await requireTriggerOf(f.id, param(c, "tid"));
+      const b = await body(c);
+      if (b.kind !== undefined && b.kind !== t.kind) {
+        throw new FactoryError(400, "invalid_trigger", "A trigger's kind cannot change");
+      }
+      return c.json({ trigger: triggerView(await updateTrigger(t, f, { enabled: b.enabled, config: b.config })) });
+    }),
+  );
+
+  r.delete(
+    "/factories/:id/triggers/:tid",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      await requireTriggerManager(s.userId, f);
+      await deleteTrigger(await requireTriggerOf(f.id, param(c, "tid")));
+      return c.json({ deleted: true });
+    }),
+  );
+
+  r.post(
+    "/factories/:id/triggers/:tid/fire",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      await requireTriggerManager(s.userId, f);
+      const t = await requireTriggerOf(f.id, param(c, "tid"));
+      return c.json({ request: requestView(await fireTriggerNow(t, f)) }, 201);
     }),
   );
 

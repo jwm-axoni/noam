@@ -21,6 +21,7 @@ import { createVersionCapture, type EditActor, type VersionCapture } from "./ver
 import { maybeDailyCheckpoint } from "./versions/checkpoints.js";
 import { createFactoryWorker } from "./factory/worker.js";
 import { startFreshnessSweeper } from "./governance/sweep.js";
+import { startTriggerScheduler } from "./factory/triggers.js";
 
 /**
  * Entry point. Runs two listeners in one Node process:
@@ -163,6 +164,10 @@ async function main() {
   // via a Postgres advisory lock.
   const freshnessSweeper = startFreshnessSweeper(config.freshnessSweepMinutes);
 
+  // Factory triggers (FACTORY_TRIGGER_POLL_SECONDS, 0 = off): schedules and
+  // note events submit requests; one instance per tick via an advisory lock.
+  const triggerScheduler = startTriggerScheduler(config.factoryTriggerPollSeconds);
+
   const httpServer = serve({ fetch: app.fetch, port: config.port }, (info) => {
     console.log(`HTTP API listening on http://localhost:${info.port}`);
     console.log(`Hocuspocus sync listening on ws://localhost:${config.hocuspocusPort}`);
@@ -187,6 +192,7 @@ async function main() {
     versionCapture?.stop();
     await factoryWorker?.stop();
     freshnessSweeper?.stop();
+    triggerScheduler?.stop();
     syncWss.close();
     vaultWss.close();
     await pubsub.close();
