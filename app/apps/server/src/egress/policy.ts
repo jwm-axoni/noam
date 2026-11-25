@@ -956,7 +956,8 @@ export async function isDocManaged(docId: string, db: Queryable = defaultPool): 
 /**
  * Must the public page withhold this attachment? Yes when its path lies in a
  * managed folder, or when any live managed note of the collection embeds it
- * (so an unmanaged note cannot publish an image a managed note uses).
+ * (so an unmanaged note cannot publish an image a managed note uses), or
+ * while any managed note's index is stale (fail closed until it catches up).
  */
 export async function isBlobWithheldFromPublic(
   vaultId: string,
@@ -971,5 +972,25 @@ export async function isBlobWithheldFromPublic(
   );
   if (rows.length > 0) return true;
   const managed = await managedDocsInVault(vaultId, db);
-  return anyDocEmbeds(vaultId, [...managed.keys()], relPath, db);
+  if (managed.size === 0) return false;
+  const ids = [...managed.keys()];
+  if (await anyDocEmbeds(vaultId, ids, relPath, db)) return true;
+  // The embed check reads `note_index`, which trails a canonical edit by the
+  // index debounce (and stays behind if indexing fails). Fail closed while
+  // any managed note's index is not current: its newest body may embed this
+  // attachment. `scheduleIndex` makes the stale marker durable before the
+  // edit is acknowledged, so a stored edit is never mistaken for current. A
+  // note with stored content but no state row at all (never indexed) counts
+  // as stale too.
+  const { rows: stale } = await db.query(
+    `SELECT 1 FROM unnest($1::text[]) AS d(id)
+       LEFT JOIN note_knowledge_state ks ON ks.doc_id = d.id
+      WHERE (ks.doc_id IS NOT NULL AND ks.state <> 'current')
+         OR (ks.doc_id IS NULL AND (
+               EXISTS (SELECT 1 FROM doc_updates u WHERE u.doc_id = d.id)
+            OR EXISTS (SELECT 1 FROM doc_snapshots s WHERE s.doc_id = d.id)))
+      LIMIT 1`,
+    [ids],
+  );
+  return stale.length > 0;
 }

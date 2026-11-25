@@ -2,7 +2,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import { createApp } from "../src/http/app.js";
 import { appendUpdate } from "../src/yjs/persistence.js";
-import { indexDoc } from "../src/index/indexer.js";
+import { indexDoc, markKnowledgeIndexStale } from "../src/index/indexer.js";
 import { pool } from "../src/db/pool.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
@@ -341,7 +341,7 @@ describe("managed spaces: an HR agent drafts privately and cannot take the draft
     }
     await persistBody(
       f.salesNote,
-      "# Pipeline\n\nQ3 pipeline.\n\n![chart](attachments/chart.png)\n\n![org](HR/org.png)\n",
+      "# Pipeline\n\nQ3 pipeline.\n\n![chart](attachments/chart.png)\n\n![org](HR/org.png)\n\n![fresh](attachments/fresh.png)\n",
     );
     const minted = await req(f.owner, "POST", `/api/notes/${f.salesNote}/public-link`);
     expect(minted.status).toBe(201);
@@ -362,6 +362,26 @@ describe("managed spaces: an HR agent drafts privately and cannot take the draft
     await persistBody(hrNote, "# Org\n\n![chart](attachments/chart.png)\n");
     expect((await asset("attachments/chart.png")).status).toBe(404);
     expect((await page()).status).toBe(200);
+
+    // A managed note's NEW embed is withheld before the debounced index has
+    // caught up: while its index is stale the gate fails closed for every
+    // attachment, and serves again once the index is current.
+    await pool.query(
+      `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+       VALUES ('b3', $1, $2, 'b3', 3, 'image/png', '\\x010203', 'attachments/fresh.png', 'fresh.png')`,
+      [f.vault, f.org],
+    );
+    expect((await asset("attachments/fresh.png")).status).toBe(200);
+    const fresh = new Y.Doc();
+    fresh.getText("content").insert(0, "# Org\n\n![fresh](attachments/fresh.png)\n");
+    await appendUpdate(hrNote, Y.encodeStateAsUpdate(fresh));
+    fresh.destroy();
+    await markKnowledgeIndexStale(hrNote);
+    expect((await asset("attachments/fresh.png")).status).toBe(404);
+    // Once indexed, the embed itself withholds it (no longer the stale rule).
+    await indexDoc(hrNote);
+    expect((await pool.query(`SELECT state FROM note_knowledge_state WHERE doc_id = $1`, [hrNote])).rows[0].state).toBe("current");
+    expect((await asset("attachments/fresh.png")).status).toBe(404);
 
     // Mark Sales managed: the old link turns off (page and image).
     expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${f.salesFolder}`, {})).status).toBe(200);
