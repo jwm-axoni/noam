@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Compartment } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
@@ -6,6 +6,8 @@ import * as Y from "yjs";
 import type { ApiClient } from "../lib/api";
 import type { NoteTitle } from "../lib/ipc";
 import { createEditorState, editableExtensions, presentationExtensions, readOnlyGuardedKeymap } from "../lib/editor";
+import { propertiesMode as propertiesModeFacet, type PropertiesMode } from "../lib/editor/frontmatter";
+import type { NoteHeaderOptions } from "../lib/editor/noteHeader";
 import { remoteCursors } from "../lib/editor/remoteCursors";
 import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
@@ -31,6 +33,17 @@ import {
 } from "./liveNote";
 import type { NoteLoadState } from "./noteLoad";
 import type { WebTreeNote } from "./tree";
+
+/**
+ * The browser shell's reading column: a fixed ~660px measure at a 15.5px body
+ * (content first, no Settings here to change it). Same tokens the desktop's
+ * Content width preference sets, so every inset follows.
+ */
+const WEB_NOTE_STYLE = {
+  ...editorMeasureStyle(EDITOR_MEASURE_DEFAULT),
+  "--editor-measure": "660px",
+  "--type-document-size": "15.5px",
+};
 
 interface OpenSession {
   doc: Y.Doc;
@@ -67,7 +80,7 @@ export function LiveNote({
   path,
   notes,
   onOpenNote,
-  headerTools,
+  propertiesMode = "visible",
   versionPreview,
 }: {
   api: ApiClient;
@@ -86,8 +99,12 @@ export function LiveNote({
   /** Every note in the loaded tree, the targets links may resolve to. */
   notes: readonly WebTreeNote[];
   onOpenNote: (docId: string) => void;
-  /** Controls beside the title (the drawer toggles, W5b). */
-  headerTools?: ReactNode;
+  /**
+   * How the frontmatter is drawn: `visible` is one quiet row of properties
+   * under the title (the shared Properties panel in its row layout), `source`
+   * the YAML itself. Reconfigured in place, never a rebuild.
+   */
+  propertiesMode?: PropertiesMode;
   /**
    * A past version shown OVER the live text (History tab hover), read-only and
    * unbound, as the desktop editor's version-preview overlay. Null: none.
@@ -115,6 +132,17 @@ export function LiveNote({
   };
   const applyGrantRef = useRef(applyGrant);
   applyGrantRef.current = applyGrant;
+
+  // The Properties display mode, one compartment per note (as Editor.tsx).
+  const propsCompartment = useRef(new Compartment());
+  const propsModeRef = useRef(propertiesMode);
+  propsModeRef.current = propertiesMode;
+  const currentView = useRef<EditorView | null>(null);
+  useEffect(() => {
+    currentView.current?.dispatch({
+      effects: propsCompartment.current.reconfigure(propertiesModeFacet.of(propertiesMode)),
+    });
+  }, [propertiesMode]);
 
   // Images and attachments: embeds resolve through the vault's blob store
   // (`GET /api/blobs/:id`, see `./blobAssets`), with the desktop's own image
@@ -236,6 +264,21 @@ export function LiveNote({
     };
 
     const presentation = new Compartment();
+    // Properties above the body: the shared note header without its title
+    // widget (the title is the page's own heading, and renaming is a desktop
+    // action), the panel in its one-row layout. Its edits are the panel's
+    // usual span replacements, i.e. ordinary transactions on this view.
+    const header: NoteHeaderOptions = {
+      vaultId,
+      docId,
+      path: context.current.path,
+      renameTo: async () => "Renaming isn't available here.",
+      noteExists: async () => false,
+      mode: propsModeRef.current,
+      modeCompartment: propsCompartment.current,
+      title: false,
+      propertiesLayout: "row",
+    };
     let current: EditorView | null = null;
     redrawEmbeds.current = () => {
       if (!current) return;
@@ -253,6 +296,7 @@ export function LiveNote({
           doc: text.toString(),
           collab: true,
           ...links,
+          header,
           // Paste / drop an image: the desktop's paste path, uploading to the
           // vault's blob store instead of writing to disk.
           saveAttachment: (bytes, ext) => uploadWebAttachment(api, vaultId, bytes, ext),
@@ -273,12 +317,14 @@ export function LiveNote({
       });
       liveView.current = { view, editable };
       current = view;
+      currentView.current = view;
       refreshTitles.current = () => {
         refreshNoteTitles(view);
         refreshRelatedRecords(view);
       };
       return () => {
         current = null;
+        currentView.current = null;
         redrawEmbeds.current = () => {};
         refreshTitles.current = () => {};
         liveView.current = null;
@@ -293,11 +339,13 @@ export function LiveNote({
         doc: text.toString(),
         collab: false,
         ...links,
+        header,
         viewMode: { mode: "reading", compartment: presentation },
       }),
       parent: host,
     });
     current = view;
+    currentView.current = view;
     refreshTitles.current = () => {
       refreshNoteTitles(view);
       refreshRelatedRecords(view);
@@ -312,6 +360,7 @@ export function LiveNote({
     text.observe(render);
     return () => {
       current = null;
+      currentView.current = null;
       redrawEmbeds.current = () => {};
       refreshTitles.current = () => {};
       text.unobserve(render);
@@ -322,12 +371,11 @@ export function LiveNote({
   return (
     <div
       className="editor-column web-note"
-      style={editorMeasureStyle(EDITOR_MEASURE_DEFAULT)}
+      style={WEB_NOTE_STYLE}
       data-readonly={grantEditable(grant) ? undefined : "true"}
     >
       <div className="web-note-head">
         <h1 className="web-note-title">{title}</h1>
-        {headerTools}
       </div>
       <div className="editor-host-wrap">
         <div className="editor-host" ref={hostRef} aria-busy={state === "loading" || undefined} />

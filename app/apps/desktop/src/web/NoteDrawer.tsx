@@ -13,8 +13,6 @@ import {
   DRAWER_TAB_LABEL,
   DRAWER_TABS,
   drawerTabNeedsNote,
-  enabledDrawerTabs,
-  nextDrawerTab,
   nextRovingIndex,
   trapTabTarget,
   type DrawerTab,
@@ -34,16 +32,15 @@ export const DRAWER_TAB_ICON: Record<DrawerTab, ReactNode> = {
   people: panelRegistry.presence.icon,
 };
 
-const tabId = (tab: DrawerTab) => `web-drawer-tab-${tab}`;
 export const DRAWER_PANEL_ID = "web-drawer-panel";
 
-/** The drawer goes full screen at this width (web.css), and then traps focus. */
+/** The panel goes full screen at this width (web.css), and then traps focus. */
 const PHONE_DRAWER_QUERY = "(max-width: 700px)";
 
 const FOCUSABLE =
   'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
-/** Arrow keys / Home / End move focus between a row's enabled buttons. */
+/** Arrow keys / Home / End move focus between the rail's enabled buttons. */
 function onRovingKey(e: KeyboardEvent<HTMLElement>) {
   const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
   const next = nextRovingIndex(buttons.indexOf(document.activeElement as HTMLButtonElement), buttons.length, e.key);
@@ -53,12 +50,12 @@ function onRovingKey(e: KeyboardEvent<HTMLElement>) {
 }
 
 /**
- * The icons beside the note title (Option B): each opens the drawer on its
- * tab, or closes it when that tab is already showing. Without a note (an
- * empty vault, a note that isn't available) History is disabled; Access,
- * People and the drawer's footer (account, Sign out) still work.
+ * The rail on the right edge: one icon per tool. Each opens its panel beside
+ * the rail, or closes it when that tool is already showing. Without a note (an
+ * empty vault, a note that isn't available) History is disabled; Access and
+ * People still work.
  */
-export function NoteDrawerToggles({
+export function NoteRail({
   open,
   onToggle,
   hasNote = true,
@@ -68,17 +65,23 @@ export function NoteDrawerToggles({
   hasNote?: boolean;
 }) {
   return (
-    <div className="web-note-tools" role="toolbar" aria-label="Note tools" onKeyDown={onRovingKey}>
+    <div
+      className="web-rail"
+      role="toolbar"
+      aria-label="Note tools"
+      aria-orientation="vertical"
+      onKeyDown={onRovingKey}
+    >
       {DRAWER_TABS.map((tab) => (
         <button
           key={tab}
           type="button"
           disabled={!hasNote && drawerTabNeedsNote(tab)}
-          className={`icon-btn${open === tab ? " active" : ""}`}
+          className={`web-rail-btn${open === tab ? " active" : ""}`}
           aria-pressed={open === tab}
           aria-controls={open ? DRAWER_PANEL_ID : undefined}
-          aria-label={tab === "history" ? "Version history" : DRAWER_TAB_LABEL[tab]}
-          title={tab === "history" ? "Version history" : DRAWER_TAB_LABEL[tab]}
+          aria-label={DRAWER_TAB_TITLE[tab]}
+          title={DRAWER_TAB_TITLE[tab]}
           data-drawer-toggle={tab}
           onClick={() => onToggle(tab)}
         >
@@ -89,63 +92,54 @@ export function NoteDrawerToggles({
   );
 }
 
+/** The panel's heading and the rail's tooltip: History is about this note. */
+export const DRAWER_TAB_TITLE: Record<DrawerTab, string> = {
+  history: "Version history",
+  access: DRAWER_TAB_LABEL.access,
+  people: DRAWER_TAB_LABEL.people,
+};
+
 /**
- * One right-side drawer with the desktop's own History, Access and People
- * panels, plus the account row and Sign out in its footer.
+ * One slim panel beside the rail with the desktop's own History, Access or
+ * People panel: a plain title and a close button, nothing else. At phone width
+ * it covers the screen (web.css) and keeps Tab inside it.
  */
 export function NoteDrawer({
   ready,
   tab,
-  onSelect,
   onClose,
   docId,
   notePath,
   vaultId,
   canManage,
   accessEntries,
-  user,
-  onSignOut,
 }: {
-  /** The store has been bound to this vault (role known); the tabs wait for it. */
+  /** The store has been bound to this vault (role known); the panels wait for it. */
   ready: boolean;
   tab: DrawerTab;
-  onSelect: (tab: DrawerTab) => void;
   onClose: () => void;
-  /** The open note; `null` when there is none (History is then disabled). */
+  /** The open note; `null` when there is none (History is then unavailable). */
   docId: string | null;
   notePath: string | null;
   vaultId: string;
   canManage: boolean;
   /** The reader's own tree, for Access when the server's structure isn't fetched (non-managers). */
   accessEntries: readonly AccessEntry[];
-  user: { name: string; email: string };
-  onSignOut: () => Promise<void>;
 }) {
-  const tabsRef = useRef<HTMLDivElement>(null);
   const asideRef = useRef<HTMLElement>(null);
-  const enabled = enabledDrawerTabs(docId !== null);
+  const headingId = `web-drawer-title-${tab}`;
 
-  // Focus moves into the drawer when it opens, so the keyboard can use it.
+  // Focus moves into the panel when it opens or switches tool, so the keyboard
+  // (and a screen reader) lands on what was just opened.
   useEffect(() => {
-    tabsRef.current?.querySelector<HTMLButtonElement>(`#${tabId(tab)}`)?.focus({ preventScroll: true });
-    // Only on open: switching tabs keeps focus where the person put it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    asideRef.current?.querySelector<HTMLElement>(".web-drawer-title")?.focus({ preventScroll: true });
+  }, [tab]);
 
-  const onTabKey = (e: KeyboardEvent) => {
-    const next = nextDrawerTab(tab, e.key, enabled);
-    if (!next) return;
-    e.preventDefault();
-    onSelect(next);
-    tabsRef.current?.querySelector<HTMLButtonElement>(`#${tabId(next)}`)?.focus();
-  };
-
-  // Phone width: the drawer covers the whole screen, so Tab stays inside it.
+  // Phone width: the panel covers the whole screen, so Tab stays inside it.
   const onDrawerKey = (e: KeyboardEvent) => {
     const aside = asideRef.current;
     if (e.key !== "Tab" || !aside || !aside.contains(e.target as Node)) return;
     if (!window.matchMedia(PHONE_DRAWER_QUERY).matches) return;
-    // Tab stops only: the tab strip's inactive tabs (tabIndex -1) are reached with the arrows.
     const items = [...aside.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(
       (el) => el.tabIndex >= 0 && el.getClientRects().length > 0,
     );
@@ -156,40 +150,34 @@ export function NoteDrawer({
   };
 
   return (
-    <aside className="web-drawer" aria-label="Note tools" data-tab={tab} ref={asideRef} onKeyDown={onDrawerKey}>
-      <header className="workspace-panel-header web-drawer-head">
-        <div className="workspace-dock-tabs" role="tablist" aria-label="Note tools" ref={tabsRef} onKeyDown={onTabKey}>
-          {DRAWER_TABS.map((t) => (
-            <button
-              key={t}
-              id={tabId(t)}
-              type="button"
-              role="tab"
-              aria-selected={t === tab}
-              disabled={!enabled.includes(t)}
-              aria-controls={DRAWER_PANEL_ID}
-              tabIndex={t === tab ? 0 : -1}
-              className={`workspace-dock-tab${t === tab ? " active" : ""}`}
-              onClick={() => onSelect(t)}
-            >
-              <span className="workspace-dock-tab-icon" aria-hidden="true">
-                {DRAWER_TAB_ICON[t]}
-              </span>
-              <span className="workspace-dock-tab-label">{DRAWER_TAB_LABEL[t]}</span>
-            </button>
-          ))}
-        </div>
-        <button type="button" className="icon-btn workspace-panel-close" aria-label="Close" title="Close (Esc)" onClick={onClose}>
+    <aside
+      className="web-drawer"
+      aria-labelledby={headingId}
+      data-tab={tab}
+      ref={asideRef}
+      onKeyDown={onDrawerKey}
+    >
+      <header className="web-drawer-head">
+        <h2 className="web-drawer-title" id={headingId} tabIndex={-1}>
+          {DRAWER_TAB_TITLE[tab]}
+        </h2>
+        <button type="button" className="icon-btn web-drawer-close" aria-label="Close" title="Close (Esc)" onClick={onClose}>
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="m7 7 10 10M17 7 7 17" />
           </svg>
         </button>
       </header>
-      <div className="web-drawer-body" id={DRAWER_PANEL_ID} role="tabpanel" aria-labelledby={tabId(tab)}>
+      <div className="web-drawer-body" id={DRAWER_PANEL_ID} role="region" aria-labelledby={headingId}>
         {!ready && <div className="muted version-panel-empty">Loading…</div>}
         {ready && tab === "history" && docId && <HistoryTab key={docId} docId={docId} onClose={onClose} />}
         {ready && tab === "access" && (
-          <AccessPanel canManage={canManage} vaultId={vaultId} focusId={docId} entries={accessEntries} />
+          <AccessPanel
+            canManage={canManage}
+            vaultId={vaultId}
+            focusId={docId}
+            entries={accessEntries}
+            noteFirst
+          />
         )}
         {ready && tab === "people" && (
           <>
@@ -200,6 +188,7 @@ export function NoteDrawer({
               activeNotePath={notePath}
               visible
               compact={false}
+              quiet
               onOpenNote={() => {}}
               onRequestClose={onClose}
             />
@@ -215,18 +204,14 @@ export function NoteDrawer({
           </>
         )}
       </div>
-      <footer className="web-drawer-foot">
-        <DrawerAccountRow user={user} onSignOut={onSignOut} />
-      </footer>
     </aside>
   );
 }
 
 /**
- * Who is signed in, and Sign out: the drawer's footer. The screens with no
+ * Who is signed in, and Sign out. The vault menu shows it; the screens with no
  * vault to open (no vaults yet, a vault that isn't yours, a failed load) show
- * the same row under their message, since they have no note area to hang the
- * drawer on.
+ * it under their message.
  */
 export function DrawerAccountRow({
   user,

@@ -107,7 +107,17 @@ function PeerList({ peers, empty }: { peers: VaultPeer[]; empty: string }) {
 const byName = (a: VaultPeer, b: VaultPeer) =>
   Number(a.stale) - Number(b.stale) || a.name.localeCompare(b.name);
 
-export function PresencePanel({ instanceId }: PanelBodyProps) {
+export function PresencePanel({
+  instanceId,
+  quiet = false,
+}: PanelBodyProps & {
+  /**
+   * The browser drawer's calmer variant: only sections with someone in them,
+   * no agents placeholder and no roadmap link, and one line when nobody else
+   * is here. The data and the rows are the same.
+   */
+  quiet?: boolean;
+}) {
   // A narrow desktop window shows presence in the header instead; the phone
   // shell has no such header, so its People tab always renders.
   const narrowWindow = useMediaQuery(PRESENCE_NARROW_QUERY);
@@ -128,6 +138,37 @@ export function PresencePanel({ instanceId }: PanelBodyProps) {
 
   const online = [...peers].sort(byName);
   const inNote = noteDocId ? online.filter((p) => p.docId === noteDocId) : [];
+
+  if (quiet) {
+    return (
+      <div className="presence-panel is-quiet">
+        {online.length === 0 && <p className="presence-empty">Nobody else is here right now.</p>}
+        {online.length > 0 && (
+          <Section
+            id="online"
+            title="Online now"
+            count={online.length}
+            collapsed={!!collapsed.online}
+            onToggle={() => toggle("online")}
+          >
+            <PeerList peers={online} empty="" />
+          </Section>
+        )}
+        {lastLeave && <p className="presence-leave-note">{lastLeave.text}</p>}
+        {inNote.length > 0 && (
+          <Section
+            id="note"
+            title="In this note"
+            count={inNote.length}
+            collapsed={!!collapsed.note}
+            onToggle={() => toggle("note")}
+          >
+            <PeerList peers={inNote} empty="" />
+          </Section>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="presence-panel">
