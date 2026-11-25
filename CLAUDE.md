@@ -740,7 +740,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   stale note's approved text (`servedText: "approved"`, `revision` = the served text's, `liveRevision`);
   `hidden` drops stale notes from the search/query readable set and `read_note` refuses `stale_hidden`.
   Proofs: `tests/governance-freshness.test.ts`.
-- `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 036; server only, the web app's right-rail
+- `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
   → `{ answer, model, citations: [{ docId, title, revision, approved }], suggestions? }` and
   `GET …/ask/status` → `{ configured, model, allowed }` (both session, any member; 403 `not_a_member`).
@@ -787,7 +787,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
 `factory/` above), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
-`note_reviews` (migration 035; `note_reviews` is append-only), and `ask_audit` (migration 036, append-only).
+`note_reviews` (migration 035; `note_reviews` is append-only), and `ask_audit` (migration 038, append-only).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

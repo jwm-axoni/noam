@@ -38,7 +38,7 @@ const TABLES = [
 ];
 
 /**
- * `egress_audit` and `ask_audit` refuse TRUNCATE (migrations 033, 036). The reset turns those
+ * `egress_audit` and `ask_audit` refuse TRUNCATE (migrations 033, 038). The reset turns those
  * triggers off INSIDE its own transaction and back on before COMMIT: ALTER
  * TABLE takes an ACCESS EXCLUSIVE lock and is transactional, so no other
  * session ever sees the table without the trigger, and a failed reset rolls

@@ -2,7 +2,7 @@ import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 
 /**
- * The Ask audit (`ask_audit`, migration 036) and the per-user rate limit that
+ * The Ask audit (`ask_audit`, migration 038) and the per-user rate limit that
  * counts it. Same shape as the MCP read budget (`audit/mcp-audit.ts`): the
  * budget is a COUNT of audit rows in a rolling window (so it holds across
  * instances), refusals for the budget itself never count, and one per-user
