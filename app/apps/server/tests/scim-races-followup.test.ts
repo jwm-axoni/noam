@@ -1,14 +1,11 @@
-import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/http/app.js";
 import { pool } from "../src/db/pool.js";
-import { stewardCapFor } from "../src/groups/store.js";
-import { effectivePermission } from "../src/permissions/resolver.js";
 import { USERS } from "../src/scim/service.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
-import { seedFolder, seedMember, seedNote, seedOrg, seedVault, sealVault } from "./helpers/seed.js";
+import { seedFolder, seedMember, seedOrg, seedVault, sealVault } from "./helpers/seed.js";
 
 /**
  * Follow-up to PR #58: the two races Codex found. A SCIM DELETE racing an
@@ -72,29 +69,7 @@ async function group(o: Org, displayName: string, kind: "department" | "group", 
 function folderGrant(resourceId: string, principalType: string, principalId: string, permission: string) {
   return { resourceType: "folder", resourceId, principalType, principalId, permission };
 }
-async function sessionWorks(u: TestUser) {
-  return (await req(u, "GET", "/api/invitations/mine")).status !== 401;
-}
-async function groupRowsOf(userId: string) {
-  const m = await pool.query("SELECT 1 FROM group_members WHERE user_id = $1", [userId]);
-  const s = await pool.query("SELECT 1 FROM group_stewards WHERE user_id = $1", [userId]);
-  return { members: m.rows.length, stewards: s.rows.length };
-}
 
-/** A sealed vault whose Sales folder only the Sales department (edit) reaches, and a steward of it. */
-async function salesWithSteward(tag: string, viaScim: boolean) {
-  const a = await setup(tag);
-  const steward = await signUp(`steward-${tag}@example.com`);
-  if (viaScim) await provision(a, steward.email);
-  else await seedMember(a.org, steward.userId, "member");
-  const folder = await seedFolder(a.vault, null, "Sales", "Sales");
-  const note = await seedNote(a.vault, folder, "Sales/Plan.md");
-  const sales = await group(a, "Sales", "department", [steward.userId]);
-  expect((await req(a.owner, "POST", "/api/shares", folderGrant(folder, "group", sales, "edit"))).status).toBe(201);
-  expect((await req(a.owner, "PUT", `/api/orgs/${a.org}/groups/${sales}/stewards`, { userIds: [steward.userId] })).status).toBe(200);
-  expect(await stewardCapFor(steward.userId, a.org, null, [folder])).toBe("edit");
-  return { a, steward, folder, note, sales };
-}
 
 afterAll(async () => {
   await pool.end();
@@ -146,6 +121,7 @@ describe("SCIM races", () => {
       await held.query("COMMIT");
       expect((await pending).status).toBe(201);
     } finally {
+      await held.query("ROLLBACK").catch(() => {});
       held.release();
     }
   });
@@ -170,9 +146,34 @@ describe("SCIM races", () => {
       await held.query("COMMIT");
       expect((await move).status).toBe(200);
     } finally {
+      await held.query("ROLLBACK").catch(() => {});
       held.release();
     }
     const after = await pool.query("SELECT group_id FROM group_members WHERE user_id = $1", [u.userId]);
     expect(after.rows.map((r) => r.group_id)).toEqual([hr]);
   });
+
+  it("crossing department moves and group grants never fail with a deadlock", async () => {
+    for (let i = 0; i < 5; i++) {
+      await resetDb();
+      const a = await setup(`cross${i}`);
+      const ids: string[] = [];
+      for (let k = 0; k < 4; k++) ids.push(await provision(a, `cross${i}-${k}@example.com`));
+      const sales = await group(a, "Sales", "department", [ids[0], ids[1]]);
+      const hr = await group(a, "HR", "department", [ids[2], ids[3]]);
+      const folder = await seedFolder(a.vault, null, "Sales", "Sales");
+      const add = (g: string, users: string[]) =>
+        scim(a.token, "PATCH", `/Groups/${g}`, {
+          Operations: [{ op: "add", path: "members", value: users.map((value) => ({ value })) }],
+        });
+      const rs = await Promise.all([
+        add(hr, [ids[0], ids[1]]),
+        add(sales, [ids[2], ids[3]]),
+        req(a.owner, "POST", "/api/shares", folderGrant(folder, "group", sales, "edit")),
+        req(a.owner, "POST", "/api/shares", folderGrant(folder, "group", hr, "view")),
+        scim(a.token, "DELETE", `${USERS}/${ids[2]}`),
+      ]);
+      for (const r of rs) expect(r.status).toBeLessThan(500);
+    }
+  }, 120_000);
 });
