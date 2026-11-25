@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   breadcrumbFor,
+  snippetParts,
+  textHits,
   createUntitledNote,
   isSearchShortcut,
   matchNotes,
@@ -116,5 +118,26 @@ describe("createUntitledNote", () => {
     await expect(
       createUntitledNote(async () => ({ docId: "taken" }), [], () => "mine", 3),
     ).rejects.toThrow(/taken/);
+  });
+});
+
+describe("note text search", () => {
+  it("marks the matched ranges and keeps every character once", () => {
+    const parts = snippetParts("Remote work on Fridays", [[0, 6], [15, 22]]);
+    expect(parts).toEqual([
+      { text: "Remote", mark: true },
+      { text: " work on ", mark: false },
+      { text: "Fridays", mark: true },
+    ]);
+  });
+  it("survives bad ranges: out of bounds, reversed, overlapping, unsorted", () => {
+    const text = "abcdef";
+    const parts = snippetParts(text, [[4, 99], [-3, 2], [1, 3], [5, 4]]);
+    expect(parts.map((p) => p.text).join("")).toBe(text);
+    expect(parts.filter((p) => p.mark).map((p) => p.text)).toEqual(["ab", "c", "ef"]);
+    expect(snippetParts("", [])).toEqual([{ text: "", mark: false }]);
+  });
+  it("leaves out text hits the name list already shows", () => {
+    expect(textHits([{ docId: "a" }, { docId: "b" }, { docId: "c" }], [{ docId: "b" }], 1)).toEqual([{ docId: "a" }]);
   });
 });

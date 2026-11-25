@@ -146,6 +146,20 @@ export interface Vault {
   root_frozen?: boolean;
 }
 
+export interface VaultSearchItem {
+  docId: string;
+  relPath: string;
+  snippet: { text: string; matches: [number, number][] };
+  approval?: string | null;
+  freshness?: string | null;
+}
+
+export interface VaultSearchPage {
+  items: VaultSearchItem[];
+  nextCursor: string | null;
+  total: number;
+}
+
 export interface RegisteredNote {
   id: string;
   docId?: string;
@@ -1250,6 +1264,24 @@ export class ApiClient {
     const params = new URLSearchParams({ sort: "updated" });
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") params.set(k, String(v));
     const { data } = await this.request<NoteListPage>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/notes-list?${params}`);
+    return { items: Array.isArray(data?.items) ? data.items : [], nextCursor: data?.nextCursor ?? null, total: Number(data?.total ?? 0) };
+  }
+
+  /**
+   * Full-text search over the notes this person can read in a vault (title and
+   * body). Snippets are plain text; `matches` are UTF-16 [start, end) offsets.
+   */
+  async searchVault(
+    vaultId: string,
+    q: string,
+    opts: { limit?: number; cursor?: string } = {},
+  ): Promise<VaultSearchPage> {
+    const params = new URLSearchParams({ q, limit: String(opts.limit ?? 20) });
+    if (opts.cursor) params.set("cursor", opts.cursor);
+    const { data } = await this.request<VaultSearchPage>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/search?${params}`,
+    );
     return { items: Array.isArray(data?.items) ? data.items : [], nextCursor: data?.nextCursor ?? null, total: Number(data?.total ?? 0) };
   }
 

@@ -92,3 +92,34 @@ export function searchShortcutLabel(platform: string): string {
 export function isSearchShortcut(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
   return e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
 }
+
+/** Search needs at least this many characters before it asks the server. */
+export const SEARCH_MIN_CHARS = 2;
+
+/**
+ * A server snippet as plain-text pieces, the matched ones marked. Offsets are
+ * clamped, sorted and merged, so a bad range can't throw or repeat text.
+ */
+export function snippetParts(text: string, matches: readonly (readonly [number, number])[]): { text: string; mark: boolean }[] {
+  const ranges = matches
+    .map(([a, b]) => [Math.max(0, Math.min(a, text.length)), Math.max(0, Math.min(b, text.length))] as const)
+    .filter(([a, b]) => b > a)
+    .sort((x, y) => x[0] - y[0]);
+  const out: { text: string; mark: boolean }[] = [];
+  let at = 0;
+  for (const [a, b] of ranges) {
+    const start = Math.max(a, at);
+    if (b <= start) continue;
+    if (start > at) out.push({ text: text.slice(at, start), mark: false });
+    out.push({ text: text.slice(start, b), mark: true });
+    at = b;
+  }
+  if (at < text.length || out.length === 0) out.push({ text: text.slice(at), mark: false });
+  return out;
+}
+
+/** Text hits the title list doesn't already show, at most `limit`. */
+export function textHits<T extends { docId: string }>(hits: readonly T[], shown: readonly { docId: string }[], limit = 8): T[] {
+  const seen = new Set(shown.map((n) => n.docId));
+  return hits.filter((h) => !seen.has(h.docId)).slice(0, limit);
+}

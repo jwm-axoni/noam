@@ -246,6 +246,26 @@ try {
     check("the index page still opens by URL", page.url() === url, page.url());
   }
 
+  // ── Quick open also searches note text ────────────────────────────────────
+  {
+    await page.locator(".web-side-search").click();
+    const box = page.getByRole("combobox", { name: "Search notes" });
+    await box.fill("receipts");
+    await page.locator(".web-quick-section", { hasText: "In note text" }).waitFor({ timeout: 10000 });
+    const hit = page.locator(".web-quick-hit", { hasText: "Expense reimbursement" });
+    check("a word only in a note's text finds it", (await hit.count()) === 1);
+    check("…with the match marked in its snippet", (await hit.locator("mark").first().innerText()).toLowerCase() === "receipts");
+    await page.screenshot({ path: join(SHOTS, "quick-open-text.png") });
+    await box.press("Enter");
+    await page.waitForURL(new RegExp(`/n/${byTitle["Expense reimbursement"].docId}$`), { timeout: 10000 });
+    check("Enter opens the text hit", true);
+    await page.locator(".web-side-search").click();
+    await page.getByRole("combobox", { name: "Search notes" }).fill("zzqx nothing");
+    await page.locator(".web-quick-empty", { hasText: "No matching notes" }).waitFor({ timeout: 10000 });
+    check("no hits says so", true);
+    await page.keyboard.press("Escape");
+  }
+
   // ── From the Inbox, picking a list goes where the list shows ─────────────
   await row(page, "Inbox").click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/review`, { timeout: 15000 });
