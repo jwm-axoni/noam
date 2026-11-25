@@ -64,7 +64,9 @@ import { bodyStart, getHeaderFocus } from "./headerFocus";
 import { ReactWidget } from "./reactWidget";
 import {
   readPropertiesCollapsed,
+  readPropertiesExpanded,
   writePropertiesCollapsed,
+  writePropertiesExpanded,
 } from "../prefs";
 import {
   findFrontmatter,
@@ -119,10 +121,14 @@ export interface NoteHeaderOptions {
    */
   title?: boolean;
   /**
-   * How the Properties panel lays out: the collapsible table (default), or one
-   * quiet inline row (the browser build). Same component, same span edits.
+   * How the Properties panel lays out: the collapsible table (default), one
+   * quiet inline row, or `expandable` (the browser build): the row while
+   * collapsed, which is the default, and the full table with a date picker
+   * once expanded. Same component, same span edits.
    */
-  propertiesLayout?: "table" | "row";
+  propertiesLayout?: "table" | "row" | "expandable";
+  /** `expandable` only: "Show as YAML" in the expanded header calls this. */
+  onShowSource?: () => void;
 }
 
 class TitleWidget extends ReactWidget {
@@ -206,8 +212,10 @@ class PropertiesWidget extends ReactWidget {
       readOnly: this.readOnly,
       collapsed: this.collapsed,
       layout: this.opts.propertiesLayout ?? "table",
+      onShowSource: this.opts.onShowSource,
       onCollapsedChange: (collapsed) => {
-        writePropertiesCollapsed(this.opts.vaultId, this.opts.path, collapsed, this.opts.docId);
+        if (this.opts.propertiesLayout === "expandable") writePropertiesExpanded(this.opts.docId, !collapsed);
+        else writePropertiesCollapsed(this.opts.vaultId, this.opts.path, collapsed, this.opts.docId);
         view.dispatch({ effects: this.setCollapsed.of(collapsed) });
       },
       getPropertyKeys: this.opts.getPropertyKeys,
@@ -217,6 +225,7 @@ class PropertiesWidget extends ReactWidget {
 
   get estimatedHeight(): number {
     if (this.opts.propertiesLayout === "row") return 32;
+    if (this.opts.propertiesLayout === "expandable") return this.collapsed ? 40 : 84 + this.rows * 44;
     return this.collapsed ? 30 : 30 + this.rows * 30;
   }
 }
@@ -357,7 +366,9 @@ export function noteHeader(opts: NoteHeaderOptions): Extension {
   type HeaderState = { collapsed: boolean; decorations: DecorationSet };
   const field = StateField.define<HeaderState>({
     create: (state) => {
-      const collapsed = readPropertiesCollapsed(opts.vaultId, opts.path, opts.docId);
+      const collapsed = opts.propertiesLayout === "expandable"
+        ? !readPropertiesExpanded(opts.docId)
+        : readPropertiesCollapsed(opts.vaultId, opts.path, opts.docId);
       return {
         collapsed,
         decorations: build(state, opts, collapsed, setCollapsed),

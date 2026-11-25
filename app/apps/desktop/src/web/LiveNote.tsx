@@ -88,6 +88,7 @@ export function LiveNote({
   notes,
   onOpenNote,
   propertiesMode = "visible",
+  onShowSource,
   versionPreview,
   editHandle,
 }: {
@@ -113,6 +114,8 @@ export function LiveNote({
    * the YAML itself. Reconfigured in place, never a rebuild.
    */
   propertiesMode?: PropertiesMode;
+  /** The expanded Properties' "Show as YAML" (switches `propertiesMode` to source). */
+  onShowSource?: () => void;
   /**
    * A past version shown OVER the live text (History tab hover), read-only and
    * unbound, as the desktop editor's version-preview overlay. Null: none.
@@ -152,6 +155,8 @@ export function LiveNote({
 
   // The Properties display mode, one compartment per note (as Editor.tsx).
   const propsCompartment = useRef(new Compartment());
+  const showSourceRef = useRef(onShowSource);
+  showSourceRef.current = onShowSource;
   const propsModeRef = useRef(propertiesMode);
   propsModeRef.current = propertiesMode;
   const currentView = useRef<EditorView | null>(null);
@@ -283,7 +288,8 @@ export function LiveNote({
     const presentation = new Compartment();
     // Properties above the body: the shared note header without its title
     // widget (the title is the page's own heading, and renaming is a desktop
-    // action), the panel in its one-row layout. Its edits are the panel's
+    // action), the panel as one collapsed row that expands into the full
+    // table (the picked properties-expanded mockup). Its edits are the panel's
     // usual span replacements, i.e. ordinary transactions on this view.
     const header: NoteHeaderOptions = {
       vaultId,
@@ -294,7 +300,8 @@ export function LiveNote({
       mode: propsModeRef.current,
       modeCompartment: propsCompartment.current,
       title: false,
-      propertiesLayout: "row",
+      propertiesLayout: "expandable",
+      onShowSource: () => showSourceRef.current?.(),
     };
     let current: EditorView | null = null;
     // Page info's outline reads the view on show; a doc change re-reads it.

@@ -961,6 +961,10 @@ function WebWorkspace({
                 notes={notes}
                 onOpenNote={openNote}
                 propertiesMode={propsMode}
+                onShowSource={() => {
+                  writePropertiesMode("source");
+                  setPropsMode("source");
+                }}
                 versionPreview={drawer === "history" ? preview : null}
                 editHandle={editHandle}
               />

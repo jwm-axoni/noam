@@ -407,6 +407,14 @@ needs a note): "On this page" is the editor's own outline (`lib/editor/outline.t
 `LiveNote` publishes for its bound AND reading views, so a fenced `#` is not a heading; a click moves the
 cursor there) and "Linked from" is `GET …/notes/:docId/backlinks` (no context snippets yet). Indents and
 labels are in the pure `pageInfoModel.ts`. Browser proof: `scripts/web-e2e-info.mjs` (review seed).
+**Properties** on the web (from the picked properties-expanded mockup) are the shared `PropertiesPanel` in its
+`expandable` layout (`NoteHeaderOptions.propertiesLayout`): one quiet row ending in Expand by default, and once
+expanded the bordered table with "Properties N · Collapse", "Show as YAML" (flips the web's properties mode to
+source, like the ⋯ menu item) and + Add property. Which notes are expanded is device-local per doc id
+(`prefs.ts readPropertiesExpanded`, never the desktop's collapse pref). A `date` value is the `DatePicker`
+button with "in 10 days" (portalled month grid, Monday first, Today / +1 week / +30 days / Clear), writing
+`YYYY-MM-DD` through the panel's usual span edit; the desktop's table keeps its native date input. Dates are
+calendar days, never instants (`datePickerModel.ts`). Browser proof: `scripts/web-e2e-props.mjs` (review seed).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
