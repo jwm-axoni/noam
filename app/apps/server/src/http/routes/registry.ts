@@ -878,10 +878,15 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     // `registry/note-kinds.ts`) stay IN the list, because the desktop registry
     // reconciles against it and must still sync them. They are flagged
     // `hidden: true` so a browsing UI (the web folder tree) can leave them out.
-    const hidden = await hiddenNotesAmong(
-      visible.map((n) => n.id),
-      vaultId,
-    );
+    // Opt-in (`?flags=hidden`): desktop clients re-pull this on every registry
+    // frame and ignore the flag, so they should not pay for the frontmatter scan.
+    const wantHidden = c.req.query("flags") === "hidden";
+    const hidden = wantHidden
+      ? await hiddenNotesAmong(
+          visible.map((n) => n.id),
+          vaultId,
+        )
+      : new Set<string>();
     return c.json({
       notes: visible.map((n) => (hidden.has(n.id) ? { ...n, hidden: true } : n)),
       tombstones: [...tombstones],
