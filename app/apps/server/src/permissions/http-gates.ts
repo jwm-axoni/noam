@@ -121,6 +121,10 @@ export async function canEditFolder(
  * Best-effort by design: the reference check reads `note_index.content`, so a
  * just-embedded attachment becomes fetchable to other readers once its note is
  * indexed (attachment sync is already eventually-consistent).
+ *
+ * Vault-wide read is not a blanket pass: an item set Private, or hidden from
+ * this one person, still hides what only that item embeds (see
+ * {@link withheldFromVaultWide}).
  */
 export async function canReadAttachment(
   userId: string,
@@ -130,7 +134,13 @@ export async function canReadAttachment(
 ): Promise<boolean> {
   const access = await vaultAccess(db, userId, vaultId);
   if (!access) return false; // unknown vault or not a member
-  if (access.vaultWide) return true; // owner/admin or vault-wide grant
+  if (access.vaultWide) {
+    // Owner/admin or vault-wide grant: everything, orphans included, except
+    // what only a note withheld from this person embeds.
+    if (!relPath) return true;
+    const withheld = await withheldFromVaultWide(userId, vaultId, [relPath], db);
+    return !withheld.has(relPath);
+  }
   if (!relPath) return false; // legacy blob w/o a path — no readable note to tie it to
 
   const readable = await listReadableDocsInVault(userId, vaultId, db);
@@ -146,8 +156,56 @@ export async function canReadAttachment(
 }
 
 /**
+ * The attachment paths a VAULT-WIDE reader must not see: those embedded by a
+ * live note the reader cannot read (an item set Private, a folder or note
+ * hidden from this person) and by no note they can.
+ *
+ * Without it, "vault-wide" read meant every blob in the vault, so hiding one
+ * note from a teammate in a Shared vault still listed its images by name and
+ * size and served their bytes. Orphans (embedded by no note) stay visible, as
+ * before, so a vault-wide reader's attachment sync keeps mirroring them.
+ *
+ * Cheap in the common case: when the readable set covers every live doc of the
+ * vault there is nothing withheld and no `note_index` query runs.
+ */
+async function withheldFromVaultWide(
+  userId: string,
+  vaultId: string,
+  paths: string[],
+  db: Queryable,
+): Promise<Set<string>> {
+  if (paths.length === 0) return new Set();
+  const readable = await listReadableDocsInVault(userId, vaultId, db);
+  const { rows: live } = await db.query<{ id: string }>(
+    `SELECT id FROM notes WHERE vault_id = $1 AND deleted_at IS NULL
+     UNION
+     SELECT id FROM files WHERE vault_id = $1`,
+    [vaultId],
+  );
+  const hidden = live.map((r) => r.id).filter((id) => !readable.has(id));
+  if (hidden.length === 0) return new Set();
+  const { rows } = await db.query<{ rel_path: string }>(
+    `SELECT p.rel_path
+       FROM unnest($4::text[], $5::text[]) AS p(rel_path, needle)
+      WHERE EXISTS (
+        SELECT 1 FROM note_index ni
+         WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
+           AND ni.content LIKE '%' || p.needle || '%' ESCAPE '\\'
+      )
+        AND NOT EXISTS (
+        SELECT 1 FROM note_index ni
+         WHERE ni.vault_id = $1 AND ni.doc_id = ANY($3::text[])
+           AND ni.content LIKE '%' || p.needle || '%' ESCAPE '\\'
+      )`,
+    [vaultId, hidden, [...readable], paths, paths.map(likeEscape)],
+  );
+  return new Set(rows.map((r) => r.rel_path));
+}
+
+/**
  * Filter a vault's blob list to the ones `userId` may read (see
- * {@link canReadAttachment}). Vault-wide readers get everything; a scoped
+ * {@link canReadAttachment}). Vault-wide readers get everything but what only a
+ * note withheld from them embeds (see {@link withheldFromVaultWide}); a scoped
  * member gets only blobs referenced by a note they can read.
  *
  * The reference test runs in Postgres, one `LIKE` per (path, readable note),
@@ -164,7 +222,11 @@ export async function filterReadableBlobs<T extends { rel_path: string | null }>
 ): Promise<T[]> {
   const access = await vaultAccess(db, userId, vaultId);
   if (!access) return [];
-  if (access.vaultWide) return blobs;
+  if (access.vaultWide) {
+    const paths = [...new Set(blobs.map((b) => b.rel_path).filter((p): p is string => !!p))];
+    const withheld = await withheldFromVaultWide(userId, vaultId, paths, db);
+    return withheld.size === 0 ? blobs : blobs.filter((b) => !b.rel_path || !withheld.has(b.rel_path));
+  }
 
   const readable = await listReadableDocsInVault(userId, vaultId, db);
   if (readable.size === 0) return [];

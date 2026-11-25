@@ -23,12 +23,18 @@
 //    entry; signing out clears the cache.
 //    Plus two checks against the live server: a cross-origin cookie POST is
 //    refused, and the landing step refuses an external redirect.
+//    W5, attachments and the panel calls: a note embedding a seeded blob shows
+//    the image through GET /api/blobs/:id; a guest the note is hidden from has
+//    no such note, makes no blob request, and gets 403 and no listing for the
+//    blob from the server; pasting an image uploads it and it renders live for
+//    a second user; the version history, Access and invite calls succeed with
+//    the browser's own session cookie.
 // Fails on any uncaught page error or console error.
 //
 // Needs the `playwright` devDependency (pinned to 1.63.0) and its Chromium:
 // on a fresh machine run `pnpm exec playwright install chromium` once.
 //
-// Env: DATABASE_URL (default the W3 scratch db), WEB_E2E_PORT (4310),
+// Env: DATABASE_URL (default the W5 scratch db), WEB_E2E_PORT (4310),
 // WEB_E2E_SHOTS (screenshot dir, default /mnt/project-files/noam/mockups).
 
 import { spawn, spawnSync } from "node:child_process";
@@ -45,7 +51,7 @@ const serverDir = join(desktopDir, "..", "server");
 const serverRequire = createRequire(join(serverDir, "package.json"));
 const pg = serverRequire("pg");
 
-const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_w3";
+const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_w5";
 const PORT = Number(process.env.WEB_E2E_PORT || 4310);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
 const SHOTS = process.env.WEB_E2E_SHOTS || "/mnt/project-files/noam/mockups";
@@ -518,6 +524,215 @@ try {
   const keysAfter = await cacheKeys(pageC);
   check("after sign-out the cache is empty", signOut === 200 && keysAfter.length === 0, `sign-out ${signOut}, keys ${JSON.stringify(keysAfter)}`);
 
+  // ---- W5: images and attachments ---------------------------------------
+  const imageUrl = `${ORIGIN}/v/${seed.orgSlug}/n/${seed.imageNote.docId}`;
+  const blobResponses = (pg) => {
+    const seen = [];
+    pg.on("response", (res) => {
+      const path = new URL(res.url()).pathname;
+      if (path.startsWith("/api/blobs/")) seen.push({ path, status: res.status(), type: res.headers()["content-type"] ?? "" });
+    });
+    return seen;
+  };
+  const loadedImage = (pg, src, timeout = 15000) =>
+    pg.waitForFunction(
+      (s) => {
+        const img = [...document.querySelectorAll(".web-note img")].find((i) => i.getAttribute("src") === s);
+        return !!img && img.complete && img.naturalWidth > 0;
+      },
+      src,
+      { timeout },
+    );
+  const seededSrc = `/api/blobs/${seed.blob.id}`;
+
+  // 1. The owner opens the note: the image renders from the blob route.
+  const aBlobs = blobResponses(pageA);
+  await pageA.goto(imageUrl, { waitUntil: "load" });
+  await waitIn(pageA, "Notes from the planning session.");
+  await loadedImage(pageA, seededSrc);
+  const naturalSize = await pageA.evaluate(
+    (s) => {
+      const img = [...document.querySelectorAll(".web-note img")].find((i) => i.getAttribute("src") === s);
+      return `${img.naturalWidth}x${img.naturalHeight}`;
+    },
+    seededSrc,
+  );
+  check("a note's seeded image attachment renders on web (decoded 240x120)", naturalSize === "240x120", naturalSize);
+  const seededHit = aBlobs.find((r) => r.path === seededSrc);
+  check("…fetched through GET /api/blobs/:id with the cookie session (200 image/png)", seededHit?.status === 200 && seededHit.type.startsWith("image/png"), JSON.stringify(seededHit));
+  await contentOf(pageA).click();
+  await pageA.keyboard.press("Control+End");
+  await pageA.waitForTimeout(400);
+  await pageA.screenshot({ path: join(SHOTS, "w5-built-image.png") });
+
+  // 2. A guest the note is hidden from (a per-user deny in the shared vault).
+  const G = await signedInContext("G", seed.guest.email, seed.guest.password);
+  const pageG = G.pg;
+  const gBlobs = blobResponses(pageG);
+  await pageG.waitForSelector(".web-tree .tree-row");
+  const guestRows = await pageG.locator(".web-tree .tree-row").allInnerTexts();
+  check("the guest's tree does not list the hidden note", !guestRows.includes("Whiteboard") && guestRows.includes("Welcome"), JSON.stringify(guestRows));
+  await pageG.goto(imageUrl, { waitUntil: "load" });
+  await pageG.waitForFunction((d) => !window.location.pathname.endsWith(d), seed.imageNote.docId, { timeout: 15000 });
+  await pageG.waitForTimeout(1500);
+  check("the guest's link to the hidden note does not open it", !(await textOf(pageG)).includes("planning session"), new URL(pageG.url()).pathname);
+  const guestImgs = await pageG.evaluate(() => [...document.querySelectorAll(".web-note img")].map((i) => i.getAttribute("src")));
+  check(
+    "…no attachment image renders and the page requests no blob",
+    !guestImgs.some((src) => src?.startsWith("/api/blobs/")) && gBlobs.length === 0,
+    `imgs ${JSON.stringify(guestImgs)}, blob requests ${JSON.stringify(gBlobs)}`,
+  );
+  const guestCookie = (await G.ctx.cookies(ORIGIN)).map((c) => `${c.name}=${c.value}`).join("; ");
+  const guestGet = await fetch(`${ORIGIN}${seededSrc}`, { headers: { cookie: guestCookie } });
+  const guestBody = Buffer.from(await guestGet.arrayBuffer());
+  check(
+    "the guest's GET /api/blobs/:id is refused (403) with no bytes and no name",
+    guestGet.status === 403 && !guestBody.includes(Buffer.from([0x89, 0x50, 0x4e, 0x47])) && !guestBody.toString().includes("planning-board") && !guestBody.toString().includes(String(seed.blob.size)),
+    `status ${guestGet.status}, ${guestBody.byteLength} bytes`,
+  );
+  const guestList = await (await fetch(`${ORIGIN}/api/vaults/${seed.vaultId}/blobs`, { headers: { cookie: guestCookie } })).json();
+  check(
+    "…and the guest's blob listing leaves it out (no id, name or size)",
+    Array.isArray(guestList.blobs) && !JSON.stringify(guestList).includes(seed.blob.id) && !JSON.stringify(guestList).includes("planning-board"),
+    JSON.stringify(guestList),
+  );
+  await G.ctx.close();
+
+  // 3. Paste an image in A; it uploads and renders live for the writer in B.
+  const bBlobs = blobResponses(pageB);
+  await pageB.goto(imageUrl, { waitUntil: "load" });
+  await waitIn(pageB, "Notes from the planning session.");
+  await loadedImage(pageB, seededSrc);
+  check("the writer sees the seeded image too", true);
+  const blobsBefore = Number((await db.query("SELECT count(*) FROM blobs WHERE vault_id = $1", [seed.vaultId])).rows[0].count);
+  await waitEditable(pageA, "true");
+  await contentOf(pageA).click();
+  await pageA.keyboard.press("Control+End");
+  await pageA.keyboard.press("Enter");
+  await pageA.evaluate(async () => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 160;
+    canvas.height = 90;
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#2f9e8f";
+    ctx.fillRect(0, 0, 160, 90);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(20, 20, 120, 50);
+    const blob = await new Promise((r) => canvas.toBlob(r, "image/png"));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], "pasted sketch.png", { type: "image/png" }));
+    document
+      .querySelector(".web-note .cm-content")
+      .dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+  });
+  const uploaded = await (async () => {
+    for (let i = 0; i < 50; i++) {
+      const { rows } = await db.query(
+        "SELECT id, rel_path, size FROM blobs WHERE vault_id = $1 AND id <> $2 ORDER BY created_at DESC LIMIT 1",
+        [seed.vaultId, seed.blob.id],
+      );
+      if (rows[0]) return rows[0];
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    return null;
+  })();
+  check(
+    "pasting an image in the browser uploads it to the vault's blob store",
+    !!uploaded && /^attachments\/[0-9a-f]{16}\.png$/.test(uploaded.rel_path),
+    uploaded ? `${uploaded.rel_path} (${uploaded.size} bytes), blobs ${blobsBefore} → ${blobsBefore + 1}` : "no new blob",
+  );
+  const pastedSrc = `/api/blobs/${uploaded.id}`;
+  await pageA.keyboard.press("Control+Home"); // move the caret off the embed so it renders
+  await loadedImage(pageA, pastedSrc, 30000);
+  check("…and renders in the paster's note", true);
+  const t3 = Date.now();
+  await loadedImage(pageB, pastedSrc, 30000);
+  check("…and renders live for the second user", true, `${Date.now() - t3} ms after it rendered for A`);
+  const pastedHit = bBlobs.find((r) => r.path === pastedSrc);
+  check("…through the blob route with their own session (200)", pastedHit?.status === 200, JSON.stringify(pastedHit));
+  const storedText = await pageB.evaluate(() => document.querySelector(".web-note .cm-content")?.textContent ?? "");
+  check("the note's text embeds the attachment path, not a blob id", !storedText.includes(uploaded.id));
+
+  // ---- W5: version history, Access and invite calls (cookie session) -----
+  const call = (pg, method, path, body) =>
+    pg.evaluate(
+      async ([m, p, b]) => {
+        const res = await fetch(p, {
+          method: m,
+          headers: b === undefined ? {} : { "content-type": "application/json" },
+          body: b === undefined ? undefined : JSON.stringify(b),
+        });
+        const text = await res.text();
+        let json = null;
+        try {
+          json = JSON.parse(text);
+        } catch {
+          /* not json */
+        }
+        return { status: res.status, json };
+      },
+      [method, path, body],
+    );
+  const welcomeUrl = `${ORIGIN}/v/${seed.orgSlug}/n/${seed.versions.docId}`;
+  await pageA.goto(welcomeUrl, { waitUntil: "load" });
+  await waitIn(pageA, "Welcome to the team handbook.");
+  const versions = await call(pageA, "GET", `/api/notes/${seed.versions.docId}/versions`);
+  check("versions: list (GET /api/notes/:id/versions)", versions.status === 200 && versions.json.versions.length === 2, `status ${versions.status}, ${versions.json?.versions?.length} versions`);
+  const olderId = seed.versions.ids[0];
+  const one = await call(pageA, "GET", `/api/notes/${seed.versions.docId}/versions/${olderId}`);
+  check("versions: preview one with its text", one.status === 200 && one.json.content === seed.versions.olderText, `status ${one.status}`);
+  const revert = await call(pageA, "POST", `/api/notes/${seed.versions.docId}/versions/${olderId}/revert`);
+  check("versions: restore (POST …/revert)", revert.status === 200 && revert.json.ok === true, `status ${revert.status}, preRevert ${revert.json?.preRevertVersionId}`);
+  await waitIn(pageA, "Welcome to the handbook (draft).", 15000);
+  check("…and the restored text arrives in the open note", !(await textOf(pageA)).includes("browse the rest at your own pace"));
+  const after = await call(pageA, "GET", `/api/notes/${seed.versions.docId}/versions`);
+  // The live text still matched the newest stored version, so the server keeps
+  // no extra pre-restore copy (`preRevertVersionId` null); otherwise it adds one.
+  const expectedAfter = 2 + (revert.json.preRevertVersionId == null ? 0 : 1);
+  check("…and the re-read list answers as the restore said", after.status === 200 && after.json.versions.length === expectedAfter, `${after.json?.versions?.length} versions, expected ${expectedAfter}`);
+
+  const ta = await call(pageA, "GET", `/api/orgs/${seed.orgId}/team-access`);
+  check("access: read team access", ta.status === 200 && ta.json.mode === "open", `status ${ta.status}, mode ${ta.json?.mode}`);
+  const tree = await call(pageA, "GET", `/api/vaults/${seed.vaultId}/access-tree`);
+  check("access: read the vault's access tree", tree.status === 200 && JSON.stringify(tree.json).includes("Whiteboard.md"), `status ${tree.status}`);
+  const itemShares = await call(pageA, "GET", `/api/shares?resourceType=file&resourceId=${seed.imageNote.docId}`);
+  check(
+    "access: read an item's shares (the guest's deny is there)",
+    itemShares.status === 200 && itemShares.json.shares.some((sh) => sh.permission === "denied"),
+    `status ${itemShares.status}`,
+  );
+  const who = await call(pageA, "GET", `/api/resolve-access?resourceType=file&resourceId=${seed.imageNote.docId}`);
+  check("access: resolve who can access an item", who.status === 200 && Array.isArray(who.json.members) && who.json.members.length >= 4, `status ${who.status}, ${who.json?.members?.length} members`);
+  const made = await call(pageA, "POST", "/api/shares", {
+    resourceType: "file",
+    resourceId: seed.imageNote.docId,
+    principalType: "user",
+    principalId: seed.viewer.userId,
+    permission: "locked",
+  });
+  check("access: change a share (lock an item for one person)", (made.status === 200 || made.status === 201) && !!made.json.id, `status ${made.status}`);
+  const removed = await call(pageA, "DELETE", `/api/shares/${encodeURIComponent(made.json.id)}`);
+  check("access: remove that share", removed.status === 200, `status ${removed.status}`);
+  const setTa = await call(pageA, "PUT", `/api/orgs/${seed.orgId}/team-access`, { mode: "open" });
+  check("access: set team access (re-apply Shared, a no-op)", setTa.status === 200 && setTa.json.mode === "open" && setTa.json.cleared === 0, `status ${setTa.status}, cleared ${setTa.json?.cleared}`);
+  const locks = await call(pageA, "GET", `/api/vaults/${seed.vaultId}/locks`);
+  check("access: read the vault's lock overlay", locks.status === 200 && Array.isArray(locks.json.locks), `status ${locks.status}`);
+
+  const inv = await call(pageA, "POST", "/api/auth/organization/invite-member", {
+    email: "invitee@example.com",
+    role: "member",
+    organizationId: seed.orgId,
+  });
+  check("invites: create an invitation", inv.status === 200 && !!inv.json.id, `status ${inv.status}`);
+  const pending = await call(pageA, "GET", `/api/auth/organization/list-invitations?organizationId=${seed.orgId}`);
+  const pendingList = Array.isArray(pending.json) ? pending.json : (pending.json?.invitations ?? []);
+  check("invites: list pending invitations", pending.status === 200 && pendingList.some((i) => i.id === inv.json.id), `status ${pending.status}`);
+  const cancel = await call(pageA, "POST", "/api/auth/organization/cancel-invitation", { invitationId: inv.json.id });
+  check("invites: cancel it", cancel.status === 200, `status ${cancel.status}`);
+  const active = await call(pageA, "POST", "/api/auth/organization/set-active", { organizationId: seed.orgId });
+  const code = await call(pageA, "GET", "/api/orgs/join-code");
+  check("invites: get the vault's join code (after making it active)", active.status === 200 && code.status === 200 && typeof code.json.code === "string" && code.json.code.length > 0, `set-active ${active.status}, join-code ${code.status}`);
+
   await B.ctx.close();
   await C.ctx.close();
 
@@ -530,7 +745,7 @@ try {
   }
   console.log(`${results.filter((r) => r.ok).length}/${results.length} checks passed`);
   console.log(
-    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png"].map((f) => join(SHOTS, f)).join(" ")}`,
+    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png", "w5-built-image.png"].map((f) => join(SHOTS, f)).join(" ")}`,
   );
 } catch (err) {
   console.error(err);

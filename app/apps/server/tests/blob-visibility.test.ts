@@ -3,6 +3,8 @@ import { canReadAttachment, filterReadableBlobs } from "../src/permissions/http-
 import { pool } from "../src/db/pool.js";
 import { resetDb } from "./helpers/db.js";
 import {
+  seedDeny,
+  seedItemPrivate,
   seedMember,
   seedNote,
   seedOrg,
@@ -152,6 +154,45 @@ describe("filterReadableBlobs (attachment visibility)", () => {
     const all = [blob("attachments/pic.png"), blob("attachments/orphan.png"), blob(null)];
     // Owner: no note_index rows at all, and still sees everything.
     expect(await filterReadableBlobs(owner, vault, all)).toEqual(all);
+  });
+
+  it("withholds from a vault-wide reader what only a note hidden from them embeds", async () => {
+    // A Shared vault (the team grant makes the member a vault-wide reader), with
+    // one note hidden from this member by name.
+    await seedVaultGrant(org, "edit");
+    const hidden = await seedNote(vault, null, "Hidden.md", owner);
+    await seedDeny(org, "file", hidden, member);
+    await seedIndex(vault, hidden, "![](/attachments/secret.png) and ![](/attachments/both.png)");
+    await seedIndex(vault, memberNote, "![](/attachments/both.png)");
+    const all = [
+      blob("attachments/secret.png"),
+      blob("attachments/both.png"),
+      blob("attachments/orphan.png"),
+      blob(null),
+    ];
+    // Embedded only by the hidden note: gone. Also embedded by a readable note,
+    // or by no note at all (an orphan, a legacy row): still there.
+    expect((await filterReadableBlobs(member, vault, all)).map((b) => b.rel_path)).toEqual([
+      "attachments/both.png",
+      "attachments/orphan.png",
+      null,
+    ]);
+    expect(await canReadAttachment(member, vault, "attachments/secret.png")).toBe(false);
+    expect(await canReadAttachment(member, vault, "attachments/both.png")).toBe(true);
+    expect(await canReadAttachment(member, vault, "attachments/orphan.png")).toBe(true);
+    expect(await canReadAttachment(member, vault, null)).toBe(true);
+    // Whoever can still read the note keeps its attachment.
+    expect(await canReadAttachment(owner, vault, "attachments/secret.png")).toBe(true);
+    expect((await filterReadableBlobs(owner, vault, all)).length).toBe(4);
+  });
+
+  it("withholds an item set Private's attachments from the vault-wide team", async () => {
+    await seedVaultGrant(org, "edit");
+    const privateNote = await seedNote(vault, null, "Private.md", owner);
+    await seedItemPrivate(org, "file", privateNote);
+    await seedIndex(vault, privateNote, "![](/attachments/private.png)");
+    expect(await filterReadableBlobs(member, vault, [blob("attachments/private.png")])).toEqual([]);
+    expect(await canReadAttachment(member, vault, "attachments/private.png")).toBe(false);
   });
 
   it("gives a non-member nothing", async () => {
