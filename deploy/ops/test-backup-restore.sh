@@ -63,6 +63,12 @@ url() { echo "postgres://postgres:$PG_PASS@127.0.0.1:$PG_PORT/$1"; }
 for db in noam_src noam_restored noam_other noam_live; do
   PGPASSWORD="$PG_PASS" psql -h 127.0.0.1 -p "$PG_PORT" -U postgres -qc "CREATE DATABASE $db"
 done
+# The restore target defaults to another time zone, the way a server in
+# another region or a managed database often does. The fingerprint must not
+# care. (DateStyle is normalized too, but a non-ISO DateStyle breaks the
+# server's own session handling, so the boot check below could not run on it.)
+PGPASSWORD="$PG_PASS" psql -h 127.0.0.1 -p "$PG_PORT" -U postgres -q \
+  -c "ALTER DATABASE noam_restored SET TimeZone = 'Asia/Kolkata'"
 
 # ---- seed the source --------------------------------------------------------
 cd "$SERVER"
@@ -99,7 +105,7 @@ DATABASE_URL="$(url noam_restored)" "$OPS/restore.sh" "$dump"
 src_fp=$(DATABASE_URL="$(url noam_src)" bash -c "source '$OPS/lib.sh'; fingerprint")
 dst_fp=$(DATABASE_URL="$(url noam_restored)" bash -c "source '$OPS/lib.sh'; fingerprint")
 [[ "$src_fp" == "$dst_fp" ]] || fail "restored fingerprint differs from source"
-pass "restore.sh into an empty database: all $(echo "$src_fp" | wc -l | tr -d ' ') tables identical"
+pass "restore.sh into an empty database with another default TimeZone: all $(echo "$src_fp" | wc -l | tr -d ' ') tables identical"
 
 # ---- 4. --force replaces other content exactly -------------------------------
 DATABASE_URL="$(url noam_other)" "$OPS/restore.sh" "$dump" --force

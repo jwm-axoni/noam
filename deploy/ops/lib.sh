@@ -74,6 +74,10 @@ pg() {
 fingerprint() {
   local snap="${1:-}"
   {
+    # Fix every setting that changes a value's text form, so a backup taken on
+    # one server and restored on another (a different default TimeZone or
+    # DateStyle, say) still fingerprints the same.
+    echo "SET TimeZone = 'UTC'; SET DateStyle = 'ISO, MDY'; SET IntervalStyle = 'postgres'; SET extra_float_digits = 1; SET bytea_output = 'hex';"
     if [[ -n "$snap" ]]; then
       echo "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;"
       echo "SET TRANSACTION SNAPSHOT '$snap';"
