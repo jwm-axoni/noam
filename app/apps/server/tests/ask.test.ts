@@ -1,0 +1,617 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import type { Server } from "@hocuspocus/server";
+import { createApp } from "../src/http/app.js";
+import { createDocWriter, revisionOf, type DocWriter } from "../src/mcp/doc-writer.js";
+import { createMcpToken } from "../src/mcp/tokens.js";
+import type { SyncContext } from "../src/sync/hocuspocus.js";
+import { sweepOrg } from "../src/governance/sweep.js";
+import {
+  createAnthropicAskProvider,
+  type AskModelRequest,
+  type AskProvider,
+} from "../src/ask/provider.js";
+import type { AskLimits } from "../src/ask/service.js";
+import { testAppDeps } from "./helpers/app.js";
+import { signUp, type TestUser } from "./helpers/auth.js";
+import { pool, resetDb } from "./helpers/db.js";
+import { seedDeny, seedMember, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+
+/**
+ * The web Ask (`POST /api/orgs/:orgId/ask`, src/ask/). The model is a FAKE
+ * provider (no network): it records every request, so a test can assert on
+ * exactly what note text would have left the server, and answers with
+ * whatever the test scripts. The doc writer is the production one on its
+ * detached path, so notes created through MCP are indexed for search exactly
+ * as in a running server.
+ */
+
+const MODEL = "claude-sonnet-5-5";
+
+function serverWithNoLiveDocs(): Server<SyncContext> {
+  return { hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>;
+}
+
+/** The production doc writer, counting every write. */
+function countingWriter(): DocWriter & { writes: number } {
+  const real = createDocWriter(serverWithNoLiveDocs());
+  const w = {
+    writes: 0,
+    editContent: (...a: Parameters<DocWriter["editContent"]>) => {
+      w.writes++;
+      return real.editContent(...a);
+    },
+    setContent: (...a: Parameters<DocWriter["setContent"]>) => {
+      w.writes++;
+      return real.setContent(...a);
+    },
+    appendContent: (...a: Parameters<DocWriter["appendContent"]>) => {
+      w.writes++;
+      return real.appendContent(...a);
+    },
+    readContent: (...a: Parameters<DocWriter["readContent"]>) => real.readContent(...a),
+    peekContent: (...a: Parameters<DocWriter["peekContent"]>) => real.peekContent(...a),
+  };
+  return w as DocWriter & { writes: number };
+}
+
+type Reply = { answer: string; cited: string[]; suggestions: unknown[] };
+/** Default reply: cite every source it was given. */
+function citeAll(req: AskModelRequest): Reply {
+  const keys = [...req.messages.at(-1)!.content.matchAll(/<source id="(S\d+)"/g)].map((m) => m[1]);
+  return { answer: "Here is what the notes say.", cited: keys, suggestions: [] };
+}
+
+class FakeProvider implements AskProvider {
+  readonly model: string;
+  requests: AskModelRequest[] = [];
+  reply: (req: AskModelRequest) => Reply | string = citeAll;
+  constructor(model = MODEL) {
+    this.model = model;
+  }
+  async complete(req: AskModelRequest) {
+    this.requests.push(req);
+    const r = this.reply(req);
+    return { text: typeof r === "string" ? r : JSON.stringify(r), usage: { inputTokens: 10, outputTokens: 5 } };
+  }
+  /** Everything sent to the model, as one string. */
+  sent(): string {
+    return JSON.stringify(this.requests);
+  }
+}
+
+const writer = countingWriter();
+const fake = new FakeProvider();
+function makeApp(opts: { provider?: AskProvider | null; limits?: Partial<AskLimits> } = {}) {
+  return createApp(
+    testAppDeps({
+      docWriter: writer,
+      askProvider: opts.provider === undefined ? fake : opts.provider,
+      askLimits: { perMinute: 1000, ...opts.limits },
+    }),
+  );
+}
+let app = makeApp();
+
+async function req(user: TestUser | null, method: string, path: string, body?: unknown, a = app) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (user) headers.authorization = `Bearer ${user.token}`;
+  const res = await a.fetch(
+    new Request(`http://local/api${path}`, {
+      method,
+      headers,
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* not json */
+  }
+  return { status: res.status, body: json, text };
+}
+
+let rpcId = 0;
+async function call(token: string, name: string, args: Record<string, unknown>) {
+  const res = await app.fetch(
+    new Request("http://local/api/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
+    }),
+  );
+  const body = (await res.json()) as any;
+  return {
+    isError: (body.result?.isError ?? false) as boolean,
+    data: body.result?.structuredContent as any,
+    text: (body.result?.content?.[0]?.text ?? "") as string,
+  };
+}
+
+/**
+ * A shared vault (org-wide edit), the owner's notes:
+ *   Team/Plan.md          readable by the member
+ *   Secret/Payroll.md     in a folder denied to the member: they cannot read it
+ *   HR/Handbook.md        HR becomes a managed space in the tests that need it
+ */
+async function fixture() {
+  const owner = await signUp(`owner-${randomUUID()}@ask.test`);
+  const member = await signUp(`member-${randomUUID()}@ask.test`);
+  const outsider = await signUp(`out-${randomUUID()}@ask.test`);
+  const org = await seedOrg("Ask Co", `ask-${randomUUID()}`);
+  await seedMember(org, owner.userId, "owner");
+  await seedMember(org, member.userId, "member");
+  await seedVaultGrant(org, "edit");
+  const vault = await seedVault(org);
+  const token = (await createMcpToken({ userId: owner.userId, organizationId: org }, "t")).token;
+  const folder = async (name: string) =>
+    (await call(token, "create_folder", { vaultId: vault, name, path: name })).data.folderId as string;
+  const note = async (relPath: string, content: string) => {
+    const r = await call(token, "create_note", { vaultId: vault, relPath, content });
+    expect(r.isError, r.text).toBe(false);
+    return r.data.docId as string;
+  };
+  const team = await folder("Team");
+  const secretFolder = await folder("Secret");
+  const hrFolder = await folder("HR");
+  const plan = await note("Team/Plan.md", "# Plan\n\nThe launch budget is forty thousand.\n");
+  const secret = await note("Secret/Payroll.md", "# Payroll\n\nThe launch budget hides a payroll figure: zebra-nine.\n");
+  const hr = await note("HR/Handbook.md", "# Handbook\n\nThe launch budget for hiring is okapi-seven.\n");
+  await seedDeny(org, "folder", secretFolder, member.userId);
+  return { owner, member, outsider, org, vault, token, team, secretFolder, hrFolder, plan, secret, hr };
+}
+
+const ask = (user: TestUser | null, org: string, body: unknown, a = app) =>
+  req(user, "POST", `/orgs/${org}/ask`, body, a);
+
+async function auditRows(org: string) {
+  const { rows } = await pool.query("SELECT * FROM ask_audit WHERE org_id = $1 ORDER BY id", [org]);
+  return rows;
+}
+
+describe("web Ask", () => {
+  beforeEach(async () => {
+    await resetDb();
+    fake.requests = [];
+    fake.reply = citeAll;
+    app = makeApp();
+  });
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("answers from what the caller can read, cited with revisions", async () => {
+    const f = await fixture();
+    const res = await ask(f.member, f.org, { question: "What is the launch budget?", vaultId: f.vault });
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.answer).toBe("Here is what the notes say.");
+    expect(res.body.model).toBe(MODEL);
+    const plan = res.body.citations.find((c: any) => c.docId === f.plan);
+    expect(plan).toEqual({
+      docId: f.plan,
+      title: expect.any(String),
+      revision: revisionOf("# Plan\n\nThe launch budget is forty thousand.\n"),
+      approved: false,
+    });
+    expect(res.body.suggestions).toBeUndefined();
+    expect(fake.sent()).toContain("forty thousand");
+  });
+
+  it("the caller never gets content they cannot read", async () => {
+    const f = await fixture();
+    // Owner (author) control: the same question reaches the Private note.
+    const own = await ask(f.owner, f.org, { question: "launch budget payroll", vaultId: f.vault });
+    expect(own.status, own.text).toBe(200);
+    expect(fake.sent()).toContain("zebra-nine");
+    expect(own.body.citations.map((c: any) => c.docId)).toContain(f.secret);
+
+    fake.requests = [];
+    const res = await ask(f.member, f.org, { question: "launch budget payroll", vaultId: f.vault });
+    expect(res.status, res.text).toBe(200);
+    expect(fake.sent()).not.toContain("zebra-nine");
+    expect(fake.sent()).not.toContain(f.secret);
+    expect(res.text).not.toContain(f.secret);
+    expect(res.text).not.toContain("zebra-nine");
+
+    // Naming it as the open note is refused before anything reaches the model.
+    fake.requests = [];
+    const named = await ask(f.member, f.org, { question: "summarize", vaultId: f.vault, docId: f.secret });
+    expect(named.status).toBe(403);
+    expect(named.body.error).toBe("no_access");
+    expect(fake.requests).toHaveLength(0);
+    // A model that invents a citation id gets nothing for it.
+    fake.reply = () => ({ answer: "x", cited: ["S9", f.secret], suggestions: [] });
+    const invented = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault });
+    expect(invented.body.citations).toEqual([]);
+  });
+
+  it("a stale note under ai_stale_mode hidden is excluded", async () => {
+    const f = await fixture();
+    const put = await req(f.owner, "PUT", `/orgs/${f.org}/governance`, {
+      default: { reviewIntervalDays: null, reviewer: { kind: "owner" } },
+      folders: [],
+      stale: { afterNoEditDays: null, approvalDriftDays: 1, reviewDueCounts: false, flagUnapprovedInManagedAfterDays: null },
+      feedRecipients: ["note_owner"],
+      aiStaleMode: "hidden",
+    });
+    expect(put.status, put.text).toBe(200);
+    const approve = await req(f.owner, "POST", `/notes/${f.plan}/approvals`, {
+      expectedRevision: revisionOf("# Plan\n\nThe launch budget is forty thousand.\n"),
+    });
+    expect(approve.status, approve.text).toBe(201);
+    await call(f.token, "update_note", { docId: f.plan, content: "# Plan\n\nThe launch budget is stale-walrus.\n" });
+    await sweepOrg(f.org, { now: new Date(Date.now() + 2 * 86_400_000) });
+
+    const res = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault });
+    expect(res.status, res.text).toBe(200);
+    expect(fake.sent()).not.toContain("stale-walrus");
+    expect(fake.sent()).not.toContain("forty thousand");
+    expect(res.body.citations.map((c: any) => c.docId)).not.toContain(f.plan);
+    // The HR note (fresh) still answers.
+    expect(fake.sent()).toContain("okapi-seven");
+
+    const named = await ask(f.member, f.org, { question: "x", vaultId: f.vault, docId: f.plan });
+    expect(named.status).toBe(403);
+    expect(named.body.error).toBe("stale_hidden");
+  });
+
+  it("approved text is preferred and cited as approved", async () => {
+    const f = await fixture();
+    const approvedText = "# Plan\n\nThe launch budget is forty thousand.\n";
+    expect(
+      (await req(f.owner, "POST", `/notes/${f.plan}/approvals`, { expectedRevision: revisionOf(approvedText) })).status,
+    ).toBe(201);
+    await call(f.token, "update_note", { docId: f.plan, content: "# Plan\n\nThe launch budget is draft-ninety.\n" });
+
+    const res = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault });
+    expect(res.status, res.text).toBe(200);
+    expect(fake.sent()).toContain("forty thousand");
+    expect(fake.sent()).not.toContain("draft-ninety");
+    const cite = res.body.citations.find((c: any) => c.docId === f.plan);
+    expect(cite).toMatchObject({ approved: true, revision: revisionOf(approvedText) });
+    // A note with no approval is cited as not approved.
+    expect(res.body.citations.find((c: any) => c.docId === f.hr)).toMatchObject({ approved: false });
+    // The model is told which is which.
+    expect(fake.requests[0].messages.at(-1)!.content).toMatch(/approved="true"[^>]*>\n# Plan\n\nThe launch budget is forty/);
+  });
+
+  describe("egress", () => {
+    it("an org allowlist that does not name the model refuses the ask", async () => {
+      const f = await fixture();
+      expect(
+        (await req(f.owner, "PUT", `/orgs/${f.org}/egress-allowlist`, { models: ["other-model"], tools: [] }))
+          .status,
+      ).toBe(200);
+      const res = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault });
+      expect(res.status).toBe(403);
+      expect(res.body).toEqual({ error: "egress_blocked", reason: "model_not_approved" });
+      expect(fake.requests).toHaveLength(0);
+      const status = await req(f.member, "GET", `/orgs/${f.org}/ask/status`);
+      expect(status.body).toEqual({ configured: true, model: MODEL, allowed: false });
+      const rows = await auditRows(f.org);
+      expect(rows.at(-1)).toMatchObject({ outcome: "refused", reason: "model_not_approved", doc_ids: [] });
+      // Naming it lifts the refusal.
+      await req(f.owner, "PUT", `/orgs/${f.org}/egress-allowlist`, { models: ["other-model", MODEL], tools: [] });
+      expect((await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault })).status).toBe(200);
+    });
+
+    it("a managed space whose own list excludes the model refuses, and is withheld from retrieval", async () => {
+      const f = await fixture();
+      await req(f.owner, "PUT", `/orgs/${f.org}/egress-allowlist`, { models: [MODEL], tools: [] });
+      expect(
+        (await req(f.owner, "PUT", `/orgs/${f.org}/managed-folders/${f.hrFolder}`, { allowedModels: ["other-model"] }))
+          .status,
+      ).toBe(200);
+
+      const named = await ask(f.member, f.org, { question: "summarize", vaultId: f.vault, docId: f.hr });
+      expect(named.status).toBe(403);
+      expect(named.body).toEqual({ error: "egress_blocked", reason: "model_not_approved" });
+      expect(fake.requests).toHaveLength(0);
+
+      const res = await ask(f.member, f.org, { question: "launch budget for hiring", vaultId: f.vault });
+      expect(res.status, res.text).toBe(200);
+      expect(fake.sent()).not.toContain("okapi-seven");
+      expect(fake.sent()).toContain("forty thousand");
+      const { rows } = await pool.query(
+        "SELECT actor_kind, actor_id, destination, outcome, reason, doc_ids FROM egress_audit WHERE org_id = $1 ORDER BY id",
+        [f.org],
+      );
+      expect(rows).toContainEqual({
+        actor_kind: "user",
+        actor_id: f.member.userId,
+        destination: `model:${MODEL}`,
+        outcome: "refused",
+        reason: "model_not_approved",
+        doc_ids: [f.hr],
+      });
+    });
+
+    it("an empty org allowlist withholds managed content (default-deny) but answers from the rest", async () => {
+      const f = await fixture();
+      await req(f.owner, "PUT", `/orgs/${f.org}/managed-folders/${f.hrFolder}`, {});
+      const res = await ask(f.member, f.org, { question: "launch budget for hiring", vaultId: f.vault });
+      expect(res.status, res.text).toBe(200);
+      expect(fake.sent()).not.toContain("okapi-seven");
+      expect(fake.sent()).toContain("forty thousand");
+    });
+
+    it("an approved model reads managed content, audited as the person", async () => {
+      const f = await fixture();
+      await req(f.owner, "PUT", `/orgs/${f.org}/egress-allowlist`, { models: [MODEL], tools: [] });
+      await req(f.owner, "PUT", `/orgs/${f.org}/managed-folders/${f.hrFolder}`, { allowedModels: [MODEL] });
+      const res = await ask(f.member, f.org, { question: "summarize", vaultId: f.vault, docId: f.hr });
+      expect(res.status, res.text).toBe(200);
+      expect(fake.sent()).toContain("okapi-seven");
+      const { rows } = await pool.query(
+        "SELECT actor_kind, destination, outcome FROM egress_audit WHERE org_id = $1 AND outcome = 'allowed'",
+        [f.org],
+      );
+      expect(rows).toContainEqual({ actor_kind: "user", destination: `model:${MODEL}`, outcome: "allowed" });
+      // Its own run: the person's OAuth MCP run is not tainted by the Ask.
+      const { rows: taint } = await pool.query("SELECT DISTINCT run_key FROM egress_taint WHERE org_id = $1", [f.org]);
+      expect(taint.map((t) => t.run_key)).toEqual([`ask:${f.member.userId}`]);
+    });
+  });
+
+  it("suggestions carry the revision, are anchored exactly, and nothing is written", async () => {
+    const f = await fixture();
+    const live = "# Plan\n\nThe launch budget is forty thousand.\n";
+    fake.reply = () => ({
+      answer: "Updated the figure.",
+      cited: ["S1"],
+      suggestions: [
+        { description: "Raise the budget", type: "replace", target: "forty thousand", text: "fifty thousand" },
+        { description: "Not in the note", type: "replace", target: "ninety", text: "x" },
+        { description: "Ambiguous", type: "insert_after", target: "e", text: "!" },
+        { description: "Add the year", type: "insert_after", target: "launch budget", text: " (FY27)" },
+      ],
+    });
+    const before = writer.writes;
+    const res = await ask(f.member, f.org, {
+      question: "Change the budget to fifty thousand",
+      vaultId: f.vault,
+      docId: f.plan,
+      selection: "forty thousand",
+    });
+    expect(res.status, res.text).toBe(200);
+    expect(res.body.suggestions).toEqual([
+      {
+        id: "s1",
+        docId: f.plan,
+        revision: revisionOf(live),
+        description: "Raise the budget",
+        edit: { type: "replace", find: "forty thousand", replace: "fifty thousand" },
+      },
+      {
+        id: "s2",
+        docId: f.plan,
+        revision: revisionOf(live),
+        description: "Add the year",
+        edit: { type: "insert_after", anchor: "launch budget", text: " (FY27)" },
+      },
+    ]);
+    expect(res.body.citations).toEqual([
+      { docId: f.plan, title: expect.any(String), revision: revisionOf(live), approved: false },
+    ]);
+    expect(fake.requests[0].messages.at(-1)!.content).toContain("<selection>\nforty thousand\n</selection>");
+    // The server wrote nothing.
+    expect(writer.writes).toBe(before);
+    expect(await writer.readContent(f.vault, f.plan)).toBe(live);
+
+    // The client applies through the existing edit path, bound to the revision.
+    const memberToken = (await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "m")).token;
+    const applied = await call(memberToken, "edit_note", {
+      docId: f.plan,
+      edits: res.body.suggestions.map((s: any) => s.edit),
+      expectedRevision: res.body.suggestions[0].revision,
+    });
+    expect(applied.isError, applied.text).toBe(false);
+    expect(await writer.readContent(f.vault, f.plan)).toBe(
+      "# Plan\n\nThe launch budget (FY27) is fifty thousand.\n",
+    );
+    // A second Apply against the old revision is refused as stale.
+    const again = await call(memberToken, "edit_note", {
+      docId: f.plan,
+      edits: [res.body.suggestions[0].edit],
+      expectedRevision: res.body.suggestions[0].revision,
+    });
+    expect(again.isError).toBe(true);
+
+    // Without an open note, suggestions are dropped.
+    const noDoc = await ask(f.member, f.org, { question: "Change it", vaultId: f.vault });
+    expect(noDoc.body.suggestions).toBeUndefined();
+  });
+
+  it("no provider key is 503 ask_not_configured, and status says so", async () => {
+    const f = await fixture();
+    const off = makeApp({ provider: null });
+    const res = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, off);
+    expect(res.status).toBe(503);
+    expect(res.body).toEqual({ error: "ask_not_configured" });
+    const status = await req(f.member, "GET", `/orgs/${f.org}/ask/status`, undefined, off);
+    expect(status.body).toEqual({ configured: false, model: null, allowed: false });
+  });
+
+  it("non-members get 403, no session 401", async () => {
+    const f = await fixture();
+    const res = await ask(f.outsider, f.org, { question: "launch budget", vaultId: f.vault });
+    expect(res.status).toBe(403);
+    expect(res.body.error).toBe("not_a_member");
+    expect((await req(f.outsider, "GET", `/orgs/${f.org}/ask/status`)).status).toBe(403);
+    expect((await ask(null, f.org, { question: "x", vaultId: f.vault })).status).toBe(401);
+    // A member of ANOTHER org cannot point at this org's vault through their own org.
+    const other = await seedOrg("Other", `other-${randomUUID()}`);
+    await seedMember(other, f.outsider.userId, "owner");
+    const cross = await ask(f.outsider, other, { question: "launch budget", vaultId: f.vault });
+    expect(cross.status).toBe(404);
+    expect(fake.requests).toHaveLength(0);
+  });
+
+  it("validates input and caps it", async () => {
+    const f = await fixture();
+    const limited = makeApp({ limits: { maxQuestionChars: 20 } });
+    const cases: Array<[unknown, string]> = [
+      [{ vaultId: f.vault }, "question_required"],
+      [{ question: "x".repeat(21), vaultId: f.vault }, "question_too_long"],
+      [{ question: "hi" }, "vault_required"],
+      [{ question: "hi", vaultId: f.vault, selection: "abc" }, "selection_requires_doc"],
+      [{ question: "hi", vaultId: f.vault, history: [{ role: "system", content: "x" }] }, "invalid_history"],
+    ];
+    for (const [body, code] of cases) {
+      const r = await ask(f.member, f.org, body, limited);
+      expect(r.status, code).toBe(400);
+      expect(r.body.error).toBe(code);
+    }
+    // Context is capped: a tiny budget sends at most that much note text.
+    const tiny = makeApp({ limits: { maxContextChars: 30 } });
+    const r = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, tiny);
+    expect(r.status).toBe(200);
+    const sourcesText = [...fake.requests[0].messages.at(-1)!.content.matchAll(/<source [^>]*>\n([\s\S]*?)\n<\/source>/g)]
+      .map((m) => m[1])
+      .join("");
+    expect(sourcesText.length).toBeLessThanOrEqual(30);
+    expect(fake.requests[0].messages.at(-1)!.content).toContain('truncated="true"');
+  });
+
+  it("rate limits per user, counting asks in flight", async () => {
+    const f = await fixture();
+    const limited = makeApp({ limits: { perMinute: 2 } });
+    const body = { question: "launch budget", vaultId: f.vault };
+    expect((await ask(f.member, f.org, body, limited)).status).toBe(200);
+    expect((await ask(f.member, f.org, body, limited)).status).toBe(200);
+    const third = await ask(f.member, f.org, body, limited);
+    expect(third.status).toBe(429);
+    expect(third.body).toMatchObject({ error: "rate_limited", limit: 2, used: 2 });
+    // Another user has their own budget.
+    expect((await ask(f.owner, f.org, body, limited)).status).toBe(200);
+    // Refusals for the budget do not count, and are audited.
+    const rows = await auditRows(f.org);
+    expect(rows.filter((r) => r.outcome === "rate_limited")).toHaveLength(1);
+
+    // Parallel asks cannot all pass on the same count.
+    const slow = new FakeProvider();
+    slow.reply = citeAll;
+    const slowComplete = slow.complete.bind(slow);
+    slow.complete = async (r) => {
+      await new Promise((res) => setTimeout(res, 50));
+      return slowComplete(r);
+    };
+    const par = makeApp({ provider: slow, limits: { perMinute: 2 } });
+    const results = await Promise.all(Array.from({ length: 5 }, () => ask(f.owner, f.org, body, par)));
+    // The owner already used 1 of 2 above.
+    expect(results.filter((r) => r.status === 200)).toHaveLength(1);
+    expect(results.filter((r) => r.status === 429)).toHaveLength(4);
+  });
+
+  it("audits every ask without the question text", async () => {
+    const f = await fixture();
+    const question = "What is the launch budget unique-question-marker?";
+    await ask(f.member, f.org, { question, vaultId: f.vault, docId: f.plan });
+    const rows = await auditRows(f.org);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      user_id: f.member.userId,
+      vault_id: f.vault,
+      doc_id: f.plan,
+      model: MODEL,
+      outcome: "ok",
+      question_chars: question.length,
+      input_tokens: 10,
+      output_tokens: 5,
+    });
+    expect(rows[0].doc_ids).toContain(f.plan);
+    expect(rows[0].doc_ids).not.toContain(f.secret);
+    expect(JSON.stringify(rows)).not.toContain("unique-question-marker");
+    await expect(pool.query("DELETE FROM ask_audit")).rejects.toThrow(/append-only/);
+  });
+
+  it("a bad model reply or provider failure is a bare 502", async () => {
+    const f = await fixture();
+    fake.reply = () => "not json";
+    const res = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault });
+    expect(res.status).toBe(502);
+    expect(res.body).toEqual({ error: "ask_provider_error" });
+    expect((await auditRows(f.org)).at(-1)).toMatchObject({ outcome: "error", reason: "bad_model_output" });
+  });
+
+  describe("the Anthropic provider (fake fetch, no network)", () => {
+    const KEY = "ASKTESTCREDENTIAL_do_not_leak_0123456789";
+
+    it("sends the configured model with a structured-output schema, and the key never reaches a response", async () => {
+      const f = await fixture();
+      const seen: Array<{ url: string; headers: Headers; body: any }> = [];
+      const okFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+        seen.push({ url: String(url), headers: new Headers(init?.headers), body: JSON.parse(String(init?.body)) });
+        return new Response(
+          JSON.stringify({
+            id: "msg_test",
+            type: "message",
+            role: "assistant",
+            model: MODEL,
+            content: [{ type: "text", text: JSON.stringify({ answer: `ok ${KEY.length}`, cited: ["S1"], suggestions: [] }) }],
+            stop_reason: "end_turn",
+            stop_sequence: null,
+            usage: { input_tokens: 3, output_tokens: 4 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }) as typeof fetch;
+      const provider = createAnthropicAskProvider({ apiKey: KEY, model: MODEL, fetch: okFetch, maxRetries: 0 });
+      const real = makeApp({ provider });
+      const res = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, real);
+      expect(res.status, res.text).toBe(200);
+      expect(res.text).not.toContain(KEY);
+      expect(seen).toHaveLength(1);
+      expect(seen[0].url).toMatch(/\/v1\/messages$/);
+      expect(seen[0].url).toBe("https://api.anthropic.com/v1/messages");
+      // The SDK sends the key as a bearer credential; only this key, nothing from the host env.
+      expect(seen[0].headers.get("authorization")).toBe(`Bearer ${KEY}`);
+      expect(seen[0].body.model).toBe(MODEL);
+      expect(seen[0].body.output_config.format.type).toBe("json_schema");
+      expect(seen[0].body.fallbacks).toBeUndefined();
+      const status = await req(f.member, "GET", `/orgs/${f.org}/ask/status`, undefined, real);
+      expect(status.text).not.toContain(KEY);
+      expect(status.body).toEqual({ configured: true, model: MODEL, allowed: true });
+    });
+
+    it("an upstream error that echoes the key comes back as a bare 502", async () => {
+      const f = await fixture();
+      const errFetch = (async () =>
+        new Response(
+          JSON.stringify({ type: "error", error: { type: "authentication_error", message: `invalid x-api-key ${KEY}` } }),
+          { status: 401, headers: { "content-type": "application/json" } },
+        )) as typeof fetch;
+      const provider = createAnthropicAskProvider({ apiKey: KEY, model: MODEL, fetch: errFetch, maxRetries: 0 });
+      const res = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, makeApp({ provider }));
+      expect(res.status).toBe(502);
+      expect(res.body).toEqual({ error: "ask_provider_error" });
+      expect(res.text).not.toContain(KEY);
+      const rows = await auditRows(f.org);
+      expect(JSON.stringify(rows)).not.toContain(KEY);
+    });
+
+    it("a refusal is reported as ask_refused", async () => {
+      const f = await fixture();
+      const refuse = (async () =>
+        new Response(
+          JSON.stringify({
+            id: "msg_r",
+            type: "message",
+            role: "assistant",
+            model: MODEL,
+            content: [],
+            stop_reason: "refusal",
+            stop_sequence: null,
+            usage: { input_tokens: 1, output_tokens: 0 },
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        )) as typeof fetch;
+      const provider = createAnthropicAskProvider({ apiKey: KEY, model: MODEL, fetch: refuse, maxRetries: 0 });
+      const res = await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault }, makeApp({ provider }));
+      expect(res.status).toBe(502);
+      expect(res.body).toEqual({ error: "ask_refused" });
+    });
+  });
+});

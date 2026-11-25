@@ -740,6 +740,38 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   stale note's approved text (`servedText: "approved"`, `revision` = the served text's, `liveRevision`);
   `hidden` drops stale notes from the search/query readable set and `read_note` refuses `stale_hidden`.
   Proofs: `tests/governance-freshness.test.ts`.
+- `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 036; server only, the web app's right-rail
+  Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
+  → `{ answer, model, citations: [{ docId, title, revision, approved }], suggestions? }` and
+  `GET …/ask/status` → `{ configured, model, allowed }` (both session, any member; 403 `not_a_member`).
+  "Three ways in give the same approved answers": `ask/service.ts` reads NOTHING itself. It builds an
+  `McpAuth` for the caller (`kind: "user"`, their own grants, `channel: "ask"`, `model` = the configured
+  model) and goes through the MCP read layer: retrieval is `searchNotes` (readable set,
+  `mcpFilterReadable`, `hiddenStaleDocs`, `mcpRecordReturned`), each note is `readNote` (permission,
+  `mcpReadEgress`, `stale_hidden`, `approved_text_flag`), APPROVED-FIRST — a `draft` note is sent as its
+  `readApprovedNote` text and cited `approved: true` with the approval's revision — and the open
+  `docId` is `readNote` too, whose refusal is the ask's (403 `no_access` / `stale_hidden` /
+  `egress_blocked`). `egress/policy.ts sendsToModel` treats `channel: "ask"` like a service token's
+  declared model on every READ gate (managed docs need the model on the org list and the space list;
+  default-deny), audits it as `actor_kind 'user'`, and gives it its own taint run key `ask:<userId>`.
+  On top: an org whose `egress_allowlist` names models but not the Ask's refuses the whole ask (403
+  `egress_blocked`/`model_not_approved`); an org with no model rows only withholds managed notes. The
+  provider (`ask/provider.ts`, `AskProvider`, injectable; tests use a fake, no network) is the Anthropic
+  SDK with a structured-output schema, `ASK_ANTHROPIC_API_KEY` (unset ⇒ 503 `ask_not_configured`) and
+  `ASK_MODEL` (default `claude-sonnet-5-5`); base URL pinned, `authToken: null`, NO server-side refusal
+  fallback (that would send notes to a model the allowlist never saw); upstream errors become a bare 502
+  `ask_provider_error` / `ask_refused` and the key is never in a response. **The server never writes**:
+  `suggestions` (open note only) are `edit_note` edits `{ type, find|anchor, … }` each re-planned with
+  `planEdits` against the text they will apply to (missing/ambiguous anchors dropped) plus that text's
+  `revision`; the client applies the accepted ones through `edit_note` with `expectedRevision` (in the
+  given order, in one call; a second Apply against the old revision is stale). Budget: per-user
+  `ASK_REQUESTS_PER_MINUTE` counted over `ask_audit` (cross-instance) plus this process's in-flight
+  asks, `ASK_MAX_QUESTION_CHARS`, `ASK_MAX_CONTEXT_CHARS` (open note ≤ half; 12k per retrieved note),
+  12 history turns; a `selection` needs `docId`. `ask_audit` is append-only (UPDATE/DELETE/TRUNCATE
+  refused; `resetDb` disables the TRUNCATE trigger like `egress_audit`'s): who, org, vault, open doc,
+  the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
+  question, selection, history or answer. Known gaps: `history` is client-supplied and ungated (it is
+  the caller's own earlier answers); no streaming (JSON only). Proofs: `tests/ask.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -755,7 +787,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
 `factory/` above), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
-`note_reviews` (migration 035; `note_reviews` is append-only).
+`note_reviews` (migration 035; `note_reviews` is append-only), and `ask_audit` (migration 036, append-only).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -769,7 +801,9 @@ and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Go
 `OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`) ·
 `FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
 or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
-`FACTORY_MAX_ATTEMPTS` (3) · `FRESHNESS_SWEEP_MINUTES` (60; 0 = off).
+`FACTORY_MAX_ATTEMPTS` (3) · `FRESHNESS_SWEEP_MINUTES` (60; 0 = off) ·
+`ASK_ANTHROPIC_API_KEY` (optional; unset ⇒ the web Ask is off, 503) · `ASK_MODEL` (`claude-sonnet-5-5`) ·
+`ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000).
 
 ## Conventions & gotchas
 
