@@ -29,6 +29,8 @@ describe("parseRoute", () => {
     expect(parseRoute("/sign-in")).toEqual({ kind: "sign-in", next: null });
     expect(parseRoute("/sign-in", "?next=%2Fv%2Fa%2Fn%2Fb")).toEqual({ kind: "sign-in", next: "/v/a/n/b" });
     expect(parseRoute("/v/team-handbook")).toEqual({ kind: "vault", vault: "team-handbook" });
+    expect(parseRoute("/v/team-handbook/review")).toEqual({ kind: "review", vault: "team-handbook" });
+    expect(parseRoute("/v/team-handbook/review/x")).toEqual({ kind: "unknown" });
     expect(parseRoute("/v/team-handbook/n/doc-1")).toEqual({ kind: "note", vault: "team-handbook", docId: "doc-1" });
     expect(parseRoute("/v/team%20handbook/n/doc%2F1/")).toEqual({
       kind: "note",
@@ -119,6 +121,15 @@ describe("decideLanding", () => {
     });
     expect(decideLanding(parseRoute("/v/vault-2"), vaults, null)).toEqual({ action: "open", vault: eng, docId: null });
     expect(decideLanding(parseRoute("/v/someone-elses/n/d1"), vaults, null)).toEqual({ action: "not-found" });
+  });
+
+  it("opens the Needs review inbox of a URL's vault", () => {
+    expect(decideLanding(parseRoute("/v/team-handbook/review"), vaults, null)).toEqual({ action: "review", vault: handbook });
+    expect(decideLanding(parseRoute("/v/someone-elses/review"), vaults, null)).toEqual({ action: "not-found" });
+    expect(decideEntry(parseRoute("/v/a/review"), false, "/v/a/review")).toEqual({
+      action: "redirect",
+      to: "/sign-in?next=%2Fv%2Fa%2Freview",
+    });
   });
 
   it("reports an account with no vaults", () => {
