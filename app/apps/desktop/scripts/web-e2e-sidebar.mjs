@@ -229,6 +229,17 @@ try {
     await page.waitForTimeout(300);
     const idx = await page.locator(".web-tree .tree-row", { hasText: "_Index" }).count();
     check("the tree leaves out the generated index page", idx === 0, `${idx} rows`);
+    // …but it still opens by URL (links resolve over the same data).
+    const hidden = await page.evaluate(async (vaultId) => {
+      const r = await fetch(`/api/notes?vaultId=${encodeURIComponent(vaultId)}&flags=hidden`, { credentials: "include" });
+      return ((await r.json()).notes ?? []).filter((n) => n.hidden).map((n) => n.id);
+    }, seed.vaultId);
+    check("the server flags the index page hidden", hidden.length === 1, `${hidden.length}`);
+    const url = `${ORIGIN}/v/sample-org/n/${encodeURIComponent(hidden[0])}`;
+    await page.goto(url, { waitUntil: "load" });
+    await page.locator(".cm-content").first().waitFor({ timeout: 15000 });
+    await page.waitForTimeout(1500);
+    check("the index page still opens by URL", page.url() === url, page.url());
   }
 
   // ── From the Inbox, picking a list goes where the list shows ─────────────

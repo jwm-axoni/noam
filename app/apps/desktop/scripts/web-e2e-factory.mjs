@@ -151,6 +151,14 @@ try {
   });
   check("seed: the factory is made", made.status === 201, JSON.stringify(made.body));
   const fid = made.body.factory.id;
+  const other = await apiAs(cookie, "POST", "/api/factories", {
+    vaultId: seed.vaultId,
+    name: "Empty digest",
+    outputFolderId: hr[0].id,
+    recipe: { instructions: "Nothing yet.", sourceSelector: { docIds: [byTitle["On-call rota"].docId] }, outputTemplate: "# {{inputs.title}}\n" },
+  });
+  check("seed: a second factory with no requests", other.status === 201, JSON.stringify(other.body));
+  const emptyId = other.body.factory.id;
   const submit = (title, extra = {}) =>
     apiAs(cookie, "POST", `/api/factories/${fid}/requests`, { via: "ui", inputs: { title, ...extra }, idempotencyKey: title });
   for (const [t, extra] of [["Hybrid meeting etiquette", {}], ["Expense limits for field sales", {}], ["Remote work policy", { audience: "All staff" }]]) {
@@ -260,6 +268,22 @@ try {
   await page.locator(".web-factory-doc h1", { hasText: "Laptop refresh" }).waitFor({ timeout: 10000 });
   await page.locator(".web-factory-meta", { hasText: "Draft ready" }).waitFor({ timeout: 20000 });
   check("a new request becomes a draft on screen without a reload", true);
+
+  // ── Switching factories never carries the last one's request over ─────────
+  await page.evaluate((url) => {
+    history.pushState({}, "", url);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, `/v/sample-org/factories/${emptyId}`);
+  await page.locator(".web-factory-page", { hasText: "No requests yet." }).waitFor({ timeout: 10000 });
+  await page.waitForTimeout(800);
+  check("opening another factory shows its own (empty) list", new URL(page.url()).pathname === `/v/sample-org/factories/${emptyId}`, page.url());
+  await page.evaluate((url) => {
+    history.pushState({}, "", url);
+    dispatchEvent(new PopStateEvent("popstate"));
+  }, `/v/sample-org/factories/${fid}`);
+  await page.waitForURL(new RegExp(`/v/sample-org/factories/${fid}/r/`), { timeout: 15000 });
+  await page.locator(".web-factory-doc h1").first().waitFor({ timeout: 10000 });
+  check("…and coming back opens one of this factory's requests", true);
 
   // ── Dark and phone ────────────────────────────────────────────────────────
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
