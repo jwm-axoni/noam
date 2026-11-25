@@ -3,7 +3,7 @@
 // Match my system, device-local), My notes (the person's private folder in
 // this vault) and Password. Every decision lives in `mySettingsModel.ts`.
 
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import { THEME_PRESETS, getThemeMode, getThemePreset, setThemeMode, setThemePreset, type ThemeMode, type ThemePreset } from "../lib/theme";
 import { NAME_MAX, PASSWORD_MIN, THEME_CHOICES, nameEdit, passwordEdit, passwordError } from "./mySettingsModel";
@@ -62,20 +62,42 @@ function ProfileCard({
   const emailId = useId();
   const [draft, setDraft] = useState(user.name);
   const [state, setState] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; text: string }>({ kind: "idle" });
+  // One save at a time: an edit made while a save is in flight is saved after
+  // it, so an older response can never overwrite a newer name.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const savedRef = useRef(user.name);
+  const busy = useRef(false);
+  const again = useRef(false);
   const save = async () => {
-    const edit = nameEdit(draft, user.name);
-    if (!edit.ok) {
-      setState(edit.reason ? { kind: "error", text: edit.reason } : { kind: "idle" });
+    if (busy.current) {
+      again.current = true;
       return;
     }
-    setState({ kind: "saving" });
+    busy.current = true;
     try {
-      await api.updateUser({ name: edit.name });
-      setDraft(edit.name);
-      onNameSaved(edit.name);
-      setState({ kind: "saved" });
-    } catch {
-      setState({ kind: "error", text: "Couldn't save your name. Try again." });
+      do {
+        again.current = false;
+        const typed = draftRef.current;
+        const edit = nameEdit(typed, savedRef.current);
+        if (!edit.ok) {
+          setState(edit.reason ? { kind: "error", text: edit.reason } : { kind: "idle" });
+          continue;
+        }
+        setState({ kind: "saving" });
+        try {
+          await api.updateUser({ name: edit.name });
+          savedRef.current = edit.name;
+          onNameSaved(edit.name);
+          if (draftRef.current === typed) setDraft(edit.name);
+          setState({ kind: "saved" });
+        } catch {
+          setState({ kind: "error", text: "Couldn't save your name. Try again." });
+          break;
+        }
+      } while (again.current);
+    } finally {
+      busy.current = false;
     }
   };
   return (

@@ -53,6 +53,8 @@ describe("My notes", () => {
   });
   it("names a taken name and a refused folder", () => {
     expect(moveError({ status: 409 })).toMatch(/already there/);
+    expect(moveError({ status: 400, body: { error: "A note already exists at that path", code: "path_folder_mismatch" } })).toMatch(/already there/);
+    expect(moveError({ status: 400, body: { error: "folder not found", code: "path_folder_mismatch" } })).toMatch(/Try again/);
     expect(moveError({ status: 403 })).toMatch(/can't add notes/);
   });
   it("is a list the middle column can show and remember", () => {
