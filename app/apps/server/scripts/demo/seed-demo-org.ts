@@ -26,6 +26,7 @@ import { auth } from "../../src/auth/auth.js";
 import { seedMember, seedVault, seedVaultGrant } from "../../tests/helpers/seed.js";
 import { appendUpdate } from "../../src/yjs/persistence.js";
 import { backfillIndex } from "../../src/index/indexer.js";
+import { writeHomeSettings, type HomeIcon, type LinkGroup } from "../../src/portal/settings.js";
 
 import { buildTeam, demoConfig, pMapLimit, type TeamMember } from "./config.js";
 import {
@@ -250,6 +251,7 @@ async function main(): Promise<void> {
   // --- create notes + persist bodies (bounded concurrency) ----------------
   console.log(`✍️   Writing ${allNotes.length} notes…`);
   let done = 0;
+  const docIdByPath = new Map<string, string>();
   await pMapLimit(allNotes, 8, async (note) => {
     const dir = note.relPath.includes("/")
       ? note.relPath.slice(0, note.relPath.lastIndexOf("/"))
@@ -260,9 +262,16 @@ async function main(): Promise<void> {
       ? note.body
       : await readNoteBody(demoConfig.sourceVaultPath, note.relPath, demoConfig.maxNoteBytes);
     const docId = await insertNote(vaultId, fid, note.relPath, note.title, author);
+    docIdByPath.set(note.relPath, docId);
     await writeBody(docId, body);
     if (++done % 500 === 0) console.log(`   … ${done}/${allNotes.length}`);
   });
+
+  // --- the Home page (banner, link tiles, announcement) --------------------
+  // Without an org_home row the web Home is only the feed, so the demo gets
+  // the portal the web was designed around: tiles open each area's index page.
+  console.log(`🏠  Setting up Home…`);
+  await writeHomeSettings(orgId, demoHome(vaultId, docIdByPath), ownerId);
 
   // --- build search + graph index over everything -------------------------
   console.log(`\n🔎  Indexing (search + wikilink graph)…`);
@@ -271,6 +280,40 @@ async function main(): Promise<void> {
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   console.log(`\n✅  Done in ${secs}s — ${allNotes.length} notes, ${folderPaths.length} folders.\n`);
   printSummary(team, vaultId, orgId);
+}
+
+const AREA_ICONS: HomeIcon[] = ["map", "book", "code", "users", "laptop", "heart", "card", "org", "wifi", "help"];
+
+/** Banner, "Find your way" groups over the generated index pages, and an announcement. */
+function demoHome(vaultId: string, docIdByPath: Map<string, string>) {
+  const link = (label: string, relPath: string, icon: HomeIcon, color: number) => {
+    const docId = docIdByPath.get(relPath);
+    return docId ? { label, icon, color: color % 8, target: { kind: "note" as const, docId, vaultId } } : null;
+  };
+  const areas = [...docIdByPath.keys()]
+    .filter((p) => /^[^/]+\/_Index\.md$/.test(p))
+    .map((p) => p.slice(0, p.indexOf("/")))
+    .sort((a, b) => a.localeCompare(b));
+  const groups: LinkGroup[] = [];
+  const start = [link("Vault index", "_Vault Index.md", "hand", 0)].filter((l) => l !== null);
+  if (start.length) groups.push({ title: "Getting started", links: start });
+  const areaLinks = areas
+    .map((a, i) => link(a.slice(0, 80), `${a}/_Index.md`, AREA_ICONS[i % AREA_ICONS.length], i + 1))
+    .filter((l) => l !== null);
+  for (let i = 0; i < areaLinks.length && groups.length < 8; i += 6) {
+    groups.push({ title: i === 0 ? "Areas" : "More areas", links: areaLinks.slice(i, i + 6) });
+  }
+  return {
+    banner: {
+      title: `Welcome to ${demoConfig.orgName}`.slice(0, 120),
+      body: "Everything you need to do your job, in one place. Start with the links below, or search any page with Ctrl K.",
+    },
+    linkGroups: groups,
+    announcement: {
+      title: "A new home page",
+      body: "Pinned links, a welcome banner and what changed lately, all in one place. Owners and admins can change it with Edit banner and Edit links.",
+    },
+  };
 }
 
 function printSummary(team: TeamMember[], vaultId: string, orgId: string): void {

@@ -1797,7 +1797,7 @@
 }
 .web-home-tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
   gap: 10px;
 }
 .web-home-tile {
@@ -1902,21 +1902,6 @@ a.web-home-tile:focus-visible,
 }
 .web-home-head .web-home-edit-btn {
   margin-left: auto;
-}
-.web-home-banner.is-placeholder {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  border-style: dashed;
-  background: var(--bg-surface);
-}
-.web-home-banner.is-placeholder p {
-  margin: 0;
-  flex: 1;
-  color: var(--text-secondary);
-}
-.web-home-banner.is-placeholder > .web-home-edit-btn {
-  position: static;
 }
 .web-home-edit-layer {
   position: fixed;
@@ -2182,10 +2167,6 @@ a.web-home-tile:focus-visible,
     position: static;
     float: right;
     margin: -4px -4px 6px 8px;
-  }
-  .web-home-banner.is-placeholder {
-    flex-direction: column;
-    align-items: flex-start;
   }
 }
 .web-home-edit-lock {

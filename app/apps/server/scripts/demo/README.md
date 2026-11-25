@@ -22,6 +22,9 @@ a path you set in your (git-ignored) `.env`; only these scripts live in git.
   `_Vault Index.md`, each opening with `noam_kind: index` frontmatter so the
   server leaves them out of What's new, All notes, types and team counts
   (re-seed an older demo vault to add it), and a full **search + wikilink-graph index**
+- a **Home page** (`org_home`): a welcome banner, "Find your way" tiles that open the
+  vault index and each top-level area's index page, and a pinned announcement, so the
+  web Home shows the full portal instead of only the What's new feed
 
 ## Prerequisites
 

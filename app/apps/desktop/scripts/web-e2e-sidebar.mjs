@@ -136,6 +136,10 @@ try {
   await page.getByLabel("Password").fill(seed.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
+  // A Home nobody has set up still greets people (and offers the owner the setup).
+  await page.locator(".web-home-banner h1", { hasText: "Welcome to Sample Org" }).waitFor({ timeout: 15000 });
+  check("an unconfigured Home still shows a welcome banner", true);
+  check("…with Set up Home for the owner", (await page.locator(".web-home-banner .web-home-edit-btn", { hasText: "Set up Home" }).count()) === 1);
 
   // ── Rows and sections ─────────────────────────────────────────────────────
   await row(page, "Inbox").locator(".web-sec-count").waitFor({ timeout: 15000 });
