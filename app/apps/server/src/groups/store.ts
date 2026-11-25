@@ -2,7 +2,12 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { pool } from "../db/pool.js";
 import { docsForResource, docsForResources } from "../permissions/lookup.js";
-import { effectivePermission, isDenied, isLocked, type Permission } from "../permissions/resolver.js";
+import {
+  effectivePermission,
+  isDenied,
+  isLocked,
+  type Permission,
+} from "../permissions/resolver.js";
 
 /**
  * Groups and departments (migration 030). Every write that can change what a
@@ -67,20 +72,31 @@ async function docsGrantedToGroups(
   db: Queryable,
 ): Promise<Array<{ docId: string; vaultId: string }>> {
   if (groupIds.length === 0) return [];
-  const { rows } = await db.query<{ resource_type: "folder" | "file" | "vault"; resource_id: string }>(
+  const { rows } = await db.query<{
+    resource_type: "folder" | "file" | "vault";
+    resource_id: string;
+  }>(
     `SELECT DISTINCT resource_type, resource_id FROM shares
       WHERE principal_type = 'group' AND principal_id = ANY($1::text[])
         AND org_id = $2 AND permission IN ('view', 'edit')`,
     [groupIds, orgId],
   );
-  if (rows.some((r) => r.resource_type === "vault")) return docsForResource("vault", orgId, db);
+  if (rows.some((r) => r.resource_type === "vault"))
+    return docsForResource("vault", orgId, db);
   return docsForResources(
-    rows.map((r) => ({ resourceType: r.resource_type as "folder" | "file", resourceId: r.resource_id })),
+    rows.map((r) => ({
+      resourceType: r.resource_type as "folder" | "file",
+      resourceId: r.resource_id,
+    })),
     db,
   );
 }
 
-async function groupsOfUsers(orgId: string, userIds: string[], db: Queryable): Promise<string[]> {
+async function groupsOfUsers(
+  orgId: string,
+  userIds: string[],
+  db: Queryable,
+): Promise<string[]> {
   if (userIds.length === 0) return [];
   const { rows } = await db.query<{ group_id: string }>(
     `SELECT DISTINCT gm.group_id FROM group_members gm
@@ -97,9 +113,15 @@ async function groupsOfUsers(orgId: string, userIds: string[], db: Queryable): P
  * between its snapshot and its delete (the delete waits, then sees them).
  * Ordered by id so two writers locking several groups cannot deadlock.
  */
-export async function lockGroups(client: Queryable, groupIds: string[]): Promise<void> {
+export async function lockGroups(
+  client: Queryable,
+  groupIds: string[],
+): Promise<void> {
   if (groupIds.length === 0) return;
-  await client.query("SELECT id FROM groups WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE", [groupIds]);
+  await client.query(
+    "SELECT id FROM groups WHERE id = ANY($1::text[]) ORDER BY id FOR UPDATE",
+    [groupIds],
+  );
 }
 
 /**
@@ -113,9 +135,16 @@ export async function lockGroups(client: Queryable, groupIds: string[]): Promise
  * in sorted order, after any group lock and never before one, so two writers
  * cannot wait on each other in a cycle.
  */
-export async function lockUsers(client: Queryable, orgId: string, userIds: string[]): Promise<void> {
+export async function lockUsers(
+  client: Queryable,
+  orgId: string,
+  userIds: string[],
+): Promise<void> {
   for (const u of [...new Set(userIds)].sort()) {
-    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`noam-group-user:${orgId}:${u}`]);
+    await client.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+      [`noam-group-user:${orgId}:${u}`],
+    );
   }
 }
 
@@ -126,7 +155,11 @@ export async function lockUsers(client: Queryable, orgId: string, userIds: strin
  * memberships would otherwise grant access again the moment a member row
  * exists.
  */
-export async function scimDeactivated(orgId: string, userId: string, client: Queryable = pool): Promise<boolean> {
+export async function scimDeactivated(
+  orgId: string,
+  userId: string,
+  client: Queryable = pool,
+): Promise<boolean> {
   const { rows } = await client.query<{ active: boolean }>(
     "SELECT active FROM scim_users WHERE org_id = $1 AND user_id = $2",
     [orgId, userId],
@@ -142,10 +175,20 @@ export async function scimDeactivated(orgId: string, userId: string, client: Que
  * serializes with department moves, and deletes in the same table order as
  * `addMembers` (members, then stewards).
  */
-export async function clearGroupRowsForRejoin(client: Queryable, orgId: string, userId: string): Promise<void> {
+export async function clearGroupRowsForRejoin(
+  client: Queryable,
+  orgId: string,
+  userId: string,
+): Promise<void> {
   await lockUsers(client, orgId, [userId]);
-  await client.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
-  await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+  await client.query(
+    "DELETE FROM group_members WHERE org_id = $1 AND user_id = $2",
+    [orgId, userId],
+  );
+  await client.query(
+    "DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2",
+    [orgId, userId],
+  );
 }
 
 export interface AccessChangePlan<T> {
@@ -155,6 +198,9 @@ export interface AccessChangePlan<T> {
   extraGroupIds?: string[];
   apply: (client: pg.PoolClient) => Promise<T>;
 }
+
+/** Attempts for an access change that Postgres picked as a deadlock victim. */
+const DEADLOCK_RETRIES = 3;
 
 /**
  * Run a membership write with the narrowing-only kick (see the module
@@ -168,46 +214,82 @@ export async function withAccessChange<T>(
   lockGroupIds: string[],
   plan: (client: pg.PoolClient) => Promise<AccessChangePlan<T>>,
 ): Promise<T> {
-  const client = await pool.connect();
-  let result: T;
+  let result!: T;
   let users: string[] = [];
   let candidates: Array<{ docId: string; vaultId: string }> = [];
   let exact = true;
   const prior = new Map<string, Permission>();
-  try {
-    await client.query("BEGIN");
-    await lockGroups(client, lockGroupIds);
-    const p = await plan(client);
-    users = [...new Set(p.users)];
-    await lockUsers(client, orgId, users);
-    const before = [...new Set([...(await groupsOfUsers(orgId, users, client)), ...(p.extraGroupIds ?? [])])];
-    candidates = await docsGrantedToGroups(orgId, before, client);
-    exact = users.length * candidates.length <= EXACT_KICK_BUDGET;
-    if (exact) {
-      // Nothing is written yet, so the transaction still sees the committed
-      // state. The resolver MUST run on this transaction's client: on the pool
-      // it would need a second connection while this one is held, and enough
-      // concurrent writes (more than PG_POOL_MAX) would each hold one and wait
-      // forever for another — every SCIM request timing out together.
-      for (const u of users) {
-        for (const d of candidates) prior.set(`${u}\u0000${d.docId}`, await effectivePermission(u, d.docId, client));
+  for (let attempt = 1; ; attempt++) {
+    users = [];
+    candidates = [];
+    exact = true;
+    prior.clear();
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await lockGroups(client, lockGroupIds);
+      const p = await plan(client);
+      users = [...new Set(p.users)];
+      await lockUsers(client, orgId, users);
+      const before = [
+        ...new Set([
+          ...(await groupsOfUsers(orgId, users, client)),
+          ...(p.extraGroupIds ?? []),
+        ]),
+      ];
+      // Lock every group these users are in NOW (e.g. the department a move
+      // leaves), not just the target: a share POST to such a group takes the
+      // same row lock, so it either commits before this snapshot (and its docs
+      // are candidates below) or waits until the move has committed. The lock
+      // comes after the target's, so two crossing moves can deadlock; Postgres
+      // aborts one and the loop below retries it.
+      await lockGroups(client, before);
+      candidates = await docsGrantedToGroups(orgId, before, client);
+      exact = users.length * candidates.length <= EXACT_KICK_BUDGET;
+      if (exact) {
+        // Nothing is written yet, so the transaction still sees the committed
+        // state. The resolver MUST run on this transaction's client: on the pool
+        // it would need a second connection while this one is held, and enough
+        // concurrent writes (more than PG_POOL_MAX) would each hold one and wait
+        // forever for another — every SCIM request timing out together.
+        for (const u of users) {
+          for (const d of candidates)
+            prior.set(
+              `${u}\u0000${d.docId}`,
+              await effectivePermission(u, d.docId, client),
+            );
+        }
       }
+      result = await p.apply(client);
+      await client.query("COMMIT");
+      break;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      // Nothing committed, so a deadlock victim (two crossing department
+      // moves, see the group lock above) is safe to run again from the top.
+      if (
+        (err as { code?: string }).code === "40P01" &&
+        attempt < DEADLOCK_RETRIES
+      )
+        continue;
+      throw err;
+    } finally {
+      client.release();
     }
-    result = await p.apply(client);
-    await client.query("COMMIT");
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw err;
-  } finally {
-    client.release();
   }
 
   const kick = (vaultId: string, docId: string, userId: string) => {
     try {
-      if (deps.disconnectUserDoc) deps.disconnectUserDoc(vaultId, docId, userId);
+      if (deps.disconnectUserDoc)
+        deps.disconnectUserDoc(vaultId, docId, userId);
       else deps.disconnectDoc(vaultId, docId);
     } catch (err) {
-      console.error("[groups] socket kick failed", { vaultId, docId, userId, err });
+      console.error("[groups] socket kick failed", {
+        vaultId,
+        docId,
+        userId,
+        err,
+      });
     }
   };
   // The write is COMMITTED: from here nothing may skip the kick or the
@@ -229,8 +311,12 @@ export async function withAccessChange<T>(
       }
     }
   } catch (err) {
-    console.error("[groups] post-commit permission check failed; kicking every candidate", err);
-    for (const u of users) for (const d of candidates) kick(d.vaultId, d.docId, u);
+    console.error(
+      "[groups] post-commit permission check failed; kicking every candidate",
+      err,
+    );
+    for (const u of users)
+      for (const d of candidates) kick(d.vaultId, d.docId, u);
   }
 
   if (deps.onAclChanged) {
@@ -243,15 +329,24 @@ export async function withAccessChange<T>(
       try {
         deps.onAclChanged!(v);
       } catch (err) {
-        console.error("[groups] acl-changed broadcast failed", { vaultId: v, err });
+        console.error("[groups] acl-changed broadcast failed", {
+          vaultId: v,
+          err,
+        });
       }
     };
     for (const d of candidates) tell(d.vaultId);
     try {
-      const { rows } = await pool.query<{ id: string }>("SELECT id FROM vaults WHERE organization_id = $1", [orgId]);
+      const { rows } = await pool.query<{ id: string }>(
+        "SELECT id FROM vaults WHERE organization_id = $1",
+        [orgId],
+      );
       for (const v of rows) tell(v.id);
     } catch (err) {
-      console.error("[groups] listing the org's vaults for acl-changed failed", err);
+      console.error(
+        "[groups] listing the org's vaults for acl-changed failed",
+        err,
+      );
     }
   }
   return result;
@@ -259,9 +354,14 @@ export async function withAccessChange<T>(
 
 // ── reads ────────────────────────────────────────────────────────────────────
 
-const GROUP_COLS = "id, org_id, name, kind, external_id, created_at, updated_at";
+const GROUP_COLS =
+  "id, org_id, name, kind, external_id, created_at, updated_at";
 
-export async function getGroup(orgId: string, groupId: string, db: Queryable = pool): Promise<GroupRow | null> {
+export async function getGroup(
+  orgId: string,
+  groupId: string,
+  db: Queryable = pool,
+): Promise<GroupRow | null> {
   const { rows } = await db.query<GroupRow>(
     `SELECT ${GROUP_COLS} FROM groups WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL`,
     [groupId, orgId],
@@ -289,7 +389,11 @@ export async function groupMembers(
   groupId: string,
   db: Queryable = pool,
 ): Promise<Array<{ user_id: string; name: string | null; email: string }>> {
-  const { rows } = await db.query<{ user_id: string; name: string | null; email: string }>(
+  const { rows } = await db.query<{
+    user_id: string;
+    name: string | null;
+    email: string;
+  }>(
     `SELECT gm.user_id, u.name, u.email FROM group_members gm
        JOIN "user" u ON u.id = gm.user_id
       WHERE gm.group_id = $1 ORDER BY u.email`,
@@ -298,7 +402,10 @@ export async function groupMembers(
   return rows;
 }
 
-export async function groupStewards(groupId: string, db: Queryable = pool): Promise<string[]> {
+export async function groupStewards(
+  groupId: string,
+  db: Queryable = pool,
+): Promise<string[]> {
   const { rows } = await db.query<{ user_id: string }>(
     "SELECT user_id FROM group_stewards WHERE group_id = $1 ORDER BY user_id",
     [groupId],
@@ -312,7 +419,11 @@ export async function groupStewards(groupId: string, db: Queryable = pool): Prom
  * keeps their groups for when they come back; the grants stay inert while the
  * `member` row is gone, because group grants are membership-gated).
  */
-export async function unknownUsers(orgId: string, userIds: string[], db: Queryable = pool): Promise<string[]> {
+export async function unknownUsers(
+  orgId: string,
+  userIds: string[],
+  db: Queryable = pool,
+): Promise<string[]> {
   if (userIds.length === 0) return [];
   const { rows } = await db.query<{ u: string }>(
     `SELECT t.u FROM unnest($2::text[]) AS t(u)
@@ -349,7 +460,12 @@ export async function updateGroupFields(
             external_id = CASE WHEN $4 THEN $3 ELSE external_id END,
             updated_at = now()
       WHERE id = $1`,
-    [group.id, fields.name ?? null, fields.externalId ?? null, fields.externalId !== undefined],
+    [
+      group.id,
+      fields.name ?? null,
+      fields.externalId ?? null,
+      fields.externalId !== undefined,
+    ],
   );
 }
 
@@ -360,7 +476,11 @@ export async function updateGroupFields(
  * independent requests in no guaranteed order — refusing the add would wedge
  * provisioning, while moving is what the IdP meant.
  */
-export async function addMembers(client: Queryable, group: GroupRow, userIds: string[]): Promise<void> {
+export async function addMembers(
+  client: Queryable,
+  group: GroupRow,
+  userIds: string[],
+): Promise<void> {
   for (const u of new Set(userIds)) {
     if (group.kind === "department") {
       await client.query(
@@ -381,19 +501,27 @@ export async function addMembers(client: Queryable, group: GroupRow, userIds: st
       [group.id, group.org_id, group.kind, u],
     );
   }
-  await client.query("UPDATE groups SET updated_at = now() WHERE id = $1", [group.id]);
+  await client.query("UPDATE groups SET updated_at = now() WHERE id = $1", [
+    group.id,
+  ]);
 }
 
-export async function removeMembers(client: Queryable, group: GroupRow, userIds: string[]): Promise<void> {
-  await client.query("DELETE FROM group_members WHERE group_id = $1 AND user_id = ANY($2::text[])", [
+export async function removeMembers(
+  client: Queryable,
+  group: GroupRow,
+  userIds: string[],
+): Promise<void> {
+  await client.query(
+    "DELETE FROM group_members WHERE group_id = $1 AND user_id = ANY($2::text[])",
+    [group.id, userIds],
+  );
+  await client.query(
+    "DELETE FROM group_stewards WHERE group_id = $1 AND user_id = ANY($2::text[])",
+    [group.id, userIds],
+  );
+  await client.query("UPDATE groups SET updated_at = now() WHERE id = $1", [
     group.id,
-    userIds,
   ]);
-  await client.query("DELETE FROM group_stewards WHERE group_id = $1 AND user_id = ANY($2::text[])", [
-    group.id,
-    userIds,
-  ]);
-  await client.query("UPDATE groups SET updated_at = now() WHERE id = $1", [group.id]);
 }
 
 /**
@@ -409,26 +537,40 @@ export async function replaceMembers(
   userIds: string[],
   toAdd: string[] = userIds,
 ): Promise<void> {
-  await client.query("DELETE FROM group_members WHERE group_id = $1 AND NOT (user_id = ANY($2::text[]))", [
-    group.id,
-    userIds,
-  ]);
-  await client.query("DELETE FROM group_stewards WHERE group_id = $1 AND NOT (user_id = ANY($2::text[]))", [
-    group.id,
-    userIds,
-  ]);
+  await client.query(
+    "DELETE FROM group_members WHERE group_id = $1 AND NOT (user_id = ANY($2::text[]))",
+    [group.id, userIds],
+  );
+  await client.query(
+    "DELETE FROM group_stewards WHERE group_id = $1 AND NOT (user_id = ANY($2::text[]))",
+    [group.id, userIds],
+  );
   const keep = new Set(userIds);
-  await addMembers(client, group, toAdd.filter((u) => keep.has(u)));
+  await addMembers(
+    client,
+    group,
+    toAdd.filter((u) => keep.has(u)),
+  );
 }
 
 /**
  * Soft-delete a group: memberships, stewards and every share naming it go in
  * the same transaction, so no grant can outlive it.
  */
-export async function deleteGroupRows(client: Queryable, group: GroupRow): Promise<void> {
-  await client.query("DELETE FROM group_members WHERE group_id = $1", [group.id]);
-  await client.query("DELETE FROM group_stewards WHERE group_id = $1", [group.id]);
-  await client.query("DELETE FROM shares WHERE principal_type = 'group' AND principal_id = $1", [group.id]);
+export async function deleteGroupRows(
+  client: Queryable,
+  group: GroupRow,
+): Promise<void> {
+  await client.query("DELETE FROM group_members WHERE group_id = $1", [
+    group.id,
+  ]);
+  await client.query("DELETE FROM group_stewards WHERE group_id = $1", [
+    group.id,
+  ]);
+  await client.query(
+    "DELETE FROM shares WHERE principal_type = 'group' AND principal_id = $1",
+    [group.id],
+  );
   await client.query(
     "UPDATE groups SET deleted_at = now(), updated_at = now(), external_id = NULL WHERE id = $1",
     [group.id],
@@ -441,7 +583,11 @@ export async function deleteGroupRows(client: Queryable, group: GroupRow): Promi
  * department role, and {@link stewardCapFor} re-checks the membership on
  * every use as well. Returns the ids that are not members (nothing written).
  */
-export async function setStewards(client: Queryable, group: GroupRow, userIds: string[]): Promise<string[]> {
+export async function setStewards(
+  client: Queryable,
+  group: GroupRow,
+  userIds: string[],
+): Promise<string[]> {
   const ids = [...new Set(userIds)];
   // FOR SHARE holds each membership row until commit, so a concurrent move
   // out of this department (which deletes the row, and this department's
@@ -454,7 +600,9 @@ export async function setStewards(client: Queryable, group: GroupRow, userIds: s
   const inGroup = new Set(rows.map((r) => r.user_id));
   const outsiders = ids.filter((u) => !inGroup.has(u));
   if (outsiders.length) return outsiders;
-  await client.query("DELETE FROM group_stewards WHERE group_id = $1", [group.id]);
+  await client.query("DELETE FROM group_stewards WHERE group_id = $1", [
+    group.id,
+  ]);
   for (const u of new Set(userIds)) {
     await client.query(
       `INSERT INTO group_stewards (group_id, org_id, user_id) VALUES ($1, $2, $3)`,
@@ -502,9 +650,14 @@ export async function stewardCapFor(
         )`,
     [userId, organizationId, docId, folderIds],
   );
-  const raw: Permission = rows.some((r) => r.permission === "edit") ? "edit" : rows.length ? "view" : "none";
+  const raw: Permission = rows.some((r) => r.permission === "edit")
+    ? "edit"
+    : rows.length
+      ? "view"
+      : "none";
   if (raw === "none") return "none";
-  if (await isDenied(db, "org", organizationId, docId, folderIds)) return "none";
+  if (await isDenied(db, "org", organizationId, docId, folderIds))
+    return "none";
   if (await isDenied(db, "user", userId, docId, folderIds)) return "none";
   if (await isLocked(db, userId, docId, folderIds)) return "view";
   return raw;
@@ -517,5 +670,8 @@ export async function isStewardFor(
   folderIds: string[],
   db: Queryable = pool,
 ): Promise<boolean> {
-  return (await stewardCapFor(userId, organizationId, docId, folderIds, db)) !== "none";
+  return (
+    (await stewardCapFor(userId, organizationId, docId, folderIds, db)) !==
+    "none"
+  );
 }

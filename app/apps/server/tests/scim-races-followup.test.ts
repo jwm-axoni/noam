@@ -149,4 +149,30 @@ describe("SCIM races", () => {
       held.release();
     }
   });
+
+  it("a department move waits for a grant holding the department it leaves", async () => {
+    const a = await setup("leave");
+    const u = await signUp("mover-leave@example.com");
+    await provision(a, u.email);
+    const sales = await group(a, "Sales", "department", [u.userId]);
+    const hr = await group(a, "HR", "department");
+    const held = await pool.connect();
+    try {
+      // Stand in for a share POST to Sales: it holds Sales' row lock until it commits.
+      await held.query("BEGIN");
+      await held.query("SELECT 1 FROM groups WHERE id = $1 FOR UPDATE", [sales]);
+      const move = scim(a.token, "PATCH", `/Groups/${hr}`, {
+        Operations: [{ op: "add", path: "members", value: [{ value: u.userId }] }],
+      });
+      await new Promise((r) => setTimeout(r, 300));
+      const mid = await pool.query("SELECT group_id FROM group_members WHERE user_id = $1", [u.userId]);
+      expect(mid.rows.map((r) => r.group_id)).toEqual([sales]);
+      await held.query("COMMIT");
+      expect((await move).status).toBe(200);
+    } finally {
+      held.release();
+    }
+    const after = await pool.query("SELECT group_id FROM group_members WHERE user_id = $1", [u.userId]);
+    expect(after.rows.map((r) => r.group_id)).toEqual([hr]);
+  });
 });
