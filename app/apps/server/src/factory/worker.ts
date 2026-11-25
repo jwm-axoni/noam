@@ -11,7 +11,7 @@ import {
   type FactoryGenerator,
 } from "./generator.js";
 import { sweepPendingPublications } from "./review.js";
-import { readFactorySources } from "./sources.js";
+import { readFactorySources, runAsIsLive, RUN_AS_INACTIVE_MESSAGE, SourceReadError } from "./sources.js";
 import { getFactory, getRecipe, pinnedVersion } from "./store.js";
 
 /**
@@ -379,6 +379,16 @@ export function createFactoryWorker(opts: FactoryWorkerOptions): FactoryWorker {
           );
           return "paused" as const;
         }
+        // The run-as agent may have been deactivated while generation ran (the
+        // source read only proved it live THEN). Re-check it in this
+        // transaction, holding its row, so a draft is never attributed to a
+        // dead agent: throwing rolls the draft back and takes the ordinary
+        // failure path (`recordFailure`), whose retries fail at the source read
+        // until the owner re-points or clears run-as.
+        const runAs = factory.run_as_participant_id ?? null;
+        if (runAs && !(await runAsIsLive(runAs, factory.vault_id, client, { lock: true }))) {
+          throw new SourceReadError(RUN_AS_INACTIVE_MESSAGE);
+        }
         await client.query(
           `INSERT INTO factory_drafts
              (id, request_id, attempt_id, recipe_version, generator, content, revision, run_as_participant_id)
@@ -391,7 +401,7 @@ export function createFactoryWorker(opts: FactoryWorkerOptions): FactoryWorker {
             generator.id,
             markdown,
             revisionOf(markdown),
-            factory.run_as_participant_id ?? null,
+            runAs,
           ],
         );
         await client.query(
