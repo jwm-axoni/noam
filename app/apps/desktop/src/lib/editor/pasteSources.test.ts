@@ -369,10 +369,22 @@ describe("follow-up edge cases", () => {
     expect(htmlClipboardToMarkdown("<ul><li><p>one</p><p>two</p></li></ul>")).toBe("- one\n  two");
   });
 
-  it("never merges runs whose edges hold an inner mark", () => {
-    expect(htmlClipboardToMarkdown("<p><b><i>a</i></b><b><i>b</i></b></p>")).toBe("***a******b***");
-    expect(htmlClipboardToMarkdown("<div><b><i>a</i></b><b><i>b</i></b></div>")).toBe("***a******b***");
-    expect(htmlClipboardToMarkdown("<p><b><i>a</i>x</b><b>y</b></p>")).toBe("***a*xy**");
+  it("merges same-marked neighbours on the HTML, nested marks included", () => {
+    const md = htmlClipboardToMarkdown;
+    expect(md("<p><b><i>a</i></b><b><i>b</i></b></p>")).toBe("***ab***");
+    expect(md("<div><b><i>a</i></b><b><i>b</i></b></div>")).toBe("***ab***");
+    expect(md("<p><b>x<i>a</i></b><b>y</b></p>")).toBe("**x*a*y**");
+    expect(md("<p><b>x<s>a</s></b><b>y</b></p>")).toBe("**x~~a~~y**");
+    expect(md("<p><b><i>a</i>x</b><b>y</b></p>")).toBe("***a*xy**");
+    expect(md('<p><b><span style="color:red"><i>a</i></span></b><b><span style="color:blue"><i>b</i></span></b></p>')).toBe("***ab***");
+    expect(md("<p><b><s>a</s></b><b><s>b</s></b></p>")).toBe("**~~ab~~**");
+    expect(md("<p><s><b>a</b></s><s><b>b</b></s></p>")).toBe("~~**ab**~~");
+    expect(md("<p><b>a</b><b>b</b><b>c</b></p>")).toBe("**abc**");
+    expect(md("<p><b>a</b><a href=\"https://x.y\">l</a></p>")).toBe("**a**[l](https://x.y)");
+  });
+
+  it("an ordered item's continuation lines stay inside the list", () => {
+    expect(htmlClipboardToMarkdown("<ol><li><p>a</p><blockquote>q</blockquote></li><li>b</li></ol>")).toBe("1. a\n   > q\n2. b");
   });
 
   it("keeps $ sequences in list items and merges runs loose in a container", () => {

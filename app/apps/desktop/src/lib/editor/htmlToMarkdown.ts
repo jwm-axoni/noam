@@ -109,26 +109,10 @@ function applyBlockMarks(text: string): string {
   return out;
 }
 
-/** An inline rendering, plus the emphasis markers the converter itself
- *  wrapped it in (null for text, or when nothing was wrapped). */
-interface Piece {
-  text: string;
-  /** Marks the converter opened at the very start of `text`. */
-  open: Mark | null;
-  /** Marks the converter closed at the very end of `text`. */
-  close: Mark | null;
-}
-type Mark = { key: string; open: string; close: string };
-const EMPTY: Piece = { text: "", open: null, close: null };
-
 /** Render the inline (character-level) content of a node to Markdown. */
 function inline(node: Node): string {
-  return renderInline(node).text;
-}
-
-function renderInline(node: Node): Piece {
-  if (isText(node)) return { text: collapse(node.data), open: null, close: null };
-  if (!isElement(node)) return EMPTY;
+  if (isText(node)) return collapse(node.data);
+  if (!isElement(node)) return "";
 
   const tag = node.tagName;
   const style = styleOf(node);
@@ -141,36 +125,14 @@ function renderInline(node: Node): Piece {
   if (italic) openMarks.italic++;
   if (strike) openMarks.strike++;
   let kids: string;
-  let kidsPiece: Piece;
   try {
-    kidsPiece = childrenPiece(node);
-    kids = kidsPiece.text;
+    kids = childrenInline(node);
   } finally {
     if (bold) openMarks.bold--;
     if (italic) openMarks.italic--;
     if (strike) openMarks.strike--;
   }
-  const open = `${bold ? "**" : ""}${italic ? "*" : ""}${strike ? "~~" : ""}`;
-  const close = `${strike ? "~~" : ""}${italic ? "*" : ""}${bold ? "**" : ""}`;
-  const marked = (text: string): Piece => {
-    let out = text;
-    if (strike) out = emphasize(out, "~~");
-    if (italic) out = emphasize(out, "*");
-    if (bold) out = emphasize(out, "**");
-    // Only a run wrapped edge to edge (no outer spaces) can merge with a
-    // neighbour wrapped in the same marks.
-    const wrapped = !!open && out !== text && out.startsWith(open) && out.endsWith(close);
-    const mark = wrapped ? { key: open, open, close } : null;
-    // An edge where an inner run of the converter's own sits right inside
-    // (`<b><i>a</i></b>` → `***a***`) cannot merge: cutting the outer `**`
-    // would glue the inner `*…*` pair into a literal `**`.
-    return {
-      text: out,
-      open: mark && !kidsPiece.open ? mark : null,
-      close: mark && !kidsPiece.close ? mark : null,
-    };
-  };
-  const plain = (text: string): Piece => ({ text, open: null, close: null });
+  const marked = (text: string) => wrapMarks(text, { bold, italic, strike });
 
   switch (tag) {
     case "STRONG":
@@ -185,9 +147,9 @@ function renderInline(node: Node): Piece {
     case "KBD":
     case "SAMP":
       // Inline code: raw text, never re-processed (so `**` inside stays literal).
-      return plain(`\`${(node.textContent ?? "").replace(/\s+/g, " ").trim()}\``);
+      return `\`${(node.textContent ?? "").replace(/\s+/g, " ").trim()}\``;
     case "BR":
-      return plain("  \n");
+      return "  \n";
     case "A": {
       const href = safeUrl(node.getAttribute("href"));
       const text = kids.trim() || href || "";
@@ -196,7 +158,7 @@ function renderInline(node: Node): Piece {
     case "IMG": {
       const src = safeUrl(node.getAttribute("src"));
       const alt = (node.getAttribute("alt") ?? "").trim();
-      return plain(src ? `![${alt}](${src})` : "");
+      return src ? `![${alt}](${src})` : "";
     }
     default:
       // Rich editors (Google Docs, Word) carry emphasis as inline styles on
@@ -205,38 +167,76 @@ function renderInline(node: Node): Piece {
   }
 }
 
+/** `text` wrapped in the given marks (strike innermost, bold outermost). */
+function wrapMarks(text: string, m: Marks): string {
+  let out = text;
+  if (m.strike) out = emphasize(out, "~~");
+  if (m.italic) out = emphasize(out, "*");
+  if (m.bold) out = emphasize(out, "**");
+  return out;
+}
+
+/** Plain inline wrappers whose only effect is the marks they open. */
+const MARK_ONLY_TAGS = new Set(["B", "STRONG", "EM", "I", "S", "DEL", "STRIKE", "SPAN", "FONT", "U"]);
+
+/** Which marks a mark-only wrapper opens here, as a key; null for anything else. */
+function markGroupKey(n: Node): string | null {
+  if (!isElement(n) || !MARK_ONLY_TAGS.has(n.tagName)) return null;
+  const m = marksOpenedBy(n);
+  return m.bold || m.italic || m.strike ? `${+m.bold}${+m.italic}${+m.strike}` : null;
+}
+
 /**
- * Join two adjacent inline renderings. When the converter wrapped both in the
- * same marks (`**wo**` + `**rd**`, which Google Docs makes when a colour
- * changes mid-word), the two runs merge into one (`**word**`): glued,
- * `**wo****rd**` parses as one bold run with a literal `****` inside. The
- * decision is made on the markers the converter added, never on the text, so
- * a literal `**kwargs` or `2*` is never touched. Anything else joins as it is,
- * so a word whose formatting changes mid-word (`**Hel***lo*`) stays whole.
+ * Render a run of sibling inline nodes. Neighbouring wrappers that open the
+ * same marks (`<b>wo</b><b>rd</b>`, which Google Docs makes when a colour
+ * changes mid-word) are rendered as ONE run (`**word**`) from their combined
+ * children, so the merge happens on the HTML, never by cutting markers out of
+ * rendered text: literal `*`/`~` and nested marks are untouched. Glued,
+ * `**wo****rd**` parses as one bold run with a literal `****` inside.
+ * Different neighbours are joined as they are, so a word whose formatting
+ * changes mid-word (`**Hel***lo*`) stays whole.
  */
-function joinInline(acc: Piece, piece: Piece): Piece {
-  if (!acc.text) return piece;
-  if (!piece.text) return acc;
-  const a = acc.close;
-  const b = piece.open;
-  const text =
-    a && b && a.key === b.key
-      ? acc.text.slice(0, -a.close.length) + piece.text.slice(b.open.length)
-      : acc.text + piece.text;
-  return { text, open: acc.open, close: piece.close };
+function inlineNodes(input: Node[]): string {
+  // A wrapper that opens nothing here (a colour span, a `<b>` inside bold)
+  // renders as just its children, so it is unwrapped first: that lets the
+  // runs on either side of `<span><i>a</i></span><span><i>b</i></span>` meet.
+  const nodes: Node[] = [];
+  const unwrap = (n: Node) => {
+    if (isElement(n) && MARK_ONLY_TAGS.has(n.tagName) && markGroupKey(n) === null) n.childNodes.forEach(unwrap);
+    else nodes.push(n);
+  };
+  input.forEach(unwrap);
+  let out = "";
+  for (let i = 0; i < nodes.length; ) {
+    const key = markGroupKey(nodes[i]);
+    let j = i + 1;
+    if (key) while (j < nodes.length && markGroupKey(nodes[j]) === key) j++;
+    if (j - i > 1) {
+      const group = nodes.slice(i, j) as Element[];
+      const m = marksOpenedBy(group[0]);
+      if (m.bold) openMarks.bold++;
+      if (m.italic) openMarks.italic++;
+      if (m.strike) openMarks.strike++;
+      let kids: string;
+      try {
+        kids = inlineNodes(group.flatMap((e) => Array.from(e.childNodes)));
+      } finally {
+        if (m.bold) openMarks.bold--;
+        if (m.italic) openMarks.italic--;
+        if (m.strike) openMarks.strike--;
+      }
+      out += wrapMarks(kids, m);
+    } else {
+      out += inline(nodes[i]);
+    }
+    i = j;
+  }
+  return out;
 }
 
 /** Concatenate the inline rendering of a node's children. */
 function childrenInline(el: Element): string {
-  return childrenPiece(el).text;
-}
-
-function childrenPiece(el: Element): Piece {
-  let out: Piece = EMPTY;
-  el.childNodes.forEach((c) => {
-    out = joinInline(out, renderInline(c));
-  });
-  return out;
+  return inlineNodes(Array.from(el.childNodes));
 }
 
 /** Prefix every line of `text` with `prefix` (first line included). */
@@ -266,14 +266,14 @@ function renderList(list: Element, depth: number): string {
     // The item's loose inline text, which gets the marks of a wrapper around
     // the whole list (`<b><ul><li>…</li></ul></b>`); its block children
     // (an `<li><p>`) get them through their own renderer.
-    let piece: Piece = EMPTY;
+    let runNodes: Node[] = [];
     const flushRun = () => {
-      const run = piece.text;
+      const run = inlineNodes(runNodes);
+      runNodes = [];
       const t = run.trim();
       // A function replacer: `$$`, `$&` in the item are text, not patterns.
       if (t) ownParts.push(run.replace(t, () => applyBlockMarks(t)));
       else if (run) ownParts.push(run);
-      piece = EMPTY;
     };
     Array.from(li.childNodes).forEach((c) => {
       if (isElement(c) && (c.tagName === "UL" || c.tagName === "OL")) {
@@ -285,13 +285,15 @@ function renderList(list: Element, depth: number): string {
         // (`**one****two**`); the item keeps one paragraph of lines.
         ownParts.push(...renderBlock(c, depth).map((b) => `\n${b}\n`));
       } else {
-        piece = joinInline(piece, renderInline(c));
+        runNodes.push(c);
       }
     });
     flushRun();
 
     const own = ownParts.join("").replace(/\n{2,}/g, "\n").trim();
-    const pad = "  ".repeat(depth + 1);
+    // Continuation lines sit under the item's text (3 spaces after `1. `),
+    // or a quote, table or fence inside the item would leave the list.
+    const pad = indent + " ".repeat(marker.length);
     // First line carries the marker; wrapped continuation lines align under it.
     const body = own
       .split("\n")
@@ -303,6 +305,19 @@ function renderList(list: Element, depth: number): string {
   return items.join("\n");
 }
 
+/** A cell's inline runs, with a space around each block child (a cell's paragraphs). */
+function cellInline(cell: Element): string {
+  let out = "";
+  let run: Node[] = [];
+  for (const n of Array.from(cell.childNodes)) {
+    if (isElement(n) && BLOCK_TAGS.has(n.tagName)) {
+      out += inlineNodes(run) + ` ${inline(n)} `;
+      run = [];
+    } else run.push(n);
+  }
+  return out + inlineNodes(run);
+}
+
 /** Render a `<table>` as a GFM pipe table (best-effort; falls back to rows). */
 function renderTable(table: Element): string {
   const rows = Array.from(table.querySelectorAll("tr"));
@@ -311,12 +326,7 @@ function renderTable(table: Element): string {
     Array.from(tr.querySelectorAll("th,td")).map((c) =>
       // Inline runs keep their adjacency (`<span>12</span><span>34</span>` is
       // 1234); only block children (a cell's paragraphs) get a space between.
-      Array.from(c.childNodes)
-        .reduce<Piece>(
-          (acc, n) =>
-            joinInline(acc, isElement(n) && BLOCK_TAGS.has(n.tagName) ? { text: ` ${inline(n)} `, open: null, close: null } : renderInline(n)),
-          EMPTY,
-        ).text
+      cellInline(c)
         .trim()
         // A wrapper around the whole table marks every cell.
         .replace(/^.+$/s, (t) => applyBlockMarks(t))
@@ -413,11 +423,11 @@ function renderBlock(el: Element, depth: number): string[] {
  *  and rendering block children on their own. Returns a list of Markdown blocks. */
 function renderChildren(parent: Element, depth: number): string[] {
   const out: string[] = [];
-  let buf: Piece = EMPTY;
+  let buf: Node[] = [];
   const flush = () => {
-    const s = buf.text.trim();
+    const s = inlineNodes(buf).trim();
     if (s) out.push(applyBlockMarks(s));
-    buf = EMPTY;
+    buf = [];
   };
   parent.childNodes.forEach((c) => {
     if (isElement(c) && BLOCK_TAGS.has(c.tagName)) {
@@ -441,7 +451,7 @@ function renderChildren(parent: Element, depth: number): string[] {
         if (marks.strike) openMarks.strike--;
       }
     } else {
-      buf = joinInline(buf, renderInline(c));
+      buf.push(c);
     }
   });
   flush();
