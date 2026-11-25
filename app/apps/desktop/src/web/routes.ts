@@ -1,0 +1,178 @@
+// Routing for the browser build (served by the Noam server on its own origin).
+// Pure: no DOM, no fetch, so every decision is unit-tested in Node.
+//
+//   /sign-in[?next=…]   signed out
+//   /v/:vault/n/:docId  one note (`:vault` is the vault's slug, or its id)
+//   /v/:vault           a vault; opens its first note
+//   /                   the last vault + note this person had open, else the first vault
+//
+// Signed-out access to any app route goes to /sign-in with `next` set, and the
+// server's `/app/after-sign-in` landing step brings the browser back there.
+
+export type WebRoute =
+  | { kind: "root" }
+  | { kind: "sign-in"; next: string | null }
+  | { kind: "vault"; vault: string }
+  | { kind: "note"; vault: string; docId: string }
+  | { kind: "unknown" };
+
+function decodeSegment(raw: string): string | null {
+  try {
+    const value = decodeURIComponent(raw);
+    return value === "" ? null : value;
+  } catch {
+    return null;
+  }
+}
+
+export function parseRoute(pathname: string, search = ""): WebRoute {
+  const path = pathname.replace(/\/+$/, "") || "/";
+  if (path === "/") return { kind: "root" };
+  if (path === "/sign-in") {
+    return { kind: "sign-in", next: safeNext(new URLSearchParams(search).get("next")) };
+  }
+  const parts = path.split("/").slice(1);
+  if (parts[0] !== "v") return { kind: "unknown" };
+  const vault = parts[1] !== undefined ? decodeSegment(parts[1]) : null;
+  if (!vault) return { kind: "unknown" };
+  if (parts.length === 2) return { kind: "vault", vault };
+  if (parts.length === 4 && parts[2] === "n") {
+    const docId = decodeSegment(parts[3]);
+    if (docId) return { kind: "note", vault, docId };
+  }
+  return { kind: "unknown" };
+}
+
+/**
+ * The client half of the server's `safeAppPath`: only a same-origin app path
+ * may ride along as `next`, never an absolute or protocol-relative URL.
+ */
+export function safeNext(raw: string | null | undefined): string | null {
+  if (typeof raw !== "string" || !raw.startsWith("/v/") || raw.startsWith("//")) return null;
+  if (/[\\\u0000-\u001f\u007f]/.test(raw)) return null;
+  return raw;
+}
+
+export function noteHref(vaultKey: string, docId: string): string {
+  return `/v/${encodeURIComponent(vaultKey)}/n/${encodeURIComponent(docId)}`;
+}
+
+export function signInHref(next: string | null): string {
+  const safe = safeNext(next);
+  return safe ? `/sign-in?next=${encodeURIComponent(safe)}` : "/sign-in";
+}
+
+/** The server's shared landing step; every sign-in method ends here. */
+export function landingHref(next: string | null): string {
+  const safe = safeNext(next);
+  return safe ? `/app/after-sign-in?next=${encodeURIComponent(safe)}` : "/app/after-sign-in";
+}
+
+export interface WebVault {
+  /** The note collection's id (`vaults.id`), the `vaultId` every route takes. */
+  id: string;
+  organizationId: string;
+  name: string;
+  /** The organization's slug, when known. Preferred in URLs. */
+  slug: string | null;
+}
+
+/** What a URL calls this vault: its slug when one is known, else its id. */
+export function vaultKey(vault: WebVault): string {
+  return vault.slug || vault.id;
+}
+
+/** Resolve a URL's `:vault` segment: an exact id first, then a slug. */
+export function findVault(vaults: readonly WebVault[], key: string): WebVault | null {
+  return vaults.find((v) => v.id === key) ?? vaults.find((v) => v.slug === key) ?? null;
+}
+
+/** The note a person last had open, kept per user in localStorage. */
+export interface LastLocation {
+  vaultId: string;
+  docId: string;
+}
+
+/** What to do with a route before any vault data is loaded. */
+export type EntryDecision =
+  | { action: "sign-in"; next: string | null }
+  | { action: "redirect"; to: string }
+  | { action: "workspace" };
+
+export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string): EntryDecision {
+  if (!signedIn) {
+    if (route.kind === "sign-in") return { action: "sign-in", next: route.next };
+    if (route.kind === "note" || route.kind === "vault") {
+      return { action: "redirect", to: signInHref(pathname) };
+    }
+    return { action: "redirect", to: "/sign-in" };
+  }
+  // Signed in: the sign-in page and unknown paths both mean "take me in".
+  if (route.kind === "sign-in") return { action: "redirect", to: route.next ?? "/" };
+  if (route.kind === "unknown") return { action: "redirect", to: "/" };
+  return { action: "workspace" };
+}
+
+/** Which vault (and maybe which note) a signed-in route opens. */
+export type LandingDecision =
+  | { action: "open"; vault: WebVault; docId: string | null }
+  | { action: "no-vaults" }
+  | { action: "not-found" };
+
+export function decideLanding(
+  route: WebRoute,
+  vaults: readonly WebVault[],
+  last: LastLocation | null,
+): LandingDecision {
+  if (vaults.length === 0) return { action: "no-vaults" };
+  if (route.kind === "note" || route.kind === "vault") {
+    const vault = findVault(vaults, route.vault);
+    if (!vault) return { action: "not-found" };
+    return { action: "open", vault, docId: route.kind === "note" ? route.docId : null };
+  }
+  // `/`: the last place, if that vault is still one of theirs.
+  const lastVault = last ? vaults.find((v) => v.id === last.vaultId) : undefined;
+  if (lastVault && last) return { action: "open", vault: lastVault, docId: last.docId };
+  return { action: "open", vault: vaults[0], docId: null };
+}
+
+/** Minimal Storage surface, so tests can pass a fake (or a throwing one). */
+export interface KeyValueStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+}
+
+const LAST_KEY_PREFIX = "noam.web.last:";
+
+export function readLastLocation(store: KeyValueStore | null, userId: string): LastLocation | null {
+  try {
+    const raw = store?.getItem(LAST_KEY_PREFIX + userId);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<LastLocation>;
+    if (typeof parsed.vaultId !== "string" || typeof parsed.docId !== "string") return null;
+    return { vaultId: parsed.vaultId, docId: parsed.docId };
+  } catch {
+    return null;
+  }
+}
+
+export function writeLastLocation(
+  store: KeyValueStore | null,
+  userId: string,
+  location: LastLocation,
+): void {
+  try {
+    store?.setItem(LAST_KEY_PREFIX + userId, JSON.stringify(location));
+  } catch {
+    /* private window or blocked storage: the landing just falls back to the first vault */
+  }
+}
+
+/** `window.localStorage`, or null where reading it throws. */
+export function browserStorage(): KeyValueStore | null {
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}

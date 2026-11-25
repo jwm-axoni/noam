@@ -614,6 +614,13 @@ export interface ApiClientOptions {
   fetchImpl?: FetchLike;
   /** Override the generated client instance id (tests). See `getClientId`. */
   clientId?: string;
+  /**
+   * The browser build (served by the server on its own origin) authenticates
+   * with Better Auth's HttpOnly session cookie, which `fetch` sends on its own
+   * for same-origin calls. There is no token to hold, so {@link getSession}
+   * must ask the server even with none. The desktop leaves this off.
+   */
+  cookieSession?: boolean;
 }
 
 /** Header carrying `ApiClient.getClientId()`; mirrors the server's ORIGIN_HEADER. */
@@ -637,6 +644,7 @@ export class ApiClient {
   private token: string | null;
   private readonly fetchImpl: FetchLike;
   private readonly clientId: string;
+  private readonly cookieSession: boolean;
 
   constructor(opts: ApiClientOptions = {}) {
     this.baseUrl = stripTrailingSlash(opts.baseUrl ?? DEFAULT_SERVER_URL);
@@ -645,6 +653,7 @@ export class ApiClient {
     const f = opts.fetchImpl ?? fetch;
     this.fetchImpl = f === fetch ? f.bind(globalThis) : f;
     this.clientId = opts.clientId ?? newClientId();
+    this.cookieSession = opts.cookieSession ?? false;
   }
 
   /**
@@ -980,7 +989,7 @@ export class ApiClient {
 
   /** Current session, or null if the token is missing/expired/revoked. */
   async getSession(): Promise<SessionInfo | null> {
-    if (!this.token) return null;
+    if (!this.token && !this.cookieSession) return null;
     try {
       const { data } = await this.request<{
         user: AuthUser;

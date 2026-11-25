@@ -1,0 +1,94 @@
+/* ============================================================
+   Browser build shell (src/web/): the full-page sign-in and the
+   sidebar + note layout. Everything visual comes from the shared tokens and
+   the existing auth / sidebar / tree / editor classes; this file only lays
+   them out for a page instead of a modal or the docked desktop workspace.
+   ============================================================ */
+
+/* ---- Sign-in (mockup A: one centred card on the app canvas) ---- */
+.web-sign-in {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-6) var(--sp-4);
+  background: var(--bg-app);
+}
+.web-sign-in-card.auth-dialog {
+  width: min(440px, 100%);
+  max-width: 100%;
+  box-shadow: none;
+}
+.web-sign-in-logo {
+  --wordmark-size: 48px;
+  display: inline-flex;
+}
+.web-sign-in-card .auth-title {
+  font-size: var(--fs-xl, 22px);
+}
+
+/* ---- Signed in: sidebar tree + one read-only note ---- */
+.web-workspace {
+  display: grid;
+  grid-template-columns: minmax(200px, 272px) minmax(0, 1fr);
+  height: 100%;
+}
+.web-sidebar {
+  overflow: hidden;
+}
+.web-sidebar .sidebar-header {
+  padding-top: var(--sp-4);
+}
+.web-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-bottom: var(--sp-4);
+}
+.web-tree .tree-row {
+  min-height: 30px;
+}
+.web-main {
+  min-height: 0;
+}
+.web-note {
+  height: 100%;
+  overflow-y: auto;
+  padding-top: var(--sp-8);
+}
+/* Same inset as the CodeMirror lines below it: `.cm-line` pads by
+   `--editor-pad-x`, a `ch`-based length, so the padding lives on a wrapper at
+   the document's font size (the title's own 2em would shrink every `ch`). */
+.web-note-head {
+  padding: 0 var(--editor-pad-x);
+  font-size: var(--type-document-size);
+}
+.web-note-title {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 2em;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-primary);
+}
+.web-note-message,
+.web-message {
+  color: var(--text-tertiary);
+  text-align: center;
+  padding: var(--sp-6);
+}
+.web-message {
+  min-height: 100%;
+  display: grid;
+  place-items: center;
+  background: var(--bg-app);
+}
+
+@media (max-width: 700px) {
+  .web-workspace {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .web-sidebar {
+    max-height: 40vh;
+  }
+}

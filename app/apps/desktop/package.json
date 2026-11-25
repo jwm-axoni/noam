@@ -9,6 +9,7 @@
     "build": "tsc && vite build",
     "build:web": "tsc && vite build --mode web",
     "smoke:web": "node scripts/web-smoke.mjs",
+    "e2e:web": "pnpm build:web && node scripts/web-e2e.mjs",
     "preview": "vite preview",
     "test": "vitest run",
     "tauri": "tauri"
@@ -74,6 +75,7 @@
     "@types/ws": "^8.18.1",
     "@vitejs/plugin-react": "^4.6.0",
     "jsdom": "^29.1.1",
+    "playwright": "1.63.0",
     "typescript": "catalog:",
     "vite": "^7.0.4",
     "vitest": "catalog:",

@@ -1,0 +1,333 @@
+import { useCallback, useEffect, useMemo, useState, type ReactElement } from "react";
+import { ApiClient, type SessionInfo } from "../lib/api";
+import "../App.css";
+import "../components/file-tree.css";
+import "./web.css";
+import { ReadOnlyNote } from "./ReadOnlyNote";
+import {
+  browserStorage,
+  decideEntry,
+  decideLanding,
+  noteHref,
+  parseRoute,
+  readLastLocation,
+  vaultKey,
+  writeLastLocation,
+  type WebRoute,
+  type WebVault,
+} from "./routes";
+import { ancestorPaths, findNote, firstNote, flattenNotes, loadTree, loadVaults, type WebTreeNode } from "./tree";
+import { WebSignIn } from "./WebSignIn";
+
+/**
+ * Root of the browser build (chosen in `main.tsx` when the platform seam says
+ * "web"). The desktop `App` stays untouched: it is built around a vault folder
+ * on disk, which a browser tab does not have. This shell reuses the shared
+ * pieces that do not need one: the `ApiClient` (cookie session), the
+ * CodeMirror editor factory in Reading mode, and the sidebar/tree/editor styles.
+ *
+ * Desktop-only controls (Choose folder / Open by path, Reveal in Finder, local
+ * agents, GitHub sync, the updater) are simply not part of this shell.
+ */
+
+interface Location {
+  pathname: string;
+  search: string;
+}
+
+function currentLocation(): Location {
+  return { pathname: window.location.pathname, search: window.location.search };
+}
+
+export function WebApp() {
+  const api = useMemo(() => new ApiClient({ baseUrl: window.location.origin, cookieSession: true }), []);
+  const [session, setSession] = useState<SessionInfo | null | undefined>(undefined);
+  const [location, setLocation] = useState<Location>(currentLocation);
+
+  const navigate = useCallback((to: string, replace = false) => {
+    if (replace) window.history.replaceState(null, "", to);
+    else window.history.pushState(null, "", to);
+    setLocation(currentLocation());
+  }, []);
+
+  useEffect(() => {
+    const onPop = () => setLocation(currentLocation());
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .getSession()
+      .catch(() => null)
+      .then((s) => {
+        if (!cancelled) setSession(s);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
+  const route = useMemo(() => parseRoute(location.pathname, location.search), [location]);
+  const entry = session === undefined ? null : decideEntry(route, session != null, location.pathname);
+
+  useEffect(() => {
+    if (entry?.action === "redirect") navigate(entry.to, true);
+  }, [entry?.action, entry?.action === "redirect" ? entry.to : null, navigate]);
+
+  if (!entry || entry.action === "redirect") return <div className="booting">Loading…</div>;
+  if (entry.action === "sign-in") return <WebSignIn api={api} next={entry.next} />;
+  return <WebWorkspace api={api} session={session!} route={route} navigate={navigate} />;
+}
+
+type Landing =
+  | { status: "loading" }
+  | { status: "no-vaults" }
+  | { status: "not-found" }
+  | { status: "error"; message: string }
+  | { status: "open"; vault: WebVault; tree: WebTreeNode[] };
+
+function WebWorkspace({
+  api,
+  session,
+  route,
+  navigate,
+}: {
+  api: ApiClient;
+  session: SessionInfo;
+  route: WebRoute;
+  navigate: (to: string, replace?: boolean) => void;
+}) {
+  const userId = session.user.id;
+  const [vaults, setVaults] = useState<WebVault[] | null>(null);
+  const [landing, setLanding] = useState<Landing>({ status: "loading" });
+  const [vaultsError, setVaultsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    loadVaults(api).then(
+      (v) => !cancelled && setVaults(v),
+      (e) => !cancelled && setVaultsError(e instanceof Error ? e.message : String(e)),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api]);
+
+  const decision = useMemo(
+    () => (vaults ? decideLanding(route, vaults, readLastLocation(browserStorage(), userId)) : null),
+    [vaults, route, userId],
+  );
+  const openVaultId = decision?.action === "open" ? decision.vault.id : null;
+  const wantedDocId = decision?.action === "open" ? decision.docId : null;
+
+  // Load the tree whenever the vault changes (not on every note click).
+  useEffect(() => {
+    if (!decision) return;
+    if (decision.action !== "open") {
+      setLanding({ status: decision.action });
+      return;
+    }
+    const vault = decision.vault;
+    let cancelled = false;
+    setLanding((prev) => (prev.status === "open" && prev.vault.id === vault.id ? prev : { status: "loading" }));
+    loadTree(api, vault.id).then(
+      (tree) => !cancelled && setLanding({ status: "open", vault, tree }),
+      (e) => !cancelled && setLanding({ status: "error", message: e instanceof Error ? e.message : String(e) }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, openVaultId, decision?.action]);
+
+  const open = landing.status === "open" ? landing : null;
+  const note = open && wantedDocId ? findNote(open.tree, wantedDocId) : null;
+
+  // A vault with no note in the URL (or a stale last note): show its first one.
+  useEffect(() => {
+    if (!open || open.vault.id !== openVaultId) return;
+    if (wantedDocId && note) return;
+    const first = firstNote(open.tree);
+    if (first) navigate(noteHref(vaultKey(open.vault), first.docId), true);
+  }, [open, openVaultId, wantedDocId, note, navigate]);
+
+  // Remember where this person is, so `/` brings them back here next time.
+  useEffect(() => {
+    if (open && note) writeLastLocation(browserStorage(), userId, { vaultId: open.vault.id, docId: note.docId });
+  }, [open, note, userId]);
+
+  // The URL always names the open note, the way links to it do (the vault's
+  // slug when known): `/` and `/v/<id>/…` are replaced by the canonical form.
+  useEffect(() => {
+    if (!open || !note) return;
+    const canonical = noteHref(vaultKey(open.vault), note.docId);
+    if (window.location.pathname !== canonical) navigate(canonical, true);
+  }, [open, note, route, navigate]);
+
+  if (vaultsError) return <WorkspaceMessage text={`Couldn't load your vaults: ${vaultsError}`} />;
+  if (landing.status === "loading") return <div className="booting">Loading…</div>;
+  if (landing.status === "no-vaults") {
+    return <WorkspaceMessage text="You're not a member of any vault yet. Ask a teammate to invite you." />;
+  }
+  if (landing.status === "not-found") return <WorkspaceMessage text="That vault isn't one of yours." />;
+  if (landing.status === "error") return <WorkspaceMessage text={`Couldn't load this vault: ${landing.message}`} />;
+
+  const { vault, tree } = landing;
+  const notes = flattenNotes(tree);
+  return (
+    <div className="app-shell">
+      <div className="app web-workspace">
+        <aside className="sidebar web-sidebar" aria-label="Notes">
+          <div className="sidebar-header">
+            <div className="sidebar-header-main">
+              <span className="vault-name" title={vault.name}>
+                {vault.name}
+              </span>
+            </div>
+          </div>
+          <WebTree
+            nodes={tree}
+            selectedDocId={note?.docId ?? null}
+            onOpen={(docId) => navigate(noteHref(vaultKey(vault), docId))}
+          />
+        </aside>
+        <main className="main web-main">
+          <div className="editor-wrap">
+            {note ? (
+              <ReadOnlyNote
+                key={note.docId}
+                api={api}
+                vaultId={vault.id}
+                docId={note.docId}
+                title={note.label}
+                path={note.path}
+                notes={notes}
+                onOpenNote={(docId) => navigate(noteHref(vaultKey(vault), docId))}
+              />
+            ) : wantedDocId && firstNote(tree) ? null : (
+              <div className="editor-empty">
+                <p>{wantedDocId ? "This note isn't available." : "This vault has no notes yet."}</p>
+              </div>
+            )}
+          </div>
+        </main>
+      </div>
+    </div>
+  );
+}
+
+function WorkspaceMessage({ text }: { text: string }) {
+  return (
+    <div className="web-message" role="status">
+      <p>{text}</p>
+    </div>
+  );
+}
+
+const ICON_NOTE = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
+    <path d="M14 3v5h5" />
+  </svg>
+);
+const ICON_FOLDER = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+  </svg>
+);
+
+function WebTree({
+  nodes,
+  selectedDocId,
+  onOpen,
+}: {
+  nodes: WebTreeNode[];
+  selectedDocId: string | null;
+  onOpen: (docId: string) => void;
+}) {
+  const selectedPath = useMemo(() => {
+    if (!selectedDocId) return null;
+    return findNote(nodes, selectedDocId)?.path ?? null;
+  }, [nodes, selectedDocId]);
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
+
+  // Opening a note inside a collapsed folder expands its ancestors.
+  useEffect(() => {
+    if (!selectedPath) return;
+    const ancestors = ancestorPaths(selectedPath);
+    setCollapsed((prev) => {
+      if (!ancestors.some((p) => prev.has(p))) return prev;
+      const next = new Set(prev);
+      for (const p of ancestors) next.delete(p);
+      return next;
+    });
+  }, [selectedPath]);
+
+  const rows: ReactElement[] = [];
+  const walk = (list: WebTreeNode[], depth: number) => {
+    for (const node of list) {
+      const indent = { paddingLeft: 12 + depth * 16 };
+      if (node.kind === "folder") {
+        const isOpen = !collapsed.has(node.path);
+        rows.push(
+          <div
+            key={`d:${node.path}`}
+            className="tree-row is-dir"
+            style={indent}
+            role="treeitem"
+            aria-expanded={isOpen}
+            tabIndex={0}
+            onClick={() =>
+              setCollapsed((prev) => {
+                const next = new Set(prev);
+                if (next.has(node.path)) next.delete(node.path);
+                else next.add(node.path);
+                return next;
+              })
+            }
+          >
+            <span className="tree-glyph" aria-hidden="true">
+              {ICON_FOLDER}
+            </span>
+            <span className="tree-label">{node.label}</span>
+          </div>,
+        );
+        if (isOpen) walk(node.children, depth + 1);
+      } else {
+        const selected = node.docId === selectedDocId;
+        rows.push(
+          <div
+            key={`n:${node.docId}`}
+            className={`tree-row${selected ? " selected" : ""}`}
+            style={indent}
+            role="treeitem"
+            aria-selected={selected}
+            data-doc-id={node.docId}
+            title={node.path}
+            tabIndex={0}
+            onClick={() => onOpen(node.docId)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onOpen(node.docId);
+              }
+            }}
+          >
+            <span className="tree-glyph" aria-hidden="true">
+              {ICON_NOTE}
+            </span>
+            <span className="tree-label">{node.label}</span>
+          </div>,
+        );
+      }
+    }
+  };
+  walk(nodes, 0);
+
+  return (
+    <div className="web-tree" role="tree" aria-label="Notes">
+      {rows}
+    </div>
+  );
+}

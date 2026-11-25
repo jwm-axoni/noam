@@ -28,6 +28,7 @@ import { PolarBillingProvider } from "../billing/polar.js";
 import type { BillingProvider } from "../billing/provider.js";
 import type { DocWriter } from "../mcp/doc-writer.js";
 import { createMcpAudit, type McpAudit } from "../audit/mcp-audit.js";
+import { createWebAppRoutes } from "./web-app.js";
 
 export interface AppDeps extends ShareDeps {
   /** Server-side note writer for the MCP tools (backed by the sync server). */
@@ -83,6 +84,11 @@ export interface AppDeps extends ShareDeps {
    * Postgres-backed `createMcpAudit()`; tests inject a fake or a tighter budget.
    */
   mcpAudit?: McpAudit;
+  /**
+   * Directory of the built browser app to serve on this origin. Defaults to
+   * `WEB_APP_DIR` (`config.webAppDir`); `null` turns it off. Tests pass a temp dir.
+   */
+  webAppDir?: string | null;
 }
 
 /**
@@ -129,6 +135,8 @@ function allowedOrigins(): string[] {
  *  - /forgot-password, /reset-password, /email-verified, /invite/:id → account pages
  *  - /api/vaults/:id/graph, /api/vaults/:id/search → note index (links+vectors)
  *  - /api/mcp → Model Context Protocol endpoint (AI clients); /api/mcp/tokens → token mgmt
+ *  - /app/after-sign-in → the shared "session exists, go into the app" landing step
+ *  - /, /sign-in, /v/* + static files → the browser app (WEB_APP_DIR), mounted LAST
  */
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
@@ -262,6 +270,15 @@ export function createApp(deps: AppDeps): Hono {
       disconnectParticipant: deps.disconnectParticipant,
       onParticipantGone: deps.onParticipantGone,
       audit: deps.mcpAudit ?? createMcpAudit(),
+    }),
+  );
+
+  // Last on purpose: Hono answers with the first route that responds, so the
+  // web app's catch-all static handler can never shadow anything above.
+  app.route(
+    "/",
+    createWebAppRoutes({
+      dir: deps.webAppDir === undefined ? config.webAppDir : deps.webAppDir,
     }),
   );
 

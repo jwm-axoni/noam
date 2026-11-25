@@ -153,6 +153,13 @@ export const config = {
   googleClientId: optional("GOOGLE_CLIENT_ID"),
   googleClientSecret: optional("GOOGLE_CLIENT_SECRET"),
   /**
+   * The built browser app (`app/apps/desktop/dist-web`, from
+   * `pnpm --filter desktop build:web`). Set ⇒ the HTTP server also serves it
+   * on the same origin (static assets + an SPA fallback for `/`, `/sign-in`
+   * and `/v/*`; see `http/web-app.ts`). Unset ⇒ no web app is served.
+   */
+  webAppDir: optional("WEB_APP_DIR"),
+  /**
    * URL scheme of the desktop app this server's pages bounce into (`/open/*`,
    * `/invite/:id`, `/email-verified`, `/reset-password`). The released app
    * registers `thread`; the Staging app registers `noam-staging`, so a staging
