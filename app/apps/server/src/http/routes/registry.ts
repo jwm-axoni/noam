@@ -25,6 +25,7 @@ import {
   resolveParentFolder,
 } from "../../registry/tree-ops.js";
 import { getSession } from "../session.js";
+import { hiddenNotesAmong } from "../../registry/note-kinds.js";
 import { egressBody, managedMoveCheck } from "../../egress/policy.js";
 
 /** Client-supplied doc ids are UUIDs in practice; anything longer is refused (keys and logs embed them). */
@@ -872,8 +873,17 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     // Ids only, no path or title: this is the signal that lets a client delete a
     // local file, so it carries the minimum that can justify that.
     const tombstones = await listDeletedReadableDocsInVault(session.userId, vaultId);
+    const visible = rows.filter((n) => readable.has(n.id));
+    // Scaffolding notes (`noam_kind: index` / `folder-presentation`,
+    // `registry/note-kinds.ts`) stay IN the list, because the desktop registry
+    // reconciles against it and must still sync them. They are flagged
+    // `hidden: true` so a browsing UI (the web folder tree) can leave them out.
+    const hidden = await hiddenNotesAmong(
+      visible.map((n) => n.id),
+      vaultId,
+    );
     return c.json({
-      notes: rows.filter((n) => readable.has(n.id)),
+      notes: visible.map((n) => (hidden.has(n.id) ? { ...n, hidden: true } : n)),
       tombstones: [...tombstones],
     });
   });

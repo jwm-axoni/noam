@@ -492,7 +492,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
   `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts
-  and What's new — never by filename, since real notes may start with "_". Needs review still lists
+  and What's new, and `GET /api/notes` (the registry pull, which must keep them for desktop sync) flags them `hidden: true` for the web folder tree — never by filename, since real notes may start with "_". Needs review still lists
   them when governance flags them. A demo vault seeded before the marker keeps unmarked index pages
   until it is re-seeded (`pnpm run seed:demo:reset`). Proofs: `tests/sidebar-lists.test.ts`.
 - **Groups, departments and SCIM** (migration 030; `groups/store.ts`, `scim/`, `http/routes/scim.ts`).

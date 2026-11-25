@@ -487,6 +487,16 @@ describe("sidebar lists", () => {
       expect(recent).not.toContain(idx);
       expect(recent).toContain(underscore);
 
+      // The registry pull keeps every note (the desktop must still sync them) but
+      // flags the scaffolding ones so the web folder tree can leave them out.
+      const pull = await get(f.alice, `/notes?vaultId=${f.vault}`);
+      expect(pull.status).toBe(200);
+      const byId = new Map(pull.body.notes.map((r: any) => [r.id, r]));
+      expect((byId.get(idx) as any)?.hidden).toBe(true);
+      expect((byId.get(f.notes.companion) as any)?.hidden).toBe(true);
+      expect((byId.get(underscore) as any)?.hidden).toBeUndefined();
+      expect((byId.get(f.notes.spec) as any)?.hidden).toBeUndefined();
+
       const feed = await get(f.alice, `/orgs/${f.org}/whats-new?limit=50`);
       expect(feed.status).toBe(200);
       const feedIds = feed.body.items.map((i: any) => i.docId);
