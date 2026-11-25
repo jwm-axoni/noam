@@ -69,6 +69,14 @@ describe("registry structure sync", () => {
     expect(changed()).toEqual([vault, vault]);
   });
 
+  it("refuses a client-supplied docId longer than 128 characters", async () => {
+    const long = await req(owner, "POST", "/api/notes", { vaultId: vault, relPath: "long.md", docId: "x".repeat(129) });
+    expect(long.status).toBe(400);
+    expect(((await long.json()) as { code: string }).code).toBe("invalid_doc_id");
+    const ok = await req(owner, "POST", "/api/notes", { vaultId: vault, relPath: "ok.md", docId: "y".repeat(128) });
+    expect(ok.status).toBe(201);
+  });
+
   it("registering a path that already has a live note ADOPTS it — even under a different doc_id", async () => {
     await seedFolder(vault, null, "Daily", "Daily");
     const first = await req(owner, "POST", "/api/notes", {
