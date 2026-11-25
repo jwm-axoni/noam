@@ -95,10 +95,12 @@ export function looksLikeCodeHtml(html: string): boolean {
   // Only the OUTERMOST element counts, and only `white-space: pre` itself:
   // Google Docs puts `pre-wrap` on every span, and an article that merely
   // contains a <pre> code block is still an article.
-  const m = /^\s*(?:<meta[^>]*>\s*)*(?:<!--StartFragment-->\s*)?<(pre|div|code)\b([^>]*)>/i.exec(html);
-  if (!m) return false;
-  if (m[1].toLowerCase() === "pre") return true;
-  return /white-space\s*:\s*pre\s*(;|["']|$)/i.test(m[2]);
+  // A bare <pre> is NOT counted: a code block copied from a web page goes to
+  // the converter, which fences it. Windows Chromium wraps the fragment in
+  // <html><body><!--StartFragment-->, so skip any such preamble first.
+  const body = html.replace(/^(?:\s+|<!--[\s\S]*?-->|<\/?(?:html|body)\b[^>]*>|<head\b[\s\S]*?<\/head>|<meta\b[^>]*>)*/i, "");
+  const m = /^<(div|code)\b([^>]*)>/i.exec(body);
+  return !!m && /white-space\s*:\s*pre\s*(;|["']|$)/i.test(m[2]);
 }
 
 /** Does this text/html carry real document structure (headings, lists,
@@ -135,6 +137,17 @@ export function reflowHardWraps(plain: string): string | null {
   if (filled.filter(recordLike).length * 2 >= filled.length) return null;
   const width = Math.max(...filled.map((l) => l.length));
   if (width < 40) return null;
+
+  // Evidence the source hard-wrapped at a fixed width: a word split by a
+  // hyphen at a line end, or at least three lines filling most of the width…
+  // Without it (terminal output, URLs, a short note, a poem) leave the text be.
+  const hyphenSplit = lines.some((l, i) => /[a-z]-$/i.test(l.trim()) && /^[a-z]/.test(lines[i + 1]?.trim() ?? ""));
+  const fullLines = filled.filter((l) => l.length >= width * 0.85).length;
+  // …and a sentence visibly carried over: a full line followed by a line
+  // that starts lowercase. A note typed one sentence per line never has it.
+  const carried = lines.some((l, i) => l.trim().length >= width * 0.85 && /^[a-z]/.test(lines[i + 1]?.trim() ?? ""));
+  if (!hyphenSplit && (fullLines < 3 || !carried)) return null;
+  if (filled.some((l) => /^\s*(\$|>|#|https?:\/\/)/.test(l))) return null;
 
   const wraps = (line: string, next: string) =>
     line.length >= width * 0.6 && (/^[a-z(]/.test(next) || !SENTENCE_END_RE.test(line));
@@ -184,6 +197,9 @@ class PasteLifetime {
   /** Bumped by every paste, so a fallback clipboard read still in flight
    *  never inserts on top of a paste the browser delivered after all. */
   pasteSeq = 0;
+  /** After the fallback inserted, a late browser paste for the same keypress
+   *  is dropped until this time. */
+  swallowUntil = 0;
 
   update(update: ViewUpdate) {
     if (update.startState.readOnly !== update.state.readOnly) {
@@ -279,8 +295,13 @@ export function smartPaste(save: SaveAttachment | undefined) {
             // A real paste arrived meanwhile (it was handled as plain text,
             // since the window is still open): don't insert a second copy.
             if (lifetime.pasteSeq !== seq) return;
+            if (text && lifetime.alive && !view.state.readOnly) {
+              insertLiteral(view, text);
+              // If the browser's own paste for this keypress shows up late,
+              // swallow it rather than inserting a second copy.
+              lifetime.swallowUntil = lifetime.plainUntil;
+            }
             lifetime.plainUntil = 0;
-            if (text && lifetime.alive && !view.state.readOnly) insertLiteral(view, text);
           })
           .catch(() => {
             /* clipboard read refused: nothing to paste */
@@ -293,6 +314,11 @@ export function smartPaste(save: SaveAttachment | undefined) {
       if (view.state.readOnly) return false;
       const data = event.clipboardData;
       const lifetime = view.plugin(lifetimePlugin);
+      if (lifetime && lifetime.swallowUntil > Date.now()) {
+        lifetime.swallowUntil = 0;
+        event.preventDefault();
+        return true;
+      }
       const plainOnly = !!lifetime && lifetime.plainUntil > Date.now();
       if (lifetime) {
         lifetime.pasteSeq++;

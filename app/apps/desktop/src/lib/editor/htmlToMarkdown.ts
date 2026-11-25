@@ -38,7 +38,19 @@ function emphasize(inner: string, marker: string): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
   if (!m || !m[2]) return inner;
   // Already wrapped in this marker (<b><span style="font-weight:700">): once.
-  if (m[2].startsWith(marker) && m[2].endsWith(marker) && m[2].length > marker.length * 2) return inner;
+  // Bold or strike inside bold/strike: drop the inner markers and wrap the
+  // whole run once (`<b><b>a</b> and b</b>` → `**a and b**`).
+  if (marker !== "*" && m[2].includes(marker)) {
+    return `${m[1]}${marker}${m[2].split(marker).join("")}${marker}${m[3]}`;
+  }
+  // Exact delimiter only: `**x**` is not "already italic" for marker `*`.
+  const t = m[2];
+  const c = marker[0];
+  const exact =
+    t.length > marker.length * 2 &&
+    t.startsWith(marker) && t[marker.length] !== c &&
+    t.endsWith(marker) && t[t.length - marker.length - 1] !== c;
+  if (exact) return inner;
   return `${m[1]}${marker}${m[2]}${marker}${m[3]}`;
 }
 
@@ -192,9 +204,11 @@ function renderTable(table: Element): string {
   if (!rows.length) return "";
   const cellsOf = (tr: Element) =>
     Array.from(tr.querySelectorAll("th,td")).map((c) =>
+      // Inline runs keep their adjacency (`<span>12</span><span>34</span>` is
+      // 1234); only block children (a cell's paragraphs) get a space between.
       Array.from(c.childNodes)
-        .map((n) => inline(n))
-        .join(" ")
+        .map((n) => (isElement(n) && BLOCK_TAGS.has(n.tagName) ? ` ${inline(n)} ` : inline(n)))
+        .join("")
         .replace(/\|/g, "\\|")
         .replace(/\s*\n\s*/g, " ")
         .replace(/ {2,}/g, " ")

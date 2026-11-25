@@ -264,8 +264,16 @@ describe("round 1 review cases", () => {
     expect(view.state.doc.toString()).toBe("PLAIN");
   });
 
+  it("table cells keep split inline runs together and space out paragraphs", () => {
+    expect(htmlClipboardToMarkdown("<table><tr><th>A</th><th>B</th></tr><tr><td><span>12</span><span>34</span></td><td><p>one</p><p>two</p></td></tr></table>")).toBe(
+      "| A | B |\n| --- | --- |\n| 1234 | one two |",
+    );
+  });
+
   it("nested bold is marked once", () => {
     expect(htmlClipboardToMarkdown('<p><b><span style="font-weight:700">x</span></b> y</p>')).toBe("**x** y");
+    expect(htmlClipboardToMarkdown("<p><em><strong>important</strong></em></p>")).toBe("***important***");
+    expect(htmlClipboardToMarkdown("<p><i><span style=\"font-style:italic\">it</span></i></p>")).toBe("*it*");
   });
 
   it("Word: continuation text, separate lists, deep start and start numbers", () => {
@@ -280,5 +288,34 @@ describe("round 1 review cases", () => {
     expect(inCodeBlock(view.state, 11)).toBe(true);
     const open = mount("```js\na\n~~~", 0);
     expect(inCodeBlock(open.state, open.state.doc.length)).toBe(true);
+  });
+});
+
+describe("round 2 review cases", () => {
+  it("Windows Chromium's <html><body> preamble still reads as code-editor HTML; a bare <pre> does not", () => {
+    expect(looksLikeCodeHtml(`<html>\r\n<body>\r\n<!--StartFragment--><meta charset='utf-8'><div style="white-space:pre;"><div>x</div></div>`)).toBe(true);
+    expect(looksLikeCodeHtml(`<meta charset='utf-8'><pre class="highlight"><code>#include x</code></pre>`)).toBe(false);
+    expect(htmlClipboardToMarkdown(`<pre class="highlight"><code># comment\nint x;</code></pre>`)).toBe("```\n# comment\nint x;\n```");
+  });
+
+  it("does not reflow terminal commands, URL lists, short notes or poems", () => {
+    const cmds = "$ git commit -m \"editor paste fixes for the review round\"\n$ git push -u origin claude/project-thread-branch-name\n$ gh pr create --fill --base main --head that-branch";
+    const urls = "https://example.com/a/very/long/path/that/goes/on/and/on\nhttps://example.com/another/long/path/that/goes/on/too\nhttps://example.com/third/long/path/that/keeps/going/on";
+    const note = "Hey team, sharing the doc for next quarter planning work\nI will review the open comments before Friday afternoon\nLet me know if anything is missing from the plan";
+    for (const t of [cmds, urls, note]) expect(reflowHardWraps(t)).toBeNull();
+  });
+
+  it("Mod-Shift-V: a browser paste arriving after the fallback inserted is swallowed", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, "clipboard", { value: { readText: async () => "PLAIN" }, configurable: true });
+    const view = mount("", 0);
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "V", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(100);
+    paste(view, { "text/plain": "PLAIN", "text/html": "<h1>PLAIN</h1>" });
+    expect(view.state.doc.toString()).toBe("PLAIN");
+  });
+
+  it("bold inside bold is one bold run", () => {
+    expect(htmlClipboardToMarkdown("<p><b><b>a</b> and <b>b</b></b></p>")).toBe("**a and b**");
   });
 });
