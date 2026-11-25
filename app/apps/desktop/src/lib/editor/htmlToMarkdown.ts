@@ -109,10 +109,26 @@ function applyBlockMarks(text: string): string {
   return out;
 }
 
+/** An inline rendering, plus the emphasis markers the converter itself
+ *  wrapped it in (null for text, or when nothing was wrapped). */
+interface Piece {
+  text: string;
+  /** Marks the converter opened at the very start of `text`. */
+  open: Mark | null;
+  /** Marks the converter closed at the very end of `text`. */
+  close: Mark | null;
+}
+type Mark = { key: string; open: string; close: string };
+const EMPTY: Piece = { text: "", open: null, close: null };
+
 /** Render the inline (character-level) content of a node to Markdown. */
 function inline(node: Node): string {
-  if (isText(node)) return collapse(node.data);
-  if (!isElement(node)) return "";
+  return renderInline(node).text;
+}
+
+function renderInline(node: Node): Piece {
+  if (isText(node)) return { text: collapse(node.data), open: null, close: null };
+  if (!isElement(node)) return EMPTY;
 
   const tag = node.tagName;
   const style = styleOf(node);
@@ -132,13 +148,20 @@ function inline(node: Node): string {
     if (italic) openMarks.italic--;
     if (strike) openMarks.strike--;
   }
-  const marked = (text: string) => {
+  const open = `${bold ? "**" : ""}${italic ? "*" : ""}${strike ? "~~" : ""}`;
+  const close = `${strike ? "~~" : ""}${italic ? "*" : ""}${bold ? "**" : ""}`;
+  const marked = (text: string): Piece => {
     let out = text;
     if (strike) out = emphasize(out, "~~");
     if (italic) out = emphasize(out, "*");
     if (bold) out = emphasize(out, "**");
-    return out;
+    // Only a run wrapped edge to edge (no outer spaces) can merge with a
+    // neighbour wrapped in the same marks.
+    const wrapped = !!open && out !== text && out.startsWith(open) && out.endsWith(close);
+    const mark = wrapped ? { key: open, open, close } : null;
+    return { text: out, open: mark, close: mark };
   };
+  const plain = (text: string): Piece => ({ text, open: null, close: null });
 
   switch (tag) {
     case "STRONG":
@@ -153,9 +176,9 @@ function inline(node: Node): string {
     case "KBD":
     case "SAMP":
       // Inline code: raw text, never re-processed (so `**` inside stays literal).
-      return `\`${(node.textContent ?? "").replace(/\s+/g, " ").trim()}\``;
+      return plain(`\`${(node.textContent ?? "").replace(/\s+/g, " ").trim()}\``);
     case "BR":
-      return "  \n";
+      return plain("  \n");
     case "A": {
       const href = safeUrl(node.getAttribute("href"));
       const text = kids.trim() || href || "";
@@ -164,7 +187,7 @@ function inline(node: Node): string {
     case "IMG": {
       const src = safeUrl(node.getAttribute("src"));
       const alt = (node.getAttribute("alt") ?? "").trim();
-      return src ? `![${alt}](${src})` : "";
+      return plain(src ? `![${alt}](${src})` : "");
     }
     default:
       // Rich editors (Google Docs, Word) carry emphasis as inline styles on
@@ -174,32 +197,33 @@ function inline(node: Node): string {
 }
 
 /**
- * Join two adjacent inline renderings. When both came from elements and the
- * first closes with exactly the marker the second opens with (`**wo**` +
- * `**rd**`, which Google Docs makes when a colour changes mid-word), the two
- * runs merge into one (`**word**`): glued, `**wo****rd**` parses as one bold
- * run with a literal `****` inside. Anything else joins as it is, so a word
- * whose formatting changes mid-word (`**Hel***lo*`) never gains a space.
+ * Join two adjacent inline renderings. When the converter wrapped both in the
+ * same marks (`**wo**` + `**rd**`, which Google Docs makes when a colour
+ * changes mid-word), the two runs merge into one (`**word**`): glued,
+ * `**wo****rd**` parses as one bold run with a literal `****` inside. The
+ * decision is made on the markers the converter added, never on the text, so
+ * a literal `**kwargs` or `2*` is never touched. Anything else joins as it is,
+ * so a word whose formatting changes mid-word (`**Hel***lo*`) stays whole.
  */
-function joinInline(acc: string, piece: string, bothElements: boolean): string {
-  if (bothElements) {
-    const end = /([*]+|~~)$/.exec(acc)?.[1];
-    if (end && piece.startsWith(end) && !piece.startsWith(end + end[0])) {
-      return acc.slice(0, -end.length) + piece.slice(end.length);
-    }
-  }
-  return acc + piece;
+function joinInline(acc: Piece, piece: Piece): Piece {
+  if (!acc.text) return piece;
+  if (!piece.text) return acc;
+  const a = acc.close;
+  const b = piece.open;
+  const text =
+    a && b && a.key === b.key
+      ? acc.text.slice(0, -a.close.length) + piece.text.slice(b.open.length)
+      : acc.text + piece.text;
+  return { text, open: acc.open, close: piece.close };
 }
 
 /** Concatenate the inline rendering of a node's children. */
 function childrenInline(el: Element): string {
-  let out = "";
-  let prevElement = false;
+  let out: Piece = EMPTY;
   el.childNodes.forEach((c) => {
-    out = joinInline(out, inline(c), prevElement && isElement(c));
-    prevElement = isElement(c);
+    out = joinInline(out, renderInline(c));
   });
-  return out;
+  return out.text;
 }
 
 /** Prefix every line of `text` with `prefix` (first line included). */
@@ -229,12 +253,13 @@ function renderList(list: Element, depth: number): string {
     // The item's loose inline text, which gets the marks of a wrapper around
     // the whole list (`<b><ul><li>…</li></ul></b>`); its block children
     // (an `<li><p>`) get them through their own renderer.
-    let run = "";
+    let piece: Piece = EMPTY;
     const flushRun = () => {
+      const run = piece.text;
       const t = run.trim();
       if (t) ownParts.push(run.replace(t, applyBlockMarks(t)));
       else if (run) ownParts.push(run);
-      run = "";
+      piece = EMPTY;
     };
     Array.from(li.childNodes).forEach((c) => {
       if (isElement(c) && (c.tagName === "UL" || c.tagName === "OL")) {
@@ -244,7 +269,7 @@ function renderList(list: Element, depth: number): string {
         flushRun();
         ownParts.push(...renderBlock(c, depth));
       } else {
-        run += inline(c);
+        piece = joinInline(piece, renderInline(c));
       }
     });
     flushRun();
@@ -271,13 +296,10 @@ function renderTable(table: Element): string {
       // Inline runs keep their adjacency (`<span>12</span><span>34</span>` is
       // 1234); only block children (a cell's paragraphs) get a space between.
       Array.from(c.childNodes)
-        .reduce<{ text: string; prevElement: boolean }>(
-          (acc, n) => {
-            const block = isElement(n) && BLOCK_TAGS.has(n.tagName);
-            const piece = block ? ` ${inline(n)} ` : inline(n);
-            return { text: joinInline(acc.text, piece, !block && acc.prevElement && isElement(n)), prevElement: !block && isElement(n) };
-          },
-          { text: "", prevElement: false },
+        .reduce<Piece>(
+          (acc, n) =>
+            joinInline(acc, isElement(n) && BLOCK_TAGS.has(n.tagName) ? { text: ` ${inline(n)} `, open: null, close: null } : renderInline(n)),
+          EMPTY,
         ).text
         .trim()
         // A wrapper around the whole table marks every cell.

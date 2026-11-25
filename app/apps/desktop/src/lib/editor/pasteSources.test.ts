@@ -352,6 +352,17 @@ describe("follow-up edge cases", () => {
     expect(htmlClipboardToMarkdown('<b style="font-weight:normal"><p>Plain</p></b>')).toBe("Plain");
   });
 
+  it("never merges or drops literal asterisks and tildes at a run's edge", () => {
+    expect(htmlClipboardToMarkdown("<p><span>2*</span><span>*3</span></p>")).toBe("2**3");
+    expect(htmlClipboardToMarkdown("<p><span>f(**</span><span>**kw)</span></p>")).toBe("f(****kw)");
+    expect(htmlClipboardToMarkdown("<p><b>a</b><span>**kwargs</span></p>")).toBe("**a****kwargs");
+    expect(htmlClipboardToMarkdown("<p><span>x*</span><i>y</i></p>")).toBe("x**y*");
+    expect(htmlClipboardToMarkdown("<p><s>a</s><span>~~b</span></p>")).toBe("~~a~~~~b");
+    expect(htmlClipboardToMarkdown("<p>x <b>wo</b><b>rd</b> y</p>")).toBe("x **word** y");
+    expect(htmlClipboardToMarkdown("<ul><li><b>a</b><b>b</b></li></ul>")).toBe("- **ab**");
+    expect(htmlClipboardToMarkdown("<p><b>a</b> <b>b</b></p>")).toBe("**a** **b**");
+  });
+
   it("a wrapper around a list, table or heading keeps the marks inside it", () => {
     expect(htmlClipboardToMarkdown("<b><ul><li><b>Bold item</b></li></ul></b>")).toBe("- **Bold item**");
     expect(htmlClipboardToMarkdown("<b><ul><li>plain item</li></ul></b>")).toBe("- **plain item**");
