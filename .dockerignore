@@ -2,6 +2,7 @@
 **/node_modules/
 **/dist/
 **/dist-ssr/
+**/dist-web/
 
 # Rust build artifacts (multi-GB, never needed to build the server image)
 **/target/

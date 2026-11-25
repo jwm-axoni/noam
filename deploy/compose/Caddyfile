@@ -1,0 +1,9 @@
+# TLS front door for the Compose bundle (`docker compose --profile tls up -d`).
+# NOAM_DOMAIN comes from .env; BETTER_AUTH_URL must be https://<NOAM_DOMAIN>.
+{$NOAM_DOMAIN} {
+	encode zstd gzip
+	# One upstream for everything: the API, the browser app, and the two
+	# WebSocket paths (/sync, /vault-sync). Caddy proxies WebSockets with no
+	# extra config and does not time out idle ones.
+	reverse_proxy server:3010
+}

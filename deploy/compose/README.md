@@ -1,4 +1,4 @@
-# Self-host the Noam server with Docker Compose
+# Self-host Noam with Docker Compose
 
 One command, one machine you control, no vendor account. Noam is free and
 self-hosted only — there is no managed option. If you'd rather not manage
@@ -11,8 +11,16 @@ cp .env.example .env          # fill in POSTGRES_PASSWORD, JWT_SECRET, BETTER_AU
 docker compose up -d
 ```
 
-Then in the desktop app: **account menu → Server settings →** your
-`BETTER_AUTH_URL` → **Save**. Create an account and you're synced.
+Needs Docker Compose 2.24 or newer (for the optional `env_file` entry).
+
+Then open your `BETTER_AUTH_URL` in a browser: the server serves the Noam web
+app on the same origin. The desktop app works against the same server too
+(**account menu → Server settings →** your `BETTER_AUTH_URL` → **Save**).
+
+The image is built from `deploy/Dockerfile`, which bundles the server and the
+browser app. The first `up` builds it (a few minutes); to build once and
+reuse, `docker compose build` and set `NOAM_IMAGE` to tag it, or push it to
+your own registry and point `NOAM_IMAGE` there.
 
 ## What comes up
 
@@ -20,7 +28,8 @@ Then in the desktop app: **account menu → Server settings →** your
 | --- | --- |
 | `postgres` | Postgres 16 on a named volume. Never published to the host. |
 | `migrate` | Runs `dist/db/migrate.js` to completion, *then* exits. |
-| `server` | Hono HTTP + Hocuspocus WS on **one** port (`3010`). |
+| `server` | Hono HTTP + Hocuspocus WS + the browser app on **one** port (`3010`). Runs as the unprivileged `node` user. |
+| `caddy` | Only with `--profile tls`: TLS on 80/443 in front of `server`. |
 
 The ordering is the point: `server` waits on `migrate` finishing successfully,
 which waits on Postgres being healthy. A deploy can therefore never briefly
@@ -35,7 +44,23 @@ for local dev only.
 
 `server` binds to **127.0.0.1 by default**, on purpose. The API carries session
 tokens and note content, so it must not be served over plain HTTP across a
-network. Put a TLS terminator in front of it and let that reach port 3010:
+network.
+
+**Simplest: the bundled Caddy.** Point your domain's DNS at the machine, open
+ports 80 and 443, then in `.env` set `NOAM_DOMAIN=noam.example.com` and
+`BETTER_AUTH_URL=https://noam.example.com`, and start with the profile:
+
+```bash
+docker compose --profile tls up -d
+```
+
+Caddy gets and renews the certificate itself and proxies the API, the web app
+and both WebSockets. It also sets `X-Forwarded-For`, which matters: the
+sign-in rate limiter keys on the client address, and without a proxy that
+forwards it every client shares one bucket (the server logs a warning saying
+so).
+
+**Your own proxy instead** — let it reach port 3010:
 
 ```nginx
 # nginx — the two Upgrade lines are mandatory, sync is a WebSocket
@@ -60,17 +85,17 @@ load balancer, a Tailscale/WireGuard network, another host's proxy).
 ```bash
 docker compose logs -f server        # follow
 docker compose ps                    # health
-docker compose pull && docker compose up -d --build   # upgrade
+docker compose pull --ignore-buildable && docker compose up -d --build   # upgrade
 ```
 
-**Back up the volume.** `thread_pgdata` holds every note's CRDT history — the
-server's copy of your team's writing. Note that each desktop client also keeps
-its own `.md` files on disk, so a total server loss is recoverable from any
-client's vault; the volume is what makes *new* devices and *late* teammates able
-to catch up.
+**Back up the database.** `thread_pgdata` holds everything: accounts, every
+note's CRDT history and every attachment. Browser users keep no files of their
+own, so for them the server *is* the copy of their writing. Use the scripts in
+[`deploy/ops`](../ops/README.md), which checksum each dump and verify a restore
+table by table:
 
 ```bash
-docker compose exec -T postgres pg_dump -U thread thread | gzip > thread-$(date +%F).sql.gz
+../ops/backup.sh --out /srv/noam-backups --keep 14     # from this folder
 ```
 
 ⚠️ `docker compose down -v` deletes that volume. `down` without `-v` does not.
@@ -85,5 +110,11 @@ docker compose exec -T postgres pg_dump -U thread thread | gzip > thread-$(date 
 - **Multiple instances** — only then set `REDIS_URL`, so every instance shares
   the vault replication feed. A single server uses in-memory pub/sub and needs no
   Redis.
+- **Sizing** — `PG_POOL_MAX`, `PG_MAX_CONNECTIONS` and `PG_SHARED_BUFFERS` in
+  `.env`. To check a machine before rolling it out to a whole company, run the
+  load harness in [`deploy/load`](../load/README.md).
+
+Every optional setting in `.env` is passed to the server, so anything in the
+[env var reference](../../docs/DEPLOY.md#environment-variables) can go there.
 
 Full env var reference: [`docs/DEPLOY.md`](../../docs/DEPLOY.md).
