@@ -298,7 +298,7 @@ export const config = {
    * model (`ASK_MODEL`) are deliberately NOT here: `src/ask/provider.ts` reads
    * them once, so the key never sits in an object anything might log or return.
    */
-  /** Asks per user per rolling minute (refused asks do not count). */
+  /** Asks per user per rolling minute. Every audited ask counts (ok, refused, error) except the rate-limit refusals themselves. */
   askRequestsPerMinute: int("ASK_REQUESTS_PER_MINUTE", 10),
   /** Longest question accepted, in characters (also each history turn). */
   askMaxQuestionChars: int("ASK_MAX_QUESTION_CHARS", 4_000),

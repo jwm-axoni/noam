@@ -106,6 +106,14 @@ export function createAnthropicAskProvider(opts: AnthropicAskOptions): AskProvid
     ...(opts.fetch ? { fetch: opts.fetch } : {}),
     timeout: opts.timeoutMs ?? 120_000,
     maxRetries: opts.maxRetries ?? 2,
+    // Explicit, never `ANTHROPIC_LOG`: at debug/info the SDK logs requests,
+    // and a request here is note text. `warn` logs no bodies.
+    logLevel: "warn",
+    // No traces: the SDK's OpenTelemetry hooks (ANTHROPIC_OPEN_TELEMETRY*)
+    // could export the request elsewhere. `ANTHROPIC_CUSTOM_HEADERS` is still
+    // merged by the SDK (documented in CLAUDE.md); it adds headers, never a
+    // destination or a body.
+    openTelemetry: false,
   });
   return {
     model: opts.model,
