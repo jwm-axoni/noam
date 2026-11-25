@@ -987,7 +987,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   stale note's approved text (`servedText: "approved"`, `revision` = the served text's, `liveRevision`);
   `hidden` drops stale notes from the search/query readable set and `read_note` refuses `stale_hidden`.
   Proofs: `tests/governance-freshness.test.ts`.
-  **Verification rules** (migration 042, `governance/verification.ts`; server only, the page's shield
+  **Verification rules** (migration 043, `governance/verification.ts`; server only, the page's shield
   window and Governance's "By note type" table are the picked UI, not built yet). A rule has a `mode`
   (`recurring`: verifiers re-confirm every N days, interval required; `approval`: edits are approved,
   interval optional, and an unapproved note counts as managed for the never-approved flag; `off`:
@@ -1163,7 +1163,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), the `factory_*` tables (migration 034, see
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
-`note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 042), and `feature_presets` / `feature_settings` / `feature_group_presets` /
+`note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
 `sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 

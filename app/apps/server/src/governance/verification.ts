@@ -5,7 +5,7 @@ import { scanHeads } from "../registry/note-kinds.js";
 import { PolicyValidationError } from "./policy.js";
 
 /**
- * Verification rules (migration 042): how a page stays accurate, set per note
+ * Verification rules (migration 043): how a page stays accurate, set per note
  * TYPE (frontmatter `type`, part of the governance policy) or per PAGE.
  *
  * Precedence, most specific first: page rule > type rule > closest folder rule

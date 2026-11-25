@@ -15,7 +15,7 @@ import { pool, resetDb } from "./helpers/db.js";
 import { seedFolder, seedLock, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
 /**
- * Verification rules (migration 042): per note type and per page, named
+ * Verification rules (migration 043): per note type and per page, named
  * verifiers, the in_review / obsolete lifecycle, and how they reach the sweep,
  * the Needs review feed, approvals and AI reads.
  */
