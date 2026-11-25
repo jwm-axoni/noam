@@ -93,3 +93,28 @@ it("an SSO reclaim revokes every service-identity token the earlier registrant m
   expect(run.callback!.status).toBe(302);
   expect((await call()).status).toBe(401);
 });
+
+it("an SSO reclaim revokes every SCIM token the earlier registrant minted", async () => {
+  const { resetDb } = await import("./helpers/db.js");
+  const { signUp, createOrg, authHeaders } = await import("./helpers/auth.js");
+  await resetDb();
+  // The squatter registers the victim's address and runs an org as its owner.
+  const squatter = await signUp("alex@example.com", "attacker-pass-123");
+  const org = await createOrg(squatter, "Squat", `squat-scim-${Date.now()}`);
+  const minted = await app.fetch(
+    new Request(`${ORIGIN}/api/orgs/${org.id}/scim-tokens`, {
+      method: "POST",
+      headers: { ...authHeaders(squatter), "content-type": "application/json" },
+      body: JSON.stringify({ name: "IdP" }),
+    }),
+  );
+  expect(minted.status).toBe(201);
+  const { token } = (await minted.json()) as { token: string };
+  const list = () =>
+    app.fetch(new Request(`${ORIGIN}/scim/v2/Users`, { headers: { authorization: `Bearer ${token}` } }));
+  expect((await list()).status).toBe(200);
+  idp.user = { sub: "idp-alex-3", email: "alex@example.com", email_verified: true, name: "Alex" };
+  const run = await runSso(app, ORIGIN, "/api/auth/sso/oidc/start", new CookieJar());
+  expect(run.callback!.status).toBe(302);
+  expect((await list()).status).toBe(401);
+});

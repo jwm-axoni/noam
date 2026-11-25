@@ -336,6 +336,9 @@ async function linkExistingUser(
         `UPDATE service_tokens SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`,
         [userId],
       );
+      // A SCIM token they minted as an org admin authenticates on its hash
+      // alone and can provision users and members; revoke = delete the row.
+      await client.query(`DELETE FROM scim_tokens WHERE created_by = $1`, [userId]);
     }
     try {
       await client.query(

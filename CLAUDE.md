@@ -330,7 +330,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   registered the address first, and `OIDC_LINK_UNVERIFIED` decides: `reclaim` (default) links and,
   in the SAME transaction, marks it verified and deletes every credential the earlier registrant
   could hold — all sessions, the `credential` (password) account, `mcp_tokens` (user and agent),
-  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`, and every `public_links` row they minted, and revokes every `service_tokens` row they minted; `refuse` does not link (409
+  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`, and every `public_links` row they minted, revokes every `service_tokens` row and deletes every `scim_tokens` row they minted; `refuse` does not link (409
   `sso_link_unverified`, an admin sorts it out). On a server without a mailer every password
   account is unverified, so under `reclaim` an existing password user's first SSO sign-in ends
   their other sessions and removes their password — and the desktop has no SSO path yet, so they
