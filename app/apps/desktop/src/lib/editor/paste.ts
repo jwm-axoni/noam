@@ -36,10 +36,25 @@ export const MAX_IMPORTED_IMAGES_PER_PASTE = 10;
 // link, so the stored path could land in the middle of it.
 const MD_REMOTE_IMAGE_RE = /!\[[^\]\n]*\]\((https?:\/\/[^\s()]+)\)/g;
 
+/**
+ * `text` with every fenced code block and inline code span blanked to spaces
+ * (same length, so offsets still line up). An image written inside a code
+ * sample is an example, not an embed: it is never fetched or rewritten.
+ */
+export function maskCode(text: string): string {
+  const blank = (m: string) => m.replace(/[^\n]/g, " ");
+  // Fenced blocks first (an unclosed fence runs to the end), then inline spans.
+  const fenced = text.replace(
+    /^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[`~]*[ \t]*$|(?![\s\S]))/gm,
+    blank,
+  );
+  return fenced.replace(/(`+)(?!`)[\s\S]*?[^`]\1(?!`)|(`+)(?!`)\2/g, blank);
+}
+
 /** The distinct http(s) image URLs a pasted Markdown string embeds, in order. */
 export function remoteImageUrls(md: string): string[] {
   const out: string[] = [];
-  for (const m of md.matchAll(MD_REMOTE_IMAGE_RE)) {
+  for (const m of maskCode(md).matchAll(MD_REMOTE_IMAGE_RE)) {
     if (!out.includes(m[1])) out.push(m[1]);
   }
   return out;
@@ -57,7 +72,7 @@ export function imageSrcChanges(
   src: string,
 ): Array<{ from: number; to: number; insert: string }> {
   const changes: Array<{ from: number; to: number; insert: string }> = [];
-  for (const m of text.matchAll(MD_REMOTE_IMAGE_RE)) {
+  for (const m of maskCode(text).matchAll(MD_REMOTE_IMAGE_RE)) {
     if (m[1] !== url || m.index === undefined) continue;
     const at = base + m.index + m[0].length - 1 - url.length;
     changes.push({ from: at, to: at + url.length, insert: src });

@@ -64,6 +64,13 @@ describe("remoteImageUrls / imageSrcChanges", () => {
     ).toEqual(["https://x/1.png", "http://y/3.gif"]);
   });
 
+  it("never treats an image inside a code sample as an embed", () => {
+    const md = "Use `![a](https://x/1.png)` like so:\n\n```md\n![b](https://x/2.png)\n```\n\n![real](https://x/3.png)";
+    expect(remoteImageUrls(md)).toEqual(["https://x/3.png"]);
+    expect(imageSrcChanges(md, 0, "https://x/2.png", "/attachments/s.png")).toEqual([]);
+    expect(remoteImageUrls("~~~\n![c](https://x/4.png)")).toEqual([]);
+  });
+
   it("skips a URL with parentheses rather than cut it short", () => {
     expect(remoteImageUrls("![w](https://upload.example/a/Foo_(bar).jpg) ![ok](https://x/1.png)")).toEqual(["https://x/1.png"]);
   });
