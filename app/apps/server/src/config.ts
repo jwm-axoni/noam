@@ -152,6 +152,20 @@ export const config = {
    *  on email+password alone. Set only via env (never committed). */
   googleClientId: optional("GOOGLE_CLIENT_ID"),
   googleClientSecret: optional("GOOGLE_CLIENT_SECRET"),
+  // ---- Workforce SSO: generic OIDC relying party (auth/oidc.ts) ----
+  /** The company IdP's issuer URL, exactly as its discovery document states it.
+   *  OIDC sign-in is on only when issuer, client id AND client secret are all
+   *  set; a partial set is a startup error (`resolveOidcConfig`). */
+  oidcIssuer: optional("OIDC_ISSUER"),
+  oidcClientId: optional("OIDC_CLIENT_ID"),
+  oidcClientSecret: optional("OIDC_CLIENT_SECRET"),
+  /** Label for the method in `/api/auth-methods`. Default "Single sign-on". */
+  oidcDisplayName: optional("OIDC_DISPLAY_NAME"),
+  /** Space-separated scopes. Default "openid email profile". */
+  oidcScopes: optional("OIDC_SCOPES"),
+  /** `true` ⇒ a first SSO sign-in with no matching account CREATES one. Off by
+   *  default: SCIM provisions workforce users, so an unknown email is refused. */
+  oidcJit: optional("OIDC_JIT"),
   /**
    * The built browser app (`app/apps/desktop/dist-web`, from
    * `pnpm --filter desktop build:web`). Set ⇒ the HTTP server also serves it
