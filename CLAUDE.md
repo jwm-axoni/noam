@@ -712,6 +712,39 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   retry|eval-case`, `GET …/:id/eval-cases`, `POST …/:id/recipes/:version/eval-runs` (dry run, no
   publish). MCP: `list_factories`, `submit_factory_request` (idempotencyKey), `get_factory_request`
   (budgeted like `read_note`).
+- `features/` + `http/routes/features.ts` — **feature presets, sidebar prefs, personal spaces** (migration
+  037; server only, no UI yet). **Features are VISIBILITY ONLY, never authorization**: they decide which
+  menus and sidebar sections a person's app shows, nothing else. No permission check may read them —
+  nothing under `src/permissions/` imports `src/features/` or its tables (`tests/features.test.ts`
+  asserts it), and no route is gated on one (`POST /api/notes/:docId/public-link` deliberately is not:
+  Standard, the default, leaves `public_links` off, so gating it would have taken link minting from
+  every existing member). `catalog.ts` is the versioned catalog (9 features, `FEATURE_CATALOG_VERSION`;
+  a preset saved before an entry's `since` gets it from the built-in's default list or `newDefault`)
+  and the built-ins Simple (3) / Standard (6) / Power (all), materialised per org on first use, editable,
+  renamable and resettable (`resetPresets`), never deletable. Resolution per feature (`store.ts
+  resolveFeatures`): an admin audience `nobody` (off for everyone) > the person's OWN choice
+  (`feature_user_choices`; an opt-out always applies, an opt-in only while the feature's
+  `userCanOptIn` policy allows it, `feature_opt_in_policy` else the catalog default: on for
+  `markdown_source_view` and `graph_view`; reasons `user_opt_in` / `user_opt_out`) > admin per-user
+  override > per-feature audience (`everyone|groups|admins_only`; owner/admin are inside every
+  audience) > presets (owner/admin get Power; others the UNION of their groups' presets, else the org
+  default, Standard unless changed). Routes: `GET /api/orgs/:orgId/features/me` (member), `GET|PUT
+  …/features/me/opt-ins` (the caller only; `{choices: [{feature, enabled: true|false|null}]}`, an
+  opt-in not allowed is 400 `opt_in_not_allowed` and writes nothing; a stored opt-in the admin later
+  closes is ignored and reported `inactive`), owner/admin `GET|PUT /api/orgs/:orgId/features` (each section
+  present replaces that section; `presets` is the full list; group ids must be live groups of the org,
+  overrides need current members; `optInPolicy` sets `userCanOptIn` per feature) and `GET …/features/preview?userId=` (`missing` + reasons).
+  `GET|PUT /api/orgs/:orgId/sidebar-prefs` is the caller's own `{order, hidden, pinned}` (known section
+  ids, `inbox` unhideable, ≤200 pins of `note|folder|type|team|factory|view`), JSONB per (org, user).
+  `POST /api/vaults/:vaultId/personal-space` (idempotent, per-(vault,user) advisory lock) makes the
+  member's **My notes** folder at the root (`My notes - <name>`, suffixed rather than adopting a taken
+  path; root create rules and the frozen-root latch apply) as an ITEM-PRIVATE folder: an org `denied` row
+  plus a per-user `edit` row for its owner, so the resolver gives everyone else — admins and the vault
+  owner included — `none` under any posture or team/group grant (`registry/personal-space.ts`).
+  `PUT /orgs/:orgId/team-access` never clears those deny rows (`shares.ts itemOverrides` skips
+  `personal_spaces` folders). Known gaps: an owner/admin can still MANAGE shares on it (grant themselves
+  in), a per-user vault-scoped grant survives item-Private, and `listVisibleFolders` hides an org-denied
+  folder from its owner's tree until a note in it is listed.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -725,8 +758,10 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user; migration 031 adds
 `created_account`, `deactivated_role`, `orgs_at_deactivation`), `managed_folders`, `egress_allowlist`,
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
-`egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
-`factory/` above).
+`egress_audit` (append-only; migration 033), the `factory_*` tables (migration 034, see
+`factory/` above), and `feature_presets` / `feature_settings` / `feature_group_presets` /
+`feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
+`sidebar_prefs` / `personal_spaces` (migration 037).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

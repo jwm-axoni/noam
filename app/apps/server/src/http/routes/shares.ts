@@ -190,6 +190,11 @@ async function itemOverrides(
       WHERE ${principalClause}
         AND s.resource_type IN ('folder', 'file')
         AND loc.vault_id = ANY($1::text[])
+        -- A personal space ("My notes", migration 037) is private by its own
+        -- org-deny row; enforcing a vault mode must not clear it and open
+        -- everyone's personal notes to the team.
+        AND NOT (s.resource_type = 'folder'
+                 AND s.resource_id IN (SELECT folder_id FROM personal_spaces))
       ORDER BY s.resource_type, s.resource_id`,
     [vaultIds, orgId],
   );

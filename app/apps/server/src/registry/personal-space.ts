@@ -1,0 +1,146 @@
+import { randomUUID } from "node:crypto";
+import { pool } from "../db/pool.js";
+import { canCreateIn } from "../permissions/http-gates.js";
+
+/**
+ * Personal space ("My notes", migration 037 `personal_spaces`): one private
+ * folder per (vault, member), made on first request.
+ *
+ * Private BY CONSTRUCTION, with the existing ACL and nothing new:
+ *   - an ORG `denied` row on the folder — the Access panel's item set to
+ *     Private. The resolver then drops the vault-wide team grant, folder/group
+ *     team grants, the owner/admin shortcut AND authorship for everything
+ *     inside (`resolver.ts isDenied` + `effectivePermission`), and the set
+ *     dual (`vault-docs.ts`) agrees;
+ *   - a per-USER `edit` row for the owner, the one thing that survives it.
+ * So other members, owners and admins included, resolve to `none` on every
+ * note in it, whatever the vault posture. The owner can still share a note or
+ * the folder by name (they created the folder, so `shares.ts canManage` lets
+ * them), and moving a note out with the ordinary move route is how it reaches
+ * a team.
+ *
+ * Known limits, all from the existing ACL rather than this module:
+ *   - an owner/admin can MANAGE shares on any resource (role-based
+ *     `canManage`), so one can grant themselves access or delete the deny. That
+ *     is a visible, deliberate act on the share list, not a read path;
+ *   - a per-USER vault-scoped grant survives item-Private in the resolver, so
+ *     someone given one by name reads personal spaces too;
+ *   - an org-denied folder is left out of everyone's folder tree
+ *     (`vault-docs.ts listVisibleFolders`), its owner's included, until a note
+ *     in it is listed; the client places it from the `path` returned here.
+ *   - `PUT /orgs/:orgId/team-access` leaves these deny rows alone
+ *     (`shares.ts itemOverrides`), but the per-item Access control can still
+ *     clear one like any other item row.
+ */
+
+export type PersonalSpaceResult =
+  | { ok: true; created: boolean; folderId: string; path: string }
+  | { ok: false; status: 403; code: "no_write_access" | "root_frozen"; error: string };
+
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f/\\:*?"<>|]/g;
+
+/** A folder name from a display name: no path or reserved characters. */
+export function personalFolderName(displayName: string | null): string {
+  const cleaned = (displayName ?? "").replace(UNSAFE, " ").replace(/\s+/g, " ").trim().replace(/^\.+/, "");
+  const short = Array.from(cleaned).slice(0, 48).join("").trim();
+  return `My notes - ${short || "member"}`;
+}
+
+export async function ensurePersonalSpace(
+  vaultId: string,
+  organizationId: string,
+  userId: string,
+): Promise<PersonalSpaceResult> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // Serialise the same person's concurrent requests: the second waits, then
+    // finds the first one's row.
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('personal:' || $1 || ':' || $2))", [
+      vaultId,
+      userId,
+    ]);
+    const existing = await client.query<{ id: string; path: string }>(
+      `SELECT f.id, f.path FROM personal_spaces p JOIN folders f ON f.id = p.folder_id
+        WHERE p.vault_id = $1 AND p.user_id = $2`,
+      [vaultId, userId],
+    );
+    if (existing.rows[0]) {
+      await client.query("COMMIT");
+      return { ok: true, created: false, folderId: existing.rows[0].id, path: existing.rows[0].path };
+    }
+
+    // Created at the vault root, so the root's normal create rules apply: a
+    // Read-only or sealed vault refuses it like any root folder, and so does a
+    // frozen root. The space is a folder, not an exemption.
+    if (!(await canCreateIn(userId, vaultId, null, client))) {
+      await client.query("ROLLBACK");
+      return {
+        ok: false,
+        status: 403,
+        code: "no_write_access",
+        error: "You do not have permission to create a folder at this vault's root.",
+      };
+    }
+    const frozen = await client.query<{ root_frozen: boolean }>(
+      "SELECT root_frozen FROM vaults WHERE id = $1",
+      [vaultId],
+    );
+    if (frozen.rows[0]?.root_frozen === true) {
+      await client.query("ROLLBACK");
+      return {
+        ok: false,
+        status: 403,
+        code: "root_frozen",
+        error: "This vault's root is frozen, so a personal space cannot be added.",
+      };
+    }
+
+    const user = await client.query<{ name: string | null }>('SELECT name FROM "user" WHERE id = $1', [userId]);
+    const base = personalFolderName(user.rows[0]?.name ?? null);
+    // Never adopt someone else's folder: a taken path gets a suffix instead.
+    const candidates = [base, `${base} (${userId.slice(0, 8)})`, `${base} (${randomUUID().slice(0, 8)})`];
+    let path: string | null = null;
+    for (const c of candidates) {
+      const taken = await client.query("SELECT 1 FROM folders WHERE vault_id = $1 AND lower(path) = lower($2)", [
+        vaultId,
+        c,
+      ]);
+      if (taken.rowCount === 0) {
+        path = c;
+        break;
+      }
+    }
+    if (!path) throw new Error("no free personal space path");
+
+    const folderId = randomUUID();
+    await client.query(
+      `INSERT INTO folders (id, vault_id, parent_id, name, path, sort, created_by)
+       VALUES ($1, $2, NULL, $3, $3, 0, $4)`,
+      [folderId, vaultId, path, userId],
+    );
+    // Deny first, grant second, both before the folder can hold a note.
+    await client.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
+       VALUES ($1, $2, 'folder', $3, 'org', $2, 'denied', $4)`,
+      [randomUUID(), organizationId, folderId, userId],
+    );
+    await client.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
+       VALUES ($1, $2, 'folder', $3, 'user', $4, 'edit', $4)`,
+      [randomUUID(), organizationId, folderId, userId],
+    );
+    await client.query("INSERT INTO personal_spaces (vault_id, user_id, folder_id) VALUES ($1, $2, $3)", [
+      vaultId,
+      userId,
+      folderId,
+    ]);
+    await client.query("COMMIT");
+    return { ok: true, created: true, folderId, path };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
