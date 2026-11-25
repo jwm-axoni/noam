@@ -313,24 +313,47 @@ describe("an open note's writes stay bounded", () => {
     await binding.discard();
   });
 
-  it("the first write is the full state; the next is only the delta", async () => {
+  it("every write is the whole note, so a lost earlier part never leaves it incomplete", async () => {
     const b = memoryBackend();
     const merge = vi.spyOn(b, "merge");
     const doc = new Y.Doc();
     const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, null);
-    doc.getText("content").insert(0, "x".repeat(20_000));
+    doc.getText("content").insert(0, "x".repeat(2_000));
     await binding.flush();
+    // Another tab's discard or a sign-out clear removes the entry while this one stays open.
+    await b.delete(key);
     doc.getText("content").insert(0, "y");
     await binding.flush();
-    const [first, second] = merge.mock.calls.map((c) => c[1]);
-    expect(first.byteLength).toBeGreaterThan(20_000); // the full state, text and all
-    expect(second.byteLength).toBeLessThan(100);
-    expect(second.byteLength).toBeLessThan(first.byteLength / 100);
-    // The stored entry is still the whole note.
+    expect(merge.mock.calls[1][1].byteLength).toBe(Y.encodeStateAsUpdate(doc).byteLength);
     const stored = new Y.Doc();
     Y.applyUpdate(stored, (await b.get(key))!);
-    expect(stored.getText("content").toString()).toBe("y" + "x".repeat(20_000));
+    expect(stored.getText("content").toString()).toBe("y" + "x".repeat(2_000));
     await binding.discard();
+  });
+
+  it("a deletion-only edit is written, though it leaves the state vector unchanged", async () => {
+    for (const how of ["flush", "destroy", "pagehide"] as const) {
+      const b = memoryBackend();
+      const win = new EventTarget();
+      const page = { window: win, document: Object.assign(new EventTarget(), { visibilityState: "visible" }) };
+      const doc = new Y.Doc();
+      const { binding } = await DocCacheBinding.open(b, key, doc, 60_000, page);
+      doc.getText("content").insert(0, "keep DELETE-ME");
+      await binding.flush();
+      const sv = Y.encodeStateVector(doc);
+      doc.getText("content").delete(4, 10);
+      expect(Y.encodeStateVector(doc)).toEqual(sv); // the premise: a delete does not move it
+      if (how === "flush") await binding.flush();
+      if (how === "destroy") await binding.destroy();
+      if (how === "pagehide") {
+        win.dispatchEvent(new Event("pagehide"));
+        await binding.flush();
+      }
+      const reopened = new Y.Doc();
+      Y.applyUpdate(reopened, (await b.get(key))!);
+      expect(reopened.getText("content").toString(), how).toBe("keep");
+      await binding.discard();
+    }
   });
 
   it("parts stay bounded across many flushes, and the entry stays whole", async () => {
@@ -406,9 +429,15 @@ describe("a backend that throws synchronously", () => {
     doc.getText("content").insert(0, "y");
     await binding.flush(); // must not be a delta over an unstored base
     expect(calls[1].byteLength).toBe(Y.encodeStateAsUpdate(doc).byteLength);
+    // A failed write with no edit after it is retried by the next flush, too.
+    fail = true;
+    doc.getText("content").insert(0, "z");
+    await binding.flush(); // fails
+    await binding.flush(); // nothing new typed, but the last write was lost
+    expect(calls.length).toBe(4);
     const stored = new Y.Doc();
     Y.applyUpdate(stored, (await b.get(key))!);
-    expect(stored.getText("content").toString()).toBe("y" + "x".repeat(5_000));
+    expect(stored.getText("content").toString()).toBe("zy" + "x".repeat(5_000));
     warn.mockRestore();
     await binding.discard();
   });

@@ -103,12 +103,6 @@ export function cacheActionForSession(session: { user: { id: string } } | null |
 /** An open note's entry is compacted after this many writes from it. */
 export const COMPACT_AFTER_PARTS = 20;
 
-function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.byteLength !== b.byteLength) return false;
-  for (let i = 0; i < a.byteLength; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
 /**
  * Where a page announces it is going away: `pagehide` on the window (a tab
  * close, a reload, navigating away) and `visibilitychange` to hidden on the
@@ -139,15 +133,17 @@ export class DocCacheBinding {
   private stopped = false;
   private readonly pending = new Set<Promise<void>>();
   /**
-   * The doc's state vector as of the last write issued. `null` until the first
-   * write (which is the full state), and again after a failed write, so the
-   * entry never holds a delta whose base was not stored.
+   * Whether the doc changed since the last write issued. Tracked from the
+   * doc's own update events, never from its state vector: a deletion moves
+   * only the delete set, so an unchanged state vector does NOT mean nothing
+   * changed. Set again when a write fails.
    */
-  private lastWrittenSV: Uint8Array | null = null;
+  private dirty = false;
   /** Parts this binding has written since it last compacted the entry. */
   private partsSinceCompact = 0;
   private readonly onUpdate = (_update: Uint8Array, origin: unknown) => {
     if (this.stopped || origin === ORIGIN_CACHE) return;
+    this.dirty = true;
     this.schedule();
   };
   private readonly onPageHide = () => {
@@ -215,18 +211,18 @@ export class DocCacheBinding {
   }
 
   /**
-   * One write: nothing when the doc has not moved since the last one, else
-   * the delta since that write (the full state the first time). Every
-   * {@link COMPACT_AFTER_PARTS} parts the entry is compacted, so an open note's
-   * storage stays bounded by its size rather than by how long it stays open.
+   * One write: nothing when the doc has not changed since the last one, else
+   * its full state. Always the full state, never a delta, so the entry stays
+   * whole even when another tab, a sign-out clear or a failed write removed
+   * an earlier part. Every {@link COMPACT_AFTER_PARTS} parts the entry is
+   * compacted, so an open note's storage stays bounded by its size rather
+   * than by how long it stays open.
    * Never throws: a backend that throws synchronously becomes a logged failure.
    */
   private write(): void {
-    const sv = Y.encodeStateVector(this.doc);
-    const base = this.lastWrittenSV;
-    if (base && sameBytes(base, sv)) return;
-    const update = base ? Y.encodeStateAsUpdate(this.doc, base) : Y.encodeStateAsUpdate(this.doc);
-    this.lastWrittenSV = sv;
+    if (!this.dirty) return;
+    this.dirty = false;
+    const update = Y.encodeStateAsUpdate(this.doc);
     const compactNow = ++this.partsSinceCompact >= COMPACT_AFTER_PARTS;
     if (compactNow) this.partsSinceCompact = 0;
     let started: Promise<void>;
@@ -238,8 +234,8 @@ export class DocCacheBinding {
     const write = started
       .then(() => (compactNow ? this.backend.compact(this.key) : undefined))
       .catch((e) => {
-        // The delta may not be stored: next time, write the full state.
-        this.lastWrittenSV = null;
+        // Not stored: the next flush must write again.
+        this.dirty = true;
         console.warn("[web-cache] write failed", e);
       });
     this.pending.add(write);
