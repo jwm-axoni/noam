@@ -156,6 +156,11 @@ export interface AccessChangePlan<T> {
   apply: (client: pg.PoolClient) => Promise<T>;
 }
 
+/** Attempts for an access change that Postgres picked as a deadlock victim. */
+const DEADLOCK_RETRIES = 3;
+/** Restarts allowed when the affected users' groups grow past the locked set. */
+const LOCK_SET_RESTARTS = 5;
+
 /**
  * Run a membership write with the narrowing-only kick (see the module
  * comment). Inside one transaction: lock `lockGroupIds`, let `plan` read the
@@ -168,38 +173,75 @@ export async function withAccessChange<T>(
   lockGroupIds: string[],
   plan: (client: pg.PoolClient) => Promise<AccessChangePlan<T>>,
 ): Promise<T> {
-  const client = await pool.connect();
-  let result: T;
+  let result!: T;
   let users: string[] = [];
   let candidates: Array<{ docId: string; vaultId: string }> = [];
   let exact = true;
   const prior = new Map<string, Permission>();
-  try {
-    await client.query("BEGIN");
-    await lockGroups(client, lockGroupIds);
-    const p = await plan(client);
-    users = [...new Set(p.users)];
-    await lockUsers(client, orgId, users);
-    const before = [...new Set([...(await groupsOfUsers(orgId, users, client)), ...(p.extraGroupIds ?? [])])];
-    candidates = await docsGrantedToGroups(orgId, before, client);
-    exact = users.length * candidates.length <= EXACT_KICK_BUDGET;
-    if (exact) {
-      // Nothing is written yet, so the transaction still sees the committed
-      // state. The resolver MUST run on this transaction's client: on the pool
-      // it would need a second connection while this one is held, and enough
-      // concurrent writes (more than PG_POOL_MAX) would each hold one and wait
-      // forever for another — every SCIM request timing out together.
-      for (const u of users) {
-        for (const d of candidates) prior.set(`${u}\u0000${d.docId}`, await effectivePermission(u, d.docId, client));
+  // Groups to lock up front. Every group lock is taken in ONE sorted statement
+  // before any user lock, like every other writer, so no writer ever waits for
+  // a group row while holding a user lock (which is how two crossing moves, or
+  // a move and a group share, used to deadlock).
+  let hint: string[] = [];
+  let deadlocks = 0;
+  for (let restarts = 0; ; ) {
+    users = [];
+    candidates = [];
+    exact = true;
+    prior.clear();
+    const client = await pool.connect();
+    let grow: string[] | null = null;
+    try {
+      await client.query("BEGIN");
+      const locked = new Set([...lockGroupIds, ...hint]);
+      await lockGroups(client, [...locked]);
+      const p = await plan(client);
+      users = [...new Set(p.users)];
+      // Every group these users are in (e.g. the department a move LEAVES)
+      // must be locked too: a share POST to it takes the same row lock, so it
+      // either committed before the snapshot below (its docs are candidates)
+      // or waits until this write commits. Read under the user lock, so the
+      // set cannot change after; if it reaches a group not locked above,
+      // start over with it in the up-front set.
+      await lockUsers(client, orgId, users);
+      const before = [...new Set([...(await groupsOfUsers(orgId, users, client)), ...(p.extraGroupIds ?? [])])];
+      const missing = before.filter((g) => !locked.has(g));
+      if (missing.length > 0) {
+        await client.query("ROLLBACK");
+        grow = missing;
+      } else {
+        candidates = await docsGrantedToGroups(orgId, before, client);
+        exact = users.length * candidates.length <= EXACT_KICK_BUDGET;
+        if (exact) {
+          // Nothing is written yet, so the transaction still sees the committed
+          // state. The resolver MUST run on this transaction's client: on the pool
+          // it would need a second connection while this one is held, and enough
+          // concurrent writes (more than PG_POOL_MAX) would each hold one and wait
+          // forever for another — every SCIM request timing out together.
+          for (const u of users) {
+            for (const d of candidates) prior.set(`${u}\u0000${d.docId}`, await effectivePermission(u, d.docId, client));
+          }
+        }
+        result = await p.apply(client);
+        await client.query("COMMIT");
       }
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      // Nothing committed, so a deadlock victim is safe to run again. With
+      // the lock order above it should not happen; this is a backstop.
+      if ((err as { code?: string }).code === "40P01" && ++deadlocks < DEADLOCK_RETRIES) {
+        console.warn("[groups] access change was a deadlock victim; retrying");
+        continue;
+      }
+      throw err;
+    } finally {
+      client.release();
     }
-    result = await p.apply(client);
-    await client.query("COMMIT");
-  } catch (err) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw err;
-  } finally {
-    client.release();
+    if (!grow) break;
+    if (++restarts >= LOCK_SET_RESTARTS) {
+      throw new Error("[groups] membership kept changing while locking; giving up");
+    }
+    hint = [...new Set([...hint, ...grow])];
   }
 
   const kick = (vaultId: string, docId: string, userId: string) => {

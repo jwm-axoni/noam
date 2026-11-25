@@ -458,7 +458,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   because a group row written while they were not a member (an IdP resync after an admin removed them)
   must not outrank the admin's removal. `revokeMembership` takes that per-user lock too, and deletes
   `group_members` before `group_stewards` like `addMembers`, so an admin removal and an IdP department
-  move serialize. (`tests/scim-rejoin-gates.test.ts`.) A steward grants view/edit only, at most the cap (org-wide included),
+  move serialize. (`tests/scim-rejoin-gates.test.ts`.) A group grant (`POST /api/shares` with a group principal) takes the group's row lock (`FOR UPDATE`) in the same transaction as its upsert, so it never lands inside a concurrent membership write's kick window. A SCIM user DELETE forgets the record under its `scim_users` row lock, the lock `reactivate` holds, and re-deactivates if an `active: true` re-added the member in between (409 after 3 tries); `reactivate` on a record that is gone is 404 (`tests/scim-races-followup.test.ts`). A steward grants view/edit only, at most the cap (org-wide included),
   only to a member or a live group of the org, and changes or deletes ONLY a view/edit row they created
   (`created_by`; a row with no creator counts as admin-made). An owner/admin upsert sets `created_by` to
   the admin, so a grant an admin narrowed cannot be put back by the steward who first wrote it. Those last rules live in the write itself —
@@ -471,7 +471,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   membership and writes the result once. Then, before reading anyone's prior state, it takes a
   per-(org, user) `pg_advisory_xact_lock` (`lockUsers`, sorted keys, always after the group locks): two
   moves of ONE person into two departments lock different groups, and without it both read the old
-  department as prior and the second deleted the first's new membership without kicking its docs. A rewrite of a group's members (`replaceMembers`, SCIM PUT and PATCH) inserts only the users the write CHANGES, which are the ones it locked and compares; a member kept from its snapshot who has since moved to another department is not pulled back. It resolves the affected users on every doc their groups are
+  department as prior and the second deleted the first's new membership without kicking its docs. The group locks cover every group the affected users are in NOW too (the department a move leaves), so a grant to that department waits for the move or lands before its snapshot; all group locks are taken in ONE sorted statement before any user lock, and if the users' groups (read under the user lock) reach one not locked, the transaction restarts with it added (at most 5 times; a 40P01 victim retries up to 3). A rewrite of a group's members (`replaceMembers`, SCIM PUT and PATCH) inserts only the users the write CHANGES, which are the ones it locked and compares; a member kept from its snapshot who has since moved to another department is not pulled back. It resolves the affected users on every doc their groups are
   granted, applies, commits, resolves again, and closes only THAT user's sockets (`hocuspocus.ts disconnectUserDoc`, AppDeps
   `disconnectUserDoc`) on docs whose rank dropped, then `onAclChanged` every collection of the org; a
   widening kicks nobody; past `EXACT_KICK_BUDGET` (2000 resolutions) it kicks every candidate instead.
