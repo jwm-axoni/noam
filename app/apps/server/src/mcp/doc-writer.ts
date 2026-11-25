@@ -227,6 +227,21 @@ export function createDocWriter(
     const participantId = actor?.participantId ?? null;
     const live = server.hocuspocus.documents.get(formatDocName(vaultId, docId));
     if (live) {
+      // A durable write plans against everything STORED, not only what this
+      // instance's live doc has seen: another instance may have written the
+      // doc detached (its update reaches this live doc only over the vault
+      // channel, maybe never), and planning against a stale empty doc would
+      // insert a second copy. Merging the stored state first is a no-op when
+      // the live doc already has it (Yjs integrates only what is new).
+      if (durable) {
+        const stored = await loadDocState(docId);
+        if (stored) {
+          Y.applyUpdate(live, stored, {
+            source: "local",
+            context: { source: MCP_ORIGIN, userId, participantId },
+          } satisfies LocalTransactionOrigin);
+        }
+      }
       // Live path: the sync server's onChange persists + broadcasts for us.
       //
       // The origin is a Hocuspocus `LocalTransactionOrigin` object rather than
