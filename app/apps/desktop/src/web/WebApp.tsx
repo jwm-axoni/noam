@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useReducer, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactElement } from "react";
 import { ApiClient, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
@@ -41,7 +41,6 @@ import {
 import {
   ancestorPaths,
   findNote,
-  firstNote,
   flattenNotes,
   loadTree,
   loadVaults,
@@ -50,6 +49,7 @@ import {
 } from "./tree";
 import { WebSignIn } from "./WebSignIn";
 import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
+import { HomePage } from "./HomePage";
 
 /**
  * Root of the browser build (chosen in `main.tsx` when the platform seam says
@@ -187,16 +187,19 @@ function WebWorkspace({
     () => (vaults ? decideLanding(route, vaults, readLastLocation(browserStorage(), userId)) : null),
     [vaults, route, userId],
   );
-  const vaultOpen = decision?.action === "open" || decision?.action === "review";
+  const vaultOpen = decision?.action === "open" || decision?.action === "review" || decision?.action === "home";
   const openVaultId = vaultOpen ? decision.vault.id : null;
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
   const showReview = decision?.action === "review";
+  const showHome = decision?.action === "home";
+  /** A page that isn't a note: no note rail, no ⋯ note tools. */
+  const isPage = showReview || showHome;
   const landingKind = decision ? (vaultOpen ? "vault" : decision.action) : null;
 
   // Load the tree whenever the vault changes (not on every note click).
   useEffect(() => {
     if (!decision) return;
-    if (decision.action !== "open" && decision.action !== "review") {
+    if (decision.action !== "open" && decision.action !== "review" && decision.action !== "home") {
       setLanding({ status: decision.action });
       return;
     }
@@ -341,13 +344,30 @@ function WebWorkspace({
       }
     : null;
 
-  // A vault with no note in the URL (or a stale last note): show its first one.
+  // A note that isn't in this vault's tree (a stale last note, a removed one):
+  // re-read the tree once first, since a teammate may have created it after
+  // this tree loaded (Home's feed lists it); only if it is still missing,
+  // land on the vault's Home instead.
+  const refreshedFor = useRef<string | null>(null);
   useEffect(() => {
-    if (!open || open.vault.id !== openVaultId || showReview) return;
-    if (wantedDocId && note) return;
-    const first = firstNote(open.tree);
-    if (first) navigate(noteHref(vaultKey(open.vault), first.docId), true);
-  }, [open, openVaultId, wantedDocId, note, navigate, showReview]);
+    if (!open || open.vault.id !== openVaultId) return;
+    if (!wantedDocId || note) return;
+    const home = vaultHref(vaultKey(open.vault));
+    if (refreshedFor.current !== wantedDocId) {
+      refreshedFor.current = wantedDocId;
+      const here = window.location.pathname;
+      // A failure only redirects if the user is still on that note's URL.
+      reloadTree(open.vault).catch(() => {
+        if (window.location.pathname === here) navigate(home, true);
+      });
+      return;
+    }
+    // Forget it, so a later click on the same note (shared since) re-reads again.
+    refreshedFor.current = null;
+    navigate(home, true);
+    // reloadTree is a fresh closure each render; the inputs above decide.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, openVaultId, wantedDocId, note, navigate]);
 
   // The inbox URL names the vault the way links do (its slug when known).
   useEffect(() => {
@@ -355,6 +375,13 @@ function WebWorkspace({
     const canonical = reviewHref(vaultKey(open.vault));
     if (window.location.pathname !== canonical) navigate(canonical, true);
   }, [open, showReview, openVaultId, navigate]);
+
+  // Home's URL names its vault too: `/` becomes `/v/<slug>`.
+  useEffect(() => {
+    if (!open || !showHome || open.vault.id !== openVaultId) return;
+    const canonical = vaultHref(vaultKey(open.vault));
+    if (window.location.pathname !== canonical) navigate(canonical, true);
+  }, [open, showHome, openVaultId, navigate]);
 
   // Remember where this person is, so `/` brings them back here next time.
   useEffect(() => {
@@ -493,6 +520,20 @@ function WebWorkspace({
           {sidebarTop}
           <nav className="web-side-nav" aria-label="Pages">
             <a
+              href={vaultHref(vaultKey(vault))}
+              className={`web-side-nav-row${showHome ? " is-active" : ""}`}
+              aria-current={showHome ? "page" : undefined}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                setSheetOpen(false);
+                navigate(vaultHref(vaultKey(vault)));
+              }}
+            >
+              {ICON.home}
+              <span>Home</span>
+            </a>
+            <a
               href={reviewHref(vaultKey(vault))}
               className={`web-side-nav-row${showReview ? " is-active" : ""}`}
               aria-current={showReview ? "page" : undefined}
@@ -517,10 +558,12 @@ function WebWorkspace({
           <WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
-        <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${showReview ? " is-page" : ""}`}>
+        <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}`}>
           <NoteTopBar
-            note={!showReview && note ? { path: note.path, label: note.label } : null}
-            page={showReview ? { label: "Needs review", icon: INBOX_ICON } : null}
+            note={!isPage && note ? { path: note.path, label: note.label } : null}
+            page={
+              showReview ? { label: "Needs review", icon: INBOX_ICON } : showHome ? { label: "Home", icon: ICON.home } : null
+            }
             onOpenSidebar={() => setSheetOpen(true)}
             menuItems={menuItems}
           />
@@ -535,6 +578,18 @@ function WebWorkspace({
                   const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
                   navigate(noteHref(vaultKey(v), item.docId));
                 }}
+              />
+            ) : showHome ? (
+              <HomePage
+                key={vault.organizationId}
+                api={api}
+                vault={vault}
+                vaults={vaults ?? [vault]}
+                hasNotes={notes.length > 0}
+                creating={creating}
+                onNewNote={() => void newNote()}
+                onInvite={() => openTool("people")}
+                navigate={navigate}
               />
             ) : note ? (
               <LiveNote
@@ -554,31 +609,9 @@ function WebWorkspace({
                 propertiesMode={propsMode}
                 versionPreview={drawer === "history" ? preview : null}
               />
-            ) : wantedDocId && firstNote(tree) ? null : wantedDocId ? (
-              <div className="web-empty-note">
-                <div className="editor-empty">
-                  <p>This note isn't available.</p>
-                </div>
-              </div>
-            ) : (
-              <div className="web-empty-note">
-                <div className="web-empty">
-                  <h2>No notes yet</h2>
-                  <p>Write the first one, or paste Markdown in.</p>
-                  <div className="web-empty-actions">
-                    <button type="button" className="web-btn primary-dark" disabled={creating} onClick={() => void newNote()}>
-                      {ICON.plus}
-                      New note
-                    </button>
-                    <button type="button" className="web-btn" onClick={() => openTool("people")}>
-                      Invite people
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
+            ) : null}
           </div>
-          {!showReview && <NoteRail open={drawer} hasNote={!!note} onToggle={toggleTool} />}
+          {!isPage && <NoteRail open={drawer} hasNote={!!note} onToggle={toggleTool} />}
           {drawer && !showReview && (
             <NoteDrawer
               ready={panelsReady}

@@ -120,7 +120,7 @@ try {
   await page.getByLabel("Email").fill(seed.email);
   await page.getByLabel("Password").fill(seed.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL(/\/v\/sample-org\/n\//, { timeout: 15000 });
+  await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
 
   const badge = page.locator(".web-side-nav-badge");
   await badge.waitFor({ timeout: 15000 });

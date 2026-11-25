@@ -313,6 +313,12 @@ on-screen decision (pills, reasons in plain words, chip counts, next selection) 
 `scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (the script starts the
 server with `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold). The feed is re-read each time the
 inbox opens, and only the newest request may land.
+**Home** (`/v/:vault`, picked option B "Portal"; also where sign-in and `/` land when there is no last
+note) reads `GET /api/orgs/:orgId/home` (banner, link tiles, announcement) and `GET …/whats-new`
+(Everything / Approved / My teams); every decision (feed rows, the announcement's place, which tiles
+show, https-only web links) is in the pure `homeModel.ts`. A note link the reader cannot open comes
+back `restricted` and is not drawn. It is view-only for now; the admin editor waits on a mockup pick.
+Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same

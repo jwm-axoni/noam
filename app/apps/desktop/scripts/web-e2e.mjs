@@ -7,7 +7,7 @@
 //    (server `scripts/web-e2e-seed.ts`).
 // 2. Starts the real server (`src/index.ts`) with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium: `/` → /sign-in; sign in by email/password →
-//    first note; the tree lists both notes; clicking the second opens it with
+//    vault's Home page, and the first note opens from the tree; the tree lists both notes; clicking the second opens it with
 //    its text; `/` reopens the last note; reload keeps session + note;
 //    clicking the `[[Onboarding checklist]]` wikilink opens that note.
 //    W3, live editing: the writer opens the same note in a second context;
@@ -187,18 +187,21 @@ try {
   check("signed-out deep link → /sign-in?next=<that note>", new URL(page.url()).searchParams.get("next") === `/v/${seed.orgSlug}/n/${second.docId}`);
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
 
-  // Sign in with email + password → the first note of the (only, first) vault.
+  // Sign in with email + password → the Home page of the (only, first) vault.
   await page.getByLabel("Email").fill(seed.email);
   await page.getByLabel("Password").fill(seed.password);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await page.waitForURL(`${ORIGIN}/v/${seed.orgSlug}/n/${first.docId}`, { timeout: 15000 });
-  check("sign-in lands on the first note of the first vault", true, new URL(page.url()).pathname);
+  await page.waitForURL(`${ORIGIN}/v/${seed.orgSlug}`, { timeout: 15000 });
+  await page.locator(".web-home").waitFor({ timeout: 15000 });
+  check("sign-in lands on the Home page of the first vault", true, new URL(page.url()).pathname);
   const cookies = await context.cookies(ORIGIN);
   const sessionCookie = cookies.find((c) => c.name.endsWith("session_token"));
   check("session is an HttpOnly cookie", !!sessionCookie && sessionCookie.httpOnly === true, sessionCookie?.name ?? "none");
   const stored = await page.evaluate(() => Object.keys(localStorage).filter((k) => /token|session/i.test(k)));
   check("no session token in localStorage", stored.length === 0, JSON.stringify(stored));
 
+  await page.locator(".web-tree .tree-row", { hasText: "Onboarding checklist" }).click();
+  await page.waitForURL(`${ORIGIN}/v/${seed.orgSlug}/n/${first.docId}`, { timeout: 15000 });
   await waitForText("Your first week");
   const rows = await page.locator(".web-tree .tree-row").allInnerTexts();
   check("tree shows both notes", rows.includes("Onboarding checklist") && rows.includes("Welcome"), JSON.stringify(rows));
@@ -619,7 +622,7 @@ try {
   await pageG.goto(imageUrl, { waitUntil: "load" });
   await pageG.waitForFunction((d) => !window.location.pathname.endsWith(d), seed.imageNote.docId, { timeout: 15000 });
   await pageG.waitForTimeout(1500);
-  check("the guest's link to the hidden note does not open it", !(await textOf(pageG)).includes("planning session"), new URL(pageG.url()).pathname);
+  check("the guest's link to the hidden note does not open it", !(await pageG.locator("body").innerText()).includes("planning session"), new URL(pageG.url()).pathname);
   const guestImgs = await pageG.evaluate(() => [...document.querySelectorAll(".web-note img")].map((i) => i.getAttribute("src")));
   check(
     "…no attachment image renders and the page requests no blob",
@@ -939,6 +942,8 @@ try {
   check("before: the guest's tree has no Whiteboard", !(await G2.pg.locator(".web-tree .tree-row").allInnerTexts()).includes("Whiteboard"));
   // The guest is a plain member: Access lists what they can read (not the
   // server's full structure, which only managers fetch), on the open note.
+  // Sign-in lands on Home, so open their first note from the tree.
+  await G2.pg.locator(".web-tree .tree-row").first().click();
   await G2.pg.locator(".web-note .cm-content").first().waitFor({ timeout: 15000 });
   const guestNote = (await G2.pg.locator(".web-note-title").innerText()).trim();
   await toggle(G2.pg, "access").click();
@@ -1105,15 +1110,15 @@ try {
   await pageN.getByLabel("Email").fill(seed.newcomer.email);
   await pageN.getByLabel("Password").fill(seed.newcomer.password);
   await pageN.getByRole("button", { name: "Sign in" }).click();
-  await pageN.locator(".web-empty").waitFor({ timeout: 15000 });
-  const emptyText = await pageN.locator(".web-empty").innerText();
-  const emptyTools = await pageN.locator(".web-rail button").evaluateAll((bs) => bs.map((b) => `${b.getAttribute("aria-label")}${b.disabled ? ":disabled" : ""}`));
+  await pageN.locator(".web-home-empty").waitFor({ timeout: 15000 });
+  const emptyText = await pageN.locator(".web-home-empty").innerText();
+  const emptyTools = await pageN.locator(".web-rail button").count();
   check(
-    "a vault with no notes shows \"No notes yet\" with New note and Invite people, and the rail with History disabled",
-    emptyText.includes("No notes yet") && emptyText.includes("New note") && emptyText.includes("Invite people") && JSON.stringify(emptyTools) === JSON.stringify(["Version history:disabled", "Access", "People"]),
-    `${JSON.stringify(emptyText)} ${JSON.stringify(emptyTools)}`,
+    "a vault with no notes lands on Home showing \"No notes yet\" with New note and Invite people, and no note rail",
+    emptyText.includes("No notes yet") && emptyText.includes("New note") && emptyText.includes("Invite people") && emptyTools === 0,
+    `${JSON.stringify(emptyText)} rail buttons ${emptyTools}`,
   );
-  await toggle(pageN, "people").click();
+  await pageN.locator(".web-home-empty").getByRole("button", { name: "Invite people" }).click();
   await drawer(pageN).waitFor({ timeout: 10000 });
   await pageN.locator(".web-drawer .join-code").waitFor({ timeout: 15000 });
   check("…the People panel opens there", (await activeTab(pageN)) === "People");
