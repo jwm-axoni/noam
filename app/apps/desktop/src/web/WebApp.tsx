@@ -52,6 +52,7 @@ import { WebSignIn } from "./WebSignIn";
 import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
 import { HomePage } from "./HomePage";
 import { FeaturesPage } from "./FeaturesPage";
+import { GovernancePage } from "./GovernancePage";
 import { isAdminRole } from "./featuresModel";
 
 /**
@@ -397,11 +398,12 @@ function WebWorkspace({
   }, [open, showReview, openVaultId, navigate]);
 
   // Settings' URL names its vault and tab the way links do.
+  const settingsTab = decision?.action === "settings" ? decision.tab : "features";
   useEffect(() => {
     if (!open || !showSettings || open.vault.id !== openVaultId) return;
-    const canonical = settingsHref(vaultKey(open.vault));
+    const canonical = settingsHref(vaultKey(open.vault), settingsTab);
     if (window.location.pathname !== canonical) navigate(canonical, true);
-  }, [open, showSettings, openVaultId, navigate]);
+  }, [open, showSettings, settingsTab, openVaultId, navigate]);
 
   // Home's URL names its vault too: `/` becomes `/v/<slug>`.
   useEffect(() => {
@@ -561,10 +563,26 @@ function WebWorkspace({
                 <span>Back to notes</span>
               </a>
               <div className="web-side-label">Vault settings</div>
-              <a href={settingsHref(vaultKey(vault))} className="web-side-nav-row is-active" aria-current="page">
-                {ICON.sliders}
-                <span>Features</span>
-              </a>
+              {([
+                ["features", "Features", ICON.sliders],
+                ["governance", "Governance", ICON.shield],
+              ] as const).map(([tab, label, icon]) => (
+                <a
+                  key={tab}
+                  href={settingsHref(vaultKey(vault), tab)}
+                  className={`web-side-nav-row${settingsTab === tab ? " is-active" : ""}`}
+                  aria-current={settingsTab === tab ? "page" : undefined}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                    e.preventDefault();
+                    setSheetOpen(false);
+                    navigate(settingsHref(vaultKey(vault), tab));
+                  }}
+                >
+                  {icon}
+                  <span>{label}</span>
+                </a>
+              ))}
             </nav>
           ) : (
           <nav className="web-side-nav" aria-label="Pages">
@@ -632,7 +650,9 @@ function WebWorkspace({
                 : showHome
                   ? { label: "Home", icon: ICON.home }
                   : showSettings
-                    ? { label: "Settings", icon: ICON.sliders }
+                    ? settingsTab === "governance"
+                      ? { label: "Governance", icon: ICON.shield }
+                      : { label: "Features", icon: ICON.sliders }
                     : null
             }
             onOpenSidebar={() => setSheetOpen(true)}
@@ -641,7 +661,22 @@ function WebWorkspace({
           <div className="editor-wrap">
             {showSettings ? (
               isVaultAdmin ? (
-                <FeaturesPage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultName={vault.name} />
+                settingsTab === "governance" ? (
+                  <GovernancePage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    vaults={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => ({ id: v.id, name: v.name }))}
+                    feed={review.feed}
+                    reloadFeed={review.reload}
+                    onOpenNote={(item) => {
+                      const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
+                      navigate(noteHref(vaultKey(v), item.docId));
+                    }}
+                  />
+                ) : (
+                  <FeaturesPage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultName={vault.name} />
+                )
               ) : (
                 <div className="web-features web-review-quiet">
                   {!myRole || myRole.orgId !== orgId

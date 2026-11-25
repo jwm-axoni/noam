@@ -1,0 +1,40 @@
+// Freshness governance (server `governance/policy.ts`, migration 035). An
+// owner/admin's policy decides which notes enter the Needs review feed.
+
+export type GovernanceReviewer = { kind: "owner" } | { kind: "admins" } | { kind: "group"; groupId: string };
+export type AiStaleMode = "normal" | "approved_text_flag" | "hidden";
+export type FeedRecipient = "note_owner" | "admins";
+
+export interface ReviewRule {
+  /** null on the vault default: no periodic review; on a folder: the subtree is exempt. */
+  reviewIntervalDays: number | null;
+  reviewer: GovernanceReviewer;
+}
+
+export interface GovernancePolicy {
+  default: ReviewRule;
+  folders: (ReviewRule & { folderId: string })[];
+  stale: {
+    afterNoEditDays: number | null;
+    approvalDriftDays: number | null;
+    reviewDueCounts: boolean;
+    flagUnapprovedInManagedAfterDays: number | null;
+  };
+  feedRecipients: FeedRecipient[];
+  aiStaleMode: AiStaleMode;
+}
+
+export interface StoredGovernance {
+  configured: boolean;
+  policy: GovernancePolicy;
+  updatedBy: string | null;
+  updatedAt: string | null;
+  /** Present on a PUT's answer: the sweep it ran. */
+  sweep?: { evaluated: number; counts: Record<"fresh" | "due" | "overdue" | "stale" | "unapproved", number> };
+}
+
+export interface ManagedFolder {
+  folderId: string;
+  vaultId: string;
+  path: string;
+}
