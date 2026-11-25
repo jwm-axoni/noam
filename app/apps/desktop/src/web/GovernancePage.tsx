@@ -111,14 +111,15 @@ function DaysField({
 export function GovernancePage({
   api,
   orgId,
-  vaultIds,
+  vaults,
   feed,
   reloadFeed,
   onOpenNote,
 }: {
   api: ApiClient;
   orgId: string;
-  vaultIds: string[];
+  /** Every collection of this org; with more than one, labels lead with the collection's name. */
+  vaults: { id: string; name: string }[];
   feed: ReviewFeedState;
   reloadFeed: () => void;
   onOpenNote: (item: NeedsReviewItem) => void;
@@ -131,19 +132,19 @@ export function GovernancePage({
   const [adding, setAdding] = useState(false);
   const [showPreview, setShowPreview] = useState(true);
   const inFlight = useRef(false);
-  const vaultKey = vaultIds.join(",");
+  const vaultKey = JSON.stringify(vaults.map((v) => [v.id, v.name]));
 
   useEffect(() => {
     let cancelled = false;
+    const collections = JSON.parse(vaultKey) as [string, string][];
+    const names = new Map(collections);
+    // Two collections can both hold "Policies": name the collection whenever there is more than one.
+    const inCollection = (vaultId: string, path: string) =>
+      collections.length > 1 ? `${names.get(vaultId) ?? "Another collection"}/${path}` : path;
     Promise.all([
       api.getGovernance(orgId),
       api.listOrgGroups(orgId),
-      Promise.all(
-        vaultKey
-          .split(",")
-          .filter(Boolean)
-          .map((v) => api.listFolders(v)),
-      ),
+      Promise.all(collections.map(([id]) => api.listFolders(id))),
       api.listManagedFolders(orgId).catch(() => [] as ManagedFolder[]),
     ]).then(
       ([stored, groups, folderLists, managed]) =>
@@ -152,8 +153,8 @@ export function GovernancePage({
           status: "ready",
           stored,
           groups,
-          folders: folderLists.flat().map((f) => ({ id: f.id, path: f.path })),
-          managed,
+          folders: folderLists.flatMap((list, i) => list.map((f) => ({ id: f.id, path: inCollection(collections[i][0], f.path) }))),
+          managed: managed.map((m) => ({ ...m, path: inCollection(m.vaultId, m.path) })),
         }),
       (e) => !cancelled && setLoad({ status: "error", message: governanceErrorText(e) }),
     );

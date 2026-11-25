@@ -265,16 +265,16 @@ try {
   rules = await ruleRows();
   check("removing a rule deletes its row", !rules.some((r) => r.path === "IT") && rules.some((r) => r.path === "HR"), JSON.stringify(rules));
 
-  // Open in the preview goes to the note.
-  await preview.getByRole("button", { name: "Open" }).first().click();
-  await page.waitForURL(/\/v\/sample-org\/n\//, { timeout: 10000 });
-  check("Open in the preview opens the note", true);
-
   // Dark.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(SHOTS, "governance-dark.png") });
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+
+  // Open in the preview goes to the note.
+  await preview.getByRole("button", { name: "Open" }).first().click();
+  await page.waitForURL(/\/v\/sample-org\/n\//, { timeout: 10000 });
+  check("Open in the preview opens the note", true);
 
   // Phone.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await context.storageState() });

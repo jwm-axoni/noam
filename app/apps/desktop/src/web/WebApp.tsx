@@ -666,7 +666,7 @@ function WebWorkspace({
                     key={vault.organizationId}
                     api={api}
                     orgId={vault.organizationId}
-                    vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)}
+                    vaults={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => ({ id: v.id, name: v.name }))}
                     feed={review.feed}
                     reloadFeed={review.reload}
                     onOpenNote={(item) => {
