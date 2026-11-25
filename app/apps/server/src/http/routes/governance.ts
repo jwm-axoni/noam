@@ -8,6 +8,21 @@ import {
   writePolicy,
 } from "../../governance/policy.js";
 import { resweepNotes, sweepOrg } from "../../governance/sweep.js";
+import {
+  checkVerifierRefs,
+  inheritedRule,
+  isNamedVerifier,
+  nonAdminRuleRefusal,
+  noteTypesForSweep,
+  MAX_LIFECYCLE_MESSAGE,
+  parseRule,
+  readLifecycle,
+  readPageRule,
+  readTypeRules,
+  setLifecycle,
+  writePageRule,
+  type Verifier,
+} from "../../governance/verification.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
@@ -23,6 +38,9 @@ import { getSession } from "../session.js";
  *   POST /api/orgs/:orgId/governance/sweep    owner/admin: run the sweep now
  *   GET  /api/orgs/:orgId/needs-review        any member: THEIR feed
  *   POST /api/notes/:docId/review             { action: still_accurate | snooze, days? }
+ *   GET  /api/notes/:docId/verification       any reader: the effective rule + lifecycle
+ *   PUT  /api/notes/:docId/verification       { rule: {mode, reviewIntervalDays, verifiers} | null }
+ *   POST /api/notes/:docId/lifecycle          { action: request_review | withdraw | obsolete | restore }
  *
  * The feed is computed over the caller's readable set (`listReadableDocsInVault`)
  * FIRST: a note they cannot read never appears, not even as a count, whatever
@@ -49,7 +67,15 @@ export interface GovernanceRouteDeps {
   docWriter: Pick<DocWriter, "peekContent">;
 }
 
-const STATE_RANK = `CASE f.state WHEN 'overdue' THEN 0 WHEN 'stale' THEN 1 WHEN 'unapproved' THEN 2 WHEN 'due' THEN 3 ELSE 4 END`;
+const STATE_RANK = `CASE f.state WHEN 'in_review' THEN 0 WHEN 'overdue' THEN 1 WHEN 'stale' THEN 2 WHEN 'unapproved' THEN 3 WHEN 'due' THEN 4 ELSE 5 END`;
+
+/** SQL: user `$3` is named in `f.verifiers` (directly or through a live group). */
+const NAMED_VERIFIER_SQL = `EXISTS (
+  SELECT 1 FROM jsonb_array_elements(f.verifiers) vf
+   WHERE (vf->>'kind' = 'user' AND vf->>'id' = $3)
+      OR (vf->>'kind' = 'group' AND EXISTS (
+            SELECT 1 FROM group_members gm JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
+             WHERE gm.group_id = vf->>'id' AND gm.user_id = $3)))`;
 
 export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
   const routes = new Hono();
@@ -109,7 +135,11 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     for (const v of vaults) {
       for (const id of await listReadableDocsInVault(session.userId, v.id)) readable.push(id);
     }
-    const empty = { items: [], counts: { overdue: 0, stale: 0, unapproved: 0, due: 0, total: 0 }, truncated: false };
+    const empty = {
+      items: [],
+      counts: { in_review: 0, overdue: 0, stale: 0, unapproved: 0, due: 0, total: 0 },
+      truncated: false,
+    };
     if (readable.length === 0) return c.json(empty);
 
     // Recipient: the note's effective reviewer, or a class the org's policy
@@ -125,11 +155,13 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       last_reviewed_at: Date | null;
       review_due_at: Date | null;
       last_edited_at: Date | null;
+      rule_source: string | null;
+      mode: string | null;
       counts: Record<string, number>;
     }>(
       `WITH m AS (
        SELECT f.doc_id, f.vault_id, n.title, n.rel_path, f.state, f.reasons, f.since,
-              f.last_reviewed_at, f.review_due_at, n.last_edited_at
+              f.last_reviewed_at, f.review_due_at, n.last_edited_at, f.rule_source, f.mode
          FROM note_freshness f
          JOIN notes n ON n.id = f.doc_id AND n.deleted_at IS NULL
          JOIN governance_policies p ON p.org_id = f.org_id
@@ -143,6 +175,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
              OR (f.reviewer_kind = 'group' AND EXISTS (
                    SELECT 1 FROM group_members gm
                     WHERE gm.group_id = f.reviewer_group_id AND gm.user_id = $3))
+             OR (f.reviewer_kind = 'verifiers' AND ${NAMED_VERIFIER_SQL})
              OR ('note_owner' = ANY(p.feed_recipients) AND n.created_by = $3)
              OR ('admins' = ANY(p.feed_recipients) AND $4)
           )
@@ -157,10 +190,10 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         LIMIT $5`,
       [orgId, readable, session.userId, isAdmin, FEED_LIMIT + 1],
     );
-    const counts = { overdue: 0, stale: 0, unapproved: 0, due: 0, total: 0 };
+    const counts = { in_review: 0, overdue: 0, stale: 0, unapproved: 0, due: 0, total: 0 };
     const byState = rows[0]?.counts ?? {};
-    for (const k of ["overdue", "stale", "unapproved", "due"] as const) counts[k] = Number(byState[k] ?? 0);
-    counts.total = counts.overdue + counts.stale + counts.unapproved + counts.due;
+    for (const k of ["in_review", "overdue", "stale", "unapproved", "due"] as const) counts[k] = Number(byState[k] ?? 0);
+    counts.total = counts.in_review + counts.overdue + counts.stale + counts.unapproved + counts.due;
     const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
     const page = rows.slice(0, FEED_LIMIT);
     // Every row is already in the caller's readable set (filtered above), so
@@ -202,6 +235,8 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         lastEditedAt: iso(r.last_edited_at),
         team: teamOf(r.rel_path),
         excerpt: excerpts[i],
+        ruleSource: r.rule_source,
+        mode: r.mode,
       })),
       counts,
       truncated: rows.length > FEED_LIMIT,
@@ -229,8 +264,11 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     if (perm === "none") return c.json({ error: "You do not have access to this note" }, 403);
 
     if (action === "still_accurate") {
-      if (perm !== "edit") {
-        return c.json({ error: "Confirming a note needs edit access to it", code: "no_write_access" }, 403);
+      if (perm !== "edit" && !(await isNamedVerifier(session.userId, docId))) {
+        return c.json(
+          { error: "Confirming a note needs edit access to it, or being one of its verifiers", code: "no_write_access" },
+          403,
+        );
       }
       const live = await deps.docWriter.peekContent(note.vault_id, docId);
       const { rows: inserted } = await pool.query<{ id: string; created_at: Date }>(
@@ -272,6 +310,186 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     );
   });
 
+  /** The note, its org, and the caller's read permission; or a ready response. */
+  async function noteGate(c: Context) {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: "Authentication required" }, 401);
+    const docId = c.req.param("docId") ?? "";
+    const { rows } = await pool.query<{ vault_id: string; organization_id: string; created_by: string | null }>(
+      `SELECT n.vault_id, v.organization_id, n.created_by
+         FROM notes n JOIN vaults v ON v.id = n.vault_id
+        WHERE n.id = $1 AND n.deleted_at IS NULL`,
+      [docId],
+    );
+    const note = rows[0];
+    if (!note) return c.json({ error: "Unknown note" }, 404);
+    const perm = await effectivePermission(session.userId, docId);
+    if (perm === "none") return c.json({ error: "You do not have access to this note" }, 403);
+    const role = await orgRole(note.organization_id, session.userId);
+    const isAdmin = role === "owner" || role === "admin";
+    const governed =
+      (await pool.query("SELECT 1 FROM governance_policies WHERE org_id = $1", [note.organization_id])).rowCount === 1;
+    return { userId: session.userId, docId, note, perm, isAdmin, governed };
+  }
+  type NoteCtx = Exclude<Awaited<ReturnType<typeof noteGate>>, Response>;
+
+  /**
+   * Who may set a page's own rule: an owner/admin, or the note's creator with
+   * edit access, who may only make it stricter (`nonAdminRuleRefusal`).
+   */
+  const canEditRule = (g: NoteCtx) => g.isAdmin || (g.perm === "edit" && g.note.created_by === g.userId);
+
+  async function verificationView(g: NoteCtx) {
+    const [page, lifecycle, fresh] = await Promise.all([
+      readPageRule(g.docId),
+      readLifecycle(g.docId),
+      pool.query<{
+        state: string;
+        reasons: string[];
+        rule_source: string | null;
+        mode: string | null;
+        verifiers: Verifier[];
+        reviewer_kind: string | null;
+        reviewer_group_id: string | null;
+        last_reviewed_at: Date | null;
+        review_due_at: Date | null;
+        review_interval_days: number | null;
+      }>(
+        `SELECT state, reasons, rule_source, mode, verifiers, reviewer_kind, reviewer_group_id,
+                last_reviewed_at, review_due_at, review_interval_days
+           FROM note_freshness WHERE doc_id = $1`,
+        [g.docId],
+      ),
+    ]);
+    const f = fresh.rows[0] ?? null;
+    const named = g.governed ? await isNamedVerifier(g.userId, g.docId) : false;
+    const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
+    const inheritedType = f?.rule_source === "type" || f?.rule_source === "page" ? await typeRuleOf(g) : null;
+    return {
+      governed: g.governed,
+      effective: f
+        ? {
+            source: f.rule_source,
+            mode: f.mode,
+            reviewIntervalDays: f.review_interval_days,
+            verifiers: await verifierNames(g.note.organization_id, f.verifiers),
+            reviewer: f.reviewer_kind === "group" ? { kind: "group", groupId: f.reviewer_group_id } : { kind: f.reviewer_kind },
+            state: f.state,
+            reasons: f.reasons,
+            lastReviewedAt: iso(f.last_reviewed_at),
+            reviewDueAt: iso(f.review_due_at),
+          }
+        : null,
+      pageRule: page ? { ...page, verifiers: await verifierNames(g.note.organization_id, page.verifiers) } : null,
+      typeRule: inheritedType,
+      lifecycle,
+      canEditRule: g.governed && canEditRule(g),
+      canTurnOff: g.governed && g.isAdmin,
+      canVerify: g.perm === "edit" || named,
+      canApprove: g.isAdmin || named,
+      canRetire: g.isAdmin || named,
+    };
+  }
+
+  /** The type rule this note would follow without a page rule (for "Use type default"). */
+  async function typeRuleOf(g: NoteCtx) {
+    const t = (await noteTypesForSweep(g.note.organization_id, [g.docId])).get(g.docId);
+    if (!t) return null;
+    const rule = (await readTypeRules(g.note.organization_id)).find((r) => r.type === t);
+    return rule ? { ...rule, verifiers: await verifierNames(g.note.organization_id, rule.verifiers) } : null;
+  }
+
+  routes.get("/notes/:docId/verification", async (c) => {
+    const g = await noteGate(c);
+    if (g instanceof Response) return g;
+    return c.json(await verificationView(g));
+  });
+
+  routes.put("/notes/:docId/verification", async (c) => {
+    const g = await noteGate(c);
+    if (g instanceof Response) return g;
+    if (!g.governed) {
+      return c.json({ error: "Turn on governance for this vault first", code: "governance_off" }, 409);
+    }
+    if (!canEditRule(g)) {
+      return c.json(
+        { error: "Only a vault owner or admin, or the note's author, can change how it is verified", code: "not_allowed" },
+        403,
+      );
+    }
+    const body = await c.req.json().catch(() => undefined);
+    if (!body || typeof body !== "object" || !("rule" in body)) {
+      return c.json({ error: "Body must be { rule: {...} | null }", code: "invalid_rule" }, 400);
+    }
+    try {
+      const rule = body.rule === null ? null : parseRule(body.rule, "rule");
+      if (rule && !g.isAdmin) {
+        const refusal = nonAdminRuleRefusal(rule, await inheritedRule(g.note.organization_id, g.docId));
+        if (refusal) return c.json({ error: refusal, code: "not_allowed" }, 403);
+      }
+      if (rule) await checkVerifierRefs(g.note.organization_id, rule.verifiers);
+      await writePageRule(g.docId, g.note.organization_id, rule, g.userId);
+    } catch (err) {
+      if (err instanceof PolicyValidationError) return c.json({ error: err.message, code: err.code }, 400);
+      throw err;
+    }
+    await resweepNotes(g.note.organization_id, [g.docId]);
+    return c.json(await verificationView(g));
+  });
+
+  routes.post("/notes/:docId/lifecycle", async (c) => {
+    const g = await noteGate(c);
+    if (g instanceof Response) return g;
+    if (!g.governed) {
+      return c.json({ error: "Turn on governance for this vault first", code: "governance_off" }, 409);
+    }
+    const body = await c.req.json().catch(() => ({}));
+    const action = body?.action;
+    const message = body?.message ?? null;
+    if (message !== null && (typeof message !== "string" || message.length > MAX_LIFECYCLE_MESSAGE)) {
+      return c.json({ error: `message must be a string of at most ${MAX_LIFECYCLE_MESSAGE} characters`, code: "invalid_message" }, 400);
+    }
+    const current = await readLifecycle(g.docId);
+    const named = await isNamedVerifier(g.userId, g.docId);
+    const org = g.note.organization_id;
+    if (action === "request_review") {
+      if (g.perm !== "edit") {
+        return c.json({ error: "Asking for a review needs edit access to the note", code: "no_write_access" }, 403);
+      }
+      if (current?.state === "obsolete") {
+        return c.json({ error: "Restore the note before asking for a review", code: "note_obsolete" }, 409);
+      }
+      const live = await deps.docWriter.peekContent(g.note.vault_id, g.docId);
+      if (live === null) {
+        return c.json({ error: "This note's content has not reached the server yet", code: "content_not_on_server" }, 409);
+      }
+      await setLifecycle(g.docId, org, "in_review", { revision: revisionOf(live), message, userId: g.userId });
+    } else if (action === "withdraw") {
+      if (current?.state !== "in_review") return c.json({ error: "No review is pending", code: "not_in_review" }, 409);
+      if (!(g.isAdmin || named || current.setBy === g.userId)) {
+        return c.json({ error: "Only the requester, a verifier or an admin can withdraw it", code: "not_allowed" }, 403);
+      }
+      await setLifecycle(g.docId, org, null, { userId: g.userId });
+    } else if (action === "obsolete" || action === "restore") {
+      if (!(g.isAdmin || named)) {
+        return c.json({ error: "Only a verifier or an admin can retire or restore a note", code: "not_allowed" }, 403);
+      }
+      if (action === "obsolete") {
+        await setLifecycle(g.docId, org, "obsolete", { message, userId: g.userId });
+      } else {
+        if (current?.state !== "obsolete") return c.json({ error: "The note is not obsolete", code: "not_obsolete" }, 409);
+        await setLifecycle(g.docId, org, null, { userId: g.userId });
+      }
+    } else {
+      return c.json(
+        { error: "action must be request_review, withdraw, obsolete or restore", code: "invalid_action" },
+        400,
+      );
+    }
+    await resweepNotes(org, [g.docId]);
+    return c.json(await verificationView(g));
+  });
+
   return routes;
 }
 
@@ -281,4 +499,29 @@ async function freshnessRow(docId: string) {
     [docId],
   );
   return rows[0] ?? null;
+}
+
+/** Verifiers with display names, for the setup window. Unknown ids keep `name: null`. */
+async function verifierNames(orgId: string, verifiers: Verifier[]) {
+  const users = verifiers.filter((v) => v.kind === "user").map((v) => v.id);
+  const groups = verifiers.filter((v) => v.kind === "group").map((v) => v.id);
+  const names = new Map<string, { name: string | null; detail: string | null }>();
+  if (users.length > 0) {
+    const { rows } = await pool.query<{ id: string; name: string | null; email: string }>(
+      `SELECT u.id, u.name, u.email FROM "user" u
+         JOIN member m ON m."userId" = u.id AND m."organizationId" = $1
+        WHERE u.id = ANY($2::text[])`,
+      [orgId, users],
+    );
+    for (const r of rows) names.set(`user:${r.id}`, { name: r.name || r.email, detail: r.email });
+  }
+  if (groups.length > 0) {
+    const { rows } = await pool.query<{ id: string; name: string; n: number }>(
+      `SELECT g.id, g.name, (SELECT count(*)::int FROM group_members gm WHERE gm.group_id = g.id) AS n
+         FROM groups g WHERE g.org_id = $1 AND g.deleted_at IS NULL AND g.id = ANY($2::text[])`,
+      [orgId, groups],
+    );
+    for (const r of rows) names.set(`group:${r.id}`, { name: r.name, detail: `${r.n} ${r.n === 1 ? "person" : "people"}` });
+  }
+  return verifiers.map((v) => ({ ...v, ...(names.get(`${v.kind}:${v.id}`) ?? { name: null, detail: null }) }));
 }

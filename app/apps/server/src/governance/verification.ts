@@ -1,0 +1,400 @@
+import type pg from "pg";
+import { pool as defaultPool } from "../db/pool.js";
+import { frontmatterEntries } from "../knowledge/markdown.js";
+import { scanHeads } from "../registry/note-kinds.js";
+import { PolicyValidationError } from "./policy.js";
+
+/**
+ * Verification rules (migration 042): how a page stays accurate, set per note
+ * TYPE (frontmatter `type`, part of the governance policy) or per PAGE.
+ *
+ * Precedence, most specific first: page rule > type rule > closest folder rule
+ * > vault default. The sweep (`sweep.ts`) applies it; this module validates and
+ * stores the rules and the lifecycle, and answers "is this user a verifier".
+ *
+ *   recurring  verifiers re-confirm every `reviewIntervalDays` ("Still accurate")
+ *   approval   edits are approved (note_approvals); the interval is optional,
+ *              and an unapproved note is flagged like one in a managed folder
+ *   off        exempt from every freshness criterion
+ *
+ * `verifiers` lists people and groups. On a TYPE rule an empty list means the
+ * note's owner; on a PAGE rule it means "inherit" (the type's verifiers, else
+ * the folder/vault reviewer).
+ * A rule's verifiers may approve and confirm the notes it covers (on top of
+ * org owners/admins), as long as they can read the note.
+ */
+
+type Queryable = Pick<pg.Pool, "query">;
+
+export type VerificationMode = "recurring" | "approval" | "off";
+export type Verifier = { kind: "user"; id: string } | { kind: "group"; id: string };
+
+export interface VerificationRule {
+  mode: VerificationMode;
+  reviewIntervalDays: number | null;
+  verifiers: Verifier[];
+}
+
+export interface TypeRule extends VerificationRule {
+  type: string;
+}
+
+export const MAX_TYPE_RULES = 200;
+export const MAX_VERIFIERS = 20;
+export const MAX_TYPE_CHARS = 100;
+export const MAX_LIFECYCLE_MESSAGE = 1000;
+const MAX_DAYS = 3650;
+const MODES: readonly VerificationMode[] = ["recurring", "approval", "off"];
+
+function isObject(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/** The stored form of a frontmatter `type` value: trimmed, lowercased. */
+export function normalizeType(v: string): string {
+  return v.trim().toLowerCase();
+}
+
+/** Shape validation of one rule (ids are checked by `checkVerifierRefs`). */
+export function parseRule(v: unknown, field: string): VerificationRule {
+  if (!isObject(v)) throw new PolicyValidationError(`${field} must be an object`);
+  const mode = v.mode;
+  if (!MODES.includes(mode as VerificationMode)) {
+    throw new PolicyValidationError(`${field}.mode must be recurring, approval or off`);
+  }
+  const daysRaw = v.reviewIntervalDays ?? null;
+  if (daysRaw !== null && (typeof daysRaw !== "number" || !Number.isInteger(daysRaw) || daysRaw < 1 || daysRaw > MAX_DAYS)) {
+    throw new PolicyValidationError(`${field}.reviewIntervalDays must be null or an integer from 1 to ${MAX_DAYS}`);
+  }
+  const days = daysRaw as number | null;
+  const vRaw = v.verifiers ?? [];
+  if (!Array.isArray(vRaw)) throw new PolicyValidationError(`${field}.verifiers must be an array`);
+  if (vRaw.length > MAX_VERIFIERS) throw new PolicyValidationError(`${field}: at most ${MAX_VERIFIERS} verifiers`);
+  const seen = new Set<string>();
+  const verifiers: Verifier[] = [];
+  vRaw.forEach((x, i) => {
+    if (!isObject(x) || (x.kind !== "user" && x.kind !== "group") || typeof x.id !== "string" || x.id.length === 0) {
+      throw new PolicyValidationError(`${field}.verifiers[${i}] must be { kind: user | group, id }`);
+    }
+    const key = `${x.kind}:${x.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    verifiers.push({ kind: x.kind, id: x.id });
+  });
+  if (mode === "recurring" && days === null) {
+    throw new PolicyValidationError(`${field}: a recurring check needs reviewIntervalDays`, "interval_required");
+  }
+  if (mode === "off" && (days !== null || verifiers.length > 0)) {
+    throw new PolicyValidationError(`${field}: an "off" rule takes no interval and no verifiers`);
+  }
+  return { mode: mode as VerificationMode, reviewIntervalDays: days, verifiers };
+}
+
+/** Optional `types` of a governance PUT. `undefined` = leave the stored rules alone. */
+export function parseTypeRules(v: unknown): TypeRule[] | undefined {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v)) throw new PolicyValidationError("types must be an array");
+  if (v.length > MAX_TYPE_RULES) throw new PolicyValidationError(`At most ${MAX_TYPE_RULES} type rules`);
+  const seen = new Set<string>();
+  return v.map((t, i) => {
+    const field = `types[${i}]`;
+    if (!isObject(t) || typeof t.type !== "string") throw new PolicyValidationError(`${field}.type is required`);
+    const type = normalizeType(t.type);
+    if (type.length === 0 || type.length > MAX_TYPE_CHARS || /[\u0000-\u001f\u007f]/.test(type)) {
+      throw new PolicyValidationError(`${field}.type must be 1 to ${MAX_TYPE_CHARS} printable characters`);
+    }
+    if (seen.has(type)) throw new PolicyValidationError(`${field}: type "${type}" has two rules`);
+    seen.add(type);
+    return { type, ...parseRule(t, field) };
+  });
+}
+
+/** Every user verifier must be a member of the org, every group live in it. */
+export async function checkVerifierRefs(orgId: string, verifiers: Verifier[], db: Queryable = defaultPool) {
+  const users = [...new Set(verifiers.filter((v) => v.kind === "user").map((v) => v.id))];
+  const groups = [...new Set(verifiers.filter((v) => v.kind === "group").map((v) => v.id))];
+  if (users.length > 0) {
+    const { rows } = await db.query<{ userId: string }>(
+      `SELECT "userId" FROM member WHERE "organizationId" = $1 AND "userId" = ANY($2::text[])`,
+      [orgId, users],
+    );
+    const found = new Set(rows.map((r) => r.userId));
+    const missing = users.filter((u) => !found.has(u));
+    if (missing.length > 0) {
+      throw new PolicyValidationError(`Verifier(s) not in this vault: ${missing.join(", ")}`, "unknown_verifier");
+    }
+  }
+  if (groups.length > 0) {
+    const { rows } = await db.query<{ id: string }>(
+      `SELECT id FROM groups WHERE org_id = $1 AND deleted_at IS NULL AND id = ANY($2::text[])`,
+      [orgId, groups],
+    );
+    const found = new Set(rows.map((r) => r.id));
+    const missing = groups.filter((g) => !found.has(g));
+    if (missing.length > 0) {
+      throw new PolicyValidationError(`Unknown group(s) in this vault: ${missing.join(", ")}`, "unknown_group");
+    }
+  }
+}
+
+/** Replace the org's type rules (inside the governance PUT's transaction). */
+export async function writeTypeRules(orgId: string, rules: TypeRule[], client: Queryable): Promise<void> {
+  await client.query("DELETE FROM governance_type_rules WHERE org_id = $1", [orgId]);
+  for (const r of rules) {
+    await client.query(
+      `INSERT INTO governance_type_rules (org_id, type_value, mode, review_interval_days, verifiers)
+       VALUES ($1, $2, $3, $4, $5::jsonb)`,
+      [orgId, r.type, r.mode, r.reviewIntervalDays, JSON.stringify(r.verifiers)],
+    );
+  }
+}
+
+export async function readTypeRules(orgId: string, db: Queryable = defaultPool): Promise<TypeRule[]> {
+  const { rows } = await db.query<{
+    type_value: string;
+    mode: VerificationMode;
+    review_interval_days: number | null;
+    verifiers: Verifier[];
+  }>(
+    `SELECT type_value, mode, review_interval_days, verifiers
+       FROM governance_type_rules WHERE org_id = $1 ORDER BY type_value`,
+    [orgId],
+  );
+  return rows.map((r) => ({
+    type: r.type_value,
+    mode: r.mode,
+    reviewIntervalDays: r.review_interval_days,
+    verifiers: r.verifiers,
+  }));
+}
+
+/**
+ * The type value the sweep matches each note on: the first frontmatter `type`
+ * value that has a rule. Only notes whose frontmatter mentions `type` are
+ * parsed (`scanHeads`). Empty map when the org has no type rules.
+ */
+export async function noteTypesForSweep(
+  orgId: string,
+  docIds: string[] | null,
+  db: Queryable = defaultPool,
+): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const { rows: ruleRows } = await db.query<{ type_value: string }>(
+    "SELECT type_value FROM governance_type_rules WHERE org_id = $1",
+    [orgId],
+  );
+  if (ruleRows.length === 0) return out;
+  const ruled = new Set(ruleRows.map((r) => r.type_value));
+  const ids =
+    docIds ??
+    (
+      await db.query<{ id: string }>(
+        `SELECT n.id FROM notes n JOIN vaults v ON v.id = n.vault_id
+          WHERE v.organization_id = $1 AND n.deleted_at IS NULL`,
+        [orgId],
+      )
+    ).rows.map((r) => r.id);
+  if (ids.length === 0) return out;
+  await scanHeads(
+    ids,
+    "type",
+    (id, head) => {
+      const values = frontmatterEntries(head).find((e) => e.key === "type")?.values ?? [];
+      for (const v of values) {
+        const t = normalizeType(v);
+        if (ruled.has(t)) {
+          out.set(id, t);
+          return;
+        }
+      }
+    },
+    null,
+    db,
+  );
+  return out;
+}
+
+export interface PageRuleRow extends VerificationRule {
+  updatedBy: string | null;
+  updatedAt: string;
+}
+
+export async function readPageRule(docId: string, db: Queryable = defaultPool): Promise<PageRuleRow | null> {
+  const { rows } = await db.query<{
+    mode: VerificationMode;
+    review_interval_days: number | null;
+    verifiers: Verifier[];
+    updated_by: string | null;
+    updated_at: Date;
+  }>("SELECT mode, review_interval_days, verifiers, updated_by, updated_at FROM page_verification WHERE doc_id = $1", [
+    docId,
+  ]);
+  const r = rows[0];
+  if (!r) return null;
+  return {
+    mode: r.mode,
+    reviewIntervalDays: r.review_interval_days,
+    verifiers: r.verifiers,
+    updatedBy: r.updated_by,
+    updatedAt: new Date(r.updated_at).toISOString(),
+  };
+}
+
+export async function writePageRule(
+  docId: string,
+  orgId: string,
+  rule: VerificationRule | null,
+  userId: string,
+  db: Queryable = defaultPool,
+): Promise<void> {
+  if (rule === null) {
+    await db.query("DELETE FROM page_verification WHERE doc_id = $1", [docId]);
+    return;
+  }
+  await db.query(
+    `INSERT INTO page_verification (doc_id, org_id, mode, review_interval_days, verifiers, updated_by, updated_at)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $6, now())
+     ON CONFLICT (doc_id) DO UPDATE SET
+       org_id = EXCLUDED.org_id, mode = EXCLUDED.mode,
+       review_interval_days = EXCLUDED.review_interval_days, verifiers = EXCLUDED.verifiers,
+       updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [docId, orgId, rule.mode, rule.reviewIntervalDays, JSON.stringify(rule.verifiers), userId],
+  );
+}
+
+export type LifecycleState = "in_review" | "obsolete";
+
+export interface Lifecycle {
+  state: LifecycleState;
+  revision: string | null;
+  message: string | null;
+  setBy: string | null;
+  setAt: string;
+}
+
+export async function readLifecycle(docId: string, db: Queryable = defaultPool): Promise<Lifecycle | null> {
+  const { rows } = await db.query<{
+    state: LifecycleState;
+    revision: string | null;
+    message: string | null;
+    set_by: string | null;
+    set_at: Date;
+  }>("SELECT state, revision, message, set_by, set_at FROM note_lifecycle WHERE doc_id = $1", [docId]);
+  const r = rows[0];
+  if (!r) return null;
+  return { state: r.state, revision: r.revision, message: r.message, setBy: r.set_by, setAt: new Date(r.set_at).toISOString() };
+}
+
+export async function setLifecycle(
+  docId: string,
+  orgId: string,
+  state: LifecycleState | null,
+  fields: { revision?: string | null; message?: string | null; userId: string },
+  db: Queryable = defaultPool,
+): Promise<void> {
+  if (state === null) {
+    await db.query("DELETE FROM note_lifecycle WHERE doc_id = $1", [docId]);
+    return;
+  }
+  await db.query(
+    `INSERT INTO note_lifecycle (doc_id, org_id, state, revision, message, set_by, set_at)
+     VALUES ($1, $2, $3, $4, $5, $6, now())
+     ON CONFLICT (doc_id) DO UPDATE SET
+       org_id = EXCLUDED.org_id, state = EXCLUDED.state, revision = EXCLUDED.revision,
+       message = EXCLUDED.message, set_by = EXCLUDED.set_by, set_at = now()`,
+    [docId, orgId, state, fields.revision ?? null, fields.message ?? null, fields.userId],
+  );
+}
+
+/** An approval ends a pending review request. */
+export async function clearInReview(docId: string, db: Queryable = defaultPool): Promise<void> {
+  await db.query("DELETE FROM note_lifecycle WHERE doc_id = $1 AND state = 'in_review'", [docId]);
+}
+
+/**
+ * Whether `userId` is a named verifier of the note per its CURRENT sweep
+ * verdict (`note_freshness.verifiers`, the effective rule's list). An empty
+ * list means "the owner" and names nobody here: owners already have their own
+ * gates. Read access is the caller's job.
+ */
+export async function isNamedVerifier(userId: string, docId: string, db: Queryable = defaultPool): Promise<boolean> {
+  const { rows } = await db.query<{ ok: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM note_freshness f
+         CROSS JOIN LATERAL jsonb_array_elements(f.verifiers) v
+        WHERE f.doc_id = $1
+          AND ((v->>'kind' = 'user' AND v->>'id' = $2)
+            OR (v->>'kind' = 'group' AND EXISTS (
+                  SELECT 1 FROM group_members gm JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
+                   WHERE gm.group_id = v->>'id' AND gm.user_id = $2)))
+     ) AS ok`,
+    [docId, userId],
+  );
+  return rows[0]?.ok === true;
+}
+
+/**
+ * The rule a note follows WITHOUT its page rule: its type rule, else its
+ * closest folder rule, else the vault default (folder and vault rules have no
+ * mode of their own: an interval reads as `recurring`, a folder's NULL as
+ * `off`, the vault's NULL as no rule). Used to bound what a non-admin may set.
+ */
+export async function inheritedRule(
+  orgId: string,
+  docId: string,
+  db: Queryable = defaultPool,
+): Promise<{ source: "type" | "folder" | "vault"; mode: VerificationMode | null; reviewIntervalDays: number | null }> {
+  const t = (await noteTypesForSweep(orgId, [docId], db)).get(docId);
+  if (t) {
+    const { rows } = await db.query<{ mode: VerificationMode; review_interval_days: number | null }>(
+      "SELECT mode, review_interval_days FROM governance_type_rules WHERE org_id = $1 AND type_value = $2",
+      [orgId, t],
+    );
+    if (rows[0]) return { source: "type", mode: rows[0].mode, reviewIntervalDays: rows[0].review_interval_days };
+  }
+  const { rows: fr } = await db.query<{ review_interval_days: number | null }>(
+    `WITH RECURSIVE chain AS (
+       SELECT f.id, f.parent_id, 0 AS depth FROM folders f JOIN notes n ON n.folder_id = f.id WHERE n.id = $1
+       UNION ALL
+       SELECT p.id, p.parent_id, c.depth + 1 FROM chain c JOIN folders p ON p.id = c.parent_id WHERE c.depth < 256
+     )
+     SELECT r.review_interval_days FROM chain c
+       JOIN governance_folder_rules r ON r.folder_id = c.id AND r.org_id = $2
+      ORDER BY c.depth LIMIT 1`,
+    [docId, orgId],
+  );
+  if (fr[0]) {
+    const d = fr[0].review_interval_days;
+    return { source: "folder", mode: d === null ? "off" : "recurring", reviewIntervalDays: d };
+  }
+  const { rows: pol } = await db.query<{ review_interval_days: number | null }>(
+    "SELECT review_interval_days FROM governance_policies WHERE org_id = $1",
+    [orgId],
+  );
+  const d = pol[0]?.review_interval_days ?? null;
+  return { source: "vault", mode: d === null ? null : "recurring", reviewIntervalDays: d };
+}
+
+/**
+ * Why a non-admin may not set `rule` on a page, or null when they may. A
+ * non-admin (the note's creator) can only make verification STRICTER than
+ * what the page inherits: never off, never away from approval steps, never a
+ * longer interval, and never their own verifier list (an empty list inherits).
+ */
+export function nonAdminRuleRefusal(
+  rule: VerificationRule,
+  inherited: { mode: VerificationMode | null; reviewIntervalDays: number | null },
+): string | null {
+  if (rule.mode === "off") return "Only a vault owner or admin can turn verification off";
+  if (rule.verifiers.length > 0) return "Only a vault owner or admin can name a page's verifiers";
+  if (inherited.mode === "approval" && rule.mode !== "approval") {
+    return "This page needs approval steps; only a vault owner or admin can change that";
+  }
+  if (
+    inherited.reviewIntervalDays !== null &&
+    (rule.reviewIntervalDays === null || rule.reviewIntervalDays > inherited.reviewIntervalDays)
+  ) {
+    return `Only a vault owner or admin can make the check less often than every ${inherited.reviewIntervalDays} days`;
+  }
+  return null;
+}

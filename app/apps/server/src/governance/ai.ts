@@ -16,11 +16,15 @@ import { freshnessOf } from "./sweep.js";
  *                       read_note refuses with `stale_hidden`
  *
  * An org with no governance policy is untouched: no field, no filtering.
+ *
+ * Obsolete notes (migration 042, `note_lifecycle`) leave search/query results
+ * in EVERY mode of a governed org, and `freshness.lifecycle` says so on a
+ * direct read_note (which still answers: the note exists and is readable).
  */
 
 type Queryable = Pick<pg.Pool, "query">;
 
-export type Freshness = { state: string; reasons: string[] } | null;
+export type Freshness = { state: string; reasons: string[]; lifecycle?: string } | null;
 
 export interface AiGovernance {
   mode: AiStaleMode;
@@ -53,16 +57,24 @@ export async function aiGovernance(
   };
 }
 
-/** Stale notes of a vault, to subtract from a readable set under `hidden`. */
+/**
+ * Notes of a vault to subtract from a search/query readable set: stale ones
+ * under `hidden`, and obsolete ones whenever the org is governed.
+ */
 export async function hiddenStaleDocs(
   orgId: string,
   vaultId: string,
   db: Queryable = defaultPool,
 ): Promise<Set<string>> {
-  if ((await aiStaleMode(orgId, db)) !== "hidden") return new Set();
+  const mode = await aiStaleMode(orgId, db);
+  if (!mode) return new Set();
   const { rows } = await db.query<{ doc_id: string }>(
-    "SELECT doc_id FROM note_freshness WHERE org_id = $1 AND vault_id = $2 AND state = 'stale'",
-    [orgId, vaultId],
+    `SELECT f.doc_id FROM note_freshness f
+      WHERE f.org_id = $1 AND f.vault_id = $2 AND ($3 AND f.state = 'stale')
+     UNION
+     SELECT l.doc_id FROM note_lifecycle l JOIN notes n ON n.id = l.doc_id
+      WHERE l.org_id = $1 AND n.vault_id = $2 AND l.state = 'obsolete'`,
+    [orgId, vaultId, mode === "hidden"],
   );
   return new Set(rows.map((r) => r.doc_id));
 }

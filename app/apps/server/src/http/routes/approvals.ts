@@ -7,6 +7,7 @@ import {
 } from "../../approvals/store.js";
 import { pool } from "../../db/pool.js";
 import { resweepNotes } from "../../governance/sweep.js";
+import { clearInReview, isNamedVerifier } from "../../governance/verification.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
@@ -27,9 +28,12 @@ import { getSession } from "../session.js";
  * yet" is not "empty", and approving "" for it would bind the decision to text
  * nobody reviewed.
  *
- * Gate: an org owner/admin who can also READ the note (`effectivePermission`
- * is not `none`) — the role alone no longer implies content access (a Private
- * vault). A plain member cannot approve, whatever their edit rights.
+ * Gate: an org owner/admin, or a NAMED verifier of the note's effective
+ * verification rule (migration 042, `governance/verification.ts`), who can
+ * also READ the note (`effectivePermission` is not `none`) — the role alone no
+ * longer implies content access (a Private vault). Any other member cannot
+ * approve, whatever their edit rights. An approval ends a pending review
+ * request (`note_lifecycle` in_review).
  *
  * The status read behind the desktop's Approval card:
  *
@@ -66,11 +70,13 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
     if (!note) return c.json({ error: "Unknown note" }, 404);
 
     const role = await orgRole(note.organization_id, session.userId);
-    if (
-      (role !== "owner" && role !== "admin") ||
-      (await effectivePermission(session.userId, docId)) === "none"
-    ) {
-      return c.json({ error: "Only a vault owner or admin who can read this note can approve it" }, 403);
+    const mayApprove =
+      role === "owner" || role === "admin" || (role !== null && (await isNamedVerifier(session.userId, docId)));
+    if (!mayApprove || (await effectivePermission(session.userId, docId)) === "none") {
+      return c.json(
+        { error: "Only a vault owner or admin, or one of the note's verifiers, who can read this note can approve it" },
+        403,
+      );
     }
 
     const body = await c.req.json().catch(() => ({}));
@@ -107,7 +113,9 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
         content,
         approvedBy: session.userId,
       });
-      // An approval resets the note's freshness clocks (src/governance/sweep.ts).
+      // An approval resets the note's freshness clocks (src/governance/sweep.ts)
+      // and ends a pending review request.
+      await clearInReview(docId);
       await resweepNotes(note.organization_id, [docId]);
       return c.json(
         {
@@ -144,7 +152,8 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
     }
 
     const role = await orgRole(note.organization_id, session.userId);
-    const canApprove = role === "owner" || role === "admin";
+    const canApprove =
+      role === "owner" || role === "admin" || (role !== null && (await isNamedVerifier(session.userId, docId)));
     const live = await deps.docWriter.peekContent(note.vault_id, docId);
     const liveRevision = live === null ? null : revisionOf(live);
     const withContent = c.req.query("content") === "1";

@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { fireNoteStaleTriggersForOrg } from "../factory/triggers.js";
+import { noteTypesForSweep } from "./verification.js";
 
 /**
  * The freshness sweep: evaluates every live note of an org against its
@@ -25,10 +26,16 @@ import { fireNoteStaleTriggersForOrg } from "../factory/triggers.js";
  *                  approval at all, max(created, last still-accurate) +
  *                  flag_unapproved_in_managed_after_days.
  *
- * State precedence: stale (no_edit | approval_drift | review_overdue when
- * `review_due_counts`) > overdue > unapproved > due > fresh. `reasons` lists
- * every criterion that holds. A note under a folder rule with a NULL interval
- * is exempt: always `fresh`, no reasons.
+ * Which rule applies (migration 042): the note's own page rule, else the rule
+ * of its frontmatter `type` (`verification.ts noteTypesForSweep`), else the
+ * closest folder rule, else the vault default. Its interval and verifiers are
+ * used; `rule_source`, `mode` and `verifiers` are stored on the verdict.
+ *
+ * State precedence: in_review (someone asked for approval) > stale (no_edit |
+ * approval_drift | review_overdue when `review_due_counts`) > overdue >
+ * unapproved > due > fresh. `reasons` lists every criterion that holds. A note
+ * is exempt (always `fresh`, no reasons) under an `off` rule (a folder rule
+ * with a NULL interval is one) or while it is marked obsolete.
  *
  * `now` is a parameter so the clocks are testable without backdating rows.
  */
@@ -52,7 +59,7 @@ export interface SweepOptions {
 export interface SweepSummary {
   orgId: string;
   evaluated: number;
-  counts: Record<"fresh" | "due" | "overdue" | "stale" | "unapproved", number>;
+  counts: Record<"fresh" | "due" | "overdue" | "stale" | "unapproved" | "in_review", number>;
 }
 
 const SWEEP_SQL = `
@@ -80,10 +87,34 @@ folder_rule AS (
 base AS (
   SELECT n.id AS doc_id, n.vault_id, n.created_at, n.last_edited_at,
          COALESCE(n.last_edited_at, n.created_at) AS last_edit,
-         (fr.folder_id IS NOT NULL) AS has_folder_rule,
-         CASE WHEN fr.folder_id IS NOT NULL THEN fr.review_interval_days ELSE pol.review_interval_days END AS interval_days,
-         CASE WHEN fr.folder_id IS NOT NULL THEN fr.reviewer_kind ELSE pol.reviewer_kind END AS rk,
-         CASE WHEN fr.folder_id IS NOT NULL THEN fr.reviewer_group_id ELSE pol.reviewer_group_id END AS rg,
+         CASE WHEN pv.doc_id IS NOT NULL THEN 'page'
+              WHEN tr.type_value IS NOT NULL THEN 'type'
+              WHEN fr.folder_id IS NOT NULL THEN 'folder'
+              ELSE 'vault' END AS rule_source,
+         CASE WHEN pv.doc_id IS NOT NULL THEN pv.mode
+              WHEN tr.type_value IS NOT NULL THEN tr.mode
+              WHEN fr.folder_id IS NOT NULL THEN
+                CASE WHEN fr.review_interval_days IS NULL THEN 'off' ELSE 'recurring' END
+              WHEN pol.review_interval_days IS NOT NULL THEN 'recurring'
+         END AS mode,
+         CASE WHEN pv.doc_id IS NOT NULL THEN pv.review_interval_days
+              WHEN tr.type_value IS NOT NULL THEN tr.review_interval_days
+              WHEN fr.folder_id IS NOT NULL THEN fr.review_interval_days
+              ELSE pol.review_interval_days END AS interval_days,
+         -- A page rule with no verifiers of its own inherits them: the type
+         -- rule's, else the folder/vault reviewer. A type rule with none
+         -- means the note's owner.
+         COALESCE(NULLIF(pv.verifiers, '[]'::jsonb), NULLIF(tr.verifiers, '[]'::jsonb), '[]'::jsonb) AS verifiers,
+         CASE WHEN COALESCE(NULLIF(pv.verifiers, '[]'::jsonb), NULLIF(tr.verifiers, '[]'::jsonb)) IS NOT NULL
+                THEN 'verifiers'
+              WHEN tr.type_value IS NOT NULL THEN 'owner'
+              WHEN fr.folder_id IS NOT NULL THEN fr.reviewer_kind
+              ELSE pol.reviewer_kind END AS rk,
+         CASE WHEN COALESCE(NULLIF(pv.verifiers, '[]'::jsonb), NULLIF(tr.verifiers, '[]'::jsonb)) IS NOT NULL
+                OR tr.type_value IS NOT NULL THEN NULL
+              WHEN fr.folder_id IS NOT NULL THEN fr.reviewer_group_id
+              ELSE pol.reviewer_group_id END AS rg,
+         lc.state AS lifecycle,
          ks.source_revision AS live_rev,
          ap.revision AS appr_rev, ap.approved_at,
          sa.at AS sa_at,
@@ -94,6 +125,10 @@ base AS (
     JOIN vaults v ON v.id = n.vault_id AND v.organization_id = $1
     CROSS JOIN pol
     LEFT JOIN folder_rule fr ON fr.folder_id = n.folder_id
+    LEFT JOIN page_verification pv ON pv.doc_id = n.id AND pv.org_id = $1
+    LEFT JOIN unnest($4::text[], $5::text[]) AS nt(doc_id, type_value) ON nt.doc_id = n.id
+    LEFT JOIN governance_type_rules tr ON tr.org_id = $1 AND tr.type_value = nt.type_value
+    LEFT JOIN note_lifecycle lc ON lc.doc_id = n.id
     LEFT JOIN note_knowledge_state ks ON ks.doc_id = n.id
     LEFT JOIN note_freshness prev ON prev.doc_id = n.id
     LEFT JOIN LATERAL (
@@ -110,7 +145,11 @@ base AS (
 clk AS (
   SELECT b.*,
          GREATEST(b.approved_at, b.sa_at) AS last_reviewed,
-         (b.has_folder_rule AND b.interval_days IS NULL) AS exempt,
+         (COALESCE(b.mode = 'off', false) OR COALESCE(b.lifecycle = 'obsolete', false)) AS exempt,
+         -- "Managed" for the never-approved flag: an approval rule, or (folder
+         -- and vault rules, which have no mode of their own) any review interval.
+         CASE WHEN b.rule_source IN ('page', 'type') THEN b.mode = 'approval'
+              ELSE b.interval_days IS NOT NULL END AS managed,
          CASE WHEN b.interval_days IS NOT NULL THEN
            GREATEST(b.created_at, b.approved_at, b.sa_at) + make_interval(days => b.interval_days)
          END AS due_at,
@@ -141,7 +180,7 @@ thr AS (
            c.drift_start + make_interval(days => c.approval_drift_days)
          END AS t_drift,
          CASE WHEN c.flag_unapproved_in_managed_after_days IS NOT NULL
-               AND c.interval_days IS NOT NULL AND c.appr_rev IS NULL THEN
+               AND c.managed AND c.appr_rev IS NULL THEN
            GREATEST(c.created_at, c.sa_at) + make_interval(days => c.flag_unapproved_in_managed_after_days)
          END AS t_unapproved
     FROM clk c
@@ -158,6 +197,7 @@ flags AS (
 verdict AS (
   SELECT f.*,
          CASE
+           WHEN f.lifecycle = 'in_review' THEN 'in_review'
            WHEN f.f_no_edit OR f.f_drift OR (f.f_overdue AND f.review_due_counts) THEN 'stale'
            WHEN f.f_overdue THEN 'overdue'
            WHEN f.f_unapproved THEN 'unapproved'
@@ -169,13 +209,15 @@ verdict AS (
 upserted AS (
   INSERT INTO note_freshness AS nf (
     doc_id, org_id, vault_id, state, reasons, since, last_reviewed_at, review_due_at,
-    reviewer_kind, reviewer_group_id, swept_at, drift_since)
+    reviewer_kind, reviewer_group_id, swept_at, drift_since,
+    rule_source, mode, verifiers, lifecycle, review_interval_days)
   SELECT v.doc_id, $1, v.vault_id, v.state,
          array_remove(ARRAY[
            CASE WHEN v.f_overdue THEN 'review_overdue' WHEN v.f_due THEN 'review_due' END,
            CASE WHEN v.f_no_edit THEN 'no_edit' END,
            CASE WHEN v.f_drift THEN 'approval_drift' END,
-           CASE WHEN v.f_unapproved THEN 'unapproved' END
+           CASE WHEN v.f_unapproved THEN 'unapproved' END,
+           CASE WHEN v.lifecycle = 'in_review' THEN 'in_review' END
          ], NULL)::text[],
          CASE v.state
            WHEN 'stale' THEN LEAST(
@@ -185,6 +227,7 @@ upserted AS (
            WHEN 'overdue' THEN v.due_at
            WHEN 'unapproved' THEN v.t_unapproved
            WHEN 'due' THEN v.t_due
+           WHEN 'in_review' THEN (SELECT l.set_at FROM note_lifecycle l WHERE l.doc_id = v.doc_id)
            ELSE v.last_reviewed
          END,
          v.last_reviewed,
@@ -196,7 +239,12 @@ upserted AS (
               ELSE v.rk END,
          CASE WHEN v.exempt OR v.rk <> 'group' THEN NULL ELSE v.rg END,
          $2,
-         v.drift_start
+         v.drift_start,
+         v.rule_source,
+         v.mode,
+         CASE WHEN v.exempt THEN '[]'::jsonb ELSE v.verifiers END,
+         v.lifecycle,
+         CASE WHEN v.exempt THEN NULL ELSE v.interval_days END
     FROM verdict v
   ON CONFLICT (doc_id) DO UPDATE SET
     org_id = EXCLUDED.org_id,
@@ -209,7 +257,12 @@ upserted AS (
     reviewer_kind = EXCLUDED.reviewer_kind,
     reviewer_group_id = EXCLUDED.reviewer_group_id,
     swept_at = EXCLUDED.swept_at,
-    drift_since = EXCLUDED.drift_since
+    drift_since = EXCLUDED.drift_since,
+    rule_source = EXCLUDED.rule_source,
+    mode = EXCLUDED.mode,
+    verifiers = EXCLUDED.verifiers,
+    lifecycle = EXCLUDED.lifecycle,
+    review_interval_days = EXCLUDED.review_interval_days
   RETURNING nf.state
 )
 SELECT state, count(*)::int AS n FROM upserted GROUP BY state
@@ -252,10 +305,13 @@ async function sweepOrgCommitted(
     await client.query("SELECT pg_advisory_xact_lock($1::int4, hashtext($2))", [ORG_LOCK_CLASS, orgId]);
     const now = opts.now ?? (await client.query<{ now: Date }>("SELECT now() AS now")).rows[0].now;
     const docIds = opts.docIds ?? null;
+    const types = await noteTypesForSweep(orgId, docIds, client);
     const { rows } = await client.query<{ state: keyof SweepSummary["counts"]; n: number }>(SWEEP_SQL, [
       orgId,
       now,
       docIds,
+      [...types.keys()],
+      [...types.values()],
     ]);
     // Rows that no longer describe a live, governed note: soft-deleted notes,
     // and every row of an org whose policy was removed.
@@ -268,7 +324,7 @@ async function sweepOrgCommitted(
       [orgId, docIds],
     );
     await client.query("COMMIT");
-    const counts: SweepSummary["counts"] = { fresh: 0, due: 0, overdue: 0, stale: 0, unapproved: 0 };
+    const counts: SweepSummary["counts"] = { fresh: 0, due: 0, overdue: 0, stale: 0, unapproved: 0, in_review: 0 };
     let evaluated = 0;
     for (const r of rows) {
       counts[r.state] = r.n;
@@ -375,11 +431,17 @@ export function startFreshnessSweeper(
 export async function freshnessOf(
   docIds: string[],
   db: Queryable = defaultPool,
-): Promise<Map<string, { state: string; reasons: string[] }>> {
+): Promise<Map<string, { state: string; reasons: string[]; lifecycle?: string }>> {
   if (docIds.length === 0) return new Map();
-  const { rows } = await db.query<{ doc_id: string; state: string; reasons: string[] }>(
-    "SELECT doc_id, state, reasons FROM note_freshness WHERE doc_id = ANY($1::text[])",
+  const { rows } = await db.query<{ doc_id: string; state: string; reasons: string[]; lifecycle: string | null }>(
+    "SELECT doc_id, state, reasons, lifecycle FROM note_freshness WHERE doc_id = ANY($1::text[])",
     [docIds],
   );
-  return new Map(rows.map((r) => [r.doc_id, { state: r.state, reasons: r.reasons }]));
+  // `lifecycle` only when set, so a note with none keeps the shape it always had.
+  return new Map(
+    rows.map((r) => [
+      r.doc_id,
+      { state: r.state, reasons: r.reasons, ...(r.lifecycle ? { lifecycle: r.lifecycle } : {}) },
+    ]),
+  );
 }
