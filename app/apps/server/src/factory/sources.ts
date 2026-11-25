@@ -3,6 +3,7 @@ import { currentApproval } from "../approvals/store.js";
 import { createKnowledgeQuery, type KnowledgeQuery } from "../knowledge/query.js";
 import { revisionOf, type DocWriter } from "../mcp/doc-writer.js";
 import { effectivePermission } from "../permissions/resolver.js";
+import { agentGrantPermission } from "../permissions/agent-grants.js";
 import type { FactorySourceDoc } from "./generator.js";
 
 /**
@@ -48,9 +49,26 @@ export async function readFactorySources(params: {
   outputFolderPath: string | null;
   selector: SourceSelector;
   docWriter: DocWriter;
+  /**
+   * The agent participant the factory runs AS (migration 041), or null. When
+   * set, a source must ALSO be reachable by that agent's Access grants: the
+   * read is min(owner, agent), so naming an agent only ever narrows. A run-as
+   * agent that is no longer live fails the read closed rather than quietly
+   * falling back to the owner alone.
+   */
+  runAsParticipantId?: string | null;
 }): Promise<{ sources: FactorySourceDoc[]; skipped: number }> {
   const owner = params.ownerUserId;
   if (!owner) throw new SourceReadError("This factory has no owner, so it cannot read anything");
+  const runAs = params.runAsParticipantId ?? null;
+  if (runAs) {
+    const { rows: live } = await pool.query(
+      `SELECT 1 FROM participants p JOIN vaults v ON v.organization_id = p.organization_id
+        WHERE p.id = $1 AND v.id = $2 AND p.kind = 'agent' AND p.deactivated_at IS NULL`,
+      [runAs, params.vaultId],
+    );
+    if (!live[0]) throw new SourceReadError("This factory runs as an agent that is no longer active");
+  }
   const cap = Math.min(params.selector.maxSources ?? MAX_FACTORY_SOURCES, MAX_FACTORY_SOURCES);
 
   const outputPrefix = params.outputFolderPath ? `${params.outputFolderPath.toLowerCase()}/` : null;
@@ -80,6 +98,10 @@ export async function readFactorySources(params: {
       return; // the factory's own past output is not a source for its next run
     }
     if ((await effectivePermission(owner!, docId)) === "none") {
+      skipped++;
+      return;
+    }
+    if (runAs && (await agentGrantPermission(runAs, docId)) === "none") {
       skipped++;
       return;
     }

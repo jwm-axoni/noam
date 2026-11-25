@@ -23,6 +23,7 @@ import {
   requireFactory,
   requireRequestOf,
   retryRequest,
+  setFactoryRunAs,
   setFactoryStatus,
   submitRequest,
   triggerDocVisible,
@@ -56,6 +57,7 @@ import {
  *   POST /factories/:id/recipes                        publish next version (factory owner)
  *   POST /factories/:id/pin            { version }     pin / roll back (factory owner; a new pin row)
  *   POST /factories/:id/pause | /resume                (manage)
+ *   POST /factories/:id/run-as         { participantId | null }  run as an agent (factory owner; migration 041)
  *   POST /factories/:id/requests       { inputs, idempotencyKey, via }   submit
  *   GET  /factories/:id/requests                       list with attempts
  *   GET  /factories/:id/requests/:rid                  trace
@@ -191,13 +193,26 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
         throw new FactoryError(400, "invalid_request", "recipe must be an object");
       }
       const recipe = b.recipe === undefined ? null : recipeInput(b.recipe as Record<string, unknown>, vaultId);
-      const factory = await createFactory({
+      if (b.runAsParticipantId !== undefined && b.runAsParticipantId !== null && typeof b.runAsParticipantId !== "string") {
+        throw new FactoryError(400, "invalid_run_as", "runAsParticipantId must be a string or null");
+      }
+      // Validated before anything is written, so a bad id leaves no factory.
+      if (typeof b.runAsParticipantId === "string") {
+        const { rows: a } = await pool.query(
+          `SELECT 1 FROM participants
+            WHERE id = $1 AND organization_id = $2 AND kind = 'agent' AND deactivated_at IS NULL`,
+          [b.runAsParticipantId, org],
+        );
+        if (!a[0]) throw new FactoryError(400, "invalid_run_as", "runAsParticipantId must be a live agent of this vault");
+      }
+      let factory = await createFactory({
         vaultId,
         name: reqString(b.name, "name", 120),
         outputFolderId: reqString(b.outputFolderId, "outputFolderId", 256),
         ownerUserId,
         createdBy: s.userId,
       });
+      if (typeof b.runAsParticipantId === "string") factory = await setFactoryRunAs(factory, b.runAsParticipantId);
       const published = recipe ? await publishRecipe({ factoryId: factory.id, ...recipe, userId: s.userId }) : null;
       return c.json(
         { factory: factoryView(factory, published?.pinned ? published.version : null), recipeVersion: published?.version ?? null },
@@ -271,6 +286,23 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       const b = await body(c);
       if (!Number.isInteger(b.version)) throw new FactoryError(400, "invalid_request", "version must be an integer");
       return c.json(await pinRecipe({ factoryId: f.id, version: b.version as number, userId: s.userId }));
+    }),
+  );
+
+  r.post(
+    "/factories/:id/run-as",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      // What the factory reads is min(owner, run-as agent): only the owner
+      // may choose the agent, like recipes and pins.
+      await requireFactoryOwner(s.userId, f);
+      const b = await body(c);
+      if (b.participantId !== null && typeof b.participantId !== "string") {
+        throw new FactoryError(400, "invalid_run_as", "participantId must be a string or null");
+      }
+      const updated = await setFactoryRunAs(f, b.participantId as string | null);
+      return c.json({ factory: factoryView(updated, await pinnedVersion(f.id)) });
     }),
   );
 

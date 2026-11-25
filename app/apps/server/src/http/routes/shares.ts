@@ -15,6 +15,7 @@ import {
 import { getSession } from "../session.js";
 import { stewardCapFor } from "../../groups/store.js";
 import { userGroupIdsSql } from "../../permissions/groups.js";
+import { grantCovering, type AgentGrant } from "../../permissions/agent-grants.js";
 import { egressBody, egressCheck, managedFoldersForResource } from "../../egress/policy.js";
 
 /**
@@ -365,7 +366,10 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     if (
       (resourceType !== "folder" && resourceType !== "file" && resourceType !== "vault") ||
       typeof resourceId !== "string" ||
-      (principalType !== "user" && principalType !== "org" && principalType !== "group") ||
+      (principalType !== "user" &&
+        principalType !== "org" &&
+        principalType !== "group" &&
+        principalType !== "agent") ||
       (permission !== "view" &&
         permission !== "edit" &&
         permission !== "locked" &&
@@ -374,7 +378,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       return c.json(
         {
           error:
-            "resourceType(folder|file|vault), resourceId, principalType(user|org|group), permission(view|edit|locked|denied) required",
+            "resourceType(folder|file|vault), resourceId, principalType(user|org|group|agent), permission(view|edit|locked|denied) required",
         },
         400,
       );
@@ -410,6 +414,11 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     if (principalType === "group" && permission !== "view" && permission !== "edit") {
       return c.json({ error: "a group share grants view or edit only" }, 400);
     }
+    // An AGENT participant (migration 041) is a grant-only principal too, for
+    // the same reason: nothing reads an agent lock or block.
+    if (principalType === "agent" && permission !== "view" && permission !== "edit") {
+      return c.json({ error: "an agent share grants view or edit only", code: "agent_grant_only" }, 400);
+    }
 
     const gate = await canManage(session.userId, resourceType, resourceId);
     if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
@@ -425,6 +434,21 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         [principalId, gate.organizationId],
       );
       if (!g[0]) return c.json({ error: "Unknown group" }, 404);
+    }
+    if (principalType === "agent") {
+      // Granting an agent is registering what it may reach, which stays an
+      // owner/admin decision like creating the agent itself (ADR 0003, F14):
+      // a note's creator or a department steward cannot do it.
+      const role = await orgRole(gate.organizationId!, session.userId);
+      if (role !== "owner" && role !== "admin") {
+        return c.json({ error: "Only an owner or admin can grant an agent", code: "owner_or_admin_required" }, 403);
+      }
+      const { rows: a } = await pool.query(
+        `SELECT 1 FROM participants
+          WHERE id = $1 AND organization_id = $2 AND kind = 'agent' AND deactivated_at IS NULL`,
+        [principalId, gate.organizationId],
+      );
+      if (!a[0]) return c.json({ error: "Unknown agent", code: "participant_not_found" }, 404);
     }
 
     // A steward is a delegate, not an admin. They can pass on what their
@@ -995,7 +1019,60 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         };
       }),
     );
-    return c.json({ members });
+    // Agents (migration 041): every live agent participant whose Access grants
+    // reach this resource, at the widest grant covering it. This is the grant,
+    // BEFORE each credential's own cap — an agent token is still capped by its
+    // minter, a service identity by its max_permission — and an org lock on the
+    // item or an ancestor caps it at view, as for everyone.
+    const { rows: agentRows } = await pool.query<{
+      id: string;
+      display_name: string;
+      color: string;
+      harness: string | null;
+      resource_type: AgentGrant["resourceType"] | null;
+      resource_id: string | null;
+      permission: AgentGrant["permission"] | null;
+    }>(
+      `SELECT p.id, p.display_name, p.color, p.harness, s.resource_type, s.resource_id, s.permission
+         FROM participants p
+         JOIN shares s ON s.principal_type = 'agent' AND s.principal_id = p.id
+          AND s.org_id = p.organization_id AND s.permission IN ('view', 'edit')
+        WHERE p.organization_id = $1 AND p.kind = 'agent' AND p.deactivated_at IS NULL
+        ORDER BY p.created_at, p.id`,
+      [ctx.organizationId],
+    );
+    const { rows: lockRows } = await pool.query(
+      `SELECT 1 FROM shares
+        WHERE principal_type = 'org' AND principal_id = $1 AND permission = 'locked'
+          AND ((resource_type = 'file' AND resource_id = $2)
+            OR (resource_type = 'folder' AND resource_id = ANY($3::text[])))
+        LIMIT 1`,
+      [ctx.organizationId, ctx.docId, ctx.folderIds],
+    );
+    const byAgent = new Map<string, { row: (typeof agentRows)[number]; grants: AgentGrant[] }>();
+    for (const r of agentRows) {
+      const entry = byAgent.get(r.id) ?? { row: r, grants: [] };
+      if (r.resource_type && r.resource_id && r.permission) {
+        entry.grants.push({ resourceType: r.resource_type, resourceId: r.resource_id, permission: r.permission });
+      }
+      byAgent.set(r.id, entry);
+    }
+    const agents = [];
+    for (const { row, grants } of byAgent.values()) {
+      let permission = grantCovering(grants, ctx.organizationId, ctx.docId, ctx.folderIds);
+      if (permission === "none") continue;
+      const capped = permission === "edit" && lockRows.length > 0;
+      if (capped) permission = "view";
+      agents.push({
+        participantId: row.id,
+        displayName: row.display_name,
+        color: row.color,
+        harness: row.harness,
+        permission,
+        capped,
+      });
+    }
+    return c.json({ members, agents });
   });
 
   // Revoke a share, then instant-kill affected live sockets.

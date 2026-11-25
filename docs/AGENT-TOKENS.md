@@ -54,6 +54,18 @@ Explicit `scopes: [...]` are accepted on mint and migrate for anything the
 presets do not express. A resource outside the token's vault is refused
 (`scope_outside_vault`).
 
+### Access grants to the agent itself
+
+Since migration 041 an owner or admin can also grant the **agent participant**
+in Access (`POST /api/shares` with `principalType: "agent"`, `principalId` =
+the participant id, `permission` `view` or `edit`). Such a grant belongs to the
+agent, not to one token: every token of that participant counts it as one more
+scope row, so its reach is `min(minter's grant, own scope rows ∪ the agent's
+Access grants)`. It still never exceeds the minter. A token with no scope rows
+whose agent holds no grants still lists vaults and nothing else. The same
+grants reach the agent's service identity, if it is one. `GET
+/api/resolve-access` lists the agents a resource is granted to.
+
 ## Attribution is server-stamped
 
 Every edit an agent makes is stamped with the token's participant, resolved
@@ -61,7 +73,11 @@ from the token row — never from an `author`, `participantId` or `name` field i
 a tool call, and never from Yjs awareness or update metadata. `notes.last_edited_participant`
 and `note_versions.author_participant` carry it; the desktop's "edited by" line
 and history panel show the participant's registry name. `last_edited_by` keeps
-naming the minting human for readers that predate migration 028.
+naming the minting human for readers that predate migration 028. Since migration 041 a note an
+agent creates records it in `notes.created_participant`, the Home page's
+"What's new" names the agent (not the minter) as the actor of its creates and
+edits, and each agent write publishes a presence frame stamped from the
+registry, so the agent's chip shows on the note it is editing.
 
 ## Every call is logged
 
@@ -131,7 +147,10 @@ under the 10 s heartbeat) and is bounded at 95 s if the frame is lost.
 - `stale` is reported on any token unused for 30 days (`MCP_TOKEN_STALE_DAYS`);
   Settings tags it.
 - An agent token dies with its participant (deactivated or removed) and with
-  the minter's membership.
+  the minter's membership. Deactivating the participant now also DELETES its
+  token rows, revokes its service identity, removes its Access grants, closes
+  its doc sockets and publishes its `gone` frame, in the same request
+  (migration 041 trigger + the registry route).
 
 ## Migrating a user token
 

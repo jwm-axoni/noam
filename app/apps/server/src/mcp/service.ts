@@ -975,9 +975,20 @@ export async function createNote(
 
   const docId = randomUUID();
   await pool.query(
-    `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
-     VALUES ($1, $2, $3, $4, $5, $1, $6)`,
-    [docId, input.vaultId, folderId, input.title ?? null, storedRelPath, creatorId(ctx.auth)],
+    // `created_participant` (migration 041) names WHO created it — the agent
+    // for an agent or service token, the person's own row otherwise — so the
+    // feed shows the agent, not the human who minted its token.
+    `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_participant)
+     VALUES ($1, $2, $3, $4, $5, $1, $6, $7)`,
+    [
+      docId,
+      input.vaultId,
+      folderId,
+      input.title ?? null,
+      storedRelPath,
+      creatorId(ctx.auth),
+      ctx.auth.participantId,
+    ],
   );
   if (input.content) {
     await ctx.docWriter.setContent(input.vaultId, docId, input.content, writeActor(ctx.auth));

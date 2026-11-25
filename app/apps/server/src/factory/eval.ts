@@ -319,6 +319,7 @@ export async function runEvalCases(input: {
   const read = () =>
     readFactorySources({
       ownerUserId: factory.owner_user_id,
+      runAsParticipantId: factory.run_as_participant_id,
       vaultId: factory.vault_id,
       outputFolderPath: folder[0]?.path ?? null,
       selector: recipe.source_selector,

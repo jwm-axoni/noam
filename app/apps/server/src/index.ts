@@ -17,6 +17,7 @@ import { VaultChannel } from "./sync/vault-channel.js";
 import { setMemberJoinedPublisher } from "./sync/member-events.js";
 import { backfillIndex } from "./index/indexer.js";
 import { createDocWriter } from "./mcp/doc-writer.js";
+import { createAgentPresence } from "./sync/agent-presence.js";
 import { createVersionCapture, type EditActor, type VersionCapture } from "./versions/capture.js";
 import { maybeDailyCheckpoint } from "./versions/checkpoints.js";
 import { createFactoryWorker } from "./factory/worker.js";
@@ -61,8 +62,17 @@ async function main() {
   // sync server, which needs this hook) — hence the late binding. Every edit,
   // however it arrived, ends up in exactly one place.
   let versionCapture: VersionCapture | null = null;
-  const noteEdited = (vaultId: string, docId: string, actor: EditActor) =>
+  // Agent writes announce the agent's presence (registry-stamped), since an
+  // agent holds no vault-channel socket of its own (migration 041).
+  const agentPresence = createAgentPresence({
+    publish: (vaultId, frame) => vaultChannel.publishAgentPresence(vaultId, frame),
+  });
+  const noteEdited = (vaultId: string, docId: string, actor: EditActor) => {
     versionCapture?.touch(vaultId, docId, actor);
+    void agentPresence
+      .touch(vaultId, docId, actor.participantId)
+      .catch(broadcastFailed("agent-presence"));
+  };
 
   // Every persisted doc change is fanned out to background vault subscribers.
   const sync = createSyncServer(
@@ -112,6 +122,7 @@ async function main() {
     // Agent-token revocation (ADR 0003 item 5): kick the participant's doc
     // sockets and retract its presence chip on every collection of the org.
     disconnectParticipant: (participantId) => {
+      agentPresence.forget(participantId);
       const n = disconnectParticipant(sync, participantId);
       if (n > 0) console.log(`[mcp] revoked participant ${participantId}: closed ${n} socket(s)`);
     },

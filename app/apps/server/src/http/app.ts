@@ -280,7 +280,14 @@ export function createApp(deps: AppDeps): Hono {
   // Groups/departments + SCIM provisioning (migration 030). The SCIM surface
   // has its own bearer-token auth and SCIM error shape.
   app.route("/api", createGroupAdminRoutes());
-  app.route("/api", createEgressRoutes({ liveConnections: deps.liveConnections }));
+  app.route(
+    "/api",
+    createEgressRoutes({
+      liveConnections: deps.liveConnections,
+      disconnectParticipant: deps.disconnectParticipant,
+      onParticipantGone: deps.onParticipantGone,
+    }),
+  );
   // Feature presets (visibility only), sidebar prefs, personal spaces (migration 037).
   app.route("/api", createFeatureRoutes({
       onRegistryChanged: deps.onRegistryChanged,
@@ -307,7 +314,14 @@ export function createApp(deps: AppDeps): Hono {
       billingProvider,
     }),
   );
-  app.route("/api", createParticipantRoutes({ onAclChanged: deps.onAclChanged }));
+  app.route(
+    "/api",
+    createParticipantRoutes({
+      onAclChanged: deps.onAclChanged,
+      disconnectParticipant: deps.disconnectParticipant,
+      onParticipantGone: deps.onParticipantGone,
+    }),
+  );
   app.route("/api", createBillingRoutes({ provider: billingProvider }));
   app.route("/api", graphRoutes);
   app.route("/api", vaultReadRoutes);

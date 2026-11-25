@@ -596,12 +596,45 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `kind IN ('human','agent')`. Human rows are created by a Postgres **trigger on `member` inserts** (all
   three join paths, same transaction), deactivated by a trigger on member delete, renamed by a trigger on
   `"user".name`. Color is `participant_color(user_id)`: FNV-1a in plpgsql, byte-identical to the desktop's
-  `hashString`, over a fixed 8-color palette. Agent rows are inert until ADR 0003 (no token kind can
-  authenticate as one). Routes: `GET/POST /api/orgs/:orgId/participants`, `PATCH .../:id` (rename agents
+  `hashString`, over a fixed 8-color palette. Agent rows act through an agent token (ADR 0003) or a
+  service identity, and are first-class principals since migration 041 (see **Agents as participants**
+  below). Routes: `GET/POST /api/orgs/:orgId/participants`, `PATCH .../:id` (rename agents
   only, deactivation one-way). The vault channel **stamps** `participantId`, `name` and `color` from the
   registry onto every presence frame (client strings are ignored), publishes NOTHING for a user with no
   live row (a deactivated human), re-resolves the row on `acl-changed` (a vanished row ⇒ one `gone`
   frame; only a HUMAN deactivation broadcasts it), and marks the disconnect frame `gone: true`.
+- **Agents as participants** (migration 041, S8; server only, no UI). An agent participant row is a
+  share principal: `shares.principal_type = 'agent'`, `principal_id` = `participants.id`, grant only
+  (`view`/`edit`; a CHECK and `POST /api/shares` refuse `locked`/`denied`, 400 `agent_grant_only`).
+  Only an owner/admin may write one (a note's creator or a steward gets 403 `owner_or_admin_required`),
+  naming a LIVE agent of the same org (else 404 `participant_not_found`); a grant reaching managed
+  content is an audited `share:agent:<id>` egress like any team grant. `permissions/agent-grants.ts`
+  (`loadAgentGrants`, which also requires the agent live and in the share's org; `grantCovering`) is the
+  one reader. It reaches every credential bound to the participant: an **agent token**'s scope is its own
+  `mcp_token_scopes` rows ∪ its participant's grants (`token-scope.ts loadEffectiveScopes`, used by both
+  point and set forms), still capped by the minter's `effectivePermission`; a **service identity**'s
+  `decide` adds them as a per-principal grant (survives item-Private, then `max_permission`, then org
+  locks, never inside a personal space). `resolver.ts` / `vault-docs.ts` are untouched: they name
+  `user`/`org`/`group` explicitly, so no human answer can move. `GET /api/resolve-access` adds
+  `agents: [{ participantId, displayName, color, harness, permission, capped }]` (the grant before each
+  credential's own cap; org lock ⇒ view). **Deactivation** of an agent (registry PATCH, service-identity
+  revoke, anything) fires the `participants_agent_deactivated_trg` trigger in the same statement: its
+  `mcp_tokens` are deleted, its service identity + service tokens revoked, its agent shares deleted and
+  any `factories.run_as_participant_id` cleared; the PATCH and `DELETE …/service-identities/:id` then call
+  `disconnectParticipant` + `onParticipantGone`. **Attribution**: `notes.created_participant` (MCP
+  `create_note` stamps `auth.participantId`; factory publication stamps the draft's run-as agent);
+  What's new `actor` gains `kind: human|agent`, `participantId`, `color` — an agent's own create/update
+  is the AGENT (`id` = participant id), a `factory_output` stays its human reviewer — and every item has
+  `agent: { participantId, name, color } | null`. **Presence**: `sync/agent-presence.ts`, hung off
+  `noteEdited` in `index.ts` (both write paths), publishes a registry-stamped frame (`userId
+  agent:<id>`, no `connId`, so `publishParticipantGone` retracts it) for a LIVE agent actor on a
+  collection of its own org, throttled to one per (vault, agent, doc) per 10 s. **Factories** may run as
+  an agent: `factories.run_as_participant_id` (create body `runAsParticipantId`, or `POST
+  /api/factories/:id/run-as { participantId | null }`, factory owner only, 400 `invalid_run_as`);
+  sources are then `min(owner, agent grant)` (a dead run-as agent fails the read closed), the draft
+  freezes it (`factory_drafts.run_as_participant_id`) and publication writes as `{ userId: reviewer,
+  participantId: agent }`. The owner stays a human user (the create/review gates are user-keyed).
+  Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
   `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request` (22; pinned by `tests/mcp-tool-inventory.test.ts`).
@@ -884,14 +917,14 @@ camelCase quoted, migration 001), app tables (all ids `TEXT`, migration 002+): `
 `blobs`, `org_join_codes`, `note_index`, `note_links`, `mcp_tokens`, `public_links` (one plaintext
 token per note; revoke = DELETE), `note_approvals` (append-only; newest row per `doc_id` is the current
 approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares.principal_type` is
-`user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user; migration 031 adds
+`user` | `org` | `group` | `agent` (041)), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user; migration 031 adds
 `created_account`, `deactivated_role`, `orgs_at_deactivation`), `managed_folders`, `egress_allowlist`,
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), the `factory_*` tables (migration 034, see
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement).
+`sidebar_prefs` / `personal_spaces` (migration 037), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
