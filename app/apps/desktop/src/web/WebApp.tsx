@@ -4,13 +4,14 @@ import "../App.css";
 import "../components/file-tree.css";
 import "./web.css";
 import { cacheActionForSession, clearAllDocCache, clearOtherUsersDocCache, indexedDbBackend, type DocCacheBackend } from "./docCache";
-import { LiveNote } from "./LiveNote";
+import { LiveNote, type LiveEditHandle } from "./LiveNote";
 import { Toasts } from "../components/Toasts";
 import { agoFromIso } from "../components/versionFormat";
 import { presenceUser, type ParticipantIdentity } from "../lib/presence/color";
 import { useStore } from "../store";
 import { canManageVault, DRAWER_TABS, drawerReducer, drawerTabNeedsNote, escClosesDrawer, type DrawerTab } from "./drawer";
 import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./NoteDrawer";
+import { AskPanel } from "./AskPanel";
 import { NoteTopBar, QuickOpen, SidebarTop, ICON, type MenuItem } from "./WebChrome";
 import { isSearchShortcut, createUntitledNote } from "./shell";
 import { readPropertiesMode, writePropertiesMode } from "../lib/prefs";
@@ -385,6 +386,8 @@ function WebWorkspace({
   // ---- The note drawer (W5b, Option B) ------------------------------------
   const panelApi = useMemo(() => webPanelApi(api), [api]);
   const [drawer, dispatchDrawer] = useReducer(drawerReducer, null);
+  // The open note's bound editor, for the Ask panel's Apply (see LiveNote).
+  const editHandle = useRef<LiveEditHandle | null>(null);
   const [role, setRole] = useState<{ orgId: string; role: string | null } | null>(null);
   const vaultForPanels = open ? { id: open.vault.id, organizationId: open.vault.organizationId } : null;
   // Bound on first open of the drawer (per vault), not on load: a person who
@@ -954,6 +957,7 @@ function WebWorkspace({
                 onOpenNote={openNote}
                 propertiesMode={propsMode}
                 versionPreview={drawer === "history" ? preview : null}
+                editHandle={editHandle}
               />
             ) : null}
           </div>
@@ -972,6 +976,20 @@ function WebWorkspace({
               vaultId={vault.id}
               canManage={canManage}
               accessEntries={accessEntries}
+              ask={
+                drawer === "ask" ? (
+                  <AskPanel
+                    api={api}
+                    orgId={vault.organizationId}
+                    vaultId={vault.id}
+                    vaultName={vault.name}
+                    docId={note?.docId ?? null}
+                    notes={shownNotes}
+                    editHandle={editHandle}
+                    onOpenNote={openNote}
+                  />
+                ) : null
+              }
             />
           )}
         </main>

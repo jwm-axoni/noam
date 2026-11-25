@@ -32,7 +32,7 @@ describe("drawerReducer", () => {
   });
 
   it("close (button, Esc, no note) closes from any tab, and is a no-op when closed", () => {
-    for (const tab of ["history", "access", "people"] as const) {
+    for (const tab of ["history", "access", "people", "ask"] as const) {
       expect(drawerReducer(tab, { type: "close" })).toBeNull();
     }
     expect(drawerReducer(null, { type: "close" })).toBeNull();
@@ -44,8 +44,8 @@ describe("tabs without a note (empty vault, note not available)", () => {
     expect(drawerTabNeedsNote("history")).toBe(true);
     expect(drawerTabNeedsNote("access")).toBe(false);
     expect(drawerTabNeedsNote("people")).toBe(false);
-    expect(enabledDrawerTabs(true)).toEqual(["history", "access", "people"]);
-    expect(enabledDrawerTabs(false)).toEqual(["access", "people"]);
+    expect(enabledDrawerTabs(true)).toEqual(["history", "access", "people", "ask"]);
+    expect(enabledDrawerTabs(false)).toEqual(["access", "people", "ask"]);
   });
 
 });
