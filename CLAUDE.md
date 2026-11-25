@@ -420,8 +420,11 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   org; SCIM deactivation KEEPS them (`keepGroupMemberships`: the IdP owns them and may not re-send them
   on reactivation). Two rejoin gates keep those rows from coming back to life: a join code or an
   invitation is refused (403 `scim_deactivated`) for anyone whose `scim_users.active` is false in that
-  org, so only the IdP can bring them back; and any other join-code or invitation rejoin clears the
-  person's group rows first (`groups/store.ts clearGroupRowsForRejoin`, under the same per-user lock),
+  org (checked before the join, so an `active:false` racing a join can still leave them a member, with
+  no group rows); and any other join-code or invitation rejoin of someone who is not a member clears
+  their group rows first (`groups/store.ts clearGroupRowsForRejoin`, under the per-user lock; on the
+  invitation path that commits before Better Auth inserts the member, and an already-member accepting
+  a stale invitation keeps their rows),
   because a group row written while they were not a member (an IdP resync after an admin removed them)
   must not outrank the admin's removal. `revokeMembership` takes that per-user lock too, and deletes
   `group_members` before `group_stewards` like `addMembers`, so an admin removal and an IdP department

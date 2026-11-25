@@ -179,7 +179,22 @@ describe("rejoin gates", () => {
     expect(await effectivePermission(s.steward.userId, s.note)).toBe("edit");
   });
 
-  it("an admin removal racing an IdP department move neither deadlocks nor leaves a non-member in a group", async () => {
+  it("accepting a stale invitation while already a member keeps the department rows", async () => {
+    const s = await salesWithSteward("r5", true);
+    const invId = randomUUID();
+    await pool.query(
+      `INSERT INTO invitation (id, "organizationId", email, role, status, "expiresAt", "inviterId", "createdAt")
+       VALUES ($1, $2, $3, 'member', 'pending', now() + interval '1 day', $4, now())`,
+      [invId, s.a.org, s.steward.email, s.a.owner.userId],
+    );
+    expect(await effectivePermission(s.steward.userId, s.note)).toBe("edit");
+    await req(s.steward, "POST", "/api/auth/organization/accept-invitation", { invitationId: invId });
+    expect(await isMember(s.a.org, s.steward.userId)).toBe(true);
+    expect(await groupRowsOf(s.steward.userId)).toEqual({ members: 1, stewards: 1 });
+    expect(await effectivePermission(s.steward.userId, s.note)).toBe("edit");
+  });
+
+  it("an admin removal racing an IdP department move never fails (smoke test)", async () => {
     for (let i = 0; i < 12; i++) {
       await resetDb();
       const a = await setup(`race${i}`);

@@ -254,7 +254,16 @@ export const auth = betterAuth({
           const client = await pool.connect();
           try {
             await client.query("BEGIN");
-            await clearGroupRowsForRejoin(client, data.organization.id, data.user.id);
+            // Already a member (say the IdP provisioned them after the invite
+            // went out): accepting is not a rejoin, so their department rows
+            // stay. Better Auth refuses the duplicate member afterwards.
+            const member = await client.query(
+              `SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
+              [data.organization.id, data.user.id],
+            );
+            if (member.rows.length === 0) {
+              await clearGroupRowsForRejoin(client, data.organization.id, data.user.id);
+            }
             await client.query("COMMIT");
           } catch (err) {
             await client.query("ROLLBACK");
