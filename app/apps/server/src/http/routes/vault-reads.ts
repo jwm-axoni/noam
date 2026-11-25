@@ -13,6 +13,7 @@ import {
 } from "../../knowledge/query.js";
 import { frontmatterEntries, frontmatterTags, frontmatterText } from "../../knowledge/markdown.js";
 import { parseKnowledgeArgs } from "../../mcp/tools.js";
+import { FRONTMATTER_CHARS, isHiddenKind, scanChunks } from "../../registry/note-kinds.js";
 import { McpToolError } from "../../mcp/service.js";
 
 /**
@@ -43,7 +44,7 @@ import { McpToolError } from "../../mcp/service.js";
  */
 export const vaultReadRoutes = new Hono();
 
-const TITLE_SQL = `COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', ''))`;
+export const TITLE_SQL = `COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', ''))`;
 
 const BACKLINKS_DEFAULT = 200;
 const BACKLINKS_MAX = 500;
@@ -58,21 +59,15 @@ const RECENT_MAX = 50;
 const TITLES_DEFAULT = 500;
 const TITLES_MAX = 1000;
 const MAX_NAME = 1024;
-/**
- * Frontmatter window for tags, property keys/values AND `/recent`'s `noam_kind`
- * check: Rust refuses frontmatter over 64 KiB, so anything shorter must be read
- * whole or its closing fence is cut off.
- */
-const FRONTMATTER_CHARS = 64 * 1024 + 16;
-/** Notes per round trip when scanning frontmatter. */
-const SCAN_BATCH = 200;
+// Frontmatter window and chunking shared with every frontmatter scan.
+export { FRONTMATTER_CHARS, scanChunks };
 
-type Gate =
+export type VaultGate =
   | { ok: true; userId: string; vaultId: string; readable: string[] }
   | { ok: false; res: Response };
 
 /** 401 / 404 unknown vault / 403 non-member, then the readable set. */
-async function gate(c: Context): Promise<Gate> {
+export async function gate(c: Context): Promise<VaultGate> {
   const session = await getSession(c);
   if (!session) return { ok: false, res: c.json({ error: "Authentication required" }, 401) };
   const vaultId = c.req.param("vaultId") ?? "";
@@ -214,20 +209,6 @@ vaultReadRoutes.get("/vaults/:vaultId/tags", async (c) => {
 // chunks of the readable id set (bounded memory per round trip) and only the
 // OUTPUT is capped.
 
-/**
- * The readable ids, sorted, split into chunks of `size`. Each chunk is ONE
- * `n.id = ANY(chunk)` query (served by the `notes` primary key), so a scan is
- * `ceil(readable / size)` round trips, each touching at most `size` notes. An
- * SQL keyset over `(n.id COLLATE "C")` had no index behind it, so every batch
- * re-filtered all remaining readable notes: quadratic in vault size.
- */
-export function scanChunks(readable: readonly string[], size: number = SCAN_BATCH): string[][] {
-  const sorted = [...readable].sort();
-  const chunks: string[][] = [];
-  for (let i = 0; i < sorted.length; i += size) chunks.push(sorted.slice(i, i + size));
-  return chunks;
-}
-
 /** Visit the frontmatter window of every live readable note that opens with `---`. */
 async function scanFrontmatter(
   vaultId: string,
@@ -277,8 +258,10 @@ vaultReadRoutes.get("/vaults/:vaultId/properties/:key/values", async (c) => {
 
 // ── recent ──────────────────────────────────────────────────────────────────
 // Newest content edit first (`last_edited_at`, else the registry `updated_at`).
-// Folder companions (`noam_kind: folder-presentation`) are skipped BEFORE the
-// limit, like Rust `list_recent_notes`, so they can't push real notes out.
+// Folder companions (`noam_kind: folder-presentation`) and generated index
+// pages (`noam_kind: index`, `registry/note-kinds.ts`) are skipped BEFORE the
+// limit, like Rust `list_recent_notes` skips companions, so they can't push
+// real notes out.
 vaultReadRoutes.get("/vaults/:vaultId/recent", async (c) => {
   const g = await gate(c);
   if (!g.ok) return g.res;
@@ -304,7 +287,7 @@ vaultReadRoutes.get("/vaults/:vaultId/recent", async (c) => {
     );
     for (const row of rows) {
       const kind = row.head ? frontmatterText(row.head, "noam_kind") : null;
-      if (kind === "folder-presentation") continue;
+      if (isHiddenKind(kind)) continue;
       items.push({ id: row.id, path: row.path, title: row.title, mtime: Number(row.mtime), kind });
       if (items.length >= limit) break;
     }

@@ -216,8 +216,17 @@ export function quickNotes(team: readonly TeamMember[]): PlannedNote[] {
 }
 
 /**
+ * Frontmatter every generated index note opens with. `noam_kind: index` keeps
+ * these pages out of listings and feeds (server `registry/note-kinds.ts`:
+ * What's new, All notes, types, team counts, recent) without the server ever
+ * judging a note by its filename.
+ */
+export const INDEX_FRONTMATTER = "---\nnoam_kind: index\n---\n";
+
+/**
  * Build clean index notes: one per top-level folder listing its immediate
  * children as wikilinks, plus a root vault index linking the top folders.
+ * Each one starts with {@link INDEX_FRONTMATTER}.
  */
 export function buildIndexNotes(allRelPaths: readonly string[]): PlannedNote[] {
   const topLevel = new Map<string, Set<string>>(); // top folder → child titles
@@ -242,6 +251,7 @@ export function buildIndexNotes(allRelPaths: readonly string[]): PlannedNote[] {
       title: `${top} — Index`,
       authorIndex: 0,
       body:
+        INDEX_FRONTMATTER +
         `# 📁 ${top}\n\nAuto-generated index of everything under **${top}**.\n\n` +
         children.map((c) => `- [[${c}]]`).join("\n") +
         "\n",
@@ -252,6 +262,7 @@ export function buildIndexNotes(allRelPaths: readonly string[]): PlannedNote[] {
     title: "Vault Index",
     authorIndex: 0,
     body:
+      INDEX_FRONTMATTER +
       `# 📇 ${"Vault Index"}\n\nTop-level areas of this vault:\n\n` +
       sortedRoots.map((t) => `- [[${t} — Index]]`).join("\n") +
       "\n",
