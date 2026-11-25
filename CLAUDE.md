@@ -1078,17 +1078,20 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `registry.ts` lists providers — today `confluence` (Cloud REST v2: `{ baseUrl, spaceKey, email }` +
   `apiToken`, every current page with its storage body, `parentId` = the tree) and `confluence_export`
   (an uploaded HTML space export zip, parsed offline by the dependency-free `zip.ts`, which caps entries,
-  each entry (`MAX_ITEM_BYTES` 8 MB, also the cap on any page body parsed) and TOTAL inflated bytes, and
+  each entry (`MAX_ITEM_BYTES` 2 MB, also the cap on any page body parsed — conversion is synchronous, and a
+  worst-case nested 2 MB page converts in ~2 s where 8 MB took 11–14 s, pinned by `sources-convert.test.ts`)
+  and TOTAL inflated bytes, and
   refuses entries that share or overlap bytes; tree from the export's index page, else breadcrumbs).
-  `html.ts` is linear on hostile input (depth cap 128, stack with per-name open counts, tag-scan cap). `html.ts` + `markdown.ts`
+  `html.ts` is linear on hostile input (depth cap 64 `MAX_HTML_DEPTH`, stack with per-name open counts, tag-scan cap). `html.ts` + `markdown.ts`
   convert storage/HTML (headings, lists, task lists, GFM tables, code macros → fences, info/note/tip/
   warning/panel/expand → callouts; links to imported pages → `[[wikilinks]]`; any other macro → ONE short
   callout naming it, never raw XML; fences sized by ONE linear scan for the longest backtick run; tables
 capped at 64 columns / 2000 rows / 1M chars and a page at 4M chars, each cut with a marker and a gap;
-lists and quotes stop indenting past 16 levels; wikilinks name the target's vault PATH, so a same-named
+lists and quotes stop indenting past 16 levels, and a block already past the page cap is cut before it is
+indented again; trailing spaces and blank-line runs are tidied OUTSIDE fenced code only (`tidyOutsideFences`); wikilinks name the target's vault PATH, so a same-named
 note elsewhere cannot capture them; attachments/images are NOT imported yet — a placeholder plus a
   `gaps` count in the run report). `runner.ts runSource`: per-source session advisory lock (409
-  `run_in_progress`), writes AS the source's creator (still owner/admin; `canCreateIn` on the target AND
+  `run_in_progress`), yields to the event loop before each item (and `parseExport` between pages), writes AS the source's creator (still owner/admin; `canCreateIn` on the target AND
   on every destination folder, existing or newly created — a refused one skips its notes, reported; a
   move also runs `managedMoveCheck`; each update `canEditDoc`; notes and folders get `created_by`). A new
   note's row and its `source_items` mapping commit together before the content write, so a failed write
@@ -1109,10 +1112,15 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   cancels the reader past the cap); known gap: DNS rebinding between
   the check and `fetch`. Secrets are AES-256-GCM in `sources.secret_enc` (HKDF of `SOURCES_SECRET_KEY`,
   else `JWT_SECRET`; `secrets.ts`) and no response carries them (`sourceView` → `hasSecret`). Routes
-  (org owner/admin; member 403, non-member 404; every `/:id` action ALSO needs the caller's `canCreateIn`
-  on the source's target — else 404, and the list leaves it out — because a run writes as the creator and
-  its reports name titles/docIds, so an admin who cannot reach the creator's personal space or a denied
-  folder must neither see nor drive it): `GET /api/sources/providers`, `POST/GET /api/sources`
+  (org owner/admin; member 403, non-member 404; DRIVING a source — run, upload, PATCH — needs the caller's
+  `canCreateIn` on its target, because a run writes as the creator; SEEING it — GET one, its runs, the
+  list — and DELETE need `canCreateIn` OR read access to the target OR being its creator, so a Read-only
+  posture, which blocks `canCreateIn` for everyone, hides nothing from the people who set it up; anyone
+  else gets 404 and the list leaves it out, and a visible-but-undrivable source answers 403
+  `no_write_access` to the drive actions. Reports are shaped per viewer (`store.ts viewerReports`): no read
+  access to the target → `report: null` + `reportRestricted`; else an entry whose note — its `docId`, or
+  the doc its upstream id maps to — is outside the viewer's `listReadableDocsInVault` keeps only
+  `externalId`/`reason` + `restricted: true`; an entry with no note names only upstream data and is kept): `GET /api/sources/providers`, `POST/GET /api/sources`
   (`?orgId=`), `GET/PATCH/DELETE /api/sources/:id` (a PATCH of config or target re-binds `created_by` to
   the caller after their `canCreateIn`, and so does toggling `deleteMissing`; changing `baseUrl` or
   `email` needs the token re-entered in the same PATCH, 400 `secret_required`), stored errors are a code +

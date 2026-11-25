@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { pool } from "../db/pool.js";
 import { config } from "../config.js";
+import { canReadFolder } from "../factory/access.js";
 import { canCreateIn } from "../permissions/http-gates.js";
+import { listReadableDocsInVault } from "../permissions/vault-docs.js";
 import { defaultLookup } from "./net.js";
 import { providerFor } from "./registry.js";
 import { runSource, type RunDeps } from "./runner.js";
@@ -85,6 +87,74 @@ export function runView(r: {
     startedAt: r.started_at,
     finishedAt: r.finished_at,
   };
+}
+
+interface ReportEntry {
+  externalId?: string;
+  title?: string;
+  docId?: string;
+  reason?: string;
+  restricted?: boolean;
+}
+const ENTRY_LISTS = ["conflicts", "failures", "missing"] as const;
+
+/**
+ * Run reports as `viewerId` may see them. A report names imported titles and
+ * docIds, and a run writes as the CREATOR, so it can name notes (or refused
+ * notes in subfolders) the viewer cannot read:
+ *
+ *   - a viewer who cannot read the target folder gets `report: null` and
+ *     `reportRestricted: true` (counts stay: they are only numbers);
+ *   - otherwise every entry whose note — its `docId`, else the note its
+ *     upstream id is mapped to in `source_items` — is not in the viewer's
+ *     readable set (`listReadableDocsInVault`) keeps only `externalId` and
+ *     `reason`, plus `restricted: true`. An entry with no note at all (a page
+ *     that never landed in Noam) names only upstream data and is kept.
+ */
+export async function viewerReports<T extends { report: unknown }>(
+  runs: T[],
+  viewerId: string,
+  source: Pick<SourceRow, "id" | "vault_id" | "target_folder_id">,
+): Promise<Array<T & { reportRestricted?: boolean }>> {
+  if (!runs.length) return [];
+  if (!(await canReadFolder(viewerId, source.target_folder_id))) {
+    return runs.map((r) => ({ ...r, report: null, reportRestricted: true }));
+  }
+  const entriesOf = (report: unknown): ReportEntry[] => {
+    if (!report || typeof report !== "object") return [];
+    const out: ReportEntry[] = [];
+    for (const k of ENTRY_LISTS) {
+      const list = (report as Record<string, unknown>)[k];
+      if (Array.isArray(list)) out.push(...(list as ReportEntry[]));
+    }
+    return out;
+  };
+  const all = runs.flatMap((r) => entriesOf(r.report));
+  if (!all.length) return runs;
+  const extIds = [...new Set(all.filter((e) => !e.docId && e.externalId).map((e) => String(e.externalId)))];
+  const mapped = new Map<string, string>();
+  if (extIds.length) {
+    const { rows } = await pool.query<{ external_id: string; doc_id: string }>(
+      "SELECT external_id, doc_id FROM source_items WHERE source_id = $1 AND external_id = ANY($2::text[])",
+      [source.id, extIds],
+    );
+    for (const r of rows) mapped.set(r.external_id, r.doc_id);
+  }
+  const readable = await listReadableDocsInVault(viewerId, source.vault_id);
+  const redact = (e: ReportEntry): ReportEntry => {
+    const docId = e.docId ?? (e.externalId !== undefined ? mapped.get(String(e.externalId)) : undefined);
+    if (!docId || readable.has(docId)) return e;
+    return { externalId: e.externalId, reason: e.reason, restricted: true };
+  };
+  return runs.map((r) => {
+    if (!r.report || typeof r.report !== "object") return r;
+    const report = { ...(r.report as Record<string, unknown>) };
+    for (const k of ENTRY_LISTS) {
+      const list = report[k];
+      if (Array.isArray(list)) report[k] = (list as ReportEntry[]).map(redact);
+    }
+    return { ...r, report };
+  });
 }
 
 export const MAX_SOURCES_PER_ORG = 50;
