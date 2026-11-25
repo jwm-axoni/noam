@@ -4,7 +4,7 @@ import type { Server } from "@hocuspocus/server";
 import { createApp } from "../src/http/app.js";
 import { createDocWriter } from "../src/mcp/doc-writer.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
-import { lockKey } from "../src/sources/runner.js";
+import { lockKey, runSource } from "../src/sources/runner.js";
 import { revisionOf } from "../src/mcp/doc-writer.js";
 import { runSourcesTick } from "../src/sources/store.js";
 import { recordingAppDeps } from "./helpers/app.js";
@@ -198,10 +198,12 @@ describe("source CRUD and gates", () => {
     const r = await http(f.admin, "POST", "/sources", cloudBody(f.vault, f.imports));
     expect(r).toMatchObject({ status: 403, body: { code: "no_write_access" } });
 
-    // A source whose creator later loses write access fails its run, writing nothing.
+    // A source whose creator later loses write access: the routes no longer
+    // reach it for them (404), and a scheduled run fails, writing nothing.
     const ok = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
     await seedDeny(f.org, "folder", f.imports, f.owner.userId);
-    const run = await http(f.owner, "POST", `/sources/${ok.body.source.id}/run`);
+    expect((await http(f.owner, "POST", `/sources/${ok.body.source.id}/run`)).status).toBe(404);
+    const run = { body: { run: await runSource(ok.body.source.id, { trigger: "schedule", userId: null }, { docWriter, fetch: fake.fetch, lookup: publicLookup }) } };
     expect(run.body.run).toMatchObject({ status: "failed" });
     expect(run.body.run.error).toMatch(/^no_write_access/);
     expect(await notesIn(f.vault)).toEqual([]);
@@ -812,5 +814,91 @@ describe("fix round 2", () => {
     const text = await docWriter.readContent(f.vault, handbook.id);
     expect(text).toContain("[[Imports/Engineering Handbook/Onboarding|our onboarding guide]]");
     expect(text).not.toMatch(/\[\[Onboarding[|\]]/);
+  });
+});
+
+describe("fix round 3: managing a source needs access to its destination", () => {
+  /** Every /sources/:id action, plus the list, as `who`. */
+  async function probe(who: TestUser, org: string, id: string, upload: boolean) {
+    const list = await http(who, "GET", `/sources?orgId=${org}`);
+    return {
+      listed: (list.body.sources as any[]).some((s) => s.id === id),
+      get: await http(who, "GET", `/sources/${id}`),
+      runs: await http(who, "GET", `/sources/${id}/runs`),
+      run: upload
+        ? await http(who, "POST", `/sources/${id}/upload`, undefined, sampleExportZip())
+        : await http(who, "POST", `/sources/${id}/run`),
+      patch: await http(who, "PATCH", `/sources/${id}`, { name: "Renamed by someone else" }),
+      del: await http(who, "DELETE", `/sources/${id}`),
+    };
+  }
+  function expectHidden(p: Awaited<ReturnType<typeof probe>>) {
+    expect(p.listed).toBe(false);
+    for (const r of [p.get, p.runs, p.run, p.patch, p.del]) {
+      expect(r).toMatchObject({ status: 404, body: { code: "not_found" } });
+      expect(r.text).not.toContain("Engineering Handbook");
+    }
+  }
+
+  it("hides a source aimed at an admin's personal space from every other admin", async () => {
+    const f = await fixture();
+    const adminB = await signUp(`admin-b-${randomUUID()}@example.com`);
+    await seedMember(f.org, adminB.userId, "admin");
+    const ps = await ensurePersonalSpace(f.vault, f.org, f.admin.userId);
+    if (!ps.ok) throw new Error("personal space");
+
+    const cloud = await http(f.admin, "POST", "/sources", cloudBody(f.vault, ps.folderId));
+    expect(cloud.status).toBe(201);
+    const cloudId = cloud.body.source.id as string;
+    expect((await http(f.admin, "POST", `/sources/${cloudId}/run`)).body.run.counts.created).toBe(4);
+    const exp = await http(f.admin, "POST", "/sources", {
+      vaultId: f.vault,
+      targetFolderId: ps.folderId,
+      provider: "confluence_export",
+      name: "Private export",
+    });
+    expect(exp.status).toBe(201);
+    const expId = exp.body.source.id as string;
+    const before = (await notesIn(f.vault)).length;
+
+    for (const other of [adminB, f.owner]) {
+      expectHidden(await probe(other, f.org, cloudId, false));
+      expectHidden(await probe(other, f.org, expId, true));
+    }
+    // Nothing ran, nothing was written, nothing was renamed or deleted.
+    expect((await notesIn(f.vault)).length).toBe(before);
+    const { rows } = await pool.query("SELECT name FROM sources WHERE id = ANY($1) ORDER BY name", [[cloudId, expId]]);
+    expect(rows.map((r: any) => r.name)).toEqual(["Engineering space", "Private export"]);
+    const { rows: runs } = await pool.query("SELECT count(*)::int AS n FROM source_runs WHERE source_id = ANY($1)", [[cloudId, expId]]);
+    expect(runs[0].n).toBe(1);
+
+    // The creator keeps full use of both.
+    const mine = await http(f.admin, "GET", `/sources?orgId=${f.org}`);
+    expect(mine.body.sources.map((s: any) => s.id).sort()).toEqual([cloudId, expId].sort());
+    expect((await http(f.admin, "GET", `/sources/${cloudId}`)).body).toMatchObject({ itemCount: 4 });
+    expect((await http(f.admin, "GET", `/sources/${cloudId}/runs`)).body.runs).toHaveLength(1);
+    expect((await http(f.admin, "POST", `/sources/${expId}/upload`, undefined, sampleExportZip())).body.run.counts.created).toBe(4);
+    expect((await http(f.admin, "PATCH", `/sources/${cloudId}`, { name: "Mine" })).status).toBe(200);
+  });
+
+  it("hides a source whose target folder denies the caller, and serves admins who can reach it", async () => {
+    const f = await fixture();
+    const adminB = await signUp(`admin-b-${randomUUID()}@example.com`);
+    await seedMember(f.org, adminB.userId, "admin");
+    const restricted = await seedFolder(f.vault, null, "Restricted", "Restricted", f.owner.userId);
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, restricted));
+    const id = created.body.source.id as string;
+    expect((await http(f.owner, "POST", `/sources/${id}/run`)).body.run.counts.created).toBe(4);
+    await seedDeny(f.org, "folder", restricted, adminB.userId);
+
+    expectHidden(await probe(adminB, f.org, id, false));
+
+    // An admin with access (f.admin, no deny) still manages it, as does the creator.
+    expect((await http(f.admin, "GET", `/sources?orgId=${f.org}`)).body.sources.map((s: any) => s.id)).toEqual([id]);
+    expect((await http(f.admin, "GET", `/sources/${id}`)).body).toMatchObject({ itemCount: 4 });
+    expect((await http(f.admin, "GET", `/sources/${id}/runs`)).body.runs).toHaveLength(1);
+    expect((await http(f.admin, "POST", `/sources/${id}/run`)).body.run.status).toBe("succeeded");
+    expect((await http(f.owner, "PATCH", `/sources/${id}`, { name: "Still mine" })).status).toBe(200);
+    expect((await http(f.owner, "DELETE", `/sources/${id}`)).status).toBe(200);
   });
 });

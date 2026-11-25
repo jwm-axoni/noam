@@ -982,7 +982,10 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   cancels the reader past the cap); known gap: DNS rebinding between
   the check and `fetch`. Secrets are AES-256-GCM in `sources.secret_enc` (HKDF of `SOURCES_SECRET_KEY`,
   else `JWT_SECRET`; `secrets.ts`) and no response carries them (`sourceView` → `hasSecret`). Routes
-  (org owner/admin; member 403, non-member 404): `GET /api/sources/providers`, `POST/GET /api/sources`
+  (org owner/admin; member 403, non-member 404; every `/:id` action ALSO needs the caller's `canCreateIn`
+  on the source's target — else 404, and the list leaves it out — because a run writes as the creator and
+  its reports name titles/docIds, so an admin who cannot reach the creator's personal space or a denied
+  folder must neither see nor drive it): `GET /api/sources/providers`, `POST/GET /api/sources`
   (`?orgId=`), `GET/PATCH/DELETE /api/sources/:id` (a PATCH of config or target re-binds `created_by` to
   the caller after their `canCreateIn`, and so does toggling `deleteMissing`; changing `baseUrl` or
   `email` needs the token re-entered in the same PATCH, 400 `secret_required`), stored errors are a code +
