@@ -27,12 +27,21 @@ const SHIELD = (
   </svg>
 );
 
+/** Page info: an "i" in a circle. */
+const INFO = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="8.5" />
+    <path d="M12 11v5.5M12 7.8v.2" />
+  </svg>
+);
+
 /** The same icons the desktop dock uses for History and People. */
 export const DRAWER_TAB_ICON: Record<DrawerTab, ReactNode> = {
   history: panelRegistry.history.icon,
   access: SHIELD,
   people: panelRegistry.presence.icon,
   ask: ICON.sparkle,
+  info: INFO,
 };
 
 export const DRAWER_PANEL_ID = "web-drawer-panel";
@@ -119,6 +128,7 @@ export const DRAWER_TAB_TITLE: Record<DrawerTab, string> = {
   access: DRAWER_TAB_LABEL.access,
   people: DRAWER_TAB_LABEL.people,
   ask: DRAWER_TAB_LABEL.ask,
+  info: DRAWER_TAB_LABEL.info,
 };
 
 /**
@@ -136,6 +146,7 @@ export function NoteDrawer({
   canManage,
   accessEntries,
   ask,
+  info,
 }: {
   /** The store has been bound to this vault (role known); the panels wait for it. */
   ready: boolean;
@@ -150,6 +161,8 @@ export function NoteDrawer({
   accessEntries: readonly AccessEntry[];
   /** The Ask tab's panel (it needs no store binding, so it shows before `ready`). */
   ask?: ReactNode;
+  /** The Page info tab's panel (no store binding either). */
+  info?: ReactNode;
 }) {
   const asideRef = useRef<HTMLElement>(null);
   const headingId = `web-drawer-title-${tab}`;
@@ -190,6 +203,11 @@ export function NoteDrawer({
               Ask
               {docId && <span className="web-drawer-title-sub"> · on this page</span>}
             </>
+          ) : tab === "info" ? (
+            <>
+              <span className="web-drawer-title-icon is-muted">{INFO}</span>
+              {DRAWER_TAB_TITLE.info}
+            </>
           ) : (
             DRAWER_TAB_TITLE[tab]
           )}
@@ -202,7 +220,8 @@ export function NoteDrawer({
       </header>
       <div className="web-drawer-body" id={DRAWER_PANEL_ID} role="region" aria-labelledby={headingId}>
         {tab === "ask" && ask}
-        {!ready && tab !== "ask" && <div className="muted version-panel-empty">Loading…</div>}
+        {tab === "info" && info}
+        {!ready && tab !== "ask" && tab !== "info" && <div className="muted version-panel-empty">Loading…</div>}
         {ready && tab === "history" && docId && <HistoryTab key={docId} docId={docId} onClose={onClose} />}
         {ready && tab === "access" && (
           <AccessPanel

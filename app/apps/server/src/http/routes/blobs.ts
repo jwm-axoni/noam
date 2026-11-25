@@ -11,6 +11,12 @@ import {
 } from "../../permissions/http-gates.js";
 import { relAssetPath } from "../../render/note-html.js";
 import { getSession } from "../session.js";
+import {
+  defaultImageImportDeps,
+  fetchRemoteImage,
+  ImageImportError,
+  type ImageImportDeps,
+} from "../../attachments/import-url.js";
 
 /**
  * Attachment blob store (spec 02 §2/§5A). BYTEA storage for the MVP; the
@@ -237,50 +243,135 @@ blobRoutes.post(
       const mime = c.req.header("content-type") || "application/octet-stream";
       const filename = c.req.header("x-file-name") ?? c.req.query("filename") ?? null;
       const relPath = c.req.header("x-rel-path") ?? c.req.query("relPath") ?? filename;
-      const sha256 = createHash("sha256").update(buf).digest("hex");
-
-      // Dedupe per vault by content hash: return the existing row if present.
-      // Doing this before any encoding means a re-upload of known content never
-      // pays the encode/serialize cost at all.
-      const existing = await pool.query<BlobRow>(
-        `SELECT id, sha256, size, mime, rel_path, filename
-           FROM blobs WHERE vault_id = $1 AND sha256 = $2`,
-        [vaultId, sha256],
-      );
-      if (existing.rows[0]) {
-        const row = await adoptAttachmentPath(vaultId, existing.rows[0], relPath, filename);
-        return c.json({ ...toMeta(row), deduped: true }, 200);
-      }
-
-      const id = randomUUID();
-      // base64 + server-side `decode`, not a raw Buffer parameter. node-postgres
-      // has no binary parameter protocol: handed a Buffer it renders it as a
-      // `\x…` HEX string, i.e. 2 bytes of JS string per payload byte, and then
-      // serializes that into the outgoing buffer — ~4N on top of the body.
-      // base64 is 1.33 bytes per payload byte, so this cuts the dominant
-      // allocation on the upload path by a third. Bytes stored are identical.
-      const { rows } = await pool.query<BlobRow>(
-        `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
-         VALUES ($1, $2, $3, $4, $5, $6, decode($7::text, 'base64'), $8, $9)
-         RETURNING id, sha256, size, mime, rel_path, filename`,
-        [
-          id,
-          vaultId,
-          org,
-          sha256,
-          buf.byteLength,
-          mime,
-          buf.toString("base64"),
-          relPath,
-          filename,
-        ],
-      );
-      return c.json({ ...toMeta(rows[0]), deduped: false }, 201);
+      const stored = await storeBlob(vaultId, org, buf, mime, relPath, filename);
+      return c.json({ ...toMeta(stored.row), deduped: stored.deduped }, stored.deduped ? 200 : 201);
     } finally {
       uploadBudget.release(reserve);
     }
   },
 );
+
+// ── import a web image ─────────────────────────────────────────────────────
+/**
+ * Fetching is overridable so tests can point it at a fake server; production
+ * always uses the pinned, private-address-refusing client.
+ */
+let imageImportDeps: ImageImportDeps = defaultImageImportDeps;
+
+/** At most this many imports fetch at once per process (a counting budget:
+ *  one unit per import, a short queue, then 503). */
+const IMAGE_IMPORT_CONCURRENCY = positiveEnvInt("IMAGE_IMPORT_CONCURRENCY", 4);
+const importSlots = new ByteBudget(IMAGE_IMPORT_CONCURRENCY, 8, 15_000);
+export function setImageImportDepsForTests(deps: ImageImportDeps | null): void {
+  imageImportDeps = deps ?? defaultImageImportDeps;
+}
+
+/**
+ * POST /api/vaults/:vaultId/blobs/import-url { url } — fetch one web image (a
+ * pasted `![](https://…)`) and store it like an upload, so the note embeds a
+ * vault attachment instead of hotlinking a page that may move or vanish. The
+ * same gates as an upload (session, member, `canWriteAttachment`) run BEFORE
+ * anything is fetched, so nobody who could not upload can make the server
+ * reach out. Every network rule lives in `attachments/import-url.ts`. The
+ * stored path is the desktop's content-hash name (`attachments/<sha256[0:16]>.<ext>`),
+ * and reading it back follows the ordinary attachment gate.
+ */
+blobRoutes.post("/vaults/:vaultId/blobs/import-url", bodyLimit({ maxSize: 16 * 1024 }), async (c) => {
+  const session = await getSession(c);
+  if (!session) return c.json({ error: "Authentication required" }, 401);
+
+  const vaultId = c.req.param("vaultId");
+  const org = await vaultOrg(vaultId);
+  if (!org) return c.json({ error: "Unknown vault" }, 404);
+  if (!(await orgRole(org, session.userId))) {
+    return c.json({ error: "Not a member of this vault" }, 403);
+  }
+  if (!(await canWriteAttachment(session.userId, vaultId))) {
+    return c.json({ error: "This vault is read-only for you", code: "no_write_access" }, 403);
+  }
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return c.json({ error: "Body must be JSON { url }", code: "invalid_url" }, 400);
+  }
+  const rawUrl = (body as { url?: unknown } | null)?.url;
+
+  // Imports wait on someone else's server, so they get their own small slot
+  // pool and never hold the shared upload budget during the network wait
+  // (five hung imports would otherwise starve every attachment upload). The
+  // fetched bytes and their base64 copy then take the upload budget like an
+  // upload of the same size.
+  if (!(await importSlots.acquire(1))) {
+    return c.json({ error: "Too many image imports in flight — retry shortly", code: "busy" }, 503, {
+      "Retry-After": "5",
+    });
+  }
+  let image;
+  try {
+    image = await fetchRemoteImage(rawUrl, imageImportDeps);
+  } catch (err) {
+    if (err instanceof ImageImportError) {
+      return c.json({ error: err.message, code: err.code }, err.status as 400);
+    }
+    throw err;
+  } finally {
+    importSlots.release(1);
+  }
+  const reserve = image.bytes.byteLength;
+  if (!(await uploadBudget.acquire(reserve))) {
+    return c.json({ error: "Too many uploads in flight — retry shortly" }, 503, { "Retry-After": "5" });
+  }
+  try {
+    const sha256 = createHash("sha256").update(image.bytes).digest("hex");
+    const name = `${sha256.slice(0, 16)}.${image.ext}`;
+    const stored = await storeBlob(vaultId, org, image.bytes, image.mime, `attachments/${name}`, name);
+    return c.json({ ...toMeta(stored.row), deduped: stored.deduped }, stored.deduped ? 200 : 201);
+  } finally {
+    uploadBudget.release(reserve);
+  }
+});
+
+/**
+ * Store `buf` in the vault's blob store, deduped per vault by sha256: a known
+ * content hash returns its existing row (adopting `relPath` when safe), so a
+ * re-upload never pays the encode/serialize cost at all. Shared by the upload
+ * and the image-import routes.
+ */
+async function storeBlob(
+  vaultId: string,
+  org: string,
+  buf: Buffer,
+  mime: string,
+  relPath: string | null,
+  filename: string | null,
+): Promise<{ row: BlobRow; deduped: boolean }> {
+  const sha256 = createHash("sha256").update(buf).digest("hex");
+  const existing = await pool.query<BlobRow>(
+    `SELECT id, sha256, size, mime, rel_path, filename
+       FROM blobs WHERE vault_id = $1 AND sha256 = $2`,
+    [vaultId, sha256],
+  );
+  if (existing.rows[0]) {
+    return { row: await adoptAttachmentPath(vaultId, existing.rows[0], relPath, filename), deduped: true };
+  }
+
+  const id = randomUUID();
+  // base64 + server-side `decode`, not a raw Buffer parameter. node-postgres
+  // has no binary parameter protocol: handed a Buffer it renders it as a
+  // `\x…` HEX string, i.e. 2 bytes of JS string per payload byte, and then
+  // serializes that into the outgoing buffer — ~4N on top of the body.
+  // base64 is 1.33 bytes per payload byte, so this cuts the dominant
+  // allocation on the upload path by a third. Bytes stored are identical.
+  const { rows } = await pool.query<BlobRow>(
+    `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+     VALUES ($1, $2, $3, $4, $5, $6, decode($7::text, 'base64'), $8, $9)
+     RETURNING id, sha256, size, mime, rel_path, filename`,
+    [id, vaultId, org, sha256, buf.byteLength, mime, buf.toString("base64"), relPath, filename],
+  );
+  return { row: rows[0], deduped: false };
+}
 
 /** A vault-relative `attachments/…` path an embed can name (no traversal). */
 function isAttachmentPath(p: string | null | undefined): p is string {

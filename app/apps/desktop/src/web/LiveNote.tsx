@@ -8,6 +8,13 @@ import type { NoteTitle } from "../lib/ipc";
 import { createEditorState, editableExtensions, presentationExtensions, readOnlyGuardedKeymap } from "../lib/editor";
 import { propertiesMode as propertiesModeFacet, type PropertiesMode } from "../lib/editor/frontmatter";
 import type { NoteHeaderOptions } from "../lib/editor/noteHeader";
+import {
+  extractOutline,
+  getEditorOutlineSnapshot,
+  notifyEditorOutlineChanged,
+  setActiveEditorOutlineHandle,
+  type EditorOutlineHandle,
+} from "../lib/editor/outline";
 import { remoteCursors } from "../lib/editor/remoteCursors";
 import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
@@ -18,7 +25,7 @@ import type { DocSync } from "../lib/sync/syncManager";
 import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
 import { refreshRelatedRecords, type RelatedQuery } from "../lib/editor/relatedRecords";
-import { uploadWebAttachment, WebAssetIndex } from "./blobAssets";
+import { importWebImage, uploadWebAttachment, WebAssetIndex } from "./blobAssets";
 import { DocCacheBinding, docCacheKey, type DocCacheBackend } from "./docCache";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
 import {
@@ -293,6 +300,25 @@ export function LiveNote({
       propertiesLayout: "row",
     };
     let current: EditorView | null = null;
+    // Page info's outline reads the view on show; a doc change re-reads it.
+    const outlineListener = EditorView.updateListener.of((u) => {
+      if (u.docChanged) notifyEditorOutlineChanged();
+    });
+    const publishOutline = (view: EditorView): EditorOutlineHandle => {
+      const handle: EditorOutlineHandle = {
+        getHeadings: () => extractOutline(view.state),
+        navigate: (offset) => {
+          const anchor = Math.max(0, Math.min(offset, view.state.doc.length));
+          view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "start", yMargin: 24 }) });
+          view.focus();
+        },
+      };
+      setActiveEditorOutlineHandle(handle);
+      return handle;
+    };
+    const unpublishOutline = (handle: EditorOutlineHandle) => {
+      if (getEditorOutlineSnapshot().handle === handle) setActiveEditorOutlineHandle(null);
+    };
     redrawEmbeds.current = () => {
       if (!current) return;
       const mode = shape === "bound" ? "live" : "reading";
@@ -313,12 +339,15 @@ export function LiveNote({
           // Paste / drop an image: the desktop's paste path, uploading to the
           // vault's blob store instead of writing to disk.
           saveAttachment: (bytes, ext) => uploadWebAttachment(api, vaultId, bytes, ext),
+          // Web images in a pasted page: stored in the vault, not hotlinked.
+          importImage: (url) => importWebImage(api, vaultId, url),
           viewMode: { mode: "live", compartment: presentation },
           extraExtensions: [
             yCollab(text, awareness, { undoManager: undo }),
             remoteCursors(text, awareness, (u) => resolveRemoteIdentity(context.current.participants, u)),
             keymap.of(readOnlyGuardedKeymap(yUndoManagerKeymap)),
             editable.of(editableExtensions(!grantEditable(grantRef.current))),
+            outlineListener,
             EditorView.updateListener.of((u) => {
               if (!u.selectionSet && !u.docChanged && !u.focusChanged) return;
               const line = u.state.doc.lineAt(u.state.selection.main.head).number;
@@ -347,6 +376,7 @@ export function LiveNote({
         },
       };
       if (editHandleRef.current) editHandleRef.current.current = handle;
+      const outline = publishOutline(view);
       current = view;
       currentView.current = view;
       refreshTitles.current = () => {
@@ -360,6 +390,7 @@ export function LiveNote({
         refreshTitles.current = () => {};
         liveView.current = null;
         if (editHandleRef.current?.current === handle) editHandleRef.current.current = null;
+        unpublishOutline(outline);
         view.destroy();
         // No caret left behind for peers once this view is gone (a downgrade).
         awareness.setLocalStateField("cursor", null);
@@ -373,9 +404,11 @@ export function LiveNote({
         ...links,
         header,
         viewMode: { mode: "reading", compartment: presentation },
+        extraExtensions: [outlineListener],
       }),
       parent: host,
     });
+    const outline = publishOutline(view);
     current = view;
     currentView.current = view;
     refreshTitles.current = () => {
@@ -396,6 +429,7 @@ export function LiveNote({
       redrawEmbeds.current = () => {};
       refreshTitles.current = () => {};
       text.unobserve(render);
+      unpublishOutline(outline);
       view.destroy();
     };
   }, [session, shape, assets, api, vaultId, docId]);

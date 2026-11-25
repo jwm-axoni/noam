@@ -413,6 +413,11 @@ sha256 still equals every suggestion's `revision` and the edits still plan (`pla
 page while the panel is mounted. Every decision is in the pure `askModel.ts`. Browser proof:
 `scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
 no model key, with suggestions planned against the note's real live revision).
+**Page info** is the rail's fifth tool (`PageInfoPanel.tsx`, from the picked properties/page-info mockup;
+needs a note): "On this page" is the editor's own outline (`lib/editor/outline.ts` `extractOutline`, which
+`LiveNote` publishes for its bound AND reading views, so a fenced `#` is not a heading; a click moves the
+cursor there) and "Linked from" is `GET …/notes/:docId/backlinks` (no context snippets yet). Indents and
+labels are in the pure `pageInfoModel.ts`. Browser proof: `scripts/web-e2e-info.mjs` (review seed).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
@@ -457,7 +462,11 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   step the password form and Google already share. `/api/auth-methods` adds `oidc: { id, name,
   startUrl }` only when on; no sign-in button renders it yet.
 - `http/routes/` — `registry` (vaults/folders/notes/files), `shares` (folder/file ACL), `orgs` (join codes),
-  `graph` (nodes/edges + semantic search), `sync-token`, `blobs` (attachment store), `mcp`, `billing`,
+  `graph` (nodes/edges + semantic search), `sync-token`, `blobs` (attachment store; `POST /api/vaults/:id/blobs/import-url`
+  stores a pasted web image: upload gates first, then `attachments/import-url.ts` — http(s) on default ports, every
+  address public (`isPrivateAddress`) on every redirect hop (max 3), the socket PINNED to the checked address, 10 s,
+  10 MB, raster images by magic bytes only, never SVG; the web editor swaps each pasted `![](https://…)` for the
+  stored copy, at most 10 per paste, and keeps the remote link on failure), `mcp`, `billing`,
   `public-links` (`/api/notes/:docId/public-link` mint/inspect/revoke + public `GET /p/:token`
   read-only page — token is the capability; renders via the escape-first `render/note-html.ts`,
   no renderer deps).

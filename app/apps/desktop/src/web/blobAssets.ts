@@ -249,3 +249,21 @@ export async function uploadWebAttachment(
   // link). The resolver decodes each segment back (`resolveVaultReference`).
   return `/${stored.split("/").map(encodeURIComponent).join("/")}`;
 }
+
+/**
+ * The browser's `importImage` for pasted web images: the server fetches the
+ * image (SSRF-guarded) and stores it under the same content-hash name an
+ * upload gets; the embed then names that vault path. Throws when the server
+ * refuses, and the paste keeps its remote link.
+ */
+export async function importWebImage(
+  api: Pick<ApiClient, "importBlobFromUrl">,
+  vaultId: string,
+  url: string,
+): Promise<string> {
+  const meta = await api.importBlobFromUrl({ vaultId, url });
+  if (!meta.relPath || !isSafeAttachmentRelPath(meta.relPath)) {
+    throw new Error("The server stored the image without an attachment path");
+  }
+  return `/${meta.relPath.split("/").map(encodeURIComponent).join("/")}`;
+}
