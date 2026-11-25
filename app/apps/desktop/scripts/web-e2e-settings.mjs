@@ -155,6 +155,26 @@ try {
   await page.getByRole("radio", { name: "Match my system" }).click();
   check("Match my system follows the browser (light here)", (await theme(page)) === "light");
 
+  // ── Colour themes: every palette paints the page and Home in both modes ─
+  const palettes = await page.locator(".web-me-palette").allInnerTexts();
+  check("every colour theme is offered", palettes.length === 8, palettes.join(", "));
+  for (const label of palettes) {
+    await page.getByRole("radio", { name: label, exact: true }).click();
+    for (const m of ["Light", "Dark"]) {
+      await page.getByRole("radio", { name: m, exact: true }).click();
+      const slug = `${label.toLowerCase().replace(/[^a-z]+/g, "-")}-${m.toLowerCase()}`;
+      await page.screenshot({ path: join(SHOTS, `theme-${slug}.png`) });
+    }
+  }
+  check("the chosen colour theme survives a reload", await (async () => {
+    await page.getByRole("radio", { name: "Sea", exact: true }).click();
+    await page.reload({ waitUntil: "load" });
+    await page.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 10000 });
+    return (await page.evaluate(() => document.documentElement.getAttribute("data-theme-preset"))) === "sea";
+  })());
+  await page.getByRole("radio", { name: "Graphite", exact: true }).click();
+  await page.getByRole("radio", { name: "Match my system" }).click();
+
   // ── My notes ──────────────────────────────────────────────────────────────
   const space = await page.evaluate(async (vaultId) => {
     const r = await fetch(`/api/vaults/${vaultId}/personal-space`, { method: "POST", credentials: "include" });

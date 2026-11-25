@@ -5,7 +5,7 @@
 
 import { useId, useState } from "react";
 import type { ApiClient } from "../lib/api";
-import { getThemeMode, setThemeMode, type ThemeMode } from "../lib/theme";
+import { THEME_PRESETS, getThemeMode, getThemePreset, setThemeMode, setThemePreset, type ThemeMode, type ThemePreset } from "../lib/theme";
 import { NAME_MAX, PASSWORD_MIN, THEME_CHOICES, nameEdit, passwordEdit, passwordError } from "./mySettingsModel";
 import { ICON } from "./WebChrome";
 
@@ -116,6 +116,7 @@ function ProfileCard({
 
 function AppearanceCard() {
   const [mode, setMode] = useState<ThemeMode>(getThemeMode);
+  const [preset, setPreset] = useState<ThemePreset>(getThemePreset);
   return (
     <section className="web-me-card" aria-labelledby="me-appearance">
       <h2 id="me-appearance">Appearance</h2>
@@ -134,6 +135,30 @@ function AppearanceCard() {
           >
             <span className={`web-me-swatch is-${c.mode}`} aria-hidden="true" />
             <span>{c.label}</span>
+          </button>
+        ))}
+      </div>
+      <h3 className="web-me-sub" id="me-palette">Colour theme</h3>
+      <div className="web-me-palettes" role="radiogroup" aria-labelledby="me-palette">
+        {THEME_PRESETS.map((p) => (
+          <button
+            key={p.id}
+            type="button"
+            role="radio"
+            aria-checked={preset === p.id}
+            title={p.description}
+            className={`web-me-palette${preset === p.id ? " is-selected" : ""}`}
+            onClick={() => {
+              setThemePreset(p.id);
+              setPreset(p.id);
+            }}
+          >
+            <span className="web-me-palette-dots" aria-hidden="true">
+              {p.swatches.map((c, i) => (
+                <span key={i} style={{ background: c }} />
+              ))}
+            </span>
+            <span>{p.label}</span>
           </button>
         ))}
       </div>
