@@ -1,0 +1,394 @@
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import type { ApiClient } from "../lib/api";
+import type { FactorySummary, NoteListItem, SidebarPrefs, TeamRow, TypeCount } from "../lib/sidebarTypes";
+import { agoFromIso } from "../components/versionFormat";
+import { ICON } from "./WebChrome";
+import { INBOX_ICON } from "./ReviewPage";
+import {
+  COLLAPSIBLE,
+  countLabel,
+  countLine,
+  factoryRows,
+  isCollapsed,
+  itemPill,
+  itemTitle,
+  listQuery,
+  listTitle,
+  sameList,
+  teamRows,
+  toggleCollapsed,
+  typeRows,
+  visibleSections,
+  type DrawnSection,
+  type ListSelection,
+  type TypeIcon,
+} from "./sidebarModel";
+
+// The sectioned sidebar (picked option A, three columns) and the note list
+// column beside it. Each section reads its own server list; a list that
+// fails or that this server does not offer yet simply leaves its section out.
+
+type Maybe<T> = T | null; // null: not loaded, or not offered by this server
+
+export interface SidebarData {
+  types: Maybe<TypeCount[]>;
+  teams: Maybe<TeamRow[]>;
+  factories: Maybe<FactorySummary[]>;
+  prefs: Maybe<SidebarPrefs>;
+}
+
+export function useSidebarData(api: ApiClient, orgId: string | null, vaultId: string | null): SidebarData {
+  const [data, setData] = useState<SidebarData & { key: string }>({ key: "", types: null, teams: null, factories: null, prefs: null });
+  useEffect(() => {
+    if (!orgId || !vaultId) return;
+    let cancelled = false;
+    const key = `${orgId}/${vaultId}`;
+    setData({ key, types: null, teams: null, factories: null, prefs: null });
+    const set = <K extends keyof SidebarData>(k: K, v: SidebarData[K]) =>
+      !cancelled && setData((d) => (d.key === key ? { ...d, [k]: v } : d));
+    api.listTypes(vaultId).then((v) => set("types", v), () => set("types", null));
+    api.listTeams(orgId).then((v) => set("teams", v), () => set("teams", null));
+    api.listFactories(vaultId).then((v) => set("factories", v), () => set("factories", null));
+    api.getSidebarPrefs(orgId).then((v) => set("prefs", v), () => set("prefs", null));
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId, vaultId]);
+  return data;
+}
+
+const COLLAPSED_KEY = "noam.web.sidebar.collapsed";
+function readCollapsed(): Record<string, boolean> {
+  try {
+    const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "{}");
+    return v && typeof v === "object" ? v : {};
+  } catch {
+    return {};
+  }
+}
+
+const TYPE_ICON: Record<TypeIcon, ReactNode> = {
+  project: ICON.project,
+  decision: ICON.decision,
+  policy: ICON.shield,
+  meeting: ICON.calendar,
+  person: ICON.person,
+  doc: ICON.file,
+};
+
+const SECTION_LABEL: Record<DrawnSection, string> = {
+  inbox: "Inbox",
+  all_notes: "All notes",
+  teams: "Teams",
+  factories: "Factories",
+  types: "Types",
+  folders: "Folders",
+};
+
+function Row({
+  icon,
+  label,
+  count,
+  active,
+  onClick,
+  href,
+  trailing,
+  srCount,
+}: {
+  icon: ReactNode;
+  label: string;
+  count?: string | null;
+  /** Read after the count by a screen reader, e.g. " to review". */
+  srCount?: string;
+  active?: boolean;
+  onClick: () => void;
+  href?: string;
+  trailing?: ReactNode;
+}) {
+  const body = (
+    <>
+      {icon}
+      <span className="web-sec-label">{label}</span>
+      {trailing}
+      {count != null && (
+        <span className={`web-sec-count${active ? " is-active" : ""}`}>
+          {count}
+          {srCount && <span className="web-sr-only">{srCount}</span>}
+        </span>
+      )}
+    </>
+  );
+  if (href) {
+    return (
+      <a
+        href={href}
+        className={`web-side-nav-row${active ? " is-active" : ""}`}
+        aria-current={active ? "page" : undefined}
+        onClick={(e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+          e.preventDefault();
+          onClick();
+        }}
+      >
+        {body}
+      </a>
+    );
+  }
+  return (
+    <button type="button" className={`web-side-nav-row${active ? " is-active" : ""}`} aria-pressed={active} onClick={onClick}>
+      {body}
+    </button>
+  );
+}
+
+export function SidebarSections({
+  data,
+  enabledFeatures,
+  noteCount,
+  reviewCount,
+  inboxHref,
+  inboxActive,
+  onInbox,
+  list,
+  onList,
+  folders,
+}: {
+  data: SidebarData;
+  enabledFeatures: readonly string[] | null;
+  noteCount: number;
+  reviewCount: number | null;
+  inboxHref: string;
+  inboxActive: boolean;
+  onInbox: () => void;
+  list: ListSelection | null;
+  onList: (s: ListSelection) => void;
+  folders: ReactNode;
+}) {
+  const [collapsed, setCollapsed] = useState(readCollapsed);
+  const toggle = (s: DrawnSection) =>
+    setCollapsed((c) => {
+      const next = toggleCollapsed(c, s);
+      try {
+        localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
+      } catch {
+        /* private window: the choice lasts this visit */
+      }
+      return next;
+    });
+
+  const types = data.types ? typeRows(data.types) : null;
+  const teams = data.teams ? teamRows(data.teams) : null;
+  const factories = data.factories ? factoryRows(data.factories) : null;
+  // A group with nothing to show is left out entirely, never drawn empty.
+  const has: Record<DrawnSection, boolean> = {
+    inbox: true,
+    all_notes: true,
+    teams: !!teams && teams.length > 0,
+    factories: !!factories && factories.length > 0,
+    types: !!types && types.length > 0,
+    folders: true,
+  };
+
+  const body = (s: DrawnSection): ReactNode => {
+    switch (s) {
+      case "teams":
+        return teams!.map((t) => (
+          <Row
+            key={t.groupId}
+            icon={<span className={`web-sec-chip c${t.color}`}>{t.initial}</span>}
+            label={t.name}
+            trailing={t.locked ? <span className="web-sec-lock" title="Read-only">{ICON.lock}</span> : null}
+            count={countLabel(t.noteCount)}
+            active={sameList(list, { kind: "team", groupId: t.groupId, name: t.name })}
+            onClick={() => onList({ kind: "team", groupId: t.groupId, name: t.name })}
+          />
+        ));
+      case "factories":
+        return factories!.map((f) => (
+          <div key={f.id} className="web-side-nav-row is-static">
+            <span className="web-sec-icon c6">{ICON.sparkle}</span>
+            <span className="web-sec-label">{f.name}</span>
+            {f.note && <span className="web-sec-note">{f.note}</span>}
+          </div>
+        ));
+      case "types":
+        return types!.map((t) => (
+          <Row
+            key={t.value}
+            icon={<span className={`web-sec-icon c${t.color}`}>{TYPE_ICON[t.icon]}</span>}
+            label={t.label}
+            count={countLabel(t.count)}
+            active={sameList(list, { kind: "type", value: t.value })}
+            onClick={() => onList({ kind: "type", value: t.value })}
+          />
+        ));
+      case "folders":
+        return folders;
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <nav className="web-sections" aria-label="Sidebar">
+      {visibleSections(data.prefs, enabledFeatures).map((s) => {
+        if (!has[s]) return null;
+        if (s === "inbox") {
+          return (
+            <Row
+              key={s}
+              href={inboxHref}
+              icon={INBOX_ICON}
+              label="Inbox"
+              count={reviewCount ? String(reviewCount) : null}
+              srCount=" to review"
+              active={inboxActive}
+              onClick={onInbox}
+            />
+          );
+        }
+        if (s === "all_notes") {
+          return (
+            <Row
+              key={s}
+              icon={ICON.file}
+              label="All notes"
+              count={countLabel(noteCount)}
+              active={sameList(list, { kind: "all" })}
+              onClick={() => onList({ kind: "all" })}
+            />
+          );
+        }
+        if (!COLLAPSIBLE.has(s)) return null;
+        const closed = isCollapsed(collapsed, s);
+        const id = `web-sec-${s}`;
+        return (
+          <div key={s} className="web-sec">
+            <button type="button" className="web-sec-head" aria-expanded={!closed} aria-controls={id} onClick={() => toggle(s)}>
+              <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
+              {SECTION_LABEL[s]}
+            </button>
+            {!closed && (
+              <div id={id} className="web-sec-body">
+                {body(s)}
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </nav>
+  );
+}
+
+// ---- The middle column -----------------------------------------------------------
+
+type ListState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; items: NoteListItem[]; total: number; nextCursor: string | null; more: boolean };
+
+export function NoteListColumn({
+  api,
+  vaultId,
+  list,
+  selectedDocId,
+  onOpen,
+  onClose,
+}: {
+  api: ApiClient;
+  vaultId: string;
+  list: ListSelection;
+  selectedDocId: string | null;
+  onOpen: (docId: string) => void;
+  onClose: () => void;
+}) {
+  const [state, setState] = useState<ListState>({ status: "loading" });
+  const seq = useRef(0);
+  const query = JSON.stringify(listQuery(list));
+
+  useEffect(() => {
+    const mine = ++seq.current;
+    setState({ status: "loading" });
+    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: 50 }).then(
+      (p) => mine === seq.current && setState({ status: "ready", items: p.items, total: p.total, nextCursor: p.nextCursor, more: false }),
+      (e) =>
+        mine === seq.current &&
+        setState({ status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these notes." }),
+    );
+  }, [api, vaultId, query]);
+
+  const loadMore = useCallback(() => {
+    if (state.status !== "ready" || !state.nextCursor || state.more) return;
+    const mine = seq.current;
+    const cur = state;
+    setState({ ...cur, more: true });
+    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: 50, cursor: cur.nextCursor! }).then(
+      (p) =>
+        mine === seq.current &&
+        setState({ status: "ready", items: [...cur.items, ...p.items], total: p.total, nextCursor: p.nextCursor, more: false }),
+      () => mine === seq.current && setState({ ...cur, more: false }),
+    );
+  }, [api, vaultId, query, state]);
+
+  const now = Date.now();
+  const title = listTitle(list);
+  return (
+    <section className="web-list-col" aria-label={title}>
+      <header className="web-list-head">
+        <h2>{title}</h2>
+        {state.status === "ready" && <span className="web-list-count">{countLine(state.items.length, state.total)}</span>}
+        <span className="web-list-sort">Updated</span>
+        <button type="button" className="web-icon-btn" aria-label={`Close ${title}`} onClick={onClose}>
+          {ICON.close}
+        </button>
+      </header>
+      {state.status === "loading" ? (
+        <p className="web-list-quiet">Loading…</p>
+      ) : state.status === "error" ? (
+        <p className="web-list-quiet">{state.message}</p>
+      ) : state.items.length === 0 ? (
+        <p className="web-list-quiet">No notes here yet.</p>
+      ) : (
+        <ul className="web-list">
+          {state.items.map((item) => {
+            const pill = itemPill(item);
+            const selected = item.docId === selectedDocId;
+            return (
+              <li key={item.docId}>
+                <button
+                  type="button"
+                  className={`web-list-item${selected ? " is-selected" : ""}`}
+                  aria-current={selected ? "true" : undefined}
+                  onClick={() => onOpen(item.docId)}
+                >
+                  <span className="web-list-title">
+                    {itemTitle(item.relPath)}
+                    {item.approval === "approved" && <span className="web-list-shield" aria-label="Approved">{ICON.shield}</span>}
+                  </span>
+                  {item.excerpt && <span className="web-list-excerpt">{item.excerpt}</span>}
+                  {(pill || item.team) && (
+                    <span className="web-list-tags">
+                      {pill && <span className={`web-list-pill is-${pill.tone}`}>{pill.text}</span>}
+                      {item.team && <span className="web-list-tag">{item.team}</span>}
+                    </span>
+                  )}
+                  <span className="web-list-meta">
+                    <span>{item.updatedAt ? `Updated ${agoFromIso(item.updatedAt, now)}` : ""}</span>
+                    {item.ownerName && <span>Owner {item.ownerName}</span>}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          {state.nextCursor && (
+            <li className="web-list-more">
+              <button type="button" className="web-btn" disabled={state.more} onClick={loadMore}>
+                {state.more ? "Loading…" : "Load more"}
+              </button>
+            </li>
+          )}
+        </ul>
+      )}
+    </section>
+  );
+}

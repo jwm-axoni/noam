@@ -1,0 +1,57 @@
+// The sectioned web sidebar (picked option A, three columns) and the note
+// list beside it. Shapes mirror the server's vault/org read routes; all of
+// them are computed over the caller's readable set, so nothing here can
+// widen what a person sees.
+
+export interface TypeCount {
+  value: string;
+  count: number;
+}
+
+export interface TeamRow {
+  groupId: string;
+  name: string;
+  kind: "group" | "department";
+  noteCount: number;
+  locked?: boolean;
+  isMember: boolean;
+}
+
+export interface FactorySummary {
+  id: string;
+  name: string;
+  status: "active" | "paused";
+  vaultId: string;
+  canReview: boolean;
+}
+
+export interface NoteListItem {
+  docId: string;
+  relPath: string;
+  excerpt: string | null;
+  approval: "approved" | "draft" | "none";
+  freshness: "fresh" | "due" | "overdue" | "stale" | "unapproved" | null;
+  team: string | null;
+  updatedAt: string | null;
+  ownerName: string | null;
+}
+
+export interface NoteListPage {
+  items: NoteListItem[];
+  nextCursor: string | null;
+  total: number;
+}
+
+export interface NoteListQuery {
+  type?: string;
+  folderId?: string;
+  teamGroupId?: string;
+  cursor?: string;
+  limit?: number;
+}
+
+export interface SidebarPrefs {
+  order: string[];
+  hidden: string[];
+  pinned: { kind: string; id: string }[];
+}

@@ -53,6 +53,8 @@ import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
 import { HomePage } from "./HomePage";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
+import { NoteListColumn, SidebarSections, useSidebarData } from "./WebSidebar";
+import { parseSelection, type ListSelection } from "./sidebarModel";
 import { isAdminRole } from "./featuresModel";
 
 /**
@@ -258,19 +260,45 @@ function WebWorkspace({
   const reviewCount = review.feed.status === "ready" ? review.feed.counts.total : null;
   // The caller's role in this org, from what they see (any member may ask):
   // owners and admins get the Settings link.
-  const [myRole, setMyRole] = useState<{ orgId: string; role: string } | null>(null);
+  const [myRole, setMyRole] = useState<{ orgId: string; role: string; enabled: string[] | null } | null>(null);
   useEffect(() => {
     if (!orgId) return;
     let cancelled = false;
     api.featuresMe(orgId).then(
-      (r) => !cancelled && setMyRole({ orgId, role: r.role }),
-      () => !cancelled && setMyRole({ orgId, role: "unknown" }),
+      (r) => !cancelled && setMyRole({ orgId, role: r.role, enabled: Array.isArray(r.enabled) ? r.enabled : null }),
+      () => !cancelled && setMyRole({ orgId, role: "unknown", enabled: null }),
     );
     return () => {
       cancelled = true;
     };
   }, [api, orgId]);
   const isVaultAdmin = myRole !== null && myRole.orgId === orgId && isAdminRole(myRole.role);
+  const sidebarData = useSidebarData(api, orgId, openVaultId);
+  // The middle list column's selection, remembered per vault on this device.
+  const [listSel, setListSel] = useState<{ vaultId: string; list: ListSelection | null } | null>(null);
+  useEffect(() => {
+    if (!openVaultId) return;
+    let stored: ListSelection | null = null;
+    try {
+      stored = parseSelection(JSON.parse(localStorage.getItem(`noam.web.list.${openVaultId}`) ?? "null"));
+    } catch {
+      stored = null;
+    }
+    setListSel({ vaultId: openVaultId, list: stored });
+  }, [openVaultId]);
+  const list = listSel && listSel.vaultId === openVaultId ? listSel.list : null;
+  const chooseList = (next: ListSelection | null) => {
+    if (!openVaultId) return;
+    setListSel({ vaultId: openVaultId, list: next });
+    try {
+      if (next) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(next));
+      else localStorage.removeItem(`noam.web.list.${openVaultId}`);
+    } catch {
+      /* private window: the choice lasts this visit */
+    }
+  };
+  // Review and settings have their own list; everywhere else the column sits beside the page.
+  const showList = list !== null && !showSettings && !showReview;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -544,7 +572,7 @@ function WebWorkspace({
   );
   return (
     <div className="app-shell web-shell">
-      <div className="app web-workspace">
+      <div className={`app web-workspace${showList ? " has-list" : ""}${showList && note && !isPage ? " has-note" : ""}`}>
         <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
           {sidebarTop}
           {showSettings ? (
@@ -600,26 +628,6 @@ function WebWorkspace({
               {ICON.home}
               <span>Home</span>
             </a>
-            <a
-              href={reviewHref(vaultKey(vault))}
-              className={`web-side-nav-row${showReview ? " is-active" : ""}`}
-              aria-current={showReview ? "page" : undefined}
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                e.preventDefault();
-                setSheetOpen(false);
-                navigate(reviewHref(vaultKey(vault)));
-              }}
-            >
-              {INBOX_ICON}
-              <span>Needs review</span>
-              {reviewCount !== null && reviewCount > 0 && (
-                <span className="web-side-nav-badge">
-                  {reviewCount}
-                  <span className="web-sr-only"> to review</span>
-                </span>
-              )}
-            </a>
             {isVaultAdmin && (
               <a
                 href={settingsHref(vaultKey(vault))}
@@ -637,10 +645,38 @@ function WebWorkspace({
             )}
           </nav>
           )}
-          {!showSettings && notes.length > 0 && <div className="web-side-label">Notes</div>}
-          {!showSettings && <WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />}
+          {!showSettings && (
+            <SidebarSections
+              data={sidebarData}
+              enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
+              noteCount={notes.length}
+              reviewCount={reviewCount}
+              inboxHref={reviewHref(vaultKey(vault))}
+              inboxActive={showReview}
+              onInbox={() => {
+                setSheetOpen(false);
+                navigate(reviewHref(vaultKey(vault)));
+              }}
+              list={list}
+              onList={(next) => {
+                setSheetOpen(false);
+                chooseList(next);
+              }}
+              folders={<WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />}
+            />
+          )}
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
+        {showList && list && (
+          <NoteListColumn
+            api={api}
+            vaultId={vault.id}
+            list={list}
+            selectedDocId={note?.docId ?? null}
+            onOpen={openNote}
+            onClose={() => chooseList(null)}
+          />
+        )}
         <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}`}>
           <NoteTopBar
             note={!isPage && note ? { path: note.path, label: note.label } : null}
