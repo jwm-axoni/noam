@@ -363,6 +363,12 @@ describe("follow-up edge cases", () => {
     expect(htmlClipboardToMarkdown("<p><b>a</b> <b>b</b></p>")).toBe("**a** **b**");
   });
 
+  it("never merges runs whose edges hold an inner mark", () => {
+    expect(htmlClipboardToMarkdown("<p><b><i>a</i></b><b><i>b</i></b></p>")).toBe("***a******b***");
+    expect(htmlClipboardToMarkdown("<div><b><i>a</i></b><b><i>b</i></b></div>")).toBe("***a******b***");
+    expect(htmlClipboardToMarkdown("<p><b><i>a</i>x</b><b>y</b></p>")).toBe("***a*xy**");
+  });
+
   it("keeps $ sequences in list items and merges runs loose in a container", () => {
     expect(htmlClipboardToMarkdown("<ul><li>math $$x^2$$ and $& and $' x</li></ul>")).toBe("- math $$x^2$$ and $& and $' x");
     expect(htmlClipboardToMarkdown("<b><ul><li>cost $$5</li></ul></b>")).toBe("- **cost $$5**");

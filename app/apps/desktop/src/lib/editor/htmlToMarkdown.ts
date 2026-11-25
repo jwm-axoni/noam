@@ -141,8 +141,10 @@ function renderInline(node: Node): Piece {
   if (italic) openMarks.italic++;
   if (strike) openMarks.strike++;
   let kids: string;
+  let kidsPiece: Piece;
   try {
-    kids = childrenInline(node);
+    kidsPiece = childrenPiece(node);
+    kids = kidsPiece.text;
   } finally {
     if (bold) openMarks.bold--;
     if (italic) openMarks.italic--;
@@ -159,7 +161,14 @@ function renderInline(node: Node): Piece {
     // neighbour wrapped in the same marks.
     const wrapped = !!open && out !== text && out.startsWith(open) && out.endsWith(close);
     const mark = wrapped ? { key: open, open, close } : null;
-    return { text: out, open: mark, close: mark };
+    // An edge where an inner run of the converter's own sits right inside
+    // (`<b><i>a</i></b>` → `***a***`) cannot merge: cutting the outer `**`
+    // would glue the inner `*…*` pair into a literal `**`.
+    return {
+      text: out,
+      open: mark && !kidsPiece.open ? mark : null,
+      close: mark && !kidsPiece.close ? mark : null,
+    };
   };
   const plain = (text: string): Piece => ({ text, open: null, close: null });
 
@@ -219,11 +228,15 @@ function joinInline(acc: Piece, piece: Piece): Piece {
 
 /** Concatenate the inline rendering of a node's children. */
 function childrenInline(el: Element): string {
+  return childrenPiece(el).text;
+}
+
+function childrenPiece(el: Element): Piece {
   let out: Piece = EMPTY;
   el.childNodes.forEach((c) => {
     out = joinInline(out, renderInline(c));
   });
-  return out.text;
+  return out;
 }
 
 /** Prefix every line of `text` with `prefix` (first line included). */
