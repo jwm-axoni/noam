@@ -398,12 +398,20 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   frame; only a HUMAN deactivation broadcasts it), and marks the disconnect frame `gone: true`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/move_note/delete_note` (16; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note` (19; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
   anchor must match exactly once unless `all`), `update_note` sends only the changed span, and
   `append_note` accepts an `idempotencyKey` so a retried call cannot append twice.
+  **Blocks** (`@noam/contracts/blocks`, the one pure parser, round-trips byte for byte): a block is a
+  top-level Markdown block keyed by its Obsidian `^id` (inline on a paragraph/heading/image/embed, on
+  its own line after a list/table/fence/etc., since a list's last-line `^id` names an ITEM like the
+  board's `^t-…`); a heading's id names its section. `list_blocks` (read_note's gate, audit and read
+  budget) reports embeds with a blob id only if `canReadAttachment` allows it and a note embed's
+  `docId` only if the caller can read it, else `{kind:"embed", restricted:true}` (missing looks the
+  same). `edit_block` (edit_note's gate) is one minimal op over that block's span under the doc lock;
+  `anchor_block` writes an id only when an agent targets a block — notes are never mass-rewritten.
   Structural tools (create/move/delete of folders and notes) broadcast `registry-changed` with a
   `null` origin, and content writes fan out through `createDocWriter`, so an AI edit lands live on
   every open app exactly like a teammate's. `delete_folder` refuses a non-empty folder unless

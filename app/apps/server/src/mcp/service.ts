@@ -1,4 +1,13 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import {
+  BlockEditError,
+  blockEmbeds,
+  parseBlocks,
+  planAnchor,
+  planBlockEdit,
+  type BlockEmbed,
+  type BlockOp,
+} from "@noam/contracts/blocks";
 import { pool } from "../db/pool.js";
 import { orgRole } from "../permissions/lookup.js";
 import type { Permission } from "../permissions/resolver.js";
@@ -8,7 +17,11 @@ import {
   mcpReadableDocsInVault,
   mcpVisibleFolders,
 } from "../permissions/mcp-access.js";
-import { canEditFolder, vaultRootWritable } from "../permissions/http-gates.js";
+import {
+  canEditFolder,
+  canReadAttachment,
+  vaultRootWritable,
+} from "../permissions/http-gates.js";
 import {
   TreeOpError,
   deleteFolderCascade,
@@ -993,6 +1006,279 @@ export async function editNote(
   );
   await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
   return { docId, applied: edits.length, bytes: content.length, revision };
+}
+
+// ── blocks (S2a) ─────────────────────────────────────────────────────────────
+//
+// A note's top-level Markdown blocks, addressed by their Obsidian-style `^id`
+// anchor. Parsing and planning live in `@noam/contracts/blocks` (pure, shared
+// with the desktop); this layer adds the gates, the doc writer and the
+// reference resolution. Every write is ONE op over the target block's span,
+// planned under the doc writer's per-doc lock, so a human editing another part
+// of the note merges with it instead of being overwritten.
+
+/**
+ * A reference the caller may not follow, or that leads nowhere. Deliberately
+ * one shape for both, with no title, path or id: an unreadable record or blob
+ * must be indistinguishable from a missing one (ADR 0001).
+ */
+const RESTRICTED = { kind: "embed", restricted: true } as const;
+
+type ResolvedRef =
+  | typeof RESTRICTED
+  | { kind: "note"; docId: string; title: string; relPath: string; subpath: string | null }
+  | { kind: "blob"; blobId: string; relPath: string; mime: string | null; size: number | null }
+  | { kind: "external"; url: string };
+
+function safeDecode(s: string): string {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+}
+
+/** Collapse `.`/`..` segments; null when the path escapes the vault. */
+function normalizeVaultPath(path: string): string | null {
+  const out: string[] = [];
+  for (const seg of path.split("/")) {
+    if (seg === "" || seg === ".") continue;
+    if (seg === "..") {
+      if (out.length === 0) return null;
+      out.pop();
+    } else out.push(seg);
+  }
+  return out.join("/");
+}
+
+/** Vault-relative candidates for an embed target, most specific first. */
+function blobCandidates(target: string, noteRelPath: string): string[] {
+  const dir = noteRelPath.includes("/") ? noteRelPath.slice(0, noteRelPath.lastIndexOf("/")) : "";
+  const out: string[] = [];
+  for (const raw of [target, safeDecode(target)]) {
+    const stripped = raw.replace(/^\/+/, "");
+    for (const c of [stripped, dir ? `${dir}/${stripped}` : stripped]) {
+      const n = normalizeVaultPath(c);
+      if (n && !out.includes(n)) out.push(n);
+    }
+  }
+  return out;
+}
+
+/**
+ * Resolve one embed for THIS caller. A blob is reported only when the W5a gate
+ * (`canReadAttachment`) lets the caller read it; a note only when the caller
+ * (with an agent token's scope) can read it. Everything else is RESTRICTED.
+ */
+async function resolveEmbed(
+  auth: McpAuth,
+  vaultId: string,
+  noteRelPath: string,
+  embed: BlockEmbed,
+): Promise<ResolvedRef> {
+  if (embed.syntax === "markdown" && embed.external) return { kind: "external", url: embed.url };
+
+  const isFile = embed.syntax === "markdown" || embed.file;
+  if (isFile) {
+    const target = embed.syntax === "markdown" ? embed.url : embed.target;
+    const candidates = blobCandidates(target, noteRelPath);
+    const { rows } = await pool.query<{
+      id: string;
+      rel_path: string;
+      mime: string | null;
+      size: string | number | null;
+    }>(
+      `SELECT id, rel_path, mime, size FROM blobs
+        WHERE vault_id = $1 AND rel_path IS NOT NULL
+          AND (rel_path = ANY($2::text[])
+               OR ($3::text IS NOT NULL AND (rel_path = $3 OR rel_path LIKE '%/' || $3)))
+        ORDER BY created_at ASC, id ASC`,
+      // Obsidian's `![[name.png]]` resolves by file name anywhere in the vault.
+      [vaultId, candidates, embed.syntax === "wikilink" && !target.includes("/") ? target : null],
+    );
+    const ranked = [...rows].sort((a, b) => {
+      const ia = candidates.indexOf(a.rel_path);
+      const ib = candidates.indexOf(b.rel_path);
+      return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.rel_path.localeCompare(b.rel_path);
+    });
+    for (const blob of ranked) {
+      if (await canReadAttachment(auth.userId, vaultId, blob.rel_path)) {
+        return {
+          kind: "blob",
+          blobId: blob.id,
+          relPath: blob.rel_path,
+          mime: blob.mime,
+          size: blob.size == null ? null : Number(blob.size),
+        };
+      }
+    }
+    return RESTRICTED;
+  }
+
+  // A note embed / transclusion: path → basename → title, case-insensitive,
+  // like the desktop index. The first candidate the caller can READ wins, so
+  // an unreadable namesake never shadows (or reveals) anything.
+  const target = embed.target.replace(/\.md$/i, "");
+  const { rows } = await pool.query<{ id: string; rel_path: string; title: string | null }>(
+    `SELECT id, rel_path, title FROM notes
+      WHERE vault_id = $1 AND deleted_at IS NULL
+        AND (lower(rel_path) = lower($2 || '.md')
+             OR lower(rel_path) LIKE '%/' || lower($2) || '.md'
+             OR lower(rel_path) = lower($2)
+             OR lower(title) = lower($2))
+      ORDER BY (lower(rel_path) = lower($2 || '.md')) DESC,
+               (lower(rel_path) LIKE '%/' || lower($2) || '.md') DESC,
+               rel_path ASC
+      LIMIT 20`,
+    [vaultId, target],
+  );
+  for (const r of rows) {
+    if ((await mcpDocPermission(auth, r.id)) !== "none") {
+      return {
+        kind: "note",
+        docId: r.id,
+        title: r.title ?? relPathStem(r.rel_path),
+        relPath: r.rel_path,
+        subpath: embed.subpath,
+      };
+    }
+  }
+  return RESTRICTED;
+}
+
+/**
+ * The note's blocks, each with its markdown, `^id` (or null), kind and span,
+ * plus the note's `revision`. Same gate as `read_note`. Embeds are resolved per
+ * caller (see {@link resolveEmbed}).
+ */
+export async function listBlocks(ctx: McpContext, docId: string) {
+  const note = await locateNote(ctx.auth, docId);
+  const perm = await mcpDocPermission(ctx.auth, docId);
+  if (perm === "none") {
+    throw new McpToolError("You do not have access to this note", { code: "forbidden" });
+  }
+  const content = await ctx.docWriter.readContent(note.vault_id, docId);
+  const parsed = parseBlocks(content);
+  const blocks = [];
+  for (const [index, b] of parsed.blocks.entries()) {
+    const embeds = blockEmbeds(b);
+    const refs: ResolvedRef[] = [];
+    for (const e of embeds) refs.push(await resolveEmbed(ctx.auth, note.vault_id, note.rel_path, e));
+    blocks.push({
+      index,
+      id: b.id,
+      kind: b.kind,
+      ...(b.headingLevel !== undefined ? { headingLevel: b.headingLevel } : {}),
+      startOffset: b.startOffset,
+      endOffset: b.endOffset,
+      ...(b.sectionEndOffset !== undefined ? { sectionEndOffset: b.sectionEndOffset } : {}),
+      markdown: b.text,
+      ...(refs.length ? { embeds: refs } : {}),
+    });
+  }
+  return {
+    docId,
+    vaultId: note.vault_id,
+    permission: perm,
+    revision: revisionOf(content),
+    hasFrontmatter: parsed.frontmatter !== null,
+    blocks,
+  };
+}
+
+function blockToolError(err: unknown): never {
+  if (err instanceof BlockEditError) {
+    throw new McpToolError(err.message, { code: err.code === "not_found" ? "not_found" : "invalid" });
+  }
+  throw err;
+}
+
+/** A Yjs-friendly minimal op: only the changed middle of the replaced span. */
+function shrinkOp(current: string, op: TextOp): TextOp[] {
+  const span = current.slice(op.index, op.index + op.deleteLength);
+  return replacementOp(span, op.insert).map((o) => ({ ...o, index: o.index + op.index }));
+}
+
+/** Edit one block by its `^id`. Write gate = `edit_note`'s. */
+export async function editBlock(
+  ctx: McpContext,
+  docId: string,
+  input: { blockId: string; op: BlockOp; markdown?: string; expectedRevision?: string },
+) {
+  const note = await requireEditableNote(ctx.auth, docId);
+  let blockId = "";
+  const { revision, content } = await writeOrToolError(() =>
+    ctx.docWriter.editContent(
+      note.vault_id,
+      docId,
+      (current) => {
+        requireRevision(current, input.expectedRevision);
+        try {
+          const plan = planBlockEdit(current, input.blockId, input.op, input.markdown);
+          blockId = plan.blockId;
+          return plan.ops.flatMap((op) => shrinkOp(current, op));
+        } catch (err) {
+          return blockToolError(err);
+        }
+      },
+      { userId: ctx.auth.userId, participantId: ctx.auth.participantId },
+    ),
+  );
+  await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  return { docId, blockId, op: input.op, bytes: content.length, revision };
+}
+
+/** A fresh 6-character id, Obsidian-style. */
+function mintBlockId(): string {
+  const alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+  return [...randomBytes(6)].map((b) => alphabet[b % alphabet.length]).join("");
+}
+
+/**
+ * Give one block an `^id` (picked by index or by its exact text) and change
+ * nothing else; a block that already has one returns it with no write.
+ */
+export async function anchorBlock(
+  ctx: McpContext,
+  docId: string,
+  locator: { index?: number; text?: string },
+  expectedRevision?: string,
+) {
+  const note = await requireEditableNote(ctx.auth, docId);
+  // Already anchored → answer without taking the write path at all.
+  const current = await ctx.docWriter.readContent(note.vault_id, docId);
+  try {
+    requireRevision(current, expectedRevision);
+    const peek = planAnchor(current, locator, mintBlockId);
+    if (!peek.created) {
+      return { docId, blockId: peek.id, index: peek.index, created: false, revision: revisionOf(current) };
+    }
+  } catch (err) {
+    if (err instanceof StaleRevisionError) throw new McpToolError(err.message, { code: "stale" });
+    blockToolError(err);
+  }
+  // Re-planned under the doc lock: the text may have moved since the peek.
+  let result: { id: string; index: number; created: boolean } | null = null;
+  const { revision } = await writeOrToolError(() =>
+    ctx.docWriter.editContent(
+      note.vault_id,
+      docId,
+      (current) => {
+        requireRevision(current, expectedRevision);
+        try {
+          const plan = planAnchor(current, locator, mintBlockId);
+          result = { id: plan.id, index: plan.index, created: plan.created };
+          return plan.ops;
+        } catch (err) {
+          return blockToolError(err);
+        }
+      },
+      { userId: ctx.auth.userId, participantId: ctx.auth.participantId },
+    ),
+  );
+  const r = result as unknown as { id: string; index: number; created: boolean };
+  if (r.created) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  return { docId, blockId: r.id, index: r.index, created: r.created, revision };
 }
 
 /** Soft-delete a note (matches the app: sets deleted_at, keeps CRDT history). */
