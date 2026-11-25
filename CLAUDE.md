@@ -313,6 +313,17 @@ on-screen decision (pills, reasons in plain words, chip counts, next selection) 
 `scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (the script starts the
 server with `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold). The feed is re-read each time the
 inbox opens, and only the newest request may land.
+**Home** (`/v/:vault`, picked option B "Portal"; also where sign-in and `/` land when there is no last
+note) reads `GET /api/orgs/:orgId/home` (banner, link tiles, announcement) and `GET …/whats-new`
+(Everything / Approved / My teams); every decision (feed rows, the announcement's place, which tiles
+show, https-only web links) is in the pure `homeModel.ts`. A note link the reader cannot open comes
+back `restricted` and is not drawn. Owners/admins (`canEdit`) edit it in the **Edit Home** side panel
+(`HomeEditor.tsx`, picked option B: Banner / Links / Announcement tabs, one full `PUT /home`); the draft
+↔ PUT rules live in the pure `homeEditModel.ts`. A link's "Opens" field takes a note name from the open
+vault or an https URL, and a loaded note link is sent back verbatim while its text is untouched, so a
+link to another vault or to a note this admin cannot open survives a save. The panel is portalled to
+`<body>` (the page column clips fixed children).
+Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
@@ -769,6 +780,51 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `canSubmit` holds (by design). Cron: a field starting with `*` (`*/1`) is unrestricted for the
   dom/dow OR rule, and across a DST gap the earliest real instant wins. No new MCP tools. Proofs:
   `tests/factory-triggers.test.ts`, `tests/factory-cron.test.ts`.
+- `features/` + `http/routes/features.ts` — **feature presets, sidebar prefs, personal spaces** (migration
+  037; server only, no UI yet). **Features are VISIBILITY ONLY, never authorization**: they decide which
+  menus and sidebar sections a person's app shows, nothing else. No permission check may read them —
+  nothing under `src/permissions/` imports `src/features/` or its tables (`tests/features.test.ts`
+  asserts it), and no route is gated on one (`POST /api/notes/:docId/public-link` deliberately is not:
+  Standard, the default, leaves `public_links` off, so gating it would have taken link minting from
+  every existing member). `catalog.ts` is the versioned catalog (9 features, `FEATURE_CATALOG_VERSION`;
+  a preset saved before an entry's `since` gets it from the built-in's default list or `newDefault`)
+  and the built-ins Simple (3) / Standard (6) / Power (all), materialised per org on first use, editable,
+  renamable and resettable (`resetPresets`), never deletable. Resolution per feature (`store.ts
+  resolveFeatures`): an admin audience `nobody` (off for everyone) > the person's OWN choice
+  (`feature_user_choices`; an opt-out always applies, an opt-in only while the feature's
+  `userCanOptIn` policy allows it, `feature_opt_in_policy` else the catalog default: on for
+  `markdown_source_view` and `graph_view`; reasons `user_opt_in` / `user_opt_out`; so an allowed opt-in
+  beats an admin per-user OFF and an `admins_only`/`groups` audience, but never `nobody`) > admin per-user
+  override > per-feature audience (`everyone|groups|admins_only`; owner/admin are inside every
+  audience) > presets (owner/admin get Power; others the UNION of their groups' presets, else the org
+  default, Standard unless changed). Routes: `GET /api/orgs/:orgId/features/me` (member), `GET|PUT
+  …/features/me/opt-ins` (the caller only; `{choices: [{feature, enabled: true|false|null}]}`, an
+  opt-in not allowed is 400 `opt_in_not_allowed` and writes nothing; a stored opt-in the admin later
+  closes is ignored and reported `inactive`), owner/admin `GET|PUT /api/orgs/:orgId/features` (each section
+  present replaces that section; `presets` is the full list; group ids must be live groups of the org,
+  overrides need current members; `optInPolicy` sets `userCanOptIn` per feature) and `GET …/features/preview?userId=` (`missing` + reasons).
+  `GET|PUT /api/orgs/:orgId/sidebar-prefs` is the caller's own `{order, hidden, pinned}` (known section
+  ids, `inbox` unhideable, ≤200 pins of `note|folder|type|team|factory|view`), JSONB per (org, user).
+  `POST /api/vaults/:vaultId/personal-space` (idempotent, per-(vault,user) advisory lock) makes the
+  member's **My notes** folder at the root (`My notes - <name>`, suffixed rather than adopting a taken
+  path; root create rules and the frozen-root latch apply) as an ITEM-PRIVATE folder: an org `denied` row
+  plus a per-user `edit` row for its owner, so the resolver gives everyone else — admins and the vault
+  owner included — `none` under any posture or team/group grant (`registry/personal-space.ts`).
+  Calling it again re-asserts both rows without overwriting either (a rejoined member gets their notes
+  back; a team share or per-member deny stays); when the org deny itself was missing and is put back, it
+  disconnects every doc under the space and fires `onAclChanged`, like a narrowing share. A factory
+  trigger scoped to someone ELSE's space (or a folder in one) is refused at create/PATCH (400
+  `personal_space_folder`, judged for the caller). Creation takes a per-VAULT advisory lock, so two people
+  of the same name get distinct paths. `PUT /orgs/:orgId/team-access` never clears the org DENY row
+  (`shares.ts itemOverrides` skips only that row); an org grant on a personal folder (an admin shared it
+  with the team) is cleared like any item row and the deny is put back, with a kick. Service identities
+  never reach inside one: `service-scope.ts decide` returns `none` for any chain containing a
+  `personal_spaces` folder (so scoping an ancestor, a later move, or a managed-space designation does
+  not help), and `service-tokens.ts validateScope` refuses the folder or a descendant (400
+  `personal_space_folder`). `GET /vaults/:id/access-tree` shows another person's space as its folder row
+  only, no notes or subfolders. Known gaps: an owner/admin can still MANAGE shares on it (grant
+  themselves in), a per-user vault-scoped grant survives item-Private, and `listVisibleFolders` hides an
+  org-denied folder from its owner's tree until a note in it is listed.
 - `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
   (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer
   `owner | group | admins`; org stale criteria `stale_after_no_edit_days`, `approval_drift_days`,
@@ -853,7 +909,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `linkGroups` (≤ 8 groups, ≤ 12 links each; a link is `{ label, icon, color 0–7, target }`, icon one
   of `HOME_ICONS`, target `{kind:"note", docId, vaultId}` or `{kind:"url", href}` https only, no credentials)
   and `announcement { title, body }`; every refusal is 400 with a `code`, and a note link must name a
-  vault of THIS org (`unknown_vault`) and a live note in that vault (`unknown_note`). The server stamps `banner.updatedBy/At` and
+  vault of THIS org (`unknown_vault`) and a live note in that vault (`unknown_note`, whose body lists every missing link's id in `docIds`). The server stamps `banner.updatedBy/At` and
   `announcement.pinnedBy/At`, and moves a stamp only when that block's text changed. Note links store
   only the doc id and are resolved PER READER on every GET: readable → `{ restricted:false, vaultId,
   title, relPath }`, anything else (`effectivePermission` none, another org, deleted) →
@@ -887,9 +943,11 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user; migration 031 adds
 `created_account`, `deactivated_role`, `orgs_at_deactivation`), `managed_folders`, `egress_allowlist`,
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
-`egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
-`factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
-`note_reviews` (migration 035; `note_reviews` is append-only), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement).
+`egress_audit` (append-only; migration 033), the `factory_*` tables (migration 034, see
+`factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
+`note_reviews` (migration 035; `note_reviews` is append-only), and `feature_presets` / `feature_settings` / `feature_group_presets` /
+`feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

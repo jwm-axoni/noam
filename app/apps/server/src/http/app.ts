@@ -38,6 +38,7 @@ import { createEgressRoutes } from "./routes/egress.js";
 import { createAskRoutes } from "./routes/ask.js";
 import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
 import type { AskLimits } from "../ask/service.js";
+import { createFeatureRoutes } from "./routes/features.js";
 import type { LiveConnection } from "../sync/hocuspocus.js";
 
 export interface AppDeps extends ShareDeps {
@@ -299,6 +300,12 @@ export function createApp(deps: AppDeps): Hono {
   // has its own bearer-token auth and SCIM error shape.
   app.route("/api", createGroupAdminRoutes());
   app.route("/api", createEgressRoutes({ liveConnections: deps.liveConnections }));
+  // Feature presets (visibility only), sidebar prefs, personal spaces (migration 037).
+  app.route("/api", createFeatureRoutes({
+      onRegistryChanged: deps.onRegistryChanged,
+      disconnectDoc: deps.disconnectDoc,
+      onAclChanged: deps.onAclChanged,
+    }));
   app.route(
     "/scim/v2",
     createScimRoutes({
