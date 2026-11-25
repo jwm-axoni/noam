@@ -410,7 +410,11 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   board's `^t-…`); a heading's id names its section. `list_blocks` (read_note's gate, audit and read
   budget) reports embeds with a blob id only if `canReadAttachment` allows it and a note embed's
   `docId` only if the caller can read it, else `{kind:"embed", restricted:true}` (missing looks the
-  same). `edit_block` (edit_note's gate) is one minimal op over that block's span under the doc lock;
+  same). For an AGENT token a blob also needs a note the token can read to embed it by indexed content
+  (`isEmbeddedByAnyOf`), targets match literally (LIKE-escaped), and at most `LIST_BLOCKS_EMBED_CAP`
+  (200) embeds resolve per call. Every block edit is re-parsed before it is written and refused unless
+  every other block is unchanged and the new markdown stays its own blocks (no lazy continuation, no
+  unclosed fence swallowing the rest). `edit_block` (edit_note's gate) is one minimal op over that block's span under the doc lock;
   `anchor_block` writes an id only when an agent targets a block — notes are never mass-rewritten.
   Structural tools (create/move/delete of folders and notes) broadcast `registry-changed` with a
   `null` origin, and content writes fan out through `createDocWriter`, so an AI edit lands live on

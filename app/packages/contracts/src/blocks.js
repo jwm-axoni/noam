@@ -395,19 +395,61 @@ export function blockEmbeds(block) {
   if (block.kind === "code" || block.kind === "math" || block.kind === "html" || block.kind === "comment") {
     return [];
   }
-  const out = [];
+  // One forward pass. Regexes over `![…` used to retry from every `![` and
+  // scan to the end of the line each time: quadratic on a line of repeated
+  // `![` (9 s at 128 KB). Here every lookup is a precomputed "next `]` / `)` /
+  // line break at or after i" table, and the cursor only moves forward.
   const text = block.text.replace(/`[^`\n]*`/g, (s) => " ".repeat(s.length));
-  for (const m of text.matchAll(/!\[\[([^\]\n]+)\]\]/g)) {
-    const inner = m[1];
-    const target = wikiTarget(inner);
-    if (!target) continue;
-    const hash = inner.split("|")[0].indexOf("#");
-    const subpath = hash === -1 ? null : inner.split("|")[0].slice(hash + 1).trim() || null;
-    out.push({ syntax: "wikilink", target, subpath, file: FILE_EXTS.has(extOf(target)) });
+  const n = text.length;
+  const nextBr = new Int32Array(n + 2);
+  const nextPar = new Int32Array(n + 2);
+  const nextNl = new Int32Array(n + 2);
+  nextBr[n] = nextBr[n + 1] = n;
+  nextPar[n] = nextPar[n + 1] = n;
+  nextNl[n] = nextNl[n + 1] = n;
+  for (let k = n - 1; k >= 0; k--) {
+    const c = text.charCodeAt(k);
+    nextBr[k] = c === 93 ? k : nextBr[k + 1]; // ]
+    nextPar[k] = c === 41 ? k : nextPar[k + 1]; // )
+    nextNl[k] = c === 10 ? k : nextNl[k + 1];
   }
-  for (const m of text.matchAll(/!\[[^\]\n]*\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"\n]*")?\s*\)/g)) {
-    const url = m[1];
-    out.push({ syntax: "markdown", url, external: /^[A-Za-z][A-Za-z0-9+.-]*:/.test(url) });
+  const at = (tbl, k) => (k > n ? n : tbl[k]);
+
+  const out = [];
+  let i = 0;
+  while (i < n) {
+    const start = text.indexOf("![", i);
+    if (start === -1) break;
+    // `![[inner]]`: inner is non-empty, holds no `]` and no line break.
+    if (text.charCodeAt(start + 2) === 91) {
+      const close = at(nextBr, start + 3);
+      if (close > start + 3 && close < at(nextNl, start + 3) && text.charCodeAt(close + 1) === 93) {
+        const inner = text.slice(start + 3, close);
+        const target = wikiTarget(inner);
+        if (target) {
+          const head = inner.split("|")[0];
+          const hash = head.indexOf("#");
+          const subpath = hash === -1 ? null : head.slice(hash + 1).trim() || null;
+          out.push({ syntax: "wikilink", target, subpath, file: FILE_EXTS.has(extOf(target)) });
+        }
+        i = close + 2;
+        continue;
+      }
+    }
+    // `![alt](dest "title")`: alt and dest stay on one line.
+    const altEnd = at(nextBr, start + 2);
+    if (altEnd < n && altEnd < at(nextNl, start + 2) && text.charCodeAt(altEnd + 1) === 40) {
+      const parEnd = at(nextPar, altEnd + 2);
+      if (parEnd < n && parEnd < at(nextNl, altEnd + 2)) {
+        const m = /^\s*<?([^\s>]+)>?(?:\s+"[^"\n]*")?\s*$/.exec(text.slice(altEnd + 2, parEnd));
+        if (m) {
+          out.push({ syntax: "markdown", url: m[1], external: /^[A-Za-z][A-Za-z0-9+.-]*:/.test(m[1]) });
+          i = parEnd + 1;
+          continue;
+        }
+      }
+    }
+    i = start + 2;
   }
   return out;
 }
@@ -560,35 +602,118 @@ export function planBlockEdit(text, blockId, op, markdown) {
   const { b, index } = findBlock(parsed, id);
   const eol = eolOf(text);
   const end = targetEnd(b);
+  const docStart = parsed.prefix.length;
 
+  let op1;
+  let body = "";
   if (op === "delete") {
     const next = parsed.blocks.find((o) => o.startOffset >= end);
     const prev = index > 0 ? parsed.blocks[index - 1] : null;
-    if (next) return { blockId: id, ops: [{ index: b.startOffset, deleteLength: next.startOffset - b.startOffset, insert: "" }] };
-    if (prev) return { blockId: id, ops: [{ index: prev.endOffset, deleteLength: end - prev.endOffset, insert: "" }] };
-    return { blockId: id, ops: [{ index: b.startOffset, deleteLength: end - b.startOffset, insert: "" }] };
-  }
-
-  if (typeof markdown !== "string") throw new BlockEditError("invalid", `${op} needs markdown`);
-  let body = normalizeInsert(markdown, eol);
-  if (body.length === 0) {
-    throw new BlockEditError("invalid", `${op} needs non-empty markdown${op === "replace" ? " (use delete to remove a block)" : ""}`);
-  }
-
-  if (op === "replace") {
+    if (next) op1 = { index: b.startOffset, deleteLength: next.startOffset - b.startOffset, insert: "" };
+    else if (prev) op1 = { index: prev.endOffset, deleteLength: end - prev.endOffset, insert: "" };
+    else op1 = { index: b.startOffset, deleteLength: end - b.startOffset, insert: "" };
+  } else {
+    if (op !== "replace" && op !== "insert_before" && op !== "insert_after") {
+      throw new BlockEditError("invalid", "op must be one of replace, insert_before, insert_after, delete");
+    }
+    if (typeof markdown !== "string") throw new BlockEditError("invalid", `${op} needs markdown`);
+    body = normalizeInsert(markdown, eol);
+    if (body.length === 0) {
+      throw new BlockEditError("invalid", `${op} needs non-empty markdown${op === "replace" ? " (use delete to remove a block)" : ""}`);
+    }
     const mine = parseBlocks(body);
-    if (mine.frontmatter) throw new BlockEditError("invalid", "A block cannot contain frontmatter");
-    if (!mine.blocks.some((o) => o.id === id)) {
-      if (mine.blocks.length === 0) throw new BlockEditError("invalid", "replace needs markdown with at least one block");
+    if (mine.frontmatter || mine.prefix.length > 0) {
+      throw new BlockEditError("invalid", "A block cannot contain frontmatter");
+    }
+    if (mine.blocks.length === 0) throw new BlockEditError("invalid", `${op} needs markdown with at least one block`);
+    if (op === "replace" && !mine.blocks.some((o) => o.id === id)) {
       body = applyOp(body, anchorOp(body, mine.blocks[0], id));
     }
-    return { blockId: id, ops: [{ index: b.startOffset, deleteLength: end - b.startOffset, insert: body }] };
+    // Blank lines on both sides as needed, so the new text cannot run on as a
+    // lazy continuation of the block before it, or swallow the one after it.
+    const from = op === "insert_after" ? end : b.startOffset;
+    const to = op === "replace" ? end : from;
+    let insert;
+    if (op === "insert_before") insert = leadSeparator(text, from, docStart, eol) + body + eol + eol;
+    else if (op === "insert_after") insert = eol + eol + body + trailSeparator(text, to, eol);
+    else insert = leadSeparator(text, from, docStart, eol) + body + trailSeparator(text, to, eol);
+    op1 = { index: from, deleteLength: to - from, insert };
   }
-  if (op === "insert_before") {
-    return { blockId: id, ops: [{ index: b.startOffset, deleteLength: 0, insert: body + eol + eol }] };
-  }
+  checkBlockEdit(text, parsed, op, op1, body, id, b, end);
+  return { blockId: id, ops: [op1] };
+}
+
+/** What must precede new text at `at` so it starts a block of its own. */
+function leadSeparator(text, at, docStart, eol) {
+  if (at <= docStart || /^\s*$/.test(text.slice(docStart, at))) return "";
+  const before = text.slice(Math.max(docStart, at - 4), at);
+  if (/\n[ \t]*\r?\n$/.test(before)) return "";
+  return /\n$/.test(before) ? eol : eol + eol;
+}
+
+/** What must follow new text ending at `at` so the next block stays its own. */
+function trailSeparator(text, at, eol) {
+  if (text.slice(at).trim() === "") return "";
+  const after = text.slice(at, at + 4);
+  if (/^\r?\n[ \t]*(?:\r?\n|$)/.test(after)) return "";
+  return /^\r?\n/.test(after) ? eol : eol + eol;
+}
+
+const sameBlock = (x, y) => x.text === y.text && x.id === y.id && x.kind === y.kind;
+
+/**
+ * Re-parse the result of a planned block edit and refuse it — nothing is
+ * written — unless block boundaries held: every block outside the edited span
+ * keeps its kind, text and id; the blocks in between are exactly the blocks of
+ * what the caller wrote (so an unclosed fence or a lazy continuation cannot
+ * swallow a neighbour); the target id survives a replace or an insert; and no
+ * inserted id duplicates one already in the note.
+ */
+function checkBlockEdit(text, parsed, op, op1, body, id, target, end) {
+  const next = parseBlocks(applyOp(text, op1));
+  const blocks = parsed.blocks;
+  const tIndex = blocks.indexOf(target);
+  let keepBefore;
+  let keepAfter;
   if (op === "insert_after") {
-    return { blockId: id, ops: [{ index: end, deleteLength: 0, insert: eol + eol + body }] };
+    keepBefore = blocks.filter((o) => o.endOffset <= end);
+    keepAfter = blocks.filter((o) => o.startOffset >= end);
+  } else if (op === "insert_before") {
+    keepBefore = blocks.slice(0, tIndex);
+    keepAfter = blocks.slice(tIndex);
+  } else {
+    keepBefore = blocks.slice(0, tIndex);
+    keepAfter = blocks.filter((o) => o.startOffset >= end);
   }
-  throw new BlockEditError("invalid", "op must be one of replace, insert_before, insert_after, delete");
+  const middle = next.blocks.slice(keepBefore.length, next.blocks.length - keepAfter.length);
+  const expected = op === "delete" ? [] : parseBlocks(body).blocks;
+  const fail = (why) => {
+    throw new BlockEditError(
+      "invalid",
+      `Refused: this ${op} would ${why}. Nothing was written — check that the markdown is complete (e.g. closed code fences) and call list_blocks again.`,
+    );
+  };
+  if (next.blocks.length !== keepBefore.length + keepAfter.length + expected.length) {
+    fail(`change the note's other blocks (${blocks.length} → ${next.blocks.length} blocks)`);
+  }
+  keepBefore.forEach((o, k) => {
+    if (!sameBlock(o, next.blocks[k])) fail(`merge into or change the block before it (block ${k})`);
+  });
+  keepAfter.forEach((o, k) => {
+    const got = next.blocks[keepBefore.length + expected.length + k];
+    if (!sameBlock(o, got)) fail(`swallow or change a later block (${o.id ? `^${o.id}` : o.kind})`);
+  });
+  middle.forEach((o, k) => {
+    if (!sameBlock(o, expected[k])) fail("not keep the new markdown as its own blocks");
+  });
+  if (op !== "delete") {
+    const hits = next.blocks.filter((o) => o.id === id).length;
+    if (hits !== 1) fail(hits === 0 ? `lose the block id ^${id}` : `duplicate the block id ^${id}`);
+    const existing = new Set(blocks.map((o) => o.id).filter(Boolean));
+    for (const o of expected) {
+      if (o.id && existing.has(o.id) && !(op === "replace" && o.id === id)) {
+        fail(`duplicate the block id ^${o.id}, which another block already carries`);
+      }
+    }
+  }
 }

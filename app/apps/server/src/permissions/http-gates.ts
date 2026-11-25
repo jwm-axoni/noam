@@ -16,7 +16,7 @@ type Queryable = Pick<pg.Pool, "query">;
 
 /** Escape SQL LIKE metacharacters so a value is matched literally under
  *  `LIKE … ESCAPE '\'`. */
-function likeEscape(s: string): string {
+export function likeEscape(s: string): string {
   return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
@@ -241,6 +241,31 @@ export async function canReadAttachment(
         AND ${embedsSql("ni", singleNeedles(3), "grant")}
       LIMIT 1`,
     [vaultId, [...readable], ...referenceNeedles([relPath]).map((n) => n[0])],
+  );
+  return rows.length > 0;
+}
+
+/**
+ * Does any of `docIds` (notes of vault `vaultId`) embed `relPath`, by its
+ * INDEXED content? The grant side of the same predicate the read gates use
+ * (case-sensitive, any spelling), for a caller narrower than its user — an
+ * agent token, whose reach is its scoped notes, not everything the minter can
+ * read (MCP `list_blocks`).
+ */
+export async function isEmbeddedByAnyOf(
+  vaultId: string,
+  docIds: Iterable<string>,
+  relPath: string,
+  db: Queryable = defaultPool,
+): Promise<boolean> {
+  const ids = [...docIds];
+  if (ids.length === 0) return false;
+  const { rows } = await db.query(
+    `SELECT 1 FROM note_index ni
+      WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
+        AND ${embedsSql("ni", singleNeedles(3), "grant")}
+      LIMIT 1`,
+    [vaultId, ids, ...referenceNeedles([relPath]).map((n) => n[0])],
   );
   return rows.length > 0;
 }

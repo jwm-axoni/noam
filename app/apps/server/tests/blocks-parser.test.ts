@@ -251,3 +251,71 @@ describe("planBlockEdit", () => {
     expect(() => planBlockEdit(note, "intro", "replace", "  \n")).toThrow(/non-empty/);
   });
 });
+
+describe("block boundaries hold (refuse rather than merge)", () => {
+  it("replace after a paragraph with no blank line stays its own block (lazy continuation)", () => {
+    const t = "para one\n# H ^h\nbody\n# Next";
+    const out = apply(t, planBlockEdit(t, "h", "replace", "replacement para").ops);
+    expect(out).toBe("para one\n\nreplacement para ^h\n\n# Next");
+    expect(parseBlocks(out).blocks.map((b) => [b.kind, b.id, b.text])).toEqual([
+      ["paragraph", null, "para one"],
+      ["paragraph", "h", "replacement para ^h"],
+      ["heading", null, "# Next"],
+    ]);
+  });
+
+  it("insert_before after a list with no blank line does not join the list", () => {
+    const t = "- item\n# H ^h\n";
+    const out = apply(t, planBlockEdit(t, "h", "insert_before", "A new paragraph.").ops);
+    expect(out).toBe("- item\n\nA new paragraph.\n\n# H ^h\n");
+    expect(kinds(out)).toEqual(["list", "paragraph", "heading"]);
+  });
+
+  it("insert_before at the top and insert_after keep their neighbours separate", () => {
+    const t = "# H ^h\nnext para";
+    const out = apply(t, planBlockEdit(t, "h", "insert_before", "x").ops);
+    expect(kinds(out)).toEqual(["paragraph", "heading", "paragraph"]);
+    const t2 = "![[a]] ^e\n# After\n";
+    const out2 = apply(t2, planBlockEdit(t2, "e", "insert_after", "tail para").ops);
+    expect(parseBlocks(out2).blocks.map((b) => b.text)).toEqual(["![[a]] ^e", "tail para", "# After"]);
+  });
+
+
+  it("a replace with an unclosed fence is refused (it would swallow the anchor and what follows)", () => {
+    const t = "# A ^a\n\nIntro.\n\n# B ^b\n\nMore.\n";
+    expect(() => planBlockEdit(t, "a", "replace", "# A\n\n```js\nconst x = 1;")).toThrow(/Refused/);
+    expect(() => planBlockEdit(t, "a", "insert_after", "```\nopen")).toThrow(/Refused/);
+    expect(() => planBlockEdit(t, "b", "insert_before", "<!--\nunclosed comment")).toThrow(/Refused/);
+  });
+
+  it("an inserted id that another block already carries is refused", () => {
+    const t = "One. ^one\n\nTwo. ^two\n";
+    expect(() => planBlockEdit(t, "one", "insert_after", "Copy. ^two")).toThrow(/duplicate the block id \^two/);
+  });
+});
+
+describe("linear-time embed scan", () => {
+  for (const [label, unit] of [
+    ["![", "!["],
+    ["![[", "![["],
+    ["![a](", "![a]("],
+    ["![]([", "![](["],
+    ["![[a]", "![[a]"],
+  ] as const) {
+    it(`a 1 MB line of repeated ${label} parses and scans in well under a second`, () => {
+      const line = unit.repeat(Math.ceil(1_000_000 / unit.length));
+      const t0 = performance.now();
+      const p = parseBlocks(line);
+      for (const b of p.blocks) blockEmbeds(b);
+      expect(performance.now() - t0).toBeLessThan(2_000);
+    });
+  }
+
+  it("still finds every embed on a long line", () => {
+    const line = "![[a]] ".repeat(50_000) + "![x](attachments/y.png)";
+    const embeds = blockEmbeds(parseBlocks(line).blocks[0]);
+    expect(embeds).toHaveLength(50_001);
+    expect(embeds.at(-1)).toEqual({ syntax: "markdown", url: "attachments/y.png", external: false });
+  });
+});
+

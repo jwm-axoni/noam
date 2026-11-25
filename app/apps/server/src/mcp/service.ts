@@ -20,6 +20,8 @@ import {
 import {
   canEditFolder,
   canReadAttachment,
+  isEmbeddedByAnyOf,
+  likeEscape,
   vaultRootWritable,
 } from "../permissions/http-gates.js";
 import {
@@ -1051,6 +1053,11 @@ function normalizeVaultPath(path: string): string | null {
   return out.join("/");
 }
 
+/** `[$3, $4]` for the basename match: the raw name and its LIKE-escaped form. */
+function basenameArgs(name: string | null): [string | null, string | null] {
+  return name === null ? [null, null] : [name, likeEscape(name)];
+}
+
 /** Vault-relative candidates for an embed target, most specific first. */
 function blobCandidates(target: string, noteRelPath: string): string[] {
   const dir = noteRelPath.includes("/") ? noteRelPath.slice(0, noteRelPath.lastIndexOf("/")) : "";
@@ -1066,16 +1073,46 @@ function blobCandidates(target: string, noteRelPath: string): string[] {
 }
 
 /**
- * Resolve one embed for THIS caller. A blob is reported only when the W5a gate
- * (`canReadAttachment`) lets the caller read it; a note only when the caller
- * (with an agent token's scope) can read it. Everything else is RESTRICTED.
+ * At most this many embeds are resolved per `list_blocks` call (each costs a
+ * few queries). Later ones are not resolved; their block reports how many as
+ * `unresolvedEmbeds`, and the result sets `embedsTruncated: true`.
+ */
+export const LIST_BLOCKS_EMBED_CAP = 200;
+
+/** Per-call memo: the agent token's own readable set, fetched once if needed. */
+interface EmbedScope {
+  auth: McpAuth;
+  vaultId: string;
+  scoped?: Promise<Set<string>>;
+}
+
+/**
+ * May this caller see blob `relPath`? The W5a gate for the user, and — for an
+ * agent token, whose reach is narrower than its minter's — additionally a note
+ * the TOKEN can read must embed it by its indexed content. Otherwise a token
+ * scoped to one note could name any blob its minter can read (writing
+ * `![[that-name.png]]` into its own note) and learn its id, path and size.
+ */
+async function callerMayReadBlob(scope: EmbedScope, relPath: string): Promise<boolean> {
+  const { auth, vaultId } = scope;
+  if (!(await canReadAttachment(auth.userId, vaultId, relPath))) return false;
+  if (auth.kind !== "agent" || !auth.tokenId) return true;
+  scope.scoped ??= mcpReadableDocsInVault(auth, vaultId);
+  return isEmbeddedByAnyOf(vaultId, await scope.scoped, relPath);
+}
+
+/**
+ * Resolve one embed for THIS caller. A blob is reported only when
+ * {@link callerMayReadBlob} allows it; a note only when the caller (with an
+ * agent token's scope) can read it. Everything else is RESTRICTED. Targets are
+ * matched literally: `%`, `_` and `\` in a target are LIKE-escaped.
  */
 async function resolveEmbed(
-  auth: McpAuth,
-  vaultId: string,
+  scope: EmbedScope,
   noteRelPath: string,
   embed: BlockEmbed,
 ): Promise<ResolvedRef> {
+  const { auth, vaultId } = scope;
   if (embed.syntax === "markdown" && embed.external) return { kind: "external", url: embed.url };
 
   const isFile = embed.syntax === "markdown" || embed.file;
@@ -1091,10 +1128,10 @@ async function resolveEmbed(
       `SELECT id, rel_path, mime, size FROM blobs
         WHERE vault_id = $1 AND rel_path IS NOT NULL
           AND (rel_path = ANY($2::text[])
-               OR ($3::text IS NOT NULL AND (rel_path = $3 OR rel_path LIKE '%/' || $3)))
+               OR ($3::text IS NOT NULL AND (rel_path = $3 OR rel_path LIKE '%/' || $4 ESCAPE '\\')))
         ORDER BY created_at ASC, id ASC`,
       // Obsidian's `![[name.png]]` resolves by file name anywhere in the vault.
-      [vaultId, candidates, embed.syntax === "wikilink" && !target.includes("/") ? target : null],
+      [vaultId, candidates, ...basenameArgs(embed.syntax === "wikilink" && !target.includes("/") ? target : null)],
     );
     const ranked = [...rows].sort((a, b) => {
       const ia = candidates.indexOf(a.rel_path);
@@ -1102,7 +1139,7 @@ async function resolveEmbed(
       return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.rel_path.localeCompare(b.rel_path);
     });
     for (const blob of ranked) {
-      if (await canReadAttachment(auth.userId, vaultId, blob.rel_path)) {
+      if (await callerMayReadBlob(scope, blob.rel_path)) {
         return {
           kind: "blob",
           blobId: blob.id,
@@ -1123,14 +1160,14 @@ async function resolveEmbed(
     `SELECT id, rel_path, title FROM notes
       WHERE vault_id = $1 AND deleted_at IS NULL
         AND (lower(rel_path) = lower($2 || '.md')
-             OR lower(rel_path) LIKE '%/' || lower($2) || '.md'
+             OR lower(rel_path) LIKE '%/' || lower($3) || '.md' ESCAPE '\\'
              OR lower(rel_path) = lower($2)
              OR lower(title) = lower($2))
       ORDER BY (lower(rel_path) = lower($2 || '.md')) DESC,
-               (lower(rel_path) LIKE '%/' || lower($2) || '.md') DESC,
+               (lower(rel_path) LIKE '%/' || lower($3) || '.md' ESCAPE '\\') DESC,
                rel_path ASC
       LIMIT 20`,
-    [vaultId, target],
+    [vaultId, target, likeEscape(target)],
   );
   for (const r of rows) {
     if ((await mcpDocPermission(auth, r.id)) !== "none") {
@@ -1160,10 +1197,18 @@ export async function listBlocks(ctx: McpContext, docId: string) {
   const content = await ctx.docWriter.readContent(note.vault_id, docId);
   const parsed = parseBlocks(content);
   const blocks = [];
+  const scope: EmbedScope = { auth: ctx.auth, vaultId: note.vault_id };
+  let budget = LIST_BLOCKS_EMBED_CAP;
+  let truncated = false;
   for (const [index, b] of parsed.blocks.entries()) {
     const embeds = blockEmbeds(b);
     const refs: ResolvedRef[] = [];
-    for (const e of embeds) refs.push(await resolveEmbed(ctx.auth, note.vault_id, note.rel_path, e));
+    for (const e of embeds.slice(0, Math.max(0, budget))) {
+      refs.push(await resolveEmbed(scope, note.rel_path, e));
+    }
+    const unresolved = embeds.length - refs.length;
+    budget -= refs.length;
+    if (unresolved > 0) truncated = true;
     blocks.push({
       index,
       id: b.id,
@@ -1174,6 +1219,7 @@ export async function listBlocks(ctx: McpContext, docId: string) {
       ...(b.sectionEndOffset !== undefined ? { sectionEndOffset: b.sectionEndOffset } : {}),
       markdown: b.text,
       ...(refs.length ? { embeds: refs } : {}),
+      ...(unresolved > 0 ? { unresolvedEmbeds: unresolved } : {}),
     });
   }
   return {
@@ -1182,6 +1228,7 @@ export async function listBlocks(ctx: McpContext, docId: string) {
     permission: perm,
     revision: revisionOf(content),
     hasFrontmatter: parsed.frontmatter !== null,
+    ...(truncated ? { embedsTruncated: true } : {}),
     blocks,
   };
 }

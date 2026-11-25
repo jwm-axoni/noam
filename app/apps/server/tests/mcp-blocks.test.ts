@@ -9,12 +9,23 @@ import { createMcpAudit } from "../src/audit/mcp-audit.js";
 import { createSyncServer, type SyncContext } from "../src/sync/hocuspocus.js";
 import { formatDocName } from "../src/sync/doc-name.js";
 import { mintSyncToken } from "../src/tokens/sync-token.js";
-import { createDocWriter } from "../src/mcp/doc-writer.js";
-import { createMcpToken } from "../src/mcp/tokens.js";
+import { createDocWriter, type DocWriter, type TextOp } from "../src/mcp/doc-writer.js";
+import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
+import { LIST_BLOCKS_EMBED_CAP } from "../src/mcp/service.js";
 import { pool } from "../src/db/pool.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps, testAppDeps } from "./helpers/app.js";
-import { seedMember, seedNote, seedOrg, seedShare, seedUser, seedVault } from "./helpers/seed.js";
+import {
+  seedAgentParticipant,
+  seedFolder,
+  seedMember,
+  seedNote,
+  seedOrg,
+  seedShare,
+  seedUser,
+  seedVault,
+  seedVaultGrant,
+} from "./helpers/seed.js";
 
 /**
  * S2a: an agent works on a note block by block (`list_blocks`, `edit_block`,
@@ -322,6 +333,109 @@ describe("MCP block tools: authorized embed references", () => {
   });
 });
 
+describe("MCP block tools: agent-token scope and literal matching", () => {
+  let org: string;
+  let owner: string;
+  let vault: string;
+  let scratch: string;
+  let hidden: string;
+  let hiddenBlob: string;
+  let okBlob: string;
+  let ownerToken: string;
+  let agent: string;
+
+  /** One embed per line, so each is its own block, in this order. */
+  const SCRATCH = [
+    "![[%.png]]",
+    "![[hidden-diagram.png]]",
+    "![[Other/hidden-diagram.png]]",
+    "![d](Other/hidden-diagram.png)",
+    "![[_idden-diagram.png]]",
+    "![[Hidden plan]]",
+    "![[%]]",
+    "![[Other/%]]",
+    "![ok](attachments/ok.png)",
+  ];
+
+  beforeEach(async () => {
+    await resetDb();
+    rec.reset();
+    await pool.query("DELETE FROM note_index");
+    org = await seedOrg("Sample Org", `agent-${randomUUID().slice(0, 8)}`);
+    owner = await seedUser(`owner-${randomUUID()}@example.com`);
+    await seedMember(org, owner, "owner");
+    // Shared vault: the owner (the minter) reads every note and every blob.
+    await seedVaultGrant(org, "edit");
+    vault = await seedVault(org);
+    const other = await seedFolder(vault, null, "Other", "Other", owner);
+    scratch = await seedNote(vault, null, "Agent scratch.md", owner);
+    hidden = await seedNote(vault, other, "Other/Hidden plan.md", owner);
+    hiddenBlob = await seedBlob(vault, org, "Other/hidden-diagram.png");
+    okBlob = await seedBlob(vault, org, "attachments/ok.png");
+    // Only the out-of-scope note embeds the hidden diagram; the scratch note's
+    // INDEXED content embeds only the ok image (the rest is what the agent
+    // just wrote and the index has not seen).
+    await seedIndex(vault, hidden, "![](Other/hidden-diagram.png)\n");
+    await seedIndex(vault, scratch, "![ok](attachments/ok.png)\n");
+    mem.store.set(scratch, SCRATCH.join("\n\n") + "\n");
+    mem.store.set(hidden, "# Hidden plan\n");
+    ownerToken = await tokenFor(owner, org);
+    const participantId = await seedAgentParticipant(org, "Sample agent", owner);
+    agent = (
+      await createAgentToken({
+        organizationId: org,
+        mintedBy: owner,
+        participantId,
+        name: "agent",
+        scopes: [{ resourceType: "file", resourceId: scratch, permission: "edit" }],
+      })
+    ).token;
+  });
+
+  const refs = async (token: string) =>
+    (await call(token, "list_blocks", { docId: scratch })).data.blocks.map((b: any) => b.embeds[0]);
+
+  it("the agent gets `restricted` for an out-of-scope blob by wildcard, exact name and path", async () => {
+    const r = await refs(agent);
+    const R = { kind: "embed", restricted: true };
+    expect(r.slice(0, 5)).toEqual([R, R, R, R, R]);
+    expect(JSON.stringify(r)).not.toContain(hiddenBlob);
+    expect(JSON.stringify(r)).not.toContain("hidden-diagram");
+    // An image a note in its scope embeds (by indexed content) is still reported.
+    expect(r[8]).toMatchObject({ kind: "blob", blobId: okBlob });
+  });
+
+  it("the minter's own user token sees the blob by exact name and path, but a wildcard resolves to nothing", async () => {
+    const r = await refs(ownerToken);
+    const R = { kind: "embed", restricted: true };
+    expect(r[0]).toEqual(R); // ![[%.png]] — `%` is literal, there is no `%.png`
+    expect(r[1]).toMatchObject({ kind: "blob", blobId: hiddenBlob });
+    expect(r[2]).toMatchObject({ kind: "blob", blobId: hiddenBlob });
+    expect(r[3]).toMatchObject({ kind: "blob", blobId: hiddenBlob });
+    expect(r[4]).toEqual(R); // ![[_idden-diagram.png]] — `_` is literal too
+    expect(r[5]).toMatchObject({ kind: "note", docId: hidden });
+    expect(r[6]).toEqual(R); // ![[%]] — not an arbitrary note
+    expect(r[7]).toEqual(R); // ![[Other/%]]
+  });
+
+  it("a note embed gives the agent `restricted` for an out-of-scope note", async () => {
+    const r = await refs(agent);
+    expect(r[5]).toEqual({ kind: "embed", restricted: true });
+    expect(r[6]).toEqual({ kind: "embed", restricted: true });
+    expect(JSON.stringify(r)).not.toContain(hidden);
+  });
+
+  it(`resolves at most ${LIST_BLOCKS_EMBED_CAP} embeds per call and reports the rest as unresolved`, async () => {
+    mem.store.set(scratch, `${"![[Hidden plan]] ".repeat(LIST_BLOCKS_EMBED_CAP + 50)}\n\n![[Hidden plan]]\n`);
+    const data = (await call(ownerToken, "list_blocks", { docId: scratch })).data;
+    expect(data.embedsTruncated).toBe(true);
+    expect(data.blocks[0].embeds).toHaveLength(LIST_BLOCKS_EMBED_CAP);
+    expect(data.blocks[0].unresolvedEmbeds).toBe(50);
+    expect(data.blocks[1].embeds).toBeUndefined();
+    expect(data.blocks[1].unresolvedEmbeds).toBe(1);
+  });
+});
+
 describe("MCP block tools: read budget", () => {
   it("list_blocks draws on the read_note budget", async () => {
     await resetDb();
@@ -420,6 +534,74 @@ describe("MCP edit_block vs a concurrent human edit (live sync)", () => {
       "server has both",
     );
     f.provider.destroy();
+  });
+
+  /**
+   * The doc writer, with a hook that runs AFTER the agent's plan is computed
+   * and BEFORE its ops are applied. `whole` turns the plan into a
+   * whole-document replace — the shape this tool exists to avoid.
+   */
+  function hookedWriter(onPlanned: () => void, whole = false): DocWriter {
+    const inner = createDocWriter(server);
+    return {
+      ...inner,
+      editContent: (vaultId, docId, plan, actor) =>
+        inner.editContent(
+          vaultId,
+          docId,
+          (current) => {
+            let ops: TextOp[] = plan(current);
+            if (whole) {
+              let next = current;
+              for (const op of ops) next = next.slice(0, op.index) + op.insert + next.slice(op.index + op.deleteLength);
+              ops = [{ index: 0, deleteLength: current.length, insert: next }];
+            }
+            onPlanned();
+            return ops;
+          },
+          actor,
+        ),
+    };
+  }
+
+  async function overlapRun(whole: boolean) {
+    const f = await fixture();
+    const at = f.text.toString().indexOf("- second step") + "- second step".length;
+    let humanTypedAgainst = "";
+    const hooked = createApp(
+      testAppDeps({
+        docWriter: hookedWriter(() => {
+          // The agent's plan exists; its ops are not applied yet. The human
+          // types now, in their own replica, against text without the agent's
+          // edit, and their update reaches the server only after it.
+          humanTypedAgainst = f.text.toString();
+          f.text.insert(at, "\n- third step (typed by a human)");
+        }, whole),
+      }),
+    );
+    const r = await callOn(hooked, f.token, "edit_block", {
+      docId: f.docId, blockId: "intro", op: "replace", markdown: AGENT_INTRO,
+    });
+    expect(r.isError).toBe(false);
+    expect(humanTypedAgainst).toBe(PLAYBOOK); // provably concurrent
+    const serverText = () =>
+      server.hocuspocus.documents.get(formatDocName(f.vault, f.docId))!.getText("content").toString();
+    // Both replicas converge (to whatever the merge is).
+    await waitFor(() => serverText() === f.text.toString() && serverText().includes("third step"), 8000, "converged");
+    const merged = serverText();
+    f.provider.destroy();
+    return merged;
+  }
+
+  it("provable overlap: the human edits after the agent planned and before it applied — both land", async () => {
+    expect(await overlapRun(false)).toBe(EXPECTED);
+  });
+
+  it("negative control: the same overlap with a whole-document replace does NOT give the clean merge", async () => {
+    // Same race, but the agent's edit is applied as delete-all + insert: the
+    // human's line lands outside its section, so the result is not EXPECTED.
+    // This is what shows the test above can fail.
+    expect(await overlapRun(true)).not.toBe(EXPECTED);
   });
 
   it("both edits land when the human's edit was made offline and arrives after the agent's", async () => {

@@ -463,7 +463,7 @@ export const TOOLS: McpTool[] = [
   {
     name: "list_blocks",
     description:
-      "List a note's top-level Markdown blocks in order (headings, paragraphs, lists, tables, code, images, embeds, …), each with its markdown, kind, `^id` anchor (or null) and index, plus the note's `revision`. A heading's block id names its whole section. Embeds report the image/attachment blob or the embedded note's docId only when you may read it; otherwise {kind: \"embed\", restricted: true}. Use edit_block to change one block; give an un-anchored block an id with anchor_block first.",
+      "List a note's top-level Markdown blocks in order (headings, paragraphs, lists, tables, code, images, embeds, …), each with its markdown, kind, `^id` anchor (or null) and index, plus the note's `revision`. A heading's block id names its whole section. Embeds report the image/attachment blob or the embedded note's docId only when you may read it; otherwise {kind: \"embed\", restricted: true}. At most 200 embeds are resolved per call; a block with more reports the rest as `unresolvedEmbeds` and the result sets `embedsTruncated`. Use edit_block to change one block; give an un-anchored block an id with anchor_block first.",
     inputSchema: {
       type: "object",
       properties: { docId: S("Note docId from list_notes or search_notes") },
