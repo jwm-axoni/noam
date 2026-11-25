@@ -241,6 +241,37 @@ export const auth = betterAuth({
         // (The join-code path bypasses Better Auth and announces itself; org
         // creation adds the owner via `afterAddMember`, which we deliberately
         // don't hook — no one should be "welcomed" to their own new vault.)
+        // An IdP-deactivated person can't come back through an invitation, and
+        // anyone else rejoining starts with no group grants (the same two rules
+        // as the join-code path in routes/orgs.ts).
+        beforeAcceptInvitation: async (data) => {
+          // Lazy: groups/store pulls in the resolver, which this module must not load at init.
+          const { scimDeactivated, clearGroupRowsForRejoin } = await import("../groups/store.js");
+          const { pool } = await import("../db/pool.js");
+          if (await scimDeactivated(data.organization.id, data.user.id)) {
+            throw new APIError("FORBIDDEN", { message: "scim_deactivated", error: "scim_deactivated" });
+          }
+          const client = await pool.connect();
+          try {
+            await client.query("BEGIN");
+            // Already a member (say the IdP provisioned them after the invite
+            // went out): accepting is not a rejoin, so their department rows
+            // stay. Better Auth refuses the duplicate member afterwards.
+            const member = await client.query(
+              `SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
+              [data.organization.id, data.user.id],
+            );
+            if (member.rows.length === 0) {
+              await clearGroupRowsForRejoin(client, data.organization.id, data.user.id);
+            }
+            await client.query("COMMIT");
+          } catch (err) {
+            await client.query("ROLLBACK");
+            throw err;
+          } finally {
+            client.release();
+          }
+        },
         afterAcceptInvitation: async (data) => {
           const name = data.user.name?.trim() || data.user.email;
           await announceMemberJoined(data.organization.id, name);

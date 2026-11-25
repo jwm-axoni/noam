@@ -10,6 +10,7 @@ import {
   isActiveStatus,
 } from "../../billing/store.js";
 import { announceMemberJoined } from "../../sync/member-events.js";
+import { clearGroupRowsForRejoin, lockUsers, scimDeactivated } from "../../groups/store.js";
 import { billingEnabled } from "../../config.js";
 import { dispatchMail, emailEnabled } from "../../email/mailer.js";
 import { memberLeftEmail, youLeftVaultEmail } from "../../email/templates.js";
@@ -156,6 +157,10 @@ export async function revokeMembership(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // Same per-user lock a department move takes, so a concurrent IdP group
+    // write and this removal serialize instead of deadlocking on the group
+    // tables (they delete in opposite orders otherwise).
+    await lockUsers(client, orgId, [userId]);
     await client.query(`DELETE FROM member WHERE "organizationId" = $1 AND "userId" = $2`, [
       orgId,
       userId,
@@ -170,10 +175,10 @@ export async function revokeMembership(
         WHERE "userId" = $1 AND "activeOrganizationId" = $2`,
       [userId, orgId],
     );
-    await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
     if (!opts.keepGroupMemberships) {
       await client.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
     }
+    await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");
@@ -261,6 +266,9 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     if (await orgRole(organizationId, session.userId)) {
       return c.json({ organizationId, name: target.name, alreadyMember: true });
     }
+    if (await scimDeactivated(organizationId, session.userId)) {
+      return c.json({ error: "scim_deactivated" }, 403);
+    }
 
     // A code and an email invitation must land the same person in the same
     // place. If this vault already holds a pending invitation for the joiner's
@@ -297,6 +305,7 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
          VALUES ($1, $2, $3, $4, now())`,
         [randomUUID(), organizationId, session.userId, role],
       );
+      await clearGroupRowsForRejoin(client, organizationId, session.userId);
       if (invited.rows.length) {
         await client.query(
           `UPDATE invitation SET status = 'accepted' WHERE id = ANY($1)`,

@@ -415,11 +415,20 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   treats a group grant: `none` under item-Private (org `denied`) or a deny on the steward, `view` under a
   lock; and it requires the steward to still be in the department and the org. Leaving a department (a
   move, a removal, a replace, a SCIM user DELETE) or the ORG (`orgs.ts revokeMembership` — admin
-  removal, leave, SCIM deactivation) deletes that steward row in the same transaction; coming back does
+  removal, leave, SCIM deactivation) deletes that steward row in the same transaction (a SCIM deactivation of someone already removed by hand does it in its own query); coming back does
   not restore it. An ordinary removal or leave also deletes the person's `group_members` rows in that
-  org, so a rejoin by join code or invitation starts with no group grants; SCIM deactivation KEEPS them
-  (`keepGroupMemberships`: the IdP owns them and may not re-send them on reactivation; inert while the
-  member row is gone). A steward grants view/edit only, at most the cap (org-wide included),
+  org; SCIM deactivation KEEPS them (`keepGroupMemberships`: the IdP owns them and may not re-send them
+  on reactivation). Two rejoin gates keep those rows from coming back to life: a join code or an
+  invitation is refused (403 `scim_deactivated`) for anyone whose `scim_users.active` is false in that
+  org (checked before the join, so an `active:false` racing a join can still leave them a member, with
+  no group rows); and any other join-code or invitation rejoin of someone who is not a member clears
+  their group rows first (`groups/store.ts clearGroupRowsForRejoin`, under the per-user lock; on the
+  invitation path that commits before Better Auth inserts the member, and an already-member accepting
+  a stale invitation keeps their rows),
+  because a group row written while they were not a member (an IdP resync after an admin removed them)
+  must not outrank the admin's removal. `revokeMembership` takes that per-user lock too, and deletes
+  `group_members` before `group_stewards` like `addMembers`, so an admin removal and an IdP department
+  move serialize. (`tests/scim-rejoin-gates.test.ts`.) A steward grants view/edit only, at most the cap (org-wide included),
   only to a member or a live group of the org, and changes or deletes ONLY a view/edit row they created
   (`created_by`; a row with no creator counts as admin-made). An owner/admin upsert sets `created_by` to
   the admin, so a grant an admin narrowed cannot be put back by the steward who first wrote it. Those last rules live in the write itself —
