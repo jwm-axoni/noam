@@ -7,6 +7,7 @@
 //   /v/:vault/settings/me        your own settings: profile, appearance, My notes, password (everyone)
 //   /v/:vault/settings/features  vault settings: Features (owners/admins; `/settings` lands here)
 //   /v/:vault/settings/governance  vault settings: Governance (review rules)
+//   /v/:vault/factories/:id[/r/:requestId]  a factory's requests, one draft as a document (factory review)
 //   /v/:vault           a vault's Home page (banner, What's new, Find your way)
 //   /                   the last vault + note this person had open, else the first vault's Home
 //
@@ -20,6 +21,7 @@ export type WebRoute =
   | { kind: "note"; vault: string; docId: string }
   | { kind: "review"; vault: string }
   | { kind: "settings"; vault: string; tab: SettingsTab }
+  | { kind: "factory"; vault: string; factoryId: string; requestId: string | null }
   | { kind: "unknown" };
 
 export type SettingsTab = "me" | "features" | "governance";
@@ -49,6 +51,11 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
   if (parts[2] === "settings" && parts.length === 3) return { kind: "settings", vault, tab: "features" };
   if (parts[2] === "settings" && parts.length === 4 && (SETTINGS_TABS as readonly string[]).includes(parts[3])) {
     return { kind: "settings", vault, tab: parts[3] as SettingsTab };
+  }
+  if (parts[2] === "factories" && (parts.length === 4 || (parts.length === 6 && parts[4] === "r"))) {
+    const factoryId = decodeSegment(parts[3]);
+    const requestId = parts.length === 6 ? decodeSegment(parts[5]) : null;
+    if (factoryId && (parts.length === 4 || requestId)) return { kind: "factory", vault, factoryId, requestId };
   }
   if (parts.length === 4 && parts[2] === "n") {
     const docId = decodeSegment(parts[3]);
@@ -109,6 +116,11 @@ export function reviewHref(vaultKey: string): string {
   return `/v/${encodeURIComponent(vaultKey)}/review`;
 }
 
+export function factoryHref(vaultKey: string, factoryId: string, requestId?: string | null): string {
+  const base = `/v/${encodeURIComponent(vaultKey)}/factories/${encodeURIComponent(factoryId)}`;
+  return requestId ? `${base}/r/${encodeURIComponent(requestId)}` : base;
+}
+
 export function settingsHref(vaultKey: string, tab: SettingsTab = "features"): string {
   return `/v/${encodeURIComponent(vaultKey)}/settings/${tab}`;
 }
@@ -156,7 +168,7 @@ export type EntryDecision =
 export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string): EntryDecision {
   if (!signedIn) {
     if (route.kind === "sign-in") return { action: "sign-in", next: route.next };
-    if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings") {
+    if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings" || route.kind === "factory") {
       return { action: "redirect", to: signInHref(pathname) };
     }
     return { action: "redirect", to: "/sign-in" };
@@ -172,6 +184,7 @@ export type LandingDecision =
   | { action: "open"; vault: WebVault; docId: string | null }
   | { action: "review"; vault: WebVault }
   | { action: "settings"; vault: WebVault; tab: SettingsTab }
+  | { action: "factory"; vault: WebVault; factoryId: string; requestId: string | null }
   | { action: "home"; vault: WebVault }
   | { action: "no-vaults" }
   | { action: "not-found" };
@@ -182,11 +195,12 @@ export function decideLanding(
   last: LastLocation | null,
 ): LandingDecision {
   if (vaults.length === 0) return { action: "no-vaults" };
-  if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings") {
+  if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings" || route.kind === "factory") {
     const vault = findVault(vaults, route.vault);
     if (!vault) return { action: "not-found" };
     if (route.kind === "review") return { action: "review", vault };
     if (route.kind === "settings") return { action: "settings", vault, tab: route.tab };
+    if (route.kind === "factory") return { action: "factory", vault, factoryId: route.factoryId, requestId: route.requestId };
     return route.kind === "note" ? { action: "open", vault, docId: route.docId } : { action: "home", vault };
   }
   // `/`: the last place, if that vault is still one of theirs, else Home.

@@ -32,6 +32,7 @@ import {
   parseRoute,
   readLastLocation,
   reviewHref,
+  factoryHref,
   settingsHref,
   vaultHref,
   vaultKey,
@@ -56,10 +57,22 @@ import { GovernancePage } from "./GovernancePage";
 import { NoteListColumn, SidebarSections, useSidebarData } from "./WebSidebar";
 import { parseSelection, type ListSelection } from "./sidebarModel";
 import { isAdminRole } from "./featuresModel";
+import { FactoryReviewPage, FactorySidebar, useFactoryData } from "./FactoryReview";
+import { defaultRequest } from "./factoryReviewModel";
 import { MySettingsPage } from "./MySettingsPage";
 import { MoveToTeamDialog } from "./MoveToTeam";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { Avatar } from "../components/Avatar";
+
+function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
+  for (const n of nodes) {
+    if (n.kind !== "folder") continue;
+    if (n.id === id) return n.path;
+    const hit = folderPathById(n.children, id);
+    if (hit) return hit;
+  }
+  return null;
+}
 
 /**
  * Root of the browser build (chosen in `main.tsx` when the platform seam says
@@ -198,20 +211,32 @@ function WebWorkspace({
     [vaults, route, userId],
   );
   const vaultOpen =
-    decision?.action === "open" || decision?.action === "review" || decision?.action === "home" || decision?.action === "settings";
+    decision?.action === "open" ||
+    decision?.action === "review" ||
+    decision?.action === "home" ||
+    decision?.action === "settings" ||
+    decision?.action === "factory";
   const openVaultId = vaultOpen ? decision.vault.id : null;
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
   const showReview = decision?.action === "review";
   const showHome = decision?.action === "home";
   const showSettings = decision?.action === "settings";
+  const factoryRoute = decision?.action === "factory" ? decision : null;
+  const showFactory = factoryRoute !== null;
   /** A page that isn't a note: no note rail, no ⋯ note tools. */
-  const isPage = showReview || showHome || showSettings;
+  const isPage = showReview || showHome || showSettings || showFactory;
   const landingKind = decision ? (vaultOpen ? "vault" : decision.action) : null;
 
   // Load the tree whenever the vault changes (not on every note click).
   useEffect(() => {
     if (!decision) return;
-    if (decision.action !== "open" && decision.action !== "review" && decision.action !== "home" && decision.action !== "settings") {
+    if (
+      decision.action !== "open" &&
+      decision.action !== "review" &&
+      decision.action !== "home" &&
+      decision.action !== "settings" &&
+      decision.action !== "factory"
+    ) {
       setLanding({ status: decision.action });
       return;
     }
@@ -306,6 +331,14 @@ function WebWorkspace({
   const [savedName, setSavedName] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const sidebarData = useSidebarData(api, orgId, openVaultId);
+  const factoryData = useFactoryData(api, openVaultId, orgId, factoryRoute?.factoryId ?? null);
+  // A factory opened with no request named shows the newest one to review.
+  const factoryRows = factoryData.requests.status === "ready" ? factoryData.requests.value : null;
+  useEffect(() => {
+    if (!factoryRoute || factoryRoute.requestId || !factoryRows) return;
+    const pick = defaultRequest(factoryRows);
+    if (pick) navigate(factoryHref(vaultKey(factoryRoute.vault), factoryRoute.factoryId, pick.id), true);
+  }, [factoryRoute, factoryRows, navigate]);
   // The middle list column's selection, remembered per vault on this device.
   const [listSel, setListSel] = useState<{ vaultId: string; list: ListSelection | null } | null>(null);
   useEffect(() => {
@@ -339,7 +372,7 @@ function WebWorkspace({
     }
   };
   // Review and settings have their own list; everywhere else the column sits beside the page.
-  const showList = list !== null && !showSettings && !showReview;
+  const showList = list !== null && !showSettings && !showReview && !showFactory;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -580,6 +613,11 @@ function WebWorkspace({
       setSpaceBusy(false);
     }
   };
+  const factoryOutputLabel = (() => {
+    const id = factoryData.factory.status === "ready" ? factoryData.factory.value.outputFolderId : null;
+    const path = id ? folderPathById(tree, id) : null;
+    return path ? path.split("/").join(" / ") : "its output folder";
+  })();
   const noteInMySpace = !!(note && mySpace && inSpace(note.path, mySpace.path));
   // A new, empty note at the vault root, then open it. The server decides
   // whether this person may create there; a refusal is reported, not hidden.
@@ -649,7 +687,22 @@ function WebWorkspace({
       <div className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}`}>
         <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
           {sidebarTop}
-          {showSettings ? (
+          {showFactory ? (
+            <FactorySidebar
+              api={api}
+              data={factoryData}
+              outputLabel={factoryOutputLabel}
+              selectedId={factoryRoute?.requestId ?? null}
+              onBack={() => {
+                setSheetOpen(false);
+                navigate(vaultHref(vaultKey(vault)));
+              }}
+              onOpenRequest={(rid) => {
+                setSheetOpen(false);
+                if (factoryRoute) navigate(factoryHref(vaultKey(vault), factoryRoute.factoryId, rid));
+              }}
+            />
+          ) : showSettings ? (
             <nav className="web-side-nav web-settings-nav" aria-label="Vault settings">
               <a
                 href={vaultHref(vaultKey(vault))}
@@ -733,8 +786,13 @@ function WebWorkspace({
             </a>
           </nav>
           )}
-          {!showSettings && (
+          {!showSettings && !showFactory && (
             <SidebarSections
+              onFactory={(id) => {
+                setSheetOpen(false);
+                navigate(factoryHref(vaultKey(vault), id));
+              }}
+              activeFactoryId={null}
               data={sidebarData}
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
               noteCount={notes.length}
@@ -792,7 +850,9 @@ function WebWorkspace({
                 ? { label: "Needs review", icon: INBOX_ICON }
                 : showHome
                   ? { label: "Home", icon: ICON.home }
-                  : showSettings
+                  : showFactory
+                    ? { label: factoryData.factory.status === "ready" ? factoryData.factory.value.name : "Factory", icon: ICON.sparkle }
+                    : showSettings
                     ? settingsTab === "me"
                       ? { label: "Your settings", icon: ICON.person }
                       : settingsTab === "governance"
@@ -804,7 +864,18 @@ function WebWorkspace({
             menuItems={menuItems}
           />
           <div className="editor-wrap">
-            {showSettings && settingsTab === "me" ? (
+            {showFactory ? (
+              <FactoryReviewPage
+                api={api}
+                data={factoryData}
+                requestId={factoryRoute?.requestId ?? null}
+                viewerId={userId}
+                outputLabel={factoryOutputLabel}
+                notes={notes}
+                onOpenNote={openNote}
+                onPublished={() => void reloadTree(vault)}
+              />
+            ) : showSettings && settingsTab === "me" ? (
               <MySettingsPage
                 api={api}
                 user={user}
@@ -883,7 +954,7 @@ function WebWorkspace({
             ) : null}
           </div>
           {!isPage && <NoteRail open={drawer} hasNote={!!note} onToggle={toggleTool} />}
-          {drawer && !showReview && !showSettings && (
+          {drawer && !showReview && !showSettings && !showFactory && (
             <NoteDrawer
               ready={panelsReady}
               tab={drawer}

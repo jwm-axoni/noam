@@ -153,6 +153,8 @@ export function SidebarSections({
   onList,
   folders,
   myNotes = null,
+  onFactory,
+  activeFactoryId = null,
 }: {
   data: SidebarData;
   enabledFeatures: readonly string[] | null;
@@ -166,6 +168,9 @@ export function SidebarSections({
   folders: ReactNode;
   /** The person's private folder row, drawn under All notes; null when the feature is off. */
   myNotes?: { count: number | null; active: boolean; onOpen: () => void } | null;
+  /** Opens a factory's review page; without it factory rows are static. */
+  onFactory?: (factoryId: string) => void;
+  activeFactoryId?: string | null;
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = (s: DrawnSection) =>
@@ -207,13 +212,24 @@ export function SidebarSections({
           />
         ));
       case "factories":
-        return factories!.map((f) => (
-          <div key={f.id} className="web-side-nav-row is-static">
-            <span className="web-sec-icon c6">{ICON.sparkle}</span>
-            <span className="web-sec-label">{f.name}</span>
-            {f.note && <span className="web-sec-note">{f.note}</span>}
-          </div>
-        ));
+        return factories!.map((f) =>
+          onFactory ? (
+            <Row
+              key={f.id}
+              icon={<span className="web-sec-icon c6">{ICON.sparkle}</span>}
+              label={f.name}
+              trailing={f.note ? <span className="web-sec-note">{f.note}</span> : null}
+              active={activeFactoryId === f.id}
+              onClick={() => onFactory(f.id)}
+            />
+          ) : (
+            <div key={f.id} className="web-side-nav-row is-static">
+              <span className="web-sec-icon c6">{ICON.sparkle}</span>
+              <span className="web-sec-label">{f.name}</span>
+              {f.note && <span className="web-sec-note">{f.note}</span>}
+            </div>
+          ),
+        );
       case "types":
         return types!.map((t) => (
           <Row
