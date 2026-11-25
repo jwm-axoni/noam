@@ -186,9 +186,10 @@ export function HomePage({
 
   return (
     <div className="web-home">
-      {!banner && settings && (
-        // No banner saved yet: everyone still gets a welcome, and owners/admins
-        // the way to make it theirs.
+      {!banner && settings && !settings.updatedAt && (
+        // A Home nobody has saved yet: everyone still gets a welcome, and
+        // owners/admins the way to make it theirs. A saved Home whose banner was
+        // cleared on purpose shows none.
         <section className="web-home-banner" aria-label="Welcome">
           {editButton("banner", "Set up Home")}
           <h1>
