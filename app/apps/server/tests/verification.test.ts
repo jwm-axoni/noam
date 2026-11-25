@@ -376,4 +376,25 @@ describe("verification rules", () => {
     // The admin can still clear it.
     expect((await req(f.admin, "PUT", `/notes/${doc}/verification`, { rule: null })).status).toBe(200);
   });
+
+  it("a stale note stays stale (and hidden from AI) while a review is pending", async () => {
+    const f = await fixture();
+    const doc = await seedNote(f.vault, null, "aged.md", f.author.userId);
+    await body(doc, "# Aged\nquarterly pricing sheet\n");
+    const p = policy({
+      stale: { afterNoEditDays: 1, approvalDriftDays: null, reviewDueCounts: false, flagUnapprovedInManagedAfterDays: null },
+      aiStaleMode: "hidden",
+    });
+    await setPolicy(f.admin, f.org, p);
+    await sweepOrg(f.org, { now: inDays(3) });
+    expect((await fresh(doc)).state).toBe("stale");
+    expect((await req(f.author, "POST", `/notes/${doc}/lifecycle`, { action: "request_review" })).status).toBe(200);
+    await sweepOrg(f.org, { now: inDays(3) });
+    const v = await fresh(doc);
+    expect(v.state).toBe("stale");
+    expect(v.reasons).toContain("in_review");
+    const token = (await createMcpToken({ userId: f.owner.userId, organizationId: f.org }, "t")).token;
+    const search = await call(token, "search_notes", { vaultId: f.vault, query: "pricing" });
+    expect(JSON.stringify(search.data)).not.toContain(doc);
+  });
 });

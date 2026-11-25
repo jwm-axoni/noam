@@ -197,8 +197,10 @@ flags AS (
 verdict AS (
   SELECT f.*,
          CASE
-           WHEN f.lifecycle = 'in_review' THEN 'in_review'
+           -- stale outranks a pending review: asking for one changes nothing
+           -- about what the AI gates (ai.ts) may serve until it is approved.
            WHEN f.f_no_edit OR f.f_drift OR (f.f_overdue AND f.review_due_counts) THEN 'stale'
+           WHEN f.lifecycle = 'in_review' THEN 'in_review'
            WHEN f.f_overdue THEN 'overdue'
            WHEN f.f_unapproved THEN 'unapproved'
            WHEN f.f_due THEN 'due'
