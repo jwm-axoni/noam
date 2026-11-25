@@ -7,6 +7,28 @@ export function renderTimeoutMs(): number {
   const v = Number(process.env.EXPORT_RENDER_TIMEOUT_MS);
   return Number.isFinite(v) && v > 0 ? v : 60_000;
 }
+/** Render workers one process runs at once; further exports wait their turn. */
+export const EXPORT_MAX_CONCURRENT = 2;
+let running = 0;
+const waiting: (() => void)[] = [];
+
+/**
+ * Run `job` with one of the process's render slots. Exports beyond
+ * `EXPORT_MAX_CONCURRENT` queue instead of each starting a worker, so a burst
+ * of hostile exports holds two cores, not all of them.
+ */
+export async function withRenderSlot<T>(job: () => Promise<T>): Promise<T> {
+  if (running >= EXPORT_MAX_CONCURRENT) await new Promise<void>((r) => waiting.push(r));
+  else running++;
+  try {
+    return await job();
+  } finally {
+    const next = waiting.shift();
+    if (next) next();
+    else running--;
+  }
+}
+
 /** Heap the render worker may grow to before V8 stops it. */
 const WORKER_HEAP_MB = 768;
 

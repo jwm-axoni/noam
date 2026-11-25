@@ -1,7 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { canReadAttachment } from "../permissions/http-gates.js";
-import { RenderHost } from "./renderHost.js";
+import { RenderHost, withRenderSlot } from "./renderHost.js";
 import { stampFor, type ExportStamp } from "./stamp.js";
 import { writeZip, type ZipFile } from "./zip.js";
 
@@ -92,15 +92,26 @@ function safePath(relPath: string): string {
  * blob whose path is `Policies/Travel.md` must not replace the real page).
  */
 class ArchiveNames {
-  private taken = new Set<string>();
+  private files = new Set<string>();
+  private dirs = new Set<string>();
+  /** Taken as a file or a folder, or a folder of it is already a file. */
+  private clashes(name: string): boolean {
+    const key = name.toLowerCase();
+    if (this.files.has(key) || this.dirs.has(key)) return true;
+    const parts = key.split("/");
+    for (let i = 1; i < parts.length; i++) if (this.files.has(parts.slice(0, i).join("/"))) return true;
+    return false;
+  }
   claim(name: string): string {
     let out = name;
-    for (let n = 2; this.taken.has(out.toLowerCase()); n++) {
+    for (let n = 2; this.clashes(out); n++) {
       const slash = name.lastIndexOf("/");
       const dot = name.lastIndexOf(".");
       out = dot > slash + 1 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
     }
-    this.taken.add(out.toLowerCase());
+    const parts = out.toLowerCase().split("/");
+    for (let i = 1; i < parts.length; i++) this.dirs.add(parts.slice(0, i).join("/"));
+    this.files.add(out.toLowerCase());
     return out;
   }
 }
@@ -212,12 +223,14 @@ async function renderPage(
 }
 
 async function withJob<T>(opts: ExportOptions, db: Queryable, run: (job: Job) => Promise<T>): Promise<T> {
-  const host = new RenderHost();
-  try {
-    return await run({ opts, budget: new ImageBudget(), host, names: new ArchiveNames(), imageNames: new Map(), db });
-  } finally {
-    host.close();
-  }
+  return withRenderSlot(async () => {
+    const host = new RenderHost();
+    try {
+      return await run({ opts, budget: new ImageBudget(), host, names: new ArchiveNames(), imageNames: new Map(), db });
+    } finally {
+      host.close();
+    }
+  });
 }
 
 /**

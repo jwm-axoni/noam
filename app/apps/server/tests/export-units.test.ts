@@ -132,12 +132,20 @@ describe("pdf text folding", () => {
 
 describe("images, names, zip", () => {
   it("sniffs PNG, GIF and JPEG sizes; refuses anything else", () => {
-    const png = Buffer.alloc(24);
-    png.writeUInt32BE(0x89504e47, 0);
-    png.writeUInt32BE(0x0d0a1a0a, 4);
-    png.writeUInt32BE(640, 16);
-    png.writeUInt32BE(480, 20);
-    expect(sniffImage(png)).toEqual({ kind: "png", width: 640, height: 480 });
+    const ihdr = (w: number, h: number) => {
+      const c = Buffer.alloc(25);
+      c.writeUInt32BE(13, 0);
+      c.write("IHDR", 4, "latin1");
+      c.writeUInt32BE(w, 8);
+      c.writeUInt32BE(h, 12);
+      return c;
+    };
+    const sig = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const iend = Buffer.from([0, 0, 0, 0, 0x49, 0x45, 0x4e, 0x44, 0, 0, 0, 0]);
+    expect(sniffImage(Buffer.concat([sig, ihdr(640, 480), iend]))).toEqual({ kind: "png", width: 640, height: 480 });
+    // png-js keeps the LAST IHDR: a second one must not slip past the size check.
+    expect(sniffImage(Buffer.concat([sig, ihdr(1, 1), ihdr(12000, 12000), iend]))).toBeNull();
+    expect(sniffImage(Buffer.concat([sig, iend, ihdr(1, 1)]))).toBeNull();
     const gif = Buffer.from("GIF89a\x10\x00\x20\x00", "latin1");
     expect(sniffImage(gif)).toEqual({ kind: "gif", width: 16, height: 32 });
     const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x64, 0x00, 0xc8, 0x03]);

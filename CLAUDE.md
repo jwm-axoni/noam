@@ -819,8 +819,12 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   worker thread** (`renderHost.ts` + `render-worker.ts`, one per export, 768 MB heap) under ONE deadline,
   `EXPORT_RENDER_TIMEOUT_MS` (60 s), because `marked` and pdfkit are super-linear on some inputs (60 KB of
   unmatched `*` took ~40 s): past it, or if the worker dies, the worker is terminated and the route answers 422
-  `export_too_complex` / `export_failed`, so the event loop never waits on it. PDF draws no image over
-  `PDF_MAX_IMAGE_PIXELS` (4096²; pdfkit inflates PNGs) and a corrupt one becomes its placeholder.
+  `export_too_complex` / `export_failed`, so the event loop never waits on it. At most `EXPORT_MAX_CONCURRENT` (2) render workers
+  run per process (`withRenderSlot`; more exports queue, and the deadline starts when the worker does). PDF
+  draws no image over `PDF_MAX_IMAGE_PIXELS` (4096²; pdfkit inflates PNGs, and inflated bytes live OUTSIDE
+  the worker heap limit), `sniffImage` walks every PNG chunk and refuses one whose first chunk is not IHDR or
+  that has two (png-js keeps the last), and a corrupt image becomes its placeholder. Archive names also keep a
+  file from taking a folder's name (`HR` beside `HR/Leave.md`).
   Caps: 500 pages, 200 MB of images per export, 200 images per page, 2000 attachment lookups per export (the
   blob row is looked up before the permission check). Content that never reached the server is
   409 `content_not_on_server` for a page and skipped in a folder. Proofs: `tests/export.test.ts`,

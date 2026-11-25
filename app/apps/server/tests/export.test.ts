@@ -460,6 +460,21 @@ describe("folder export", () => {
     expect(files.get("HR/Bait.md")!.toString("utf8")).toContain("![x](<Leave%20(2).md>)");
   });
 
+  it("an attachment named like a folder of the archive gets its own name", async () => {
+    await pool.query(
+      `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+       VALUES ('b-dir', $1, $2, 'd', 3, 'image/png', $3, 'HR/Benefits', 'Benefits')`,
+      [vault, orgId, Buffer.from("abc")],
+    );
+    const bait = await seedNote(vault, hr, "HR/Bait.md", member.userId);
+    await persistBody(bait, "![x](Benefits)");
+    const res = await get(owner, `/api/vaults/${vault}/export?folderId=${hr}&format=md`);
+    const names = [...zipEntries(Buffer.from(await res.arrayBuffer())).keys()];
+    expect(names).toContain("HR/Benefits/Dental.md");
+    expect(names).toContain("HR/Benefits (2)");
+    expect(names).not.toContain("HR/Benefits");
+  });
+
   it("a folder the caller cannot see is unknown to them, name included", async () => {
     const hidden = await seedFolder(vault, null, "Board", "Board");
     await seedItemPrivate(orgId, "folder", hidden);

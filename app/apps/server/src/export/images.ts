@@ -12,11 +12,26 @@ export interface ImageInfo {
 }
 
 export function sniffImage(buf: Buffer): ImageInfo | null {
-  // PNG: signature, then IHDR width/height.
+  // PNG: walk EVERY chunk. The decoder (pdfkit's png-js) keeps the last IHDR
+  // it meets, so a file whose first IHDR says 1x1 and a later one says
+  // 12000x12000 must not pass as small: exactly one IHDR, first, or nothing.
   if (buf.length >= 24 && buf.readUInt32BE(0) === 0x89504e47 && buf.readUInt32BE(4) === 0x0d0a1a0a) {
-    const width = buf.readUInt32BE(16);
-    const height = buf.readUInt32BE(20);
-    return width > 0 && height > 0 ? { kind: "png", width, height } : null;
+    let width = 0;
+    let height = 0;
+    let headers = 0;
+    for (let i = 8; i + 8 <= buf.length; ) {
+      const len = buf.readUInt32BE(i);
+      const type = buf.toString("latin1", i + 4, i + 8);
+      if (type === "IHDR") {
+        if (i !== 8 || len < 8 || i + 16 > buf.length) return null;
+        headers++;
+        width = buf.readUInt32BE(i + 8);
+        height = buf.readUInt32BE(i + 12);
+      } else if (i === 8) return null;
+      if (type === "IEND") break;
+      i += 12 + len;
+    }
+    return headers === 1 && width > 0 && height > 0 ? { kind: "png", width, height } : null;
   }
   // GIF87a / GIF89a: logical screen size, little-endian.
   if (buf.length >= 10 && buf.toString("latin1", 0, 3) === "GIF") {
