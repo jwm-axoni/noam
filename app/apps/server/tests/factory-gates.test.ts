@@ -697,7 +697,15 @@ describe("factory gates", () => {
     expect(adminSave.status).toBe(403);
     expect(adminSave.body.code).toBe("sources_restricted");
     expect((await pool.query("SELECT 1 FROM factory_eval_cases")).rowCount).toBe(0);
-    expect((await http(f.owner, "POST", casePath, {})).status).toBe(201);
+    expect((await http(f.owner, "POST", casePath, { reason: "Says on track", expected: { mustInclude: ["is on track"] } })).status).toBe(201);
+    // Listing the cases is gated the same way: the reason and expectations can
+    // quote source text, so the admin sees the case id only.
+    const adminList = await http(f.admin, "GET", `/factories/${f.factoryId}/eval-cases`);
+    expect(adminList.status).toBe(200);
+    expect(adminList.body.cases).toEqual([{ id: expect.any(String), restricted: true }]);
+    expect(JSON.stringify(adminList.body)).not.toContain("on track");
+    const ownerList = await http(f.owner, "GET", `/factories/${f.factoryId}/eval-cases`);
+    expect(ownerList.body.cases[0]).toMatchObject({ restricted: false, reason: "Says on track", expected: { mustInclude: ["is on track"] } });
     const adminRun = await http(f.admin, "POST", `/factories/${f.factoryId}/recipes/1/eval-runs`);
     expect(adminRun.status).toBe(403);
     expect(adminRun.body.code).toBe("sources_restricted");

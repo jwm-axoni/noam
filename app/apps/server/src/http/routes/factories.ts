@@ -377,7 +377,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       if (!(await isReviewer(s.userId, f))) {
         throw new FactoryError(403, "not_reviewer", "Only the factory owner or a vault owner/admin can do this");
       }
-      return c.json({ cases: await listEvalCases(f.id) });
+      return c.json({ cases: await listEvalCases(f.id, s.userId) });
     }),
   );
 

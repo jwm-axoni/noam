@@ -224,10 +224,19 @@ export async function saveEvalCase(input: {
   return { id, factoryId: factory.id, requestId: input.requestId, recipeVersion: r.recipe_version, reason, expected };
 }
 
-export async function listEvalCases(factoryId: string) {
+/**
+ * The saved cases, as `viewerId` may see them. A case's reason and
+ * expectations were chosen by someone who read every source behind its
+ * rejected draft and can quote that text, so each case is gated the same way
+ * saving it was: a viewer who cannot read all of those sources (or whose
+ * sources are no longer fully on record, e.g. the request was deleted) gets
+ * `{ id, restricted: true }` and nothing else.
+ */
+export async function listEvalCases(factoryId: string, viewerId: string) {
   const { rows } = await pool.query<{
     id: string;
     request_id: string | null;
+    attempt_id: string | null;
     recipe_version: number;
     inputs: Record<string, string>;
     rejected_revision: string;
@@ -236,21 +245,34 @@ export async function listEvalCases(factoryId: string) {
     created_by: string | null;
     created_at: Date;
   }>(
-    `SELECT id, request_id, recipe_version, inputs, rejected_revision, reason, expected, created_by, created_at
-       FROM factory_eval_cases WHERE factory_id = $1 ORDER BY created_at ASC, id ASC`,
+    `SELECT c.id, c.request_id, d.attempt_id, c.recipe_version, c.inputs, c.rejected_revision, c.reason,
+            c.expected, c.created_by, c.created_at
+       FROM factory_eval_cases c
+       LEFT JOIN factory_drafts d ON d.request_id = c.request_id
+      WHERE c.factory_id = $1 ORDER BY c.created_at ASC, c.id ASC`,
     [factoryId],
   );
-  return rows.map((c) => ({
-    id: c.id,
-    requestId: c.request_id,
-    recipeVersion: c.recipe_version,
-    inputs: c.inputs,
-    rejectedRevision: c.rejected_revision,
-    reason: c.reason,
-    expected: c.expected,
-    createdBy: c.created_by,
-    createdAt: new Date(c.created_at).toISOString(),
-  }));
+  const out = [];
+  for (const c of rows) {
+    const sourceIds = c.attempt_id === null ? null : (await attemptSources(c.attempt_id)).ids;
+    if (sourceIds === null || !(await canReadAllSources(viewerId, sourceIds))) {
+      out.push({ id: c.id, restricted: true as const });
+      continue;
+    }
+    out.push({
+      id: c.id,
+      restricted: false as const,
+      requestId: c.request_id,
+      recipeVersion: c.recipe_version,
+      inputs: c.inputs,
+      rejectedRevision: c.rejected_revision,
+      reason: c.reason,
+      expected: c.expected,
+      createdBy: c.created_by,
+      createdAt: new Date(c.created_at).toISOString(),
+    });
+  }
+  return out;
 }
 
 /** Dry-run a recipe version over every saved case of its factory and record the result. */
