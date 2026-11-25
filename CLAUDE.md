@@ -377,6 +377,14 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   hard-deleted folder's ancestry from `folder_tombstones` (`d.deleted_at >= n.created_at`, so a dead
   tombstone cannot claim a note created later) — without it a folder delete reaches a share-only
   member as a REVOCATION (no tombstone) instead of a deletion.
+- `http/routes/vault-reads.ts` — server stand-ins for the desktop's SQLite reads, for a client with no
+  local index: under `/api/vaults/:vaultId/` (session, any member; 401/404/403 like `graph`)
+  `notes/:docId/backlinks`, `tags`, `properties`, `properties/:key/values`, `recent`, `titles`
+  (keyset cursor), `resolve-link?name=` (path → basename → title, case-insensitive, like `index.rs`) and
+  `POST knowledge/query` (MCP `query_knowledge` input via `parseKnowledgeArgs` + `createKnowledgeQuery`).
+  Each resolves `listReadableDocsInVault` FIRST and computes every row, count and link target over it;
+  an unreadable note's backlinks are 404. Tags are frontmatter `tags` only (inline `#tags` are not
+  indexed server-side); no tasks endpoint (the server has no task index). Every list is capped.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
   `kind IN ('human','agent')`. Human rows are created by a Postgres **trigger on `member` inserts** (all

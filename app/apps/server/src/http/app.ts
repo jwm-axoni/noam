@@ -19,6 +19,7 @@ import { createShareRoutes, type ShareDeps } from "./routes/shares.js";
 import { createOrgRoutes } from "./routes/orgs.js";
 import { createParticipantRoutes } from "./routes/participants.js";
 import { graphRoutes } from "./routes/graph.js";
+import { vaultReadRoutes } from "./routes/vault-reads.js";
 import { createMcpRoutes } from "./routes/mcp.js";
 import { createRepairRoutes } from "./routes/repair.js";
 import { createVersionRoutes } from "./routes/versions.js";
@@ -261,6 +262,7 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createParticipantRoutes({ onAclChanged: deps.onAclChanged }));
   app.route("/api", createBillingRoutes({ provider: billingProvider }));
   app.route("/api", graphRoutes);
+  app.route("/api", vaultReadRoutes);
   app.route(
     "/api",
     createMcpRoutes({

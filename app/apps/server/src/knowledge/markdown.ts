@@ -359,3 +359,44 @@ export function parseKnowledgeMarkdown(
   }
   return projection;
 }
+
+/**
+ * The first scalar value of one top-level frontmatter key as text, or null.
+ * Read-only helper for callers that need a single `noam_*` key (which
+ * `parseKnowledgeMarkdown` deliberately does not project), e.g. `noam_kind`.
+ */
+export function frontmatterText(markdown: string, key: string): string | null {
+  const entry = entries(markdown).find((candidate) => candidate.key === key);
+  if (!entry) return null;
+  const parsed = scalar(entry.values[0] ?? "");
+  if (!parsed) return null;
+  const text = typeof parsed.value === "string" ? parsed.value : String(parsed.value);
+  return text === "" ? null : text;
+}
+
+/** The plain YAML 1.2 core-schema null tokens serde_yaml resolves to null. */
+const YAML_NULL = /^(?:~|null|Null|NULL)$/;
+
+/**
+ * Every top-level frontmatter key, RAW (no catalog mapping, `noam_*` included),
+ * with its non-empty scalar values as text, list members flattened. The shape
+ * the desktop's `list_property_keys` / `list_property_values` read from its own
+ * frontmatter JSON; `parseKnowledgeMarkdown` is not that, because it keys rows
+ * by catalog id and drops `noam_*`.
+ */
+export function frontmatterEntries(markdown: string): Array<{ key: string; values: string[] }> {
+  return entries(markdown).map(({ key, values }) => ({
+    key,
+    values: values.flatMap((raw) => {
+      // An UNQUOTED YAML null (`null`/`Null`/`NULL`/`~`, or empty) is not a
+      // value: serde_yaml reads it as `Value::Null`, which Rust
+      // `scalar_to_string` skips. The key itself still counts. A quoted
+      // `"null"` / `'~'` is a string there and stays a value here.
+      if (YAML_NULL.test(stripComment(raw).trim())) return [];
+      const parsed = scalar(raw);
+      if (!parsed) return [];
+      const text = typeof parsed.value === "string" ? parsed.value.trim() : String(parsed.value);
+      return text === "" ? [] : [text];
+    }),
+  }));
+}
