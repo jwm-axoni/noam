@@ -11,6 +11,7 @@
 import type { Extension } from "@codemirror/state";
 import type { MarkdownConfig } from "@lezer/markdown";
 import { callouts } from "./callout";
+import { columns } from "./columns";
 import { ofmComment } from "./comment";
 import { hashtagPills, ofmHashtag } from "./hashtag";
 import { ofmHighlight } from "./highlight";
@@ -18,9 +19,10 @@ import { mentionPills, ofmMention } from "./mention";
 
 export const ofmMarkdown: MarkdownConfig[] = [ofmHighlight, ofmComment, ofmHashtag, ofmMention];
 
-export const ofmDecorations: Extension[] = [callouts, hashtagPills, mentionPills];
+export const ofmDecorations: Extension[] = [callouts, ...columns, hashtagPills, mentionPills];
 
 export { CALLOUT_RE } from "./callout";
+export { parseColumnBlocks, type ColumnsBlock } from "./columns";
 export { parseMention, type Mention } from "./mention";
 export { tagCompletions, type TagSuggestion } from "./hashtag";
 export { hashtagTag, highlightTag } from "./tags";

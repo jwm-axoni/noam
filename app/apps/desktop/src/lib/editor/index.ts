@@ -37,7 +37,7 @@ import { tableAtomicRanges } from "./table/atomic";
 import { tripleClickLine } from "./selection";
 import { revealState } from "./reveal";
 import { touchCaret } from "./touchCaret";
-import { slashCompletions } from "./slash";
+import { slashCompletions, slashOptionClass } from "./slash";
 import { checkboxes, taskKeymap } from "./tasks";
 import { editorTheme, markdownHighlight } from "./theme";
 import { viewMode as viewModeFacet, type ViewMode } from "./viewMode";
@@ -248,6 +248,8 @@ export function baseExtensions(opts: CreateEditorOptions): Extension[] {
     // holding a removed StateField. Sources and custom apply callbacks reject
     // read-only states; Editor closes any open tooltip before entering Reading.
     autocompletion({
+      // "/" options get the icon tile + two-line row; other menus keep theirs.
+      optionClass: slashOptionClass,
       override: [
         slashCompletions,
         wikilinkCompletions({ getTitles: opts.getTitles, onNavigate: opts.onNavigate }),
