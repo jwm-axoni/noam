@@ -578,14 +578,15 @@ export async function mcpReadEgress(
   const dest = readDestination(auth);
   if (auth.kind === "service") {
     const decision = await egressCheck(principal, [...managed.keys()], dest, { action: "read", tool, db });
-    if (!decision.allowed) throw new EgressBlockedError(decision.reason, { docIds: decision.managedDocIds });
+    // Bare: the refused doc ids are in the audit row, not in the answer.
+    if (!decision.allowed) throw new EgressBlockedError(decision.reason);
     if (auth.tool) {
       const t = await egressCheck(principal, [...managed.keys()], { type: "tool", name: auth.tool }, {
         action: "read",
         tool,
         db,
       });
-      if (!t.allowed) throw new EgressBlockedError(t.reason, { docIds: t.managedDocIds });
+      if (!t.allowed) throw new EgressBlockedError(t.reason);
     }
   } else {
     await recordEgress(
@@ -653,20 +654,33 @@ export async function mcpFilterFolders(
   db: Queryable = defaultPool,
 ): Promise<Set<string>> {
   if (auth.kind !== "service" || folderIds.size === 0) return folderIds;
+  const rootsOf = await managedRootsOfFolders(vaultId, folderIds, db);
+  if (rootsOf.size === 0) return folderIds;
+  const withheld = await withholdForModel(auth, rootsOf, tool, db, "folders");
+  if (withheld.size === 0) return folderIds;
+  return new Set([...folderIds].filter((id) => !withheld.has(id)));
+}
+
+/** For each folder of `vaultId` in `folderIds` the managed folders on its chain (inclusive); unmanaged absent. */
+async function managedRootsOfFolders(
+  vaultId: string,
+  folderIds: Iterable<string>,
+  db: Queryable,
+): Promise<Map<string, string[]>> {
+  const rootsOf = new Map<string, string[]>();
   const { rows: marked } = await db.query<{ folder_id: string }>(
     `SELECT m.folder_id FROM managed_folders m JOIN folders f ON f.id = m.folder_id
       WHERE f.vault_id = $1`,
     [vaultId],
   );
-  if (marked.length === 0) return folderIds;
+  if (marked.length === 0) return rootsOf;
   const markedSet = new Set(marked.map((m) => m.folder_id));
   const { rows: folders } = await db.query<{ id: string; parent_id: string | null }>(
     "SELECT id, parent_id FROM folders WHERE vault_id = $1",
     [vaultId],
   );
   const parent = new Map(folders.map((f) => [f.id, f.parent_id]));
-  const rootsOf = new Map<string, string[]>();
-  for (const id of folderIds) {
+  for (const id of new Set(folderIds)) {
     const acc: string[] = [];
     const seen = new Set<string>();
     let cur: string | null = id;
@@ -677,9 +691,7 @@ export async function mcpFilterFolders(
     }
     if (acc.length > 0) rootsOf.set(id, acc);
   }
-  const withheld = await withholdForModel(auth, rootsOf, tool, db, "folders");
-  if (withheld.size === 0) return folderIds;
-  return new Set([...folderIds].filter((id) => !withheld.has(id)));
+  return rootsOf;
 }
 
 /**
@@ -824,7 +836,9 @@ export async function mcpWriteCheck(
       },
       db,
     );
-    throw new EgressBlockedError("managed_taint", { managedFolderIds: outside });
+    // Bare: the tainted spaces' ids are in the audit row only. A sibling token
+    // of the same identity shares this run and may not be approved for them.
+    throw new EgressBlockedError("managed_taint");
   }
   const destRoots = [...(await managedRows(db, [...destChain])).keys()];
   if (destRoots.length > 0) {
@@ -870,6 +884,37 @@ export async function mcpRecordReturned(
     db,
   );
   await touchTaint(auth, [...managed.values()].flat(), db);
+}
+
+/**
+ * {@link mcpRecordReturned} for FOLDERS a listing returned (`list_folders`):
+ * a managed folder's name and path are managed content, so returning one (or
+ * a folder inside one) is an allowed egress that taints the run.
+ */
+export async function mcpRecordReturnedFolders(
+  auth: McpAuth,
+  vaultId: string,
+  folderIds: string[],
+  tool: string,
+  db: Queryable = defaultPool,
+): Promise<void> {
+  if (folderIds.length === 0) return;
+  const rootsOf = await managedRootsOfFolders(vaultId, folderIds, db);
+  if (rootsOf.size === 0) return;
+  const roots = [...new Set([...rootsOf.values()].flat())];
+  await recordEgress(
+    {
+      principal: { kind: "mcp", auth },
+      action: "read",
+      destination: destinationString(readDestination(auth)),
+      docIds: [],
+      managedFolderIds: [...new Set([...roots, ...rootsOf.keys()])],
+      outcome: "allowed",
+      tool,
+    },
+    db,
+  );
+  await touchTaint(auth, roots, db);
 }
 
 // ── public serving ──────────────────────────────────────────────────────────

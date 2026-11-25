@@ -521,8 +521,12 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `{ error, reason }` only, no ids, titles, revisions or byte counts, with one refused audit row;
   search/list/query drop those docs, `list_folders` drops managed folders and
   their subfolders, and `list_blocks` returns a managed embed target as `{kind:"embed", restricted:true}`
-  (one refused audit row each). **Run taint** (`egress_taint`): any MCP credential that reads, searches,
-  queries or writes managed content taints its run key (the token id; `service:<identity id>` for every
+  (one refused audit row each). Create and move tools run that check first (`servicePlacementCheck` in
+  `mcp/service.ts`: the named `folderId`/`parentId` and every existing folder along the requested path),
+  so path resolution never echoes a managed path or says which managed subfolders exist; approval,
+  read and `managed_taint` refusals are all bare `{ error, reason }` (ids go to the audit row only). **Run taint** (`egress_taint`): any MCP credential that reads, searches,
+  queries, lists (`list_notes`, `list_folders`, a resolved `list_blocks` embed) or writes managed
+  content taints its run key (the token id; `service:<identity id>` for every
   `svc_` token of one identity; `user:<id>` for OAuth) for `EGRESS_RUN_WINDOW_MINUTES` after the last
   touch; meanwhile every MCP write must land inside EVERY tainted space (`managed_taint`), and that
   includes every `move_note`/`move_folder`, a rename or retitle in place too (destination = the

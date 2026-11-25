@@ -27,6 +27,7 @@ import {
 import {
   TreeOpError,
   deleteFolderCascade,
+  dirname,
   findFolder,
   findNote,
   folderIsEmpty,
@@ -55,6 +56,7 @@ import {
   mcpReadEgress,
   mcpServiceApprovalCheck,
   mcpRecordReturned,
+  mcpRecordReturnedFolders,
   mcpWithheldDocs,
   mcpWriteCheck,
 } from "../egress/policy.js";
@@ -158,6 +160,44 @@ async function egressGate<T>(fn: () => Promise<T>): Promise<T> {
     }
     throw err;
   }
+}
+
+/**
+ * The approval of {@link mcpServiceApprovalCheck} for a service token BEFORE a
+ * create or move resolves where it lands. Resolving answers too: a folder id's
+ * stored path comes back in "is not inside folder ...", and "No folder at ..."
+ * says which managed subfolders exist. So the named folder (`folderId` /
+ * `parentId`, when it is in this vault) and every existing folder along
+ * `dirname(path)` are judged first, and an unapproved token gets the same bare
+ * refusal for "HR/Comp 2027/x.md" as for "HR/Nope 2027/x.md". Anyone but a
+ * service token passes untouched; the resolved location is judged again after.
+ */
+async function servicePlacementCheck(
+  auth: McpAuth,
+  vaultId: string,
+  target: { path?: string; folderId?: string | null },
+  tool: string,
+  action: "write" | "move",
+): Promise<void> {
+  if (auth.kind !== "service") return;
+  const folderIds: string[] = [];
+  if (target.folderId != null) {
+    const named = await findFolder(pool, target.folderId);
+    if (named && named.vault_id === vaultId) folderIds.push(named.id);
+  }
+  if (typeof target.path === "string") {
+    const prefixes: string[] = [];
+    for (let dir = dirname(target.path); dir !== ""; dir = dirname(dir)) prefixes.push(dir.toLowerCase());
+    if (prefixes.length > 0) {
+      const { rows } = await pool.query<{ id: string }>(
+        "SELECT id FROM folders WHERE vault_id = $1 AND lower(path) = ANY($2::text[])",
+        [vaultId, prefixes],
+      );
+      for (const r of rows) folderIds.push(r.id);
+    }
+  }
+  if (folderIds.length === 0) return;
+  await egressGate(() => mcpServiceApprovalCheck(auth, { folderIds }, tool, action));
 }
 
 /**
@@ -287,14 +327,16 @@ export async function listFolders(ctx: McpContext, vaultId: string) {
     new Set(rows.filter((r) => visible.has(r.id)).map((r) => r.id)),
     "list_folders",
   );
-  return rows
-    .filter((r) => allowed.has(r.id))
-    .map((r) => ({
-      folderId: r.id,
-      parentId: r.parent_id,
-      name: r.name,
-      path: r.path,
-    }));
+  const out = rows.filter((r) => allowed.has(r.id));
+  // A managed folder's name and path went out: that taints the run, like a
+  // search hit (`mcpRecordReturned`).
+  await mcpRecordReturnedFolders(ctx.auth, vaultId, out.map((r) => r.id), "list_folders");
+  return out.map((r) => ({
+    folderId: r.id,
+    parentId: r.parent_id,
+    name: r.name,
+    path: r.path,
+  }));
 }
 
 /**
@@ -329,6 +371,13 @@ export async function createFolder(
   // `path` is authoritative; `parentId` must be the folder at its dirname or is
   // resolved from it. Done before the permission check so the check judges the
   // real parent (see `resolveParentFolder`).
+  await servicePlacementCheck(
+    ctx.auth,
+    input.vaultId,
+    { path: input.path, folderId: input.parentId },
+    "create_folder",
+    "write",
+  );
   let parentId: string | null;
   let storedPath: string;
   try {
@@ -483,6 +532,14 @@ export async function moveFolderTool(
   // applying that here would make moving to the root admin-only over MCP while
   // HTTP allows it for the same user (it short-circuits on null the same way).
   const moveInput = { path: input.path, name: input.name, parentId: input.parentId };
+  // The destination named in the input, before planning names it back.
+  await servicePlacementCheck(
+    ctx.auth,
+    folder.vault_id,
+    { path: input.path, folderId: input.parentId },
+    "move_folder",
+    "move",
+  );
   // Judge the RESOLVED destination: a `path`-only move is a re-parent too.
   let plan;
   try {
@@ -560,6 +617,13 @@ export async function moveNoteTool(
   // Judge the RESOLVED destination: `relPath` alone can move the note to another
   // folder or out to the root, and both gates below must see that.
   const row = (await findNote(pool, input.docId))!;
+  await servicePlacementCheck(
+    ctx.auth,
+    note.vault_id,
+    { path: input.relPath, folderId: input.folderId },
+    "move_note",
+    "move",
+  );
   let plan;
   try {
     plan = await planNoteMove(pool, row, moveInput);
@@ -680,7 +744,10 @@ export async function listNotes(
     new Set(out.map((n) => n.docId)),
     "list_notes",
   );
-  return out.filter((n) => allowed.has(n.docId));
+  const listed = out.filter((n) => allowed.has(n.docId));
+  // Managed titles and paths went out: that taints the run (`mcpRecordReturned`).
+  await mcpRecordReturned(ctx.auth, listed.map((n) => n.docId), "list_notes");
+  return listed;
 }
 
 /** Locate a live note + confirm it's in scope. Throws McpToolError otherwise. */
@@ -791,6 +858,13 @@ export async function createNote(
   // (the 2026-08-27 phantom-root-folder: `folderId` of `Team/BenAI/…/Daily`,
   // `relPath` without the `Team/`) is told so instead of writing a row every
   // client renders at the root while the root-freeze latch sees a parent.
+  await servicePlacementCheck(
+    ctx.auth,
+    input.vaultId,
+    { path: input.relPath, folderId: input.folderId },
+    "create_note",
+    "write",
+  );
   let folderId: string | null;
   let storedRelPath: string;
   try {
@@ -1369,11 +1443,14 @@ export async function listBlocks(ctx: McpContext, docId: string) {
   const scope: EmbedScope = { auth: ctx.auth, vaultId: note.vault_id };
   let budget = LIST_BLOCKS_EMBED_CAP;
   let truncated = false;
+  const embeddedNotes: string[] = [];
   for (const [index, b] of parsed.blocks.entries()) {
     const embeds = blockEmbeds(b);
     const refs: ResolvedRef[] = [];
     for (const e of embeds.slice(0, Math.max(0, budget))) {
-      refs.push(await resolveEmbed(scope, note.rel_path, e));
+      const ref = await resolveEmbed(scope, note.rel_path, e);
+      if (ref.kind === "note") embeddedNotes.push(ref.docId);
+      refs.push(ref);
     }
     const unresolved = embeds.length - refs.length;
     budget -= refs.length;
@@ -1391,6 +1468,9 @@ export async function listBlocks(ctx: McpContext, docId: string) {
       ...(unresolved > 0 ? { unresolvedEmbeds: unresolved } : {}),
     });
   }
+  // A resolved embed returns the target's id, title and path: a managed one
+  // taints the run, like a search hit.
+  await mcpRecordReturned(ctx.auth, embeddedNotes, "list_blocks");
   return {
     docId,
     vaultId: note.vault_id,

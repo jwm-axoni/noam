@@ -7,6 +7,7 @@ import { pool } from "../src/db/pool.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
+import { createMcpToken } from "../src/mcp/tokens.js";
 import {
   sealVault,
   seedFolder,
@@ -450,9 +451,9 @@ describe("S3c fix round 2: an unapproved model touches no managed doc or folder"
     expect(byText.text).toBe(missing.text);
     const block = await mcp(bot.token, "edit_block", { docId: f.hrNote, blockId: "x1", op: "delete" });
     expectBareRefusal(block, f);
-    // A read refusal echoes the doc id the caller named (and nothing else).
+    // A read refusal is bare too (fix round 3 dropped the echoed doc id).
     const listed = await mcp(bot.token, "list_blocks", { docId: f.hrNote });
-    expect(listed.data).toEqual({ ...refused(), docIds: [f.hrNote] });
+    expect(listed.data).toEqual(refused());
     expect(rec.docWriter.store.get(f.hrNote)).toBe(HR_BODY);
     const tools = (await refusals(f.org)).map((r) => r.tool);
     expect(tools).toEqual(expect.arrayContaining(["anchor_block", "edit_block", "list_blocks"]));
@@ -572,5 +573,194 @@ describe("S3c fix round 2: an unapproved model touches no managed doc or folder"
     expect(s.isError, s.text).toBe(false);
     const mv = await mcp(other.token, "move_note", { docId: f.salesNote, relPath: "Sales/Pipeline 2.md" });
     expect(mv.isError, mv.text).toBe(false);
+  });
+});
+
+/**
+ * Fix round 3:
+ *  - D1: a `managed_taint` refusal named the tainted spaces' folder ids, and
+ *    the run is per identity, so a sibling token with an unapproved model
+ *    learned them;
+ *  - D2: create/move resolved the location BEFORE the service approval check,
+ *    so "is not inside folder <stored path>" repeated a managed path for a
+ *    managed `folderId`/`parentId`, and "No folder at ..." vs a refusal told
+ *    which managed subfolders exist;
+ *  - Codex P1: `list_notes`, `list_folders` and resolved `list_blocks` embeds
+ *    returned managed titles and paths without tainting the run;
+ *  - read refusals echoed `docIds`.
+ */
+describe("S3c fix round 3", () => {
+  beforeEach(async () => {
+    await resetDb();
+    rec.reset();
+  });
+
+  const bare = (reason = "model_not_approved") => ({ error: "egress_blocked", reason });
+
+  it("a managed_taint refusal carries no folder ids (they stay in the audit row)", async () => {
+    const f = await base();
+    await manageHr(f);
+    const hrSub = await seedFolder(f.vault, f.hrFolder, "Comp 2027", "HR/Comp 2027");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${hrSub}`, {})).status).toBe(200);
+    const bands = await seedNote(f.vault, hrSub, "HR/Comp 2027/Bands.md");
+    await persistBody(bands, "# Bands\n\nL5 is 100k.\n");
+    const bot = await hrBot(f);
+    const sibling = await mintToken(f, bot.id, "unapproved-model");
+    expect((await mcp(bot.token, "read_note", { docId: bands })).isError).toBe(false);
+
+    for (const token of [sibling, bot.token]) {
+      const r = await mcp(token, "create_note", { vaultId: f.vault, relPath: "Sales/x.md" });
+      expect(r.isError).toBe(true);
+      expect(r.data).toEqual(bare("managed_taint"));
+      for (const s of [JSON.stringify(r.data), r.text]) {
+        expect(s).not.toContain(f.hrFolder);
+        expect(s).not.toContain(hrSub);
+      }
+    }
+    const { rows } = await pool.query<{ managed_folder_ids: string[] }>(
+      `SELECT managed_folder_ids FROM egress_audit
+        WHERE org_id = $1 AND outcome = 'refused' AND reason = 'managed_taint'`,
+      [f.org],
+    );
+    expect(rows).toHaveLength(2);
+    for (const r of rows) expect([...r.managed_folder_ids].sort()).toEqual([f.hrFolder, hrSub].sort());
+  });
+
+  it("an unapproved token gets one bare refusal for an existing and a missing managed subpath, and no path for a managed folder id", async () => {
+    const f = await base();
+    await manageHr(f);
+    const hrSub = await seedFolder(f.vault, f.hrFolder, "Comp 2027", "HR/Comp 2027");
+    const salesSub = await seedFolder(f.vault, f.salesFolder, "Sub", "Sales/Sub");
+    const bot = await hrBot(f, "unapproved-model");
+    const same = async (tool: string, a: Record<string, unknown>, b: Record<string, unknown>) => {
+      const hit = await mcp(bot.token, tool, a);
+      const miss = await mcp(bot.token, tool, b);
+      expect(hit.data, `${tool} existing`).toEqual(bare());
+      expect(miss.text, `${tool}: existing vs missing`).toBe(hit.text);
+      expect(JSON.stringify(miss.data)).toBe(JSON.stringify(hit.data));
+    };
+    await same(
+      "create_note",
+      { vaultId: f.vault, relPath: "HR/Comp 2027/x.md" },
+      { vaultId: f.vault, relPath: "HR/Nope 2027/x.md" },
+    );
+    await same(
+      "create_folder",
+      { vaultId: f.vault, name: "x", path: "HR/Comp 2027/x" },
+      { vaultId: f.vault, name: "x", path: "HR/Nope 2027/x" },
+    );
+    await same(
+      "move_note",
+      { docId: f.salesNote, relPath: "HR/Comp 2027/x.md" },
+      { docId: f.salesNote, relPath: "HR/Nope 2027/x.md" },
+    );
+    await same(
+      "move_folder",
+      { folderId: salesSub, path: "HR/Comp 2027/S" },
+      { folderId: salesSub, path: "HR/Nope 2027/S" },
+    );
+
+    // A managed folder id with a path outside it: no stored path, no id back.
+    const byId = [
+      await mcp(bot.token, "create_note", { vaultId: f.vault, relPath: "x.md", folderId: hrSub }),
+      await mcp(bot.token, "create_folder", { vaultId: f.vault, name: "x", path: "x", parentId: hrSub }),
+      await mcp(bot.token, "move_note", { docId: f.salesNote, relPath: "Sales/x.md", folderId: hrSub }),
+      await mcp(bot.token, "move_folder", { folderId: salesSub, path: "x", parentId: hrSub }),
+    ];
+    for (const r of byId) {
+      expect(r.isError).toBe(true);
+      expect(r.data).toEqual(bare());
+      for (const s of [JSON.stringify(r.data), r.text]) {
+        expect(s).not.toMatch(/HR|Comp 2027/);
+        expect(s).not.toContain(hrSub);
+        expect(s).not.toContain(f.hrFolder);
+      }
+    }
+    const { rows: notes } = await pool.query("SELECT rel_path FROM notes ORDER BY rel_path");
+    expect(notes.map((n) => n.rel_path)).toEqual(["HR/Policy.md", "Sales/Pipeline.md"]);
+    const { rows: folders } = await pool.query("SELECT path FROM folders ORDER BY path");
+    expect(folders.map((r) => r.path)).toEqual(["HR", "HR/Comp 2027", "Sales", "Sales/Sub"]);
+  });
+
+  it("controls: an approved service token and a plain user token resolve exactly as before", async () => {
+    const f = await base();
+    await manageHr(f);
+    const hrSub = await seedFolder(f.vault, f.hrFolder, "Comp 2027", "HR/Comp 2027");
+    const ok = await hrBot(f);
+    const missing = await mcp(ok.token, "create_note", { vaultId: f.vault, relPath: "HR/Nope 2027/x.md" });
+    expect(missing.isError).toBe(true);
+    expect(missing.text).toContain('No folder at "HR/Nope 2027"');
+    const mismatch = await mcp(ok.token, "create_note", { vaultId: f.vault, relPath: "x.md", folderId: hrSub });
+    expect(mismatch.text).toContain('is not inside folder "HR/Comp 2027"');
+    const created = await mcp(ok.token, "create_note", { vaultId: f.vault, relPath: "HR/Comp 2027/x.md" });
+    expect(created.isError, created.text).toBe(false);
+    const folder = await mcp(ok.token, "create_folder", { vaultId: f.vault, name: "y", path: "HR/Comp 2027/y" });
+    expect(folder.isError, folder.text).toBe(false);
+
+    const user = (await createMcpToken({ userId: f.hrMember.userId, organizationId: f.org }, "user run")).token;
+    const uMissing = await mcp(user, "create_note", { vaultId: f.vault, relPath: "HR/Nope 2027/x.md" });
+    expect(uMissing.text).toContain('No folder at "HR/Nope 2027"');
+    const uMismatch = await mcp(user, "create_folder", { vaultId: f.vault, name: "x", path: "x", parentId: hrSub });
+    expect(uMismatch.text).toContain('is not inside its parent "HR/Comp 2027"');
+    const uCreated = await mcp(user, "create_note", { vaultId: f.vault, relPath: "HR/Comp 2027/z.md" });
+    expect(uCreated.isError, uCreated.text).toBe(false);
+  });
+
+  it("list_notes, list_folders and a resolved list_blocks embed taint an allowed run", async () => {
+    const f = await base();
+    await manageHr(f);
+    await pool.query("UPDATE notes SET title = 'Salary bands' WHERE id = $1", [f.hrNote]);
+    await persistBody(f.salesNote, "# Pipeline\n\n![[HR/Policy]]\n");
+
+    const a = await hrBot(f, "approved-model", "lister");
+    const notes = await mcp(a.token, "list_notes", { vaultId: f.vault });
+    const title = notes.data.results.find((n: any) => n.docId === f.hrNote)?.title;
+    expect(title).toBe("Salary bands");
+    const w1 = await mcp(a.token, "create_note", { vaultId: f.vault, relPath: `Sales/${title}.md` });
+    expect(w1.data).toEqual(bare("managed_taint"));
+
+    const b = await hrBot(f, "approved-model", "folder lister");
+    const folders = await mcp(b.token, "list_folders", { vaultId: f.vault });
+    expect(JSON.stringify(folders.data)).toContain(f.hrFolder);
+    const w2 = await mcp(b.token, "create_note", { vaultId: f.vault, relPath: "Sales/HR.md" });
+    expect(w2.data).toEqual(bare("managed_taint"));
+
+    const c = await hrBot(f, "approved-model", "block lister");
+    const lb = await mcp(c.token, "list_blocks", { docId: f.salesNote });
+    expect(JSON.stringify(lb.data)).toContain(f.hrNote);
+    const w3 = await mcp(c.token, "create_note", { vaultId: f.vault, relPath: "Sales/Salary bands.md" });
+    expect(w3.data).toEqual(bare("managed_taint"));
+
+    const { rows } = await pool.query("SELECT 1 FROM notes WHERE rel_path LIKE 'Sales/%' AND rel_path <> 'Sales/Pipeline.md'");
+    expect(rows).toHaveLength(0);
+    const { rows: allowed } = await pool.query<{ tool: string }>(
+      "SELECT tool FROM egress_audit WHERE org_id = $1 AND outcome = 'allowed' AND action = 'read'",
+      [f.org],
+    );
+    expect(allowed.map((r) => r.tool)).toEqual(expect.arrayContaining(["list_notes", "list_folders", "list_blocks"]));
+
+    // Control: an untainted identity still creates that note in Sales.
+    const d = await hrBot(f, "approved-model", "fresh");
+    const w4 = await mcp(d.token, "create_note", { vaultId: f.vault, relPath: "Sales/Salary bands.md" });
+    expect(w4.isError, w4.text).toBe(false);
+  });
+
+  it("read refusals are bare: no docIds", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f, "unapproved-model");
+    for (const tool of ["read_note", "read_approved_note", "list_blocks"]) {
+      const r = await mcp(bot.token, tool, { docId: f.hrNote });
+      expect(r.isError, tool).toBe(true);
+      expect(r.data, tool).toEqual(bare());
+      expect(r.text).not.toContain(f.hrNote);
+    }
+    const minted = await req(f.owner, "POST", `/api/orgs/${f.org}/service-identities/${bot.id}/tokens`, {
+      model: "approved-model",
+      tool: "unlisted-tool",
+    });
+    const token = ((await minted.json()) as { token: string }).token;
+    const t = await mcp(token, "read_note", { docId: f.hrNote });
+    expect(t.data).toEqual(bare("tool_not_approved"));
   });
 });
