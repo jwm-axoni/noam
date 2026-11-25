@@ -1,5 +1,5 @@
 import { posix } from "node:path";
-import { resolveImagePath } from "./model.js";
+import { fenceStep, resolveImagePath, type Fence } from "./model.js";
 import { stampLine, stampParts, type ExportStamp } from "./stamp.js";
 
 /**
@@ -56,14 +56,13 @@ function target(src: string, notePath: string, dir: string, links: Map<string, s
  */
 export function relinkImages(md: string, notePath: string, archivePath: string, links: Map<string, string>): string {
   const dir = posix.dirname(archivePath);
-  let fence: string | null = null;
+  let fence: Fence = null;
   return md
     .split("\n")
     .map((line) => {
-      const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-      if (f) {
-        if (fence === null) fence = f[1][0];
-        else if (f[1][0] === fence) fence = null;
+      const step = fenceStep(line, fence);
+      if (step.marker) {
+        fence = step.fence;
         return line;
       }
       if (fence !== null) return line;

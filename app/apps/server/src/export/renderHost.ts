@@ -44,6 +44,8 @@ export class ExportRenderError extends Error {
 
 type Pending = { resolve: (r: RenderReply) => void; reject: (e: Error) => void };
 
+type WithoutId<T> = T extends unknown ? Omit<T, "id"> : never;
+
 type RenderArgs = Omit<Extract<RenderRequest, { op: "render" }>, "id" | "op">;
 
 /**
@@ -92,7 +94,7 @@ export class RenderHost {
     void this.worker.terminate();
   }
 
-  private call(msg: Omit<RenderRequest, "id">, transfer: ArrayBuffer[] = []): Promise<RenderReply> {
+  private call(msg: WithoutId<RenderRequest>, transfer: ArrayBuffer[] = []): Promise<RenderReply> {
     if (this.dead) return Promise.reject(this.dead);
     const id = this.next++;
     return new Promise<RenderReply>((resolve, reject) => {
@@ -112,6 +114,17 @@ export class RenderHost {
 
   async render(args: RenderArgs): Promise<Buffer> {
     const r = await this.call({ op: "render", ...args });
+    if (!("data" in r)) throw new ExportRenderError("export_failed", "Unexpected renderer reply");
+    return Buffer.from(r.data.buffer, r.data.byteOffset, r.data.byteLength);
+  }
+
+  /** Build the .zip in the worker (the bytes are copied over, never transferred). */
+  async zip(files: { name: string; data: Buffer }[], at: Date): Promise<Buffer> {
+    const r = await this.call({
+      op: "zip",
+      files: files.map((f) => [f.name, new Uint8Array(f.data.buffer, f.data.byteOffset, f.data.byteLength)]),
+      at: at.getTime(),
+    });
     if (!("data" in r)) throw new ExportRenderError("export_failed", "Unexpected renderer reply");
     return Buffer.from(r.data.buffer, r.data.byteOffset, r.data.byteLength);
   }

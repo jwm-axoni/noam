@@ -4,6 +4,7 @@ import { renderDocx } from "./docx.js";
 import { renderPdf } from "./pdf.js";
 import { relinkImages, stampMarkdown } from "./markdown.js";
 import type { ExportStamp } from "./stamp.js";
+import { writeZip } from "./zip.js";
 
 /**
  * The CPU half of an export, off the main thread. Parsing Markdown and laying
@@ -29,7 +30,8 @@ export type RenderRequest =
       /** Markdown only: the page's path inside the archive, and vault path -> archive path. */
       archivePath: string;
       links: [string, string][];
-    };
+    }
+  | { id: number; op: "zip"; files: [string, Uint8Array][]; at: number };
 
 export type RenderReply =
   | { id: number; ok: true; blocks: Block[]; images: string[] }
@@ -40,6 +42,12 @@ async function handle(msg: RenderRequest): Promise<RenderReply> {
   if (msg.op === "parse") {
     const blocks = parsePage(msg.text, msg.relPath);
     return { id: msg.id, ok: true, blocks, images: imagePaths(blocks) };
+  }
+  if (msg.op === "zip") {
+    // Deflating a few hundred MB is seconds of CPU: it stays off the event loop too.
+    const files = msg.files.map(([name, v]) => ({ name, data: Buffer.from(v.buffer, v.byteOffset, v.byteLength) }));
+    const zip = writeZip(files, new Date(msg.at));
+    return { id: msg.id, ok: true, data: new Uint8Array(zip.buffer, zip.byteOffset, zip.byteLength) };
   }
   const images = new Map(msg.images.map(([k, v]) => [k, Buffer.from(v.buffer, v.byteOffset, v.byteLength)]));
   let data: Buffer;

@@ -43,18 +43,37 @@ export type Block =
 
 const SAFE_LINK_RE = /^(https?:\/\/|mailto:)/i;
 
+/** An open code fence: its character and length. */
+export type Fence = { ch: string; len: number } | null;
+
+/**
+ * Track fenced code one line at a time (CommonMark): a fence opens with 3+
+ * backticks or tildes, and only a line of the SAME character, at least as
+ * long and with nothing after it, closes it. Returns the state after `line`
+ * and whether the line was a fence line.
+ */
+export function fenceStep(line: string, fence: Fence): { fence: Fence; marker: boolean } {
+  const f = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+  if (!f) return { fence, marker: false };
+  const run = f[1];
+  if (fence === null) return { fence: { ch: run[0], len: run.length }, marker: true };
+  if (run[0] === fence.ch && run.length >= fence.len && f[2].trim() === "") return { fence: null, marker: true };
+  return { fence, marker: false };
+}
+
 /** Remove `%%comments%%` (inline or spanning lines), outside fenced code. */
 export function stripComments(md: string): string {
   const out: string[] = [];
-  let fence: string | null = null;
+  let fence: Fence = null;
   let inComment = false;
   for (const line of md.split("\n")) {
-    const f = /^\s{0,3}(`{3,}|~{3,})/.exec(line);
-    if (!inComment && f) {
-      if (fence === null) fence = f[1][0];
-      else if (f[1][0] === fence) fence = null;
-      out.push(line);
-      continue;
+    if (!inComment) {
+      const step = fenceStep(line, fence);
+      if (step.marker) {
+        fence = step.fence;
+        out.push(line);
+        continue;
+      }
     }
     if (fence !== null) {
       out.push(line);

@@ -29,6 +29,16 @@ describe("export model", () => {
     ]);
   });
 
+  it("a shorter or different fence inside a fence does not close it", () => {
+    const md = "````\n```\n%% kept in code %%\n````\n%% hidden %%\nafter";
+    expect(stripComments(md)).toBe("````\n```\n%% kept in code %%\n````\nafter");
+    // A closing run with text after it is not a close either.
+    expect(stripComments("```\n``` x\n%%c%%\n```\n%%d%%")).toBe("```\n``` x\n%%c%%\n```");
+    expect(relinkImages("````\n```\n![a](/x.png)\n````\n![b](/x.png)", "HR/p.md", "HR/p.md", new Map([["x.png", "x.png"]]))).toBe(
+      "````\n```\n![a](/x.png)\n````\n![b](<../x.png>)",
+    );
+  });
+
   it("links only http(s)/mailto, wikilinks show their alias, raw HTML stays text", () => {
     const [p] = parsePage("[a](https://x.y) [b](javascript:alert(1)) [[Target|Shown]] <b>hi</b>");
     expect(p).toEqual({

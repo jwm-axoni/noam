@@ -3,7 +3,7 @@ import { pool as defaultPool } from "../db/pool.js";
 import { canReadAttachment } from "../permissions/http-gates.js";
 import { RenderHost, withRenderSlot } from "./renderHost.js";
 import { stampFor, type ExportStamp } from "./stamp.js";
-import { writeZip, type ZipFile } from "./zip.js";
+import type { ZipFile } from "./zip.js";
 
 type Queryable = Pick<pg.Pool, "query">;
 
@@ -264,7 +264,7 @@ export async function exportPage(page: ExportPage, opts: ExportOptions, db: Quer
       // links written for it resolve against the copies next to it.
       const files: ZipFile[] = [{ name: pagePath, data }];
       for (const [rel, bytes] of images) files.push({ name: job.imageNames.get(rel)!, data: bytes });
-      return { filename: `${title}.zip`, contentType: ZIP_MIME, data: writeZip(files, opts.now) };
+      return { filename: `${title}.zip`, contentType: ZIP_MIME, data: await job.host.zip(files, opts.now ?? new Date()) };
     }
     return { filename: `${title}.${opts.format}`, contentType: MIME[opts.format], data };
   });
@@ -305,7 +305,7 @@ export async function exportFolder(
     return {
       filename: `${safeSegment(archiveName)}.zip`,
       contentType: ZIP_MIME,
-      data: writeZip(files, opts.now),
+      data: await job.host.zip(files, opts.now ?? new Date()),
     };
   });
 }

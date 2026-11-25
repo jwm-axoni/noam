@@ -817,7 +817,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   Word/PDF footer with page numbers. Folder zips keep full vault paths (`zip.ts`, a dependency-free writer);
   pages claim their entry names FIRST and attachments get the next free name (`ArchiveNames`), so a blob whose
   uploader-chosen path is `HR/Leave.md` lands as `HR/Leave (2).md`, never over the page, and Markdown links
-  (inline and reference-style) follow the entry name actually written. **All parsing and rendering runs in a
+  (inline and reference-style) follow the entry name actually written. **All parsing, rendering and zipping runs in a
   worker thread** (`renderHost.ts` + `render-worker.ts`, one per export, 768 MB heap) under ONE deadline,
   `EXPORT_RENDER_TIMEOUT_MS` (60 s), because `marked` and pdfkit are super-linear on some inputs (60 KB of
   unmatched `*` took ~40 s): past it, or if the worker dies, the worker is terminated and the route answers 422
@@ -828,7 +828,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   check and the decoder never see different headers, and `sniffImage` also refuses a PNG whose first chunk is
   not a 13-byte IHDR, that has two, or whose chunk walk overruns; a corrupt image becomes its placeholder.
   Archive names also keep a file from taking a folder's name (`HR` beside `HR/Leave.md`), renaming the
-  clashing FOLDER segment when a parent is the file. Known gap: the render slot is held for the whole job,
+  clashing FOLDER segment when a parent is the file. Known gaps: an image destination with parentheses or a single-quoted title is not relinked; the render slot is held for the whole job,
   database reads included, and the queue has no limit.
   Caps: 500 pages, 200 MB of images per export, 200 images per page, 2000 attachment lookups per export (the
   blob row is looked up before the permission check). Content that never reached the server is
