@@ -183,6 +183,15 @@ export class VaultChannel {
     );
   }
 
+  /**
+   * Publish a server-built presence frame for an AGENT on one collection
+   * (`sync/agent-presence.ts`: identity read from the registry, never from a
+   * request). Receivers show it only to members who can read `docId`.
+   */
+  async publishAgentPresence(vaultId: string, frame: PresenceState): Promise<void> {
+    await this.pubsub.publish(vaultTopic(vaultId), encodePubsubPresence(frame));
+  }
+
   /** Signal that shares changed in a vault; subscribers re-evaluate their ACL set. */
   async publishAclChanged(vaultId: string): Promise<void> {
     await this.pubsub.publish(vaultTopic(vaultId), encodePubsubAclChanged());

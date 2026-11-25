@@ -42,6 +42,9 @@ import type { LiveConnection } from "../../sync/hocuspocus.js";
 export interface EgressRouteDeps {
   /** Live doc sockets on this process (`sync/hocuspocus.ts listLiveConnections`). */
   liveConnections?: () => LiveConnection[];
+  /** Revoking an identity deactivates its participant: close its sockets and retract its chip. */
+  disconnectParticipant?: (participantId: string) => void;
+  onParticipantGone?: (organizationId: string, participantId: string) => void;
 }
 
 const NAME_MAX = 200;
@@ -239,6 +242,8 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     if (gate instanceof Response) return gate;
     const row = await revokeServiceIdentity(gate.orgId, c.req.param("id"));
     if (!row) return c.json({ error: "not_found" }, 404);
+    deps.disconnectParticipant?.(row.participantId);
+    deps.onParticipantGone?.(gate.orgId, row.participantId);
     return c.json(row);
   });
 

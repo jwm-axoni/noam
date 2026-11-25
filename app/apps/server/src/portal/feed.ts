@@ -43,7 +43,26 @@ export interface FeedItem {
   title: string;
   relPath: string;
   team: string | null;
-  actor: { id: string; name: string | null } | null;
+  /**
+   * The accountable HUMAN behind the event, unchanged from before migration
+   * 041: `id` = their user id (an agent token's minter for an agent's edit;
+   * null for a service identity, which has no user). Always `kind: "human"`;
+   * `participantId` / `color` are their registry row when the event recorded
+   * it. The agent itself is only ever in `agent`.
+   */
+  actor: {
+    id: string;
+    name: string | null;
+    kind: "human";
+    participantId: string | null;
+    color: string | null;
+  } | null;
+  /**
+   * The agent behind the event, when there is one: the agent that made the
+   * create or edit (agent token or service identity), or the factory's run-as
+   * agent for a `factory_output`. Null for a purely human event.
+   */
+  agent: { participantId: string; name: string; color: string } | null;
   at: string;
   approval: "approved" | "draft" | "none";
   excerpt: string | null;
@@ -145,12 +164,35 @@ interface Row {
   actor_id: string | null;
   actor_name: string | null;
   actor_exists: boolean;
+  part_id: string | null;
+  part_kind: "human" | "agent" | null;
+  part_name: string | null;
+  part_color: string | null;
   vault_id: string;
   title: string | null;
   rel_path: string;
   approval_revision: string | null;
   /** The `note_approvals` row this page was computed from (the same one behind an `approved` event). */
   approval_id: string | null;
+}
+
+/**
+ * The event's actor: always the accountable HUMAN, exactly as before migration
+ * 041 — the user the event row records (for an agent token that is its
+ * minter; a service identity records no user, so its events have no actor).
+ * The agent, if any, rides only on `agent`. `participantId` / `color` name the
+ * human's own registry row when the event recorded that row.
+ */
+function actorOf(r: Row): FeedItem["actor"] {
+  if (!r.actor_id || !r.actor_exists) return null;
+  const human = r.part_id && r.part_kind === "human";
+  return {
+    id: r.actor_id,
+    name: r.actor_name,
+    kind: "human",
+    participantId: human ? r.part_id : null,
+    color: human ? r.part_color : null,
+  };
 }
 
 export async function whatsNew(
@@ -185,41 +227,46 @@ export async function whatsNew(
         ORDER BY a.doc_id, a.id DESC
      ),
      fo AS (
-       SELECT DISTINCT ON (rc.note_id) rc.note_id, rc.published_at, rv.reviewer_id
+       SELECT DISTINCT ON (rc.note_id) rc.note_id, rc.published_at, rv.reviewer_id,
+              d.run_as_participant_id
          FROM factory_receipts rc
          JOIN n ON n.id = rc.note_id AND n.vault_id = rc.vault_id
          JOIN factory_reviews rv ON rv.id = rc.review_id
+         JOIN factory_drafts d ON d.id = rv.draft_id
         WHERE rc.status = 'published' AND rc.published_at IS NOT NULL
         ORDER BY rc.note_id, rc.published_at DESC
      ),
      ev AS (
-       SELECT ap.doc_id AS id, 'approved'::text AS kind, ap.approved_at AS at, ap.approved_by AS actor, 4 AS prio FROM ap
+       SELECT ap.doc_id AS id, 'approved'::text AS kind, ap.approved_at AS at, ap.approved_by AS actor,
+              NULL::text AS part, 4 AS prio FROM ap
        ${
          approvedOnly
            ? ""
            : `UNION ALL
-       SELECT fo.note_id, 'factory_output', fo.published_at, fo.reviewer_id, 3 FROM fo
+       SELECT fo.note_id, 'factory_output', fo.published_at, fo.reviewer_id, fo.run_as_participant_id, 3 FROM fo
        UNION ALL
-       SELECT n.id, 'updated', n.last_edited_at, n.last_edited_by, 2 FROM n
+       SELECT n.id, 'updated', n.last_edited_at, n.last_edited_by, n.last_edited_participant, 2 FROM n
         WHERE n.last_edited_at IS NOT NULL AND n.last_edited_at > n.created_at
        UNION ALL
-       SELECT n.id, 'created', n.created_at, n.created_by, 1 FROM n
+       SELECT n.id, 'created', n.created_at, n.created_by, n.created_participant, 1 FROM n
         WHERE NOT EXISTS (SELECT 1 FROM fo WHERE fo.note_id = n.id)`
        }
      ),
      best AS (
-       SELECT DISTINCT ON (id) id, kind, at, actor,
+       SELECT DISTINCT ON (id) id, kind, at, actor, part,
               (floor(extract(epoch FROM at) * 1000000))::bigint AS at_us
          FROM ev ORDER BY id, at DESC, prio DESC
      )
      SELECT b.id, b.kind, b.at, b.at_us::text AS at_us, b.actor AS actor_id,
             u.name AS actor_name, (u.id IS NOT NULL) AS actor_exists,
+            p.id AS part_id, p.kind AS part_kind, p.display_name AS part_name, p.color AS part_color,
             n.vault_id, n.title, n.rel_path, ap.revision AS approval_revision,
             ap.approval_id::text AS approval_id
        FROM best b
        JOIN n ON n.id = b.id
        LEFT JOIN ap ON ap.doc_id = b.id
        LEFT JOIN "user" u ON u.id = b.actor
+       LEFT JOIN participants p ON p.id = b.part AND p.organization_id = $2
       WHERE ($3::bigint IS NULL OR (b.at_us, b.id) < ($3::bigint, $4::text))
       ORDER BY b.at_us DESC, b.id DESC
       LIMIT $5`,
@@ -277,7 +324,11 @@ export async function whatsNew(
       title: r.title ?? stem(r.rel_path),
       relPath: r.rel_path,
       team: teamOf(r.rel_path),
-      actor: r.actor_id && r.actor_exists ? { id: r.actor_id, name: r.actor_name } : null,
+      actor: actorOf(r),
+      agent:
+        r.part_id && r.part_kind === "agent"
+          ? { participantId: r.part_id, name: r.part_name ?? "", color: r.part_color ?? "" }
+          : null,
       at: new Date(r.at).toISOString(),
       approval: plan.approval,
       excerpt: text === null ? null : excerptOf(text, EXCERPT_CHARS),

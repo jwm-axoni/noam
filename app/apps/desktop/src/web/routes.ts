@@ -5,6 +5,7 @@
 //   /v/:vault/n/:docId  one note (`:vault` is the vault's slug, or its id)
 //   /v/:vault/review    the Needs review inbox (pages this person looks after)
 //   /v/:vault/settings/features  vault settings: Features (owners/admins; `/settings` lands here)
+//   /v/:vault/settings/governance  vault settings: Governance (review rules)
 //   /v/:vault           a vault's Home page (banner, What's new, Find your way)
 //   /                   the last vault + note this person had open, else the first vault's Home
 //
@@ -20,7 +21,8 @@ export type WebRoute =
   | { kind: "settings"; vault: string; tab: SettingsTab }
   | { kind: "unknown" };
 
-export type SettingsTab = "features";
+export type SettingsTab = "features" | "governance";
+const SETTINGS_TABS: readonly SettingsTab[] = ["features", "governance"];
 
 function decodeSegment(raw: string): string | null {
   try {
@@ -43,8 +45,9 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
   if (!vault) return { kind: "unknown" };
   if (parts.length === 2) return { kind: "vault", vault };
   if (parts.length === 3 && parts[2] === "review") return { kind: "review", vault };
-  if (parts[2] === "settings" && (parts.length === 3 || (parts.length === 4 && parts[3] === "features"))) {
-    return { kind: "settings", vault, tab: "features" };
+  if (parts[2] === "settings" && parts.length === 3) return { kind: "settings", vault, tab: "features" };
+  if (parts[2] === "settings" && parts.length === 4 && (SETTINGS_TABS as readonly string[]).includes(parts[3])) {
+    return { kind: "settings", vault, tab: parts[3] as SettingsTab };
   }
   if (parts.length === 4 && parts[2] === "n") {
     const docId = decodeSegment(parts[3]);

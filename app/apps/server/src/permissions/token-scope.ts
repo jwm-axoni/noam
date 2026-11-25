@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
-import { ancestorFolderIds, maxPermission, type Permission } from "./resolver.js";
+import { ancestorFolderIds, type Permission } from "./resolver.js";
+import { grantCovering, loadAgentGrants } from "./agent-grants.js";
 
 /**
  * Agent-token scopes (ADR 0003 item 2; migration 028 `mcp_token_scopes`).
@@ -17,6 +18,14 @@ import { ancestorFolderIds, maxPermission, type Permission } from "./resolver.js
  * everything in the organization, the root included; a file scope covers one
  * doc. The three presets are just row templates (`expandPreset`); nothing
  * downstream ever sees a preset name.
+ *
+ * Migration 041 adds a second source: the Access grants that name the token's
+ * agent PARTICIPANT (`shares.principal_type = 'agent'`, `agent-grants.ts`).
+ * Every answer below is the union of the token's own rows and those grants
+ * ({@link loadEffectiveScopes}); the minter cap in `mcp-access.ts` still
+ * applies on top, so an Access grant cannot widen an agent past its minter.
+ * `loadScopes` stays the token's OWN rows (what Settings shows and rotation
+ * copies).
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -151,6 +160,29 @@ export async function loadScopes(
   }));
 }
 
+/** The agent participant a token is bound to (null for a user token or an unknown id). */
+async function tokenParticipant(tokenId: string, db: Queryable): Promise<string | null> {
+  const { rows } = await db.query<{ participant_id: string | null }>(
+    "SELECT participant_id FROM mcp_tokens WHERE id = $1",
+    [tokenId],
+  );
+  return rows[0]?.participant_id ?? null;
+}
+
+/**
+ * Everything that scopes an agent token: its own rows plus its participant's
+ * Access grants (migration 041). The point and set forms below both read this,
+ * so they cannot disagree about where the grants come from.
+ */
+export async function loadEffectiveScopes(
+  tokenId: string,
+  db: Queryable = defaultPool,
+): Promise<TokenScope[]> {
+  const own = await loadScopes(tokenId, db);
+  const grants = await loadAgentGrants(await tokenParticipant(tokenId, db), db);
+  return [...own, ...grants];
+}
+
 /** Insert scope rows for a token (inside the caller's transaction). */
 export async function insertScopes(
   tokenId: string,
@@ -199,16 +231,10 @@ export async function scopePermission(
 ): Promise<Permission> {
   const loc = await locate(db, docId);
   if (!loc) return "none";
+  const scopes = await loadEffectiveScopes(tokenId, db);
+  if (scopes.length === 0) return "none";
   const folderIds = await ancestorFolderIds(db, loc.folderId);
-  const { rows } = await db.query<{ permission: ScopePermission }>(
-    `SELECT permission FROM mcp_token_scopes
-      WHERE token_id = $1
-        AND ((resource_type = 'vault'  AND resource_id = $2)
-          OR (resource_type = 'file'   AND resource_id = $3)
-          OR (resource_type = 'folder' AND resource_id = ANY($4::text[])))`,
-    [tokenId, loc.organizationId, docId, folderIds],
-  );
-  return rows.reduce<Permission>((acc, r) => maxPermission(acc, r.permission), "none");
+  return grantCovering(scopes, loc.organizationId, docId, folderIds);
 }
 
 /**
@@ -221,15 +247,10 @@ export async function scopeFolderPermission(
   folderId: string | null,
   db: Queryable = defaultPool,
 ): Promise<Permission> {
+  const scopes = await loadEffectiveScopes(tokenId, db);
+  if (scopes.length === 0) return "none";
   const folderIds = await ancestorFolderIds(db, folderId);
-  const { rows } = await db.query<{ permission: ScopePermission }>(
-    `SELECT permission FROM mcp_token_scopes
-      WHERE token_id = $1
-        AND ((resource_type = 'vault'  AND resource_id = $2)
-          OR (resource_type = 'folder' AND resource_id = ANY($3::text[])))`,
-    [tokenId, organizationId, folderIds],
-  );
-  return rows.reduce<Permission>((acc, r) => maxPermission(acc, r.permission), "none");
+  return grantCovering(scopes, organizationId, null, folderIds);
 }
 
 /**
@@ -249,7 +270,7 @@ export async function listScopedDocsInVault(
   );
   const orgId = v[0]?.organization_id;
   if (!orgId) return new Set();
-  const scopes = await loadScopes(tokenId, db);
+  const scopes = await loadEffectiveScopes(tokenId, db);
   if (scopes.some((s) => s.resourceType === "vault" && s.resourceId === orgId)) return "all";
   const folderIds = scopes.filter((s) => s.resourceType === "folder").map((s) => s.resourceId);
   const fileIds = scopes.filter((s) => s.resourceType === "file").map((s) => s.resourceId);
@@ -286,7 +307,7 @@ export async function listScopedFoldersInVault(
   );
   const orgId = v[0]?.organization_id;
   if (!orgId) return new Set();
-  const scopes = await loadScopes(tokenId, db);
+  const scopes = await loadEffectiveScopes(tokenId, db);
   if (scopes.some((s) => s.resourceType === "vault" && s.resourceId === orgId)) return "all";
   const folderIds = scopes.filter((s) => s.resourceType === "folder").map((s) => s.resourceId);
   if (folderIds.length === 0) return new Set();

@@ -21,10 +21,15 @@ import {
  *
  *  - GET   /api/orgs/:orgId/participants → the org's live roster plus `self`,
  *    the caller's own participant id. Identity, not presence.
- *  - POST  /api/orgs/:orgId/participants → owner/admin create an inert AGENT
- *    row. Human rows are created by the `member` trigger (migration 027).
+ *  - POST  /api/orgs/:orgId/participants → owner/admin create an AGENT row.
+ *    Human rows are created by the `member` trigger (migration 027). An agent
+ *    acts only through a credential bound to it: an agent token (ADR 0003,
+ *    `POST /api/mcp/tokens`) or a service identity (`svc_…`, migration 033),
+ *    and reaches only what its Access grants / token scopes name.
  *  - PATCH /api/orgs/:orgId/participants/:id → owner/admin rename an agent
  *    and/or deactivate any row (one-way). A human's name follows their account.
+ *    Deactivating an agent kills every credential bound to it and its grants
+ *    (trigger, migration 041), closes its sockets and announces it `gone`.
  *
  * The payload never carries emails or user ids.
  */
@@ -36,6 +41,15 @@ export interface ParticipantDeps {
    * (announced `gone`) instead of at their next reconnect.
    */
   onAclChanged: (vaultId: string) => void;
+  /**
+   * Fired after an AGENT row is deactivated (migration 041). The deactivation
+   * trigger has already deleted its agent tokens, revoked its service identity
+   * and removed its Access grants in the same statement; these close any doc
+   * socket bound to the participant and retract its presence chip at once,
+   * exactly like revoking its last token (`DELETE /api/mcp/tokens/:id`).
+   */
+  disconnectParticipant?: (participantId: string) => void;
+  onParticipantGone?: (organizationId: string, participantId: string) => void;
 }
 
 const MAX_NAME = 64;
@@ -179,6 +193,10 @@ export function createParticipantRoutes(deps: ParticipantDeps): Hono {
     // every connected member re-mint their open note, which an agent rename or
     // an agent deactivation (inert rows, no presence in Phase 1) never justifies.
     // After the write, so the channel's re-resolve sees the new row state.
+    if (wantsDeactivate && current.kind === "agent") {
+      deps.disconnectParticipant?.(current.id);
+      deps.onParticipantGone?.(orgId, current.id);
+    }
     if (wantsDeactivate && current.kind === "human") {
       const vaults = await pool.query<{ id: string }>(
         "SELECT id FROM vaults WHERE organization_id = $1",

@@ -146,6 +146,29 @@ export async function createFactory(input: {
   }
 }
 
+/**
+ * Set (or clear, with null) the agent participant a factory runs AS
+ * (migration 041). Must be a LIVE agent of the factory's org. The route allows
+ * this to the factory OWNER only, like recipes and pins: it decides what the
+ * factory reads.
+ */
+export async function setFactoryRunAs(f: FactoryRow, participantId: string | null): Promise<FactoryRow> {
+  if (participantId !== null) {
+    const { rows: a } = await pool.query(
+      `SELECT 1 FROM participants
+        WHERE id = $1 AND organization_id = $2 AND kind = 'agent' AND deactivated_at IS NULL`,
+      [participantId, f.organization_id],
+    );
+    if (!a[0]) throw new FactoryError(400, "invalid_run_as", "runAsParticipantId must be a live agent of this vault");
+  }
+  const { rows } = await pool.query<FactoryRow>(
+    "UPDATE factories SET run_as_participant_id = $2, updated_at = now() WHERE id = $1 RETURNING *",
+    [f.id, participantId],
+  );
+  if (!rows[0]) throw new FactoryError(404, "not_found", "Unknown factory");
+  return rows[0];
+}
+
 export async function setFactoryStatus(id: string, status: "active" | "paused"): Promise<FactoryRow> {
   const { rows } = await pool.query<FactoryRow>(
     "UPDATE factories SET status = $2, updated_at = now() WHERE id = $1 RETURNING *",
@@ -465,6 +488,7 @@ export function factoryView(f: FactoryRow, pinned: number | null) {
     ownerUserId: f.owner_user_id,
     status: f.status,
     outputFolderId: f.output_folder_id,
+    runAsParticipantId: f.run_as_participant_id ?? null,
     pinnedVersion: pinned,
     createdAt: iso(f.created_at),
   };

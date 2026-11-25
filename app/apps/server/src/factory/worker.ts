@@ -310,6 +310,7 @@ export function createFactoryWorker(opts: FactoryWorkerOptions): FactoryWorker {
       // Step 1: read every source as the factory OWNER, then record them.
       const { sources, skipped } = await readFactorySources({
         ownerUserId: factory.owner_user_id,
+        runAsParticipantId: factory.run_as_participant_id,
         vaultId: factory.vault_id,
         outputFolderPath: folder[0]?.path ?? null,
         selector: recipe.source_selector,
@@ -379,10 +380,19 @@ export function createFactoryWorker(opts: FactoryWorkerOptions): FactoryWorker {
           return "paused" as const;
         }
         await client.query(
-          `INSERT INTO factory_drafts (id, request_id, attempt_id, recipe_version, generator, content, revision)
-           VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6)
+          `INSERT INTO factory_drafts
+             (id, request_id, attempt_id, recipe_version, generator, content, revision, run_as_participant_id)
+           VALUES (gen_random_uuid()::text, $1, $2, $3, $4, $5, $6, $7)
            ON CONFLICT (request_id) DO NOTHING`,
-          [c.requestId, c.attemptId, recipe.version, generator.id, markdown, revisionOf(markdown)],
+          [
+            c.requestId,
+            c.attemptId,
+            recipe.version,
+            generator.id,
+            markdown,
+            revisionOf(markdown),
+            factory.run_as_participant_id ?? null,
+          ],
         );
         await client.query(
           "UPDATE factory_attempts SET status = 'succeeded', step = 'draft_written', finished_at = now() WHERE id = $1",

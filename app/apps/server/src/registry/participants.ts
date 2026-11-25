@@ -8,8 +8,10 @@ import { pool as defaultPool } from "../db/pool.js";
  *
  * Human rows are created, deactivated and renamed by database triggers on
  * `member` and `"user"` — never here, except {@link ensureHumanParticipant}'s
- * self-heal for data that somehow predates the trigger. Agent rows are inert
- * until Phase 3: nothing can authenticate as one.
+ * self-heal for data that somehow predates the trigger. Agent rows act only
+ * through a credential bound to them (an agent token, ADR 0003, or a service
+ * identity, migration 033) and reach only what their token scopes and Access
+ * grants (`shares.principal_type = 'agent'`, migration 041) name.
  */
 
 type Queryable = Pick<pg.Pool, "query">;

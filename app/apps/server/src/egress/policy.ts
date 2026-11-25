@@ -48,7 +48,7 @@ export type EgressPrincipal =
 export type EgressDestination =
   | { type: "public_link" }
   | { type: "export" }
-  | { type: "share"; principalType: "group" | "org" | "user"; principalId: string }
+  | { type: "share"; principalType: "group" | "org" | "user" | "agent"; principalId: string }
   | { type: "model"; name: string }
   | { type: "tool"; name: string };
 
