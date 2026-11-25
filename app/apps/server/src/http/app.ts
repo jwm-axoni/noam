@@ -24,6 +24,7 @@ import { createMcpRoutes } from "./routes/mcp.js";
 import { createRepairRoutes } from "./routes/repair.js";
 import { createVersionRoutes } from "./routes/versions.js";
 import { createApprovalRoutes } from "./routes/approvals.js";
+import { createGovernanceRoutes } from "./routes/governance.js";
 import { createFactoryRoutes } from "./routes/factories.js";
 import { createBillingRoutes } from "./routes/billing.js";
 import { PolarBillingProvider } from "../billing/polar.js";
@@ -264,6 +265,8 @@ export function createApp(deps: AppDeps): Hono {
     }),
   );
   app.route("/api", createApprovalRoutes({ docWriter: deps.docWriter }));
+  // Freshness governance + the Needs review feed (migration 035).
+  app.route("/api", createGovernanceRoutes({ docWriter: deps.docWriter }));
   app.route(
     "/api",
     createFactoryRoutes({ docWriter: deps.docWriter, onRegistryChanged: deps.onRegistryChanged }),
