@@ -23,6 +23,7 @@
   --link: #3a6ea5;
   --accent: #3a6ea5;
   --web-hairline: #f0efec;
+  --prop-date-soon: #b5651d;
 }
 :root[data-shell="web"][data-theme-preset="graphite"][data-theme="dark"] {
   --bg-app: #1e1d1b;
@@ -39,6 +40,7 @@
   --link: #8db4dc;
   --accent: #8db4dc;
   --web-hairline: #2a2926;
+  --prop-date-soon: #e0a35c;
 }
 :root[data-shell="web"] {
   --web-hairline: var(--border);
@@ -582,7 +584,7 @@
   stroke-linecap: round;
 }
 .prop-date-rel {
-  color: #b5651d;
+  color: var(--prop-date-soon, var(--text-secondary));
   font-size: 13px;
 }
 .prop-date-rel.is-past {
@@ -590,6 +592,8 @@
 }
 .prop-date-pop {
   position: fixed;
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
   z-index: 60;
   box-sizing: border-box;
   max-width: calc(100vw - 16px);

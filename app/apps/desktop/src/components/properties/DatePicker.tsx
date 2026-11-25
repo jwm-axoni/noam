@@ -22,6 +22,7 @@ import {
 
 const WEEKDAYS = ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"];
 const POPOVER_WIDTH = 300;
+const POPOVER_HEIGHT_GUESS = 350;
 
 export function DatePicker({
   name,
@@ -52,11 +53,23 @@ export function DatePicker({
     const r = button.current?.getBoundingClientRect();
     if (!r) return;
     const left = Math.max(8, Math.min(r.left, window.innerWidth - POPOVER_WIDTH - 8));
-    setPos({ top: r.bottom + 6, left });
+    // Below the button when it fits, above when that fits instead, else
+    // pinned inside the window (the popover scrolls past `max-height`).
+    const h = Math.min(pop.current?.offsetHeight ?? POPOVER_HEIGHT_GUESS, window.innerHeight - 16);
+    const below = r.bottom + 6;
+    const above = r.top - 6 - h;
+    const top = below + h <= window.innerHeight - 8 ? below : above >= 8 ? above : Math.max(8, window.innerHeight - 8 - h);
+    setPos((p) => (p && p.top === top && p.left === left ? p : { top, left }));
   };
 
+  // Once on open, and again once the popover exists and has a real height.
+  const mounted = pos !== null;
   useLayoutEffect(() => {
     if (open) place();
+  }, [open, mounted]);
+
+  useEffect(() => {
+    if (!open) setPos(null);
   }, [open]);
 
   useEffect(() => {

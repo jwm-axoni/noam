@@ -1,9 +1,9 @@
-import { DatePicker } from "./DatePicker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Transaction } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import "../../styles/properties.css";
+import { DatePicker } from "./DatePicker";
 import {
   findFrontmatter,
   frontmatterField,
@@ -758,7 +758,8 @@ function PropertyRow({
             onKeyDown={(e) => {
               if (e.key === "ArrowLeft") {
                 const el = e.currentTarget as HTMLInputElement;
-                if (el.selectionStart === 0) {
+                // A button (the date picker) has no caret: ArrowLeft always leaves it.
+                if (el.selectionStart === 0 || el.tagName === "BUTTON") {
                   e.preventDefault();
                   slot.name?.focus();
                   return;

@@ -170,6 +170,17 @@ try {
   check("…with the date picked", (await pop.locator(".prop-date-day.is-picked").innerText()) === String(due.getDate()));
   check("…Monday first", (await pop.locator(".prop-date-wd").first().innerText()) === "Mo");
   await page.screenshot({ path: join(SHOTS, "props-expanded-picker.png") });
+  // Near the bottom of a short window the picker opens above its button, inside the window.
+  await page.setViewportSize({ width: 1440, height: 520 });
+  await page.keyboard.press("Escape");
+  await dateButton.evaluate((el) => el.scrollIntoView({ block: "end" }));
+  await dateButton.click();
+  await pop.waitFor({ timeout: 5000 });
+  await page.waitForTimeout(100);
+  const vb = await pop.boundingBox();
+  const bb = await dateButton.boundingBox();
+  check("near the bottom, the picker stays inside the window", vb.y >= 0 && vb.y + vb.height <= 520 + 1, JSON.stringify({ vb, bb }));
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.keyboard.press("Escape");
   await pop.waitFor({ state: "detached", timeout: 5000 });
   check("Escape closes the picker", true);
