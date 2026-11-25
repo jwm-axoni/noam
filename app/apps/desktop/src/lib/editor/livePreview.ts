@@ -61,7 +61,10 @@ import {
   tokenOwner,
 } from "./reveal";
 import { assetLoadable, fileCardFor, FileCardWidget } from "./fileCard";
-import { RELATED_FENCE_LANG } from "./insertMenu";
+import { RELATED_FENCE_LANG, relationEntriesInFrontmatter } from "./insertMenu";
+
+/** How far into the note the related view looks for its frontmatter. */
+const FRONTMATTER_SCAN = 64 * 1024;
 import { RelatedRecordsWidget, type RelatedSource } from "./relatedRecords";
 import { TableWidget } from "./table/TableWidget";
 import { TASK_RE } from "./tasks";
@@ -392,7 +395,14 @@ function buildBlockDecorations(
           const body = codeNode ? doc.sliceString(codeNode.from, codeNode.to) : "";
           decos.push(
             Decoration.replace({
-              widget: new RelatedRecordsWidget(body, related, onNavigate, BLOCK_INSET_CLASS),
+              widget: new RelatedRecordsWidget(
+                body,
+                related,
+                onNavigate,
+                BLOCK_INSET_CLASS,
+                // The note's own relationships: editing them rebuilds the table.
+                relationEntriesInFrontmatter(doc.sliceString(0, Math.min(doc.length, FRONTMATTER_SCAN))).join("\n"),
+              ),
               block: true,
             }).range(node.from, node.to)
           );

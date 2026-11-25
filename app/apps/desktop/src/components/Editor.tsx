@@ -42,7 +42,7 @@ import type { ActivityStatus } from "../lib/prefs";
 import { useStore } from "../store";
 import * as ipc from "../lib/ipc";
 import { authManager } from "../lib/auth/authManager";
-import { createLocalRelatedSource } from "../lib/editor/relatedRecords";
+import { createLocalRelatedSource, refreshRelatedRecords } from "../lib/editor/relatedRecords";
 import { HtmlView } from "./HtmlView";
 import { FilePreview } from "./FilePreview";
 import { previewKind } from "../lib/preview";
@@ -786,7 +786,10 @@ export function Editor() {
         });
         // The note list can land after first paint: `![[note]]` embeds re-resolve.
         const unsubscribeTitles = useStore.subscribe((next, prev) => {
-          if (next.titles !== prev.titles) refreshNoteTitles(liveView);
+          if (next.titles === prev.titles) return;
+          refreshNoteTitles(liveView);
+          // The local index moved on (a write, a sync): related rows may have too.
+          refreshRelatedRecords(liveView);
         });
         unbindAsk = () => {
           unsubscribe();

@@ -16,9 +16,12 @@
 // the desktop its own index (only the notes on this device, which are the ones
 // this person may read) plus the approval API. NOTHING is written back into the
 // `.md`. A record the viewer cannot read is simply absent: no row, no lock, and
-// the count is the count of rows shown.
+// the count is the count of rows shown. The rows refresh when the note's own
+// relationships change, when the host's note list changes, and on window
+// focus (see `refreshRelatedRecords`); nothing pushes them, so the view does
+// not claim to be live.
 
-import { WidgetType } from "@codemirror/view";
+import { type EditorView, WidgetType } from "@codemirror/view";
 
 export interface RelatedQuery {
   relation: string;
@@ -130,6 +133,52 @@ export function relativeTime(iso: string | null, now: Date = new Date()): string
 const RELATED_SVG =
   '<svg viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><rect x="2.5" y="2.5" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="11.5" y="11.5" width="6" height="6" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M5.5 8.5v3.5a2 2 0 0 0 2 2h4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>';
 
+// ── keeping mounted views fresh ─────────────────────────────────────────────
+//
+// An equal widget keeps its DOM, so rows fetched once would never change. Every
+// mounted view registers a loader here; `refreshRelatedRecords` refetches them
+// (in place, keeping the rows until new ones arrive). Hosts call it when their
+// note list changes; a window focus refreshes them all; and a view that was
+// (re)built refetches once more after `RELATED_SETTLE_MS`, because the index it
+// reads (the server's, debounced 2 s; the desktop's, after the file write)
+// catches up with an edit a moment later.
+
+interface Mounted {
+  view: EditorView | null;
+  load: () => void;
+  settle: ReturnType<typeof setTimeout> | null;
+}
+
+const mounted = new Map<HTMLElement, Mounted>();
+let focusHooked = false;
+
+export const RELATED_SETTLE_MS = 3000;
+
+/**
+ * Refetch the rows of every mounted related-records view (of `view`, when
+ * given). Returns how many were asked to reload.
+ */
+export function refreshRelatedRecords(view?: EditorView): number {
+  let n = 0;
+  for (const [el, m] of mounted) {
+    if (!el.isConnected) {
+      if (m.settle) clearTimeout(m.settle);
+      mounted.delete(el);
+      continue;
+    }
+    if (view && m.view !== view) continue;
+    m.load();
+    n++;
+  }
+  return n;
+}
+
+function hookFocus() {
+  if (focusHooked || typeof window === "undefined") return;
+  focusHooked = true;
+  window.addEventListener("focus", () => refreshRelatedRecords());
+}
+
 /** The rendered view. A block widget (it replaces the whole fence). */
 export class RelatedRecordsWidget extends WidgetType {
   constructor(
@@ -137,13 +186,28 @@ export class RelatedRecordsWidget extends WidgetType {
     readonly source: RelatedSource | undefined,
     readonly onOpen: ((path: string) => void) | undefined,
     readonly insetClass: string,
+    /**
+     * This note's own relationship entries (`relationsKey`): editing them in
+     * the frontmatter makes the widget unequal, so the table is rebuilt.
+     */
+    readonly relationsKey = "",
   ) {
     super();
   }
   eq(other: RelatedRecordsWidget) {
-    return other.body === this.body && other.source === this.source && other.onOpen === this.onOpen;
+    return (
+      other.body === this.body &&
+      other.source === this.source &&
+      other.onOpen === this.onOpen &&
+      other.relationsKey === this.relationsKey
+    );
   }
-  toDOM() {
+  destroy(dom: HTMLElement) {
+    const m = mounted.get(dom);
+    if (m?.settle) clearTimeout(m.settle);
+    mounted.delete(dom);
+  }
+  toDOM(view?: EditorView) {
     const el = document.createElement("div");
     el.className = `cm-related ${this.insetClass}`;
     const query = parseRelatedBlock(this.body);
@@ -177,22 +241,40 @@ export class RelatedRecordsWidget extends WidgetType {
     }
     message("Loading…");
     el.setAttribute("aria-busy", "true");
-    this.source(query).then(
-      (rows) => {
-        el.removeAttribute("aria-busy");
-        el.dataset.count = String(rows.length);
-        count.textContent = `· ${relatedCountLabel(rows.length)}, live`;
-        if (rows.length === 0) {
-          message("No related records.");
-          return;
-        }
-        bodyEl.replaceChildren(this.table(rows, query));
-      },
-      () => {
-        el.removeAttribute("aria-busy");
-        message("Related records are unavailable right now.");
-      },
-    );
+    const source = this.source;
+    let seq = 0;
+    let loaded = false;
+    const load = () => {
+      const mine = ++seq;
+      source(query).then(
+        (rows) => {
+          if (mine !== seq) return; // a newer load is on its way
+          loaded = true;
+          el.removeAttribute("aria-busy");
+          el.dataset.count = String(rows.length);
+          count.textContent = `· ${relatedCountLabel(rows.length)}`;
+          if (rows.length === 0) {
+            message("No related records.");
+            return;
+          }
+          bodyEl.replaceChildren(this.table(rows, query));
+        },
+        () => {
+          if (mine !== seq) return;
+          el.removeAttribute("aria-busy");
+          // A failed refresh keeps the rows already shown.
+          if (!loaded) message("Related records are unavailable right now.");
+        },
+      );
+    };
+    const entry: Mounted = { view: view ?? null, load, settle: null };
+    entry.settle = setTimeout(() => {
+      entry.settle = null;
+      if (el.isConnected) load();
+    }, RELATED_SETTLE_MS);
+    mounted.set(el, entry);
+    hookFocus();
+    load();
     return el;
   }
 

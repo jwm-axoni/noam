@@ -1,9 +1,11 @@
-import { ChangeSet, EditorState, MapMode, Text } from "@codemirror/state";
+import { ChangeSet, EditorState, Text } from "@codemirror/state";
 import { parseBlocks } from "@noam/contracts/blocks";
 import { describe, expect, it } from "vitest";
 import * as Y from "yjs";
 import {
   anchorRanges,
+  dragRefFor,
+  dragSourceIndex,
   dragTarget,
   hiddenAnchors,
   mapDragRef,
@@ -194,43 +196,71 @@ describe("a block move in Yjs", () => {
   });
 });
 
-describe("a drag held by offsets", () => {
+describe("a drag held by offsets and content", () => {
   const text = "A ^a\n\nB ^b\n\nC ^c\n";
   const blocks = parseBlocks(text).blocks;
-  // Dragging C above A.
-  const ref: DragRef = { source: blocks[2].startOffset, target: dragTarget(blocks, 0) };
+  const edit = (doc: string, spec: { from: number; to?: number; insert?: string }) => {
+    const cs = ChangeSet.of(spec, doc.length);
+    return { cs, next: cs.apply(Text.of(doc.split("\n"))).toString() };
+  };
+  /** Pick up block `index`, aim at boundary `to`, let `spec` land, then resolve. */
+  const dragThrough = (doc: string, index: number, to: number, spec: { from: number; to?: number; insert?: string }) => {
+    const bs = parseBlocks(doc).blocks;
+    const ref: DragRef = { ...dragRefFor(doc, bs, index), target: dragTarget(bs, to) };
+    const { cs, next } = edit(doc, spec);
+    const mapped = mapDragRef(ref, (p, a) => cs.mapPos(p, a));
+    return { next, mapped, index: dragSourceIndex(next, parseBlocks(next).blocks, mapped), plan: resolveDrop(next, mapped) };
+  };
 
   it("still moves the SAME block after a teammate adds one above it mid-drag", () => {
-    const remote = ChangeSet.of({ from: 0, insert: "New ^n\n\n" }, text.length);
-    const next = remote.apply(Text.of(text.split("\n"))).toString();
-    const mapped = mapDragRef(ref, (p, a, del) => (del ? remote.mapPos(p, a, MapMode.TrackAfter) : remote.mapPos(p, a)))!;
-    const plan = resolveDrop(next, mapped)!;
-    expect(apply(next, plan.changes)).toBe("New ^n\n\nC ^c\n\nA ^a\n\nB ^b\n");
+    const { next, plan } = dragThrough(text, 2, 0, { from: 0, insert: "New ^n\n\n" });
+    expect(apply(next, plan!.changes)).toBe("New ^n\n\nC ^c\n\nA ^a\n\nB ^b\n");
     // The index-based drop (2 → 0) would have moved B instead.
     expect(apply(next, planBlockMove(next, 2, 0)!.changes).startsWith("B ^b")).toBe(true);
   });
 
+  it("keeps the drag through edits in OTHER blocks, before and after it", () => {
+    const { next, plan } = dragThrough(text, 1, 0, { from: text.length - 1, insert: " more" });
+    expect(apply(next, plan!.changes)).toBe("B ^b\n\nA ^a\n\nC ^c more\n");
+  });
+
   it("is cancelled, never redirected, when the dragged block is deleted", () => {
-    const map = (cs: ChangeSet) => (p: number, a: number, del: boolean) =>
-      del ? cs.mapPos(p, a, MapMode.TrackAfter) : cs.mapPos(p, a);
     // Dragging B; a teammate deletes "B ^b\n\n", so C now starts where B did.
-    const refB: DragRef = { source: blocks[1].startOffset, target: dragTarget(blocks, 0) };
-    const delB = ChangeSet.of({ from: blocks[1].startOffset, to: blocks[2].startOffset }, text.length);
-    expect(mapDragRef(refB, map(delB))).toBeNull();
-    // Deleting C with the gap before it: C's start is gone too.
-    const delC = ChangeSet.of({ from: text.indexOf("\n\nC"), to: text.length - 1 }, text.length);
-    expect(mapDragRef(ref, map(delC))).toBeNull();
-    // A deleted TARGET collapses onto the next block's start: the same drop line.
-    const delA = ChangeSet.of({ from: 0, to: blocks[1].startOffset }, text.length);
-    const afterA = delA.apply(Text.of(text.split("\n"))).toString();
-    const plan = resolveDrop(afterA, mapDragRef(ref, map(delA))!)!;
-    expect(apply(afterA, plan.changes)).toBe("C ^c\n\nB ^b\n");
+    expect(dragThrough(text, 1, 0, { from: blocks[1].startOffset, to: blocks[2].startOffset }).plan).toBeNull();
+    // Deleting C with the gap before it.
+    expect(dragThrough(text, 2, 0, { from: text.indexOf("\n\nC"), to: text.length - 1 }).plan).toBeNull();
+    // An edit INSIDE the dragged block cancels too: it is not the block picked up.
+    expect(dragThrough(text, 1, 0, { from: blocks[1].startOffset + 1, insert: "x" }).plan).toBeNull();
+  });
+
+  it("a deleted TARGET collapses onto the next block's start: the same drop line", () => {
+    const { next, plan } = dragThrough(text, 2, 0, { from: 0, to: blocks[1].startOffset });
+    expect(apply(next, plan!.changes)).toBe("C ^c\n\nB ^b\n");
+  });
+
+  // An edit that arrives as a trimmed span (MCP update_note, disk ingest)
+  // inserts AFTER a shared marker: the start offset stays put while a new
+  // block begins there. The drag must cancel, not move the new block.
+  it.each([
+    ["heading", "Intro\n\n## Goals\n\nText\n", "## Goals", "## ", "Risks\n\n## "],
+    ["list", "Intro\n\n- Goals\n\nText\n", "- Goals", "- ", "Risks\n\nText\n\n- "],
+    ["task", "Intro\n\n- [ ] Goals\n\nText\n", "- [ ] Goals", "- [ ] ", "Risks\n\nText\n\n- [ ] "],
+    ["table", "Intro\n\n| a | b |\n| - | - |\n| 1 | 2 |\n\nText\n", "| a | b |", "| ", "Risks |\n\nText\n\n| "],
+  ])("cancels when a new %s is inserted after the dragged block's own marker", (_kind, doc, head, marker, inserted) => {
+    const bs = parseBlocks(doc).blocks;
+    const index = bs.findIndex((b) => doc.slice(b.startOffset).startsWith(head));
+    const at = doc.indexOf(head) + marker.length;
+    const r = dragThrough(doc, index, 0, { from: at, insert: inserted });
+    // A block DOES start at the old offset now (the new one): that is the trap.
+    expect(parseBlocks(r.next).blocks.some((b) => b.startOffset === r.mapped.source)).toBe(true);
+    expect(r.index).toBe(-1);
+    expect(r.plan).toBeNull();
   });
 
   it("drops at the end and refuses a drag with no target", () => {
-    const toEnd: DragRef = { source: blocks[0].startOffset, target: dragTarget(blocks, blocks.length) };
+    const toEnd: DragRef = { ...dragRefFor(text, blocks, 0), target: dragTarget(blocks, blocks.length) };
     expect(toEnd.target).toBe("end");
     expect(apply(text, resolveDrop(text, toEnd)!.changes)).toBe("B ^b\n\nC ^c\n\nA ^a\n");
-    expect(resolveDrop(text, { source: 0, target: null })).toBeNull();
+    expect(resolveDrop(text, { ...dragRefFor(text, blocks, 0), target: null })).toBeNull();
   });
 });

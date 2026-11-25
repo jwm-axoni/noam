@@ -39,7 +39,21 @@ export function needsUpload(kind: InsertKind): kind is "image" | "file" {
  * [governs:doc-id, …]`), in first-seen order — the related view's default.
  */
 export function relationsInFrontmatter(text: string): string[] {
-  const m = /^(?:﻿)?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
+  const out: string[] = [];
+  for (const entry of relationEntriesInFrontmatter(text)) {
+    const id = entry.slice(0, entry.indexOf(":"));
+    if (!out.includes(id)) out.push(id);
+  }
+  return out;
+}
+
+/**
+ * Every `relationship:target` entry of the frontmatter's `noam_relationships`
+ * (flow or block list), in order. The related-records view keys on these: an
+ * edit to them must rebuild the table.
+ */
+export function relationEntriesInFrontmatter(text: string): string[] {
+  const m = /^(?:\uFEFF)?---[ \t]*\r?\n([\s\S]*?)\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/.exec(text);
   if (!m) return [];
   const lines = m[1].split(/\r?\n/);
   const out: string[] = [];
@@ -47,8 +61,7 @@ export function relationsInFrontmatter(text: string): string[] {
     const v = raw.trim().replace(/^["']|["']$/g, "");
     const colon = v.indexOf(":");
     if (colon <= 0) return;
-    const id = v.slice(0, colon);
-    if (/^[a-z][a-z0-9_-]{0,63}$/.test(id) && !out.includes(id)) out.push(id);
+    if (/^[a-z][a-z0-9_-]{0,63}$/.test(v.slice(0, colon))) out.push(v);
   };
   for (let i = 0; i < lines.length; i++) {
     const kv = /^noam_relationships:[ \t]*(.*)$/.exec(lines[i]);

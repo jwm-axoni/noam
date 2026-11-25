@@ -15,7 +15,7 @@ import { resolveRemoteIdentity, type Participant } from "../lib/presence/partici
 import type { DocSync } from "../lib/sync/syncManager";
 import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
-import type { RelatedQuery } from "../lib/editor/relatedRecords";
+import { refreshRelatedRecords, type RelatedQuery } from "../lib/editor/relatedRecords";
 import { uploadWebAttachment, WebAssetIndex } from "./blobAssets";
 import { DocCacheBinding, docCacheKey, type DocCacheBackend } from "./docCache";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
@@ -121,7 +121,9 @@ export function LiveNote({
   // widget. When the blob list answers (or a re-list finds a just-pasted
   // image), the current view's presentation is rebuilt so its embeds redraw.
   const redrawEmbeds = useRef<() => void>(() => {});
-  // Tell the open view the note list changed, so `![[note]]` embeds re-resolve.
+  // Tell the open view the note list changed (a registry change: a note added,
+  // moved, shared or unshared), so `![[note]]` embeds re-resolve and related
+  // records refetch.
   const refreshTitles = useRef<() => void>(() => {});
   useEffect(() => refreshTitles.current(), [notes]);
   const [assets, setAssets] = useState<WebAssetIndex | null>(null);
@@ -271,7 +273,10 @@ export function LiveNote({
       });
       liveView.current = { view, editable };
       current = view;
-      refreshTitles.current = () => refreshNoteTitles(view);
+      refreshTitles.current = () => {
+        refreshNoteTitles(view);
+        refreshRelatedRecords(view);
+      };
       return () => {
         current = null;
         redrawEmbeds.current = () => {};
@@ -293,7 +298,10 @@ export function LiveNote({
       parent: host,
     });
     current = view;
-    refreshTitles.current = () => refreshNoteTitles(view);
+    refreshTitles.current = () => {
+      refreshNoteTitles(view);
+      refreshRelatedRecords(view);
+    };
     const render = () => {
       const next = text.toString();
       if (next === view.state.doc.toString()) return;

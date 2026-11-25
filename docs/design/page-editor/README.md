@@ -31,6 +31,8 @@ deviceScaleFactor 2, as `s2b-built-*.png` in its `WEB_E2E_S2B_SHOTS` directory:
 
 - The built PDF card shows the size and "PDF file". It has no page thumbnail, page count or "added by".
 - The related table has no "All statuses" filter.
+- The related header reads "3 related records", without the mockup's ", live". The rows are refetched when
+  the note's relationships, the note list or window focus change, but nothing pushes them.
 - On the web, the frontmatter shows as text above the body.
 
 All names in the mockups are placeholders.

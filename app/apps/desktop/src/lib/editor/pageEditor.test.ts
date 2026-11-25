@@ -59,6 +59,23 @@ describe("dragging a block while a teammate edits", () => {
     v.destroy();
   });
 
+  it("cancels, never moves the new block, when an edit lands after the dragged heading's own marker", () => {
+    // A trimmed edit (MCP update_note, disk ingest) keeps the shared "## ".
+    const doc = "Intro\n\n## Goals\n\nText\n";
+    const v = view(doc);
+    (v as unknown as { posAtCoords: () => number }).posAtCoords = () => v.state.doc.toString().indexOf("## Goals");
+    v.dom.dispatchEvent(new MouseEvent("mousemove", { bubbles: true, clientX: 0, clientY: 0 }));
+    const grip = v.scrollDOM.querySelector(".cm-page-grip") as HTMLElement;
+    grip.dispatchEvent(pointer("pointerdown", 0));
+    remote(v, doc.indexOf("## Goals") + 3, doc.indexOf("## Goals") + 3, "Risks\n\n## ");
+    const edited = v.state.doc.toString();
+    expect(edited).toBe("Intro\n\n## Risks\n\n## Goals\n\nText\n");
+    grip.dispatchEvent(pointer("pointermove", -1000));
+    grip.dispatchEvent(pointer("pointerup", -1000));
+    expect(v.state.doc.toString()).toBe(edited);
+    v.destroy();
+  });
+
   it("cancels the drag when a teammate deletes the dragged block", () => {
     const v = view(DOC);
     const grip = grabC(v);
@@ -117,6 +134,32 @@ describe("Image / File insert across the picker and the upload", () => {
     picker.pick();
     await new Promise((r) => setTimeout(r, 20));
     expect(v.state.doc.toString()).toBe("First ^a\n");
+    v.destroy();
+  });
+
+  it("the '/' menu inserts nothing when the document is replaced mid-upload", async () => {
+    const picker = heldPicker("Sheet.pdf", "application/pdf");
+    const doc = "Intro\n\n/fi\n\nOutro\n";
+    const v = view(doc, { saveAttachment: save, pickFile: picker.pickFile }, []);
+    const slash = doc.indexOf("/fi");
+    applyInsert(v, "file", slash, slash + 3);
+    // Disk ingest / a teammate replaces the whole note.
+    remote(v, 0, v.state.doc.length, "A different note entirely.\n");
+    picker.pick();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(v.state.doc.toString()).toBe("A different note entirely.\n");
+    v.destroy();
+  });
+
+  it("the '/' menu still inserts when only one side of the '/' was edited", async () => {
+    const picker = heldPicker("Sheet.pdf", "application/pdf");
+    const doc = "Intro\n\n/fi\n\nOutro\n";
+    const v = view(doc, { saveAttachment: save, pickFile: picker.pickFile }, []);
+    const slash = doc.indexOf("/fi");
+    applyInsert(v, "file", slash, slash + 3);
+    remote(v, 0, slash, ""); // a teammate deletes everything above it
+    picker.pick();
+    await expect.poll(() => v.state.doc.toString()).toBe("[Sheet](/attachments/ab12cd34.pdf)\n\nOutro\n");
     v.destroy();
   });
 

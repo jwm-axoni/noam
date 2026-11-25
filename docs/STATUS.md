@@ -290,7 +290,8 @@ Numbered separately from the build phases above. Spec: `docs/specs/07-participan
   renders the notes this note points at through that typed relationship (title, up to two properties, last
   update, approval status), resolved per viewer and never written back. Web: `GET
   /api/vaults/:vaultId/notes/:docId/related` (an unreadable target is absent: no row, no count). Desktop: the
-  local index plus the approval API.
+  local index plus the approval API. The rows refetch when the note's own relationships change, when the note list
+  changes, and on window focus.
 - [x] **Phone** (< 700 px): no hover gutter; a tap shows the block's handle and outline, and "+" opens an
   Insert below sheet.
 

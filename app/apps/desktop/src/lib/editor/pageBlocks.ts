@@ -221,35 +221,49 @@ export function hiddenAnchors(
 // ── a drag in progress, held by document offsets ───────────────────────────
 
 /**
- * A drag held by OFFSETS, not block indexes, so it survives a teammate's edit
- * landing mid-drag: `source` is the dragged block's start, `target` the start
- * of the block it would drop before (or `"end"`). Both are mapped through
- * every change while the drag is live (`mapDragRef`), and the drop is planned
- * against the document as it is at drop time (`resolveDrop`).
+ * A drag held by OFFSETS and CONTENT, not by block index, so it survives a
+ * teammate's edit landing mid-drag. `source`/`sourceEnd` are the dragged
+ * block's span and `sourceText` its exact bytes when it was picked up;
+ * `target` is the start of the block it would drop before (or `"end"`). The
+ * offsets are mapped through every change while the drag is live
+ * (`mapDragRef`), and the drop is planned against the document as it is at
+ * drop time (`resolveDrop`).
+ *
+ * Why the span AND the bytes: an edit often arrives as a trimmed span (MCP
+ * `update_note` and disk ingest keep the shared prefix and suffix), so
+ * inserting `Risks\n\n## ` just after the `## ` of `## Goals` leaves the start
+ * offset where it was while a NEW block (`## Risks`) now begins there. Only
+ * the block that still spans exactly [source, sourceEnd] with the same bytes
+ * is the one that was picked up; anything else cancels the drag.
  */
 export interface DragRef {
   source: number;
+  sourceEnd: number;
+  sourceText: string;
   target: number | "end" | null;
 }
 
+/** The drag of block `index` in `text`, before any target is chosen. */
+export function dragRefFor(text: string, blocks: readonly Block[], index: number): DragRef {
+  const b = blocks[index];
+  return { source: b.startOffset, sourceEnd: b.endOffset, sourceText: text.slice(b.startOffset, b.endOffset), target: null };
+}
+
 /**
- * Map a drag through a change, or null when the dragged block's first
- * character was deleted (the block is gone, or its start was rewritten): the
- * drag is cancelled then, never redirected onto the block that now starts
- * there. `mapPos(pos, assoc, trackDel)` is CodeMirror's `ChangeDesc.mapPos`
- * (with `MapMode.TrackAfter` when `trackDel`), which yields null for a deleted
- * position. A deleted TARGET maps onto the same place in the text — the next
- * block's start — which is the same drop boundary on screen.
+ * Map a drag through a change; `mapPos(pos, assoc)` is CodeMirror's
+ * `ChangeDesc.mapPos`. The span is mapped INWARD (start assoc 1, end assoc
+ * -1), so text inserted at either edge falls outside it and `dragSourceIndex`
+ * tells whether it is still the same block. A deleted TARGET maps onto the
+ * same place in the text — the next block's start — which is the same drop
+ * boundary on screen.
  */
-export function mapDragRef(
-  ref: DragRef,
-  mapPos: (pos: number, assoc: number, trackDel: boolean) => number | null,
-): DragRef | null {
-  // assoc 1: a block inserted exactly at the start stays BEFORE the one we hold.
-  const source = mapPos(ref.source, 1, true);
-  if (source === null) return null;
-  const target = typeof ref.target === "number" ? mapPos(ref.target, 1, false) : ref.target;
-  return { source, target: target ?? null };
+export function mapDragRef(ref: DragRef, mapPos: (pos: number, assoc: number) => number): DragRef {
+  return {
+    source: mapPos(ref.source, 1),
+    sourceEnd: mapPos(ref.sourceEnd, -1),
+    sourceText: ref.sourceText,
+    target: typeof ref.target === "number" ? mapPos(ref.target, 1) : ref.target,
+  };
 }
 
 /** The drag target for boundary `to` (insert-before index, `blocks.length` = end). */
@@ -258,9 +272,18 @@ export function dragTarget(blocks: readonly Block[], to: number | null): DragRef
   return to >= blocks.length ? "end" : blocks[to].startOffset;
 }
 
-/** The index of the block that still starts at `source`, or -1 when it is gone (deleted, merged). */
-export function dragSourceIndex(blocks: readonly Block[], source: number): number {
-  return blocks.findIndex((b) => b.startOffset === source);
+/**
+ * The index of the dragged block in `text`, or -1 when it is not there as it
+ * was picked up: no block spans exactly the mapped [source, sourceEnd], or its
+ * bytes changed (deleted, merged, split, edited, or a new block now starts at
+ * its old offset). -1 cancels the drag; it is never redirected.
+ */
+export function dragSourceIndex(text: string, blocks: readonly Block[], ref: DragRef): number {
+  const i = blocks.findIndex((b) => b.startOffset === ref.source);
+  if (i < 0) return -1;
+  const b = blocks[i];
+  if (b.endOffset !== ref.sourceEnd || text.slice(b.startOffset, b.endOffset) !== ref.sourceText) return -1;
+  return i;
 }
 
 /**
@@ -271,7 +294,7 @@ export function dragSourceIndex(blocks: readonly Block[], source: number): numbe
 export function resolveDrop(text: string, ref: DragRef): MovePlan | null {
   if (ref.target === null) return null;
   const { blocks } = parseBlocks(text);
-  const from = dragSourceIndex(blocks, ref.source);
+  const from = dragSourceIndex(text, blocks, ref);
   if (from < 0) return null;
   const to = ref.target === "end" ? blocks.length : blocks.findIndex((b) => b.startOffset === ref.target);
   if (to < 0) return null;

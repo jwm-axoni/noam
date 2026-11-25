@@ -9,7 +9,7 @@
 // Desktop and web share this file; the host only supplies `saveAttachment`.
 
 import { startCompletion } from "@codemirror/autocomplete";
-import { EditorSelection, Facet, type Extension, MapMode, Prec, StateEffect, StateField } from "@codemirror/state";
+import { type ChangeDesc, EditorSelection, Facet, type Extension, Prec, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -31,6 +31,7 @@ import {
 } from "./insertMenu";
 import {
   blockIndexAt,
+  dragRefFor,
   dragSourceIndex,
   dragTarget,
   hiddenAnchors,
@@ -63,6 +64,25 @@ interface Tracked {
   pos: number;
   /** -1 / 1: which side of an insertion exactly at `pos` it stays on. */
   assoc: number;
+  /** Mark the position gone when a deletion takes out the text on both sides of it. */
+  dropIfDeleted?: boolean;
+  gone?: boolean;
+}
+
+/**
+ * Did `changes` delete the text on BOTH sides of `pos` (a document edge counts
+ * as deleted)? That is the document being replaced or the passage around the
+ * position removed: what was there is gone, so nothing should be inserted at
+ * whatever text the position now lands in. Typing next to it, or deleting on
+ * one side only, keeps it.
+ */
+export function deletedAround(changes: ChangeDesc, pos: number): boolean {
+  let gone = false;
+  const len = changes.length;
+  changes.iterChangedRanges((fromA, toA) => {
+    if (toA > fromA && fromA <= pos && toA >= pos && (fromA < pos || pos === 0) && (toA > pos || pos === len)) gone = true;
+  });
+  return gone;
 }
 
 const trackEffect = StateEffect.define<{ id: number; at: Tracked | null }>();
@@ -73,7 +93,10 @@ const trackedPositions = StateField.define<ReadonlyMap<number, Tracked>>({
     let next = value;
     if (tr.docChanged && value.size) {
       const mapped = new Map<number, Tracked>();
-      for (const [id, t] of value) mapped.set(id, { pos: tr.changes.mapPos(t.pos, t.assoc), assoc: t.assoc });
+      for (const [id, t] of value) {
+        const gone = t.gone || (t.dropIfDeleted === true && deletedAround(tr.changes, t.pos));
+        mapped.set(id, { ...t, pos: tr.changes.mapPos(t.pos, t.assoc), gone });
+      }
       next = mapped;
     }
     for (const e of tr.effects) {
@@ -95,11 +118,17 @@ function holdPositions(view: EditorView, positions: Tracked[]) {
   const tracking = view.state.field(trackedPositions, false) !== undefined;
   if (tracking) view.dispatch({ effects: ids.map((id, i) => trackEffect.of({ id, at: positions[i] })) });
   return {
+    /** The positions as mapped now, or null when one is gone (or nothing tracked them): insert nothing. */
     read(): number[] | null {
       if (!tracking) return null;
       const field = view.state.field(trackedPositions, false);
-      const out = ids.map((id) => field?.get(id)?.pos);
-      return out.every((p) => p !== undefined) ? (out as number[]) : null;
+      const out: number[] = [];
+      for (const id of ids) {
+        const t = field?.get(id);
+        if (!t || t.gone) return null;
+        out.push(t.pos);
+      }
+      return out;
     },
     /** The effects that drop them, to ride on the insert (or be dispatched alone). */
     releaseEffects: () => (tracking ? ids.map((id) => trackEffect.of({ id, at: null })) : []),
@@ -163,7 +192,7 @@ async function uploadAndInsert(view: EditorView, kind: "image" | "file", target:
   const held = holdPositions(
     view,
     "at" in target
-      ? [{ pos: target.at, assoc: -1 }]
+      ? [{ pos: target.at, assoc: -1, dropIfDeleted: true }]
       : [
           { pos: target.below.start, assoc: 1 },
           { pos: target.below.end, assoc: -1 },
@@ -182,7 +211,10 @@ async function uploadAndInsert(view: EditorView, kind: "image" | "file", target:
     const now = held.read();
     const doc = view.state.doc.toString();
     if ("at" in target) {
-      const at = Math.min(now ? now[0] : view.state.selection.main.head, doc.length);
+      // The text around the "/" was deleted (the document replaced, the line
+      // removed): the place is gone, so nothing is glued onto foreign text.
+      if (!now) return release();
+      const at = Math.min(now[0], doc.length);
       view.dispatch({
         changes: { from: at, insert: md },
         selection: EditorSelection.cursor(at + md.length),
@@ -390,11 +422,9 @@ class BlockHandles {
     if (u.docChanged && this.drag) {
       // A teammate's edit (or anything else) landed mid-drag: keep holding the
       // SAME block by mapping its offsets; if it is gone, the drag is over.
-      const ref = mapDragRef(this.drag.ref, (p, a, trackDel) =>
-        trackDel ? u.changes.mapPos(p, a, MapMode.TrackAfter) : u.changes.mapPos(p, a),
-      );
-      const i = ref ? dragSourceIndex(this.blocks(), ref.source) : -1;
-      if (ref) this.drag.ref = ref;
+      const ref = mapDragRef(this.drag.ref, (p, a) => u.changes.mapPos(p, a));
+      const i = dragSourceIndex(u.state.doc.toString(), this.blocks(), ref);
+      this.drag.ref = ref;
       if (i < 0) {
         this.endDrag();
         this.hide();
@@ -568,7 +598,7 @@ class BlockHandles {
       pointerId: e.pointerId,
       startY: e.clientY,
       moved: false,
-      ref: { source: this.blocks()[this.index].startOffset, target: null },
+      ref: dragRefFor(this.view.state.doc.toString(), this.blocks(), this.index),
     };
     this.grip.addEventListener("pointermove", this.onGripMove);
     this.grip.addEventListener("pointerup", this.onGripUp);
