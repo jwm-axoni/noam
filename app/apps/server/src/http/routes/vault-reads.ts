@@ -43,7 +43,7 @@ import { McpToolError } from "../../mcp/service.js";
  */
 export const vaultReadRoutes = new Hono();
 
-const TITLE_SQL = `COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', ''))`;
+export const TITLE_SQL = `COALESCE(n.title, regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', ''))`;
 
 const BACKLINKS_DEFAULT = 200;
 const BACKLINKS_MAX = 500;
@@ -63,16 +63,16 @@ const MAX_NAME = 1024;
  * check: Rust refuses frontmatter over 64 KiB, so anything shorter must be read
  * whole or its closing fence is cut off.
  */
-const FRONTMATTER_CHARS = 64 * 1024 + 16;
+export const FRONTMATTER_CHARS = 64 * 1024 + 16;
 /** Notes per round trip when scanning frontmatter. */
 const SCAN_BATCH = 200;
 
-type Gate =
+export type VaultGate =
   | { ok: true; userId: string; vaultId: string; readable: string[] }
   | { ok: false; res: Response };
 
 /** 401 / 404 unknown vault / 403 non-member, then the readable set. */
-async function gate(c: Context): Promise<Gate> {
+export async function gate(c: Context): Promise<VaultGate> {
   const session = await getSession(c);
   if (!session) return { ok: false, res: c.json({ error: "Authentication required" }, 401) };
   const vaultId = c.req.param("vaultId") ?? "";

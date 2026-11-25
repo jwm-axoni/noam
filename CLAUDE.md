@@ -462,6 +462,19 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   target only if readable (else absent), with up to two frontmatter properties and approval status.
   Tags are frontmatter `tags` only (inline `#tags` are not
   indexed server-side); no tasks endpoint (the server has no task index). Every list is capped.
+- `http/routes/sidebar-lists.ts` — the web sidebar's lists, each over `listReadableDocsInVault` FIRST
+  (so personal spaces, item-Private and deleted notes never surface): `GET /api/vaults/:vaultId/types`
+  (member; frontmatter `type` values read like `/properties/:key/values`, `{ types: [{ value, count }] }`
+  by count then value), `GET /api/vaults/:vaultId/notes-list?type=&folderId=&teamGroupId=&sort=updated|title
+  &cursor=&limit=` (member; default 50, max 200; folder = subtree; keyset cursor validated like the feed's,
+  400 `invalid_cursor`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
+  ownerName }], nextCursor, total }`, excerpts cut like Needs review's, approval from
+  `note_knowledge_state.source_revision` like the sweep, `team` = the group whose grant reaches the note
+  most closely) and `GET /api/orgs/:orgId/teams` (member, 403 otherwise; `{ teams: [{ groupId, name, kind,
+  noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,
+  `locked` when every such grant is `view`, never a member list). A group grant reaches nothing under an
+  item set Private, as in the resolver, and folder companions are skipped everywhere, like `/recent`.
+  Proofs: `tests/sidebar-lists.test.ts`.
 - **Groups, departments and SCIM** (migration 030; `groups/store.ts`, `scim/`, `http/routes/scim.ts`).
   `groups` are org-scoped (`kind` `group` | `department`, immutable; `external_id` = SCIM `externalId`;
   soft-deleted via `deleted_at`, which also drops the group's memberships, stewards and share rows in one
