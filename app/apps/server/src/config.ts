@@ -287,6 +287,11 @@ export const config = {
    * one instance sweeps per tick.
    */
   freshnessSweepMinutes: int("FRESHNESS_SWEEP_MINUTES", 60),
+  /**
+   * Factory triggers (src/factory/triggers.ts): seconds between trigger ticks;
+   * 0 = off. Safe on every instance: a tick takes a Postgres advisory lock.
+   */
+  factoryTriggerPollSeconds: int("FACTORY_TRIGGER_POLL_SECONDS", 30),
 } as const;
 
 /**

@@ -50,8 +50,21 @@ export interface ReviewDeps {
 
 const FILE_UNSAFE = /[\\/:*?"<>|\0#^[\]]/g;
 
-function fileStem(factory: FactoryRow, inputs: Record<string, string>, createdAt: Date, requestId: string) {
-  const fromInput = inputs.title?.replace(FILE_UNSAFE, " ").replace(/\s+/g, " ").trim().slice(0, 100);
+/**
+ * The published note's name. A request a note trigger made never names its
+ * output after its inputs: `inputs.title` there is the SOURCE note's title,
+ * and a note name is shown to everyone who can list the output folder.
+ */
+function fileStem(
+  factory: FactoryRow,
+  inputs: Record<string, string>,
+  createdAt: Date,
+  requestId: string,
+  eventDerived: boolean,
+) {
+  const fromInput = eventDerived
+    ? undefined
+    : inputs.title?.replace(FILE_UNSAFE, " ").replace(/\s+/g, " ").trim().slice(0, 100);
   const base = fromInput || `${factory.name} ${new Date(createdAt).toISOString().slice(0, 10)}`;
   return `${base.replace(FILE_UNSAFE, " ").replace(/\s+/g, " ").trim()} (${requestId.slice(0, 8)})`;
 }
@@ -92,7 +105,8 @@ export async function reviewRequest(
       status: string;
       inputs: Record<string, string>;
       created_at: Date;
-    }>("SELECT id, factory_id, status, inputs, created_at FROM factory_requests WHERE id = $1 FOR UPDATE", [
+      trigger_doc_id: string | null;
+    }>("SELECT id, factory_id, status, inputs, created_at, trigger_doc_id FROM factory_requests WHERE id = $1 FOR UPDATE", [
       input.requestId,
     ]);
     const req = reqRows[0];
@@ -167,7 +181,7 @@ export async function reviewRequest(
     if (!(await canCreateIn(input.reviewerId, factory.vault_id, folder.id, client))) {
       throw new FactoryError(403, "no_write_access", "You cannot create notes in this factory's output folder");
     }
-    const stem = fileStem(factory, req.inputs, req.created_at, req.id);
+    const stem = fileStem(factory, req.inputs, req.created_at, req.id, req.trigger_doc_id !== null);
     let relPath = `${folder.path}/${stem}.md`;
     for (let n = 2; ; n++) {
       const { rows: taken } = await client.query(
