@@ -1,3 +1,4 @@
+import { DatePicker } from "./DatePicker";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { Transaction } from "@codemirror/state";
@@ -279,6 +280,7 @@ export function PropertiesPanel({
   getPropertyValues,
   showHeader: showHeaderProp = true,
   layout = "table",
+  onShowSource,
 }: {
   view: EditorView;
   readOnly: boolean;
@@ -291,10 +293,15 @@ export function PropertiesPanel({
    * `row`: the same rows, laid out as one quiet inline row under the title
    * (name muted, value plain, no type icons or header). Edits are unchanged.
    */
-  layout?: "table" | "row";
+  layout?: "table" | "row" | "expandable";
+  /** `expandable`: the expanded header's "Show as YAML". */
+  onShowSource?: () => void;
 }) {
-  const row = layout === "row";
-  const showHeader = showHeaderProp && !row;
+  // `expandable` (the browser): the quiet row while collapsed, the table with
+  // its own header and the date picker once expanded.
+  const expandable = layout === "expandable";
+  const row = layout === "row" || (expandable && collapsed);
+  const showHeader = showHeaderProp && !row && !expandable;
   const { entries } = docEntries(view);
   const activeEpoch = useStore((state) => state.vault?.epoch ?? null);
   const catalogSnapshot = getKnowledgeCatalogSnapshot();
@@ -395,7 +402,33 @@ export function PropertiesPanel({
   };
 
   return (
-    <div className={`prop-panel${row ? " is-row" : ""}`}>
+    <div className={`prop-panel${row ? " is-row" : ""}${expandable ? ` is-expandable${collapsed ? "" : " is-expanded"}` : ""}`}>
+      {expandable && !collapsed && (
+        <div className="prop-panel-head">
+          <button
+            type="button"
+            className="prop-panel-toggle"
+            aria-expanded="true"
+            aria-label={`Collapse properties, ${entries.length}`}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onCollapsedChange(true)}
+          >
+            <span className="prop-panel-chevron" aria-hidden="true">▾</span>
+            Properties <span className="prop-panel-count">{entries.length}</span>
+            <span className="prop-panel-collapse">· Collapse</span>
+          </button>
+          {onShowSource && (
+            <button
+              type="button"
+              className="prop-panel-yaml"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={onShowSource}
+            >
+              Show as YAML
+            </button>
+          )}
+        </div>
+      )}
       {showHeader && (
         <button
           type="button"
@@ -427,9 +460,10 @@ export function PropertiesPanel({
               onMove={(delta, cell) => move(index, delta, cell)}
               onToBody={toBody}
               compact={row}
+              datePicker={expandable}
             />
           ))}
-          {!effectiveReadOnly && (!catalog || catalog.properties.some(
+          {!effectiveReadOnly && !(expandable && collapsed) && (!catalog || catalog.properties.some(
             (definition) => !entries.some((entry) => entry.key === definition.key),
           )) && (phoneAdd ? (
             <AddPropertyField view={view} className="prop-add" placeholder="+ Add property" />
@@ -449,6 +483,18 @@ export function PropertiesPanel({
               {row ? "+" : "+ Add property"}
             </button>
           ))}
+          {expandable && collapsed && (
+            <button
+              type="button"
+              className="prop-expand"
+              aria-expanded="false"
+              aria-label={`Expand properties, ${entries.length}`}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => onCollapsedChange(false)}
+            >
+              Expand <span aria-hidden="true">▾</span>
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -466,6 +512,7 @@ function PropertyRow({
   onMove,
   onToBody,
   compact = false,
+  datePicker = false,
 }: {
   view: EditorView;
   entry: PropEntry;
@@ -478,6 +525,8 @@ function PropertyRow({
   onToBody: () => void;
   /** The inline row layout: the type picker is left out and the name box fits its text. */
   compact?: boolean;
+  /** Draw a `date` value as the month-grid picker (the browser's expandable layout). */
+  datePicker?: boolean;
 }) {
   const epoch = useStore((s) => s.vault?.epoch);
   const type = typeFor(entry.key, entry.value);
@@ -705,6 +754,7 @@ function PropertyRow({
             suggestions={valueSuggestions}
             labelOptions={labelOptions}
             slot={slot}
+            datePicker={datePicker}
             onKeyDown={(e) => {
               if (e.key === "ArrowLeft") {
                 const el = e.currentTarget as HTMLInputElement;
@@ -749,6 +799,7 @@ function ValueControl({
   slot,
   onKeyDown,
   labelValued = false,
+  datePicker = false,
 }: {
   type: PropertyType;
   entry: PropEntry;
@@ -763,6 +814,7 @@ function ValueControl({
   onKeyDown: (e: React.KeyboardEvent) => void;
   onToBody: () => void;
   labelValued?: boolean;
+  datePicker?: boolean;
 }) {
   const setRef = (el: HTMLElement | null) => {
     slot.value = el ?? undefined;
@@ -795,6 +847,19 @@ function ValueControl({
         commitValue={commitValue}
         suggestions={suggestions}
         labelOptions={labelOptions}
+        setRef={setRef}
+        onKeyDown={onKeyDown}
+      />
+    );
+  }
+
+  if (datePicker && type === "date") {
+    return (
+      <DatePicker
+        name={entry.key}
+        value={valueToText(entry.value)}
+        readOnly={readOnly}
+        onPick={commitText}
         setRef={setRef}
         onKeyDown={onKeyDown}
       />

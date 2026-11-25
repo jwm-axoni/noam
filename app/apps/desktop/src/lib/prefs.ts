@@ -648,3 +648,33 @@ export function readSidebarWidth(): number {
     return SIDEBAR_WIDTH_DEFAULT;
   }
 }
+
+const PROPERTIES_EXPANDED_KEY = "noam.web.props.expanded";
+const PROPERTIES_EXPANDED_CAP = 500;
+
+/**
+ * The browser's expandable Properties starts as one collapsed row; a note
+ * someone expanded on this device opens expanded. Keyed by doc id (newest
+ * last, capped), so a rename keeps it.
+ */
+export function readPropertiesExpanded(docId: string | undefined): boolean {
+  if (!docId) return false;
+  try {
+    const ids = JSON.parse(localStorage.getItem(PROPERTIES_EXPANDED_KEY) ?? "[]");
+    return Array.isArray(ids) && ids.includes(docId);
+  } catch {
+    return false;
+  }
+}
+
+export function writePropertiesExpanded(docId: string | undefined, expanded: boolean): void {
+  if (!docId) return;
+  try {
+    const raw = JSON.parse(localStorage.getItem(PROPERTIES_EXPANDED_KEY) ?? "[]");
+    const ids = (Array.isArray(raw) ? raw : []).filter((id): id is string => typeof id === "string" && id !== docId);
+    if (expanded) ids.push(docId);
+    localStorage.setItem(PROPERTIES_EXPANDED_KEY, JSON.stringify(ids.slice(-PROPERTIES_EXPANDED_CAP)));
+  } catch {
+    /* storage unavailable: the row starts collapsed next time */
+  }
+}

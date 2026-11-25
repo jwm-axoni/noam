@@ -386,6 +386,294 @@
   opacity: 1;
 }
 
+/* ---- Expandable Properties (picked properties-expanded mockup): the quiet
+   row above with "Expand" at its end; expanded, a bordered table with its own
+   header, "Show as YAML" and a date picker ---- */
+.prop-panel.is-expandable.is-row .prop-expand {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 1px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.prop-panel.is-expandable .prop-expand:hover,
+.prop-panel.is-expandable .prop-panel-toggle:hover,
+.prop-panel.is-expandable .prop-panel-yaml:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+.prop-panel.is-expandable .prop-expand:focus-visible,
+.prop-panel.is-expandable .prop-panel-toggle:focus-visible,
+.prop-panel.is-expandable .prop-panel-yaml:focus-visible,
+.prop-date-button:focus-visible,
+.prop-date-pop button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.prop-panel.is-expanded {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.prop-panel.is-expanded .prop-panel-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.prop-panel.is-expanded .prop-panel-toggle,
+.prop-panel.is-expanded .prop-panel-yaml {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 26px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.prop-panel.is-expanded .prop-panel-toggle {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.prop-panel.is-expanded .prop-panel-count,
+.prop-panel.is-expanded .prop-panel-collapse,
+.prop-panel.is-expanded .prop-panel-yaml {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.prop-panel.is-expanded .prop-panel-body {
+  display: block;
+}
+.prop-panel.is-expanded .prop-row {
+  display: grid;
+  grid-template-columns: 22px minmax(90px, 170px) minmax(0, 1fr) 22px;
+  align-items: center;
+  gap: 8px;
+  min-height: 46px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--web-hairline);
+}
+.prop-panel.is-expanded .prop-type-trigger,
+.prop-panel.is-expanded .prop-remove {
+  opacity: 0;
+}
+.prop-panel.is-expanded .prop-row:hover .prop-type-trigger,
+.prop-panel.is-expanded .prop-row:focus-within .prop-type-trigger,
+.prop-panel.is-expanded .prop-row:hover .prop-remove,
+.prop-panel.is-expanded .prop-row:focus-within .prop-remove {
+  opacity: 1;
+}
+.prop-panel.is-expanded .prop-name {
+  width: 100%;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.prop-panel.is-expanded .prop-value .prop-input {
+  width: 100%;
+  min-width: 0;
+}
+.prop-panel.is-expanded .prop-value {
+  min-width: 0;
+  font-size: 14px;
+}
+.prop-panel.is-expanded .prop-add {
+  display: flex;
+  margin: 0;
+  align-items: center;
+  width: 100%;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 0;
+  background: transparent;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.prop-panel.is-expanded .prop-add:hover {
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+}
+@media (max-width: 699px) {
+  .prop-panel.is-expanded .prop-row {
+    grid-template-columns: minmax(70px, 110px) minmax(0, 1fr) 22px;
+    padding: 4px 8px;
+  }
+  /* The type picker sits in a menu wrapper, which is the grid cell. */
+  .prop-panel.is-expanded .prop-row > :has(> .prop-type-trigger),
+  .prop-panel.is-expanded .prop-row > .prop-type-trigger {
+    display: none;
+  }
+  .prop-panel.is-expanded .prop-add {
+    margin-left: 0;
+  }
+}
+
+/* In the collapsed row a date is plain text that still opens the picker. */
+.prop-panel.is-row .prop-date-button {
+  min-height: 24px;
+  padding: 1px 2px;
+  border-color: transparent;
+  background: transparent;
+  font-size: 13px;
+}
+.prop-panel.is-row .prop-date-button:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.prop-panel.is-row .prop-date-button svg,
+.prop-panel.is-row .prop-date-rel {
+  display: none;
+}
+/* The date value and its month grid (portalled to <body>). */
+.prop-date {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.prop-date-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 3px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.prop-date-button.is-open {
+  border-color: var(--accent);
+}
+.prop-date-button.is-empty {
+  color: var(--text-tertiary);
+}
+.prop-date-button:disabled {
+  cursor: default;
+  opacity: 0.7;
+}
+.prop-date-button svg {
+  width: 15px;
+  height: 15px;
+  fill: none;
+  stroke: var(--text-tertiary);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.prop-date-rel {
+  color: #b5651d;
+  font-size: 13px;
+}
+.prop-date-rel.is-past {
+  color: var(--text-tertiary);
+}
+.prop-date-pop {
+  position: fixed;
+  z-index: 60;
+  box-sizing: border-box;
+  max-width: calc(100vw - 16px);
+  padding: 10px 12px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.14);
+  font-size: 14px;
+}
+.prop-date-pop button {
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.prop-date-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.prop-date-head button {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+  font-size: 18px;
+}
+.prop-date-head button:hover,
+.prop-date-day:hover,
+.prop-date-quick button:hover {
+  background: var(--bg-hover);
+}
+.prop-date-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 2px;
+  text-align: center;
+}
+.prop-date-wd {
+  padding: 4px 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.prop-date-day {
+  height: 34px;
+  border-radius: 7px;
+  font-variant-numeric: tabular-nums;
+}
+.prop-date-day.is-out {
+  color: var(--text-faint);
+}
+.prop-date-day.is-today {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+.prop-date-day.is-picked,
+.prop-date-day.is-picked:hover {
+  background: var(--text-primary);
+  color: var(--bg-app);
+  font-weight: 600;
+}
+.prop-date-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+}
+.prop-date-quick button {
+  padding: 4px 9px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.prop-date-quick .prop-date-clear {
+  margin-left: auto;
+  background: transparent;
+}
+
 /* ---- The slim bar over the note ---- */
 .web-topbar {
   position: absolute;
