@@ -15,12 +15,12 @@ import {
   mcpDocPermission,
   mcpFolderScope,
   mcpReadableDocsInVault,
+  mcpScopeIsVaultWide,
   mcpVisibleFolders,
 } from "../permissions/mcp-access.js";
 import {
   canEditFolder,
   canReadAttachment,
-  isEmbeddedByAnyOf,
   likeEscape,
   vaultRootWritable,
 } from "../permissions/http-gates.js";
@@ -1030,6 +1030,7 @@ type ResolvedRef =
   | typeof RESTRICTED
   | { kind: "note"; docId: string; title: string; relPath: string; subpath: string | null }
   | { kind: "blob"; blobId: string; relPath: string; mime: string | null; size: number | null }
+  | { kind: "blob"; ref: string; resolved: false }
   | { kind: "external"; url: string };
 
 function safeDecode(s: string): string {
@@ -1079,32 +1080,34 @@ function blobCandidates(target: string, noteRelPath: string): string[] {
  */
 export const LIST_BLOCKS_EMBED_CAP = 200;
 
-/** Per-call memo: the agent token's own readable set, fetched once if needed. */
+/** Per-call memo: whether this caller may be told blob metadata at all. */
 interface EmbedScope {
   auth: McpAuth;
   vaultId: string;
-  scoped?: Promise<Set<string>>;
+  blobMetadata?: Promise<boolean>;
 }
 
 /**
- * May this caller see blob `relPath`? The W5a gate for the user, and — for an
- * agent token, whose reach is narrower than its minter's — additionally a note
- * the TOKEN can read must embed it by its indexed content. Otherwise a token
- * scoped to one note could name any blob its minter can read (writing
- * `![[that-name.png]]` into its own note) and learn its id, path and size.
+ * May this caller learn a blob's id, path, mime and size? A user (session or
+ * user token) and a VAULT-WIDE agent token: yes, subject to the W5a gate,
+ * because their readable set is the minter's. An agent token scoped to some
+ * folders or notes: never. Its only evidence that a blob is "in scope" would
+ * be a reference in a note it can edit — and it can write that reference
+ * itself (the doc writer re-indexes on every write), so any such check lets
+ * the token widen its own scope. It gets the reference as written instead.
  */
-async function callerMayReadBlob(scope: EmbedScope, relPath: string): Promise<boolean> {
-  const { auth, vaultId } = scope;
-  if (!(await canReadAttachment(auth.userId, vaultId, relPath))) return false;
-  if (auth.kind !== "agent" || !auth.tokenId) return true;
-  scope.scoped ??= mcpReadableDocsInVault(auth, vaultId);
-  return isEmbeddedByAnyOf(vaultId, await scope.scoped, relPath);
+function mayDescribeBlobs(scope: EmbedScope): Promise<boolean> {
+  scope.blobMetadata ??= mcpScopeIsVaultWide(scope.auth, scope.vaultId);
+  return scope.blobMetadata;
 }
 
 /**
- * Resolve one embed for THIS caller. A blob is reported only when
- * {@link callerMayReadBlob} allows it; a note only when the caller (with an
- * agent token's scope) can read it. Everything else is RESTRICTED. Targets are
+ * Resolve one embed for THIS caller. A blob is described only to a caller
+ * {@link mayDescribeBlobs} allows and the W5a gate (`canReadAttachment`) lets
+ * read it; a folder/note-scoped agent token gets `{kind: "blob", ref,
+ * resolved: false}` for every file reference, found or not. A note embed
+ * resolves only when the caller (with an agent token's scope) can read it.
+ * Everything else is RESTRICTED. Targets are
  * matched literally: `%`, `_` and `\` in a target are LIKE-escaped.
  */
 async function resolveEmbed(
@@ -1118,6 +1121,8 @@ async function resolveEmbed(
   const isFile = embed.syntax === "markdown" || embed.file;
   if (isFile) {
     const target = embed.syntax === "markdown" ? embed.url : embed.target;
+    // No lookup at all: whether such a blob exists is metadata too.
+    if (!(await mayDescribeBlobs(scope))) return { kind: "blob", ref: target, resolved: false };
     const candidates = blobCandidates(target, noteRelPath);
     const { rows } = await pool.query<{
       id: string;
@@ -1139,7 +1144,7 @@ async function resolveEmbed(
       return (ia === -1 ? 99 : ia) - (ib === -1 ? 99 : ib) || a.rel_path.localeCompare(b.rel_path);
     });
     for (const blob of ranked) {
-      if (await callerMayReadBlob(scope, blob.rel_path)) {
+      if (await canReadAttachment(auth.userId, vaultId, blob.rel_path)) {
         return {
           kind: "blob",
           blobId: blob.id,

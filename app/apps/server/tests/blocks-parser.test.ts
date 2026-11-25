@@ -301,6 +301,7 @@ describe("linear-time embed scan", () => {
     ["![a](", "![a]("],
     ["![]([", "![](["],
     ["![[a]", "![[a]"],
+    ["![](", "![]("],
   ] as const) {
     it(`a 1 MB line of repeated ${label} parses and scans in well under a second`, () => {
       const line = unit.repeat(Math.ceil(1_000_000 / unit.length));
@@ -311,11 +312,146 @@ describe("linear-time embed scan", () => {
     });
   }
 
+  it('a 1 MB `![](` × N + " x)" line (one far `)` every `![` would re-scan to) stays linear', () => {
+    const line = "![](".repeat(250_000) + " x)";
+    const t0 = performance.now();
+    const p = parseBlocks(line);
+    for (const b of p.blocks) blockEmbeds(b);
+    expect(performance.now() - t0).toBeLessThan(2_000);
+  });
+
+  /** Deterministic PRNG so a failure is reproducible. */
+  function rng(seed: number) {
+    return () => {
+      seed = (seed * 1103515245 + 12345) & 0x7fffffff;
+      return seed / 0x7fffffff;
+    };
+  }
+  function randomDoc(rand: () => number, tokens: readonly string[], size: number): string {
+    let out = "";
+    while (out.length < size) out += tokens[Math.floor(rand() * tokens.length)];
+    return out;
+  }
+  const EMBED_TOKENS = ["![", "[[", "]]", "](", ")", "(", "<", ">", '"', " ", "x", "\n"] as const;
+  const BLOCK_TOKENS = [...EMBED_TOKENS, "|", "-", ":", "#", "> ", "%%", "$$", "```", "<?", "<!", "^a", "\t", "    ", "\n\n", "1. "] as const;
+
+  it("fuzz: 300 random 256 KB documents of embed tokens each parse + scan quickly", () => {
+    const rand = rng(42);
+    let worst = 0;
+    for (let k = 0; k < 300; k++) {
+      const doc = randomDoc(rand, EMBED_TOKENS, 256 * 1024);
+      const t0 = performance.now();
+      for (const b of parseBlocks(doc).blocks) blockEmbeds(b);
+      worst = Math.max(worst, performance.now() - t0);
+    }
+    expect(worst).toBeLessThan(1_000);
+  });
+
+  it("fuzz: random 256 KB documents of block-syntax tokens, and single-line variants, parse + scan quickly", () => {
+    const rand = rng(7);
+    let worst = 0;
+    for (let k = 0; k < 60; k++) {
+      const tokens = k % 2 === 0 ? BLOCK_TOKENS : BLOCK_TOKENS.filter((t) => !t.includes("\n"));
+      const doc = randomDoc(rand, tokens, 256 * 1024);
+      const t0 = performance.now();
+      const p = parseBlocks(doc);
+      for (const b of p.blocks) blockEmbeds(b);
+      expect(serializeBlocks(p)).toBe(doc);
+      worst = Math.max(worst, performance.now() - t0);
+    }
+    expect(worst).toBeLessThan(1_000);
+  });
+
+  it("exhaustive repetition: every 1- and 2-token unit repeated to 64 KB, with closing suffixes, stays fast", () => {
+    // Random documents are rarely adversarial; repeated short units are the
+    // shapes that make a backtracking scan quadratic (`![](` × N + ` x)`).
+    const units = [
+      ...EMBED_TOKENS.map((a) => a),
+      ...EMBED_TOKENS.flatMap((a) => EMBED_TOKENS.map((b) => a + b)),
+    ];
+    let worst = 0;
+    let worstUnit = "";
+    for (const unit of units) {
+      for (const suffix of ["", " x)", "]]", ")"]) {
+        const doc = unit.repeat(Math.ceil((64 * 1024) / unit.length)) + suffix;
+        const t0 = performance.now();
+        for (const b of parseBlocks(doc).blocks) blockEmbeds(b);
+        const ms = performance.now() - t0;
+        if (ms > worst) [worst, worstUnit] = [ms, JSON.stringify(unit + "…" + suffix)];
+      }
+    }
+    expect(worst, worstUnit).toBeLessThan(500);
+  });
+
+  it("the linear destination check accepts exactly what the old regex accepted", () => {
+    const REF = /^\s*<?([^\s>]+)>?(?:\s+"[^"\n]*")?\s*$/;
+    const toks = ["[[", "]]", "](", "(", "<", ">", '"', " ", "\t", "x", "y", "]", "\u00a0"];
+    const rand = rng(99);
+    for (let k = 0; k < 20_000; k++) {
+      const inner = randomDoc(rand, toks, 1 + Math.floor(rand() * 14)).replace(/[()]/g, "");
+      const want = REF.exec(inner)?.[1] ?? null;
+      const got = blockEmbeds(parseBlocks(`![a](${inner})`).blocks[0] ?? { kind: "paragraph", text: "" } as any)
+        .find((e) => e.syntax === "markdown");
+      expect(got && "url" in got ? got.url : null, JSON.stringify(inner)).toBe(want);
+    }
+  });
+
   it("still finds every embed on a long line", () => {
     const line = "![[a]] ".repeat(50_000) + "![x](attachments/y.png)";
     const embeds = blockEmbeds(parseBlocks(line).blocks[0]);
     expect(embeds).toHaveLength(50_001);
     expect(embeds.at(-1)).toEqual({ syntax: "markdown", url: "attachments/y.png", external: false });
   });
+});
+
+describe("standalone ^id lines directly under a list, quote or table", () => {
+  it("names the list, the quote and the table even without a blank line", () => {
+    expect(parseBlocks("- item\n^list1\n").blocks.map((b) => [b.kind, b.id, b.text])).toEqual([
+      ["list", "list1", "- item\n^list1"],
+    ]);
+    expect(parseBlocks("> quoted\n^q1\n").blocks.map((b) => [b.kind, b.id])).toEqual([["blockquote", "q1"]]);
+    expect(parseBlocks("| a |\n| - |\n| 1 |\n^t1\n\nAfter.\n").blocks.map((b) => [b.kind, b.id])).toEqual([
+      ["table", "t1"],
+      ["paragraph", null],
+    ]);
+  });
+
+  it("so edit_block finds it and anchor_block does not add a second id", () => {
+    const t = "- item\n^list1\n\nNext.\n";
+    expect(apply(t, planBlockEdit(t, "list1", "replace", "- a\n- b").ops)).toBe("- a\n- b\n\n^list1\n\nNext.\n");
+    expect(planAnchor(t, { index: 0 }, () => "dup")).toMatchObject({ id: "list1", created: false, ops: [] });
+  });
+
+  it("board item ids stay item ids, and a bare id followed by more text stays a lazy line", () => {
+    const board = "## Doing\n\n- [ ] draft the intro ^t-abc123\n- [x] collect examples ^t-def456\n";
+    expect(parseBlocks(board).blocks.map((b) => [b.kind, b.id])).toEqual([
+      ["heading", null],
+      ["list", null],
+    ]);
+    expect(serializeBlocks(parseBlocks(board))).toBe(board);
+    expect(parseBlocks("- item\n^x\nmore\n").blocks.map((b) => [b.kind, b.id])).toEqual([["list", null]]);
+  });
+});
+
+describe("HTML blocks of CommonMark types 3–5", () => {
+  for (const [label, closed, open] of [
+    ["processing instruction <?", "<?php echo 1; ?>", "<?php echo 1;"],
+    ["declaration <!X", "<!DOCTYPE html>", "<!DOCTYPE html"],
+    ["CDATA <![CDATA[", "<![CDATA[\nraw\n]]>", "<![CDATA[\nraw"],
+  ] as const) {
+    it(`${label}: a closed one ends at its terminator`, () => {
+      expect(kinds(`${closed}\n\nAfter.\n`)).toEqual(["html", "paragraph"]);
+      // It also interrupts a paragraph, like types 1–6.
+      expect(kinds(`Before.\n${closed}\n\nAfter.\n`)).toEqual(["paragraph", "html", "paragraph"]);
+    });
+    it(`${label}: an unclosed one runs to the end, so a replace with it is refused`, () => {
+      expect(kinds(`${open}\n\nAfter.\n\n# H\n`)).toEqual(["html"]);
+      const t = "# A ^a\n\nIntro.\n\n# B ^b\n\nMore.\n";
+      expect(() => planBlockEdit(t, "a", "replace", `# A\n\n${open}`)).toThrow(/Refused/);
+      expect(() => planBlockEdit(t, "b", "insert_before", open)).toThrow(/Refused/);
+      // …and the closed form is accepted.
+      expect(() => planBlockEdit(t, "a", "insert_after", closed)).not.toThrow();
+    });
+  }
 });
 

@@ -410,11 +410,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   board's `^t-…`); a heading's id names its section. `list_blocks` (read_note's gate, audit and read
   budget) reports embeds with a blob id only if `canReadAttachment` allows it and a note embed's
   `docId` only if the caller can read it, else `{kind:"embed", restricted:true}` (missing looks the
-  same). For an AGENT token a blob also needs a note the token can read to embed it by indexed content
-  (`isEmbeddedByAnyOf`), targets match literally (LIKE-escaped), and at most `LIST_BLOCKS_EMBED_CAP`
-  (200) embeds resolve per call. Every block edit is re-parsed before it is written and refused unless
-  every other block is unchanged and the new markdown stays its own blocks (no lazy continuation, no
-  unclosed fence swallowing the rest). `edit_block` (edit_note's gate) is one minimal op over that block's span under the doc lock;
+  same). An agent token scoped to folders/notes (not vault-wide, `mcpScopeIsVaultWide`) NEVER gets
+  blob metadata: every file reference comes back as `{kind:"blob", ref, resolved:false}`, because the
+  only evidence a blob is "in scope" would be a reference in a note it can edit, which it can write
+  itself (the doc writer re-indexes on write). Users and vault-wide agents keep the W5a gate. Targets
+  match literally (LIKE-escaped), at most `LIST_BLOCKS_EMBED_CAP` (200) embeds resolve per call, and
+  the embed scan is O(length) for any input. A bare `^id` line directly under a list, quote or table
+  (blank or end after it) is that block's id; an item's trailing `^id` stays the item's. HTML blocks
+  of CommonMark types 1–7 are modelled, including `<?…?>`, `<!X…>` and `<![CDATA[…]]>`. Every block
+  edit is re-parsed before it is written and refused unless every other block is unchanged and the
+  new markdown stays its own blocks (no lazy continuation; no unclosed fence, `$$`, `%%`, comment or
+  HTML block swallowing the rest). `edit_block` (edit_note's gate) is one minimal op over that block's span under the doc lock;
   `anchor_block` writes an id only when an agent targets a block — notes are never mass-rewritten.
   Structural tools (create/move/delete of folders and notes) broadcast `registry-changed` with a
   `null` origin, and content writes fan out through `createDocWriter`, so an AI edit lands live on

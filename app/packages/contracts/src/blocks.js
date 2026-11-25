@@ -47,6 +47,14 @@ const INDENTED_RE = /^(?: {4}|\t)/;
 const TABLE_DELIM_RE = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 const HTML_COMMENT_RE = /^ {0,3}<!--/;
 const HTML_RAW_RE = /^ {0,3}<(script|pre|style|textarea)(?:[\s>]|$)/i;
+/** CommonMark HTML types 3–5, each with the text that ends it (types 1–2 above). */
+const HTML_UNTIL = [
+  { open: /^ {0,3}<\?/, close: "?>" }, // 3: processing instruction
+  { open: /^ {0,3}<!\[CDATA\[/, close: "]]>" }, // 5: CDATA (before 4: also `<!`)
+  { open: /^ {0,3}<![A-Za-z]/, close: ">" }, // 4: declaration
+];
+/** A standalone, unindented `^id` line (the id of the block it follows). */
+const BARE_ID_LINE_RE = new RegExp(`^\\^${ID_CHARS}[ \\t]*$`);
 const HTML_BLOCK_TAGS =
   "address|article|aside|base|basefont|blockquote|body|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead|title|tr|track|ul";
 const HTML_BLOCK_RE = new RegExp(`^ {0,3}</?(?:${HTML_BLOCK_TAGS})(?:[\\s/>]|$)`, "i");
@@ -114,6 +122,7 @@ function interrupts(line) {
     COMMENT_RE.test(line) ||
     HTML_COMMENT_RE.test(line) ||
     HTML_RAW_RE.test(line) ||
+    HTML_UNTIL.some((h) => h.open.test(line)) ||
     HTML_BLOCK_RE.test(line)
   );
 }
@@ -135,6 +144,8 @@ export function parseBlocks(text) {
   const lines = splitLines(text, pos);
   const L = (i) => text.slice(lines[i].start, lines[i].end);
   const blank = (i) => i >= lines.length || BLANK_RE.test(L(i));
+  /** Line k is a bare `^id` that closes the block above it (blank or EOF after). */
+  const idCloses = (k) => k < lines.length && BARE_ID_LINE_RE.test(L(k)) && blank(k + 1);
 
   const raw = []; // { kind, first, last, headingLevel?, idLine? (line index of inline-id line) }
   let i = 0;
@@ -196,6 +207,17 @@ export function parseBlocks(text) {
           break;
         }
       }
+    } else if ((m = HTML_UNTIL.find((h) => h.open.test(line)))) {
+      kind = "html";
+      const opener = m.open.exec(line)[0].length;
+      j = lines.length - 1; // unclosed: runs to the end
+      for (let k = i; k < lines.length; k++) {
+        const s = k === i ? line.slice(opener) : L(k);
+        if (s.includes(m.close)) {
+          j = k;
+          break;
+        }
+      }
     } else if ((m = HTML_RAW_RE.exec(line))) {
       kind = "html";
       const closeTag = new RegExp(`</${m[1]}>`, "i");
@@ -217,13 +239,16 @@ export function parseBlocks(text) {
       kind = "hr";
     } else if (QUOTE_RE.test(line)) {
       kind = "blockquote";
-      while (!blank(j + 1) && (QUOTE_RE.test(L(j + 1)) || !interrupts(L(j + 1)))) j++;
+      while (!blank(j + 1) && !idCloses(j + 1) && (QUOTE_RE.test(L(j + 1)) || !interrupts(L(j + 1)))) j++;
     } else if (TOP_LIST_ITEM_RE.test(line)) {
       kind = "list";
       const family = listFamily(line);
       for (;;) {
         if (!blank(j + 1)) {
           const nxt = L(j + 1);
+          // A bare `^id` line right under the list is the LIST's id, not a lazy
+          // line of its last item (an item's own id sits at the end of its line).
+          if (idCloses(j + 1)) break;
           // Another item at any depth, an indented continuation, or a lazy line.
           if (LIST_ITEM_RE.test(nxt) || /^[ \t]/.test(nxt) || !interrupts(nxt)) {
             j++;
@@ -259,7 +284,7 @@ export function parseBlocks(text) {
     } else if (line.includes("|") && i + 1 < lines.length && TABLE_DELIM_RE.test(L(i + 1)) && L(i + 1).includes("-")) {
       kind = "table";
       j = i + 1;
-      while (!blank(j + 1) && !interrupts(L(j + 1))) j++;
+      while (!blank(j + 1) && !idCloses(j + 1) && !interrupts(L(j + 1))) j++;
     } else {
       // Paragraph, possibly a setext heading.
       kind = "paragraph";
@@ -369,6 +394,14 @@ function stripInlineId(line) {
   return line.replace(INLINE_ID_RE, "");
 }
 
+/** JS `\s` for one UTF-16 unit. */
+function isWs(c) {
+  return (
+    c === 32 || (c >= 9 && c <= 13) || c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) ||
+    c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff
+  );
+}
+
 /** `Target#sub|alias` → `Target`. */
 function wikiTarget(inner) {
   return inner.split("|")[0].split("#")[0].trim();
@@ -395,25 +428,77 @@ export function blockEmbeds(block) {
   if (block.kind === "code" || block.kind === "math" || block.kind === "html" || block.kind === "comment") {
     return [];
   }
-  // One forward pass. Regexes over `![…` used to retry from every `![` and
-  // scan to the end of the line each time: quadratic on a line of repeated
-  // `![` (9 s at 128 KB). Here every lookup is a precomputed "next `]` / `)` /
-  // line break at or after i" table, and the cursor only moves forward.
+  // Linear in the block's length, whatever its shape. Regexes over `![…`
+  // retried from every `![` and re-scanned to the same far `]`/`)` each time:
+  // quadratic (9 s at 128 KB for repeated `![`, 17 s for `![](` × N + ` x)`).
+  // Here the cursor only moves forward, every "next `]` / `)` / line break"
+  // is a precomputed table, and the image destination check is O(1) per `![`
+  // after a one-time O(region) analysis per closing `)` (see `destAt`) — the
+  // regions of distinct `)`s are disjoint, so the total stays O(L).
   const text = block.text.replace(/`[^`\n]*`/g, (s) => " ".repeat(s.length));
   const n = text.length;
   const nextBr = new Int32Array(n + 2);
   const nextPar = new Int32Array(n + 2);
   const nextNl = new Int32Array(n + 2);
-  nextBr[n] = nextBr[n + 1] = n;
-  nextPar[n] = nextPar[n + 1] = n;
-  nextNl[n] = nextNl[n + 1] = n;
+  const nextNonWs = new Int32Array(n + 2);
+  const nextBad = new Int32Array(n + 2); // next whitespace or `>`
+  const prevStop = new Int32Array(n + 1); // index after the last `)` or line break before k
+  for (const t of [nextBr, nextPar, nextNl, nextNonWs, nextBad]) t[n] = t[n + 1] = n;
   for (let k = n - 1; k >= 0; k--) {
     const c = text.charCodeAt(k);
+    const ws = isWs(c);
     nextBr[k] = c === 93 ? k : nextBr[k + 1]; // ]
     nextPar[k] = c === 41 ? k : nextPar[k + 1]; // )
     nextNl[k] = c === 10 ? k : nextNl[k + 1];
+    nextNonWs[k] = ws ? nextNonWs[k + 1] : k;
+    nextBad[k] = ws || c === 62 ? k : nextBad[k + 1];
+  }
+  prevStop[0] = 0;
+  for (let k = 1; k <= n; k++) {
+    const c = text.charCodeAt(k - 1);
+    prevStop[k] = c === 41 || c === 10 ? k : prevStop[k - 1];
   }
   const at = (tbl, k) => (k > n ? n : tbl[k]);
+
+  // For a destination ending at `)` index p: where the URL may end, with and
+  // without a trailing `"title"` — computed once per p.
+  const tails = new Map();
+  const tailOf = (p) => {
+    let t = tails.get(p);
+    if (t) return t;
+    const rs = prevStop[p];
+    let e = p;
+    while (e > rs && isWs(text.charCodeAt(e - 1))) e--;
+    let withTitle = -1;
+    if (e - 1 >= rs && text.charCodeAt(e - 1) === 34) {
+      let q = e - 2;
+      while (q >= rs && text.charCodeAt(q) !== 34) q--;
+      if (q >= rs + 1 && isWs(text.charCodeAt(q - 1))) {
+        let u = q - 1;
+        while (u > rs && isWs(text.charCodeAt(u - 1))) u--;
+        withTitle = u;
+      }
+    }
+    t = { withTitle, plain: e };
+    tails.set(p, t);
+    return t;
+  };
+  /** The URL of `( … )` opening at d and closing at p, or null — the same
+   *  language as `^\s*<?([^\s>]+)>?(?:\s+"[^"\n]*")?\s*$`, in O(1). */
+  const destAt = (d, p) => {
+    const s0 = at(nextNonWs, d);
+    if (s0 >= p) return null;
+    const { withTitle, plain } = tailOf(p);
+    const starts = text.charCodeAt(s0) === 60 ? [s0 + 1, s0] : [s0];
+    for (const st of starts) {
+      for (const u of [withTitle, plain]) {
+        if (u <= st) continue;
+        const ue = text.charCodeAt(u - 1) === 62 ? u - 1 : u;
+        if (ue > st && at(nextBad, st) >= ue) return text.slice(st, ue);
+      }
+    }
+    return null;
+  };
 
   const out = [];
   let i = 0;
@@ -441,9 +526,9 @@ export function blockEmbeds(block) {
     if (altEnd < n && altEnd < at(nextNl, start + 2) && text.charCodeAt(altEnd + 1) === 40) {
       const parEnd = at(nextPar, altEnd + 2);
       if (parEnd < n && parEnd < at(nextNl, altEnd + 2)) {
-        const m = /^\s*<?([^\s>]+)>?(?:\s+"[^"\n]*")?\s*$/.exec(text.slice(altEnd + 2, parEnd));
-        if (m) {
-          out.push({ syntax: "markdown", url: m[1], external: /^[A-Za-z][A-Za-z0-9+.-]*:/.test(m[1]) });
+        const url = destAt(altEnd + 2, parEnd);
+        if (url !== null) {
+          out.push({ syntax: "markdown", url, external: /^[A-Za-z][A-Za-z0-9+.-]*:/.test(url) });
           i = parEnd + 1;
           continue;
         }

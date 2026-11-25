@@ -246,31 +246,6 @@ export async function canReadAttachment(
 }
 
 /**
- * Does any of `docIds` (notes of vault `vaultId`) embed `relPath`, by its
- * INDEXED content? The grant side of the same predicate the read gates use
- * (case-sensitive, any spelling), for a caller narrower than its user — an
- * agent token, whose reach is its scoped notes, not everything the minter can
- * read (MCP `list_blocks`).
- */
-export async function isEmbeddedByAnyOf(
-  vaultId: string,
-  docIds: Iterable<string>,
-  relPath: string,
-  db: Queryable = defaultPool,
-): Promise<boolean> {
-  const ids = [...docIds];
-  if (ids.length === 0) return false;
-  const { rows } = await db.query(
-    `SELECT 1 FROM note_index ni
-      WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-        AND ${embedsSql("ni", singleNeedles(3), "grant")}
-      LIMIT 1`,
-    [vaultId, ids, ...referenceNeedles([relPath]).map((n) => n[0])],
-  );
-  return rows.length > 0;
-}
-
-/**
  * The attachment paths a VAULT-WIDE reader must not see: those embedded by a
  * live note the reader cannot read (an item set Private, a folder or note
  * hidden from this person) and by no note they can.

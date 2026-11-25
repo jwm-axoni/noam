@@ -395,14 +395,22 @@ describe("MCP block tools: agent-token scope and literal matching", () => {
   const refs = async (token: string) =>
     (await call(token, "list_blocks", { docId: scratch })).data.blocks.map((b: any) => b.embeds[0]);
 
-  it("the agent gets `restricted` for an out-of-scope blob by wildcard, exact name and path", async () => {
+  it("a note-scoped agent gets no blob metadata — only the reference as written — by wildcard, name or path", async () => {
     const r = await refs(agent);
-    const R = { kind: "embed", restricted: true };
-    expect(r.slice(0, 5)).toEqual([R, R, R, R, R]);
-    expect(JSON.stringify(r)).not.toContain(hiddenBlob);
-    expect(JSON.stringify(r)).not.toContain("hidden-diagram");
-    // An image a note in its scope embeds (by indexed content) is still reported.
-    expect(r[8]).toMatchObject({ kind: "blob", blobId: okBlob });
+    const U = (ref: string) => ({ kind: "blob", ref, resolved: false });
+    expect([r[0], r[1], r[2], r[3], r[4], r[8]]).toEqual([
+      U("%.png"),
+      U("hidden-diagram.png"),
+      U("Other/hidden-diagram.png"),
+      U("Other/hidden-diagram.png"),
+      U("_idden-diagram.png"),
+      // Even an image only its own note embeds: that reference could be its own.
+      U("attachments/ok.png"),
+    ]);
+    const raw = JSON.stringify(r);
+    for (const leak of [hiddenBlob, okBlob, "image/png", "blobId", "mime", "size", "relPath"]) {
+      expect(raw).not.toContain(leak);
+    }
   });
 
   it("the minter's own user token sees the blob by exact name and path, but a wildcard resolves to nothing", async () => {
@@ -433,6 +441,61 @@ describe("MCP block tools: agent-token scope and literal matching", () => {
     expect(data.blocks[0].unresolvedEmbeds).toBe(50);
     expect(data.blocks[1].embeds).toBeUndefined();
     expect(data.blocks[1].unresolvedEmbeds).toBe(1);
+  });
+});
+
+describe("MCP block tools: an agent cannot widen its scope by writing a reference (real indexing)", () => {
+  it("edit_block writes the path, the production indexer indexes it, list_blocks still returns no metadata", async () => {
+    await resetDb();
+    // The real doc writer on its detached path: it persists AND re-indexes
+    // (`indexDoc`) after every write, exactly as in production.
+    const writer = createDocWriter({ hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>);
+    const realApp = createApp(testAppDeps({ docWriter: writer }));
+    const org = await seedOrg("Sample Org", `widen-${randomUUID().slice(0, 8)}`);
+    const owner = await seedUser(`owner-${randomUUID()}@example.com`);
+    await seedMember(org, owner, "owner");
+    await seedVaultGrant(org, "edit");
+    const vault = await seedVault(org);
+    const other = await seedFolder(vault, null, "Other", "Other", owner);
+    const scratch = await seedNote(vault, null, "Agent scratch.md", owner);
+    const hidden = await seedNote(vault, other, "Other/Hidden plan.md", owner);
+    const blob = await seedBlob(vault, org, "Other/hidden-diagram.png");
+    await writer.setContent(vault, hidden, "![](Other/hidden-diagram.png)\n");
+    await writer.setContent(vault, scratch, "Intro. ^i\n");
+    const mint = async (scopes: Array<{ resourceType: "file" | "vault"; resourceId: string; permission: "view" | "edit" }>) =>
+      (
+        await createAgentToken({
+          organizationId: org,
+          mintedBy: owner,
+          participantId: await seedAgentParticipant(org, `Agent ${randomUUID().slice(0, 6)}`, owner),
+          name: "agent",
+          scopes,
+        })
+      ).token;
+    const scoped = await mint([{ resourceType: "file", resourceId: scratch, permission: "edit" }]);
+    const vaultWide = await mint([{ resourceType: "vault", resourceId: org, permission: "view" }]);
+
+    const wrote = await callOn(realApp, scoped, "edit_block", {
+      docId: scratch, blockId: "i", op: "insert_after", markdown: "![x](Other/hidden-diagram.png)",
+    });
+    expect(wrote.isError).toBe(false);
+    // The production indexer ran: the scratch note's INDEXED content now embeds
+    // the hidden diagram — the exact state that used to grant it.
+    const { rows } = await pool.query<{ content: string }>("SELECT content FROM note_index WHERE doc_id = $1", [scratch]);
+    expect(rows[0]?.content).toContain("![x](Other/hidden-diagram.png)");
+
+    const asScoped = await callOn(realApp, scoped, "list_blocks", { docId: scratch });
+    expect(asScoped.data.blocks[1].embeds).toEqual([
+      { kind: "blob", ref: "Other/hidden-diagram.png", resolved: false },
+    ]);
+    expect(asScoped.text).not.toContain(blob);
+    expect(asScoped.text).not.toContain("image/png");
+
+    // A vault-wide agent and the minter's own user token keep the W5a gate.
+    const asWide = await callOn(realApp, vaultWide, "list_blocks", { docId: scratch });
+    expect(asWide.data.blocks[1].embeds[0]).toMatchObject({ kind: "blob", blobId: blob, mime: "image/png" });
+    const asOwner = await callOn(realApp, await tokenFor(owner, org), "list_blocks", { docId: scratch });
+    expect(asOwner.data.blocks[1].embeds[0]).toMatchObject({ kind: "blob", blobId: blob });
   });
 });
 
