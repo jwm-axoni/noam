@@ -54,6 +54,7 @@ export const ICON = {
   home: stroke(<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z" />),
   pencil: stroke(<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />),
   sliders: stroke(<path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4" />),
+  shield: stroke(<path d="M12 3.5 18.5 6v5.5c0 4-2.8 7-6.5 8.5-3.7-1.5-6.5-4.5-6.5-8.5V6z" />),
 };
 
 export interface MenuItem {

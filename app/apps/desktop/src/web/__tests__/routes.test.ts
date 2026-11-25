@@ -132,9 +132,11 @@ describe("decideLanding", () => {
     });
   });
 
-  it("opens a vault's settings (Features is the only tab yet)", () => {
+  it("opens a vault's settings tabs", () => {
     expect(parseRoute("/v/team-handbook/settings")).toEqual({ kind: "settings", vault: "team-handbook", tab: "features" });
     expect(parseRoute("/v/team-handbook/settings/features")).toEqual({ kind: "settings", vault: "team-handbook", tab: "features" });
+    expect(parseRoute("/v/team-handbook/settings/governance")).toEqual({ kind: "settings", vault: "team-handbook", tab: "governance" });
+    expect(settingsHref("team-handbook", "governance")).toBe("/v/team-handbook/settings/governance");
     expect(parseRoute("/v/team-handbook/settings/billing")).toEqual({ kind: "unknown" });
     expect(decideLanding(parseRoute("/v/team-handbook/settings/features"), vaults, null)).toEqual({
       action: "settings",

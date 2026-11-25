@@ -5,6 +5,7 @@ import type { Participant } from "./presence/participants";
 import type { NeedsReviewFeed, ReviewAction } from "./reviewTypes";
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
+import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
 
 // The ONE typed HTTP boundary to the Noam server. Every `fetch`
 // to the server lives here — auth, organizations, registry, shares, sync-token.
@@ -1121,6 +1122,29 @@ export class ApiClient {
       `/api/orgs/${encodeURIComponent(organizationId)}/features/preview?userId=${encodeURIComponent(userId)}`,
     );
     return data;
+  }
+
+  /** Owner/admin: the org's freshness policy (an empty one until written). */
+  async getGovernance(organizationId: string): Promise<StoredGovernance> {
+    const { data } = await this.request<StoredGovernance>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/governance`);
+    return data;
+  }
+
+  /** Owner/admin: replace the policy in full; the server sweeps and returns the counts. */
+  async putGovernance(organizationId: string, policy: GovernancePolicy): Promise<StoredGovernance> {
+    const { data } = await this.request<StoredGovernance>("PUT", `/api/orgs/${encodeURIComponent(organizationId)}/governance`, {
+      body: policy,
+    });
+    return data;
+  }
+
+  /** Owner/admin: folders marked as managed spaces. */
+  async listManagedFolders(organizationId: string): Promise<ManagedFolder[]> {
+    const { data } = await this.request<{ managedFolders: ManagedFolder[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/managed-folders`,
+    );
+    return Array.isArray(data?.managedFolders) ? data.managedFolders : [];
   }
 
   /** Owner/admin: the org's groups and departments with their member ids. */

@@ -332,6 +332,14 @@ the members, and every change is one `PUT …/features` of the sections it touch
 screen; Preview as reads `GET …/features/preview`. Features are what people SEE, never what they can open.
 Every decision is in the pure `featuresModel.ts`. Browser proof: `scripts/web-e2e-features.mjs` (review seed +
 a member in a department).
+**Vault settings → Governance** (`/v/:vault/settings/governance`, picked option A: one full page) is the second
+settings row. It reads `GET /api/orgs/:orgId/governance`, the groups, every vault's folders and
+`GET …/managed-folders`, and every edit (interval table, stale criteria, feed recipients, the never-approved flag,
+the AI mode) is ONE full `PUT …/governance` built by an immutable updater, whose answer replaces the screen and
+whose `sweep` counts become the status line. A days field commits on blur or Enter and refuses a bad number in
+place without saving. The right-hand preview is the CALLER's own Needs review feed (`useNeedsReview`, reloaded
+after each save), not another person's. Every decision is in the pure `governanceModel.ts`. Browser proof:
+`scripts/web-e2e-governance.mjs` (review seed + a managed HR space, a group, and notes aged 200 days).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
