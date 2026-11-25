@@ -277,7 +277,8 @@ export function PropertiesPanel({
   onCollapsedChange,
   getPropertyKeys,
   getPropertyValues,
-  showHeader = true,
+  showHeader: showHeaderProp = true,
+  layout = "table",
 }: {
   view: EditorView;
   readOnly: boolean;
@@ -286,7 +287,14 @@ export function PropertiesPanel({
   getPropertyKeys?: () => string[];
   getPropertyValues?: (key: string) => string[];
   showHeader?: boolean;
+  /**
+   * `row`: the same rows, laid out as one quiet inline row under the title
+   * (name muted, value plain, no type icons or header). Edits are unchanged.
+   */
+  layout?: "table" | "row";
 }) {
+  const row = layout === "row";
+  const showHeader = showHeaderProp && !row;
   const { entries } = docEntries(view);
   const activeEpoch = useStore((state) => state.vault?.epoch ?? null);
   const catalogSnapshot = getKnowledgeCatalogSnapshot();
@@ -387,7 +395,7 @@ export function PropertiesPanel({
   };
 
   return (
-    <div className="prop-panel">
+    <div className={`prop-panel${row ? " is-row" : ""}`}>
       {showHeader && (
         <button
           type="button"
@@ -418,6 +426,7 @@ export function PropertiesPanel({
               valueSuggestions={getPropertyValues?.(entry.key) ?? []}
               onMove={(delta, cell) => move(index, delta, cell)}
               onToBody={toBody}
+              compact={row}
             />
           ))}
           {!effectiveReadOnly && (!catalog || catalog.properties.some(
@@ -434,8 +443,10 @@ export function PropertiesPanel({
               // the typing went into the body.
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => addPropertyToNote(view)}
+              aria-label={row ? "Add property" : undefined}
+              title={row ? "Add property" : undefined}
             >
-              + Add property
+              {row ? "+" : "+ Add property"}
             </button>
           ))}
         </div>
@@ -454,6 +465,7 @@ function PropertyRow({
   valueSuggestions,
   onMove,
   onToBody,
+  compact = false,
 }: {
   view: EditorView;
   entry: PropEntry;
@@ -464,6 +476,8 @@ function PropertyRow({
   valueSuggestions: string[];
   onMove: (delta: number, cell: "name" | "value") => boolean;
   onToBody: () => void;
+  /** The inline row layout: the type picker is left out and the name box fits its text. */
+  compact?: boolean;
 }) {
   const epoch = useStore((s) => s.vault?.epoch);
   const type = typeFor(entry.key, entry.value);
@@ -599,7 +613,7 @@ function PropertyRow({
 
   return (
     <div className="prop-row" role="row">
-      <MenuSelect<PropertyType>
+      {!compact && <MenuSelect<PropertyType>
         value={type}
         options={PROPERTY_TYPES.map((t) => ({ value: t.id, label: t.label }))}
         onSelect={(next) => {
@@ -613,13 +627,16 @@ function PropertyRow({
         menuClassName="prop-type-menu"
         triggerContent={<PropertyIcon type={type} />}
         caret={false}
-      />
+      />}
       <input
         ref={(el) => {
           slot.name = el ?? undefined;
         }}
         className="prop-name"
         value={sharedDefinition?.name ?? nameDraft ?? entry.key}
+        // The inline row sizes the name box to its text (browsers without
+        // `field-sizing: content` read this as a width in characters).
+        size={compact ? Math.max(2, (sharedDefinition?.name ?? nameDraft ?? entry.key).length) : undefined}
         readOnly={readOnly || storageKeyLocked}
         disabled={readOnly || storageKeyLocked}
         aria-label={sharedDefinition ? `${sharedDefinition.name} storage key` : "Property name"}

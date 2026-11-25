@@ -113,6 +113,16 @@ export interface NoteHeaderOptions {
   modeCompartment?: Compartment;
   /** Resolve a vault-relative presentation asset for the current note. */
   resolveAsset?: (source: string, sourceKind?: "url" | "path") => string;
+  /**
+   * Draw the inline title widget. Default true; the browser build draws its
+   * own title above the editor and passes false (renaming is desktop-only).
+   */
+  title?: boolean;
+  /**
+   * How the Properties panel lays out: the collapsible table (default), or one
+   * quiet inline row (the browser build). Same component, same span edits.
+   */
+  propertiesLayout?: "table" | "row";
 }
 
 class TitleWidget extends ReactWidget {
@@ -195,6 +205,7 @@ class PropertiesWidget extends ReactWidget {
       view,
       readOnly: this.readOnly,
       collapsed: this.collapsed,
+      layout: this.opts.propertiesLayout ?? "table",
       onCollapsedChange: (collapsed) => {
         writePropertiesCollapsed(this.opts.vaultId, this.opts.path, collapsed, this.opts.docId);
         view.dispatch({ effects: this.setCollapsed.of(collapsed) });
@@ -205,6 +216,7 @@ class PropertiesWidget extends ReactWidget {
   }
 
   get estimatedHeight(): number {
+    if (this.opts.propertiesLayout === "row") return 32;
     return this.collapsed ? 30 : 30 + this.rows * 30;
   }
 }
@@ -251,7 +263,7 @@ function build(
   const presentationKey = JSON.stringify(notePresentation);
   const decos: Range<Decoration>[] = [];
 
-  decos.push(
+  if (opts.title !== false) decos.push(
     Decoration.widget({
       widget: new TitleWidget(
         opts,

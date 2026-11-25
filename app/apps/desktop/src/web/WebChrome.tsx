@@ -1,0 +1,413 @@
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
+import { Avatar } from "../components/Avatar";
+import { nextRovingIndex } from "./drawer";
+import { breadcrumbFor, matchNotes, searchShortcutLabel, vaultMonogram } from "./shell";
+import type { WebVault } from "./routes";
+import type { WebTreeNote } from "./tree";
+
+// The browser shell's chrome: the sidebar's vault switcher, New note and
+// Search, the slim bar over the note (breadcrumb and the ⋯ menu), and the
+// jump-to-note dialog. Icons are plain strokes drawn here.
+
+const stroke = (d: ReactNode, width = 1.6) => (
+  <svg
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth={width}
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
+    {d}
+  </svg>
+);
+
+export const ICON = {
+  search: stroke(
+    <>
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </>,
+  ),
+  plus: stroke(<path d="M12 5v14M5 12h14" />),
+  caret: stroke(<path d="m6 9 6 6 6-6" />, 1.8),
+  chevron: stroke(<path d="m9 6 6 6-6 6" />, 1.8),
+  more: stroke(
+    <>
+      <circle cx="5" cy="12" r="1.2" />
+      <circle cx="12" cy="12" r="1.2" />
+      <circle cx="19" cy="12" r="1.2" />
+    </>,
+  ),
+  menu: stroke(<path d="M4 7h16M4 12h16M4 17h16" />),
+  close: stroke(<path d="M6 6l12 12M18 6 6 18" />),
+  check: stroke(<path d="M5 12l5 5 9-10" />, 2),
+};
+
+export interface MenuItem {
+  key: string;
+  label: string;
+  /** Shown checked (a radio or a toggle); `undefined` is a plain action. */
+  checked?: boolean;
+  disabled?: boolean;
+  /** A short secondary line or hint at the end of the row. */
+  hint?: string;
+  onSelect: () => void;
+}
+
+/**
+ * A button with a small menu under it (WAI-ARIA menu button): Enter, Space or
+ * Down opens it on the first item; the arrows move, Esc and Tab close it and
+ * focus returns to the button.
+ */
+export function MenuButton({
+  label,
+  className,
+  content,
+  items,
+  header,
+  align = "end",
+}: {
+  /** The button's accessible name. */
+  label: string;
+  className: string;
+  content: ReactNode;
+  items: readonly (MenuItem | "separator")[];
+  /** Non-interactive lines above the items (who is signed in). */
+  header?: ReactNode;
+  align?: "start" | "end";
+}) {
+  const [open, setOpen] = useState(false);
+  const menuId = useId();
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
+    const onDown = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [open]);
+
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    if (refocus) buttonRef.current?.focus();
+  };
+
+  const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+      return;
+    }
+    if (e.key === "Tab") {
+      setOpen(false);
+      return;
+    }
+    const entries = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]:not(:disabled)')];
+    const key = e.key === "ArrowDown" ? "ArrowRight" : e.key === "ArrowUp" ? "ArrowLeft" : e.key;
+    const next = nextRovingIndex(entries.indexOf(document.activeElement as HTMLButtonElement), entries.length, key);
+    if (next === null) return;
+    e.preventDefault();
+    entries[next].focus();
+  };
+
+  return (
+    <div className="web-menu-wrap" ref={wrapRef}>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={className}
+        aria-label={label}
+        title={label}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        onClick={() => setOpen((o) => !o)}
+        onKeyDown={(e) => {
+          if (e.key === "ArrowDown" && !open) {
+            e.preventDefault();
+            setOpen(true);
+          }
+        }}
+      >
+        {content}
+      </button>
+      {open && (
+        <div className={`web-menu align-${align}`} role="menu" id={menuId} aria-label={label} ref={menuRef} onKeyDown={onMenuKey}>
+          {header}
+          {items.map((item, i) =>
+            item === "separator" ? (
+              <div key={`sep-${i}`} className="web-menu-sep" role="separator" />
+            ) : (
+              <button
+                key={item.key}
+                type="button"
+                role={item.checked === undefined ? "menuitem" : "menuitemcheckbox"}
+                aria-checked={item.checked === undefined ? undefined : item.checked}
+                className="web-menu-item"
+                disabled={item.disabled}
+                tabIndex={-1}
+                onClick={() => {
+                  close(true);
+                  item.onSelect();
+                }}
+              >
+                <span className="web-menu-check" aria-hidden="true">
+                  {item.checked ? ICON.check : null}
+                </span>
+                <span className="web-menu-label">{item.label}</span>
+                {item.hint && <span className="web-menu-hint">{item.hint}</span>}
+              </button>
+            ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+const platform = typeof navigator !== "undefined" ? navigator.platform || navigator.userAgent : "";
+
+/**
+ * The top of the sidebar: the vault switcher (badge, name, caret: the other
+ * vaults, who is signed in and Sign out), New note, and Search.
+ */
+export function SidebarTop({
+  vault,
+  vaults,
+  user,
+  onSwitchVault,
+  onSignOut,
+  onNewNote,
+  newNoteBusy,
+  onSearch,
+  onCloseSheet,
+}: {
+  vault: WebVault;
+  vaults: readonly WebVault[];
+  user: { name: string; email: string };
+  onSwitchVault: (vault: WebVault) => void;
+  onSignOut: () => void;
+  onNewNote: () => void;
+  newNoteBusy: boolean;
+  onSearch: () => void;
+  /** Phone width: the sidebar is a sheet, and this closes it. */
+  onCloseSheet: () => void;
+}) {
+  const items: (MenuItem | "separator")[] = [
+    ...vaults.map((v) => ({
+      key: `vault:${v.id}`,
+      label: v.name,
+      checked: v.id === vault.id,
+      onSelect: () => {
+        if (v.id !== vault.id) onSwitchVault(v);
+      },
+    })),
+    "separator",
+    { key: "sign-out", label: "Sign out", onSelect: onSignOut },
+  ];
+  return (
+    <div className="web-side-top">
+      <div className="web-side-switch-row">
+        <MenuButton
+          label={`Vault: ${vault.name}. Switch vault or sign out`}
+          className="web-vault-switch"
+          align="start"
+          content={
+            <>
+              <span className="web-vault-mono" aria-hidden="true">
+                {vaultMonogram(vault.name)}
+              </span>
+              <span className="web-vault-label">{vault.name}</span>
+              <span className="web-vault-caret">{ICON.caret}</span>
+            </>
+          }
+          header={
+            <div className="web-menu-account">
+              <Avatar label={user.name || user.email} />
+              <span className="web-menu-account-text">
+                <strong>{user.name || user.email}</strong>
+                {user.name && <span>{user.email}</span>}
+              </span>
+            </div>
+          }
+          items={items}
+        />
+        <button
+          type="button"
+          className="icon-btn web-side-icon"
+          aria-label="New note"
+          title="New note"
+          disabled={newNoteBusy}
+          onClick={onNewNote}
+        >
+          {ICON.plus}
+        </button>
+        <button
+          type="button"
+          className="icon-btn web-side-icon web-sheet-close"
+          aria-label="Close sidebar"
+          title="Close"
+          onClick={onCloseSheet}
+        >
+          {ICON.close}
+        </button>
+      </div>
+      <button type="button" className="web-side-search" onClick={onSearch} aria-keyshortcuts="Control+K Meta+K">
+        {ICON.search}
+        <span>Search</span>
+        <kbd>{searchShortcutLabel(platform)}</kbd>
+      </button>
+    </div>
+  );
+}
+
+/**
+ * The one slim bar over the note: the sidebar button (phone width), where the
+ * note lives, and the ⋯ menu with the note tools.
+ */
+export function NoteTopBar({
+  note,
+  onOpenSidebar,
+  menuItems,
+}: {
+  note: { path: string; label: string } | null;
+  onOpenSidebar: () => void;
+  menuItems: readonly (MenuItem | "separator")[];
+}) {
+  const crumb = note ? breadcrumbFor(note.path, note.label) : null;
+  return (
+    <div className="web-topbar">
+      <button
+        type="button"
+        className="icon-btn web-topbar-icon web-sheet-open"
+        aria-label="Open sidebar"
+        title="Notes"
+        onClick={onOpenSidebar}
+      >
+        {ICON.menu}
+      </button>
+      {crumb && (
+        <nav className="web-crumb" aria-label="Breadcrumb">
+          <ol>
+            {crumb.folders.map((f, i) => (
+              <li key={`${i}:${f}`}>{f}</li>
+            ))}
+            <li aria-current="page">{crumb.name}</li>
+          </ol>
+        </nav>
+      )}
+      <span className="web-topbar-space" />
+      <MenuButton label="More" className="icon-btn web-topbar-icon" content={ICON.more} items={menuItems} />
+    </div>
+  );
+}
+
+/**
+ * Jump to a note by name: a small dialog over the page that filters the notes
+ * already in the sidebar (no request). Enter opens the highlighted one.
+ */
+export function QuickOpen({
+  notes,
+  onOpen,
+  onClose,
+}: {
+  notes: readonly WebTreeNote[];
+  onOpen: (docId: string) => void;
+  onClose: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [active, setActive] = useState(0);
+  const listId = useId();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const results = useMemo(() => matchNotes(notes, query), [notes, query]);
+  const restoreFocus = useRef<HTMLElement | null>(
+    typeof document !== "undefined" ? (document.activeElement as HTMLElement | null) : null,
+  );
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    const back = restoreFocus.current;
+    return () => back?.focus?.();
+  }, []);
+  useEffect(() => setActive(0), [query]);
+
+  const pick = (note: WebTreeNote | undefined) => {
+    if (!note) return;
+    onClose();
+    onOpen(note.docId);
+  };
+
+  return (
+    <div className="web-quick-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="web-quick" role="dialog" aria-modal="true" aria-label="Search notes">
+        <div className="web-quick-field">
+          {ICON.search}
+          <input
+            ref={inputRef}
+            value={query}
+            placeholder="Search notes"
+            aria-label="Search notes"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listId}
+            aria-activedescendant={results[active] ? `${listId}-${active}` : undefined}
+            autoComplete="off"
+            spellCheck={false}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                onClose();
+              } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                if (results.length === 0) return;
+                setActive((i) => (i + (e.key === "ArrowDown" ? 1 : results.length - 1)) % results.length);
+              } else if (e.key === "Enter") {
+                e.preventDefault();
+                pick(results[active]);
+              } else if (e.key === "Tab") {
+                e.preventDefault();
+              }
+            }}
+          />
+        </div>
+        <ul className="web-quick-list" id={listId} role="listbox" aria-label="Notes">
+          {results.map((n, i) => (
+            <li
+              key={n.docId}
+              id={`${listId}-${i}`}
+              role="option"
+              aria-selected={i === active}
+              className={i === active ? "active" : undefined}
+              onPointerMove={() => setActive(i)}
+              onClick={() => pick(n)}
+            >
+              <span className="web-quick-name">{n.label}</span>
+              {n.path.includes("/") && (
+                <span className="web-quick-path">{n.path.slice(0, n.path.lastIndexOf("/"))}</span>
+              )}
+            </li>
+          ))}
+          {results.length === 0 && <li className="web-quick-empty">No matching notes</li>}
+        </ul>
+      </div>
+    </div>
+  );
+}

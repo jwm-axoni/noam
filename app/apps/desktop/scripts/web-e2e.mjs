@@ -29,17 +29,18 @@
 //    blob from the server; pasting an image uploads it and it renders live for
 //    a second user; the version history, Access and invite calls succeed with
 //    the browser's own session cookie.
-//    W5b, the note drawer: the icons beside the title open one drawer on
-//    History / Access / People (toggle, switch, close, Esc, keyboard, toolbar
-//    arrows); Access shows the vault mode and the open note, and a plain member
-//    sees their own readable notes with the open one selected; People shows
+//    W5b, the note panel: the right icon rail opens one slim panel on
+//    History / Access / People (toggle, switch, close, Esc, keyboard, rail
+//    arrows); Access leads with the open note and keeps the vault-wide mode and
+//    list behind its "Vault default" line, and a plain member sees their own
+//    readable notes with the open one selected; People shows
 //    vault presence, the join code and members; History lists, previews and
 //    reverts; an access change made there reaches the guest; a no-vault user
 //    sees Sign out under the message and joins from there with a code (empty
 //    can't be sent, typing reads upper-case, an unknown code is refused in
 //    place, a real one opens the vault without a page load); an empty vault still opens the drawer
-//    (History disabled) and signs out; at 390 px the drawer is full screen and
-//    traps Tab; Sign out in the footer ends the session and empties the cache.
+//    (History disabled) and signs out; at 390 px the ⋯ menu opens the drawer full screen and
+//    it traps Tab; Sign out in the vault menu ends the session and empties the cache.
 //    S2b, the page editor (web-e2e-s2b.mjs): hidden ^id anchors, hover
 //    handles, drag and keyboard block moves (one undo), the "/" insert menu,
 //    a pasted image, the PDF card, the related records view for two users, a
@@ -201,7 +202,7 @@ try {
   await waitForText("Your first week");
   const rows = await page.locator(".web-tree .tree-row").allInnerTexts();
   check("tree shows both notes", rows.includes("Onboarding checklist") && rows.includes("Welcome"), JSON.stringify(rows));
-  check("vault name in sidebar", (await page.locator(".web-sidebar .vault-name").innerText()) === "Team Handbook");
+  check("vault name in sidebar", (await page.locator(".web-sidebar .web-vault-label").innerText()) === "Team Handbook");
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(SHOTS, "w2-built-note.png") });
 
@@ -779,8 +780,20 @@ try {
 
   // ---- W5b: the note drawer (Option B) ------------------------------------
   const drawer = (pg) => pg.locator(".web-drawer");
-  const toggle = (pg, tab) => pg.locator(`.web-note-tools [data-drawer-toggle="${tab}"]`);
-  const activeTab = (pg) => pg.locator('.web-drawer [role="tab"][aria-selected="true"]').innerText();
+  const toggle = (pg, tab) => pg.locator(`.web-rail [data-drawer-toggle="${tab}"]`);
+  const activeTab = (pg) => pg.locator(".web-drawer .web-drawer-title").innerText();
+  // Access leads with the open note; the vault-wide mode and list sit behind its footer button.
+  const showVault = async (pg) => {
+    const foot = pg.locator(".web-drawer .access-vault-foot button");
+    await foot.waitFor({ timeout: 15000 });
+    if ((await foot.getAttribute("aria-expanded")) !== "true") await foot.click();
+  };
+  const signOutFromMenu = async (pg) => {
+    await pg.locator(".web-vault-switch").click();
+    const account = await pg.locator(".web-menu-account").innerText();
+    await pg.locator('[role="menuitem"]', { hasText: "Sign out" }).click();
+    return account;
+  };
   const settle = (pg) => pg.waitForTimeout(600);
 
   // Both people on the image note: the owner (A) and the writer (B, still open there).
@@ -790,9 +803,9 @@ try {
     await pageB.goto(imageUrl, { waitUntil: "load" });
     await waitIn(pageB, "Notes from the planning session.");
   }
-  const toolLabels = await pageA.locator(".web-note-head .web-note-tools button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
+  const toolLabels = await pageA.locator(".web-rail button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
   check(
-    "the note header shows the three drawer icons beside the title",
+    "the right rail shows the three panel icons",
     JSON.stringify(toolLabels) === JSON.stringify(["Version history", "Access", "People"]) && (await drawer(pageA).count()) === 0,
     JSON.stringify(toolLabels),
   );
@@ -800,6 +813,7 @@ try {
   // Access: the vault's mode and the open note, from the server.
   await toggle(pageA, "access").click();
   await drawer(pageA).waitFor({ timeout: 10000 });
+  await showVault(pageA);
   await pageA.locator(".web-drawer .access-seg button.active, .web-drawer .access-seg button[aria-pressed='true']").first().waitFor({ timeout: 15000 });
   const vaultMode = await pageA.locator(".web-drawer .access-seg button.active, .web-drawer .access-seg button[aria-pressed='true']").first().innerText();
   const accessRows = await pageA.locator(".web-drawer .access-list .access-row").allInnerTexts();
@@ -830,38 +844,36 @@ try {
   await toggle(pageA, "history").click();
   check(
     "a second icon switches the one drawer to its tab (still one drawer)",
-    (await drawer(pageA).count()) === 1 && (await activeTab(pageA)) === "History",
+    (await drawer(pageA).count()) === 1 && (await activeTab(pageA)) === "Version history",
   );
-  await pageA.locator(".web-drawer .workspace-panel-close").click();
+  await pageA.locator(".web-drawer .web-drawer-close").click();
   await drawer(pageA).waitFor({ state: "detached", timeout: 5000 });
   check("the close button closes it", (await drawer(pageA).count()) === 0);
 
-  // Keyboard: focus an icon, Enter opens with focus on its tab, arrows move
-  // between tabs, Esc closes and gives focus back to the icon.
+  // Keyboard: focus an icon, Enter opens with focus on the panel's title,
+  // Esc closes and gives focus back to the icon.
   await toggle(pageA, "access").focus();
   await pageA.keyboard.press("Enter");
   await drawer(pageA).waitFor({ timeout: 5000 });
   const focused = await pageA.evaluate(() => document.activeElement?.id ?? "");
-  await pageA.keyboard.press("ArrowRight");
-  const afterArrow = await activeTab(pageA);
   await pageA.keyboard.press("Escape");
   await drawer(pageA).waitFor({ state: "detached", timeout: 5000 });
   const focusBack = await pageA.evaluate(() => document.activeElement?.getAttribute("data-drawer-toggle") ?? "");
   check(
-    "keyboard: Enter on an icon opens it with focus on its tab, ArrowRight moves to People, Esc closes and refocuses People's icon",
-    focused === "web-drawer-tab-access" && afterArrow === "People" && focusBack === "people",
-    `focus ${focused}, after arrow ${afterArrow}, back on ${focusBack}`,
+    "keyboard: Enter on an icon opens it with focus on the panel's title, Esc closes and refocuses the icon",
+    focused === "web-drawer-title-access" && focusBack === "access",
+    `focus ${focused}, back on ${focusBack}`,
   );
 
-  // The icon group is a toolbar: the arrow keys move focus between its icons.
+  // The rail is a vertical toolbar: the arrow keys move focus between its icons.
   await toggle(pageA, "history").focus();
-  await pageA.keyboard.press("ArrowRight");
+  await pageA.keyboard.press("ArrowDown");
   const toolRight = await pageA.evaluate(() => document.activeElement?.getAttribute("data-drawer-toggle") ?? "");
-  await pageA.keyboard.press("ArrowLeft");
-  await pageA.keyboard.press("ArrowLeft");
+  await pageA.keyboard.press("ArrowUp");
+  await pageA.keyboard.press("ArrowUp");
   const toolWrap = await pageA.evaluate(() => document.activeElement?.getAttribute("data-drawer-toggle") ?? "");
   check(
-    "keyboard: in the icon toolbar ArrowRight moves History → Access, ArrowLeft wraps History → People (drawer stays closed)",
+    "keyboard: in the rail ArrowDown moves History → Access, ArrowUp wraps History → People (panel stays closed)",
     toolRight === "access" && toolWrap === "people" && (await drawer(pageA).count()) === 0,
     `right ${toolRight}, wrap ${toolWrap}`,
   );
@@ -931,6 +943,7 @@ try {
   const guestNote = (await G2.pg.locator(".web-note-title").innerText()).trim();
   await toggle(G2.pg, "access").click();
   await drawer(G2.pg).waitFor({ timeout: 10000 });
+  await showVault(G2.pg);
   await G2.pg.locator(".web-drawer .access-list .access-row.sel").waitFor({ timeout: 15000 });
   const guestAccessRows = await G2.pg.locator(".web-drawer .access-list .access-row").allInnerTexts();
   const guestSelected = await G2.pg.locator(".web-drawer .access-list .access-row.sel").allInnerTexts();
@@ -1040,7 +1053,7 @@ try {
   const joinerRows = await pageJ.locator(".web-tree .tree-row").allInnerTexts();
   check(
     "…and opens the vault on web with its notes",
-    (await pageJ.locator(".web-sidebar .vault-name").innerText()) === "Team Handbook" && joinerRows.includes("Welcome"),
+    (await pageJ.locator(".web-sidebar .web-vault-label").innerText()) === "Team Handbook" && joinerRows.includes("Welcome"),
     JSON.stringify(joinerRows),
   );
   await J.close();
@@ -1051,12 +1064,14 @@ try {
   watch(pageP, "P");
   await pageP.goto(imageUrl, { waitUntil: "load" });
   await waitIn(pageP, "Notes from the planning session.");
-  await toggle(pageP, "access").click();
+  // At phone width the rail is hidden; the tools live in the bar's ⋯ menu.
+  await pageP.getByRole("button", { name: "More" }).click();
+  await pageP.locator('[role^="menuitem"]', { hasText: "Access" }).click();
   await pageP.locator(".web-drawer .access-seg").first().waitFor({ timeout: 15000 });
   const box = await drawer(pageP).boundingBox();
   check("at 390 px the drawer covers the whole viewport", !!box && Math.round(box.x) === 0 && Math.round(box.width) === 390 && Math.round(box.height) === 844, JSON.stringify(box));
   // …and traps Tab: forwards and backwards, focus never leaves it, and wraps.
-  await pageP.locator(".web-drawer .workspace-panel-close").focus();
+  await pageP.locator(".web-drawer .web-drawer-close").focus();
   const trapStops = await pageP.locator(".web-drawer").evaluate(
     (el) =>
       [...el.querySelectorAll('button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])')].filter(
@@ -1081,8 +1096,8 @@ try {
   await pageP.screenshot({ path: join(SHOTS, "w5b-built-phone.png") });
   await P.close();
 
-  // A vault with no notes: the same icons, People and the footer still open,
-  // History is disabled, and Sign out works.
+  // A vault with no notes: the empty state, the same rail (History disabled),
+  // People still opens, and Sign out works.
   const N = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
   const pageN = await N.newPage();
   watch(pageN, "N");
@@ -1090,50 +1105,43 @@ try {
   await pageN.getByLabel("Email").fill(seed.newcomer.email);
   await pageN.getByLabel("Password").fill(seed.newcomer.password);
   await pageN.getByRole("button", { name: "Sign in" }).click();
-  await pageN.locator(".web-empty-note").waitFor({ timeout: 15000 });
-  const emptyText = await pageN.locator(".web-empty-note .editor-empty").innerText();
-  const emptyTools = await pageN.locator(".web-empty-note .web-note-tools button").evaluateAll((bs) => bs.map((b) => `${b.getAttribute("aria-label")}${b.disabled ? ":disabled" : ""}`));
+  await pageN.locator(".web-empty").waitFor({ timeout: 15000 });
+  const emptyText = await pageN.locator(".web-empty").innerText();
+  const emptyTools = await pageN.locator(".web-rail button").evaluateAll((bs) => bs.map((b) => `${b.getAttribute("aria-label")}${b.disabled ? ":disabled" : ""}`));
   check(
-    "a vault with no notes shows the drawer icons above its message, History disabled",
-    emptyText.includes("This vault has no notes yet.") && JSON.stringify(emptyTools) === JSON.stringify(["Version history:disabled", "Access", "People"]),
+    "a vault with no notes shows \"No notes yet\" with New note and Invite people, and the rail with History disabled",
+    emptyText.includes("No notes yet") && emptyText.includes("New note") && emptyText.includes("Invite people") && JSON.stringify(emptyTools) === JSON.stringify(["Version history:disabled", "Access", "People"]),
     `${JSON.stringify(emptyText)} ${JSON.stringify(emptyTools)}`,
   );
   await toggle(pageN, "people").click();
   await drawer(pageN).waitFor({ timeout: 10000 });
   await pageN.locator(".web-drawer .join-code").waitFor({ timeout: 15000 });
-  const emptyTabs = await pageN.locator('.web-drawer [role="tab"]').evaluateAll((ts) => ts.map((t) => `${t.textContent}${t.disabled ? ":disabled" : ""}`));
-  const emptyFooter = await pageN.locator(".web-drawer-foot").innerText();
-  check(
-    "…the drawer opens there on People (History tab disabled) with the account and Sign out in its footer",
-    (await activeTab(pageN)) === "People" &&
-      JSON.stringify(emptyTabs) === JSON.stringify(["History:disabled", "Access", "People"]) &&
-      emptyFooter.includes(seed.newcomer.name) &&
-      emptyFooter.includes(seed.newcomer.email),
-    `${JSON.stringify(emptyTabs)} ${JSON.stringify(emptyFooter)}`,
-  );
+  check("…the People panel opens there", (await activeTab(pageN)) === "People");
   await pageN.locator(".web-drawer-body").evaluate((el) => el.scrollTo({ top: 0 }));
   await pageN.mouse.move(0, 0);
   await settle(pageN);
   await pageN.screenshot({ path: join(SHOTS, "w5b-built-empty.png") });
   const newcomerCookie = (await N.cookies(ORIGIN)).map((c) => `${c.name}=${c.value}`).join("; ");
-  await pageN.locator(".web-drawer-foot").getByRole("button", { name: "Sign out" }).click();
+  const emptyAccount = await signOutFromMenu(pageN);
+  check(
+    "…the vault menu names the account and holds Sign out",
+    emptyAccount.includes(seed.newcomer.name) && emptyAccount.includes(seed.newcomer.email),
+    JSON.stringify(emptyAccount),
+  );
   await pageN.waitForURL(`${ORIGIN}/sign-in`, { timeout: 15000 });
   await pageN.getByRole("button", { name: "Sign in" }).waitFor({ timeout: 15000 });
   const newcomerAfter = await fetch(`${ORIGIN}/api/vaults`, { headers: { cookie: newcomerCookie } });
   check("…and a user with no readable notes signs out from it: sign-in card, old cookie 401", newcomerAfter.status === 401, `status ${newcomerAfter.status}`);
   await N.close();
 
-  // Sign out from the drawer's footer: back to the sign-in card, and the old
+  // Sign out from the vault menu: back to the sign-in card, and the old
   // session cookie no longer works.
   const oldCookie = (await A_context().cookies(ORIGIN)).map((c) => `${c.name}=${c.value}`).join("; ");
   check("before sign-out the session cookie works (GET /api/vaults 200)", (await fetch(`${ORIGIN}/api/vaults`, { headers: { cookie: oldCookie } })).status === 200);
-  await toggle(pageA, "people").click();
-  await drawer(pageA).waitFor({ timeout: 5000 });
-  const footer = await pageA.locator(".web-drawer-foot").innerText();
-  await pageA.locator(".web-drawer-foot").getByRole("button", { name: "Sign out" }).click();
+  const footer = await signOutFromMenu(pageA);
   await pageA.waitForURL(`${ORIGIN}/sign-in`, { timeout: 15000 });
   await pageA.getByRole("button", { name: "Sign in" }).waitFor({ timeout: 15000 });
-  check("Sign out in the drawer footer (which names the account) returns to the sign-in card", footer.includes("Sample Reader") && footer.includes(seed.email), JSON.stringify(footer));
+  check("Sign out in the vault menu (which names the account) returns to the sign-in card", footer.includes("Sample Reader") && footer.includes(seed.email), JSON.stringify(footer));
   const afterOut = await fetch(`${ORIGIN}/api/vaults`, { headers: { cookie: oldCookie } });
   check("…and the old session cookie now gets 401 from the API", afterOut.status === 401, `status ${afterOut.status}`);
   const keysAfterOut = await cacheKeys(pageA);

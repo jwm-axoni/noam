@@ -1,0 +1,68 @@
+// Pure helpers for the browser shell's chrome (the sidebar's vault switcher,
+// New note and Search, and the slim bar over the note). Kept free of React and
+// the DOM so the rules are testable.
+
+import type { WebTreeNote } from "./tree";
+
+/** The note's place in the vault, for the bar over the note: folders, then its name. */
+export interface Breadcrumb {
+  folders: string[];
+  name: string;
+}
+
+export function breadcrumbFor(path: string, label: string): Breadcrumb {
+  const parts = path.split("/").filter(Boolean);
+  return { folders: parts.slice(0, -1), name: label };
+}
+
+/** One letter for the vault switcher's badge: the name's first letter or digit. */
+export function vaultMonogram(name: string): string {
+  const match = name.trim().match(/[\p{L}\p{N}]/u);
+  return match ? match[0].toLocaleUpperCase() : "·";
+}
+
+/**
+ * A free path for a new note at the vault root: `Untitled.md`, then
+ * `Untitled 2.md`, … Case-insensitive, like the server's unique index on
+ * `lower(rel_path)`.
+ */
+export function untitledPath(existing: readonly string[]): string {
+  const taken = new Set(existing.map((p) => p.toLowerCase()));
+  if (!taken.has("untitled.md")) return "Untitled.md";
+  for (let i = 2; ; i++) {
+    const candidate = `Untitled ${i}.md`;
+    if (!taken.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
+/**
+ * Jump-to-note matches over the loaded tree: every word of the query must
+ * appear in the note's name or path. A name that starts with the query ranks
+ * first, then a name that contains it, then a path match; ties keep the
+ * tree's order. An empty query lists the first notes in tree order.
+ */
+export function matchNotes(notes: readonly WebTreeNote[], query: string, limit = 8): WebTreeNote[] {
+  const q = query.trim().toLowerCase();
+  if (!q) return notes.slice(0, limit);
+  const words = q.split(/\s+/);
+  const scored: { note: WebTreeNote; score: number; index: number }[] = [];
+  notes.forEach((note, index) => {
+    const name = note.label.toLowerCase();
+    const path = note.path.toLowerCase();
+    if (!words.every((w) => name.includes(w) || path.includes(w))) return;
+    const score = name.startsWith(q) ? 0 : name.includes(q) ? 1 : 2;
+    scored.push({ note, score, index });
+  });
+  scored.sort((a, b) => a.score - b.score || a.index - b.index);
+  return scored.slice(0, limit).map((s) => s.note);
+}
+
+/** The shortcut hint shown beside Search: ⌘K on Apple platforms, Ctrl K elsewhere. */
+export function searchShortcutLabel(platform: string): string {
+  return /mac|iphone|ipad/i.test(platform) ? "⌘K" : "Ctrl K";
+}
+
+/** Is this key press the Search shortcut (Ctrl/⌘ + K, no other modifier)? */
+export function isSearchShortcut(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }): boolean {
+  return e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
+}

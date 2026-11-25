@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { authManager } from "../lib/auth/authManager";
 import {
   type ResolvedMemberAccess,
@@ -198,6 +198,7 @@ export function AccessPanel({
   vaultId: vaultIdProp,
   focusId,
   entries: entriesProp,
+  noteFirst = false,
 }: {
   canManage: boolean;
   /**
@@ -219,6 +220,13 @@ export function AccessPanel({
    * so it passes the reader's own readable tree here.
    */
   entries?: readonly AccessEntry[] | null;
+  /**
+   * The browser drawer's layout: the `focusId` item first (one mode control,
+   * one line of help, its people), with the vault-wide control and the full
+   * item list behind a "Vault default · Change…" footer. Presentation only:
+   * the same controls make the same calls.
+   */
+  noteFirst?: boolean;
 }) {
   const session = useStore((s) => s.session);
   const members = useStore((s) => s.members);
@@ -233,6 +241,9 @@ export function AccessPanel({
    * someone who is halfway through configuring a note inside it.
    */
   const [selected, setSelected] = useState<Resource | null>(null);
+  /** `noteFirst`: the vault-wide control and item list are revealed. */
+  const [showVault, setShowVault] = useState(false);
+  const vaultRegionId = useId();
   // A "make private" waiting on a yes. Private is the one access change that
   // REMOVES data from teammates' devices (their local copy of the note/folder
   // goes with the access), so it is confirmed rather than applied on click.
@@ -934,6 +945,427 @@ export function AccessPanel({
   // lock yourself out). With just you here there's nothing to configure yet.
   const otherMembers = (access ?? []).filter((m) => m.role !== "owner").length;
 
+  // The browser drawer leads with the open note: its mode, one line of help
+  // and its people. The vault-wide control and the full list of folders and
+  // notes stay one click away, behind the footer's "Change…".
+  const focused = !!noteFirst && !!selected && selected.id === focusId;
+  const vaultOpen = !noteFirst || showVault || !focusId;
+  const vaultWide = canManage && orgId ? (
+    <div className="access-ws">
+      <div className="access-seclabel">
+        Entire vault
+        {busy && (
+          <span className="access-applying">
+            <Spinner size="xs" /> Applying…
+          </span>
+        )}
+      </div>
+      <div
+        className={`access-seg${busy ? " busy" : ""}`}
+        // Busy while the mode is still unknown, too: no card is marked
+        // active until the server has said which one is, so the control
+        // reads as "loading" rather than as a confident wrong answer.
+        aria-busy={busy || !vaultModeKnown}
+        aria-disabled={busy || !vaultModeKnown}
+      >
+        {(["open", "readonly", "private"] as Mode[]).map((m) => (
+          <button
+            key={m}
+            type="button"
+            className={`access-segbtn${shownVaultMode === m ? " active" : ""}`}
+            data-mode={m}
+            disabled={busy || !vaultModeKnown}
+            onClick={() => setVaultMode(m)}
+          >
+            <span className="access-st-top">
+              {m === "open" ? ICON.open : m === "readonly" ? ICON.lock : ICON.shield}
+              {MODE_LABEL[m]}
+            </span>
+            <span className="access-st-sub">
+              {m === "open"
+                ? "Every folder and note: the team reads & writes."
+                : m === "readonly"
+                  ? "Every folder and note: the team reads, nobody edits."
+                  : "Nobody reaches anything — you included — until you share it."}
+            </span>
+          </button>
+        ))}
+      </div>
+      {vaultEffective?.overridden && (
+        <p className="access-ws-note">
+          The vault-wide setting is{" "}
+          <strong>{MODE_LABEL[vaultEffective.postureMode]}</strong>, but every folder and
+          note is set to <strong>{MODE_LABEL[vaultEffective.mode]}</strong> — so that is
+          what the team gets. Choose a setting here to clear those and apply one answer to
+          the whole vault.
+        </p>
+      )}
+    </div>
+  ) : null;
+  const master = (
+    <div className="access-master">
+      <div className="access-listlabel">Your vault</div>
+      {resources.length === 0 ? (
+        <div className="muted perm-empty">Nothing synced yet.</div>
+      ) : (
+        <ul className="access-list">
+          {resources.map((r) => {
+            const lk = lockMap.get(r.path);
+            const everyone = !!lk?.org;
+            const affected = everyone
+              ? members.map((m) => m.userId)
+              : [...(lk?.users ?? [])];
+            const isOpen = expanded.has(r.path);
+            // The team mode, from the same function the detail pane's
+            // tri-state uses. `null` = the vault's mode hasn't arrived, so
+            // the badge stays a neutral placeholder instead of guessing.
+            const mode = teamModeFor(r.path);
+            // A lock that names only particular people isn't a mode — it's
+            // a per-user overlay on one, and it keeps its own word.
+            const restricted = !!lk && !everyone && lk.users.size > 0;
+            return (
+              // The twisty is a SIBLING of the row button, not a child.
+              // Opening a folder and selecting it are different intents, and
+              // an interactive element nested inside a button is both wrong
+              // for assistive tech and unreachable by keyboard.
+              <li
+                key={r.key}
+                className="access-item"
+                style={{ paddingLeft: `${10 + r.depth * 16}px` }}
+              >
+                {r.kind === "folder" && r.expandable ? (
+                  <button
+                    type="button"
+                    className={`access-twisty${isOpen ? " open" : ""}`}
+                    aria-label={isOpen ? `Collapse ${r.name}` : `Expand ${r.name}`}
+                    aria-expanded={isOpen}
+                    onClick={() => void toggleFolder(r.path, folderChildrenLoaded(tree, r.path))}
+                  >
+                    {expanding.has(r.path) ? <Spinner size="xs" /> : ICON.chevron}
+                  </button>
+                ) : (
+                  <span className="access-twisty spacer" aria-hidden="true" />
+                )}
+                <button
+                  type="button"
+                  className={`access-row${r.key === selectedKey ? " sel" : ""}`}
+                  // Keyboard activation (Enter/Space) fires a button's
+                  // onClick too, so selecting by keyboard scrolls the pane
+                  // into view exactly as a click does. The twisty is a
+                  // separate button and doesn't select, so it never scrolls.
+                  onClick={() => selectRow(r)}
+                >
+                  <span className="access-glyph">{r.kind === "folder" ? ICON.folder : ICON.note}</span>
+                  <span className="access-rname">{r.name}</span>
+                  <span className="access-rright">
+                    {mode !== "private" && !!lk && affected.length > 0 && (
+                      <span className="access-avstack" aria-hidden="true">
+                        {affected.slice(0, 3).map((uid) => (
+                          <span className="access-av-wrap locked" key={uid}>
+                            <Avatar label={displayName(uid)} />
+                          </span>
+                        ))}
+                      </span>
+                    )}
+                    {mode === null ? (
+                      <span className="access-badge loading" aria-label="Loading access">
+                        <Spinner size="xs" />
+                      </span>
+                    ) : (
+                      <span
+                        className={`access-badge ${
+                          mode === "private"
+                            ? "priv"
+                            : restricted || mode === "readonly"
+                              ? "ro"
+                              : "open"
+                        }`}
+                      >
+                        {mode === "private"
+                          ? ICON.shield
+                          : restricted || mode === "readonly"
+                            ? ICON.lock
+                            : ICON.open}
+                        {mode === "private"
+                          ? "Private"
+                          : restricted
+                            ? "Restricted"
+                            : MODE_LABEL[mode]}
+                      </span>
+                    )}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </div>
+  );
+  const detail = (
+    <div className="access-detail" ref={detailRef}>
+      {!selected ? (
+        <div className="access-empty">
+          <span className="access-empty-glyph">{ICON.lock}</span>
+          <p>Select a folder or note to see who can reach it — and change it.</p>
+        </div>
+      ) : (
+        <>
+          {/* The browser drawer's own item needs no heading: it is the open note. */}
+          {!focused && (
+            <>
+              <div className="access-crumb">
+                {selected.path.includes("/") && (
+                  <span>{selected.path.split("/").slice(0, -1).join(" / ")} ›</span>
+                )}
+              </div>
+              <div className="access-dtitle">
+                <span className="access-tglyph">{selected.kind === "folder" ? ICON.folder : ICON.note}</span>
+                <h3>{selected.name}</h3>
+              </div>
+            </>
+          )}
+
+          {inheritSource && (
+            <div className="access-banner">
+              <span className="access-bico">{ICON.lock}</span>
+              <span>
+                Access is managed by <strong>{inheritSourceRes?.name ?? inheritSource}</strong> — this{" "}
+                {selected.kind === "folder" ? "folder" : "note"} is read-only.{" "}
+                {inheritSourceRes && (
+                  <button
+                    className="access-jump"
+                    onClick={() => {
+                      revealPath(inheritSourceRes.path);
+                      selectRow(inheritSourceRes);
+                    }}
+                  >
+                    Open {inheritSourceRes.name} ›
+                  </button>
+                )}
+              </span>
+            </div>
+          )}
+          {privateSourceRes && (
+            <div className="access-banner">
+              <span className="access-bico">{ICON.shield}</span>
+              <span>
+                <strong>{privateSourceRes.name}</strong> is private, so this{" "}
+                {selected.kind === "folder" ? "folder" : "note"} is too — the team can't
+                reach it.{" "}
+                <button
+                  className="access-jump"
+                  onClick={() => {
+                    revealPath(privateSourceRes.path);
+                    selectRow(privateSourceRes);
+                  }}
+                >
+                  Open {privateSourceRes.name} ›
+                </button>
+              </span>
+            </div>
+          )}
+          {!inheritSource && generalMode === "readonly" && (
+            <div className="access-banner">
+              <span className="access-bico">{ICON.lock}</span>
+              <span>
+                <strong>Read-only caps everyone</strong> — vault admins included. Only someone who
+                manages access can lift it.
+              </span>
+            </div>
+          )}
+
+          <div className="access-seclabel">
+            {focused
+              ? `Who can open this ${selected.kind === "folder" ? "folder" : "note"}`
+              : selected.kind === "folder"
+                ? "Access for this folder & everything inside"
+                : "Access mode"}
+            {/* Applying a mode is several round trips (revoke the old rows,
+                write the new one, re-resolve every member) and it kicks live
+                sockets, so it is genuinely slow. Saying so is the difference
+                between "working" and "broken". */}
+            {busy && (
+              <span className="access-applying">
+                <Spinner size="xs" /> Applying…
+              </span>
+            )}
+          </div>
+          <div
+            ref={modesRef}
+            className={`access-seg${busy ? " busy" : ""}`}
+            aria-busy={busy || !vaultModeKnown}
+            aria-disabled={!canManage || inheritedOrgLock || !vaultModeKnown}
+          >
+            {(["open", "readonly", "private"] as Mode[]).map((m) => (
+              <button
+                key={m}
+                type="button"
+                // No card is active until the vault's mode is known: an
+                // item with no rows of its own resolves to the vault's, so
+                // guessing here is guessing on screen.
+                className={`access-segbtn${generalMode === m ? " active" : ""}`}
+                data-mode={m}
+                // Read-only writes a lock or a view grant depending on the
+                // vault's mode, so it cannot be applied before that is known.
+                disabled={
+                  !canManage || inheritedOrgLock || !!privateSource || busy || !vaultModeKnown
+                }
+                onClick={() => setGeneral(m)}
+              >
+                <span className="access-st-top">
+                  {m === "open" ? ICON.open : m === "readonly" ? ICON.lock : ICON.shield}
+                  {MODE_LABEL[m]}
+                </span>
+                {!noteFirst && (
+                  <span className="access-st-sub">{itemModeHelp(m)}</span>
+                )}
+              </button>
+            ))}
+          </div>
+          {noteFirst && generalMode && (
+            <p className="access-help">{itemModeHelp(generalMode)}</p>
+          )}
+          {generalMode === "private" && !privateSource && (
+            <div className="access-hint">
+              Nobody reaches this {selected.kind === "folder" ? "folder" : "note"}
+              {vaultMode && vaultMode !== "private" && (
+                <> — the vault being <strong>{MODE_LABEL[vaultMode]}</strong> doesn't override it</>
+              )}
+              . Not the team, not vault admins, and not you: add someone below by name to give
+              them access, yourself included.{" "}
+              <strong>Your local files are untouched</strong> — this stops the{" "}
+              {selected.kind === "folder" ? "folder" : "note"} syncing and takes it out of every
+              teammate's vault, but never deletes anything off a disk.
+            </div>
+          )}
+
+          <div className="access-seclabel">
+            {noteFirst ? "People" : "Who can access"}
+            {loading && (
+              <span className="access-applying">
+                <Spinner size="xs" /> Resolving…
+              </span>
+            )}
+          </div>
+
+          {!canManage ? (
+            <div className="muted">Only owners and admins can view and manage access.</div>
+          ) : (
+            <div className="access-people">
+              {/* Claude — derived from the MCP token owner's access. */}
+              <div className="access-prow ai">
+                <span className="access-av-wrap ai">{ICON.spark}</span>
+                <div className="access-pmain">
+                  <div className="access-pname">
+                    Claude <span className="access-tag ai">AI · MCP</span>
+                  </div>
+                  <div className="access-prole">acts with your access · Private will blind it</div>
+                </div>
+                <div className="access-plevel">
+                  <span className={`access-lv ${claudeCls(myAccess)}`}>{claudeLabel(myAccess)}</span>
+                </div>
+              </div>
+
+              {(access ?? []).map((m) => {
+                const choice = memberChoice(m.userId);
+                return (
+                  <div className="access-prow" key={m.userId}>
+                    <span className="access-av-wrap">
+                      <Avatar label={m.name || m.email || m.userId} />
+                    </span>
+                    <div className="access-pmain">
+                      <div className="access-pname">
+                        {m.name || m.email || m.userId}
+                        {m.userId === session?.user.id && <span className="access-you"> (you)</span>}
+                      </div>
+                      <div className="access-prole">
+                        {sourceLabel(m, choice, m.userId === session?.user.id)}
+                      </div>
+                    </div>
+                    {canManage && m.userId !== session?.user.id ? (
+                      <MenuSelect
+                        value={choice}
+                        options={memberOptions(everyoneReadonly)}
+                        onSelect={(next) => setMember(m.userId, next, m.name || m.email || "this person")}
+                        // The option list depends on `everyoneReadonly`,
+                        // which depends on the vault's mode — so no
+                        // per-person write until that mode is known either.
+                        disabled={busy || !vaultModeKnown}
+                        ariaLabel={`Access for ${m.name || m.email || m.userId}`}
+                        triggerClassName="access-choice-trigger"
+                        menuClassName="access-choice-menu"
+                      />
+                    ) : (
+                      <span className={`access-lv ${levelCls(m.permission)}`}>{levelLabel(m.permission)}</span>
+                    )}
+                  </div>
+                );
+              })}
+
+              {otherMembers === 0 && (
+                <p className="access-hint">
+                  You're the only member. Invite teammates in <strong>Members</strong>, then
+                  each one gets a per-person control here — <strong>Can edit</strong>,{" "}
+                  <strong>Can view</strong>, or <strong>Private</strong> — so you can lock this{" "}
+                  {selected.kind === "folder" ? "folder" : "note"} for some people while others
+                  keep editing.
+                </p>
+              )}
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+
+  if (noteFirst) {
+    return (
+      <div className="access-panel is-note-first">
+      {error && <div className="auth-error">{error}</div>}
+      {confirm && (
+        <ConfirmDialog
+          title={confirm.title}
+          confirmLabel={confirm.label}
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => {
+            confirm.apply();
+            setConfirm(null);
+          }}
+        >
+          {confirm.body}
+        </ConfirmDialog>
+      )}
+
+        {detail}
+        {focusId && (
+          <div className="access-vault-foot">
+            <span>
+              {canManage
+                ? `Vault default: ${vaultMode ? MODE_LABEL[vaultMode] : "…"}`
+                : "Other folders and notes"}
+            </span>
+            <button
+              type="button"
+              className="link-btn"
+              aria-expanded={showVault}
+              aria-controls={vaultRegionId}
+              onClick={() => setShowVault((v) => !v)}
+            >
+              {showVault ? "Hide" : canManage ? "Change…" : "Show…"}
+            </button>
+          </div>
+        )}
+        {vaultOpen && (
+          <div className="access-vault" id={vaultRegionId}>
+            {vaultWide}
+            <div className="access-body">{master}</div>
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
     <div className="access-panel">
       <p className="access-intro">
@@ -944,58 +1376,7 @@ export function AccessPanel({
         applies to the notes you wrote).
       </p>
 
-      {canManage && orgId && (
-        <div className="access-ws">
-          <div className="access-seclabel">
-            Entire vault
-            {busy && (
-              <span className="access-applying">
-                <Spinner size="xs" /> Applying…
-              </span>
-            )}
-          </div>
-          <div
-            className={`access-seg${busy ? " busy" : ""}`}
-            // Busy while the mode is still unknown, too: no card is marked
-            // active until the server has said which one is, so the control
-            // reads as "loading" rather than as a confident wrong answer.
-            aria-busy={busy || !vaultModeKnown}
-            aria-disabled={busy || !vaultModeKnown}
-          >
-            {(["open", "readonly", "private"] as Mode[]).map((m) => (
-              <button
-                key={m}
-                type="button"
-                className={`access-segbtn${shownVaultMode === m ? " active" : ""}`}
-                data-mode={m}
-                disabled={busy || !vaultModeKnown}
-                onClick={() => setVaultMode(m)}
-              >
-                <span className="access-st-top">
-                  {m === "open" ? ICON.open : m === "readonly" ? ICON.lock : ICON.shield}
-                  {MODE_LABEL[m]}
-                </span>
-                <span className="access-st-sub">
-                  {m === "open"
-                    ? "Every folder and note: the team reads & writes."
-                    : m === "readonly"
-                      ? "Every folder and note: the team reads, nobody edits."
-                      : "Nobody reaches anything — you included — until you share it."}
-                </span>
-              </button>
-            ))}
-          </div>
-          {vaultEffective?.overridden && (
-            <p className="access-ws-note">
-              The vault-wide setting is{" "}
-              <strong>{MODE_LABEL[vaultEffective.postureMode]}</strong>, but every folder and
-              note is set to <strong>{MODE_LABEL[vaultEffective.mode]}</strong> — so that is
-              what the team gets. Choose a setting here to clear those and apply one answer to
-              the whole vault.
-            </p>
-          )}
-        </div>
-      )}
+      {vaultWide}
 
       {error && <div className="auth-error">{error}</div>}
       {confirm && (
@@ -1013,319 +1394,23 @@ export function AccessPanel({
       )}
 
       <div className="access-body">
-        {/* master list */}
-        <div className="access-master">
-          <div className="access-listlabel">Your vault</div>
-          {resources.length === 0 ? (
-            <div className="muted perm-empty">Nothing synced yet.</div>
-          ) : (
-            <ul className="access-list">
-              {resources.map((r) => {
-                const lk = lockMap.get(r.path);
-                const everyone = !!lk?.org;
-                const affected = everyone
-                  ? members.map((m) => m.userId)
-                  : [...(lk?.users ?? [])];
-                const isOpen = expanded.has(r.path);
-                // The team mode, from the same function the detail pane's
-                // tri-state uses. `null` = the vault's mode hasn't arrived, so
-                // the badge stays a neutral placeholder instead of guessing.
-                const mode = teamModeFor(r.path);
-                // A lock that names only particular people isn't a mode — it's
-                // a per-user overlay on one, and it keeps its own word.
-                const restricted = !!lk && !everyone && lk.users.size > 0;
-                return (
-                  // The twisty is a SIBLING of the row button, not a child.
-                  // Opening a folder and selecting it are different intents, and
-                  // an interactive element nested inside a button is both wrong
-                  // for assistive tech and unreachable by keyboard.
-                  <li
-                    key={r.key}
-                    className="access-item"
-                    style={{ paddingLeft: `${10 + r.depth * 16}px` }}
-                  >
-                    {r.kind === "folder" && r.expandable ? (
-                      <button
-                        type="button"
-                        className={`access-twisty${isOpen ? " open" : ""}`}
-                        aria-label={isOpen ? `Collapse ${r.name}` : `Expand ${r.name}`}
-                        aria-expanded={isOpen}
-                        onClick={() => void toggleFolder(r.path, folderChildrenLoaded(tree, r.path))}
-                      >
-                        {expanding.has(r.path) ? <Spinner size="xs" /> : ICON.chevron}
-                      </button>
-                    ) : (
-                      <span className="access-twisty spacer" aria-hidden="true" />
-                    )}
-                    <button
-                      type="button"
-                      className={`access-row${r.key === selectedKey ? " sel" : ""}`}
-                      // Keyboard activation (Enter/Space) fires a button's
-                      // onClick too, so selecting by keyboard scrolls the pane
-                      // into view exactly as a click does. The twisty is a
-                      // separate button and doesn't select, so it never scrolls.
-                      onClick={() => selectRow(r)}
-                    >
-                      <span className="access-glyph">{r.kind === "folder" ? ICON.folder : ICON.note}</span>
-                      <span className="access-rname">{r.name}</span>
-                      <span className="access-rright">
-                        {mode !== "private" && !!lk && affected.length > 0 && (
-                          <span className="access-avstack" aria-hidden="true">
-                            {affected.slice(0, 3).map((uid) => (
-                              <span className="access-av-wrap locked" key={uid}>
-                                <Avatar label={displayName(uid)} />
-                              </span>
-                            ))}
-                          </span>
-                        )}
-                        {mode === null ? (
-                          <span className="access-badge loading" aria-label="Loading access">
-                            <Spinner size="xs" />
-                          </span>
-                        ) : (
-                          <span
-                            className={`access-badge ${
-                              mode === "private"
-                                ? "priv"
-                                : restricted || mode === "readonly"
-                                  ? "ro"
-                                  : "open"
-                            }`}
-                          >
-                            {mode === "private"
-                              ? ICON.shield
-                              : restricted || mode === "readonly"
-                                ? ICON.lock
-                                : ICON.open}
-                            {mode === "private"
-                              ? "Private"
-                              : restricted
-                                ? "Restricted"
-                                : MODE_LABEL[mode]}
-                          </span>
-                        )}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-          )}
-        </div>
-
-        {/* detail */}
-        <div className="access-detail" ref={detailRef}>
-          {!selected ? (
-            <div className="access-empty">
-              <span className="access-empty-glyph">{ICON.lock}</span>
-              <p>Select a folder or note to see who can reach it — and change it.</p>
-            </div>
-          ) : (
-            <>
-              <div className="access-crumb">
-                {selected.path.includes("/") && (
-                  <span>{selected.path.split("/").slice(0, -1).join(" / ")} ›</span>
-                )}
-              </div>
-              <div className="access-dtitle">
-                <span className="access-tglyph">{selected.kind === "folder" ? ICON.folder : ICON.note}</span>
-                <h3>{selected.name}</h3>
-              </div>
-
-              {inheritSource && (
-                <div className="access-banner">
-                  <span className="access-bico">{ICON.lock}</span>
-                  <span>
-                    Access is managed by <strong>{inheritSourceRes?.name ?? inheritSource}</strong> — this{" "}
-                    {selected.kind === "folder" ? "folder" : "note"} is read-only.{" "}
-                    {inheritSourceRes && (
-                      <button
-                        className="access-jump"
-                        onClick={() => {
-                          revealPath(inheritSourceRes.path);
-                          selectRow(inheritSourceRes);
-                        }}
-                      >
-                        Open {inheritSourceRes.name} ›
-                      </button>
-                    )}
-                  </span>
-                </div>
-              )}
-              {privateSourceRes && (
-                <div className="access-banner">
-                  <span className="access-bico">{ICON.shield}</span>
-                  <span>
-                    <strong>{privateSourceRes.name}</strong> is private, so this{" "}
-                    {selected.kind === "folder" ? "folder" : "note"} is too — the team can't
-                    reach it.{" "}
-                    <button
-                      className="access-jump"
-                      onClick={() => {
-                        revealPath(privateSourceRes.path);
-                        selectRow(privateSourceRes);
-                      }}
-                    >
-                      Open {privateSourceRes.name} ›
-                    </button>
-                  </span>
-                </div>
-              )}
-              {!inheritSource && generalMode === "readonly" && (
-                <div className="access-banner">
-                  <span className="access-bico">{ICON.lock}</span>
-                  <span>
-                    <strong>Read-only caps everyone</strong> — vault admins included. Only someone who
-                    manages access can lift it.
-                  </span>
-                </div>
-              )}
-
-              <div className="access-seclabel">
-                {selected.kind === "folder" ? "Access for this folder & everything inside" : "Access mode"}
-                {/* Applying a mode is several round trips (revoke the old rows,
-                    write the new one, re-resolve every member) and it kicks live
-                    sockets, so it is genuinely slow. Saying so is the difference
-                    between "working" and "broken". */}
-                {busy && (
-                  <span className="access-applying">
-                    <Spinner size="xs" /> Applying…
-                  </span>
-                )}
-              </div>
-              <div
-                ref={modesRef}
-                className={`access-seg${busy ? " busy" : ""}`}
-                aria-busy={busy || !vaultModeKnown}
-                aria-disabled={!canManage || inheritedOrgLock || !vaultModeKnown}
-              >
-                {(["open", "readonly", "private"] as Mode[]).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    // No card is active until the vault's mode is known: an
-                    // item with no rows of its own resolves to the vault's, so
-                    // guessing here is guessing on screen.
-                    className={`access-segbtn${generalMode === m ? " active" : ""}`}
-                    data-mode={m}
-                    // Read-only writes a lock or a view grant depending on the
-                    // vault's mode, so it cannot be applied before that is known.
-                    disabled={
-                      !canManage || inheritedOrgLock || !!privateSource || busy || !vaultModeKnown
-                    }
-                    onClick={() => setGeneral(m)}
-                  >
-                    <span className="access-st-top">
-                      {m === "open" ? ICON.open : m === "readonly" ? ICON.lock : ICON.shield}
-                      {MODE_LABEL[m]}
-                    </span>
-                    <span className="access-st-sub">
-                      {m === "open"
-                        ? "The whole team can read & write."
-                        : m === "readonly"
-                          ? "The team can read, not edit. Claude reads only."
-                          : "Nobody reaches it — including you — until you add them below."}
-                    </span>
-                  </button>
-                ))}
-              </div>
-              {generalMode === "private" && !privateSource && (
-                <div className="access-hint">
-                  Nobody reaches this {selected.kind === "folder" ? "folder" : "note"}
-                  {vaultMode && vaultMode !== "private" && (
-                    <> — the vault being <strong>{MODE_LABEL[vaultMode]}</strong> doesn't override it</>
-                  )}
-                  . Not the team, not vault admins, and not you: add someone below by name to give
-                  them access, yourself included.{" "}
-                  <strong>Your local files are untouched</strong> — this stops the{" "}
-                  {selected.kind === "folder" ? "folder" : "note"} syncing and takes it out of every
-                  teammate's vault, but never deletes anything off a disk.
-                </div>
-              )}
-
-              <div className="access-seclabel">
-                Who can access
-                {loading && (
-                  <span className="access-applying">
-                    <Spinner size="xs" /> Resolving…
-                  </span>
-                )}
-              </div>
-
-              {!canManage ? (
-                <div className="muted">Only owners and admins can view and manage access.</div>
-              ) : (
-                <div className="access-people">
-                  {/* Claude — derived from the MCP token owner's access. */}
-                  <div className="access-prow ai">
-                    <span className="access-av-wrap ai">{ICON.spark}</span>
-                    <div className="access-pmain">
-                      <div className="access-pname">
-                        Claude <span className="access-tag ai">AI · MCP</span>
-                      </div>
-                      <div className="access-prole">acts with your access · Private will blind it</div>
-                    </div>
-                    <div className="access-plevel">
-                      <span className={`access-lv ${claudeCls(myAccess)}`}>{claudeLabel(myAccess)}</span>
-                    </div>
-                  </div>
-
-                  {(access ?? []).map((m) => {
-                    const choice = memberChoice(m.userId);
-                    return (
-                      <div className="access-prow" key={m.userId}>
-                        <span className="access-av-wrap">
-                          <Avatar label={m.name || m.email || m.userId} />
-                        </span>
-                        <div className="access-pmain">
-                          <div className="access-pname">
-                            {m.name || m.email || m.userId}
-                            {m.userId === session?.user.id && <span className="access-you"> (you)</span>}
-                          </div>
-                          <div className="access-prole">
-                            {sourceLabel(m, choice, m.userId === session?.user.id)}
-                          </div>
-                        </div>
-                        {canManage && m.userId !== session?.user.id ? (
-                          <MenuSelect
-                            value={choice}
-                            options={memberOptions(everyoneReadonly)}
-                            onSelect={(next) => setMember(m.userId, next, m.name || m.email || "this person")}
-                            // The option list depends on `everyoneReadonly`,
-                            // which depends on the vault's mode — so no
-                            // per-person write until that mode is known either.
-                            disabled={busy || !vaultModeKnown}
-                            ariaLabel={`Access for ${m.name || m.email || m.userId}`}
-                            triggerClassName="access-choice-trigger"
-                            menuClassName="access-choice-menu"
-                          />
-                        ) : (
-                          <span className={`access-lv ${levelCls(m.permission)}`}>{levelLabel(m.permission)}</span>
-                        )}
-                      </div>
-                    );
-                  })}
-
-                  {otherMembers === 0 && (
-                    <p className="access-hint">
-                      You're the only member. Invite teammates in <strong>Members</strong>, then
-                      each one gets a per-person control here — <strong>Can edit</strong>,{" "}
-                      <strong>Can view</strong>, or <strong>Private</strong> — so you can lock this{" "}
-                      {selected.kind === "folder" ? "folder" : "note"} for some people while others
-                      keep editing.
-                    </p>
-                  )}
-                </div>
-              )}
-            </>
-          )}
-        </div>
+        {master}
+        {detail}
       </div>
     </div>
   );
 }
 
 // --- small pure helpers ------------------------------------------------------
+
+/** One line on what an item's mode means (a card's caption, or the help line). */
+function itemModeHelp(m: Mode): string {
+  return m === "open"
+    ? "The whole team can read & write."
+    : m === "readonly"
+      ? "The team can read, not edit. Claude reads only."
+      : "Nobody reaches it — including you — until you add them below.";
+}
 
 
 function levelLabel(p: "edit" | "view" | "none"): string {
