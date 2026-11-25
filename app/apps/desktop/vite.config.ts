@@ -44,10 +44,15 @@ function pdfRuntimeAssets() {
 }
 
 // https://vite.dev/config/
-export default defineConfig(async () => ({
+//
+// `--mode web` (`pnpm build:web`) builds the same UI for a plain browser into
+// `dist-web/`; the platform seam (`src/lib/platform/`) picks the web backend at
+// runtime because no `__TAURI_INTERNALS__` is injected there.
+export default defineConfig(async ({ mode }) => ({
   plugins: [react(), pdfRuntimeAssets()],
 
   build: {
+    ...(mode === "web" ? { outDir: "dist-web" } : {}),
     /**
      * `minimumSystemVersion: "10.15"` (src-tauri/tauri.conf.json) means the
      * oldest WKWebView we support is Safari 13. Vite's default target is

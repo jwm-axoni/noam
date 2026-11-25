@@ -985,7 +985,10 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
       });
       if (cancelled) un();
       else unlisten = un;
-    })();
+    })().catch((e) => {
+      // A browser tab has no Tauri webview, so no OS file drops to listen for.
+      console.warn("[file-tree] OS drag-drop unavailable", e);
+    });
     return () => {
       cancelled = true;
       unlisten?.();

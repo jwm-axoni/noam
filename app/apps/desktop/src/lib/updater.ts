@@ -12,6 +12,8 @@ import { useSyncExternalStore } from "react";
 
 import { bridgeManager } from "./bridge";
 import { getUpdatePreferences } from "./ipc";
+import { platformKind } from "./platform/current";
+import { version as packageVersion } from "../../package.json";
 
 export type UpdateState =
   | { phase: "idle" }
@@ -145,6 +147,8 @@ export async function installUpdate(): Promise<void> {
 
 /** The running app's version (from tauri.conf.json), for display. */
 export function currentVersion(): Promise<string> {
+  // The browser build has no tauri.conf.json behind it; same version string.
+  if (platformKind() !== "desktop") return Promise.resolve(packageVersion);
   return getVersion();
 }
 
@@ -194,6 +198,8 @@ interface JustUpdated {
  * launch is not an event).
  */
 export async function backgroundUpdateCheck(): Promise<void> {
+  // The web build is updated by its server, not by the desktop updater.
+  if (platformKind() !== "desktop") return;
   // Skip a tick that fires while a check or a user-initiated download/install
   // is in flight. An `available` state is NOT skipped: re-checking keeps a
   // long-running app's banner current if an even newer version ships.

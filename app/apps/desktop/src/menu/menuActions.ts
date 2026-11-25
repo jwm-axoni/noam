@@ -71,7 +71,11 @@ let zoomLevel = DEFAULT_ZOOM;
 async function applyZoom(level: number): Promise<void> {
   zoomLevel = level;
   storeZoom(level);
-  await getCurrentWebview().setZoom(level);
+  try {
+    await getCurrentWebview().setZoom(level);
+  } catch {
+    // A browser tab has no Tauri webview; the browser's own zoom applies.
+  }
 }
 
 async function insertAttachment(): Promise<void> {
@@ -126,10 +130,23 @@ const ACTIONS: Record<MenuActionId, (host: MenuActionHost) => void | Promise<voi
   "view.zoom-out": () => applyZoom(stepZoom(zoomLevel, -1)),
   "view.force-reload": (host) => host.reload(),
   "view.fullscreen": async () => {
-    const win = getCurrentWindow();
-    await win.setFullscreen(!(await win.isFullscreen()));
+    try {
+      const win = getCurrentWindow();
+      await win.setFullscreen(!(await win.isFullscreen()));
+    } catch {
+      // A browser tab: the Fullscreen API instead of the native window.
+      if (document.fullscreenElement) await document.exitFullscreen();
+      else await document.documentElement.requestFullscreen();
+    }
   },
-  "help.documentation": () => openUrl("https://noamapp.io"),
+  "help.documentation": async () => {
+    try {
+      await openUrl("https://noamapp.io");
+    } catch {
+      // A browser tab has no opener plugin.
+      window.open("https://noamapp.io", "_blank", "noopener,noreferrer");
+    }
+  },
 };
 
 export const MENU_ACTION_IDS = Object.keys(ACTIONS) as MenuActionId[];

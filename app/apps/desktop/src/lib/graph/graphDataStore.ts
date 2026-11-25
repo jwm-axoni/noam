@@ -1,4 +1,4 @@
-import type { UnlistenFn } from "@tauri-apps/api/event";
+import type { UnlistenFn } from "../platform/backend";
 import { onFilesChanged, type FileChanged } from "../ipc";
 import {
   applyGraphDelta,

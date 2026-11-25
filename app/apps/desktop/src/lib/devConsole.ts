@@ -4,11 +4,14 @@
 // Web Inspector. A no-op in production builds.
 
 import { attachEarlySink } from "./perf";
+import { platformKind } from "./platform/current";
 
 type Sink = (message: string) => Promise<void>;
 
 export function mirrorConsoleToTerminal(): void {
   if (!import.meta.env.DEV) return;
+  // Only the Tauri process has a terminal to mirror into.
+  if (platformKind() !== "desktop") return;
   // Imported inside the DEV guard so the log plugin is not part of the
   // production startup chunk, which nothing there would ever call.
   void import("@tauri-apps/plugin-log").then(({ error, info, warn }) => {

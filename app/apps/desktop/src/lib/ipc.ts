@@ -3,10 +3,22 @@
 // `@tauri-apps/api` directly. This keeps later phases (a Yjs sync layer) able to
 // swap the transport without hunting invoke() calls across components.
 
-import { Channel, invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
-import { openPath, openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { decodeStateVectors, decodeYjsState, frame, type YjsState } from "./ipcCodec";
+import type { InvokeArgs, PlatformEvent, UnlistenFn } from "./platform/backend";
+import { currentPlatform } from "./platform/current";
+
+// Every call below resolves the backend at CALL time (Tauri on desktop, the
+// browser backend on web, a fake in tests), never at module load.
+const invoke = <T>(cmd: string, args?: InvokeArgs): Promise<T> =>
+  currentPlatform().invoke<T>(cmd, args);
+const listen = <T>(event: string, handler: (event: PlatformEvent<T>) => void) =>
+  currentPlatform().listen<T>(event, handler);
+const openUrl = (url: string) => currentPlatform().openUrl(url);
+const openPath = (path: string) => currentPlatform().openPath(path);
+const revealItemInDir = (path: string) => currentPlatform().revealItemInDir(path);
+
+export { platformKind } from "./platform/current";
+export { PlatformUnsupportedError, isPlatformUnsupported } from "./platform/backend";
 
 // The binary commands (CRDT state, attachment bytes) speak raw bytes, framed by
 // `ipcCodec.ts` — see that module for why and for the frame layouts.
@@ -1012,7 +1024,7 @@ export function runLocalAgent(
   prompt: string,
   onLine: (line: string) => void,
 ): Promise<LocalAgentExit> {
-  const channel = new Channel<string>();
+  const channel = currentPlatform().createChannel<string>();
   channel.onmessage = onLine;
   return invoke<LocalAgentExit>("run_local_agent", { runId, agent, system, prompt, onLine: channel });
 }

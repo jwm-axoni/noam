@@ -15,6 +15,7 @@
 import { getCurrent, onOpenUrl } from "@tauri-apps/plugin-deep-link";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useStore } from "../store";
+import { platformKind } from "./platform/current";
 import { parseConnectLink } from "./connectLink";
 import { parseAccountLink } from "./accountLink";
 import { parseBillingLink } from "./billingLink";
@@ -108,6 +109,8 @@ async function handle(urls: string[] | null): Promise<void> {
  * (React StrictMode does exactly that in development).
  */
 export function listenForNoteLinks(): () => void {
+  // `noam://` links are an OS registration; a browser tab never receives them.
+  if (platformKind() !== "desktop") return () => {};
   let cancelled = false;
   let unlisten: (() => void) | null = null;
 

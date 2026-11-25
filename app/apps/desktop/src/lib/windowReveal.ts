@@ -1,5 +1,6 @@
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as perf from "./perf";
+import { platformKind } from "./platform/current";
 
 /** The window starts hidden (`visible: false` in `tauri.conf.json`) so nobody
  *  watches an empty frame while the bundle parses. React reveals it on its
@@ -13,6 +14,8 @@ let revealed = false;
 export function revealWindowOnce(): void {
   if (revealed) return;
   revealed = true;
+  // A browser tab has no hidden native window to show.
+  if (platformKind() !== "desktop") return;
   // NOT requestAnimationFrame. WebKit does not run rAF callbacks while the
   // window is hidden, so a rAF-gated reveal only ever fired after the Rust
   // backstop in lib.rs had shown the window for it — measured as `window-shown`
