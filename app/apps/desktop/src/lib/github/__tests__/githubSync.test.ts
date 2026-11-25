@@ -413,6 +413,33 @@ describe("sync engine", () => {
     expect(disk.snapshot()).toEqual({ "a.md": "base\n", "x.md": "new\n" });
   });
 
+  it("a retry that fails before applying anything still hands back what the first try took", async () => {
+    const gh = new FakeGitHub();
+    await gh.seed({ "a.md": "base\n" });
+    const disk = new FakeDisk(gh.files());
+    const first = await sync(gh, disk, freshLink(), opts);
+
+    await gh.seed({ "a.md": "remote edit\n" });
+    disk.files.set("x.md", bytes("new\n"));
+    // Mid-pass someone reverts a, and the retry can't even read the branch.
+    gh.beforeUpdate = async () => {
+      await gh.seed({ "a.md": "base\n" });
+      const branchHead = gh.branchHead.bind(gh);
+      gh.branchHead = async () => {
+        gh.branchHead = branchHead;
+        throw new TypeError("fetch failed");
+      };
+    };
+    const stopped = await sync(gh, disk, first.link, opts).catch((e: unknown) => e);
+    expect(disk.snapshot()["a.md"]).toBe("remote edit\n");
+
+    // What the controller saves for the next pass.
+    const next = stopped instanceof PassStoppedError ? stopped.link : first.link;
+    await sync(gh, disk, next, opts);
+    expect(gh.files()).toEqual({ "a.md": "base\n", "x.md": "new\n" });
+    expect(disk.snapshot()).toEqual({ "a.md": "base\n", "x.md": "new\n" });
+  });
+
   it("a conflict whose upload GitHub refused once leaves one copy, not one per pass", async () => {
     const gh = new FakeGitHub();
     await gh.seed({ "a.md": "remote" });

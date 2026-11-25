@@ -556,14 +556,18 @@ export async function sync(
   opts: SyncOptions,
   attempts = 3,
 ): Promise<{ link: LinkState; summary: SyncSummary }> {
+  // Once an attempt has changed this device, every way out of a retry must
+  // carry its base, a failure before the retry applies anything included.
+  let recovered = false;
   for (let i = 1; ; i++) {
     try {
       return await syncOnce(gh, io, link, opts);
     } catch (e) {
       if (!(e instanceof PassStoppedError) || !(e.reason instanceof NotFastForwardError) || i >= attempts) {
-        throw e;
+        throw recovered && !(e instanceof PassStoppedError) ? new PassStoppedError(e, link) : e;
       }
       link = e.link;
+      recovered = true;
     }
   }
 }
