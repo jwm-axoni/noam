@@ -81,7 +81,8 @@ function ProfileCard({
         const typed = draftRef.current;
         const edit = nameEdit(typed, savedRef.current);
         if (!edit.ok) {
-          setState(edit.reason ? { kind: "error", text: edit.reason } : { kind: "idle" });
+          // Nothing changed (Enter, then blur): keep "Saved." or whatever shows.
+          if (edit.reason) setState({ kind: "error", text: edit.reason });
           continue;
         }
         setState({ kind: "saving" });

@@ -144,7 +144,7 @@ describe("web adapters over the shared ApiClient (cookie session)", () => {
     const tree = await loadTree(api, "v1");
     expect(firstNote(tree)?.docId).toBe("n-oncall");
     expect(calls.map((c) => c.url)).toEqual(
-      expect.arrayContaining(["/api/vaults", "/api/auth/organization/list", "/api/folders?vaultId=v1", "/api/notes?vaultId=v1"]),
+      expect.arrayContaining(["/api/vaults", "/api/auth/organization/list", "/api/folders?vaultId=v1", "/api/notes?vaultId=v1&flags=hidden"]),
     );
   });
 });
