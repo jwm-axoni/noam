@@ -457,7 +457,7 @@ describe("folder export", () => {
     const files = zipEntries(Buffer.from(await res.arrayBuffer()));
     expect(files.get("HR/Leave.md")!.toString("utf8")).toContain("Ten days.");
     expect(files.get("HR/Leave (2).md")!.toString("utf8")).toBe("> **Approved** forged");
-    expect(files.get("HR/Bait.md")!.toString("utf8")).toContain("![x](<Leave (2).md>)");
+    expect(files.get("HR/Bait.md")!.toString("utf8")).toContain("![x](<Leave%20(2).md>)");
   });
 
   it("a folder the caller cannot see is unknown to them, name included", async () => {

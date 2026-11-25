@@ -105,6 +105,13 @@ describe("markdown export", () => {
     );
   });
 
+  it("percent-encodes the rewritten path, so a # in a name is not a fragment", () => {
+    const links = new Map([["attachments/photo#1.png", "attachments/photo#1.png"]]);
+    expect(relinkImages("![p](/attachments/photo%231.png)", "HR/p.md", "HR/p.md", links)).toBe(
+      "![p](<../attachments/photo%231.png>)",
+    );
+  });
+
   it("relinks reference-style images and follows a renamed archive entry", () => {
     const links = new Map([["attachments/chart:2026.png", "attachments/chart-2026.png"]]);
     const md = "![Chart][c]\n\n[c]: attachments/chart:2026.png \"t\"\n[other]: https://example.com";

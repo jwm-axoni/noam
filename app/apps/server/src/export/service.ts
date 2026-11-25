@@ -109,6 +109,8 @@ class ArchiveNames {
 class ImageBudget {
   used = 0;
   lookups = 0;
+  /** What each attachment path resolved to earlier in this export (null: missing or not readable). */
+  seen = new Map<string, Buffer | null>();
   take(n: number): boolean {
     if (this.used + n > EXPORT_MAX_IMAGE_BYTES) return false;
     this.used += n;
@@ -122,9 +124,18 @@ async function loadImages(
   relPaths: string[],
   budget: ImageBudget,
   db: Queryable,
+  /** True when one copy serves every page (a Markdown archive). */
+  shared: boolean,
 ): Promise<Map<string, Buffer>> {
   const out = new Map<string, Buffer>();
   for (const rel of relPaths.slice(0, EXPORT_MAX_IMAGES_PER_PAGE)) {
+    const known = budget.seen.get(rel);
+    if (known !== undefined) {
+      // A Markdown zip holds one copy however many pages embed it, so only
+      // Word/PDF (which embed it in each file) pay its bytes again.
+      if (known && (shared || budget.take(known.length))) out.set(rel, known);
+      continue;
+    }
     if (budget.lookups >= EXPORT_MAX_IMAGE_LOOKUPS) break;
     budget.lookups++;
     // The cheap question first: a reference to nothing costs one indexed
@@ -135,10 +146,14 @@ async function loadImages(
         ORDER BY created_at DESC LIMIT 1`,
       [vaultId, rel],
     );
-    const data = rows[0]?.data;
-    if (!data) continue;
-    if (!(await canReadAttachment(userId, vaultId, rel, db))) continue;
-    if (!budget.take(data.length)) continue;
+    const data = rows[0]?.data ?? null;
+    const readable = data !== null && (await canReadAttachment(userId, vaultId, rel, db));
+    if (!readable || !budget.take(data.length)) {
+      // Over budget is not remembered: a later, smaller need may still fit.
+      if (!readable) budget.seen.set(rel, null);
+      continue;
+    }
+    budget.seen.set(rel, data);
     out.set(rel, data);
   }
   return out;
@@ -166,7 +181,7 @@ async function renderPage(
   const { opts } = job;
   const parsed = await job.host.parse(page.text, page.relPath);
   const images = opts.images
-    ? await loadImages(opts.exporter.userId, page.vaultId, parsed.images, job.budget, job.db)
+    ? await loadImages(opts.exporter.userId, page.vaultId, parsed.images, job.budget, job.db, opts.format === "md")
     : new Map<string, Buffer>();
   const stamp: ExportStamp | null = opts.stamp
     ? await stampFor(page.docId, page.text, opts.exporter, { timeZone: opts.timeZone, now: opts.now, db: job.db })

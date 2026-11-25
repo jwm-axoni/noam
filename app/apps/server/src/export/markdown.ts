@@ -33,10 +33,15 @@ export { stampLine };
 
 /** The archive entry a link destination points at, or null to leave it alone. */
 function target(src: string, notePath: string, dir: string, links: Map<string, string>): string | null {
-  const rel = resolveImagePath(src.startsWith("<") ? src.slice(1, -1) : src, notePath);
-  const entry = rel ? links.get(rel) : undefined;
+  const vaultPath = resolveImagePath(src.startsWith("<") ? src.slice(1, -1) : src, notePath);
+  const entry = vaultPath ? links.get(vaultPath) : undefined;
   if (!entry) return null;
-  return posix.relative(dir === "." ? "" : dir, entry) || entry;
+  const rel = posix.relative(dir === "." ? "" : dir, entry) || entry;
+  // A destination is a URL: `photo#1.png` must not read as a fragment.
+  return rel
+    .split("/")
+    .map((seg) => (seg === ".." ? seg : encodeURIComponent(seg)))
+    .join("/");
 }
 
 /**
