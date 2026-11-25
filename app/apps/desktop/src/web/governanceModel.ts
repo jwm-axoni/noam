@@ -1,4 +1,6 @@
 import type { OrgGroup } from "../lib/featureTypes";
+import type { TypeRule, VerificationMode } from "../lib/verificationTypes";
+import { everyLabel, MODE_LABEL, typeLabel } from "./verificationModel";
 import type {
   AiStaleMode,
   FeedRecipient,
@@ -92,6 +94,7 @@ const clone = (p: GovernancePolicy): GovernancePolicy => ({
   stale: { ...p.stale },
   feedRecipients: [...p.feedRecipients],
   aiStaleMode: p.aiStaleMode,
+  ...(p.types ? { types: p.types.map((t) => ({ ...t, verifiers: t.verifiers.map((v) => ({ ...v })) })) } : {}),
 });
 
 export function setDefault(p: GovernancePolicy, patch: Partial<GovernancePolicy["default"]>): GovernancePolicy {
@@ -150,14 +153,146 @@ export const AI_MODES: { value: AiStaleMode; label: string }[] = [
   { value: "hidden", label: "Hide stale notes from AI" },
 ];
 
+// ---- By note type (verification rules) ----------------------------------------
+
+export const MAX_TYPE_CHARS = 100;
+
+export interface TypeRow {
+  type: string;
+  label: string;
+  mode: VerificationMode;
+  modeLabel: string;
+  days: number | null;
+  every: string;
+  /** "owner", "group:<id>", or "custom" when the stored list is not one group. */
+  verifiedBy: string;
+  verifiedByLabel: string;
+}
+
+function typeVerifiedBy(t: TypeRule): string {
+  if (t.verifiers.length === 0) return "owner";
+  if (t.verifiers.length === 1 && t.verifiers[0].kind === "group") return `group:${t.verifiers[0].id}`;
+  return "custom";
+}
+
+/** The type table's rows, by name; `known` is the vault's own spelling of each type. */
+export function typeRows(p: GovernancePolicy, groups: readonly OrgGroup[], known: readonly string[] = []): TypeRow[] {
+  const groupName = new Map(groups.map((g) => [g.id, g.name]));
+  return (p.types ?? [])
+    .map((t) => {
+      const by = typeVerifiedBy(t);
+      const byLabel =
+        by === "owner"
+          ? "Note owner"
+          : by.startsWith("group:")
+            ? (groupName.get(by.slice(6)) ?? "A deleted group")
+            : `${t.verifiers.length} verifiers`;
+      return {
+        type: t.type,
+        label: typeLabel(t.type, known),
+        mode: t.mode,
+        modeLabel: MODE_LABEL[t.mode],
+        days: t.reviewIntervalDays,
+        every: t.mode === "off" ? "–" : everyLabel(t.reviewIntervalDays),
+        verifiedBy: by,
+        verifiedByLabel: t.mode === "off" ? "–" : byLabel,
+      };
+    })
+    .sort((a, b) => a.label.localeCompare(b.label));
+}
+
+/** The "Verified by" choices: the note owner, each group, and a stored list kept as it is. */
+export function typeVerifierOptions(groups: readonly OrgGroup[], row?: TypeRow): { value: string; label: string }[] {
+  const out = [{ value: "owner", label: "Note owner" }, ...groups.map((g) => ({ value: `group:${g.id}`, label: g.name }))];
+  if (row && !out.some((o) => o.value === row.verifiedBy)) out.push({ value: row.verifiedBy, label: row.verifiedByLabel });
+  return out;
+}
+
+/** Types used in the vault that have no rule yet, in the vault's own spelling. */
+export function addableTypes(p: GovernancePolicy, known: readonly string[]): string[] {
+  const ruled = new Set((p.types ?? []).map((t) => t.type));
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const k of known) {
+    const key = k.trim().toLowerCase();
+    if (key === "" || ruled.has(key) || seen.has(key)) continue;
+    seen.add(key);
+    out.push(k.trim());
+  }
+  return out.sort((a, b) => a.localeCompare(b));
+}
+
+/** A typed name → its stored key (trimmed, lowercased, as the server keeps it), or why it can't be one. */
+export function parseTypeName(raw: string, p: GovernancePolicy): { ok: true; type: string } | { ok: false; message: string } {
+  const type = raw.trim().toLowerCase();
+  if (type === "") return { ok: false, message: "Type a note type." };
+  // eslint-disable-next-line no-control-regex
+  if (type.length > MAX_TYPE_CHARS || /[\u0000-\u001f\u007f]/.test(type)) {
+    return { ok: false, message: `Use up to ${MAX_TYPE_CHARS} ordinary characters.` };
+  }
+  if ((p.types ?? []).some((t) => t.type === type)) return { ok: false, message: "That type already has a rule." };
+  return { ok: true, type };
+}
+
+/** A new type rule starts as a 90-day recurring check by the note owner. */
+export function addTypeRule(p: GovernancePolicy, type: string): GovernancePolicy {
+  if ((p.types ?? []).some((t) => t.type === type)) return p;
+  const next = clone(p);
+  next.types = [...(next.types ?? []), { type, mode: "recurring", reviewIntervalDays: 90, verifiers: [] }];
+  return next;
+}
+
+/**
+ * Change one type rule. Off drops the interval and verifiers (the server
+ * refuses them there); a recurring check needs an interval, so it gets 90 days
+ * when it had none; approval steps keep whatever was set.
+ */
+export function setTypeRule(
+  p: GovernancePolicy,
+  type: string,
+  patch: { mode?: VerificationMode; reviewIntervalDays?: number | null; verifiedBy?: string },
+): GovernancePolicy {
+  const next = clone(p);
+  next.types = (next.types ?? []).map((t) => {
+    if (t.type !== type) return t;
+    const r: TypeRule = { ...t };
+    if (patch.mode !== undefined) r.mode = patch.mode;
+    if (patch.reviewIntervalDays !== undefined) r.reviewIntervalDays = patch.reviewIntervalDays;
+    if (patch.verifiedBy !== undefined && patch.verifiedBy !== "custom") {
+      r.verifiers = patch.verifiedBy.startsWith("group:") ? [{ kind: "group", id: patch.verifiedBy.slice(6) }] : [];
+    }
+    if (r.mode === "off") {
+      r.reviewIntervalDays = null;
+      r.verifiers = [];
+    } else if (r.mode === "recurring" && r.reviewIntervalDays === null) {
+      r.reviewIntervalDays = 90;
+    }
+    return r;
+  });
+  return next;
+}
+
+export function removeTypeRule(p: GovernancePolicy, type: string): GovernancePolicy {
+  const next = clone(p);
+  next.types = (next.types ?? []).filter((t) => t.type !== type);
+  return next;
+}
+
+export const TYPE_MODES: { value: VerificationMode; label: string }[] = [
+  { value: "approval", label: MODE_LABEL.approval },
+  { value: "recurring", label: MODE_LABEL.recurring },
+  { value: "off", label: MODE_LABEL.off },
+];
+
 // ---- Status and errors -------------------------------------------------------
 
 export function sweepLine(s: StoredGovernance["sweep"]): string {
   if (!s) return "Saved";
   const c = s.counts;
-  const flagged = c.overdue + c.stale + c.unapproved + c.due;
+  const flagged = (c.in_review ?? 0) + c.overdue + c.stale + c.unapproved + c.due;
   if (flagged === 0) return "Saved · no note needs review under these rules";
   const parts = [
+    c.in_review ? `${c.in_review} in review` : null,
     c.overdue ? `${c.overdue} overdue` : null,
     c.stale ? `${c.stale} stale` : null,
     c.unapproved ? `${c.unapproved} unapproved` : null,
@@ -178,6 +313,10 @@ export function governanceErrorText(e: unknown): string {
       return "A group named as reviewer was just deleted. Pick another reviewer.";
     case "unsupported_recipient":
       return "That feed recipient isn't supported yet.";
+    case "unknown_verifier":
+      return "A verifier in these rules has left the vault. Pick someone else.";
+    case "interval_required":
+      return "A recurring check needs a number of days.";
     case "invalid_policy":
       return "One of the numbers isn't accepted. Use whole days.";
   }

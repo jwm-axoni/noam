@@ -12,6 +12,7 @@ import { useStore } from "../store";
 import { canManageVault, DRAWER_TABS, drawerReducer, drawerTabNeedsNote, escClosesDrawer, type DrawerTab } from "./drawer";
 import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./NoteDrawer";
 import { AskPanel } from "./AskPanel";
+import { useNoteVerification, VerificationByline, VerificationDialog } from "./Verification";
 import { PageInfoPanel } from "./PageInfoPanel";
 import { NoteTopBar, QuickOpen, SidebarTop, ICON, type MenuItem } from "./WebChrome";
 import { isSearchShortcut, createUntitledNote } from "./shell";
@@ -392,6 +393,19 @@ function WebWorkspace({
   const [drawer, dispatchDrawer] = useReducer(drawerReducer, null);
   // The open note's bound editor, for the Ask panel's Apply (see LiveNote).
   const editHandle = useRef<LiveEditHandle | null>(null);
+  // How the open note stays accurate: the byline badge and the shield's setup window.
+  const verification = useNoteVerification(api, !isPage && note ? note.docId : null);
+  const [verifyOpen, setVerifyOpen] = useState(false);
+  const verifyDocId = note?.docId ?? null;
+  useEffect(() => setVerifyOpen(false), [verifyDocId]);
+  // Opening the window always re-reads, so it never shows a verdict another person has since
+  // changed. `refresh` marks the read pending in the same update that opens the window, so its
+  // first render is "Loading…" and the draft is built from the fresh answer, never the cached one.
+  const refreshVerification = verification.refresh;
+  const openVerify = useCallback(() => {
+    refreshVerification();
+    setVerifyOpen(true);
+  }, [refreshVerification]);
   const [role, setRole] = useState<{ orgId: string; role: string | null } | null>(null);
   const vaultForPanels = open ? { id: open.vault.id, organizationId: open.vault.organizationId } : null;
   // Bound on first open of the drawer (per vault), not on load: a person who
@@ -659,6 +673,7 @@ function WebWorkspace({
       disabled: !note && drawerTabNeedsNote(tab),
       onSelect: () => toggleTool(tab),
     })),
+    ...(note ? [{ key: "verification", label: "Verification…", onSelect: openVerify }] : []),
     "separator",
     {
       key: "properties-source",
@@ -967,10 +982,19 @@ function WebWorkspace({
                 }}
                 versionPreview={drawer === "history" ? preview : null}
                 editHandle={editHandle}
+                byline={<VerificationByline state={verification.state} onOpen={openVerify} />}
               />
             ) : null}
           </div>
-          {!isPage && <NoteRail open={drawer} hasNote={!!note} onToggle={toggleTool} />}
+          {!isPage && (
+            <NoteRail
+              open={drawer}
+              hasNote={!!note}
+              onToggle={toggleTool}
+              onVerify={note ? openVerify : undefined}
+              verifyOpen={verifyOpen}
+            />
+          )}
           {drawer && !showReview && !showSettings && !showFactory && (
             <NoteDrawer
               ready={panelsReady}
@@ -1014,6 +1038,22 @@ function WebWorkspace({
           onOpen={openNote}
           onClose={() => setSearchOpen(false)}
           search={vault ? (q) => api.searchVault(vault.id, q, { limit: 10 }).then((p) => p.items) : undefined}
+        />
+      )}
+      {verifyOpen && note && !isPage && (
+        <VerificationDialog
+          api={api}
+          orgId={vault.organizationId}
+          docId={note.docId}
+          knownTypes={(sidebarData.types ?? []).map((t) => t.value)}
+          state={verification.refreshing ? { status: "loading" } : verification.state}
+          editHandle={editHandle}
+          onView={verification.set}
+          onChanged={() => {
+            verification.reload();
+            reloadReview();
+          }}
+          onClose={() => setVerifyOpen(false)}
         />
       )}
       {exporting && note && (

@@ -1,7 +1,7 @@
 // Wire shapes for the Needs review feed (`GET /api/orgs/:orgId/needs-review`)
 // and the review action (`POST /api/notes/:docId/review`).
 
-export type FreshnessState = "overdue" | "stale" | "unapproved" | "due";
+export type FreshnessState = "in_review" | "overdue" | "stale" | "unapproved" | "due";
 
 export type FreshnessReason = "review_overdue" | "review_due" | "no_edit" | "approval_drift" | "unapproved" | string;
 
@@ -20,9 +20,13 @@ export interface NeedsReviewItem {
   /** Optional, newer servers: the top-level folder name. */
   team?: string | null;
   lastEditedAt?: string | null;
+  /** Optional, newer servers: which rule put it here (page, type, folder, vault) and how it stays accurate. */
+  ruleSource?: "page" | "type" | "folder" | "vault" | null;
+  mode?: "recurring" | "approval" | "off" | null;
 }
 
 export interface NeedsReviewCounts {
+  in_review: number;
   overdue: number;
   stale: number;
   unapproved: number;

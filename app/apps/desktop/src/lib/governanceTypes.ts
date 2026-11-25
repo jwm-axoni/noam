@@ -1,3 +1,5 @@
+import type { TypeRule } from "./verificationTypes";
+
 // Freshness governance (server `governance/policy.ts`, migration 035). An
 // owner/admin's policy decides which notes enter the Needs review feed.
 
@@ -22,6 +24,8 @@ export interface GovernancePolicy {
   };
   feedRecipients: FeedRecipient[];
   aiStaleMode: AiStaleMode;
+  /** Verification rules by note type. GET always sends them; a PUT without them keeps the stored ones. */
+  types?: TypeRule[];
 }
 
 export interface StoredGovernance {
@@ -30,7 +34,7 @@ export interface StoredGovernance {
   updatedBy: string | null;
   updatedAt: string | null;
   /** Present on a PUT's answer: the sweep it ran. */
-  sweep?: { evaluated: number; counts: Record<"fresh" | "due" | "overdue" | "stale" | "unapproved", number> };
+  sweep?: { evaluated: number; counts: Record<"fresh" | "due" | "overdue" | "stale" | "unapproved", number> & { in_review?: number } };
 }
 
 export interface ManagedFolder {

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MutableRefObject } from "react";
+import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from "react";
 import { ChangeSet, Compartment } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
@@ -91,6 +91,7 @@ export function LiveNote({
   onShowSource,
   versionPreview,
   editHandle,
+  byline,
 }: {
   api: ApiClient;
   cache: DocCacheBackend;
@@ -128,6 +129,8 @@ export function LiveNote({
    * null while there is none.
    */
   editHandle?: MutableRefObject<LiveEditHandle | null>;
+  /** Drawn under the title (the verification badge). */
+  byline?: ReactNode;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<NoteLoadState>("loading");
@@ -412,6 +415,17 @@ export function LiveNote({
       }),
       parent: host,
     });
+    // A read-only handle: the text on screen is what a reader approves (Verification), and
+    // `editable()` false keeps every writer (the Ask's Apply) off it.
+    const handle: LiveEditHandle = {
+      docId,
+      text: () => view.state.doc.toString(),
+      editable: () => false,
+      apply: () => {
+        throw new Error("read-only view");
+      },
+    };
+    if (editHandleRef.current) editHandleRef.current.current = handle;
     const outline = publishOutline(view);
     current = view;
     currentView.current = view;
@@ -433,6 +447,7 @@ export function LiveNote({
       redrawEmbeds.current = () => {};
       refreshTitles.current = () => {};
       text.unobserve(render);
+      if (editHandleRef.current?.current === handle) editHandleRef.current.current = null;
       unpublishOutline(outline);
       view.destroy();
     };
@@ -446,6 +461,7 @@ export function LiveNote({
     >
       <div className="web-note-head">
         <h1 className="web-note-title">{title}</h1>
+        {byline}
       </div>
       <div className="editor-host-wrap">
         <div className="editor-host" ref={hostRef} aria-busy={state === "loading" || undefined} />

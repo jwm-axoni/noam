@@ -350,6 +350,17 @@ whose `sweep` counts become the status line. A days field commits on blur or Ent
 place without saving. The right-hand preview is the CALLER's own Needs review feed (`useNeedsReview`, reloaded
 after each save), not another person's. Every decision is in the pure `governanceModel.ts`. Browser proof:
 `scripts/web-e2e-governance.mjs` (review seed + a managed HR space, a group, and notes aged 200 days).
+Above the folder table sits **By note type** (type, how it stays accurate, every, verified by): rows edit the
+policy's `types` inside the same one full PUT (every updater carries the stored `types`, so nothing drops them).
+**Note verification** (picked option A, mockup `docs/design/verification/`, `Verification.tsx`): a `GET /api/notes/:id/verification` + approval read
+per open note draws the byline badge under the title ("Verified · <date>", or In review / Overdue / Obsolete …),
+and the rail's check-shield (⋯ "Verification…" at phone width) or the badge opens one setup window, portalled to
+`<body>`, a bottom sheet below 700 px. Verify PUTs a page rule ONLY when it differs from what applies now (never
+pinning an inherited rule), then confirms: approval steps approve (sha256 of the editor text) when allowed, else
+"Still accurate". "Use type default" PUTs `rule: null`; only owners/admins get the verifier picker (non-admins
+send none, the server keeps an admin's list); server refusals show inline in its own words. Needs review gains
+an In review pill/chip and a rule line ("HR · Approval steps"). Every decision is in the pure
+`verificationModel.ts`. Browser proof: `scripts/web-e2e-verify.mjs` (review + sidebar seeds, a group, a member).
 **Your settings** (`/v/:vault/settings/me`, picked option B: one full page, for everyone) is opened by the
 person's name at the foot of the sidebar and by the Settings row (which sends owners/admins to Features
 and everyone else here; a non-admin on a Vault settings URL is redirected here). Profile saves the name
@@ -1063,8 +1074,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   stale note's approved text (`servedText: "approved"`, `revision` = the served text's, `liveRevision`);
   `hidden` drops stale notes from the search/query readable set and `read_note` refuses `stale_hidden`.
   Proofs: `tests/governance-freshness.test.ts`.
-  **Verification rules** (migration 043, `governance/verification.ts`; server only, the page's shield
-  window and Governance's "By note type" table are the picked UI, not built yet). A rule has a `mode`
+  **Verification rules** (migration 043, `governance/verification.ts`; the web's shield window and
+  Governance's "By note type" table are its UI, see **Note verification** above). A rule has a `mode`
   (`recurring`: verifiers re-confirm every N days, interval required; `approval`: edits are approved,
   interval optional, and an unapproved note counts as managed for the never-approved flag; `off`:
   exempt) and `verifiers` (people and groups of the org; empty = the note's owner). Rules exist per

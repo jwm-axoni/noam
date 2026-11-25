@@ -8,6 +8,15 @@ import type { ReviewFeedState } from "./ReviewPage";
 import { folderCrumb, itemLabel, reasonLines } from "./reviewModel";
 import {
   addableFolders,
+  addableTypes,
+  addTypeRule,
+  parseTypeName,
+  removeTypeRule,
+  setTypeRule,
+  TYPE_MODES,
+  typeRows,
+  typeVerifierOptions,
+  type TypeRow,
   addFolderRule,
   AI_MODES,
   governanceErrorText,
@@ -41,6 +50,8 @@ type Load =
       groups: OrgGroup[];
       folders: FolderLite[];
       managed: ManagedFolder[];
+      /** Note types used across the org's collections, as the notes spell them. */
+      knownTypes: string[];
     };
 
 /** Bumped after every save attempt (and every save dropped while one is in
@@ -130,6 +141,9 @@ export function GovernancePage({
     text: string;
   }>({ kind: "idle", text: "" });
   const [adding, setAdding] = useState(false);
+  const [addingType, setAddingType] = useState(false);
+  const [typeName, setTypeName] = useState("");
+  const [typeError, setTypeError] = useState<string | null>(null);
   const [showPreview, setShowPreview] = useState(true);
   const inFlight = useRef(false);
   const vaultKey = JSON.stringify(vaults.map((v) => [v.id, v.name]));
@@ -146,8 +160,9 @@ export function GovernancePage({
       api.listOrgGroups(orgId),
       Promise.all(collections.map(([id]) => api.listFolders(id))),
       api.listManagedFolders(orgId).catch(() => [] as ManagedFolder[]),
+      Promise.all(collections.map(([id]) => api.listTypes(id).catch(() => []))),
     ]).then(
-      ([stored, groups, folderLists, managed]) =>
+      ([stored, groups, folderLists, managed, typeLists]) =>
         !cancelled &&
         setLoad({
           status: "ready",
@@ -155,6 +170,7 @@ export function GovernancePage({
           groups,
           folders: folderLists.flatMap((list, i) => list.map((f) => ({ id: f.id, path: inCollection(collections[i][0], f.path) }))),
           managed: managed.map((m) => ({ ...m, path: inCollection(m.vaultId, m.path) })),
+          knownTypes: typeLists.flat().map((t) => t.value),
         }),
       (e) => !cancelled && setLoad({ status: "error", message: governanceErrorText(e) }),
     );
@@ -193,6 +209,19 @@ export function GovernancePage({
   if (!ready || !policy) return null;
   const busy = status.kind === "saving";
   const addable = addableFolders(policy, ready.folders, ready.managed);
+  const tRows = typeRows(policy, ready.groups, ready.knownTypes);
+  const typeSuggestions = addableTypes(policy, ready.knownTypes);
+  const addType = () => {
+    const r = parseTypeName(typeName, policy);
+    if (!r.ok) {
+      setTypeError(r.message);
+      return;
+    }
+    setTypeError(null);
+    setTypeName("");
+    setAddingType(false);
+    void save(addTypeRule(policy, r.type));
+  };
   const items = feed.status === "ready" ? feed.items : [];
   const now = Date.now();
 
@@ -232,12 +261,153 @@ export function GovernancePage({
           </div>
           <h1>Governance</h1>
           <p className="web-features-lede">
-            Keep knowledge from rotting. Notes that break these rules show up in the Needs review feed until someone re-approves, edits or
-            confirms them.
+            Keep knowledge from rotting. A page's own setting wins, then its type, then its folder. Notes that break these rules show up in
+            the Needs review feed until someone re-approves, edits or confirms them.
           </p>
 
+          <section className="web-gov-section" aria-labelledby="gov-types">
+            <h2 id="gov-types">By note type</h2>
+            <p className="web-features-muted">Notes match on the type property in their frontmatter.</p>
+            {tRows.length > 0 && (
+              <table className="web-features-table web-gov-table web-gov-types">
+                <thead>
+                  <tr>
+                    <th scope="col">Type</th>
+                    <th scope="col">How it stays accurate</th>
+                    <th scope="col">Every</th>
+                    <th scope="col">Verified by</th>
+                    <th scope="col">
+                      <span className="web-sr-only">Remove</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {tRows.map((r) => (
+                    <tr key={r.type}>
+                      <th scope="row">{r.label}</th>
+                      <td>
+                        <select
+                          aria-label={`${r.label}: how it stays accurate`}
+                          value={r.mode}
+                          disabled={busy}
+                          onChange={(e) => void save(setTypeRule(policy, r.type, { mode: e.target.value as TypeRow["mode"] }))}
+                        >
+                          {TYPE_MODES.map((m) => (
+                            <option key={m.value} value={m.value}>
+                              {m.label}
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        {r.mode === "off" ? (
+                          <span className="web-features-muted">–</span>
+                        ) : (
+                          <DaysField
+                            value={r.days}
+                            min={1}
+                            allowEmpty={r.mode === "approval"}
+                            label={`${r.label}: check every`}
+                            disabled={busy}
+                            onCommit={(d) => void save(setTypeRule(policy, r.type, { reviewIntervalDays: d }))}
+                          />
+                        )}
+                      </td>
+                      <td>
+                        {r.mode === "off" ? (
+                          <span className="web-features-muted">–</span>
+                        ) : (
+                          <select
+                            aria-label={`${r.label}: verified by`}
+                            value={r.verifiedBy}
+                            disabled={busy}
+                            onChange={(e) => void save(setTypeRule(policy, r.type, { verifiedBy: e.target.value }))}
+                          >
+                            {typeVerifierOptions(ready.groups, r).map((o) => (
+                              <option key={o.value} value={o.value}>
+                                {o.label}
+                              </option>
+                            ))}
+                          </select>
+                        )}
+                      </td>
+                      <td>
+                        <button
+                          type="button"
+                          className="web-icon-btn"
+                          aria-label={`Remove the rule for ${r.label}`}
+                          disabled={busy}
+                          onClick={() => void save(removeTypeRule(policy, r.type))}
+                        >
+                          {ICON.close}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+            {addingType ? (
+              <form
+                className="web-gov-add web-gov-add-type"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  addType();
+                }}
+              >
+                <input
+                  autoFocus
+                  type="text"
+                  aria-label="Note type to add"
+                  list="gov-type-suggestions"
+                  placeholder="Note type, e.g. Policies"
+                  value={typeName}
+                  maxLength={100}
+                  disabled={busy}
+                  onChange={(e) => {
+                    setTypeName(e.target.value);
+                    setTypeError(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      setAddingType(false);
+                      setTypeError(null);
+                    }
+                  }}
+                />
+                <datalist id="gov-type-suggestions">
+                  {typeSuggestions.map((t) => (
+                    <option key={t} value={t} />
+                  ))}
+                </datalist>
+                <button type="submit" className="web-btn" disabled={busy}>
+                  Add
+                </button>
+                <button
+                  type="button"
+                  className="web-btn"
+                  onClick={() => {
+                    setAddingType(false);
+                    setTypeError(null);
+                  }}
+                >
+                  Cancel
+                </button>
+                {typeError && (
+                  <span className="web-features-error" role="alert">
+                    {typeError}
+                  </span>
+                )}
+              </form>
+            ) : (
+              <button type="button" className="web-link-btn web-gov-add" disabled={busy} onClick={() => setAddingType(true)}>
+                + Add a type
+              </button>
+            )}
+          </section>
+
           <section className="web-gov-section" aria-labelledby="gov-interval">
-            <h2 id="gov-interval">Review interval</h2>
+            <h2 id="gov-interval">By folder or space</h2>
             <p className="web-features-muted">How often a note must be re-reviewed. The closest folder rule wins.</p>
             <table className="web-features-table web-gov-table">
               <thead>

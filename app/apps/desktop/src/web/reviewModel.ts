@@ -10,15 +10,21 @@ export function itemLabel(item: NeedsReviewItem): string {
   return item.relPath ? noteLabel(item.relPath) : item.title;
 }
 
-export type ReviewFilter = "all" | "overdue" | "stale" | "unapproved" | "due";
+export type ReviewFilter = "all" | "in_review" | "overdue" | "stale" | "unapproved" | "due";
 
 export const REVIEW_CHIPS: readonly { filter: ReviewFilter; label: string }[] = [
   { filter: "all", label: "All" },
+  { filter: "in_review", label: "In review" },
   { filter: "overdue", label: "Overdue" },
   { filter: "stale", label: "Stale" },
   { filter: "unapproved", label: "Not approved" },
   { filter: "due", label: "Due soon" },
 ];
+
+/** The chips to draw: "In review" only while something is in review (most vaults never use approval steps). */
+export function visibleChips(counts: NeedsReviewCounts, active: ReviewFilter) {
+  return REVIEW_CHIPS.filter((c) => c.filter !== "in_review" || counts.in_review > 0 || active === "in_review");
+}
 
 export function chipCount(counts: NeedsReviewCounts, filter: ReviewFilter): number {
   return filter === "all" ? counts.total : counts[filter];
@@ -40,11 +46,13 @@ export function shortDate(iso: string | null | undefined, now: number): string |
   return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}${sameYear ? "" : `, ${d.getUTCFullYear()}`}`;
 }
 
-export type PillTone = "overdue" | "stale" | "unapproved" | "due";
+export type PillTone = "in_review" | "overdue" | "stale" | "unapproved" | "due";
 
 /** The coloured state pill: "Overdue", "Stale", "Not approved", "Due Dec 5". */
 export function statePill(item: NeedsReviewItem, now: number): { label: string; tone: PillTone } {
   switch (item.state) {
+    case "in_review":
+      return { label: "In review", tone: "in_review" };
     case "overdue":
       return { label: "Overdue", tone: "overdue" };
     case "stale":
@@ -56,6 +64,28 @@ export function statePill(item: NeedsReviewItem, now: number): { label: string; 
       return { label: due ? `Due ${due}` : "Due soon", tone: "due" };
     }
   }
+}
+
+const MODE_WORDS: Record<string, string> = { recurring: "Recurring check", approval: "Approval steps" };
+const SOURCE_WORDS: Record<string, string> = {
+  page: "its own rule",
+  type: "its type's rule",
+  folder: "its folder's rule",
+  vault: "the vault default",
+};
+
+/**
+ * How the page stays accurate, for the card's second line: "HR · Approval
+ * steps" (its team, then the mode), or "Approval steps · its own rule" when it
+ * has no team. Null when the server sent no rule.
+ */
+export function ruleLine(item: NeedsReviewItem): string | null {
+  const mode = item.mode ? MODE_WORDS[item.mode] : undefined;
+  if (!mode) return null;
+  const team = itemTeam(item);
+  if (team) return `${team} · ${mode}`;
+  const from = item.ruleSource ? SOURCE_WORDS[item.ruleSource] : undefined;
+  return from ? `${mode} · ${from}` : mode;
 }
 
 /** The page's folders, for the preview's breadcrumb ("Engineering / Runbooks"). */
@@ -86,6 +116,7 @@ export function reasonLines(item: NeedsReviewItem, now: number): { icon: "alert"
     } else if (r === "review_overdue") lines.push({ icon: "clock", text: due ? `Its review was due ${due}.` : "Its review is overdue." });
     else if (r === "review_due") lines.push({ icon: "clock", text: due ? `Its review is due ${due}.` : "Its review is due soon." });
     else if (r === "unapproved") lines.push({ icon: "shield", text: "It's in a managed space and hasn't been approved yet." });
+    else if (r === "in_review") lines.push({ icon: "shield", text: "Someone asked for this version to be approved." });
   }
   if (lines.length === 0) lines.push({ icon: "clock", text: "It's due for a check." });
   return lines;
