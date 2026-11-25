@@ -51,6 +51,7 @@ export const ICON = {
   menu: stroke(<path d="M4 7h16M4 12h16M4 17h16" />),
   close: stroke(<path d="M6 6l12 12M18 6 6 18" />),
   check: stroke(<path d="M5 12l5 5 9-10" />, 2),
+  home: stroke(<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z" />),
 };
 
 export interface MenuItem {
@@ -283,10 +284,13 @@ export function SidebarTop({
  */
 export function NoteTopBar({
   note,
+  page = null,
   onOpenSidebar,
   menuItems,
 }: {
   note: { path: string; label: string } | null;
+  /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
+  page?: { label: string; icon: ReactNode } | null;
   onOpenSidebar: () => void;
   menuItems: readonly (MenuItem | "separator")[];
 }) {
@@ -302,6 +306,12 @@ export function NoteTopBar({
       >
         {ICON.menu}
       </button>
+      {page && (
+        <span className="web-crumb web-crumb-page">
+          {page.icon}
+          <span>{page.label}</span>
+        </span>
+      )}
       {crumb && (
         <nav className="web-crumb" aria-label="Breadcrumb">
           <ol>
@@ -313,7 +323,7 @@ export function NoteTopBar({
         </nav>
       )}
       <span className="web-topbar-space" />
-      <MenuButton label="More" className="icon-btn web-topbar-icon" content={ICON.more} items={menuItems} />
+      {!page && <MenuButton label="More" className="icon-btn web-topbar-icon" content={ICON.more} items={menuItems} />}
     </div>
   );
 }

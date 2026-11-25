@@ -2,6 +2,8 @@ import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
 import type { RelatedRecord } from "./editor/relatedRecords";
 import type { Participant } from "./presence/participants";
+import type { NeedsReviewFeed, ReviewAction } from "./reviewTypes";
+import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 
 // The ONE typed HTTP boundary to the Noam server. Every `fetch`
 // to the server lives here — auth, organizations, registry, shares, sync-token.
@@ -1060,6 +1062,67 @@ export class ApiClient {
       `/api/orgs/${encodeURIComponent(organizationId)}/participants`,
     );
     return { participants: data?.participants ?? [], self: data?.self ?? null };
+  }
+
+  // ---- Home (org portal) ----------------------------------------------------
+
+  /** The org's Home page settings: banner, link tiles, announcement (any member). */
+  async getOrgHome(organizationId: string): Promise<OrgHome> {
+    const { data } = await this.request<Partial<OrgHome> | undefined>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/home`,
+    );
+    return {
+      banner: data?.banner ?? null,
+      linkGroups: Array.isArray(data?.linkGroups) ? data.linkGroups : [],
+      announcement: data?.announcement ?? null,
+      updatedAt: data?.updatedAt ?? null,
+      canEdit: data?.canEdit === true,
+    };
+  }
+
+  /** One page of the "What's new" feed. 400 `filter_unsupported` / `invalid_cursor` on a bad ask. */
+  async whatsNew(
+    organizationId: string,
+    filter: WhatsNewFilter,
+    cursor?: string | null,
+  ): Promise<WhatsNewPage> {
+    const { data } = await this.request<Partial<WhatsNewPage> | undefined>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/whats-new`,
+      { query: { filter, cursor: cursor ?? undefined } },
+    );
+    return { items: Array.isArray(data?.items) ? data.items : [], nextCursor: data?.nextCursor ?? null };
+  }
+
+  // ---- Needs review (freshness governance) ---------------------------------
+
+  /** Pages the caller looks after that may be out of date (any member). */
+  async needsReview(organizationId: string): Promise<NeedsReviewFeed> {
+    const { data } = await this.request<Partial<NeedsReviewFeed> | undefined>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/needs-review`,
+    );
+    const c = data?.counts;
+    return {
+      items: Array.isArray(data?.items) ? data.items : [],
+      counts: {
+        overdue: c?.overdue ?? 0,
+        stale: c?.stale ?? 0,
+        unapproved: c?.unapproved ?? 0,
+        due: c?.due ?? 0,
+        total: c?.total ?? 0,
+      },
+      truncated: data?.truncated === true,
+    };
+  }
+
+  /**
+   * "Still accurate" (needs edit, 403 `no_write_access`) or snooze for this
+   * person only (any reader, 1–90 days).
+   */
+  async reviewNote(docId: string, action: ReviewAction): Promise<void> {
+    await this.request("POST", `/api/notes/${encodeURIComponent(docId)}/review`, { body: action });
   }
 
   /** Register an agent participant (owner/admin). 409 `duplicate_agent_name` on a taken name. */

@@ -119,13 +119,32 @@ function bad(message: string, code = "invalid_trigger"): never {
 
 // ── config ──────────────────────────────────────────────────────────────────
 
-async function folderInVault(folderId: unknown, vaultId: string, db: Queryable): Promise<string | null> {
+async function folderInVault(
+  folderId: unknown,
+  vaultId: string,
+  userId: string | null,
+  db: Queryable,
+): Promise<string | null> {
   if (folderId === undefined || folderId === null) return null;
   if (typeof folderId !== "string" || folderId.length === 0 || folderId.length > 256) {
     bad("folderId must be a folder id");
   }
   const { rows } = await db.query("SELECT 1 FROM folders WHERE id = $1 AND vault_id = $2", [folderId, vaultId]);
   if (!rows[0]) bad("folderId must be a folder in this factory's vault", "invalid_folder");
+  // Someone ELSE's personal space ("My notes", migration 037), or a folder in
+  // one, is never a trigger scope: even a trigger that cannot read the notes
+  // would learn when they are created or go stale. The caller's own is fine.
+  const { rows: personal } = await db.query(
+    `WITH RECURSIVE up AS (
+        SELECT id, parent_id FROM folders WHERE id = $1
+        UNION ALL
+        SELECT f.id, f.parent_id FROM folders f JOIN up u ON f.id = u.parent_id
+     )
+     SELECT 1 FROM up JOIN personal_spaces p ON p.folder_id = up.id
+      WHERE p.user_id IS DISTINCT FROM $2::text LIMIT 1`,
+    [folderId, userId],
+  );
+  if (personal[0]) bad("folderId is inside someone else's personal space", "personal_space_folder");
   return folderId;
 }
 
@@ -139,6 +158,8 @@ export async function parseTriggerConfig(
   raw: unknown,
   factory: FactoryRow,
   db: Queryable = pool,
+  /** Who is setting the scope; their own personal space is allowed. */
+  userId: string | null = null,
 ): Promise<TriggerConfig> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) bad("config must be an object");
   const c = raw as Record<string, unknown>;
@@ -164,7 +185,7 @@ export async function parseTriggerConfig(
   if (Object.keys(inputs).length > MAX_INPUT_KEYS - added) {
     bad(`inputs may have at most ${MAX_INPUT_KEYS - added} keys for a ${kind} trigger`, "invalid_inputs");
   }
-  const folderId = await folderInVault(c.folderId, factory.vault_id, db);
+  const folderId = await folderInVault(c.folderId, factory.vault_id, userId, db);
   if (kind === "note_created") return { folderId, inputs };
   const states = c.states === undefined ? ["stale"] : c.states;
   if (
@@ -213,7 +234,7 @@ export async function createTrigger(input: {
   }
   if (input.enabled !== undefined && typeof input.enabled !== "boolean") bad("enabled must be a boolean");
   const kind = input.kind as TriggerKind;
-  const config = await parseTriggerConfig(kind, input.config, input.factory);
+  const config = await parseTriggerConfig(kind, input.config, input.factory, pool, input.userId);
   const now = new Date();
   const next = kind === "schedule" ? scheduleNext(config as ScheduleConfig, now) : null;
   const client = await pool.connect();
@@ -264,7 +285,7 @@ export async function updateTrigger(
   if (patch.config !== undefined && !(await canSubmit(userId, factory))) {
     throw new FactoryError(403, "not_submitter", "You need read access to this factory's output folder");
   }
-  const config = patch.config === undefined ? t.config : await parseTriggerConfig(t.kind, patch.config, factory);
+  const config = patch.config === undefined ? t.config : await parseTriggerConfig(t.kind, patch.config, factory, pool, userId);
   const creator = patch.config === undefined ? t.created_by : userId;
   const enabled = (patch.enabled as boolean | undefined) ?? t.enabled;
   const turnedOn = enabled && !t.enabled;

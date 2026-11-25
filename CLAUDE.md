@@ -303,6 +303,23 @@ waits for the real GET) — falling back to Private flashed the opposite of the 
 a shared vault. `lib/accessMode.ts` `effectiveTeamMode` is the single authority for both the row
 badges and the detail pane's tri-state, mirroring `permissions/resolver.ts` at the org level.
 
+### Web client pages (`src/web/`)
+The browser shell's non-note pages share the sidebar's page links (`.web-side-nav`) and a top bar
+that names the page instead of a note (`NoteTopBar page`, no ⋯ menu, no note rail). **Needs review**
+(`/v/:vault/review`, picked option B: list + preview) reads `GET /api/orgs/:orgId/needs-review` once per
+org (`useNeedsReview`, also the sidebar badge) and acts through `POST /api/notes/:docId/review`; every
+on-screen decision (pills, reasons in plain words, chip counts, next selection) is in the pure
+`reviewModel.ts`. Titles show the filename stem (`noteLabel`), never the server's `title`. Browser proof:
+`scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (the script starts the
+server with `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold). The feed is re-read each time the
+inbox opens, and only the newest request may land.
+**Home** (`/v/:vault`, picked option B "Portal"; also where sign-in and `/` land when there is no last
+note) reads `GET /api/orgs/:orgId/home` (banner, link tiles, announcement) and `GET …/whats-new`
+(Everything / Approved / My teams); every decision (feed rows, the announcement's place, which tiles
+show, https-only web links) is in the pure `homeModel.ts`. A note link the reader cannot open comes
+back `restricted` and is not drawn. It is view-only for now; the admin editor waits on a mockup pick.
+Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
+
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
 Hocuspocus instance is also served on the HTTP port at `/sync` (`sync/http-upgrade.ts`) so the whole
@@ -758,6 +775,51 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `canSubmit` holds (by design). Cron: a field starting with `*` (`*/1`) is unrestricted for the
   dom/dow OR rule, and across a DST gap the earliest real instant wins. No new MCP tools. Proofs:
   `tests/factory-triggers.test.ts`, `tests/factory-cron.test.ts`.
+- `features/` + `http/routes/features.ts` — **feature presets, sidebar prefs, personal spaces** (migration
+  037; server only, no UI yet). **Features are VISIBILITY ONLY, never authorization**: they decide which
+  menus and sidebar sections a person's app shows, nothing else. No permission check may read them —
+  nothing under `src/permissions/` imports `src/features/` or its tables (`tests/features.test.ts`
+  asserts it), and no route is gated on one (`POST /api/notes/:docId/public-link` deliberately is not:
+  Standard, the default, leaves `public_links` off, so gating it would have taken link minting from
+  every existing member). `catalog.ts` is the versioned catalog (9 features, `FEATURE_CATALOG_VERSION`;
+  a preset saved before an entry's `since` gets it from the built-in's default list or `newDefault`)
+  and the built-ins Simple (3) / Standard (6) / Power (all), materialised per org on first use, editable,
+  renamable and resettable (`resetPresets`), never deletable. Resolution per feature (`store.ts
+  resolveFeatures`): an admin audience `nobody` (off for everyone) > the person's OWN choice
+  (`feature_user_choices`; an opt-out always applies, an opt-in only while the feature's
+  `userCanOptIn` policy allows it, `feature_opt_in_policy` else the catalog default: on for
+  `markdown_source_view` and `graph_view`; reasons `user_opt_in` / `user_opt_out`; so an allowed opt-in
+  beats an admin per-user OFF and an `admins_only`/`groups` audience, but never `nobody`) > admin per-user
+  override > per-feature audience (`everyone|groups|admins_only`; owner/admin are inside every
+  audience) > presets (owner/admin get Power; others the UNION of their groups' presets, else the org
+  default, Standard unless changed). Routes: `GET /api/orgs/:orgId/features/me` (member), `GET|PUT
+  …/features/me/opt-ins` (the caller only; `{choices: [{feature, enabled: true|false|null}]}`, an
+  opt-in not allowed is 400 `opt_in_not_allowed` and writes nothing; a stored opt-in the admin later
+  closes is ignored and reported `inactive`), owner/admin `GET|PUT /api/orgs/:orgId/features` (each section
+  present replaces that section; `presets` is the full list; group ids must be live groups of the org,
+  overrides need current members; `optInPolicy` sets `userCanOptIn` per feature) and `GET …/features/preview?userId=` (`missing` + reasons).
+  `GET|PUT /api/orgs/:orgId/sidebar-prefs` is the caller's own `{order, hidden, pinned}` (known section
+  ids, `inbox` unhideable, ≤200 pins of `note|folder|type|team|factory|view`), JSONB per (org, user).
+  `POST /api/vaults/:vaultId/personal-space` (idempotent, per-(vault,user) advisory lock) makes the
+  member's **My notes** folder at the root (`My notes - <name>`, suffixed rather than adopting a taken
+  path; root create rules and the frozen-root latch apply) as an ITEM-PRIVATE folder: an org `denied` row
+  plus a per-user `edit` row for its owner, so the resolver gives everyone else — admins and the vault
+  owner included — `none` under any posture or team/group grant (`registry/personal-space.ts`).
+  Calling it again re-asserts both rows without overwriting either (a rejoined member gets their notes
+  back; a team share or per-member deny stays); when the org deny itself was missing and is put back, it
+  disconnects every doc under the space and fires `onAclChanged`, like a narrowing share. A factory
+  trigger scoped to someone ELSE's space (or a folder in one) is refused at create/PATCH (400
+  `personal_space_folder`, judged for the caller). Creation takes a per-VAULT advisory lock, so two people
+  of the same name get distinct paths. `PUT /orgs/:orgId/team-access` never clears the org DENY row
+  (`shares.ts itemOverrides` skips only that row); an org grant on a personal folder (an admin shared it
+  with the team) is cleared like any item row and the deny is put back, with a kick. Service identities
+  never reach inside one: `service-scope.ts decide` returns `none` for any chain containing a
+  `personal_spaces` folder (so scoping an ancestor, a later move, or a managed-space designation does
+  not help), and `service-tokens.ts validateScope` refuses the folder or a descendant (400
+  `personal_space_folder`). `GET /vaults/:id/access-tree` shows another person's space as its folder row
+  only, no notes or subfolders. Known gaps: an owner/admin can still MANAGE shares on it (grant
+  themselves in), a per-user vault-scoped grant survives item-Private, and `listVisibleFolders` hides an
+  org-denied folder from its owner's tree until a note in it is listed.
 - `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
   (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer
   `owner | group | admins`; org stale criteria `stale_after_no_edit_days`, `approval_drift_days`,
@@ -817,30 +879,38 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (`SourceProvider`: `validateConfig`, `pull(config, secret, cursor, env)` page by page, `toMarkdown`);
   `registry.ts` lists providers — today `confluence` (Cloud REST v2: `{ baseUrl, spaceKey, email }` +
   `apiToken`, every current page with its storage body, `parentId` = the tree) and `confluence_export`
-  (an uploaded HTML space export zip, parsed offline by the dependency-free `zip.ts`, which caps entries
-  and TOTAL inflated bytes; tree from the export's index page, else breadcrumbs). `html.ts` + `markdown.ts`
+  (an uploaded HTML space export zip, parsed offline by the dependency-free `zip.ts`, which caps entries,
+  each entry (`MAX_ITEM_BYTES` 8 MB, also the cap on any page body parsed) and TOTAL inflated bytes, and
+  refuses entries that share or overlap bytes; tree from the export's index page, else breadcrumbs).
+  `html.ts` is linear on hostile input (depth cap 128, stack with per-name open counts, tag-scan cap). `html.ts` + `markdown.ts`
   convert storage/HTML (headings, lists, task lists, GFM tables, code macros → fences, info/note/tip/
   warning/panel/expand → callouts; links to imported pages → `[[wikilinks]]`; any other macro → ONE short
   callout naming it, never raw XML; attachments/images are NOT imported yet — a placeholder plus a
   `gaps` count in the run report). `runner.ts runSource`: per-source session advisory lock (409
-  `run_in_progress`), writes AS the source's creator (still owner/admin, `canCreateIn` on the target, each
-  update `canEditDoc`; notes and folders get `created_by`), through `createDocWriter` (`editContent`,
+  `run_in_progress`), writes AS the source's creator (still owner/admin; `canCreateIn` on the target AND
+  on every destination folder, existing or newly created — a refused one skips its notes, reported; a
+  move also runs `managedMoveCheck`; each update `canEditDoc`; notes and folders get `created_by`). A new
+  note's row and its `source_items` mapping commit together before the content write, so a failed write
+  is retried into the same doc, through `createDocWriter` (`editContent`,
   one minimal span, `durable`), then one `registry-changed`. `source_items` maps upstream id → `doc_id`,
   so a re-run updates the SAME note: unchanged `content_hash` writes nothing; a note is moved only when
   upstream asks for a different place than last time (`planned_path`), never back from where a person
-  put it; a note edited in Noam since the import (`last_revision`, checked inside the edit plan under the
+  put it, and a blocked move stays pending (`planned_path` not advanced); a note edited in Noam since the import (`last_revision`, checked inside the edit plan under the
   doc lock) is a reported conflict, never overwritten; a note deleted in Noam stays deleted. Pages gone
-  upstream are reported (`missing`) and soft-deleted only with `deleteMissing` (and only if untouched).
+  upstream are reported (`missing`) and soft-deleted only with `deleteMissing` (and only if untouched, checked and deleted under the doc writer's
+  per-doc lock via `editContent`'s `afterApply`).
   Imported notes carry `source` / `source_id` / `source_url` frontmatter and no approval (drafts for
   Needs review). `net.ts` is the SSRF guard: https only, no URL credentials, requests stay on the
   configured origin (an off-origin pagination link is refused), every resolved address must be public
-  (private/loopback/link-local/CGNAT/ULA/mapped refused unless `SOURCES_ALLOW_PRIVATE_NETWORKS`),
+  (private/loopback/link-local/CGNAT/ULA/mapped refused unless `SOURCES_ALLOW_PRIVATE_NETWORKS`, which also lifts the port-443-only rule),
   redirects are never followed, responses are time-boxed and capped; known gap: DNS rebinding between
   the check and `fetch`. Secrets are AES-256-GCM in `sources.secret_enc` (HKDF of `SOURCES_SECRET_KEY`,
   else `JWT_SECRET`; `secrets.ts`) and no response carries them (`sourceView` → `hasSecret`). Routes
   (org owner/admin; member 403, non-member 404): `GET /api/sources/providers`, `POST/GET /api/sources`
   (`?orgId=`), `GET/PATCH/DELETE /api/sources/:id` (a PATCH of config or target re-binds `created_by` to
-  the caller after their `canCreateIn`), `POST …/:id/run` (inline), `POST …/:id/upload` (raw zip,
+  the caller after their `canCreateIn`, and so does toggling `deleteMissing`; changing `baseUrl` or
+  `email` needs the token re-entered in the same PATCH, 400 `secret_required`), stored errors are a code +
+  fixed text, deleting the target folder deletes the source (FK cascade; imported notes go with the folder), `POST …/:id/run` (inline), `POST …/:id/upload` (raw zip,
   `SOURCES_UPLOAD_MAX_MB`, 413 `upload_too_large`), `GET …/:id/runs`. Schedules (`schedule_minutes`
   15–10080, pulling providers only) run from `runSourcesTick` (`SOURCES_POLL_SECONDS`, 0 = off; tick
   advisory lock, 5 runs per tick). Proofs: `tests/sources.test.ts`, `tests/sources-convert.test.ts`.
@@ -857,9 +927,11 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user; migration 031 adds
 `created_account`, `deactivated_role`, `orgs_at_deactivation`), `managed_folders`, `egress_allowlist`,
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
-`egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
-`factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
-`note_reviews` (migration 035; `note_reviews` is append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`).
+`egress_audit` (append-only; migration 033), the `factory_*` tables (migration 034, see
+`factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
+`note_reviews` (migration 035; `note_reviews` is append-only), and `feature_presets` / `feature_settings` / `feature_group_presets` /
+`feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
+`sidebar_prefs` / `personal_spaces` (migration 037), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -876,7 +948,7 @@ or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POL
 `FACTORY_MAX_ATTEMPTS` (3) · `FACTORY_TRIGGER_POLL_SECONDS` (30; 0 = off) ·
 `FRESHNESS_SWEEP_MINUTES` (60; 0 = off) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
 `SOURCES_ALLOW_PRIVATE_NETWORKS` (off) · `SOURCES_UPLOAD_MAX_MB` (50) · `SOURCES_MAX_ITEMS` (5000) ·
-`SOURCES_SECRET_KEY` (optional; else `JWT_SECRET`) · `SOURCES_EXPORT_MAX_UNZIPPED_MB` (500) ·
+`SOURCES_SECRET_KEY` (optional; else `JWT_SECRET`) · `SOURCES_EXPORT_MAX_UNZIPPED_MB` (100) ·
 `SOURCES_EXPORT_MAX_ENTRIES` (20000).
 
 ## Conventions & gotchas

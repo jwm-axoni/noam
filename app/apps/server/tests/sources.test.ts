@@ -20,6 +20,7 @@ import {
   seedVaultGrant,
 } from "./helpers/seed.js";
 import type { DocWriter } from "../src/mcp/doc-writer.js";
+import { ensurePersonalSpace } from "../src/registry/personal-space.js";
 import {
   BASE,
   fakeConfluence,
@@ -695,5 +696,39 @@ describe("fix round 1: token binding, destination gates, crash safety", () => {
     expect(r.body.run.error).toBe("upstream_unreachable: Could not reach the source");
     const got = await http(f.owner, "GET", `/sources/${created.body.source.id}`);
     expect(got.text).not.toContain("secret-internal-host");
+  });
+
+  it("never writes into or moves notes into someone's personal space", async () => {
+    const f = await fixture();
+    const ps = await ensurePersonalSpace(f.vault, f.org, f.member.userId);
+    if (!ps.ok) throw new Error("personal space");
+    // As a target: refused for the owner/admin creating the source.
+    const asTarget = await http(f.owner, "POST", "/sources", cloudBody(f.vault, ps.folderId));
+    expect(asTarget).toMatchObject({ status: 403, body: { code: "no_write_access" } });
+
+    // As a destination below the target (a personal folder sitting where a page's children go).
+    await pool.query(
+      "UPDATE folders SET parent_id = $2, name = 'Private Corner', path = 'Imports/Private Corner' WHERE id = $1",
+      [ps.folderId, f.imports],
+    );
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
+    const id = created.body.source.id;
+    await http(f.owner, "POST", `/sources/${id}/run`);
+    const release = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    fake.pages.push({ id: "500", title: "Private Corner", parentId: null, version: 1, body: "<p>Corner</p>" });
+    fake.pages.push({ id: "600", title: "Inside", parentId: "500", version: 1, body: "<p>Inside</p>" });
+    fake.pages[3] = { ...fake.pages[3], parentId: "500" };
+    const r = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(r.body.run.report.conflicts.map((c: any) => [c.externalId, c.reason]).sort()).toEqual([
+      ["400", "no_write_access"],
+      ["600", "no_write_access"],
+    ]);
+    const { rows } = await pool.query(
+      "SELECT rel_path FROM notes WHERE folder_id = $1 AND deleted_at IS NULL",
+      [ps.folderId],
+    );
+    expect(rows).toEqual([]);
+    expect((await notesIn(f.vault)).find((n) => n.id === release.id)!.rel_path).toBe("Imports/Release Process.md");
+    expect((await byPath(f.vault, "Imports/Private Corner.md"))).toBeDefined();
   });
 });
