@@ -220,7 +220,13 @@ export class RelatedRecordsWidget extends WidgetType {
       link.textContent = r.title;
       link.href = "#";
       const onOpen = this.onOpen;
+      // As on the file card: mousedown keeps the selection, click (mouse or
+      // keyboard Enter) opens.
       link.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      link.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
         onOpen?.(r.path.replace(/\.md$/i, ""));

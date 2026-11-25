@@ -21,8 +21,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { request } from "node:http";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const require = createRequire(import.meta.url);
@@ -30,7 +31,7 @@ const { chromium } = require("playwright");
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const port = Number(process.env.WEB_SMOKE_PORT || 4180);
-const screenshot = process.env.WEB_SMOKE_SCREENSHOT || "/mnt/project-files/noam/mockups/w1-web-boot.png";
+const screenshot = process.env.WEB_SMOKE_SCREENSHOT || join(tmpdir(), "noam-web-smoke.png");
 const settleMs = Number(process.env.WEB_SMOKE_SETTLE_MS || 3000);
 const url = `http://127.0.0.1:${port}/`;
 

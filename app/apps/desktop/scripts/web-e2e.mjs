@@ -48,12 +48,13 @@
 // on a fresh machine run `pnpm exec playwright install chromium` once.
 //
 // Env: DATABASE_URL (default the W5 scratch db), WEB_E2E_PORT (4310),
-// WEB_E2E_SHOTS (screenshot dir, default /mnt/project-files/noam/mockups),
+// WEB_E2E_SHOTS (screenshot dir, default <os tmpdir>/noam-web-e2e-shots),
 // WEB_E2E_S2B_SHOTS (the S2b screenshots, same default).
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runS2b } from "./web-e2e-s2b.mjs";
@@ -69,7 +70,7 @@ const pg = serverRequire("pg");
 const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_w5";
 const PORT = Number(process.env.WEB_E2E_PORT || 4310);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const SHOTS = process.env.WEB_E2E_SHOTS || "/mnt/project-files/noam/mockups";
+const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-shots");
 const WEB_APP_DIR = join(desktopDir, "dist-web");
 
 if (!existsSync(join(WEB_APP_DIR, "index.html"))) {

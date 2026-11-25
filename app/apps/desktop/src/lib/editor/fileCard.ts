@@ -131,7 +131,13 @@ export class FileCardWidget extends WidgetType {
       open.innerHTML = `${OPEN_SVG}<span>Open</span>`;
       const onOpen = this.onOpen;
       const src = this.card.src;
+      // mousedown only keeps the editor's selection; the open runs on click,
+      // which Enter and Space on a focused button also fire.
       open.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+      });
+      open.addEventListener("click", (e) => {
         e.preventDefault();
         e.stopPropagation();
         onOpen(src);

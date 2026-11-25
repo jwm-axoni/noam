@@ -14,9 +14,10 @@
 // handle and outline, "+" opens the Insert below sheet, Heading inserts.
 //
 // Screenshots (deviceScaleFactor 2) go to WEB_E2E_S2B_SHOTS, default
-// /mnt/project-files/noam/mockups, as s2b-built-*.png.
+// <os tmpdir>/noam-web-e2e-shots, as s2b-built-*.png.
 
 import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
@@ -33,7 +34,7 @@ export const S2B_SHOTS = [
 ];
 
 export async function runS2b({ browser, ORIGIN, seed, db, check, watch, serverDir }) {
-  const SHOTS = process.env.WEB_E2E_S2B_SHOTS || "/mnt/project-files/noam/mockups";
+  const SHOTS = process.env.WEB_E2E_S2B_SHOTS || join(tmpdir(), "noam-web-e2e-shots");
   mkdirSync(SHOTS, { recursive: true });
   const Y = createRequire(join(serverDir, "package.json"))("yjs");
   const s2b = seed.s2b;
