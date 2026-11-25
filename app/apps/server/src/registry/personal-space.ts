@@ -14,10 +14,10 @@ import { canCreateIn } from "../permissions/http-gates.js";
  *     dual (`vault-docs.ts`) agrees;
  *   - a per-USER `edit` row for the owner, the one thing that survives it.
  * So other members, owners and admins included, resolve to `none` on every
- * note in it, whatever the vault posture. The owner can still share a note or
- * the folder by name (they created the folder, so `shares.ts canManage` lets
- * them), and moving a note out with the ordinary move route is how it reaches
- * a team.
+ * note in it, whatever the vault posture. The owner can share a NOTE they wrote by
+ * name (`shares.ts canManage` lets a note's creator), and moving a note out
+ * with the ordinary move route is how it reaches a team. Sharing the FOLDER
+ * itself is an owner/admin action (`canManage` has no folder creator rule).
  *
  * Known limits, all from the existing ACL rather than this module:
  *   - an owner/admin can MANAGE shares on any resource (role-based
@@ -54,18 +54,22 @@ export async function ensurePersonalSpace(
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
-    // Serialise the same person's concurrent requests: the second waits, then
-    // finds the first one's row.
-    await client.query("SELECT pg_advisory_xact_lock(hashtext('personal:' || $1 || ':' || $2))", [
-      vaultId,
-      userId,
-    ]);
+    // One creator per VAULT at a time: the same person's concurrent requests
+    // (the second finds the first one's row) and two people whose names give
+    // the same path (the second sees it taken and takes the next suffix).
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('personal:' || $1))", [vaultId]);
     const existing = await client.query<{ id: string; path: string }>(
       `SELECT f.id, f.path FROM personal_spaces p JOIN folders f ON f.id = p.folder_id
         WHERE p.vault_id = $1 AND p.user_id = $2`,
       [vaultId, userId],
     );
     if (existing.rows[0]) {
+      // Re-assert both rows, idempotently. Leaving the org removes a person's
+      // per-user shares (`orgs.ts revokeMembership`), so someone who left and
+      // came back would otherwise find their own notes locked away. Neither
+      // insert overwrites an existing row: an org row the owner turned into a
+      // team share, or a per-member deny an admin set, stays as it is.
+      await assertPrivacyRows(client, organizationId, existing.rows[0].id, userId);
       await client.query("COMMIT");
       return { ok: true, created: false, folderId: existing.rows[0].id, path: existing.rows[0].path };
     }
@@ -120,16 +124,7 @@ export async function ensurePersonalSpace(
       [folderId, vaultId, path, userId],
     );
     // Deny first, grant second, both before the folder can hold a note.
-    await client.query(
-      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
-       VALUES ($1, $2, 'folder', $3, 'org', $2, 'denied', $4)`,
-      [randomUUID(), organizationId, folderId, userId],
-    );
-    await client.query(
-      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
-       VALUES ($1, $2, 'folder', $3, 'user', $4, 'edit', $4)`,
-      [randomUUID(), organizationId, folderId, userId],
-    );
+    await assertPrivacyRows(client, organizationId, folderId, userId);
     await client.query("INSERT INTO personal_spaces (vault_id, user_id, folder_id) VALUES ($1, $2, $3)", [
       vaultId,
       userId,
@@ -143,4 +138,24 @@ export async function ensurePersonalSpace(
   } finally {
     client.release();
   }
+}
+
+async function assertPrivacyRows(
+  client: { query: (sql: string, params: unknown[]) => Promise<unknown> },
+  organizationId: string,
+  folderId: string,
+  userId: string,
+): Promise<void> {
+  await client.query(
+    `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
+     VALUES ($1, $2, 'folder', $3, 'org', $2, 'denied', $4)
+     ON CONFLICT (resource_type, resource_id, principal_type, principal_id) DO NOTHING`,
+    [randomUUID(), organizationId, folderId, userId],
+  );
+  await client.query(
+    `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
+     VALUES ($1, $2, 'folder', $3, 'user', $4, 'edit', $4)
+     ON CONFLICT (resource_type, resource_id, principal_type, principal_id) DO NOTHING`,
+    [randomUUID(), organizationId, folderId, userId],
+  );
 }

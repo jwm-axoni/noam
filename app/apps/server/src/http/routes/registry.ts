@@ -279,17 +279,35 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (role !== "owner" && role !== "admin") {
       return c.json({ error: "Only a vault owner or admin can manage access" }, 403);
     }
+    // Someone ELSE's personal space ("My notes", migration 037) shows as its
+    // folder row only: no note or subfolder inside it, because even a filename
+    // is content its owner never shared. The caller's own space shows in full.
+    const othersPersonal = `WITH RECURSIVE hidden AS (
+         SELECT f.id FROM folders f JOIN personal_spaces p ON p.folder_id = f.id
+          WHERE f.vault_id = $1 AND p.user_id <> $2
+         UNION ALL
+         SELECT f.id FROM folders f JOIN hidden h ON f.parent_id = h.id
+       )`;
     const [folders, notes] = await Promise.all([
       pool.query<{ id: string; path: string; color: string | null }>(
-        "SELECT id, path, color FROM folders WHERE vault_id = $1 ORDER BY path",
-        [vaultId],
+        `${othersPersonal}
+         SELECT id, path, color FROM folders
+          WHERE vault_id = $1
+            AND (id NOT IN (SELECT id FROM hidden)
+                 OR id IN (SELECT folder_id FROM personal_spaces))
+          ORDER BY path`,
+        [vaultId, session.userId],
       ),
       // Paths and titles only. This bypasses the ACL, so it carries the minimum
       // that lets someone administer the tree and nothing that would let them
       // read a note they've shut themselves out of.
       pool.query<{ id: string; rel_path: string }>(
-        "SELECT id, rel_path FROM notes WHERE vault_id = $1 AND deleted_at IS NULL ORDER BY rel_path",
-        [vaultId],
+        `${othersPersonal}
+         SELECT id, rel_path FROM notes
+          WHERE vault_id = $1 AND deleted_at IS NULL
+            AND (folder_id IS NULL OR folder_id NOT IN (SELECT id FROM hidden))
+          ORDER BY rel_path`,
+        [vaultId, session.userId],
       ),
     ]);
     return c.json({

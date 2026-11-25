@@ -726,7 +726,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   resolveFeatures`): an admin audience `nobody` (off for everyone) > the person's OWN choice
   (`feature_user_choices`; an opt-out always applies, an opt-in only while the feature's
   `userCanOptIn` policy allows it, `feature_opt_in_policy` else the catalog default: on for
-  `markdown_source_view` and `graph_view`; reasons `user_opt_in` / `user_opt_out`) > admin per-user
+  `markdown_source_view` and `graph_view`; reasons `user_opt_in` / `user_opt_out`; so an allowed opt-in
+  beats an admin per-user OFF and an `admins_only`/`groups` audience, but never `nobody`) > admin per-user
   override > per-feature audience (`everyone|groups|admins_only`; owner/admin are inside every
   audience) > presets (owner/admin get Power; others the UNION of their groups' presets, else the org
   default, Standard unless changed). Routes: `GET /api/orgs/:orgId/features/me` (member), `GET|PUT
@@ -742,10 +743,18 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   path; root create rules and the frozen-root latch apply) as an ITEM-PRIVATE folder: an org `denied` row
   plus a per-user `edit` row for its owner, so the resolver gives everyone else — admins and the vault
   owner included — `none` under any posture or team/group grant (`registry/personal-space.ts`).
-  `PUT /orgs/:orgId/team-access` never clears those deny rows (`shares.ts itemOverrides` skips
-  `personal_spaces` folders). Known gaps: an owner/admin can still MANAGE shares on it (grant themselves
-  in), a per-user vault-scoped grant survives item-Private, and `listVisibleFolders` hides an org-denied
-  folder from its owner's tree until a note in it is listed.
+  Calling it again re-asserts both rows without overwriting either (a rejoined member gets their notes
+  back; a team share or per-member deny stays). Creation takes a per-VAULT advisory lock, so two people
+  of the same name get distinct paths. `PUT /orgs/:orgId/team-access` never clears the org DENY row
+  (`shares.ts itemOverrides` skips only that row); an org grant on a personal folder (an admin shared it
+  with the team) is cleared like any item row and the deny is put back, with a kick. Service identities
+  never reach inside one: `service-scope.ts decide` returns `none` for any chain containing a
+  `personal_spaces` folder (so scoping an ancestor, a later move, or a managed-space designation does
+  not help), and `service-tokens.ts validateScope` refuses the folder or a descendant (400
+  `personal_space_folder`). `GET /vaults/:id/access-tree` shows another person's space as its folder row
+  only, no notes or subfolders. Known gaps: an owner/admin can still MANAGE shares on it (grant
+  themselves in), a per-user vault-scoped grant survives item-Private, and `listVisibleFolders` hides an
+  org-denied folder from its owner's tree until a note in it is listed.
 - `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
   (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer
   `owner | group | admins`; org stale criteria `stale_after_no_edit_days`, `approval_drift_days`,

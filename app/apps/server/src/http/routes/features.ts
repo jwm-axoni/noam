@@ -66,7 +66,7 @@ export function createFeatureRoutes(deps: FeatureRouteDeps = {}): Hono {
   app.get("/orgs/:orgId/features/me", async (c) => {
     const session = await getSession(c);
     if (!session) return c.json({ error: "Authentication required" }, 401);
-    const resolved = await resolveFeatures(c.req.param("orgId"), session.userId);
+    const resolved = await resolveFeatures(c.req.param("orgId"), session.userId, undefined, { ownView: true });
     if (!resolved) return c.json({ error: "not_a_member" }, 403);
     return c.json({ catalogVersion: FEATURE_CATALOG_VERSION, ...resolved });
   });

@@ -109,6 +109,19 @@ async function validateScope(
         [ids, organizationId],
       );
       if (rows.length !== ids.length) throw new ServiceIdentityError("folder_outside_org", 404);
+      // A personal space (or anything inside one) is never a scope. The
+      // resolver refuses its contents anyway (`service-scope.ts decide`), which
+      // also covers an ancestor scope; this says so up front.
+      const { rows: personal } = await db.query(
+        `WITH RECURSIVE up AS (
+            SELECT id, parent_id FROM folders WHERE id = ANY($1::text[])
+            UNION ALL
+            SELECT f.id, f.parent_id FROM folders f JOIN up u ON f.id = u.parent_id
+         )
+         SELECT 1 FROM up JOIN personal_spaces p ON p.folder_id = up.id LIMIT 1`,
+        [ids],
+      );
+      if (personal[0]) throw new ServiceIdentityError("personal_space_folder", 400);
     }
     out.folderIds = ids;
   }

@@ -210,6 +210,12 @@ export async function resolveFeatures(
   orgId: string,
   userId: string,
   db: Queryable = defaultPool,
+  /**
+   * The caller asking about THEMSELVES (`/features/me`): an audience reason
+   * names only the groups they are in, never the org's other groups. The
+   * admin preview keeps the full list.
+   */
+  opts: { ownView?: boolean } = {},
 ): Promise<ResolvedFeatures | null> {
   const roleRow = await db.query<{ role: string }>(
     `SELECT role FROM member WHERE "organizationId" = $1 AND "userId" = $2 LIMIT 1`,
@@ -225,7 +231,15 @@ export async function resolveFeatures(
   );
   const config = await loadFeatureConfig(orgId, db);
   const choices = await loadUserChoices(orgId, userId, db);
-  return resolveFromConfig(config, userId, role, groups.rows.map((r) => r.group_id), choices);
+  const mine = groups.rows.map((r) => r.group_id);
+  const resolved = resolveFromConfig(config, userId, role, mine, choices);
+  if (opts.ownView) {
+    const own = new Set(mine);
+    for (const f of resolved.features) {
+      if (f.reason.source === "audience") f.reason = { ...f.reason, groupIds: f.reason.groupIds.filter((g) => own.has(g)) };
+    }
+  }
+  return resolved;
 }
 
 export function resolveFromConfig(

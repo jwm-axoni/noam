@@ -8,6 +8,11 @@ import { resolveFeatures } from "../src/features/store.js";
 import { effectivePermission } from "../src/permissions/resolver.js";
 import { canCreateIn } from "../src/permissions/http-gates.js";
 import { listReadableDocsInVault } from "../src/permissions/vault-docs.js";
+import {
+  listServiceReadableDocsInVault,
+  listServiceVisibleFolders,
+  servicePermission,
+} from "../src/permissions/service-scope.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
@@ -370,6 +375,29 @@ describe("feature admin routes", () => {
   });
 });
 
+describe("features/me names only the caller's groups", () => {
+  beforeEach(async () => {
+    await resetDb();
+  });
+  it("redacts other groups from audience reasons, the preview keeps them", async () => {
+    const org = await seedOrg("Acme", `acme-${++n}`);
+    const owner = await person(org, "owner");
+    const m = await person(org, "member");
+    const eng = await seedGroup(org, "Engineering");
+    const legal = await seedGroup(org, "Legal");
+    await seedGroupMember(eng, m.userId);
+    await putFeatures(owner, org, {
+      audiences: [{ feature: "agents_section", audience: "groups", groupIds: [eng, legal] }],
+    });
+    const me = (await (await req("GET", m, `/api/orgs/${org}/features/me`)).json()) as {
+      features: { id: string; reason: { groupIds?: string[] } }[];
+    };
+    expect(me.features.find((f) => f.id === "agents_section")!.reason.groupIds).toEqual([eng]);
+    const preview = (await (await req("GET", owner, `/api/orgs/${org}/features/preview?userId=${m.userId}`)).json()) as typeof me;
+    expect(preview.features.find((f) => f.id === "agents_section")!.reason.groupIds).toEqual([eng, legal]);
+  });
+});
+
 describe("self-service opt-ins", () => {
   let org: string;
   let owner: TestUser;
@@ -598,9 +626,138 @@ describe("personal space (My notes)", () => {
     await pool.query("UPDATE vaults SET root_frozen = false WHERE id = $1", [vault]);
 
     const outsider = await signUp(`x-${++n}@example.com`);
-    expect((await create(outsider)).status).toBe(403);
+    const refused = await create(outsider);
+    expect(refused.status).toBe(403);
+    expect(await refused.json()).toEqual({ error: "Not a member of this vault" });
     expect((await req("POST", alice, `/api/vaults/nope/personal-space`)).status).toBe(404);
     expect((await req("POST", null, `/api/vaults/${vault}/personal-space`)).status).toBe(401);
+  });
+
+  it("keeps a removed member out, and gives a rejoined one their notes back", async () => {
+    const { folderId, path } = (await (await create(alice)).json()) as { folderId: string; path: string };
+    const doc = await seedNote(vault, folderId, `${path}/x.md`, alice.userId);
+    // Leaving removes the member row and every per-user share (orgs.ts revokeMembership).
+    await pool.query(`DELETE FROM member WHERE "organizationId" = $1 AND "userId" = $2`, [org, alice.userId]);
+    await pool.query("DELETE FROM shares WHERE principal_type = 'user' AND principal_id = $1", [alice.userId]);
+    expect((await create(alice)).status).toBe(403); // not re-granted while outside the org
+    const { rows } = await pool.query("SELECT 1 FROM shares WHERE principal_type = 'user' AND principal_id = $1", [alice.userId]);
+    expect(rows).toHaveLength(0);
+    await seedMember(org, alice.userId, "member");
+    expect(await effectivePermission(alice.userId, doc)).toBe("none");
+    const again = await create(alice);
+    expect(again.status).toBe(200);
+    expect(((await again.json()) as { folderId: string }).folderId).toBe(folderId);
+    expect(await effectivePermission(alice.userId, doc)).toBe("edit");
+    expect(await effectivePermission(bob.userId, doc)).toBe("none");
+  });
+
+  it("gives two people with the same name two folders, even concurrently", async () => {
+    const twinA = await signUp(`twin-a-${++n}@example.com`, "password12345", "Sam Lee");
+    const twinB = await signUp(`twin-b-${++n}@example.com`, "password12345", "Sam Lee");
+    await seedMember(org, twinA.userId, "member");
+    await seedMember(org, twinB.userId, "member");
+    const [ra, rb] = await Promise.all([create(twinA), create(twinB)]);
+    expect([ra.status, rb.status]).toEqual([201, 201]);
+    const a = (await ra.json()) as { folderId: string; path: string };
+    const b = (await rb.json()) as { folderId: string; path: string };
+    expect(a.folderId).not.toBe(b.folderId);
+    expect(new Set([a.path, b.path]).size).toBe(2);
+    expect([a.path, b.path]).toContain("My notes - Sam Lee");
+  });
+
+  it("is never reachable by a service identity, scoped or managed", async () => {
+    const { folderId, path } = (await (await create(alice)).json()) as { folderId: string; path: string };
+    const inner = (
+      await (await req("POST", alice, "/api/folders", { vaultId: vault, name: "Deals", path: `${path}/Deals`, parentId: folderId })).json()
+    ) as { id: string };
+    const doc = await seedNote(vault, inner.id, `${path}/Deals/plan.md`, alice.userId);
+    const svc = (body: Record<string, unknown>) => req("POST", owner, `/api/orgs/${org}/service-identities`, body);
+
+    for (const folderIds of [[folderId], [inner.id]]) {
+      const res = await svc({ name: `Bad ${folderIds[0]}`, maxPermission: "edit", folderIds });
+      expect(res.status).toBe(400);
+      expect(((await res.json()) as { error: string }).error).toBe("personal_space_folder");
+    }
+    // Moved under a team folder that IS scoped: the scope stops at the space.
+    const team = (await (await req("POST", owner, "/api/folders", { vaultId: vault, name: "Team", path: "Team" })).json()) as { id: string };
+    await pool.query("UPDATE folders SET parent_id = $2, path = 'Team/' || path WHERE id = $1", [folderId, team.id]);
+    await pool.query("UPDATE folders SET path = 'Team/' || path WHERE id = $1", [inner.id]);
+    const g = await seedGroup(org, "Bots");
+    await seedGroupShare(org, "vault", org, g, "edit");
+    const created = await svc({ name: "Team bot", maxPermission: "edit", folderIds: [team.id], groupId: g });
+    expect(created.status).toBe(201);
+    const id = ((await created.json()) as { id: string }).id;
+    const teamDoc = await seedNote(vault, team.id, "Team/open.md");
+    expect(await servicePermission(id, teamDoc)).toBe("edit");
+    expect(await servicePermission(id, doc)).toBe("none");
+    expect((await listServiceReadableDocsInVault(id, vault)).has(doc)).toBe(false);
+    const visible = await listServiceVisibleFolders(id, vault);
+    expect(visible.has(folderId)).toBe(false);
+    expect(visible.has(inner.id)).toBe(false);
+    // Designating the space managed (with the bots' group as owner) grants nothing.
+    expect((await req("PUT", owner, `/api/orgs/${org}/managed-folders/${folderId}`, { ownerGroupId: g })).status).toBe(200);
+    expect(await servicePermission(id, doc)).toBe("none");
+  });
+
+  it("re-privates a space shared with the team when the vault mode is enforced", async () => {
+    const { folderId, path } = (await (await create(alice)).json()) as { folderId: string; path: string };
+    const doc = await seedNote(vault, folderId, `${path}/x.md`, alice.userId);
+    // Shared with the team through the per-item control (org row -> edit). Only
+    // an owner/admin can do that on a folder (`canManage` has no folder creator).
+    const shared = await req("POST", owner, "/api/shares", {
+      resourceType: "folder",
+      resourceId: folderId,
+      principalType: "org",
+      principalId: org,
+      permission: "edit",
+    });
+    expect(shared.status, await shared.clone().text()).toBeLessThan(300);
+    expect(await effectivePermission(bob.userId, doc)).toBe("edit");
+    rec.reset();
+    const res = await req("PUT", owner, `/api/orgs/${org}/team-access`, { mode: "readonly" });
+    expect(res.status).toBe(200);
+    expect(await effectivePermission(bob.userId, doc)).toBe("none");
+    expect(await effectivePermission(alice.userId, doc)).toBe("edit");
+    expect(rec.disconnected.map((d) => d.docId)).toContain(doc);
+    const { rows } = await pool.query(
+      "SELECT permission FROM shares WHERE resource_id = $1 AND principal_type = 'org'",
+      [folderId],
+    );
+    expect(rows).toEqual([{ permission: "denied" }]);
+
+    // Enforcing Shared (no narrowing for any ordinary item) still kicks the
+    // team off a space it re-privates.
+    await req("POST", owner, "/api/shares", {
+      resourceType: "folder",
+      resourceId: folderId,
+      principalType: "org",
+      principalId: org,
+      permission: "edit",
+    });
+    rec.reset();
+    expect((await req("PUT", owner, `/api/orgs/${org}/team-access`, { mode: "open" })).status).toBe(200);
+    expect(await effectivePermission(bob.userId, doc)).toBe("none");
+    expect(rec.disconnected.map((d) => d.docId)).toContain(doc);
+  });
+
+  it("shows admins another person's space as a folder row only in the access tree", async () => {
+    const { folderId, path } = (await (await create(alice)).json()) as { folderId: string; path: string };
+    await req("POST", alice, "/api/folders", { vaultId: vault, name: "Secret plans", path: `${path}/Secret plans`, parentId: folderId });
+    await seedNote(vault, folderId, `${path}/salary-talk.md`, alice.userId);
+    const mine = (await (await create(admin)).json()) as { folderId: string; path: string };
+    await seedNote(vault, mine.folderId, `${mine.path}/admin-own.md`, admin.userId);
+    await seedNote(vault, null, "open.md");
+    const tree = (await (await req("GET", admin, `/api/vaults/${vault}/access-tree`)).json()) as {
+      folders: { path: string }[];
+      notes: { relPath: string }[];
+    };
+    const folders = tree.folders.map((f) => f.path);
+    const notes = tree.notes.map((x) => x.relPath);
+    expect(folders).toContain(path);
+    expect(folders).not.toContain(`${path}/Secret plans`);
+    expect(notes).not.toContain(`${path}/salary-talk.md`);
+    expect(notes).toContain(`${mine.path}/admin-own.md`); // their own space in full
+    expect(notes).toContain("open.md");
   });
 
   it("never adopts a folder that already has its path", async () => {
@@ -624,7 +781,7 @@ describe("features never authorize", () => {
     for (const f of files) {
       const src = readFileSync(join(dir, f), "utf8");
       expect(src, f).not.toMatch(/from\s+["'][^"']*features\//);
-      expect(src, f).not.toMatch(/feature_(presets|settings|group_presets|audiences|user_overrides)/);
+      expect(src, f).not.toMatch(/feature_(presets|settings|group_presets|audiences|user_overrides|opt_in_policy|user_choices)/);
     }
   });
 });

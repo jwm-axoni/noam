@@ -191,9 +191,11 @@ async function itemOverrides(
         AND s.resource_type IN ('folder', 'file')
         AND loc.vault_id = ANY($1::text[])
         -- A personal space ("My notes", migration 037) is private by its own
-        -- org-deny row; enforcing a vault mode must not clear it and open
-        -- everyone's personal notes to the team.
-        AND NOT (s.resource_type = 'folder'
+        -- org-deny row; enforcing a vault mode must not clear THAT row and open
+        -- everyone's personal notes to the team. Any other org row on it (the
+        -- owner shared it with the team) is enforced like any item row, and
+        -- PUT puts the deny back in its place.
+        AND NOT (s.resource_type = 'folder' AND s.permission = 'denied'
                  AND s.resource_id IN (SELECT folder_id FROM personal_spaces))
       ORDER BY s.resource_type, s.resource_id`,
     [vaultIds, orgId],
@@ -859,6 +861,25 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         (permission === "denied" && posture?.permission !== "denied");
       if (ids.length > 0) {
         await client.query("DELETE FROM shares WHERE id = ANY($1::text[])", [ids]);
+      }
+      // A personal space whose team row was just cleared goes back to private
+      // (its org deny), never to the vault mode. That narrows the team to
+      // nothing on it, so its docs are kicked whatever the target mode.
+      const clearedFolders = overrides.filter((o) => o.resourceType === "folder").map((o) => o.resourceId);
+      if (clearedFolders.length > 0) {
+        const { rows: restored } = await client.query<{ folder_id: string }>(
+          `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
+           SELECT gen_random_uuid()::text, $1, 'folder', p.folder_id, 'org', $1, 'denied', p.user_id
+             FROM personal_spaces p WHERE p.folder_id = ANY($2::text[])
+           ON CONFLICT (resource_type, resource_id, principal_type, principal_id) DO NOTHING
+           RETURNING resource_id AS folder_id`,
+          [orgId, clearedFolders],
+        );
+        for (const r of restored) {
+          if (!itemKick.some((k) => k.resourceType === "folder" && k.resourceId === r.folder_id)) {
+            itemKick.push({ resourceType: "folder", resourceId: r.folder_id });
+          }
+        }
       }
 
       await client.query(
