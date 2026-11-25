@@ -58,6 +58,8 @@ import { parseSelection, type ListSelection } from "./sidebarModel";
 import { isAdminRole } from "./featuresModel";
 import { MySettingsPage } from "./MySettingsPage";
 import { MoveToTeamDialog } from "./MoveToTeam";
+import { ExportDialog } from "./ExportDialog";
+import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { Avatar } from "../components/Avatar";
 
@@ -305,6 +307,7 @@ function WebWorkspace({
   // A name saved on Your settings shows everywhere at once, before the next session read.
   const [savedName, setSavedName] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const sidebarData = useSidebarData(api, orgId, openVaultId);
   // The middle list column's selection, remembered per vault on this device.
   const [listSel, setListSel] = useState<{ vaultId: string; list: ListSelection | null } | null>(null);
@@ -624,6 +627,7 @@ function WebWorkspace({
     ...(noteInMySpace
       ? (["separator", { key: "move-to-team", label: "Move to a team…", onSelect: () => setMoving(true) }] as const)
       : []),
+    ...(note ? (["separator", { key: "export", label: "Export…", onSelect: () => setExporting(true) }] as const) : []),
   ];
   const sidebarTop = (
     <SidebarTop
@@ -902,6 +906,22 @@ function WebWorkspace({
         </main>
       </div>
       {searchOpen && <QuickOpen notes={notes} onOpen={openNote} onClose={() => setSearchOpen(false)} />}
+      {exporting && note && (
+        <ExportDialog
+          api={api}
+          vaultId={vault.id}
+          note={{ docId: note.docId, label: note.label }}
+          folder={(() => {
+            const f = parentFolder(tree, note.path);
+            return f && f.id ? { id: f.id, label: f.label } : null;
+          })()}
+          onClose={() => setExporting(false)}
+          onDone={(name) => {
+            setExporting(false);
+            toast(`Exported ${name}`);
+          }}
+        />
+      )}
       {moving && note && noteInMySpace && (
         <MoveToTeamDialog
           api={api}

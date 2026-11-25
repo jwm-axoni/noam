@@ -617,7 +617,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   living in a managed folder or embedded by a managed note; `share` (a group/org grant whose reach
   includes managed docs, by `docsForResource`, OR any managed folder even an empty one, by
   `managedFoldersForResource`: the folder's chain and subtree, a file's chain, every managed folder of
-  the org for the vault resource) only to the owning department unless owner/admin; `export` owner/admin only (no whole-note download route exists yet); `model:` /
+  the org for the vault resource) only to the owning department unless owner/admin; `export` owner/admin only (the page/folder export routes below); `model:` /
   `tool:` must be on `egress_allowlist` (default-deny) and every applicable space list. Moves
   (`managedMoveCheck`, HTTP `PATCH /notes/:id` + `/folders/:id` and MCP `move_note`/`move_folder`): a
   non-admin cannot move a note out of a managed space, nor move a folder that is, contains or sits in
@@ -778,6 +778,26 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `lib/approval/approvalCard.ts`), shown only for a synced note of a signed-in user. "Approve this
   revision" sends the sha256 of the text in the editor as `expectedRevision`; "View approved" reuses the
   version-preview overlay (`versionPreview` with a `label`).
+- `export/` + `http/routes/export.ts` — **page and folder export** (server only; the web Export window
+  is its client). `GET /api/notes/:docId/export?format=md|docx|pdf&images=1&stamp=1&tz=`,
+  `GET /api/vaults/:vaultId/export?format=…&folderId=` (no folderId = the whole vault) and
+  `GET …/export/summary?folderId=` (`{ name, folderId, pages, maxPages }`). Who may export is who may read:
+  `effectivePermission` for a page, `listReadableDocsInVault` for a folder (personal spaces, item-Private and
+  deleted notes never enter an archive), then `egressCheck` destination `export` (managed content: owner/admin
+  only, audited); a folder that reaches a managed page a member may not export is refused WHOLE, never thinned.
+  Images go in only when `canReadAttachment` allows that path (the blob route's gate); `model.ts` parses with
+  `marked`'s lexer only (no HTML is ever produced), drops frontmatter and `%%comments%%` for Word/PDF, and keeps
+  http(s)/mailto links only. Markdown is the page's own text plus the stamp quote under the frontmatter, images
+  relinked to the copies a .zip carries (a single page with readable images comes back as a .zip); Word is
+  `docx` (real Heading styles, native lists, tables, embedded PNG/JPEG/GIF); PDF is `pdfkit` on built-in
+  Helvetica, so text is folded to Windows-1252 (`toWinAnsi`; known gap: non-Latin scripts need Word or
+  Markdown). Every file carries the **stamp** (`stamp.ts`: Approved when the live text is the approved text,
+  Needs review when the sweep says overdue/stale/unapproved, Draft when edited since an approval, Reviewed after
+  a "Still accurate", else Not verified, plus "Exported from Noam on <date> by <name>") at the top and in every
+  Word/PDF footer with page numbers. Folder zips keep full vault paths (`zip.ts`, a dependency-free writer).
+  Caps: 500 pages, 200 MB of images per export, 200 images per page. Content that never reached the server is
+  409 `content_not_on_server` for a page and skipped in a folder. Proofs: `tests/export.test.ts`,
+  `tests/export-units.test.ts`.
 - `factory/` + `http/routes/factories.ts` — **factories** (migration 034): a repeatable server-side job
   (e.g. a weekly project update) a team submits, inspects, maintains and improves, with no client
   connected. Tables: `factories` (org, vault, name, `owner_user_id`, status `active|paused`,

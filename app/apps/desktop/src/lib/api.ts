@@ -2188,6 +2188,34 @@ export class ApiClient {
     }
     return new Uint8Array(await res.arrayBuffer());
   }
+
+  // ---- Page and folder export (server `http/routes/export.ts`) ------------
+
+  /** How many readable pages a folder export (or, with no folder, the vault) would hold. */
+  async exportSummary(
+    vaultId: string,
+    folderId: string | null,
+  ): Promise<{ name: string; folderId: string | null; pages: number; maxPages: number }> {
+    const { data } = await this.request<{ name: string; folderId: string | null; pages: number; maxPages: number }>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/export/summary`,
+      { query: { folderId: folderId ?? undefined } },
+    );
+    return data;
+  }
+
+  /**
+   * Fetch an export (`path` from `web/exportModel.ts exportPath`) as bytes plus
+   * the server's `Content-Disposition`, for the caller to hand to the browser.
+   */
+  async downloadExport(path: string): Promise<{ data: Blob; disposition: string | null }> {
+    const res = await this.fetchImpl(`${this.baseUrl}${path}`, { method: "GET", headers: this.baseHeaders() });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new ApiError(res.status, text || `HTTP ${res.status}`);
+    }
+    return { data: await res.blob(), disposition: res.headers.get("content-disposition") };
+  }
 }
 
 function stripTrailingSlash(url: string): string {

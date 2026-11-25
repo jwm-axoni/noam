@@ -3609,3 +3609,159 @@ a.web-home-tile:focus-visible,
 .web-me-palette-dots > span + span {
   margin-left: -4px;
 }
+
+/* ---- Export window (picked option B: format cards, page or folder, include) ---- */
+.web-export {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 12vh - 16px);
+  overflow-y: auto;
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-primary);
+}
+.web-export h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+}
+.web-export-sub {
+  margin: 2px 0 16px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+.web-export-formats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}
+.web-export-format {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.web-export-format:hover {
+  background: var(--bg-hover);
+}
+.web-export-format.is-on {
+  border-color: var(--text-primary);
+  box-shadow: inset 0 0 0 1px var(--text-primary);
+}
+.web-export-format-name {
+  font-size: 14px;
+  font-weight: 600;
+}
+.web-export-format-blurb {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.web-export-label {
+  margin: 0 0 8px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.web-export-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  margin-bottom: 18px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  overflow: hidden;
+}
+.web-export-seg button {
+  min-height: 32px;
+  padding: 5px 12px;
+  border: 0;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-export-seg button + button {
+  border-left: 1px solid var(--border-strong);
+}
+.web-export-seg button.is-on {
+  background: var(--text-primary);
+  color: var(--bg-surface);
+}
+.web-export-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  margin: 0 0 10px;
+  font-size: 14px;
+  cursor: pointer;
+}
+.web-export-check input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--text-primary);
+}
+.web-export-check small {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.web-export-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 18px;
+}
+.web-export-actions .web-btn {
+  height: 34px;
+  padding: 0 14px;
+}
+.web-export-format:focus-visible,
+.web-export-seg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+@media (max-width: 560px) {
+  .web-export-formats {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+  .web-export-format {
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .web-export-format-name {
+    flex: none;
+    min-width: 76px;
+  }
+  .web-export-seg {
+    display: flex;
+    flex-direction: column;
+  }
+  .web-export-seg button + button {
+    border-left: 0;
+    border-top: 1px solid var(--border-strong);
+  }
+}
