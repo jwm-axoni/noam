@@ -3,6 +3,7 @@ import { pool } from "../db/pool.js";
 import { revisionOf, type DocWriter } from "../mcp/doc-writer.js";
 import { canCreateIn } from "../permissions/http-gates.js";
 import { isReviewer } from "./access.js";
+import { runAsIsLive } from "./sources.js";
 import { attemptSources, canReadAllSources, FactoryError, requireFactory, type FactoryRow } from "./store.js";
 
 /**
@@ -67,6 +68,21 @@ function fileStem(
     : inputs.title?.replace(FILE_UNSAFE, " ").replace(/\s+/g, " ").trim().slice(0, 100);
   const base = fromInput || `${factory.name} ${new Date(createdAt).toISOString().slice(0, 10)}`;
   return `${base.replace(FILE_UNSAFE, " ").replace(/\s+/g, " ").trim()} (${requestId.slice(0, 8)})`;
+}
+
+/** 409 `run_as_inactive` when a draft's run-as agent is set and no longer live. */
+async function assertRunAsLive(
+  participantId: string | null,
+  vaultId: string,
+  client: Parameters<typeof runAsIsLive>[2],
+): Promise<void> {
+  if (participantId && !(await runAsIsLive(participantId, vaultId, client, { lock: true }))) {
+    throw new FactoryError(
+      409,
+      "run_as_inactive",
+      "This draft was built by an agent that is no longer active, so it cannot be published",
+    );
+  }
 }
 
 export async function reviewRequest(
@@ -173,7 +189,11 @@ export async function reviewRequest(
       return { requestId: req.id, decision: "reject", reviewId: Number(rev[0].id), receipt: null };
     }
 
-    // Approve → publish (the every-source check above already ran).
+    // Approve → publish (the every-source check above already ran). A draft
+    // built under a run-as agent publishes only while that agent is still
+    // live: its row is held FOR SHARE until this commits, and
+    // `finishPublication` checks again before the body is written.
+    await assertRunAsLive(draft.run_as_participant_id, factory.vault_id, client);
     const { rows: folders } = await client.query<{ id: string; path: string }>(
       "SELECT id, path FROM folders WHERE id = $1 AND vault_id = $2",
       [factory.output_folder_id, factory.vault_id],
@@ -312,6 +332,9 @@ export async function finishPublication(
       await client.query("COMMIT");
       return "published";
     }
+    // The agent may have been deactivated since the approve committed: the
+    // body is not written and the receipt stays pending (the sweep skips it).
+    await assertRunAsLive(r.run_as_participant_id, r.vault_id, client);
     // The body is the agent's work when the draft ran as one: stamped with that
     // participant (`last_edited_participant`, the version's author), while the
     // user stays the reviewer who approved it.
@@ -374,9 +397,15 @@ export async function sweepPendingPublications(
   opts: { graceSeconds?: number } = {},
 ): Promise<number> {
   const { rows } = await pool.query<{ id: string }>(
-    `SELECT id FROM factory_receipts
-      WHERE status = 'pending' AND created_at <= now() - make_interval(secs => $1)
-      ORDER BY id LIMIT 20`,
+    // A receipt whose draft's run-as agent is no longer live is skipped:
+    // `finishPublication` would refuse it (409 `run_as_inactive`) every pass.
+    `SELECT rc.id FROM factory_receipts rc
+       JOIN factory_reviews rv ON rv.id = rc.review_id
+       JOIN factory_drafts d ON d.id = rv.draft_id
+       LEFT JOIN participants p ON p.id = d.run_as_participant_id
+      WHERE rc.status = 'pending' AND rc.created_at <= now() - make_interval(secs => $1)
+        AND (d.run_as_participant_id IS NULL OR p.deactivated_at IS NULL)
+      ORDER BY rc.id LIMIT 20`,
     [opts.graceSeconds ?? PUBLICATION_SWEEP_GRACE_SECONDS],
   );
   let n = 0;

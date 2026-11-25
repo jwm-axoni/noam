@@ -665,9 +665,13 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   participant maps drop expired entries on write and are capped at `maxEntries` (10 000). **Factories** may run as
   an agent: `factories.run_as_participant_id` (create body `runAsParticipantId`, or `POST
   /api/factories/:id/run-as { participantId | null }`, factory owner only, 400 `invalid_run_as`);
-  sources are then `min(owner, agent grant)` (a dead run-as agent fails the read closed), the draft
-  freezes it (`factory_drafts.run_as_participant_id`) and publication writes as `{ userId: reviewer,
-  participantId: agent }`. The owner stays a human user (the create/review gates are user-keyed).
+  sources are then `min(owner, agent grant)`, the draft freezes it (`factory_drafts.run_as_participant_id`)
+  and publication writes as `{ userId: reviewer, participantId: agent }`. A dead run-as agent fails
+  closed at EVERY step (`sources.ts runAsIsLive`, the one test: live, `kind = 'agent'`, the vault's org):
+  the source read; the draft commit, re-checked in the fenced draft transaction holding the participant
+  row `FOR SHARE` (a deactivation during generation takes `recordFailure`, so no draft and no
+  `draft_ready`); approve (409 `run_as_inactive`, no review, note or receipt); and `finishPublication`
+  (409 `run_as_inactive`, body unwritten, receipt left `pending`, which the sweep then skips). The owner stays a human user (the create/review gates are user-keyed).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:

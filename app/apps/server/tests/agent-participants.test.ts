@@ -14,6 +14,7 @@ import { createAgentPresence } from "../src/sync/agent-presence.js";
 import { config } from "../src/config.js";
 import type { PresenceState } from "../src/sync/vault-protocol.js";
 import { createFactoryWorker } from "../src/factory/worker.js";
+import { finishPublication, reviewRequest, sweepPendingPublications } from "../src/factory/review.js";
 import { ensurePersonalSpace } from "../src/registry/personal-space.js";
 import { agentGrantPermission, loadAgentGrants } from "../src/permissions/agent-grants.js";
 import { resetDb } from "./helpers/db.js";
@@ -682,6 +683,150 @@ describe("agent participants (migration 041)", () => {
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM factory_drafts");
     expect(rows[0].n).toBe(0);
   });
+  // ── run-as liveness after the read ─────────────────────────────────────
+
+  /** A factory running as `f.agent` with a view grant on Projects, and one request. */
+  async function runAsFactory(f: Fixture) {
+    const updates = await seedFolder(f.vault, null, "Updates", "Updates", f.owner.userId);
+    expect((await grantAgent(f, "folder", f.projects, "view")).status).toBe(201);
+    const created = await http(f.owner, "POST", "/factories", {
+      vaultId: f.vault,
+      name: "Weekly",
+      outputFolderId: updates,
+      runAsParticipantId: f.agent,
+      recipe: { instructions: "S.", sourceSelector: { docIds: [f.plan] }, outputTemplate: "{{sources}}" },
+    });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const factoryId = created.body.factory.id as string;
+    const submitted = await http(f.owner, "POST", `/factories/${factoryId}/requests`, { inputs: {} });
+    expect(submitted.status).toBe(201);
+    return { factoryId, requestId: submitted.body.request.id as string, updates };
+  }
+
+  const deactivate = async (f: Fixture) =>
+    expect((await http(f.owner, "PATCH", `/orgs/${f.org}/participants/${f.agent}`, { deactivated: true })).status).toBe(200);
+
+  const notesIn = async (folderId: string) =>
+    (await pool.query("SELECT count(*)::int AS n FROM notes WHERE folder_id = $1", [folderId])).rows[0].n as number;
+
+  it("a run-as agent deactivated after the source read and before the draft commits leaves no draft", async () => {
+    const f = await base();
+    const { requestId } = await runAsFactory(f);
+    let sourcesRead = 0;
+    const worker = createFactoryWorker({
+      docWriter: mem,
+      hooks: {
+        // Sources are recorded (the agent was live then); generation is next.
+        afterSourcesRead: async () => {
+          sourcesRead++;
+          await deactivate(f);
+        },
+      },
+    });
+    const outcome = await worker.runOnce();
+    expect(sourcesRead).toBe(1);
+    expect(["requeued", "failed"]).toContain(outcome);
+    const { rows: req } = await pool.query("SELECT status, last_error FROM factory_requests WHERE id = $1", [requestId]);
+    expect(req[0].status).not.toBe("draft_ready");
+    expect(req[0].last_error).toMatch(/no longer active/);
+    const { rows: drafts } = await pool.query("SELECT count(*)::int AS n FROM factory_drafts WHERE request_id = $1", [
+      requestId,
+    ]);
+    expect(drafts[0].n).toBe(0);
+    const { rows: att } = await pool.query(
+      "SELECT status, step FROM factory_attempts WHERE request_id = $1 ORDER BY attempt_number",
+      [requestId],
+    );
+    expect(att[0]).toMatchObject({ status: "failed", step: "sources_read" });
+    // Retries fail at the read; nothing ever reaches draft_ready.
+    for (let i = 0; i < 6; i++) {
+      const out = await createFactoryWorker({ docWriter: mem, workerId: `r${i}` }).runOnce();
+      expect(out).not.toBe("draft_ready");
+      if (out === "idle") break;
+    }
+    expect((await pool.query("SELECT count(*)::int AS n FROM factory_drafts")).rows[0].n).toBe(0);
+  });
+
+  it("a draft whose run-as agent died before approval is refused 409 run_as_inactive and publishes nothing", async () => {
+    const f = await base();
+    const { factoryId, requestId, updates } = await runAsFactory(f);
+    expect(await createFactoryWorker({ docWriter: mem }).runOnce()).toBe("draft_ready");
+    const trace = (await http(f.owner, "GET", `/factories/${factoryId}/requests/${requestId}`)).body;
+    expect(trace.draft.revision).toBeTruthy();
+    await deactivate(f);
+
+    const writesBefore = mem.writes.length;
+    const refused = await http(f.owner, "POST", `/factories/${factoryId}/requests/${requestId}/reviews`, {
+      decision: "approve",
+      expectedRevision: trace.draft.revision,
+    });
+    expect(refused.status).toBe(409);
+    expect(refused.body.code).toBe("run_as_inactive");
+    expect(await notesIn(updates)).toBe(0);
+    expect(mem.writes.length).toBe(writesBefore);
+    const { rows: counts } = await pool.query(
+      `SELECT (SELECT count(*)::int FROM factory_reviews WHERE request_id = $1) AS reviews,
+              (SELECT count(*)::int FROM factory_receipts WHERE request_id = $1) AS receipts,
+              (SELECT status FROM factory_requests WHERE id = $1) AS status`,
+      [requestId],
+    );
+    expect(counts[0]).toEqual({ reviews: 0, receipts: 0, status: "draft_ready" });
+  });
+
+  it("a pending receipt whose run-as agent died is never published, by the approve's finish or the sweep", async () => {
+    const f = await base();
+    const { factoryId, requestId } = await runAsFactory(f);
+    expect(await createFactoryWorker({ docWriter: mem }).runOnce()).toBe("draft_ready");
+    const trace = (await http(f.owner, "GET", `/factories/${factoryId}/requests/${requestId}`)).body;
+    // Approve while the agent is live, with a writer that fails, so the receipt
+    // is left pending for the sweep (the crash-between-steps path).
+    const failing = {
+      ...mem,
+      editContent: async () => {
+        throw new Error("simulated write failure");
+      },
+    };
+    const approved = await reviewRequest(
+      { docWriter: failing },
+      { factoryId, requestId, reviewerId: f.owner.userId, decision: "approve", expectedRevision: trace.draft.revision },
+    );
+    expect(approved.receipt.status).toBe("pending");
+    await deactivate(f);
+
+    const writesBefore = mem.writes.length;
+    await expect(finishPublication({ docWriter: mem }, String(approved.receipt.id), f.owner.userId)).rejects.toMatchObject({
+      status: 409,
+      code: "run_as_inactive",
+    });
+    expect(await sweepPendingPublications({ docWriter: mem }, { graceSeconds: 0 })).toBe(0);
+    expect(mem.writes.length).toBe(writesBefore);
+    expect(mem.store.get(approved.noteId as string) ?? "").toBe("");
+    const { rows: rc } = await pool.query("SELECT status FROM factory_receipts WHERE id = $1", [approved.receipt.id]);
+    expect(rc[0].status).toBe("pending");
+  });
+
+  it("a live run-as agent still drafts and publishes end to end through the re-checks", async () => {
+    const f = await base();
+    const { factoryId, requestId } = await runAsFactory(f);
+    let hooked = 0;
+    const worker = createFactoryWorker({ docWriter: mem, hooks: { afterSourcesRead: () => void hooked++ } });
+    expect(await worker.runOnce()).toBe("draft_ready");
+    expect(hooked).toBe(1);
+    const { rows: d } = await pool.query("SELECT run_as_participant_id FROM factory_drafts WHERE request_id = $1", [
+      requestId,
+    ]);
+    expect(d[0].run_as_participant_id).toBe(f.agent);
+    const trace = (await http(f.owner, "GET", `/factories/${factoryId}/requests/${requestId}`)).body;
+    const approved = await http(f.owner, "POST", `/factories/${factoryId}/requests/${requestId}/reviews`, {
+      decision: "approve",
+      expectedRevision: trace.draft.revision,
+    });
+    expect(approved.status, JSON.stringify(approved.body)).toBe(201);
+    expect(approved.body.receipt.status).toBe("published");
+    expect(mem.store.get(approved.body.noteId)).toBe(trace.draft.content);
+    expect(mem.writes.at(-1)?.actor).toMatchObject({ userId: f.owner.userId, participantId: f.agent });
+  });
+
   // ── fix round 1 ────────────────────────────────────────────────────────
 
   it("who-can-access reports what the credential can do: personal space, max_permission, item-Private", async () => {

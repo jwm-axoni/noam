@@ -1,3 +1,4 @@
+import type pg from "pg";
 import { pool } from "../db/pool.js";
 import { currentApproval } from "../approvals/store.js";
 import { createKnowledgeQuery, type KnowledgeQuery } from "../knowledge/query.js";
@@ -32,6 +33,32 @@ export interface SourceSelector {
 
 export class SourceReadError extends Error {}
 
+export const RUN_AS_INACTIVE_MESSAGE = "This factory runs as an agent that is no longer active";
+
+/**
+ * Is `participantId` still a LIVE agent of the org that owns `vaultId`? The one
+ * liveness test for a factory's run-as agent, used when its sources are read,
+ * again right before its draft is committed (worker.ts), and before a draft
+ * built under it is approved or published (review.ts): deactivation can land
+ * at any point between those steps. With `lock`, the participant row is held
+ * `FOR SHARE` for the rest of the caller's transaction, so a concurrent
+ * deactivation waits until that transaction is over and the next check sees it.
+ */
+export async function runAsIsLive(
+  participantId: string,
+  vaultId: string,
+  db: Pick<pg.PoolClient, "query"> = pool,
+  opts: { lock?: boolean } = {},
+): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM participants p JOIN vaults v ON v.organization_id = p.organization_id
+      WHERE p.id = $1 AND v.id = $2 AND p.kind = 'agent' AND p.deactivated_at IS NULL
+      ${opts.lock ? "FOR SHARE OF p" : ""}`,
+    [participantId, vaultId],
+  );
+  return Boolean(rows[0]);
+}
+
 interface NoteRow {
   id: string;
   rel_path: string;
@@ -61,13 +88,8 @@ export async function readFactorySources(params: {
   const owner = params.ownerUserId;
   if (!owner) throw new SourceReadError("This factory has no owner, so it cannot read anything");
   const runAs = params.runAsParticipantId ?? null;
-  if (runAs) {
-    const { rows: live } = await pool.query(
-      `SELECT 1 FROM participants p JOIN vaults v ON v.organization_id = p.organization_id
-        WHERE p.id = $1 AND v.id = $2 AND p.kind = 'agent' AND p.deactivated_at IS NULL`,
-      [runAs, params.vaultId],
-    );
-    if (!live[0]) throw new SourceReadError("This factory runs as an agent that is no longer active");
+  if (runAs && !(await runAsIsLive(runAs, params.vaultId))) {
+    throw new SourceReadError(RUN_AS_INACTIVE_MESSAGE);
   }
   const cap = Math.min(params.selector.maxSources ?? MAX_FACTORY_SOURCES, MAX_FACTORY_SOURCES);
 
