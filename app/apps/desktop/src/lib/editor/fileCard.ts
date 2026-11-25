@@ -47,10 +47,22 @@ export function fileCardFor(lineText: string): FileCardLine | null {
   return {
     from,
     to: from + m[2].length,
-    label: m[3].trim() || decodeURIComponent(src.split("/").pop() ?? src),
+    label: m[3].trim() || fileNameOf(src),
     src,
     type: ext.toUpperCase(),
   };
+}
+
+/** The file name a bare link shows: percent-decoded, or as written when that is malformed. */
+function fileNameOf(src: string): string {
+  const raw = src.split("/").pop() || src;
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    // `%E0%A4%A` and friends: a URIError here would take the whole
+    // live-preview plugin down with it.
+    return raw;
+  }
 }
 
 /** What a host resolves to when it has nothing this viewer may load. */

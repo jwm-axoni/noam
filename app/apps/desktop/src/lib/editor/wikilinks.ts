@@ -18,7 +18,7 @@ import {
   type CompletionContext,
   type CompletionResult,
 } from "@codemirror/autocomplete";
-import type { Range } from "@codemirror/state";
+import { type Range, StateEffect } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -223,6 +223,26 @@ function targetAtPos(view: EditorView, pos: number): string | null {
   return null;
 }
 
+/**
+ * The host's note list changed (it loaded after first paint, a note was added
+ * or shared): note embeds re-decide whether they resolve. Without it a
+ * readable `![[x]]` drawn before the list arrived stayed "unavailable" until
+ * the caret moved.
+ */
+export const noteTitlesChanged = StateEffect.define<null>();
+
+/**
+ * Tell `view` its host's note list changed. Deferred to a microtask: the list
+ * often changes from inside an editor update (a listener that refreshes the
+ * tree), and a view may not be dispatched to mid-update.
+ */
+export function refreshNoteTitles(view: EditorView): void {
+  queueMicrotask(() => {
+    if (!view.dom.isConnected) return; // destroyed or detached meanwhile
+    view.dispatch({ effects: noteTitlesChanged.of(null) });
+  });
+}
+
 export function wikilinks(opts: WikilinkOptions) {
   const decorationPlugin = ViewPlugin.fromClass(
     class {
@@ -233,7 +253,13 @@ export function wikilinks(opts: WikilinkOptions) {
       update(u: ViewUpdate) {
         // Selection and focus matter now that the brackets fold away off the
         // caret (they did not when this only painted a colour).
-        if (u.docChanged || u.viewportChanged || u.selectionSet || focusMoved(u)) {
+        if (
+          u.docChanged ||
+          u.viewportChanged ||
+          u.selectionSet ||
+          focusMoved(u) ||
+          u.transactions.some((tr) => tr.effects.some((e) => e.is(noteTitlesChanged)))
+        ) {
           this.decorations = buildDecorations(u.view, opts.getTitles);
         }
       }

@@ -19,6 +19,7 @@ import {
   presentationExtensions,
   readOnlyGuardedKeymap,
 } from "../lib/editor";
+import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { foldEffectsFor, parseNoteUiState, persistFolds } from "../lib/editor/folding";
 import { frontmatterField, propertiesMode as propertiesModeFacet } from "../lib/editor/frontmatter";
 import { loadTypes } from "../lib/frontmatter/types";
@@ -783,8 +784,13 @@ export function Editor() {
         const unsubscribe = useAskStore.subscribe((next, prev) => {
           if (next.proposals !== prev.proposals) drawProposals(next.proposals);
         });
+        // The note list can land after first paint: `![[note]]` embeds re-resolve.
+        const unsubscribeTitles = useStore.subscribe((next, prev) => {
+          if (next.titles !== prev.titles) refreshNoteTitles(liveView);
+        });
         unbindAsk = () => {
           unsubscribe();
+          unsubscribeTitles();
           // Only unbind if a newer editor has not already taken over.
           if (useAskStore.getState().applier === binding.applier) useAskStore.getState().bindEditor(null);
         };

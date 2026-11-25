@@ -15,6 +15,12 @@ describe("file card decision", () => {
     expect(fileCardFor("[](/attachments/q4%20numbers.xlsx)")?.label).toBe("q4 numbers.xlsx");
   });
 
+  it("survives a malformed percent-encoding: the raw name, never a URIError", () => {
+    const card = fileCardFor("[](/attachments/%E0%A4%A.pdf)");
+    expect(card?.label).toBe("%E0%A4%A.pdf");
+    expect(card?.type).toBe("PDF");
+  });
+
   it("never cards a link inside prose, a note link, a web link or an anchor", () => {
     expect(fileCardFor("See [the sheet](/attachments/ab12.pdf) first.")).toBeNull();
     expect(fileCardFor("[Other note](Other%20note.md)")).toBeNull();

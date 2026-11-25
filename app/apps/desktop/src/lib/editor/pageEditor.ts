@@ -9,7 +9,7 @@
 // Desktop and web share this file; the host only supplies `saveAttachment`.
 
 import { startCompletion } from "@codemirror/autocomplete";
-import { EditorSelection, Facet, type Extension, Prec } from "@codemirror/state";
+import { EditorSelection, Facet, type Extension, MapMode, Prec, StateEffect, StateField } from "@codemirror/state";
 import {
   Decoration,
   type DecorationSet,
@@ -29,7 +29,17 @@ import {
   relationsInFrontmatter,
   type InsertKind,
 } from "./insertMenu";
-import { blockIndexAt, hiddenAnchors, planBlockMove, planKeyboardMove, unitRange } from "./pageBlocks";
+import {
+  blockIndexAt,
+  dragSourceIndex,
+  dragTarget,
+  hiddenAnchors,
+  mapDragRef,
+  planKeyboardMove,
+  resolveDrop,
+  unitRange,
+  type DragRef,
+} from "./pageBlocks";
 import type { SaveAttachment } from "./paste";
 import { activeLineChecker, focusMoved, viewModeChanged } from "./reveal";
 import { isReading } from "./viewMode";
@@ -42,8 +52,63 @@ export interface PageHost {
   pickFile?: (kind: "image" | "file") => Promise<File | null>;
 }
 
+// ── positions held across an await ──────────────────────────────────────────
+//
+// Image and File insert AFTER a picker and an upload. The document can change
+// in between (the user types, a teammate edits above), so the place to insert
+// is held in state and mapped through every transaction, never kept as a bare
+// offset into the old document.
+
+interface Tracked {
+  pos: number;
+  /** -1 / 1: which side of an insertion exactly at `pos` it stays on. */
+  assoc: number;
+}
+
+const trackEffect = StateEffect.define<{ id: number; at: Tracked | null }>();
+
+const trackedPositions = StateField.define<ReadonlyMap<number, Tracked>>({
+  create: () => new Map(),
+  update(value, tr) {
+    let next = value;
+    if (tr.docChanged && value.size) {
+      const mapped = new Map<number, Tracked>();
+      for (const [id, t] of value) mapped.set(id, { pos: tr.changes.mapPos(t.pos, t.assoc), assoc: t.assoc });
+      next = mapped;
+    }
+    for (const e of tr.effects) {
+      if (!e.is(trackEffect)) continue;
+      if (next === value) next = new Map(value);
+      const m = next as Map<number, Tracked>;
+      if (e.value.at) m.set(e.value.id, e.value.at);
+      else m.delete(e.value.id);
+    }
+    return next;
+  },
+});
+
+let nextTrackId = 1;
+
+/** Hold `positions` in the view's state; `read()` gives them as mapped now, `release()` drops them. */
+function holdPositions(view: EditorView, positions: Tracked[]) {
+  const ids = positions.map(() => nextTrackId++);
+  const tracking = view.state.field(trackedPositions, false) !== undefined;
+  if (tracking) view.dispatch({ effects: ids.map((id, i) => trackEffect.of({ id, at: positions[i] })) });
+  return {
+    read(): number[] | null {
+      if (!tracking) return null;
+      const field = view.state.field(trackedPositions, false);
+      const out = ids.map((id) => field?.get(id)?.pos);
+      return out.every((p) => p !== undefined) ? (out as number[]) : null;
+    },
+    /** The effects that drop them, to ride on the insert (or be dispatched alone). */
+    releaseEffects: () => (tracking ? ids.map((id) => trackEffect.of({ id, at: null })) : []),
+  };
+}
+
 export const pageHost = Facet.define<PageHost, PageHost>({
   combine: (values) => values[0] ?? {},
+  enables: trackedPositions,
 });
 
 /** Below this editor width the page editor is the phone one: no hover gutter. */
@@ -72,28 +137,74 @@ function defaultPick(kind: "image" | "file"): Promise<File | null> {
   });
 }
 
-/** Upload a picked file and insert its embed / link at the caret. */
-async function uploadAndInsert(view: EditorView, kind: "image" | "file", below: number | null) {
+/**
+ * Where an upload lands. `at`: the caret where "/" was (the menu). `below`: the
+ * block [start, end] to insert after (the phone sheet). Both are held in state
+ * across the picker and the upload (see `holdPositions`).
+ */
+type UploadTarget = { at: number } | { below: { start: number; end: number } };
+
+/**
+ * The block end to insert after, as the document is NOW: the block that still
+ * holds the mapped start. Null when the block is gone — its whole span was
+ * deleted, so start and end mapped onto one point.
+ */
+export function blockEndNow(doc: string, start: number, end: number): number | null {
+  if (start >= end) return null;
+  const blocks = parseBlocks(doc).blocks;
+  const i = blockIndexAt(blocks, start);
+  return i < 0 ? null : blocks[i].endOffset;
+}
+
+/** Upload a picked file and insert its embed / link at the held target. */
+async function uploadAndInsert(view: EditorView, kind: "image" | "file", target: UploadTarget) {
   const host = view.state.facet(pageHost);
   if (!host.saveAttachment) return;
-  const file = await (host.pickFile ?? defaultPick)(kind);
-  if (!file || view.state.readOnly) return;
+  const held = holdPositions(
+    view,
+    "at" in target
+      ? [{ pos: target.at, assoc: -1 }]
+      : [
+          { pos: target.below.start, assoc: 1 },
+          { pos: target.below.end, assoc: -1 },
+        ],
+  );
+  const release = () => {
+    const effects = held.releaseEffects();
+    if (effects.length) view.dispatch({ effects });
+  };
   try {
+    const file = await (host.pickFile ?? defaultPick)(kind);
+    if (!file || view.state.readOnly) return release();
     const src = await host.saveAttachment(new Uint8Array(await file.arrayBuffer()), fileExt(file.name));
-    if (view.state.readOnly) return;
+    if (view.state.readOnly) return release();
     const md = attachmentMarkdown(kind, file.name, src);
-    if (below !== null && below <= view.state.doc.length) {
-      const plan = insertBelow(view.state.doc.toString(), below, md);
+    const now = held.read();
+    const doc = view.state.doc.toString();
+    if ("at" in target) {
+      const at = Math.min(now ? now[0] : view.state.selection.main.head, doc.length);
       view.dispatch({
-        changes: { from: plan.from, insert: plan.insert },
-        selection: EditorSelection.cursor(plan.bodyAt + md.length),
+        changes: { from: at, insert: md },
+        selection: EditorSelection.cursor(at + md.length),
+        effects: held.releaseEffects(),
         userEvent: "input.paste",
         scrollIntoView: true,
       });
-    } else {
-      view.dispatch(view.state.replaceSelection(md), { userEvent: "input.paste", scrollIntoView: true });
+      return;
     }
+    // Without the state field (no pageHost) there is nothing safe to map: give up.
+    const end = now ? blockEndNow(doc, now[0], now[1]) : null;
+    if (end === null) return release();
+    const plan = insertBelow(doc, end, md);
+    view.dispatch({
+      changes: { from: plan.from, insert: plan.insert },
+      selection: EditorSelection.cursor(plan.bodyAt + md.length),
+      effects: held.releaseEffects(),
+      userEvent: "input.paste",
+      scrollIntoView: true,
+    });
   } catch (err) {
+    release();
     console.error("attachment insert failed", err);
   }
 }
@@ -110,7 +221,7 @@ export function applyInsert(view: EditorView, kind: InsertKind, from: number, to
       selection: EditorSelection.cursor(from),
       userEvent: "input.complete",
     });
-    void uploadAndInsert(view, kind, null);
+    void uploadAndInsert(view, kind, { at: from });
     return;
   }
   const relation = relationsInFrontmatter(view.state.doc.toString())[0] ?? null;
@@ -126,16 +237,23 @@ export function applyInsert(view: EditorView, kind: InsertKind, from: number, to
   });
 }
 
-/** Insert `kind` as a new block after the block ending at `blockEnd`. */
+/**
+ * Insert `kind` as a new block after the block that holds `blockEnd` (its end,
+ * as the document is now: text a teammate appended to it stays inside it).
+ * Nothing happens when no block holds that offset any more.
+ */
 export function insertBlockBelow(view: EditorView, kind: InsertKind, blockEnd: number): void {
   if (view.state.readOnly) return;
+  const doc = view.state.doc.toString();
+  const blocks = parseBlocks(doc).blocks;
+  const i = blockIndexAt(blocks, Math.min(blockEnd, doc.length));
+  if (i < 0) return;
   if (needsUpload(kind)) {
-    void uploadAndInsert(view, kind, blockEnd);
+    void uploadAndInsert(view, kind, { below: { start: blocks[i].startOffset, end: blocks[i].endOffset } });
     return;
   }
-  const doc = view.state.doc.toString();
   const t = insertText(kind, { relation: relationsInFrontmatter(doc)[0] ?? null })!;
-  const plan = insertBelow(doc, blockEnd, t.insert);
+  const plan = insertBelow(doc, blocks[i].endOffset, t.insert);
   view.dispatch({
     changes: { from: plan.from, insert: plan.insert },
     selection:
@@ -217,7 +335,10 @@ class BlockHandles {
   private cache: { doc: unknown; blocks: Block[] } | null = null;
   /** The block the handles currently belong to (a top-level block index). */
   private index: number | null = null;
-  private drag: { pointerId: number; startY: number; moved: boolean; to: number | null } | null = null;
+  /** A live drag, held by offsets that are mapped through every edit (see `DragRef`). */
+  private drag: { pointerId: number; startY: number; moved: boolean; ref: DragRef } | null = null;
+  /** The phone sheet's target: the block end to insert after, mapped through edits. */
+  private sheetAt: number | null = null;
   private hideTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(private readonly view: EditorView) {
@@ -261,10 +382,28 @@ class BlockHandles {
 
   update(u: ViewUpdate) {
     if (!editable(u.view)) {
+      if (this.drag) this.endDrag();
       this.hide();
       this.closeSheet();
       return;
     }
+    if (u.docChanged && this.drag) {
+      // A teammate's edit (or anything else) landed mid-drag: keep holding the
+      // SAME block by mapping its offsets; if it is gone, the drag is over.
+      const ref = mapDragRef(this.drag.ref, (p, a, trackDel) =>
+        trackDel ? u.changes.mapPos(p, a, MapMode.TrackAfter) : u.changes.mapPos(p, a),
+      );
+      const i = ref ? dragSourceIndex(this.blocks(), ref.source) : -1;
+      if (ref) this.drag.ref = ref;
+      if (i < 0) {
+        this.endDrag();
+        this.hide();
+      } else {
+        this.index = i;
+        this.position();
+      }
+    }
+    if (u.docChanged && this.sheet && this.sheetAt !== null) this.sheetAt = u.changes.mapPos(this.sheetAt, -1);
     if (isPhone(u.view)) {
       // Phone: the handle belongs to the block the caret (a tap) is in.
       if (u.docChanged || u.selectionSet || focusMoved(u) || u.geometryChanged) {
@@ -425,7 +564,12 @@ class BlockHandles {
     if (this.index === null || !editable(this.view) || e.button > 0) return;
     e.preventDefault();
     this.grip.setPointerCapture?.(e.pointerId);
-    this.drag = { pointerId: e.pointerId, startY: e.clientY, moved: false, to: null };
+    this.drag = {
+      pointerId: e.pointerId,
+      startY: e.clientY,
+      moved: false,
+      ref: { source: this.blocks()[this.index].startOffset, target: null },
+    };
     this.grip.addEventListener("pointermove", this.onGripMove);
     this.grip.addEventListener("pointerup", this.onGripUp);
     this.grip.addEventListener("pointercancel", this.onGripCancel);
@@ -457,7 +601,7 @@ class BlockHandles {
     this.drag.moved = true;
     this.root.classList.add("cm-page-dragging");
     const to = this.boundaryAt(e.clientY);
-    this.drag.to = to;
+    this.drag.ref = { ...this.drag.ref, target: dragTarget(this.blocks(), to) };
     if (to === null) {
       this.indicator.hidden = true;
       return;
@@ -510,8 +654,9 @@ class BlockHandles {
       this.view.focus();
       return;
     }
-    if (drag.to === null) return;
-    const plan = planBlockMove(this.view.state.doc.toString(), from, drag.to);
+    // Planned against the document as it is NOW, from the mapped offsets: a
+    // block a teammate added mid-drag can never shift which block moves.
+    const plan = resolveDrop(this.view.state.doc.toString(), drag.ref);
     if (!plan) return;
     this.view.dispatch({
       changes: plan.changes,
@@ -526,6 +671,7 @@ class BlockHandles {
 
   private openSheet(blockEnd: number) {
     this.closeSheet();
+    this.sheetAt = blockEnd;
     const sheet = document.createElement("div");
     sheet.className = "cm-page-sheet";
     sheet.setAttribute("role", "dialog");
@@ -550,8 +696,9 @@ class BlockHandles {
       b.textContent = item.kind === "related" ? "Related" : item.label;
       b.addEventListener("mousedown", (ev) => ev.preventDefault());
       b.addEventListener("click", () => {
+        const at = this.sheetAt;
         this.closeSheet();
-        insertBlockBelow(this.view, item.kind, blockEnd);
+        if (at !== null) insertBlockBelow(this.view, item.kind, at);
       });
       grid.append(b);
     }
@@ -573,6 +720,7 @@ class BlockHandles {
   private closeSheet() {
     this.sheet?.remove();
     this.sheet = null;
+    this.sheetAt = null;
   }
 
   destroy() {

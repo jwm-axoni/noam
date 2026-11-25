@@ -217,3 +217,63 @@ export function hiddenAnchors(
 ): AnchorRange[] {
   return anchorRanges(text).filter((a) => !isActiveLine(a.lineFrom, a.to));
 }
+
+// ── a drag in progress, held by document offsets ───────────────────────────
+
+/**
+ * A drag held by OFFSETS, not block indexes, so it survives a teammate's edit
+ * landing mid-drag: `source` is the dragged block's start, `target` the start
+ * of the block it would drop before (or `"end"`). Both are mapped through
+ * every change while the drag is live (`mapDragRef`), and the drop is planned
+ * against the document as it is at drop time (`resolveDrop`).
+ */
+export interface DragRef {
+  source: number;
+  target: number | "end" | null;
+}
+
+/**
+ * Map a drag through a change, or null when the dragged block's first
+ * character was deleted (the block is gone, or its start was rewritten): the
+ * drag is cancelled then, never redirected onto the block that now starts
+ * there. `mapPos(pos, assoc, trackDel)` is CodeMirror's `ChangeDesc.mapPos`
+ * (with `MapMode.TrackAfter` when `trackDel`), which yields null for a deleted
+ * position. A deleted TARGET maps onto the same place in the text — the next
+ * block's start — which is the same drop boundary on screen.
+ */
+export function mapDragRef(
+  ref: DragRef,
+  mapPos: (pos: number, assoc: number, trackDel: boolean) => number | null,
+): DragRef | null {
+  // assoc 1: a block inserted exactly at the start stays BEFORE the one we hold.
+  const source = mapPos(ref.source, 1, true);
+  if (source === null) return null;
+  const target = typeof ref.target === "number" ? mapPos(ref.target, 1, false) : ref.target;
+  return { source, target: target ?? null };
+}
+
+/** The drag target for boundary `to` (insert-before index, `blocks.length` = end). */
+export function dragTarget(blocks: readonly Block[], to: number | null): DragRef["target"] {
+  if (to === null) return null;
+  return to >= blocks.length ? "end" : blocks[to].startOffset;
+}
+
+/** The index of the block that still starts at `source`, or -1 when it is gone (deleted, merged). */
+export function dragSourceIndex(blocks: readonly Block[], source: number): number {
+  return blocks.findIndex((b) => b.startOffset === source);
+}
+
+/**
+ * Plan the drop of `ref` against `text` as it is NOW. Null when the dragged
+ * block or the target block no longer starts where the mapped offsets say (a
+ * teammate deleted or merged it): the drop is cancelled, never redirected.
+ */
+export function resolveDrop(text: string, ref: DragRef): MovePlan | null {
+  if (ref.target === null) return null;
+  const { blocks } = parseBlocks(text);
+  const from = dragSourceIndex(blocks, ref.source);
+  if (from < 0) return null;
+  const to = ref.target === "end" ? blocks.length : blocks.findIndex((b) => b.startOffset === ref.target);
+  if (to < 0) return null;
+  return planBlockMove(text, from, to);
+}

@@ -7,6 +7,7 @@ import type { ApiClient } from "../lib/api";
 import type { NoteTitle } from "../lib/ipc";
 import { createEditorState, editableExtensions, presentationExtensions, readOnlyGuardedKeymap } from "../lib/editor";
 import { remoteCursors } from "../lib/editor/remoteCursors";
+import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
 import { EDITOR_MEASURE_DEFAULT } from "../lib/prefs";
 import { presenceUser, withParticipantIdentity, type ParticipantIdentity } from "../lib/presence/color";
@@ -120,6 +121,9 @@ export function LiveNote({
   // widget. When the blob list answers (or a re-list finds a just-pasted
   // image), the current view's presentation is rebuilt so its embeds redraw.
   const redrawEmbeds = useRef<() => void>(() => {});
+  // Tell the open view the note list changed, so `![[note]]` embeds re-resolve.
+  const refreshTitles = useRef<() => void>(() => {});
+  useEffect(() => refreshTitles.current(), [notes]);
   const [assets, setAssets] = useState<WebAssetIndex | null>(null);
   useEffect(() => {
     const index = new WebAssetIndex({
@@ -267,9 +271,11 @@ export function LiveNote({
       });
       liveView.current = { view, editable };
       current = view;
+      refreshTitles.current = () => refreshNoteTitles(view);
       return () => {
         current = null;
         redrawEmbeds.current = () => {};
+        refreshTitles.current = () => {};
         liveView.current = null;
         view.destroy();
         // No caret left behind for peers once this view is gone (a downgrade).
@@ -287,6 +293,7 @@ export function LiveNote({
       parent: host,
     });
     current = view;
+    refreshTitles.current = () => refreshNoteTitles(view);
     const render = () => {
       const next = text.toString();
       if (next === view.state.doc.toString()) return;
@@ -298,6 +305,7 @@ export function LiveNote({
     return () => {
       current = null;
       redrawEmbeds.current = () => {};
+      refreshTitles.current = () => {};
       text.unobserve(render);
       view.destroy();
     };
