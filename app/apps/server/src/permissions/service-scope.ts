@@ -19,6 +19,13 @@ import { minPermission } from "./token-scope.js";
  *     folder's subtree at the identity's `max_permission` — the same standing
  *     as a per-user grant, so it survives item-Private like one does.
  *
+ * Nothing at all reaches inside a PERSONAL SPACE ("My notes", migration 037
+ * `personal_spaces`): a doc or folder whose chain contains one is `none` for
+ * every service identity, whatever its group or scope folders — including a
+ * scope folder that is an ancestor of the space, or one the space is later
+ * moved under. Personal spaces are private to one person; a service identity
+ * is never that person.
+ *
  * The answer is the max of those, then `min(…, max_permission)`, then an org
  * LOCK caps it at view (a lock never grants). Nothing is cached: every call
  * re-reads the identity, its folders, its group and the share rows, so a
@@ -89,6 +96,8 @@ interface ShareFacts {
   orgDenied: Set<string>;
   /** `${resource_type}:${resource_id}` carrying an org `locked` row. */
   orgLocked: Set<string>;
+  /** Folder ids that are a personal space's root. */
+  personal: Set<string>;
 }
 
 /**
@@ -105,6 +114,7 @@ function decide(
     ...(docId ? [`file:${docId}`] : []),
     ...folderChain.map((f) => `folder:${f}`),
   ];
+  if (folderChain.some((f) => facts.personal.has(f))) return "none";
   const itemPrivate = keys.some((k) => facts.orgDenied.has(k));
   let granted: Permission = "none";
   if (identity.groupId && !itemPrivate) {
@@ -143,7 +153,16 @@ async function loadFacts(
             )`,
     [identity.organizationId, resourceIds, identity.groupId],
   );
-  const facts: ShareFacts = { groupGrants: new Map(), orgDenied: new Set(), orgLocked: new Set() };
+  const { rows: personal } = await db.query<{ folder_id: string }>(
+    "SELECT folder_id FROM personal_spaces WHERE folder_id = ANY($1::text[])",
+    [resourceIds],
+  );
+  const facts: ShareFacts = {
+    groupGrants: new Map(),
+    orgDenied: new Set(),
+    orgLocked: new Set(),
+    personal: new Set(personal.map((r) => r.folder_id)),
+  };
   for (const r of rows) {
     const key = `${r.resource_type}:${r.resource_id}`;
     if (r.principal_type === "group") {
