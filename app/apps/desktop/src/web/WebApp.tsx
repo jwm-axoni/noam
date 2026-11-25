@@ -980,7 +980,14 @@ function WebWorkspace({
           )}
         </main>
       </div>
-      {searchOpen && <QuickOpen notes={shownNotes} onOpen={openNote} onClose={() => setSearchOpen(false)} />}
+      {searchOpen && (
+        <QuickOpen
+          notes={shownNotes}
+          onOpen={openNote}
+          onClose={() => setSearchOpen(false)}
+          search={vault ? (q) => api.searchVault(vault.id, q, { limit: 10 }).then((p) => p.items) : undefined}
+        />
+      )}
       {exporting && note && (
         <ExportDialog
           api={api}

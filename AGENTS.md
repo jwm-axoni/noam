@@ -21,3 +21,13 @@ Rules:
 - Flag any visible UI change that has no linked mockup approval.
 - Flag internal company names, personal paths or private data. This repository is public.
 - No rewrite or feature suggestions. Keep it short.
+
+## Cloud and CI sessions
+
+The commit and push hooks need gitleaks. In a fresh container, run this once before your first commit, without asking:
+
+```sh
+sh scripts/setup-cloud.sh
+```
+
+It installs the gitleaks release pinned in the script, checks the SHA-256 first, and does nothing when gitleaks is already on `PATH`. The hooks also run it automatically when `CLAUDE_CODE_REMOTE=true` or `NOAM_SETUP_TOOLS=1`. Never skip the hooks (`--no-verify`) and never bypass the secret scan.

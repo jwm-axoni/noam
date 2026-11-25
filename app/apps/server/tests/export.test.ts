@@ -460,6 +460,21 @@ describe("folder export", () => {
     expect(files.get("HR/Bait.md")!.toString("utf8")).toContain("![x](<Leave%20(2).md>)");
   });
 
+  it("a page whose name is a folder of another page's path renames that folder, not forever", async () => {
+    // As PDF, `HR/Docs.md` becomes the file `HR/Docs.pdf`, and the note
+    // `HR/Docs.pdf/Child.md` needs a FOLDER of that name.
+    const sub = await seedFolder(vault, hr, "Docs.pdf", "HR/Docs.pdf");
+    for (const [path, folder] of [["HR/Docs.md", hr], ["HR/Docs.pdf/Child.md", sub]] as const) {
+      const id = await seedNote(vault, folder, path, owner.userId);
+      await persistBody(id, `# ${path}`);
+    }
+    const res = await get(owner, `/api/vaults/${vault}/export?folderId=${hr}&format=pdf`);
+    expect(res.status).toBe(200);
+    const names = [...zipEntries(Buffer.from(await res.arrayBuffer())).keys()];
+    expect(names).toContain("HR/Docs.pdf");
+    expect(names).toContain("HR/Docs.pdf (2)/Child.pdf");
+  });
+
   it("an attachment named like a folder of the archive gets its own name", async () => {
     await pool.query(
       `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)

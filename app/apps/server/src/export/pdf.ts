@@ -1,3 +1,4 @@
+import { createRequire } from "node:module";
 import PDFDocument from "pdfkit";
 import { BRAND_NAME } from "../brand.js";
 import { opensWithH1, type Block, type Run } from "./model.js";
@@ -15,6 +16,26 @@ import { stampLine, stampParts, type ExportStamp } from "./stamp.js";
 
 /** Largest image (in pixels) a PDF export decodes: 4096 x 4096. */
 export const PDF_MAX_IMAGE_PIXELS = 4096 * 4096;
+
+// pdfkit decodes a PNG with `new PNG(buf)` from its own png-js. Asking that
+// SAME parser for the size means our cap and the decoder can never read two
+// different headers (a second IHDR, an IHDR of odd length, a negative chunk
+// length that walks backwards: png-js's view is the only one that matters).
+const pdfkitRequire = createRequire(createRequire(import.meta.url).resolve("pdfkit"));
+const PNG = pdfkitRequire("png-js") as new (data: Buffer) => { width: number; height: number };
+
+/** The pixel size pdfkit will decode, or null when it cannot read the file. */
+export function pdfImageSize(data: Buffer, kind: "png" | "jpg", sniffed: { width: number; height: number }) {
+  if (kind !== "png") return sniffed; // JPEG is embedded as DCT, never decoded
+  try {
+    const png = new PNG(data);
+    return Number.isFinite(png.width) && Number.isFinite(png.height) && png.width > 0 && png.height > 0
+      ? { width: png.width, height: png.height }
+      : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface PdfInput {
   title: string;
@@ -149,9 +170,10 @@ function blocks(doc: Doc, list: Block[], images: Map<string, Buffer>, indent: nu
         // pdfkit inflates a PNG to raw pixels, so a small file can claim a
         // huge canvas (a decompression bomb): past the cap it is a placeholder.
         let drawn = false;
-        if (data && info && info.kind !== "gif" && info.width * info.height <= PDF_MAX_IMAGE_PIXELS) {
+        const px = data && info && info.kind !== "gif" ? pdfImageSize(data, info.kind, info) : null;
+        if (data && px && px.width * px.height <= PDF_MAX_IMAGE_PIXELS) {
           // 72 pt per inch vs 96 px: draw at the image's natural CSS size, capped to the column.
-          const size = fitWithin(info.width * 0.75, info.height * 0.75, width, 520);
+          const size = fitWithin(px.width * 0.75, px.height * 0.75, width, 520);
           ensureRoom(doc, size.height + 8);
           try {
             doc.image(data, left, doc.y, { width: size.width, height: size.height });

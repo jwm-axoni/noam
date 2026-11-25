@@ -6,8 +6,18 @@ cd "$repository_root"
 
 node scripts/check-publication.mjs --scope tree --source index --fail-on-review
 
+# A fresh cloud or CI container has no gitleaks. There (and only there, or when
+# NOAM_SETUP_TOOLS=1 asks for it) install the pinned, checksummed release
+# rather than stopping. The scan itself always runs.
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$PATH:$HOME/.local/bin"; export PATH ;; esac
+if ! command -v gitleaks >/dev/null 2>&1 \
+  && { [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || [ "${NOAM_SETUP_TOOLS:-}" = "1" ]; } \
+  && [ -f "$repository_root/scripts/setup-cloud.sh" ]; then
+  sh "$repository_root/scripts/setup-cloud.sh" || true
+fi
+
 if ! command -v gitleaks >/dev/null 2>&1; then
-  echo "Commit blocked: gitleaks is required. See https://github.com/gitleaks/gitleaks#installing (for example: brew install gitleaks)" >&2
+  echo "Commit blocked: gitleaks is required. See https://github.com/gitleaks/gitleaks#installing (for example: brew install gitleaks), or run: sh scripts/setup-cloud.sh" >&2
   exit 1
 fi
 

@@ -136,6 +136,10 @@ try {
   await page.getByLabel("Password").fill(seed.password);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
+  // A Home nobody has set up still greets people (and offers the owner the setup).
+  await page.locator(".web-home-banner h1", { hasText: "Welcome to Sample Org" }).waitFor({ timeout: 15000 });
+  check("an unconfigured Home still shows a welcome banner", true);
+  check("…with Set up Home for the owner", (await page.locator(".web-home-banner .web-home-edit-btn", { hasText: "Set up Home" }).count()) === 1);
 
   // ── Rows and sections ─────────────────────────────────────────────────────
   await row(page, "Inbox").locator(".web-sec-count").waitFor({ timeout: 15000 });
@@ -240,6 +244,26 @@ try {
     await page.locator(".cm-content").first().waitFor({ timeout: 15000 });
     await page.waitForTimeout(1500);
     check("the index page still opens by URL", page.url() === url, page.url());
+  }
+
+  // ── Quick open also searches note text ────────────────────────────────────
+  {
+    await page.locator(".web-side-search").click();
+    const box = page.getByRole("combobox", { name: "Search notes" });
+    await box.fill("receipts");
+    await page.locator(".web-quick-section", { hasText: "In note text" }).waitFor({ timeout: 10000 });
+    const hit = page.locator(".web-quick-hit", { hasText: "Expense reimbursement" });
+    check("a word only in a note's text finds it", (await hit.count()) === 1);
+    check("…with the match marked in its snippet", (await hit.locator("mark").first().innerText()).toLowerCase() === "receipts");
+    await page.screenshot({ path: join(SHOTS, "quick-open-text.png") });
+    await box.press("Enter");
+    await page.waitForURL(new RegExp(`/n/${byTitle["Expense reimbursement"].docId}$`), { timeout: 10000 });
+    check("Enter opens the text hit", true);
+    await page.locator(".web-side-search").click();
+    await page.getByRole("combobox", { name: "Search notes" }).fill("zzqx nothing");
+    await page.locator(".web-quick-empty", { hasText: "No matching notes" }).waitFor({ timeout: 10000 });
+    check("no hits says so", true);
+    await page.keyboard.press("Escape");
   }
 
   // ── From the Inbox, picking a list goes where the list shows ─────────────

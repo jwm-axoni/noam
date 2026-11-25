@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { imagePaths, resolveImagePath, parsePage, stripComments } from "../src/export/model.js";
 import { relinkImages, stampMarkdown } from "../src/export/markdown.js";
-import { toWinAnsi } from "../src/export/pdf.js";
+import { pdfImageSize, toWinAnsi } from "../src/export/pdf.js";
 import { fitWithin, sniffImage } from "../src/export/images.js";
 import { pageTitle, safeSegment } from "../src/export/service.js";
 import { safeTimeZone, stampLine, type ExportStamp } from "../src/export/stamp.js";
@@ -146,6 +146,18 @@ describe("images, names, zip", () => {
     // png-js keeps the LAST IHDR: a second one must not slip past the size check.
     expect(sniffImage(Buffer.concat([sig, ihdr(1, 1), ihdr(12000, 12000), iend]))).toBeNull();
     expect(sniffImage(Buffer.concat([sig, iend, ihdr(1, 1)]))).toBeNull();
+    // An IHDR whose declared length is not 13 (png-js reads 13 regardless).
+    const odd = ihdr(1, 1);
+    odd.writeUInt32BE(38, 0);
+    expect(sniffImage(Buffer.concat([sig, odd, Buffer.alloc(30), iend]))).toBeNull();
+    // A length past 2^31 (png-js reads it signed and walks backwards).
+    const back = Buffer.from([0x80, 0, 0, 0, 0x7a, 0x7a, 0x5a, 0x7a]);
+    expect(sniffImage(Buffer.concat([sig, ihdr(1, 1), back, iend]))).toBeNull();
+    // The PDF cap asks pdfkit's own parser: it sees the LAST IHDR.
+    expect(pdfImageSize(Buffer.concat([sig, ihdr(1, 1), ihdr(12000, 12000), iend]), "png", { width: 1, height: 1 })).toEqual({
+      width: 12000,
+      height: 12000,
+    });
     const gif = Buffer.from("GIF89a\x10\x00\x20\x00", "latin1");
     expect(sniffImage(gif)).toEqual({ kind: "gif", width: 16, height: 32 });
     const jpg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x04, 0, 0, 0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x64, 0x00, 0xc8, 0x03]);

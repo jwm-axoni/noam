@@ -323,6 +323,8 @@ back `restricted` and is not drawn. Owners/admins (`canEdit`) edit it in the **E
 vault or an https URL, and a loaded note link is sent back verbatim while its text is untouched, so a
 link to another vault or to a note this admin cannot open survives a save. The panel is portalled to
 `<body>` (the page column clips fixed children).
+A Home nobody has set up still shows a welcome banner (with "Set up Home" for owners/admins), and the
+demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`.
 Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
 **Vault settings → Features** (`/v/:vault/settings/features`, picked option B: preset cards, an editable
 preset table, Preview as, plus option A's per-feature table under Advanced) is reached from a Settings row in
@@ -822,9 +824,12 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `export_too_complex` / `export_failed`, so the event loop never waits on it. At most `EXPORT_MAX_CONCURRENT` (2) render workers
   run per process (`withRenderSlot`; more exports queue, and the deadline starts when the worker does). PDF
   draws no image over `PDF_MAX_IMAGE_PIXELS` (4096²; pdfkit inflates PNGs, and inflated bytes live OUTSIDE
-  the worker heap limit), `sniffImage` walks every PNG chunk and refuses one whose first chunk is not IHDR or
-  that has two (png-js keeps the last), and a corrupt image becomes its placeholder. Archive names also keep a
-  file from taking a folder's name (`HR` beside `HR/Leave.md`).
+  the worker heap limit), the cap reads a PNG's size with pdfkit's OWN png-js parser (`pdfImageSize`), so the
+  check and the decoder never see different headers, and `sniffImage` also refuses a PNG whose first chunk is
+  not a 13-byte IHDR, that has two, or whose chunk walk overruns; a corrupt image becomes its placeholder.
+  Archive names also keep a file from taking a folder's name (`HR` beside `HR/Leave.md`), renaming the
+  clashing FOLDER segment when a parent is the file. Known gap: the render slot is held for the whole job,
+  database reads included, and the queue has no limit.
   Caps: 500 pages, 200 MB of images per export, 200 images per page, 2000 attachment lookups per export (the
   blob row is looked up before the permission check). Content that never reached the server is
   409 `content_not_on_server` for a page and skipped in a folder. Proofs: `tests/export.test.ts`,

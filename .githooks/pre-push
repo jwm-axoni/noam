@@ -2,6 +2,15 @@
 set -eu
 
 repository_root=$(git rev-parse --show-toplevel)
+# A fresh cloud or CI container has no gitleaks. There (and only there, or when
+# NOAM_SETUP_TOOLS=1 asks for it) install the pinned, checksummed release
+# rather than stopping. The scan itself always runs.
+case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH="$PATH:$HOME/.local/bin"; export PATH ;; esac
+if ! command -v gitleaks >/dev/null 2>&1 \
+  && { [ "${CLAUDE_CODE_REMOTE:-}" = "true" ] || [ "${NOAM_SETUP_TOOLS:-}" = "1" ]; } \
+  && [ -f "$repository_root/scripts/setup-cloud.sh" ]; then
+  sh "$repository_root/scripts/setup-cloud.sh" || true
+fi
 exec node "$repository_root/scripts/check-push.mjs" \
   --root "$repository_root" \
   --remote-name "$1" \

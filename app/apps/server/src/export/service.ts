@@ -102,12 +102,28 @@ class ArchiveNames {
     for (let i = 1; i < parts.length; i++) if (this.files.has(parts.slice(0, i).join("/"))) return true;
     return false;
   }
+  /** The first folder of `name` (as a prefix length) that is already a file, else 0. */
+  private fileAncestor(name: string): number {
+    const parts = name.toLowerCase().split("/");
+    for (let i = 1; i < parts.length; i++) if (this.files.has(parts.slice(0, i).join("/"))) return i;
+    return 0;
+  }
   claim(name: string): string {
-    let out = name;
+    // A folder of the path already taken as a file: rename THAT folder
+    // segment, since no suffix on the last segment can clear it.
+    let base = name;
+    for (let at = this.fileAncestor(base), n = 2; at > 0; at = this.fileAncestor(base), n++) {
+      if (n > 100_000) throw new Error("archive name space exhausted");
+      const parts = name.split("/");
+      parts[at - 1] = `${parts[at - 1]} (${n})`;
+      base = parts.join("/");
+    }
+    let out = base;
     for (let n = 2; this.clashes(out); n++) {
-      const slash = name.lastIndexOf("/");
-      const dot = name.lastIndexOf(".");
-      out = dot > slash + 1 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
+      if (n > 100_000) throw new Error("archive name space exhausted");
+      const slash = base.lastIndexOf("/");
+      const dot = base.lastIndexOf(".");
+      out = dot > slash + 1 ? `${base.slice(0, dot)} (${n})${base.slice(dot)}` : `${base} (${n})`;
     }
     const parts = out.toLowerCase().split("/");
     for (let i = 1; i < parts.length; i++) this.dirs.add(parts.slice(0, i).join("/"));

@@ -22,8 +22,9 @@ export function sniffImage(buf: Buffer): ImageInfo | null {
     for (let i = 8; i + 8 <= buf.length; ) {
       const len = buf.readUInt32BE(i);
       const type = buf.toString("latin1", i + 4, i + 8);
+      if (len > 0x7fffffff || i + 12 + len > buf.length) return null;
       if (type === "IHDR") {
-        if (i !== 8 || len < 8 || i + 16 > buf.length) return null;
+        if (i !== 8 || len !== 13) return null;
         headers++;
         width = buf.readUInt32BE(i + 8);
         height = buf.readUInt32BE(i + 12);
