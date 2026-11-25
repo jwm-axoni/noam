@@ -25,7 +25,7 @@ function classify(a: { readOnlyHint?: boolean; destructiveHint?: boolean } | und
 }
 
 describe("MCP tool inventory", () => {
-  it("exposes exactly these 19 tools, classified by their annotations", () => {
+  it("exposes exactly these 22 tools, classified by their annotations", () => {
     expect(Object.fromEntries(TOOLS.map((t) => [t.name, classify(t.annotations)]))).toEqual({
       list_vaults: "read",
       list_folders: "read",
@@ -49,8 +49,14 @@ describe("MCP tool inventory", () => {
       list_blocks: "read",
       edit_block: "write",
       anchor_block: "write",
+      // S4a factories: submit + inspect. Review is deliberately NOT a tool (a
+      // person approves, over HTTP). Submitting is a write that never touches
+      // a note: it enqueues a request row (idempotent with idempotencyKey).
+      list_factories: "read",
+      submit_factory_request: "write",
+      get_factory_request: "read",
     });
-    expect(TOOLS).toHaveLength(19);
+    expect(TOOLS).toHaveLength(22);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],

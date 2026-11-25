@@ -24,6 +24,7 @@ import { createMcpRoutes } from "./routes/mcp.js";
 import { createRepairRoutes } from "./routes/repair.js";
 import { createVersionRoutes } from "./routes/versions.js";
 import { createApprovalRoutes } from "./routes/approvals.js";
+import { createFactoryRoutes } from "./routes/factories.js";
 import { createBillingRoutes } from "./routes/billing.js";
 import { PolarBillingProvider } from "../billing/polar.js";
 import type { BillingProvider } from "../billing/provider.js";
@@ -141,6 +142,7 @@ function allowedOrigins(): string[] {
  *  - /api/notes/:id/versions, /api/vaults/:id/checkpoints → version history
  *  - /api/notes/:id/approvals → approve the live text at an expected revision (owner/admin)
  *  - /api/notes/:id/approval  → the note's approval status (any reader); ?content=1 adds the approved text
+ *  - /api/factories/... → factories: recipes, pins, the request queue, traces, review, eval cases
  *  - /api/shares → folder/file ACL management
  *  - /api/notes/:docId/public-link → mint/inspect/revoke a public note link
  *  - /p/:token → public read-only note page (no auth; token is the capability)
@@ -262,6 +264,10 @@ export function createApp(deps: AppDeps): Hono {
     }),
   );
   app.route("/api", createApprovalRoutes({ docWriter: deps.docWriter }));
+  app.route(
+    "/api",
+    createFactoryRoutes({ docWriter: deps.docWriter, onRegistryChanged: deps.onRegistryChanged }),
+  );
   app.route("/api", createRepairRoutes({ evictDoc: deps.evictDoc }));
   app.route("/api", createShareRoutes(deps));
   // Groups/departments + SCIM provisioning (migration 030). The SCIM surface

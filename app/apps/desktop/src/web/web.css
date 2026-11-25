@@ -144,7 +144,7 @@
 .web-message-card {
   display: grid;
   gap: var(--sp-4);
-  justify-items: center;
+  width: min(380px, 100%);
 }
 .web-message-card p {
   margin: 0;
@@ -155,7 +155,59 @@
   background: var(--bg-surface);
   color: var(--text-primary);
   text-align: left;
-  min-width: min(360px, 100%);
+}
+/* No vault at all: "Have a join code?" between the message and the account. */
+.web-join {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+}
+.web-join-title {
+  font-weight: 600;
+  font-size: 14px;
+}
+.web-join-row {
+  display: flex;
+  gap: 8px;
+}
+.web-join-input {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  box-sizing: border-box;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  /* 16px or iOS zooms the page when the field takes focus. */
+  font-size: 16px;
+  letter-spacing: 0.14em;
+}
+.web-join-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+/* Two classes: outranks `button.primary`'s pill shape and padding. */
+.web-join .web-join-submit {
+  flex: none;
+  height: 38px;
+  border-radius: var(--radius-md);
+  padding: 0 var(--sp-4);
+}
+.web-message-card .web-join-error {
+  color: var(--danger);
+  font-size: 12px;
+}
+.web-message-card .web-join-hint {
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1.35;
 }
 .web-main {
   position: relative;
