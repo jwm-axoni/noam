@@ -1,9 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Server } from "@hocuspocus/server";
+import * as Y from "yjs";
 import { createApp } from "../src/http/app.js";
 import { createDocWriter, revisionOf, type DocWriter } from "../src/mcp/doc-writer.js";
 import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
-import type { SyncContext } from "../src/sync/hocuspocus.js";
+import { createSyncServer, type SyncContext } from "../src/sync/hocuspocus.js";
+import { formatDocName } from "../src/sync/doc-name.js";
+import { loadDocState } from "../src/yjs/persistence.js";
 import { createFactoryWorker } from "../src/factory/worker.js";
 import { sweepPendingPublications } from "../src/factory/review.js";
 import { runEvalCases } from "../src/factory/eval.js";
@@ -914,6 +917,125 @@ describe("factory gates", () => {
     expect(await sweepPendingPublications({ docWriter }, { graceSeconds: 0 })).toBe(1);
     expect(await docWriter.readContent(f.vault, other.noteId)).toBe(draft.content);
     expect((await trace(f, other.requestId)).receipt.bodyWritten).toBe(true);
+  });
+
+  // ── publication into a note open live on this instance (fix round 3) ─────
+
+  /** A real sync server holding the note open (a direct connection, as an editor would). */
+  async function liveNote(vaultId: string, noteId: string) {
+    const server = createSyncServer(0, undefined, undefined, async () => {});
+    const name = formatDocName(vaultId, noteId);
+    const conn = await server.hocuspocus.openDirectConnection(name, {});
+    return {
+      server,
+      liveText: () => server.hocuspocus.documents.get(name)!.getText("content").toString(),
+      close: () => conn.disconnect(),
+    };
+  }
+
+  /** The note's text as a fresh load from doc_updates + doc_snapshots sees it. */
+  async function storedText(noteId: string): Promise<string> {
+    const state = await loadDocState(noteId);
+    const doc = new Y.Doc();
+    try {
+      if (state) Y.applyUpdate(doc, state);
+      return doc.getText("content").toString();
+    } finally {
+      doc.destroy();
+    }
+  }
+
+  it("into a note open live here, the receipt is published only once the body is stored", async () => {
+    const f = await fixture();
+    const { noteId, requestId, draft } = await pendingPublication(f);
+    const note = await liveNote(f.vault, noteId);
+    const blocker = await pool.connect();
+    try {
+      // Hold every append to doc_updates: Hocuspocus's onChange persist waits,
+      // and so does anything publication itself appends.
+      await blocker.query("BEGIN");
+      await blocker.query("LOCK TABLE doc_updates IN EXCLUSIVE MODE");
+      let settled = false;
+      const sweep = sweepPendingPublications({ docWriter: createDocWriter(note.server) }, { graceSeconds: 0 }).finally(
+        () => (settled = true),
+      );
+      const waiting = async () =>
+        (
+          await pool.query<{ n: number }>(
+            "SELECT count(*)::int AS n FROM pg_locks WHERE relation = 'doc_updates'::regclass AND NOT granted",
+          )
+        ).rows[0].n;
+      const deadline = Date.now() + 5000;
+      while (!settled && (await waiting()) < 2 && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
+      // The body is in the live doc but not in storage, so the receipt waits.
+      expect(note.liveText()).toBe(draft.content);
+      expect(await storedText(noteId)).toBe("");
+      expect(settled).toBe(false);
+      expect((await trace(f, requestId)).receipt.status).toBe("pending");
+      await blocker.query("COMMIT");
+      expect(await sweep).toBe(1);
+    } finally {
+      await blocker.query("ROLLBACK").catch(() => {});
+      blocker.release();
+      await note.close();
+    }
+    expect(await storedText(noteId)).toBe(draft.content);
+    expect((await trace(f, requestId)).receipt).toMatchObject({ status: "published", bodyWritten: true });
+  });
+
+  it("a failed persist on the live path leaves the receipt pending, and the sweep then publishes one copy", async () => {
+    const f = await fixture();
+    const { noteId, requestId, draft } = await pendingPublication(f);
+    const note = await liveNote(f.vault, noteId);
+    try {
+      const { rows: mark } = await pool.query<{ id: string | null }>(
+        "SELECT max(id)::text AS id FROM doc_updates WHERE doc_id = $1",
+        [noteId],
+      );
+      const failing = createDocWriter(note.server, undefined, undefined, async () => {
+        throw new Error("simulated persistence failure");
+      });
+      expect(await sweepPendingPublications({ docWriter: failing }, { graceSeconds: 0 })).toBe(0);
+      expect((await trace(f, requestId)).receipt.status).toBe("pending");
+      expect(note.liveText()).toBe(draft.content);
+      // The un-awaited onChange append is lost as well (the process died before
+      // it ran): drop whatever it wrote, so storage has no body at all.
+      const since = mark[0].id ?? "0";
+      const deadline = Date.now() + 5000;
+      for (;;) {
+        const { rowCount } = await pool.query("DELETE FROM doc_updates WHERE doc_id = $1 AND id > $2::bigint", [
+          noteId,
+          since,
+        ]);
+        if (rowCount || Date.now() > deadline) break;
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      expect(await storedText(noteId)).toBe("");
+
+      // The retry finds the body already in the live doc: it inserts nothing,
+      // stores what the live doc holds, and only then publishes.
+      expect(await sweepPendingPublications({ docWriter: createDocWriter(note.server) }, { graceSeconds: 0 })).toBe(1);
+      expect(note.liveText()).toBe(draft.content);
+      expect(await storedText(noteId)).toBe(draft.content);
+      expect((await trace(f, requestId)).receipt).toMatchObject({ status: "published", bodyWritten: true });
+      expect(await sweepPendingPublications({ docWriter: createDocWriter(note.server) }, { graceSeconds: 0 })).toBe(0);
+    } finally {
+      await note.close();
+    }
+  });
+
+  it("a failed persist on the detached path leaves the receipt pending, and the sweep then publishes one copy", async () => {
+    const f = await fixture();
+    const { noteId, requestId, draft } = await pendingPublication(f);
+    const failing = createDocWriter(serverWithNoLiveDocs(), undefined, undefined, async () => {
+      throw new Error("simulated persistence failure");
+    });
+    expect(await sweepPendingPublications({ docWriter: failing }, { graceSeconds: 0 })).toBe(0);
+    expect((await trace(f, requestId)).receipt.status).toBe("pending");
+    expect(await storedText(noteId)).toBe("");
+    expect(await sweepPendingPublications({ docWriter }, { graceSeconds: 0 })).toBe(1);
+    expect(await storedText(noteId)).toBe(draft.content);
+    expect((await trace(f, requestId)).receipt).toMatchObject({ status: "published", bodyWritten: true });
   });
 
   it("deleting a user who published a recipe keeps the recipe, minus attribution; other updates are refused", async () => {

@@ -244,7 +244,8 @@ export async function reviewRequest(
  * returns. Inside the lock the body is still written only into an EMPTY note,
  * which covers a crash after the write and before the transition. That check
  * and the insert run as one `editContent` plan under the doc writer's per-doc
- * lock, so a human edit cannot slip in between them and be overwritten; when
+ * lock, so a human edit cannot slip in between them and be overwritten, and it
+ * resolves only once the note's text is durably stored (`durable`); when
  * the note already held other text the receipt is published with
  * `body_written = false`.
  */
@@ -302,6 +303,10 @@ export async function finishPublication(
         return current.length === 0 && r.content.length > 0 ? [{ index: 0, deleteLength: 0, insert: r.content }] : [];
       },
       actor,
+      // Resolve only once the body is in doc_updates, on the live path too
+      // (there the persist is otherwise an un-awaited Hocuspocus hook): a
+      // failed or interrupted persist leaves the receipt pending for the sweep.
+      { durable: true },
     );
     // Did the draft land? Either this call inserted it, or an earlier try did
     // (and crashed before the receipt moved on). Otherwise the note already

@@ -513,6 +513,9 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   restricted; the trace reads attempts, sources, draft, review and receipt in one REPEATABLE READ
   snapshot. Publication's empty-note check and insert are one `editContent` plan under the doc
   writer's per-doc lock, and `factory_receipts.body_written` is false when a human edit landed first.
+  It passes `durable: true`, so when the note is open live on this instance the doc writer itself
+  appends what the live doc holds that `doc_updates` lacks before returning (Hocuspocus's `onChange`
+  persist is never awaited), and a receipt only turns `published` once the body is stored.
   The recipe immutability trigger lets through only the FK's `published_by -> NULL` (account delete).
   `GET …/:id/requests` shows every request's `inputs` to anyone who can view the factory, so
   submitters see each other's inputs (user text, not source text).
