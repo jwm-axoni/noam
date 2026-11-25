@@ -129,6 +129,26 @@ describe("VaultSyncEngine", () => {
     expect((hello.manifest as Record<string, string>).A).toBe("AQI=");
   });
 
+  it("hello carries the build's caps by default, or the ones it was given (the browser's presence-only)", async () => {
+    const sent = async (caps?: string[]) => {
+      let ws: FakeWs | null = null;
+      const engine = new VaultSyncEngine({
+        api: tokenApi(),
+        vaultId: "v1",
+        sink: new MemSink(),
+        ...(caps ? { caps } : {}),
+        wsFactory: () => (ws = new FakeWs()),
+      });
+      engine.start();
+      ws!.onopen?.(null);
+      await awaitHello(ws!);
+      engine.stop();
+      return ws!.helloText()!.caps;
+    };
+    expect(await sent()).toEqual(["voice"]);
+    expect(await sent(["presence-only"])).toEqual(["presence-only"]);
+  });
+
   it("announces presence right behind hello — before ready, so the sidebar dots don't wait out the backfill", async () => {
     const sink = new MemSink();
     let ws: FakeWs | null = null;

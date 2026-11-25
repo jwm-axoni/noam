@@ -758,6 +758,225 @@ try {
   const code = await call(pageA, "GET", "/api/orgs/join-code");
   check("invites: get the vault's join code (after making it active)", active.status === 200 && code.status === 200 && typeof code.json.code === "string" && code.json.code.length > 0, `set-active ${active.status}, join-code ${code.status}`);
 
+
+  // ---- W5b: the note drawer (Option B) ------------------------------------
+  const drawer = (pg) => pg.locator(".web-drawer");
+  const toggle = (pg, tab) => pg.locator(`.web-note-tools [data-drawer-toggle="${tab}"]`);
+  const activeTab = (pg) => pg.locator('.web-drawer [role="tab"][aria-selected="true"]').innerText();
+  const settle = (pg) => pg.waitForTimeout(600);
+
+  // Both people on the image note: the owner (A) and the writer (B, still open there).
+  await pageA.goto(imageUrl, { waitUntil: "load" });
+  await waitIn(pageA, "Notes from the planning session.");
+  if (new URL(pageB.url()).pathname !== new URL(imageUrl).pathname) {
+    await pageB.goto(imageUrl, { waitUntil: "load" });
+    await waitIn(pageB, "Notes from the planning session.");
+  }
+  const toolLabels = await pageA.locator(".web-note-head .web-note-tools button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
+  check(
+    "the note header shows the three drawer icons beside the title",
+    JSON.stringify(toolLabels) === JSON.stringify(["Version history", "Access", "People"]) && (await drawer(pageA).count()) === 0,
+    JSON.stringify(toolLabels),
+  );
+
+  // Access: the vault's mode and the open note, from the server.
+  await toggle(pageA, "access").click();
+  await drawer(pageA).waitFor({ timeout: 10000 });
+  await pageA.locator(".web-drawer .access-seg button.active, .web-drawer .access-seg button[aria-pressed='true']").first().waitFor({ timeout: 15000 });
+  const vaultMode = await pageA.locator(".web-drawer .access-seg button.active, .web-drawer .access-seg button[aria-pressed='true']").first().innerText();
+  const accessRows = await pageA.locator(".web-drawer .access-list .access-row").allInnerTexts();
+  check(
+    "Access icon opens the drawer on Access: Entire vault reads Shared, the vault's notes are listed",
+    (await activeTab(pageA)) === "Access" && /Shared/.test(vaultMode) && ["Onboarding checklist", "Welcome", "Whiteboard"].every((n) => accessRows.some((r) => r.includes(n))),
+    `mode ${JSON.stringify(vaultMode)}, rows ${JSON.stringify(accessRows)}`,
+  );
+  const guestRow = pageA.locator(".web-drawer .access-prow", { hasText: seed.guest.name });
+  await guestRow.waitFor({ timeout: 15000 });
+  const selectedRow = await pageA.locator(".web-drawer .access-list .access-row.sel").allInnerTexts();
+  check(
+    "…with the open note selected and its people listed (the guest's per-person Private shown)",
+    selectedRow.some((r) => r.includes("Whiteboard")) && (await guestRow.innerText()).includes("Private"),
+    `selected ${JSON.stringify(selectedRow)}, guest ${JSON.stringify(await guestRow.innerText())}`,
+  );
+  await settle(pageA); // the selection's own scroll first, then back to the top for the shot
+  await pageA.locator(".web-drawer-body").evaluate((el) => el.scrollTo({ top: 0 }));
+  await settle(pageA);
+  await pageA.screenshot({ path: join(SHOTS, "w5b-built-access.png") });
+
+  // The same icon closes it; the close button and Esc close it too.
+  await toggle(pageA, "access").click();
+  await drawer(pageA).waitFor({ state: "detached", timeout: 5000 });
+  check("clicking the Access icon again closes the drawer", (await drawer(pageA).count()) === 0);
+  await toggle(pageA, "people").click();
+  await drawer(pageA).waitFor({ timeout: 5000 });
+  await toggle(pageA, "history").click();
+  check(
+    "a second icon switches the one drawer to its tab (still one drawer)",
+    (await drawer(pageA).count()) === 1 && (await activeTab(pageA)) === "History",
+  );
+  await pageA.locator(".web-drawer .workspace-panel-close").click();
+  await drawer(pageA).waitFor({ state: "detached", timeout: 5000 });
+  check("the close button closes it", (await drawer(pageA).count()) === 0);
+
+  // Keyboard: focus an icon, Enter opens with focus on its tab, arrows move
+  // between tabs, Esc closes and gives focus back to the icon.
+  await toggle(pageA, "access").focus();
+  await pageA.keyboard.press("Enter");
+  await drawer(pageA).waitFor({ timeout: 5000 });
+  const focused = await pageA.evaluate(() => document.activeElement?.id ?? "");
+  await pageA.keyboard.press("ArrowRight");
+  const afterArrow = await activeTab(pageA);
+  await pageA.keyboard.press("Escape");
+  await drawer(pageA).waitFor({ state: "detached", timeout: 5000 });
+  const focusBack = await pageA.evaluate(() => document.activeElement?.getAttribute("data-drawer-toggle") ?? "");
+  check(
+    "keyboard: Enter on an icon opens it with focus on its tab, ArrowRight moves to People, Esc closes and refocuses People's icon",
+    focused === "web-drawer-tab-access" && afterArrow === "People" && focusBack === "people",
+    `focus ${focused}, after arrow ${afterArrow}, back on ${focusBack}`,
+  );
+
+  // People: the writer (online in this vault, on this note) and the join code.
+  await toggle(pageA, "people").click();
+  await drawer(pageA).waitFor({ timeout: 5000 });
+  const writerOnline = pageA.locator(`.web-drawer .presence-section[data-section="online"] .presence-peer[data-user-id="${seed.writer.userId}"]`);
+  await writerOnline.waitFor({ timeout: 20000 });
+  const writerInNote = pageA.locator(`.web-drawer .presence-section[data-section="note"] .presence-peer[data-user-id="${seed.writer.userId}"]`);
+  await writerInNote.waitFor({ timeout: 20000 });
+  check(
+    "People: the writer shows under Online now and In this note (vault presence over /vault-sync, presence only)",
+    (await writerOnline.innerText()).includes(seed.writer.name) && (await writerInNote.count()) === 1,
+  );
+  const joinCodeEl = pageA.locator(".web-drawer .join-code");
+  await joinCodeEl.waitFor({ timeout: 15000 });
+  const joinCode = (await joinCodeEl.innerText()).trim();
+  const memberNames = await pageA.locator(".web-drawer .member-list .member-name").allInnerTexts();
+  check(
+    "People: the Members section shows the vault's join code and its members",
+    joinCode.length > 0 && [seed.writer.name, seed.viewer.name, seed.guest.name].every((n) => memberNames.some((m) => m.includes(n))),
+    `code ${joinCode}, members ${JSON.stringify(memberNames)}`,
+  );
+  await pageA.locator(".web-drawer-body").evaluate((el) => el.scrollTo({ top: 0 }));
+  await settle(pageA);
+  await pageA.screenshot({ path: join(SHOTS, "w5b-built-people.png") });
+
+  // History, on the note with stored versions: listed, previewed over the
+  // note on hover, and restored with the component's own Revert.
+  await pageA.goto(welcomeUrl, { waitUntil: "load" });
+  await waitIn(pageA, "Welcome to the handbook (draft).");
+  await toggle(pageA, "history").click();
+  await drawer(pageA).waitFor({ timeout: 5000 });
+  const apiVersions = (await call(pageA, "GET", `/api/notes/${seed.versions.docId}/versions`)).json.versions;
+  const versionRows = pageA.locator(".web-drawer .version-list .version-row:not(.current-row)");
+  await pageA.waitForFunction((n) => document.querySelectorAll(".web-drawer .version-list .version-row:not(.current-row)").length === n, apiVersions.length, { timeout: 15000 });
+  check("History icon opens History: every stored version is listed", (await versionRows.count()) === apiVersions.length && apiVersions.length >= 2, `${await versionRows.count()} rows, ${apiVersions.length} versions`);
+  const fullIdx = apiVersions.findIndex((v) => v.id === seed.versions.ids[1]);
+  await versionRows.nth(fullIdx).hover();
+  await pageA.locator(".web-note .version-preview .cm-content").waitFor({ timeout: 10000 });
+  await pageA.waitForFunction(() => (document.querySelector(".web-note .version-preview .cm-content")?.textContent ?? "").includes("browse the rest at your own pace"), null, { timeout: 10000 });
+  const pill = await pageA.locator(".web-note .version-preview-pill").innerText();
+  check(
+    "hovering a version previews its text over the note, read-only, with the desktop's pill",
+    /Viewing version from .* read-only/.test(pill) &&
+      !((await pageA.locator(".web-note .editor-host .cm-content").textContent()) ?? "").includes("browse the rest at your own pace"),
+    pill,
+  );
+  await settle(pageA);
+  await pageA.screenshot({ path: join(SHOTS, "w5b-built-history.png") });
+  await versionRows.nth(fullIdx).locator(".version-revert").click();
+  await waitIn(pageA, "browse the rest at your own pace", 15000);
+  check("Revert in History restores that version into the live note", (await pageA.locator(".web-note .version-preview").count()) === 0);
+  await pageA.keyboard.press("Escape");
+  await drawer(pageA).waitFor({ state: "detached", timeout: 5000 });
+  check("Esc closes the drawer", (await drawer(pageA).count()) === 0);
+
+  // Change one access setting in the drawer: the guest (Private on the image
+  // note, by name) is set back to Inherited, and gains the note.
+  const G2 = await signedInContext("G2", seed.guest.email, seed.guest.password);
+  await G2.pg.waitForSelector(".web-tree .tree-row");
+  check("before: the guest's tree has no Whiteboard", !(await G2.pg.locator(".web-tree .tree-row").allInnerTexts()).includes("Whiteboard"));
+  await pageA.goto(imageUrl, { waitUntil: "load" });
+  await waitIn(pageA, "Notes from the planning session.");
+  await toggle(pageA, "access").click();
+  const guestRow2 = pageA.locator(".web-drawer .access-prow", { hasText: seed.guest.name });
+  await guestRow2.waitFor({ timeout: 15000 });
+  // Selecting the open note scrolls its controls into view, and a scroll
+  // dismisses an open menu (as on the desktop). Scroll events land a frame
+  // late, so the trigger is brought into view and left to settle first.
+  const guestTrigger = guestRow2.getByRole("button", { name: `Access for ${seed.guest.name}` });
+  await pageA.waitForTimeout(800);
+  await guestTrigger.scrollIntoViewIfNeeded();
+  await pageA.waitForTimeout(400);
+  await guestTrigger.click();
+  await pageA.getByRole("menuitemradio", { name: /Inherited/ }).click();
+  await pageA.waitForFunction(
+    (name) => [...document.querySelectorAll(".web-drawer .access-prow")].some((r) => r.textContent.includes(name) && r.textContent.includes("Inherited")),
+    seed.guest.name,
+    { timeout: 15000 },
+  );
+  const guestShares = await db.query(
+    "SELECT permission FROM shares WHERE resource_id = $1 AND principal_type = 'user' AND principal_id = $2",
+    [seed.imageNote.docId, seed.guest.userId],
+  );
+  check("in the drawer, the guest's access to the note is set to Inherited (their deny row is gone)", guestShares.rows.length === 0, JSON.stringify(guestShares.rows));
+  await G2.pg.reload({ waitUntil: "load" });
+  await G2.pg.waitForFunction(() => [...document.querySelectorAll(".web-tree .tree-row")].some((r) => r.textContent === "Whiteboard"), null, { timeout: 15000 });
+  await G2.pg.locator(".web-tree .tree-row", { hasText: "Whiteboard" }).click();
+  await waitIn(G2.pg, "Notes from the planning session.");
+  check("…and the guest now has the note: it is in their tree and opens with its text", true);
+  await G2.ctx.close();
+
+  // Join code from People: a brand-new user joins with it and lands in the vault.
+  const J = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2 });
+  const pageJ = await J.newPage();
+  watch(pageJ, "J");
+  await pageJ.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
+  const signUp = await call(pageJ, "POST", "/api/auth/sign-up/email", { email: "joiner@example.com", password: seed.password, name: "Sample Joiner" });
+  const joined = await call(pageJ, "POST", "/api/orgs/join", { code: joinCode });
+  check("a new user signs up and joins with the drawer's join code", signUp.status === 200 && joined.status === 200, `sign-up ${signUp.status}, join ${joined.status} ${JSON.stringify(joined.json)}`);
+  await pageJ.goto(`${ORIGIN}/`, { waitUntil: "load" });
+  await pageJ.waitForURL(/\/v\//, { timeout: 15000 });
+  await pageJ.waitForSelector(".web-tree .tree-row");
+  const joinerRows = await pageJ.locator(".web-tree .tree-row").allInnerTexts();
+  check(
+    "…and opens the vault on web with its notes",
+    (await pageJ.locator(".web-sidebar .vault-name").innerText()) === "Team Handbook" && joinerRows.includes("Welcome"),
+    JSON.stringify(joinerRows),
+  );
+  await J.close();
+
+  // Phone width: the drawer covers the note, full width.
+  const P = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await A_context().storageState() });
+  const pageP = await P.newPage();
+  watch(pageP, "P");
+  await pageP.goto(imageUrl, { waitUntil: "load" });
+  await waitIn(pageP, "Notes from the planning session.");
+  await toggle(pageP, "access").click();
+  await pageP.locator(".web-drawer .access-seg").first().waitFor({ timeout: 15000 });
+  const box = await drawer(pageP).boundingBox();
+  check("at 390 px the drawer covers the whole viewport", !!box && Math.round(box.x) === 0 && Math.round(box.width) === 390 && Math.round(box.height) === 844, JSON.stringify(box));
+  await settle(pageP);
+  await pageP.locator(".web-drawer-body").evaluate((el) => el.scrollTo({ top: 0 }));
+  await pageP.mouse.move(0, 0);
+  await settle(pageP);
+  await pageP.screenshot({ path: join(SHOTS, "w5b-built-phone.png") });
+  await P.close();
+
+  // Sign out from the drawer's footer: back to the sign-in card, and the old
+  // session cookie no longer works.
+  const oldCookie = (await A_context().cookies(ORIGIN)).map((c) => `${c.name}=${c.value}`).join("; ");
+  check("before sign-out the session cookie works (GET /api/vaults 200)", (await fetch(`${ORIGIN}/api/vaults`, { headers: { cookie: oldCookie } })).status === 200);
+  await toggle(pageA, "people").click();
+  await drawer(pageA).waitFor({ timeout: 5000 });
+  const footer = await pageA.locator(".web-drawer-foot").innerText();
+  await pageA.locator(".web-drawer-foot").getByRole("button", { name: "Sign out" }).click();
+  await pageA.waitForURL(`${ORIGIN}/sign-in`, { timeout: 15000 });
+  await pageA.getByRole("button", { name: "Sign in" }).waitFor({ timeout: 15000 });
+  check("Sign out in the drawer footer (which names the account) returns to the sign-in card", footer.includes("Sample Reader") && footer.includes(seed.email), JSON.stringify(footer));
+  const afterOut = await fetch(`${ORIGIN}/api/vaults`, { headers: { cookie: oldCookie } });
+  check("…and the old session cookie now gets 401 from the API", afterOut.status === 401, `status ${afterOut.status}`);
+  const keysAfterOut = await cacheKeys(pageA);
+  check("…and the browser's offline cache is empty", keysAfterOut.length === 0, JSON.stringify(keysAfterOut));
+
   await B.ctx.close();
   await C.ctx.close();
 
@@ -770,7 +989,7 @@ try {
   }
   console.log(`${results.filter((r) => r.ok).length}/${results.length} checks passed`);
   console.log(
-    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png", "w5-built-image.png"].map((f) => join(SHOTS, f)).join(" ")}`,
+    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png", "w5-built-image.png", "w5b-built-access.png", "w5b-built-history.png", "w5b-built-people.png", "w5b-built-phone.png"].map((f) => join(SHOTS, f)).join(" ")}`,
   );
 } catch (err) {
   console.error(err);

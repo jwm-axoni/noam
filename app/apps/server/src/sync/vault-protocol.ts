@@ -46,9 +46,20 @@ export interface HelloFrame {
    * feed a voice frame straight into `coldApply` as a bogus doc update. Releases
    * auto-update, so old clients stay in the field — the server must only send a
    * new binary frame type to a connection that asked for it.
+   *
+   * {@link CAP_PRESENCE_ONLY} is the one cap that NARROWS the feed instead.
    */
   caps?: string[];
 }
+
+/**
+ * A client that wants the vault channel for presence (and the control frames)
+ * only: no backfill, no live doc updates, no `ready.empty` probe. The browser
+ * build keeps no vault-wide CRDT copy — it syncs each open note over its own
+ * `/sync` socket — so without this every tab would download the whole vault's
+ * state on connect and then receive every keystroke in it, only to drop both.
+ */
+export const CAP_PRESENCE_ONLY = "presence-only";
 
 /** A teammate's live "who's viewing what" state, forwarded to every subscriber
  *  of the vault so the sidebar can show presence dots on notes/folders. `docId`

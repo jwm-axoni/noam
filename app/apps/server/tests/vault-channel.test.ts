@@ -636,3 +636,46 @@ describe("ready.empty (server-side-empty notes)", () => {
     expect(readyAt).toBeGreaterThan(lastBinary);
   });
 });
+
+describe("VaultChannel presence-only clients (the browser build)", () => {
+  it("sends no backfill, no live update and no empty probe, but still ready, presence and drop", async () => {
+    let set = new Set(["A", "B"]);
+    let probed = 0;
+    const { channel } = channelWith(
+      () => set,
+      async () => {
+        probed++;
+        return { empty: ["A"], truncated: false };
+      },
+    );
+    const web = new FakeWs();
+    const peer = new FakeWs();
+    channel.handleConnection(web as never);
+    channel.handleConnection(peer as never);
+    web.hello("good", {}, undefined, ["presence-only"]);
+    peer.hello("good");
+    await waitFor(() => web.controls().some((c) => c.t === "ready"));
+    await waitFor(() => peer.controls().some((c) => c.t === "ready"));
+
+    // The ordinary client still gets everything, so the cap narrows only its owner.
+    expect(peer.updates().map((u) => u.docId).sort()).toEqual(["A", "B"]);
+    expect(probed).toBe(1);
+    expect(web.updates()).toEqual([]);
+    expect(web.controls().find((c) => c.t === "ready")).toEqual({ t: "ready" });
+
+    const before = peer.updates().length;
+    await channel.publishDocUpdate("v1", "A", new Uint8Array([1]));
+    await waitFor(() => peer.updates().length > before);
+    expect(web.updates()).toEqual([]);
+
+    peer.presence("A");
+    await waitFor(() => web.controls().some((c) => c.t === "presence" && c.docId === "A"));
+
+    // A newly readable doc is not backfilled to it either; a lost one still drops.
+    set = new Set(["B", "C"]);
+    await channel.publishAclChanged("v1");
+    await waitFor(() => web.controls().some((c) => c.t === "drop"));
+    await waitFor(() => peer.updates().some((u) => u.docId === "C"));
+    expect(web.updates()).toEqual([]);
+  });
+});
