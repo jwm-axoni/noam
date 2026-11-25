@@ -4,7 +4,7 @@ import { EditorView, keymap } from "@codemirror/view";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
 import type { ApiClient } from "../lib/api";
-import { createEditorState, editableExtensions, readOnlyGuardedKeymap } from "../lib/editor";
+import { createEditorState, editableExtensions, presentationExtensions, readOnlyGuardedKeymap } from "../lib/editor";
 import { remoteCursors } from "../lib/editor/remoteCursors";
 import { editorMeasureStyle } from "../lib/editorMeasure";
 import { EDITOR_MEASURE_DEFAULT } from "../lib/prefs";
@@ -13,6 +13,7 @@ import { resolveRemoteIdentity, type Participant } from "../lib/presence/partici
 import type { DocSync } from "../lib/sync/syncManager";
 import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
+import { uploadWebAttachment, WebAssetIndex } from "./blobAssets";
 import { DocCacheBinding, docCacheKey, type DocCacheBackend } from "./docCache";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
 import {
@@ -103,6 +104,22 @@ export function LiveNote({
   const applyGrantRef = useRef(applyGrant);
   applyGrantRef.current = applyGrant;
 
+  // Images and attachments: embeds resolve through the vault's blob store
+  // (`GET /api/blobs/:id`, see `./blobAssets`), with the desktop's own image
+  // widget. When the blob list answers (or a re-list finds a just-pasted
+  // image), the current view's presentation is rebuilt so its embeds redraw.
+  const redrawEmbeds = useRef<() => void>(() => {});
+  const [assets, setAssets] = useState<WebAssetIndex | null>(null);
+  useEffect(() => {
+    const index = new WebAssetIndex({
+      list: () => api.listVaultBlobs(vaultId),
+      onChange: () => redrawEmbeds.current(),
+    });
+    setAssets(index);
+    void index.load();
+    return () => index.destroy();
+  }, [api, vaultId, docId]);
+
   // The doc, its cache entry and its provider: once per note.
   useEffect(() => {
     let disposed = false;
@@ -171,9 +188,13 @@ export function LiveNote({
   const shape = grant === "none" ? "none" : grantBound(grant) ? "bound" : "reading";
   useEffect(() => {
     const host = hostRef.current;
-    if (!host || !session || shape === "none") return;
+    if (!host || !session || !assets || shape === "none") return;
     const { text, sync, undo } = session;
+    // A fresh resolver per redraw: the HTML-embed widget compares resolvers
+    // (its `<img>` srcs are resolved when drawn), so a new one makes it redraw.
+    const resolver = () => (src: string) => assets.resolve(context.current.path, src);
     const links = {
+      resolveAsset: resolver(),
       getTitles: () => noteTitles(context.current.notes),
       onNavigate: (target: string) => {
         const hit = resolveWikilink(context.current.notes, target);
@@ -187,6 +208,16 @@ export function LiveNote({
       },
     };
 
+    const presentation = new Compartment();
+    let current: EditorView | null = null;
+    redrawEmbeds.current = () => {
+      if (!current) return;
+      const mode = shape === "bound" ? "live" : "reading";
+      current.dispatch({
+        effects: presentation.reconfigure(presentationExtensions(mode, { ...links, resolveAsset: resolver() })),
+      });
+    };
+
     if (shape === "bound") {
       const awareness = sync.awareness;
       const editable = new Compartment();
@@ -195,7 +226,10 @@ export function LiveNote({
           doc: text.toString(),
           collab: true,
           ...links,
-          viewMode: { mode: "live", compartment: new Compartment() },
+          // Paste / drop an image: the desktop's paste path, uploading to the
+          // vault's blob store instead of writing to disk.
+          saveAttachment: (bytes, ext) => uploadWebAttachment(api, vaultId, bytes, ext),
+          viewMode: { mode: "live", compartment: presentation },
           extraExtensions: [
             yCollab(text, awareness, { undoManager: undo }),
             remoteCursors(text, awareness, (u) => resolveRemoteIdentity(context.current.participants, u)),
@@ -211,7 +245,10 @@ export function LiveNote({
         parent: host,
       });
       liveView.current = { view, editable };
+      current = view;
       return () => {
+        current = null;
+        redrawEmbeds.current = () => {};
         liveView.current = null;
         view.destroy();
         // No caret left behind for peers once this view is gone (a downgrade).
@@ -224,10 +261,11 @@ export function LiveNote({
         doc: text.toString(),
         collab: false,
         ...links,
-        viewMode: { mode: "reading", compartment: new Compartment() },
+        viewMode: { mode: "reading", compartment: presentation },
       }),
       parent: host,
     });
+    current = view;
     const render = () => {
       const next = text.toString();
       if (next === view.state.doc.toString()) return;
@@ -237,10 +275,12 @@ export function LiveNote({
     };
     text.observe(render);
     return () => {
+      current = null;
+      redrawEmbeds.current = () => {};
       text.unobserve(render);
       view.destroy();
     };
-  }, [session, shape]);
+  }, [session, shape, assets, api, vaultId]);
 
   return (
     <div

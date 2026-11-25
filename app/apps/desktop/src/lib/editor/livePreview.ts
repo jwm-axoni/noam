@@ -162,7 +162,12 @@ class HtmlEmbedWidget extends WidgetType {
     super();
   }
   eq(other: HtmlEmbedWidget) {
-    return other.html === this.html;
+    // The resolver is part of the rendering: its `<img>` srcs are resolved at
+    // `toDOM` time. A host whose assets resolve asynchronously (the browser
+    // build's blob index) hands in a NEW resolver once they arrive, and the
+    // embed must redraw then. The desktop keeps one resolver per view, so this
+    // never invalidates there.
+    return other.html === this.html && other.resolveAsset === this.resolveAsset;
   }
   toDOM() {
     const el = document.createElement("div");

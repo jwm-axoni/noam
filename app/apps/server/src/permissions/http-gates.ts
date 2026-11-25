@@ -20,6 +20,78 @@ function likeEscape(s: string): string {
   return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+/** One encoder, guarded: a lone surrogate cannot be encoded, and the raw
+ *  needle still matches it. */
+function tryEncode(path: string, encode: (p: string) => string): string {
+  try {
+    return encode(path);
+  } catch {
+    return path;
+  }
+}
+
+/**
+ * The spellings an embed of `path` may use: raw (`attachments/My Pic.png`),
+ * `encodeURI` (`attachments/My%20Pic.png`) and `encodeURIComponent` per segment
+ * (`attachments/Q%232.png` for `attachments/Q#2.png`; `encodeURI` leaves `#`,
+ * `?`, `(` and `)` alone, and per-segment is what the web paste writes). Mixed
+ * spellings (one character encoded, another raw) are a known gap: note text is
+ * never decoded.
+ */
+function spellings(path: string): string[] {
+  return [
+    path,
+    tryEncode(path, encodeURI),
+    tryEncode(path, (p) => p.split("/").map(encodeURIComponent).join("/")),
+  ];
+}
+
+/** How many needles each path gets: one per spelling. */
+const NEEDLES = 3;
+
+/**
+ * The LIKE needles for each path, one array per spelling (parallel to `paths`),
+ * each escaped. A spelling equal to an earlier one of the same path is `null`:
+ * deduped without changing the arity, since `LIKE '%' || NULL || '%'` is NULL
+ * and drops out of the OR.
+ */
+function referenceNeedles(paths: string[]): (string | null)[][] {
+  const columns: (string | null)[][] = Array.from({ length: NEEDLES }, () => []);
+  for (const path of paths) {
+    const seen = new Set<string>();
+    spellings(path).forEach((spelling, k) => {
+      columns[k].push(seen.has(spelling) ? null : likeEscape(spelling));
+      seen.add(spelling);
+    });
+  }
+  return columns;
+}
+
+/**
+ * "Does note-index row `alias` embed the path whose needles are `needles`?"
+ * Any spelling counts (see {@link spellings}). Still a substring test: a prose
+ * mention counts as an embed (known, by design).
+ *
+ * The two sides differ in case on purpose. WITHHOLD (`ILIKE`): a hidden note
+ * writing `Attachments/BOARD.png` still withholds `attachments/board.png`,
+ * because withholding more is the safe direction. GRANT (`LIKE`): a readable
+ * note's `board.png` grants `attachments/board.png` only, never an
+ * `attachments/Board.png` that only a hidden note embeds.
+ */
+function embedsSql(alias: string, needles: string[], side: "grant" | "withhold"): string {
+  const op = side === "grant" ? "LIKE" : "ILIKE";
+  return `(${needles
+    .map((n) => `${alias}.content ${op} '%' || ${n} || '%' ESCAPE '\\'`)
+    .join("\n          OR ")})`;
+}
+
+/** `$a::text[], $b::text[], ...` for an unnest of the needle columns. */
+const needleParams = (first: number) =>
+  Array.from({ length: NEEDLES }, (_, k) => `$${first + k}::text[]`).join(", ");
+const needleCols = Array.from({ length: NEEDLES }, (_, k) => `n${k}`);
+const unnestNeedles = needleCols.map((c) => `p.${c}`);
+const singleNeedles = (first: number) => Array.from({ length: NEEDLES }, (_, k) => `$${first + k}`);
+
 /**
  * Authorization gates for the session-authenticated HTTP registry/blob routes.
  *
@@ -108,6 +180,24 @@ export async function canEditFolder(
 }
 
 /**
+ * Does any note of vault `vaultId` (readable to anyone or not) embed `relPath`?
+ * The same predicate as the read gates, so "referenced" means one thing.
+ */
+export async function isEmbeddedInVault(
+  vaultId: string,
+  relPath: string,
+  db: Queryable = defaultPool,
+): Promise<boolean> {
+  const { rows } = await db.query(
+    `SELECT 1 FROM note_index ni
+      WHERE ni.vault_id = $1 AND ${embedsSql("ni", singleNeedles(2), "withhold")}
+      LIMIT 1`,
+    [vaultId, ...referenceNeedles([relPath]).map((n) => n[0])],
+  );
+  return rows.length > 0;
+}
+
+/**
  * May `userId` read attachment blob `relPath` in vault `vaultId`?
  *
  * Attachments have no per-blob ACL row, so their access derives from the notes
@@ -121,6 +211,10 @@ export async function canEditFolder(
  * Best-effort by design: the reference check reads `note_index.content`, so a
  * just-embedded attachment becomes fetchable to other readers once its note is
  * indexed (attachment sync is already eventually-consistent).
+ *
+ * Vault-wide read is not a blanket pass: an item set Private, or hidden from
+ * this one person, still hides what only that item embeds (see
+ * {@link withheldFromVaultWide}).
  */
 export async function canReadAttachment(
   userId: string,
@@ -130,24 +224,80 @@ export async function canReadAttachment(
 ): Promise<boolean> {
   const access = await vaultAccess(db, userId, vaultId);
   if (!access) return false; // unknown vault or not a member
-  if (access.vaultWide) return true; // owner/admin or vault-wide grant
+  if (access.vaultWide) {
+    // Owner/admin or vault-wide grant: everything, orphans included, except
+    // what only a note withheld from this person embeds.
+    if (!relPath) return true;
+    const withheld = await withheldFromVaultWide(userId, vaultId, [relPath], db);
+    return !withheld.has(relPath);
+  }
   if (!relPath) return false; // legacy blob w/o a path — no readable note to tie it to
 
   const readable = await listReadableDocsInVault(userId, vaultId, db);
   if (readable.size === 0) return false;
   const { rows } = await db.query<{ ok: number }>(
-    `SELECT 1 AS ok FROM note_index
-      WHERE vault_id = $1 AND doc_id = ANY($2::text[])
-        AND content LIKE '%' || $3 || '%' ESCAPE '\\'
+    `SELECT 1 AS ok FROM note_index ni
+      WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
+        AND ${embedsSql("ni", singleNeedles(3), "grant")}
       LIMIT 1`,
-    [vaultId, [...readable], likeEscape(relPath)],
+    [vaultId, [...readable], ...referenceNeedles([relPath]).map((n) => n[0])],
   );
   return rows.length > 0;
 }
 
 /**
+ * The attachment paths a VAULT-WIDE reader must not see: those embedded by a
+ * live note the reader cannot read (an item set Private, a folder or note
+ * hidden from this person) and by no note they can.
+ *
+ * Without it, "vault-wide" read meant every blob in the vault, so hiding one
+ * note from a teammate in a Shared vault still listed its images by name and
+ * size and served their bytes. Orphans (embedded by no note) stay visible, as
+ * before, so a vault-wide reader's attachment sync keeps mirroring them.
+ *
+ * Cheap in the common case: when the readable set covers every live doc of the
+ * vault there is nothing withheld and no `note_index` query runs.
+ */
+async function withheldFromVaultWide(
+  userId: string,
+  vaultId: string,
+  paths: string[],
+  db: Queryable,
+): Promise<Set<string>> {
+  if (paths.length === 0) return new Set();
+  const readable = await listReadableDocsInVault(userId, vaultId, db);
+  const { rows: live } = await db.query<{ id: string }>(
+    `SELECT id FROM notes WHERE vault_id = $1 AND deleted_at IS NULL
+     UNION
+     SELECT id FROM files WHERE vault_id = $1`,
+    [vaultId],
+  );
+  const hidden = live.map((r) => r.id).filter((id) => !readable.has(id));
+  if (hidden.length === 0) return new Set();
+  const { rows } = await db.query<{ rel_path: string }>(
+    `SELECT p.rel_path
+       FROM unnest($4::text[], ${needleParams(5)}) AS p(rel_path, ${needleCols.join(", ")})
+      WHERE EXISTS (
+        SELECT 1 FROM note_index ni
+         WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
+           AND ${embedsSql("ni", unnestNeedles, "withhold")}
+      )
+        AND NOT EXISTS (
+        -- The rescue ("a note they CAN read embeds it too") is a grant, so it
+        -- matches case-sensitively, like the scoped read gates.
+        SELECT 1 FROM note_index ni
+         WHERE ni.vault_id = $1 AND ni.doc_id = ANY($3::text[])
+           AND ${embedsSql("ni", unnestNeedles, "grant")}
+      )`,
+    [vaultId, hidden, [...readable], paths, ...referenceNeedles(paths)],
+  );
+  return new Set(rows.map((r) => r.rel_path));
+}
+
+/**
  * Filter a vault's blob list to the ones `userId` may read (see
- * {@link canReadAttachment}). Vault-wide readers get everything; a scoped
+ * {@link canReadAttachment}). Vault-wide readers get everything but what only a
+ * note withheld from them embeds (see {@link withheldFromVaultWide}); a scoped
  * member gets only blobs referenced by a note they can read.
  *
  * The reference test runs in Postgres, one `LIKE` per (path, readable note),
@@ -164,7 +314,11 @@ export async function filterReadableBlobs<T extends { rel_path: string | null }>
 ): Promise<T[]> {
   const access = await vaultAccess(db, userId, vaultId);
   if (!access) return [];
-  if (access.vaultWide) return blobs;
+  if (access.vaultWide) {
+    const paths = [...new Set(blobs.map((b) => b.rel_path).filter((p): p is string => !!p))];
+    const withheld = await withheldFromVaultWide(userId, vaultId, paths, db);
+    return withheld.size === 0 ? blobs : blobs.filter((b) => !b.rel_path || !withheld.has(b.rel_path));
+  }
 
   const readable = await listReadableDocsInVault(userId, vaultId, db);
   if (readable.size === 0) return [];
@@ -173,17 +327,17 @@ export async function filterReadableBlobs<T extends { rel_path: string | null }>
   const paths = [...new Set(blobs.map((b) => b.rel_path).filter((p): p is string => !!p))];
   if (paths.length === 0) return [];
 
-  // Two parallel arrays, not one: the escaped form is what LIKE matches, the raw
-  // form is what maps the answer back onto the blob rows.
+  // Parallel arrays, not one: the escaped spellings are what LIKE matches, the
+  // raw path is what maps the answer back onto the blob rows.
   const { rows } = await db.query<{ rel_path: string }>(
     `SELECT p.rel_path
-       FROM unnest($3::text[], $4::text[]) AS p(rel_path, needle)
+       FROM unnest($3::text[], ${needleParams(4)}) AS p(rel_path, ${needleCols.join(", ")})
       WHERE EXISTS (
         SELECT 1 FROM note_index ni
          WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-           AND ni.content LIKE '%' || p.needle || '%' ESCAPE '\\'
+           AND ${embedsSql("ni", unnestNeedles, "grant")}
       )`,
-    [vaultId, [...readable], paths, paths.map(likeEscape)],
+    [vaultId, [...readable], paths, ...referenceNeedles(paths)],
   );
   const referenced = new Set(rows.map((r) => r.rel_path));
   return blobs.filter((b) => !!b.rel_path && referenced.has(b.rel_path));

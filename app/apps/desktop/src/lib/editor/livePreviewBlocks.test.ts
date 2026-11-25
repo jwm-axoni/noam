@@ -112,3 +112,49 @@ describe("livePreview block widgets (real EditorView)", () => {
     view.destroy();
   });
 });
+
+// W5 fix: an HTML embed's `<img>` src is resolved when the widget is drawn. The
+// browser build learns its blob ids asynchronously and then reconfigures the
+// presentation with a NEW resolver; the widget must redraw for it. A host that
+// keeps one resolver (the desktop) keeps the widget's DOM.
+describe("HTML embed widgets and the asset resolver", () => {
+  async function mountWith(resolveAsset: (src: string) => string) {
+    const { Compartment } = await import("@codemirror/state");
+    const { presentationExtensions } = await import("./index");
+    const compartment = new Compartment();
+    const parent = document.createElement("div");
+    document.body.appendChild(parent);
+    const opts = { getTitles: () => [], onNavigate: () => {} };
+    const view = new EditorView({
+      state: createEditorState({
+        doc: ["Before.", "", '<div><img src="/attachments/board.png" alt="Board"></div>', "", "After."].join("\n"),
+        ...opts,
+        resolveAsset,
+        viewMode: { mode: "live", compartment },
+      } as never),
+      parent,
+    });
+    const reconfigure = (next: (src: string) => string) =>
+      view.dispatch({ effects: compartment.reconfigure(presentationExtensions("live", { ...opts, resolveAsset: next })) });
+    return { view, reconfigure };
+  }
+  const imgSrc = (view: EditorView) => view.dom.querySelector(".cm-md-html img")?.getAttribute("src");
+
+  it("redraws with a new resolver (the web's blob list arriving)", async () => {
+    const { view, reconfigure } = await mountWith(() => "");
+    expect(imgSrc(view)).toBe("");
+    reconfigure((src) => (src === "/attachments/board.png" ? "/api/blobs/b-1" : ""));
+    expect(imgSrc(view)).toBe("/api/blobs/b-1");
+    view.destroy();
+  });
+
+  it("keeps the embed's DOM when the same resolver is passed again (the desktop path)", async () => {
+    const resolve = (src: string) => `asset://localhost/vault${src}`;
+    const { view, reconfigure } = await mountWith(resolve);
+    const before = view.dom.querySelector(".cm-md-html");
+    expect(imgSrc(view)).toBe("asset://localhost/vault/attachments/board.png");
+    reconfigure(resolve);
+    expect(view.dom.querySelector(".cm-md-html")).toBe(before);
+    view.destroy();
+  });
+});

@@ -6,6 +6,7 @@ import { pool } from "../src/db/pool.js";
 import { resetDb } from "./helpers/db.js";
 import { authHeaders, signUp } from "./helpers/auth.js";
 import {
+  seedDeny,
   seedMember,
   seedNote,
   seedOrg,
@@ -141,6 +142,57 @@ describe("attachment blob store (spec 02 §2/§5A)", () => {
     expect(blobs).toHaveLength(1);
   });
 
+  it("gives a deduped legacy row with no attachments/ path the uploaded one", async () => {
+    const owner = await signUp("owner@blob-adopt.example.com");
+    const org = await seedOrg("Sample", "sample-blob-adopt");
+    await seedMember(org, owner.userId, "owner");
+    const vault = await seedVault(org);
+    await seedVaultGrant(org, "edit");
+    type Meta = { id: string; relPath: string | null; filename: string | null; deduped: boolean };
+    const relOf = async (id: string) => {
+      const { blobs } = (await (await listBlobs(owner.token, vault)).json()) as { blobs: Meta[] };
+      return blobs.find((b) => b.id === id)?.relPath;
+    };
+
+    // No path at all (a legacy upload): the row takes the uploaded path, so the
+    // embed the web client writes names a path the server has.
+    const noPath = new Uint8Array([7, 7, 7]);
+    const legacy = (await (await uploadBlob(owner.token, vault, noPath)).json()) as Meta;
+    expect(legacy.relPath).toBeNull();
+    const hit = (await (
+      await uploadBlob(owner.token, vault, noPath, { relPath: "attachments/abc.png", fileName: "abc.png" })
+    ).json()) as Meta;
+    expect(hit).toMatchObject({ id: legacy.id, deduped: true, relPath: "attachments/abc.png", filename: "abc.png" });
+    expect(await relOf(legacy.id)).toBe("attachments/abc.png");
+
+    // Outside attachments/ and embedded by no note: moved too.
+    const stray = new Uint8Array([8, 8, 8]);
+    const s = (await (await uploadBlob(owner.token, vault, stray, { relPath: "images/stray.png" })).json()) as Meta;
+    const sHit = (await (await uploadBlob(owner.token, vault, stray, { relPath: "attachments/stray.png" })).json()) as Meta;
+    expect(sHit.relPath).toBe("attachments/stray.png");
+    expect(await relOf(s.id)).toBe("attachments/stray.png");
+
+    // Outside attachments/ but a note embeds it: never moved under that note.
+    const used = new Uint8Array([9, 9, 9]);
+    const u = (await (await uploadBlob(owner.token, vault, used, { relPath: "images/used.png" })).json()) as Meta;
+    const note = await seedNote(vault, null, "Uses.md", owner.userId);
+    await indexNote(note, vault, "![](images/used.png)");
+    const uHit = (await (await uploadBlob(owner.token, vault, used, { relPath: "attachments/used.png" })).json()) as Meta;
+    expect(uHit).toMatchObject({ id: u.id, deduped: true, relPath: "images/used.png" });
+
+    // Already under attachments/: kept, whatever path the second upload names.
+    const kept = new Uint8Array([6, 6, 6]);
+    const k = (await (await uploadBlob(owner.token, vault, kept, { relPath: "attachments/first.png" })).json()) as Meta;
+    const kHit = (await (await uploadBlob(owner.token, vault, kept, { relPath: "attachments/second.png" })).json()) as Meta;
+    expect(kHit).toMatchObject({ id: k.id, relPath: "attachments/first.png" });
+
+    // A path another blob of the vault already holds: not taken twice.
+    const clash = new Uint8Array([5, 5, 5]);
+    const c = (await (await uploadBlob(owner.token, vault, clash)).json()) as Meta;
+    const cHit = (await (await uploadBlob(owner.token, vault, clash, { relPath: "attachments/FIRST.png" })).json()) as Meta;
+    expect(cHit).toMatchObject({ id: c.id, relPath: null });
+  });
+
   it("rejects a non-member with 403 (upload, list, and download)", async () => {
     const owner = await signUp("owner@blob3.com");
     const org = await seedOrg("Acme", "acme-blob3");
@@ -213,5 +265,43 @@ describe("attachment blob store (spec 02 §2/§5A)", () => {
       blobs: Array<{ relPath: string | null }>;
     };
     expect(memberList.blobs.map((b) => b.relPath)).toEqual(["attachments/mine.png"]);
+  });
+  // W5: a Shared vault makes every member a vault-wide reader; a note hidden
+  // from one of them must take its attachments with it (name, size, bytes).
+  it("hides a hidden note's attachment from a vault-wide member (list + download)", async () => {
+    const owner = await signUp("owner@blob6.com");
+    const org = await seedOrg("Acme", "acme-blob6");
+    await seedMember(org, owner.userId, "owner");
+    const vault = await seedVault(org);
+    await seedVaultGrant(org, "edit");
+    const member = await signUp("member@blob6.com");
+    await seedMember(org, member.userId, "member");
+
+    const hiddenNote = await seedNote(vault, null, "Hidden.md", owner.userId);
+    await indexNote(hiddenNote, vault, "see ![x](/attachments/hidden.png)");
+    await seedDeny(org, "file", hiddenNote, member.userId);
+    const openNote = await seedNote(vault, null, "Open.md", owner.userId);
+    await indexNote(openNote, vault, "see ![y](/attachments/open.png)");
+
+    const hiddenBlob = (await (
+      await uploadBlob(owner.token, vault, new Uint8Array([7, 7, 7]), { relPath: "attachments/hidden.png" })
+    ).json()) as { id: string };
+    const openBlob = (await (
+      await uploadBlob(owner.token, vault, new Uint8Array([8, 8]), { relPath: "attachments/open.png" })
+    ).json()) as { id: string };
+
+    const hiddenRes = await downloadBlob(member.token, hiddenBlob.id);
+    expect(hiddenRes.status).toBe(403);
+    expect(await hiddenRes.text()).not.toContain("hidden.png");
+    expect((await downloadBlob(member.token, openBlob.id)).status).toBe(200);
+    const memberList = (await (await listBlobs(member.token, vault)).json()) as {
+      blobs: Array<{ relPath: string | null }>;
+    };
+    expect(memberList.blobs.map((b) => b.relPath)).toEqual(["attachments/open.png"]);
+
+    // The owner still reads both.
+    expect((await downloadBlob(owner.token, hiddenBlob.id)).status).toBe(200);
+    const ownerList = (await (await listBlobs(owner.token, vault)).json()) as { blobs: unknown[] };
+    expect(ownerList.blobs).toHaveLength(2);
   });
 });

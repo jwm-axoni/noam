@@ -59,6 +59,27 @@ export async function saveAttachment(
   ext: string,
   expectedEpoch?: VaultEpoch,
 ): Promise<string> {
+  const prepared = await prepareAttachment(bytes, ext);
+  await ipc.writeBinaryFile(prepared.relPath, prepared.bytes, expectedEpoch);
+  return `/${prepared.relPath}`;
+}
+
+/** Bytes ready to store, and the vault-relative path they are stored under. */
+export interface PreparedAttachment {
+  bytes: Uint8Array;
+  ext: string;
+  /** `attachments/<hash>.<ext>` (no leading slash). */
+  relPath: string;
+}
+
+/**
+ * The storage-independent half of {@link saveAttachment}: transcode a
+ * non-portable image to PNG and name the bytes by their content hash. The
+ * desktop writes the result under the vault folder; the browser build uploads
+ * it to the vault's blob store (`web/blobAssets.ts`), so both name a pasted
+ * image the same way and it syncs to the other the same way.
+ */
+export async function prepareAttachment(bytes: Uint8Array, ext: string): Promise<PreparedAttachment> {
   // Non-portable image formats (HEIC/TIFF) → PNG so they render everywhere. If
   // the decode fails, fall back to storing the original untouched.
   const sourceMime = TRANSCODE_TO_PNG[ext.toLowerCase()];
@@ -70,14 +91,17 @@ export async function saveAttachment(
       console.warn(`transcode ${ext}→png failed; keeping original`, e);
     }
   }
+  return { bytes, ext, relPath: await attachmentRelPath(bytes, ext) };
+}
+
+/** `attachments/<first 8 bytes of sha256, hex>.<ext>`: identical bytes, one file. */
+export async function attachmentRelPath(bytes: Uint8Array, ext: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   const hash = Array.from(new Uint8Array(digest))
     .slice(0, 8)
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("");
-  const rel = `attachments/${hash}.${ext}`;
-  await ipc.writeBinaryFile(rel, bytes, expectedEpoch);
-  return `/${rel}`;
+  return `attachments/${hash}.${ext}`;
 }
 
 /**
