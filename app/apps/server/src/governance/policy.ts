@@ -48,7 +48,7 @@ export interface GovernancePolicy {
   feedRecipients: FeedRecipient[];
   aiStaleMode: AiStaleMode;
   /**
-   * Per note type verification rules (migration 042, `verification.ts`). On a
+   * Per note type verification rules (migration 043, `verification.ts`). On a
    * PUT, leaving it out keeps the stored type rules; a read always fills it.
    */
   types?: TypeRule[];

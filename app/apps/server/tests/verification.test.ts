@@ -329,4 +329,51 @@ describe("verification rules", () => {
     const back = await call(token, "search_notes", { vaultId: f.vault, query: "pricing" });
     expect(JSON.stringify(back.data)).toContain(doc);
   });
+
+  it("a named verifier who retires a note can restore it", async () => {
+    const f = await fixture();
+    const doc = await seedNote(f.vault, null, "old2.md", f.author.userId);
+    await body(doc, "# Old\n");
+    await setPolicy(f.admin, f.org, policy({ default: { reviewIntervalDays: 30, reviewer: { kind: "owner" } } }));
+    const set = await req(f.admin, "PUT", `/notes/${doc}/verification`, {
+      rule: { mode: "recurring", reviewIntervalDays: 30, verifiers: [{ kind: "user", id: f.verifier.userId }] },
+    });
+    expect(set.status, JSON.stringify(set.body)).toBe(200);
+    const retired = await req(f.verifier, "POST", `/notes/${doc}/lifecycle`, { action: "obsolete" });
+    expect(retired.status, JSON.stringify(retired.body)).toBe(200);
+    expect(retired.body.canRetire).toBe(true);
+    const back = await req(f.verifier, "POST", `/notes/${doc}/lifecycle`, { action: "restore" });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+    expect(back.body.lifecycle).toBeNull();
+  });
+
+  it("an author can neither clear nor loosen a page rule an admin set", async () => {
+    const f = await fixture();
+    const doc = await seedNote(f.vault, null, "locked.md", f.author.userId);
+    await body(doc, "# Locked\n");
+    await setPolicy(f.admin, f.org, policy());
+    const v = [{ kind: "user", id: f.verifier.userId }];
+    expect(
+      (await req(f.admin, "PUT", `/notes/${doc}/verification`, { rule: { mode: "approval", reviewIntervalDays: 7, verifiers: v } }))
+        .status,
+    ).toBe(200);
+    expect((await req(f.author, "PUT", `/notes/${doc}/verification`, { rule: null })).status).toBe(403);
+    expect(
+      (await req(f.author, "PUT", `/notes/${doc}/verification`, { rule: { mode: "recurring", reviewIntervalDays: 3650, verifiers: [] } }))
+        .status,
+    ).toBe(403);
+    expect(
+      (await req(f.author, "PUT", `/notes/${doc}/verification`, { rule: { mode: "approval", reviewIntervalDays: 30, verifiers: [] } }))
+        .status,
+    ).toBe(403);
+    // Tightening is allowed, and the admin's verifiers and lock stay.
+    const tighter = await req(f.author, "PUT", `/notes/${doc}/verification`, {
+      rule: { mode: "approval", reviewIntervalDays: 3, verifiers: [] },
+    });
+    expect(tighter.status, JSON.stringify(tighter.body)).toBe(200);
+    expect(tighter.body.pageRule).toMatchObject({ mode: "approval", reviewIntervalDays: 3, verifiers: v });
+    expect((await req(f.author, "PUT", `/notes/${doc}/verification`, { rule: null })).status).toBe(403);
+    // The admin can still clear it.
+    expect((await req(f.admin, "PUT", `/notes/${doc}/verification`, { rule: null })).status).toBe(200);
+  });
 });

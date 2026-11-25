@@ -17,7 +17,7 @@ import { freshnessOf } from "./sweep.js";
  *
  * An org with no governance policy is untouched: no field, no filtering.
  *
- * Obsolete notes (migration 042, `note_lifecycle`) leave search/query results
+ * Obsolete notes (migration 043, `note_lifecycle`) leave search/query results
  * in EVERY mode of a governed org, and `freshness.lifecycle` says so on a
  * direct read_note (which still answers: the note exists and is readable).
  */

@@ -422,13 +422,34 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       return c.json({ error: "Body must be { rule: {...} | null }", code: "invalid_rule" }, 400);
     }
     try {
-      const rule = body.rule === null ? null : parseRule(body.rule, "rule");
-      if (rule && !g.isAdmin) {
-        const refusal = nonAdminRuleRefusal(rule, await inheritedRule(g.note.organization_id, g.docId));
-        if (refusal) return c.json({ error: refusal, code: "not_allowed" }, 403);
+      let rule = body.rule === null ? null : parseRule(body.rule, "rule");
+      let adminSet = g.isAdmin;
+      if (!g.isAdmin) {
+        // The author may only tighten: against what the page inherits AND
+        // against a rule an owner/admin put on the page, which they can
+        // neither clear nor loosen, and whose named verifiers stay.
+        const existing = await readPageRule(g.docId);
+        const locked = existing?.adminSet ? existing : null;
+        if (!rule) {
+          if (locked) {
+            return c.json(
+              { error: "A vault owner or admin set this page's rule; only they can remove it", code: "not_allowed" },
+              403,
+            );
+          }
+        } else {
+          const refusal =
+            nonAdminRuleRefusal(rule, await inheritedRule(g.note.organization_id, g.docId)) ??
+            (locked ? nonAdminRuleRefusal(rule, locked) : null);
+          if (refusal) return c.json({ error: refusal, code: "not_allowed" }, 403);
+          if (locked) {
+            rule = { ...rule, verifiers: locked.verifiers };
+            adminSet = true;
+          }
+        }
       }
       if (rule) await checkVerifierRefs(g.note.organization_id, rule.verifiers);
-      await writePageRule(g.docId, g.note.organization_id, rule, g.userId);
+      await writePageRule(g.docId, g.note.organization_id, rule, g.userId, adminSet);
     } catch (err) {
       if (err instanceof PolicyValidationError) return c.json({ error: err.message, code: err.code }, 400);
       throw err;

@@ -215,6 +215,7 @@ export async function noteTypesForSweep(
 }
 
 export interface PageRuleRow extends VerificationRule {
+  adminSet: boolean;
   updatedBy: string | null;
   updatedAt: string;
 }
@@ -224,9 +225,10 @@ export async function readPageRule(docId: string, db: Queryable = defaultPool): 
     mode: VerificationMode;
     review_interval_days: number | null;
     verifiers: Verifier[];
+    admin_set: boolean;
     updated_by: string | null;
     updated_at: Date;
-  }>("SELECT mode, review_interval_days, verifiers, updated_by, updated_at FROM page_verification WHERE doc_id = $1", [
+  }>("SELECT mode, review_interval_days, verifiers, admin_set, updated_by, updated_at FROM page_verification WHERE doc_id = $1", [
     docId,
   ]);
   const r = rows[0];
@@ -235,6 +237,7 @@ export async function readPageRule(docId: string, db: Queryable = defaultPool): 
     mode: r.mode,
     reviewIntervalDays: r.review_interval_days,
     verifiers: r.verifiers,
+    adminSet: r.admin_set,
     updatedBy: r.updated_by,
     updatedAt: new Date(r.updated_at).toISOString(),
   };
@@ -245,6 +248,7 @@ export async function writePageRule(
   orgId: string,
   rule: VerificationRule | null,
   userId: string,
+  adminSet = false,
   db: Queryable = defaultPool,
 ): Promise<void> {
   if (rule === null) {
@@ -252,13 +256,13 @@ export async function writePageRule(
     return;
   }
   await db.query(
-    `INSERT INTO page_verification (doc_id, org_id, mode, review_interval_days, verifiers, updated_by, updated_at)
-     VALUES ($1, $2, $3, $4, $5::jsonb, $6, now())
+    `INSERT INTO page_verification (doc_id, org_id, mode, review_interval_days, verifiers, admin_set, updated_by, updated_at)
+     VALUES ($1, $2, $3, $4, $5::jsonb, $7, $6, now())
      ON CONFLICT (doc_id) DO UPDATE SET
        org_id = EXCLUDED.org_id, mode = EXCLUDED.mode,
        review_interval_days = EXCLUDED.review_interval_days, verifiers = EXCLUDED.verifiers,
-       updated_by = EXCLUDED.updated_by, updated_at = now()`,
-    [docId, orgId, rule.mode, rule.reviewIntervalDays, JSON.stringify(rule.verifiers), userId],
+       admin_set = EXCLUDED.admin_set, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+    [docId, orgId, rule.mode, rule.reviewIntervalDays, JSON.stringify(rule.verifiers), userId, adminSet],
   );
 }
 

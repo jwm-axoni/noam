@@ -35,6 +35,9 @@ CREATE TABLE page_verification (
   mode                 TEXT NOT NULL CHECK (mode IN ('recurring', 'approval', 'off')),
   review_interval_days INTEGER CHECK (review_interval_days BETWEEN 1 AND 3650),
   verifiers            JSONB NOT NULL DEFAULT '[]'::jsonb CHECK (jsonb_typeof(verifiers) = 'array'),
+  -- set (or last tightened over a rule set) by an owner/admin: the note's
+  -- author may then only make it stricter and may not clear it.
+  admin_set            BOOLEAN NOT NULL DEFAULT false,
   updated_by           TEXT REFERENCES "user" (id) ON DELETE SET NULL,
   updated_at           TIMESTAMPTZ NOT NULL DEFAULT now(),
   CHECK (mode <> 'recurring' OR review_interval_days IS NOT NULL),

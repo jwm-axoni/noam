@@ -26,7 +26,7 @@ import { noteTypesForSweep } from "./verification.js";
  *                  approval at all, max(created, last still-accurate) +
  *                  flag_unapproved_in_managed_after_days.
  *
- * Which rule applies (migration 042): the note's own page rule, else the rule
+ * Which rule applies (migration 043): the note's own page rule, else the rule
  * of its frontmatter `type` (`verification.ts noteTypesForSweep`), else the
  * closest folder rule, else the vault default. Its interval and verifiers are
  * used; `rule_source`, `mode` and `verifiers` are stored on the verdict.
@@ -242,7 +242,8 @@ upserted AS (
          v.drift_start,
          v.rule_source,
          v.mode,
-         CASE WHEN v.exempt THEN '[]'::jsonb ELSE v.verifiers END,
+         -- an obsolete note keeps its verifiers, who may restore it
+        CASE WHEN COALESCE(v.mode = 'off', false) THEN '[]'::jsonb ELSE v.verifiers END,
          v.lifecycle,
          CASE WHEN v.exempt THEN NULL ELSE v.interval_days END
     FROM verdict v
