@@ -22,10 +22,36 @@ function serverWithNoLiveDocs(): Server<SyncContext> {
 const docWriter = createDocWriter(serverWithNoLiveDocs());
 const app = createApp(testAppDeps({ docWriter }));
 
-async function req(user: TestUser | null, method: string, path: string, body?: unknown) {
+/** A doc writer that counts `peekContent` calls and the most in flight at once. */
+const peekSpy = { calls: 0, inFlight: 0, maxInFlight: 0 };
+const spyApp = createApp(
+  testAppDeps({
+    docWriter: {
+      ...docWriter,
+      peekContent: async (vaultId: string, docId: string) => {
+        peekSpy.calls++;
+        peekSpy.inFlight++;
+        peekSpy.maxInFlight = Math.max(peekSpy.maxInFlight, peekSpy.inFlight);
+        try {
+          await new Promise((r) => setTimeout(r, 2));
+          return await docWriter.peekContent(vaultId, docId);
+        } finally {
+          peekSpy.inFlight--;
+        }
+      },
+    },
+  }),
+);
+function resetSpy() {
+  peekSpy.calls = 0;
+  peekSpy.inFlight = 0;
+  peekSpy.maxInFlight = 0;
+}
+
+async function req(user: TestUser | null, method: string, path: string, body?: unknown, target = app) {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (user) headers.authorization = `Bearer ${user.token}`;
-  const res = await app.fetch(
+  const res = await target.fetch(
     new Request(`http://local/api${path}`, {
       method,
       headers,
@@ -138,6 +164,11 @@ describe("Home settings", () => {
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "url", href: "javascript:alert(1)" } }])] }), "invalid_url"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "url", href: "https://u:p@example.com" } }])] }), "invalid_url"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "file", id: "x" } }])] }), "invalid_target"],
+      [home({ linkGroups: [group([{ ...urlLink(), label: "Pay\u202eslip" }])] }), "invalid_characters"],
+      [home({ linkGroups: [group([{ ...urlLink(), label: "Help\u2066desk" }])] }), "invalid_characters"],
+      [home({ linkGroups: [{ title: "Gro\u200bup", links: [] }] }), "invalid_characters"],
+      [home({ banner: { title: "Wel\ufeffcome", body: "" } }), "invalid_characters"],
+      [home({ announcement: { title: "News", body: "Read \u202dthis" } }), "invalid_characters"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID(), vaultId: f.vault } }])] }), "unknown_note"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID() } }])] }), "missing_field"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID(), vaultId: randomUUID() } }])] }), "unknown_vault"],
@@ -147,6 +178,10 @@ describe("Home settings", () => {
       expect(res.status, JSON.stringify(body).slice(0, 200)).toBe(400);
       expect(res.body.code, JSON.stringify(body).slice(0, 200)).toBe(code);
     }
+    // An oversized body is refused before it is parsed.
+    const huge = await put(home({ banner: { title: "x", body: "y".repeat(70 * 1024) } }));
+    expect(huge.status).toBe(413);
+    expect(huge.body.code).toBe("body_too_large");
     // Nothing was written by any refused PUT.
     expect((await req(f.admin, "GET", `/orgs/${f.org}/home`)).body.banner).toBeNull();
   });
@@ -204,6 +239,15 @@ describe("What's new feed", () => {
     expect((await req(f.member, "GET", `/orgs/${f.org}/whats-new?limit=51`)).body.code).toBe("invalid_limit");
     expect((await req(f.member, "GET", `/orgs/${f.org}/whats-new?limit=0`)).body.code).toBe("invalid_limit");
     expect((await req(f.member, "GET", `/orgs/${f.org}/whats-new?cursor=xyz`)).body.code).toBe("invalid_cursor");
+    // A tampered cursor outside Postgres's bigint range is a 400, not a 500.
+    for (const t of ["99999999999999999999", "9999999999999999999", "-9999999999999999999"]) {
+      const cursor = Buffer.from(JSON.stringify({ t, d: "x" })).toString("base64url");
+      const res = await req(f.member, "GET", `/orgs/${f.org}/whats-new?cursor=${cursor}`);
+      expect(res.status, t).toBe(400);
+      expect(res.body.code).toBe("invalid_cursor");
+    }
+    const edge = Buffer.from(JSON.stringify({ t: "9223372036854775807", d: "x" })).toString("base64url");
+    expect((await req(f.member, "GET", `/orgs/${f.org}/whats-new?cursor=${edge}`)).status).toBe(200);
     const ok = await req(f.member, "GET", `/orgs/${f.org}/whats-new`);
     expect(ok.body).toEqual({ items: [], nextCursor: null });
   });
@@ -284,6 +328,25 @@ describe("What's new feed", () => {
     // ...and the approved filter still shows only the approval.
     res = await req(f.member, "GET", `/orgs/${f.org}/whats-new?filter=approved`);
     expect(res.body.items[0]).toMatchObject({ kind: "approved", excerpt: "Approved wording of the policy." });
+  });
+
+  it("loads at most 8 docs at a time and cuts approved excerpts from the selected approval row", async () => {
+    const f = await fixture();
+    for (let i = 0; i < 30; i++) {
+      const id = await seedNote(f.vault, null, `N${i}.md`);
+      await docWriter.setContent(f.vault, id, `Live ${i}`);
+      if (i % 3 === 0) await recordApproval({ docId: id, vaultId: f.vault, content: `Approved ${i}`, approvedBy: f.owner.userId });
+    }
+    resetSpy();
+    const res = await req(f.member, "GET", `/orgs/${f.org}/whats-new?limit=30`, undefined, spyApp);
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(30);
+    expect(peekSpy.calls).toBe(30);
+    expect(peekSpy.maxInFlight).toBeLessThanOrEqual(8);
+    for (const item of res.body.items) {
+      const n = item.relPath.match(/\d+/)[0];
+      expect(item.excerpt).toBe(Number(n) % 3 === 0 ? `Approved ${n}` : `Live ${n}`);
+    }
   });
 
   it("filter=approved lists only notes with an approval", async () => {
@@ -408,6 +471,46 @@ describe("Needs review excerpts", () => {
     });
     expect(byId.get(never)).toMatchObject({ team: null, excerpt: null, lastEditedAt: null });
     expect(JSON.stringify(res.body)).not.toContain("Secret procedure");
+  });
+});
+
+describe("Needs review excerpt cost", () => {
+  beforeEach(resetDb);
+
+  it("excerpts from note_index and loads at most the peek cap of unindexed docs", async () => {
+    const f = await fixture();
+    await pool.query("INSERT INTO governance_policies (org_id) VALUES ($1)", [f.org]);
+    const indexed: string[] = [];
+    for (let i = 0; i < 50; i++) {
+      const id = await seedNote(f.vault, null, `R${i}.md`, f.member.userId);
+      await pool.query(
+        `INSERT INTO note_freshness (doc_id, org_id, vault_id, state, reasons, reviewer_kind)
+         VALUES ($1, $2, $3, 'stale', '{no_edit}', 'owner')`,
+        [id, f.org, f.vault],
+      );
+      if (i < 25) {
+        indexed.push(id);
+        // A big body: only a prefix is read for the excerpt.
+        await pool.query(
+          "INSERT INTO note_index (doc_id, vault_id, title, content) VALUES ($1, $2, $3, $4)",
+          [id, f.vault, `R${i}`, `Indexed body ${i}. ${"filler ".repeat(40_000)}`],
+        );
+      }
+    }
+    resetSpy();
+    const res = await req(f.member, "GET", `/orgs/${f.org}/needs-review`, undefined, spyApp);
+    expect(res.status).toBe(200);
+    expect(res.body.items).toHaveLength(50);
+    expect(peekSpy.calls).toBe(20);
+    expect(peekSpy.maxInFlight).toBeLessThanOrEqual(8);
+    for (const item of res.body.items) {
+      if (indexed.includes(item.docId)) {
+        expect(item.excerpt.startsWith(`Indexed body ${item.relPath.match(/\d+/)[0]}.`)).toBe(true);
+        expect(item.excerpt.length).toBeLessThanOrEqual(281);
+      } else {
+        expect(item.excerpt).toBeNull();
+      }
+    }
   });
 });
 

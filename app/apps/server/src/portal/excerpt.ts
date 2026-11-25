@@ -36,3 +36,21 @@ export function excerptOf(markdown: string, max: number): string | null {
 export function teamOf(relPath: string): string | null {
   return relPath.includes("/") ? relPath.slice(0, relPath.indexOf("/")) : null;
 }
+
+/** Concurrent doc-state loads while excerpting one feed page. */
+export const EXCERPT_CONCURRENCY = 8;
+
+/** `items.map(fn)` with at most `limit` calls in flight; results keep input order. */
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}

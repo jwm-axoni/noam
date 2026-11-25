@@ -804,9 +804,14 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   excerpt (`stale: true`), under `approved_text_flag` it is excerpted from approved text only.
   `my-teams` = notes under a folder (or the note itself) on which a group/department the caller is in
   holds a view/edit grant, intersected with the readable set. The governance `needs-review` items also
-  carry `excerpt` (≤ 280 chars of the LIVE text via `peekContent`, frontmatter stripped; null when the
-  content never reached the server), `team` and `lastEditedAt`; both feeds share
-  `portal/excerpt.ts`. Proofs: `tests/home.test.ts`.
+  carry `excerpt` (≤ 280 chars, frontmatter stripped, cut from an 8000-char prefix of `note_index`, which
+  can lag the newest edit by the indexer's debounce; a note with no index row is loaded through
+  `peekContent`, at most `NEEDS_REVIEW_PEEK_CAP` (20) per response, else null; null too when the content
+  never reached the server), `team` and `lastEditedAt`. Both feeds share `portal/excerpt.ts`
+  (`excerptOf`, `mapLimit` at `EXCERPT_CONCURRENCY` 8 doc loads); What's new fetches approved texts in
+  one query by the approval row id its feed query selected. Home PUT bodies are capped at 64 KB (413
+  `body_too_large`), and bidi controls (and, in one-line fields, zero-width characters) are 400
+  `invalid_characters`. Proofs: `tests/home.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.

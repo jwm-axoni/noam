@@ -4,7 +4,7 @@ import { aiGovernance } from "../governance/ai.js";
 import { revisionOf } from "../mcp/doc-writer.js";
 import { userGroupIdsSql } from "../permissions/groups.js";
 import { listReadableDocsInVault } from "../permissions/vault-docs.js";
-import { excerptOf, teamOf } from "./excerpt.js";
+import { EXCERPT_CONCURRENCY, excerptOf, mapLimit, teamOf } from "./excerpt.js";
 
 /**
  * The Home page's "What's new" feed: ONE item per note, its most recent event
@@ -67,6 +67,13 @@ export function encodeCursor(c: Cursor): string {
   return Buffer.from(JSON.stringify(c), "utf8").toString("base64url");
 }
 
+const PG_BIGINT_MAX = 9223372036854775807n;
+/** The cursor's `t` is bound as a Postgres bigint; anything outside it would be a 500, not a 400. */
+function inBigintRange(t: string): boolean {
+  const v = BigInt(t);
+  return v <= PG_BIGINT_MAX && v >= -PG_BIGINT_MAX - 1n;
+}
+
 export function decodeCursor(raw: string): Cursor {
   try {
     const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as unknown;
@@ -74,7 +81,8 @@ export function decodeCursor(raw: string): Cursor {
       typeof c === "object" &&
       c !== null &&
       typeof (c as Cursor).t === "string" &&
-      /^-?\d{1,20}$/.test((c as Cursor).t) &&
+      /^-?\d{1,19}$/.test((c as Cursor).t) &&
+      inBigintRange((c as Cursor).t) &&
       typeof (c as Cursor).d === "string" &&
       (c as Cursor).d.length > 0 &&
       (c as Cursor).d.length <= 200
@@ -141,6 +149,8 @@ interface Row {
   title: string | null;
   rel_path: string;
   approval_revision: string | null;
+  /** The `note_approvals` row this page was computed from (the same one behind an `approved` event). */
+  approval_id: string | null;
 }
 
 export async function whatsNew(
@@ -170,7 +180,7 @@ export async function whatsNew(
        WHERE n.deleted_at IS NULL
      ),
      ap AS (
-       SELECT DISTINCT ON (a.doc_id) a.doc_id, a.approved_at, a.approved_by, a.revision
+       SELECT DISTINCT ON (a.doc_id) a.id AS approval_id, a.doc_id, a.approved_at, a.approved_by, a.revision
          FROM note_approvals a JOIN n ON n.id = a.doc_id
         ORDER BY a.doc_id, a.id DESC
      ),
@@ -204,7 +214,8 @@ export async function whatsNew(
      )
      SELECT b.id, b.kind, b.at, b.at_us::text AS at_us, b.actor AS actor_id,
             u.name AS actor_name, (u.id IS NOT NULL) AS actor_exists,
-            n.vault_id, n.title, n.rel_path, ap.revision AS approval_revision
+            n.vault_id, n.title, n.rel_path, ap.revision AS approval_revision,
+            ap.approval_id::text AS approval_id
        FROM best b
        JOIN n ON n.id = b.id
        LEFT JOIN ap ON ap.doc_id = b.id
@@ -218,47 +229,61 @@ export async function whatsNew(
   const page = rows.slice(0, input.limit);
   const gov = page.length > 0 ? await aiGovernance(input.orgId, page.map((r) => r.id), db) : null;
 
-  const approvedText = async (docId: string): Promise<string | null> => {
-    const { rows: a } = await db.query<{ content: string }>(
-      "SELECT content FROM note_approvals WHERE doc_id = $1 ORDER BY id DESC LIMIT 1",
-      [docId],
+  // Live text, a bounded number of doc loads at a time.
+  const lives = await mapLimit(page, EXCERPT_CONCURRENCY, (r) => input.peekContent(r.vault_id, r.id));
+
+  // Decide each item's excerpt source, then fetch every approved text needed in
+  // ONE query, by the approval row id the feed query selected — never "the
+  // newest approval now", which could be a different row than the item's.
+  type Plan = { approval: FeedItem["approval"]; stale: boolean; source: "none" | "live" | "approved" };
+  const plans = page.map((r, i): Plan => {
+    const live = lives[i];
+    const liveRevision = live === null ? null : revisionOf(live);
+    const approval: FeedItem["approval"] = r.approval_revision
+      ? liveRevision === r.approval_revision
+        ? "approved"
+        : "draft"
+      : "none";
+    const stale = gov?.isStale(r.id) ?? false;
+    let source: Plan["source"];
+    if (stale && gov?.mode === "hidden") source = "none";
+    else if (stale && gov?.mode === "approved_text_flag") source = r.approval_id ? "approved" : "none";
+    else if (r.kind === "approved" || approval === "approved") source = "approved";
+    else source = live === null ? "none" : "live";
+    return { approval, stale, source };
+  });
+  const wanted = page.filter((r, i) => plans[i].source === "approved" && r.approval_id).map((r) => r.approval_id!);
+  const approvedById = new Map<string, string>();
+  if (wanted.length > 0) {
+    const { rows: a } = await db.query<{ id: string; content: string }>(
+      "SELECT id::text AS id, content FROM note_approvals WHERE id = ANY($1::bigint[])",
+      [wanted],
     );
-    return a[0]?.content ?? null;
-  };
+    for (const x of a) approvedById.set(x.id, x.content);
+  }
 
-  const items = await Promise.all(
-    page.map(async (r): Promise<FeedItem> => {
-      const live = await input.peekContent(r.vault_id, r.id);
-      const liveRevision = live === null ? null : revisionOf(live);
-      const approval: FeedItem["approval"] = r.approval_revision
-        ? liveRevision === r.approval_revision
-          ? "approved"
-          : "draft"
-        : "none";
-      const stale = gov?.isStale(r.id) ?? false;
-
-      let source: string | null;
-      if (stale && gov?.mode === "hidden") source = null;
-      else if (stale && gov?.mode === "approved_text_flag") source = r.approval_revision ? await approvedText(r.id) : null;
-      else if (r.kind === "approved") source = await approvedText(r.id);
-      else if (approval === "approved") source = await approvedText(r.id);
-      else source = live;
-
-      return {
-        kind: r.kind,
-        docId: r.id,
-        vaultId: r.vault_id,
-        title: r.title ?? stem(r.rel_path),
-        relPath: r.rel_path,
-        team: teamOf(r.rel_path),
-        actor: r.actor_id && r.actor_exists ? { id: r.actor_id, name: r.actor_name } : null,
-        at: new Date(r.at).toISOString(),
-        approval,
-        excerpt: source === null ? null : excerptOf(source, EXCERPT_CHARS),
-        stale,
-      };
-    }),
-  );
+  const items = page.map((r, i): FeedItem => {
+    const plan = plans[i];
+    const text =
+      plan.source === "live"
+        ? lives[i]
+        : plan.source === "approved" && r.approval_id
+          ? (approvedById.get(r.approval_id) ?? null)
+          : null;
+    return {
+      kind: r.kind,
+      docId: r.id,
+      vaultId: r.vault_id,
+      title: r.title ?? stem(r.rel_path),
+      relPath: r.rel_path,
+      team: teamOf(r.rel_path),
+      actor: r.actor_id && r.actor_exists ? { id: r.actor_id, name: r.actor_name } : null,
+      at: new Date(r.at).toISOString(),
+      approval: plan.approval,
+      excerpt: text === null ? null : excerptOf(text, EXCERPT_CHARS),
+      stale: plan.stale,
+    };
+  });
 
   const last = page[page.length - 1];
   return {

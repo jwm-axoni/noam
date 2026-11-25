@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { bodyLimit } from "hono/body-limit";
 import {
   decodeCursor,
   FEED_DEFAULT_LIMIT,
@@ -11,6 +12,7 @@ import {
 import {
   checkNoteLinks,
   HomeValidationError,
+  MAX_HOME_BODY_BYTES,
   parseHomeSettings,
   readHomeSettings,
   writeHomeSettings,
@@ -55,23 +57,30 @@ export function createHomeRoutes(deps: HomeRouteDeps): Hono {
     return c.json({ ...(await readHomeSettings(gate.orgId, gate.userId)), canEdit: isAdmin(gate.role) });
   });
 
-  routes.put("/orgs/:orgId/home", async (c) => {
-    const gate = await memberGate(c);
-    if (gate instanceof Response) return gate;
-    if (!isAdmin(gate.role)) {
-      return c.json({ error: "Only a vault owner or admin can edit Home", code: "not_admin" }, 403);
-    }
-    const body = await c.req.json().catch(() => undefined);
-    try {
-      const input = parseHomeSettings(body);
-      await checkNoteLinks(gate.orgId, input);
-      await writeHomeSettings(gate.orgId, input, gate.userId);
-    } catch (err) {
-      if (err instanceof HomeValidationError) return c.json({ error: err.message, code: err.code }, 400);
-      throw err;
-    }
-    return c.json({ ...(await readHomeSettings(gate.orgId, gate.userId)), canEdit: true });
-  });
+  routes.put(
+    "/orgs/:orgId/home",
+    bodyLimit({
+      maxSize: MAX_HOME_BODY_BYTES,
+      onError: (c) => c.json({ error: "Home settings body is too large", code: "body_too_large" }, 413),
+    }),
+    async (c) => {
+      const gate = await memberGate(c);
+      if (gate instanceof Response) return gate;
+      if (!isAdmin(gate.role)) {
+        return c.json({ error: "Only a vault owner or admin can edit Home", code: "not_admin" }, 403);
+      }
+      const body = await c.req.json().catch(() => undefined);
+      try {
+        const input = parseHomeSettings(body);
+        await checkNoteLinks(gate.orgId, input);
+        await writeHomeSettings(gate.orgId, input, gate.userId);
+      } catch (err) {
+        if (err instanceof HomeValidationError) return c.json({ error: err.message, code: err.code }, 400);
+        throw err;
+      }
+      return c.json({ ...(await readHomeSettings(gate.orgId, gate.userId)), canEdit: true });
+    },
+  );
 
   routes.get("/orgs/:orgId/whats-new", async (c) => {
     const gate = await memberGate(c);

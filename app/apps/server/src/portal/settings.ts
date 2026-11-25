@@ -37,6 +37,8 @@ export const MAX_GROUP_TITLE_CHARS = 80;
 export const MAX_TITLE_CHARS = 120;
 export const MAX_BODY_CHARS = 1000;
 export const MAX_HREF_CHARS = 2048;
+/** Request body cap for PUT /home: comfortably above the largest valid body (~8 × 12 links). */
+export const MAX_HOME_BODY_BYTES = 64 * 1024;
 const MAX_DOC_ID_CHARS = 200;
 const COLOR_COUNT = 8;
 
@@ -123,12 +125,24 @@ function text(v: unknown, field: string, max: number, opts: { allowEmpty?: boole
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(s)) {
     throw new HomeValidationError(`${field} contains control characters`, "invalid_field");
   }
+  // Bidi embeddings/overrides/isolates can make a label read as something else
+  // (a link labelled one thing pointing at another); never wanted, bodies included.
+  if (BIDI_CONTROLS.test(s)) {
+    throw new HomeValidationError(`${field} contains bidirectional control characters`, "invalid_characters");
+  }
   return s;
 }
+
+const BIDI_CONTROLS = /[\u202a-\u202e\u2066-\u2069]/;
+/** Zero-width spaces/joiners/marks and the BOM: invisible in a one-line label or title. */
+const ZERO_WIDTH = /[\u200b-\u200f\ufeff]/;
 
 function singleLine(v: unknown, field: string, max: number): string {
   const s = text(v, field, max);
   if (/[\r\n]/.test(s)) throw new HomeValidationError(`${field} must be a single line`, "invalid_field");
+  if (ZERO_WIDTH.test(s)) {
+    throw new HomeValidationError(`${field} contains zero-width characters`, "invalid_characters");
+  }
   return s;
 }
 

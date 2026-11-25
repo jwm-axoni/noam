@@ -12,7 +12,7 @@ import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
 import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
-import { excerptOf, teamOf } from "../../portal/excerpt.js";
+import { EXCERPT_CONCURRENCY, excerptOf, mapLimit, teamOf } from "../../portal/excerpt.js";
 import { getSession } from "../session.js";
 
 /**
@@ -34,8 +34,16 @@ export const MAX_SNOOZE_DAYS = 90;
 const DEFAULT_SNOOZE_DAYS = 7;
 /** Needs review excerpts are a little longer than the Home feed's. */
 export const NEEDS_REVIEW_EXCERPT_CHARS = 280;
-/** Concurrent doc-state loads while excerpting one feed page. */
-const EXCERPT_CONCURRENCY = 8;
+/**
+ * How much of a note's indexed text is read to cut an excerpt (a prefix, so a
+ * 500-item feed never moves 500 whole notes out of Postgres).
+ */
+export const NEEDS_REVIEW_EXCERPT_SOURCE_CHARS = 8000;
+/**
+ * At most this many notes per response with NO `note_index` row are loaded
+ * from their CRDT state to excerpt them; the rest get `excerpt: null`.
+ */
+export const NEEDS_REVIEW_PEEK_CAP = 20;
 
 export interface GovernanceRouteDeps {
   docWriter: Pick<DocWriter, "peekContent">;
@@ -156,19 +164,30 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
     const page = rows.slice(0, FEED_LIMIT);
     // Every row is already in the caller's readable set (filtered above), so
-    // its live text is theirs to preview. Live text comes from the doc writer,
-    // never `note_index` (which can lag); null = never reached the server.
-    const excerpts = new Array<string | null>(page.length).fill(null);
-    let next = 0;
-    await Promise.all(
-      Array.from({ length: Math.min(EXCERPT_CONCURRENCY, page.length) }, async () => {
-        while (next < page.length) {
-          const i = next++;
-          const live = await deps.docWriter.peekContent(page[i].vault_id, page[i].doc_id);
-          excerpts[i] = live === null ? null : excerptOf(live, NEEDS_REVIEW_EXCERPT_CHARS);
-        }
-      }),
-    );
+    // its text is theirs to preview. The excerpt comes from `note_index` — the
+    // text the indexer derives from the stored CRDT (debounced, so it can lag
+    // the newest keystrokes by a couple of seconds) — reading only a prefix.
+    // A note with no index row yet (never indexed, or never synced) is loaded
+    // through the doc writer, for at most NEEDS_REVIEW_PEEK_CAP of them, and
+    // stays null when the server never received its content. Loading every
+    // note's CRDT here made a 500-item feed take seconds.
+    const indexed = new Map<string, string>();
+    if (page.length > 0) {
+      const { rows: idx } = await pool.query<{ doc_id: string; vault_id: string; head: string }>(
+        "SELECT doc_id, vault_id, left(content, $2) AS head FROM note_index WHERE doc_id = ANY($1::text[])",
+        [page.map((r) => r.doc_id), NEEDS_REVIEW_EXCERPT_SOURCE_CHARS],
+      );
+      const vaultOf = new Map(page.map((r) => [r.doc_id, r.vault_id]));
+      for (const x of idx) if (vaultOf.get(x.doc_id) === x.vault_id) indexed.set(x.doc_id, x.head);
+    }
+    const toPeek = page.filter((r) => !indexed.has(r.doc_id)).slice(0, NEEDS_REVIEW_PEEK_CAP);
+    const peeked = new Map<string, string | null>();
+    const lives = await mapLimit(toPeek, EXCERPT_CONCURRENCY, (r) => deps.docWriter.peekContent(r.vault_id, r.doc_id));
+    toPeek.forEach((r, i) => peeked.set(r.doc_id, lives[i]));
+    const excerpts = page.map((r) => {
+      const text = indexed.get(r.doc_id) ?? peeked.get(r.doc_id) ?? null;
+      return text === null ? null : excerptOf(text, NEEDS_REVIEW_EXCERPT_CHARS);
+    });
     return c.json({
       items: page.map((r, i) => ({
         docId: r.doc_id,
