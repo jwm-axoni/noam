@@ -168,6 +168,8 @@ export async function loadVaults(api: ApiClient): Promise<WebVault[]> {
 }
 
 export async function loadTree(api: ApiClient, vaultId: string): Promise<WebTreeNode[]> {
-  const [folders, notes] = await Promise.all([api.listFolders(vaultId), api.listNotes(vaultId)]);
-  return buildTree(folders, notes);
+  // Index pages and folder companions are flagged by the server (never guessed
+  // from a filename) and left out of the web tree.
+  const [folders, notes] = await Promise.all([api.listFolders(vaultId), api.listNotes(vaultId, { flagHidden: true })]);
+  return buildTree(folders, notes.filter((n) => n.hidden !== true));
 }

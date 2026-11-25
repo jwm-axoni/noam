@@ -157,6 +157,9 @@ export interface RegisteredNote {
   title: string | null;
   relPath?: string;
   rel_path?: string;
+  /** Only with `listNotes(…, { flagHidden: true })`: a generated index page or a
+   *  folder companion (`noam_kind`), which the web tree leaves out. */
+  hidden?: boolean;
   /** Who last *edited* the note's content (never a rename/move), server-stamped
    *  from the authenticated editor — a teammate or an AI over MCP. Null until
    *  the note has been edited at least once since versioning shipped. */
@@ -1828,9 +1831,9 @@ export class ApiClient {
     return data.none ?? [];
   }
 
-  async listNotes(vaultId: string): Promise<RegisteredNote[]> {
+  async listNotes(vaultId: string, opts: { flagHidden?: boolean } = {}): Promise<RegisteredNote[]> {
     const { data } = await this.request<{ notes: RegisteredNote[] }>("GET", "/api/notes", {
-      query: { vaultId },
+      query: opts.flagHidden ? { vaultId, flags: "hidden" } : { vaultId },
     });
     return data.notes ?? [];
   }
