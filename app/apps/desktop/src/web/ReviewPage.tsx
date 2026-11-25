@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { NeedsReviewCounts, NeedsReviewItem } from "../lib/reviewTypes";
 import { toast } from "../lib/toast";
@@ -57,15 +57,27 @@ export type ReviewFeedState =
  */
 export function useNeedsReview(api: ApiClient, orgId: string | null) {
   const [state, setState] = useState<{ orgId: string; feed: ReviewFeedState } | null>(null);
+  // Only the newest request may land: an older answer (the first load
+  // finishing after a post-action re-read) would bring a removed page back.
+  const seq = useRef(0);
   const load = useCallback(
-    (id: string) =>
-      api.needsReview(id).then(
-        (f) => setState((prev) => (prev && prev.orgId !== id ? prev : { orgId: id, feed: { status: "ready", ...f } })),
-        (e) =>
+    (id: string) => {
+      const mine = ++seq.current;
+      return api.needsReview(id).then(
+        (f) => {
+          if (mine === seq.current) setState({ orgId: id, feed: { status: "ready", ...f } });
+        },
+        (e) => {
+          if (mine !== seq.current) return;
+          // A failed re-read keeps what is on screen; only a first load shows the error.
           setState((prev) =>
-            prev && prev.orgId !== id ? prev : { orgId: id, feed: { status: "error", message: e instanceof Error ? e.message : String(e) } },
-          ),
-      ),
+            prev && prev.orgId === id && prev.feed.status === "ready"
+              ? prev
+              : { orgId: id, feed: { status: "error", message: e instanceof Error ? e.message : String(e) } },
+          );
+        },
+      );
+    },
     [api],
   );
   useEffect(() => {
@@ -78,10 +90,13 @@ export function useNeedsReview(api: ApiClient, orgId: string | null) {
     if (orgId) void load(orgId);
   }, [orgId, load]);
   const remove = useCallback(
-    (docId: string) =>
+    (docId: string) => {
+      // A request already in flight predates this action: drop its answer.
+      seq.current++;
       setState((prev) =>
         prev && prev.feed.status === "ready" ? { orgId: prev.orgId, feed: { ...prev.feed, ...withoutItem(prev.feed, docId) } } : prev,
-      ),
+      );
+    },
     [],
   );
   return { feed, reload, remove };
@@ -107,6 +122,7 @@ export function ReviewPage({
   /** Phone width: the preview covers the list until Back. */
   const [showPreview, setShowPreview] = useState(false);
   const [busy, setBusy] = useState(false);
+  const inFlight = useRef(false);
   const items = feed.status === "ready" ? feed.items : [];
   const counts = feed.status === "ready" ? feed.counts : EMPTY_COUNTS;
   const shown = useMemo(() => filterItems(items, filter), [items, filter]);
@@ -135,7 +151,8 @@ export function ReviewPage({
   const currentApproval = approval && approval.docId === currentId ? approval.value : null;
 
   const act = async (item: NeedsReviewItem, action: { action: "still_accurate" } | { action: "snooze"; days: number }) => {
-    if (busy) return;
+    if (inFlight.current) return;
+    inFlight.current = true;
     setBusy(true);
     try {
       await api.reviewNote(item.docId, action);
@@ -151,6 +168,7 @@ export function ReviewPage({
     } catch (e) {
       toast(reviewErrorText(e), "error");
     } finally {
+      inFlight.current = false;
       setBusy(false);
     }
   };
@@ -165,13 +183,12 @@ export function ReviewPage({
         <h1 id="web-review-title">
           Needs review <span className="web-review-count">{counts.total}</span>
         </h1>
-        <div className="web-review-chips" role="tablist" aria-label="Show">
+        <div className="web-review-chips" role="group" aria-label="Show">
           {REVIEW_CHIPS.map((c) => (
             <button
               key={c.filter}
               type="button"
-              role="tab"
-              aria-selected={filter === c.filter}
+              aria-pressed={filter === c.filter}
               className={`web-review-chip${filter === c.filter ? " is-active" : ""}`}
               onClick={() => setFilter(c.filter)}
             >

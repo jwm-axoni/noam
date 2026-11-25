@@ -124,7 +124,7 @@ try {
 
   const badge = page.locator(".web-side-nav-badge");
   await badge.waitFor({ timeout: 15000 });
-  check("sidebar Needs review badge shows the server's total", (await badge.innerText()) === "6", await badge.innerText());
+  check("sidebar Needs review badge shows the server's total", (await badge.innerText()).trim().startsWith("6"), await badge.innerText());
 
   await page.locator(".web-side-nav-row", { hasText: "Needs review" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/review`, { timeout: 15000 });
@@ -168,7 +168,7 @@ try {
   await page.locator(".web-review-item", { hasText: "On-call rota" }).click();
   await page.getByRole("button", { name: "Still accurate" }).click();
   await page.waitForFunction(() => ![...document.querySelectorAll(".web-review-item-title")].some((e) => e.textContent === "On-call rota"), null, { timeout: 10000 });
-  await page.waitForFunction(() => document.querySelector(".web-side-nav-badge")?.textContent === "5", null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector(".web-side-nav-badge")?.textContent?.startsWith("5 "), null, { timeout: 10000 });
   check("Still accurate removes the page and drops the badge to 5", true);
   const { rows: reviews } = await db.query("SELECT action FROM note_reviews WHERE doc_id = $1", [byTitle["On-call rota"].docId]);
   check("server recorded still_accurate", reviews.length === 1 && reviews[0].action === "still_accurate", JSON.stringify(reviews));
@@ -178,7 +178,7 @@ try {
   // Snooze 14 days on the newly selected page.
   await page.getByRole("button", { name: "Snooze" }).click();
   await page.getByRole("menuitem", { name: "Snooze 14 days" }).click();
-  await page.waitForFunction(() => document.querySelector(".web-side-nav-badge")?.textContent === "4", null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector(".web-side-nav-badge")?.textContent?.startsWith("4 "), null, { timeout: 10000 });
   const { rows: snoozes } = await db.query(
     "SELECT action, round(extract(epoch FROM snoozed_until - created_at) / 86400) AS days FROM note_reviews WHERE doc_id = $1",
     [byTitle["VPN setup on a new laptop"].docId],
@@ -196,6 +196,15 @@ try {
   await page.getByRole("button", { name: "Open and edit" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/n/${byTitle["Parental leave"].docId}`, { timeout: 15000 });
   check("Open and edit opens the note", true);
+
+  // The vault's id in the URL settles on its slug, like note links.
+  await page.goto(`${ORIGIN}/v/${seed.vaultId}/review`, { waitUntil: "load" });
+  await page.waitForURL(`${ORIGIN}/v/sample-org/review`, { timeout: 15000 });
+  check("/v/<vault id>/review settles on the slug URL", true);
+  await page.locator(".web-side-nav-badge").waitFor({ timeout: 15000 });
+  const linkName = await page.locator(".web-side-nav-row", { hasText: "Needs review" }).evaluate((el) => el.textContent);
+  check("the row's text reads 'Needs review 4 to review' for a screen reader", /Needs review\s*4 to review/.test(linkName), linkName);
+  check("chips are toggle buttons", (await page.locator('.web-review-chip[aria-pressed="true"]').count()) === 1);
 
   // Dark theme.
   await page.goto(`${ORIGIN}/v/sample-org/review`, { waitUntil: "load" });

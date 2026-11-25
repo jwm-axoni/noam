@@ -310,8 +310,9 @@ that names the page instead of a note (`NoteTopBar page`, no ⋯ menu, no note r
 org (`useNeedsReview`, also the sidebar badge) and acts through `POST /api/notes/:docId/review`; every
 on-screen decision (pills, reasons in plain words, chip counts, next selection) is in the pure
 `reviewModel.ts`. Titles show the filename stem (`noteLabel`), never the server's `title`. Browser proof:
-`scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (run with
-`FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold).
+`scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (the script starts the
+server with `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold). The feed is re-read each time the
+inbox opens, and only the newest request may land.
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same

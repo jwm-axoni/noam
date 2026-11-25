@@ -191,6 +191,7 @@ function WebWorkspace({
   const openVaultId = vaultOpen ? decision.vault.id : null;
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
   const showReview = decision?.action === "review";
+  const landingKind = decision ? (vaultOpen ? "vault" : decision.action) : null;
 
   // Load the tree whenever the vault changes (not on every note click).
   useEffect(() => {
@@ -209,7 +210,8 @@ function WebWorkspace({
     return () => {
       cancelled = true;
     };
-  }, [api, openVaultId, vaultOpen]);
+    // A note ↔ inbox switch in one vault keeps its tree: both count as "vault".
+  }, [api, openVaultId, landingKind]);
 
   const open = landing.status === "open" ? landing : null;
 
@@ -239,6 +241,11 @@ function WebWorkspace({
   }, [api, orgId]);
   const participants = registry && registry.orgId === orgId ? registry.participants : NO_PARTICIPANTS;
   const review = useNeedsReview(api, orgId);
+  // Coming back to the inbox (after editing a page, say) re-reads it.
+  const reloadReview = review.reload;
+  useEffect(() => {
+    if (showReview) reloadReview();
+  }, [showReview, reloadReview]);
   const reviewCount = review.feed.status === "ready" ? review.feed.counts.total : null;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
@@ -341,6 +348,13 @@ function WebWorkspace({
     const first = firstNote(open.tree);
     if (first) navigate(noteHref(vaultKey(open.vault), first.docId), true);
   }, [open, openVaultId, wantedDocId, note, navigate, showReview]);
+
+  // The inbox URL names the vault the way links do (its slug when known).
+  useEffect(() => {
+    if (!open || !showReview || open.vault.id !== openVaultId) return;
+    const canonical = reviewHref(vaultKey(open.vault));
+    if (window.location.pathname !== canonical) navigate(canonical, true);
+  }, [open, showReview, openVaultId, navigate]);
 
   // Remember where this person is, so `/` brings them back here next time.
   useEffect(() => {
@@ -492,8 +506,9 @@ function WebWorkspace({
               {INBOX_ICON}
               <span>Needs review</span>
               {reviewCount !== null && reviewCount > 0 && (
-                <span className="web-side-nav-badge" aria-label={`${reviewCount} to review`}>
+                <span className="web-side-nav-badge">
                   {reviewCount}
+                  <span className="web-sr-only"> to review</span>
                 </span>
               )}
             </a>
