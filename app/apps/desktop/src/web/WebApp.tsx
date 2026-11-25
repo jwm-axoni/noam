@@ -62,6 +62,8 @@ import { FactoryReviewPage, FactorySidebar, useFactoryData } from "./FactoryRevi
 import { defaultRequest } from "./factoryReviewModel";
 import { MySettingsPage } from "./MySettingsPage";
 import { MoveToTeamDialog } from "./MoveToTeam";
+import { ExportDialog } from "./ExportDialog";
+import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { Avatar } from "../components/Avatar";
 
@@ -331,6 +333,7 @@ function WebWorkspace({
   // A name saved on Your settings shows everywhere at once, before the next session read.
   const [savedName, setSavedName] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const sidebarData = useSidebarData(api, orgId, openVaultId);
   const factoryData = useFactoryData(api, openVaultId, orgId, factoryRoute?.factoryId ?? null);
   // A factory opened with no request named shows the newest one to review.
@@ -669,6 +672,7 @@ function WebWorkspace({
     ...(noteInMySpace
       ? (["separator", { key: "move-to-team", label: "Move to a team…", onSelect: () => setMoving(true) }] as const)
       : []),
+    ...(note ? (["separator", { key: "export", label: "Export…", onSelect: () => setExporting(true) }] as const) : []),
   ];
   const sidebarTop = (
     <SidebarTop
@@ -1000,6 +1004,22 @@ function WebWorkspace({
           onOpen={openNote}
           onClose={() => setSearchOpen(false)}
           search={vault ? (q) => api.searchVault(vault.id, q, { limit: 10 }).then((p) => p.items) : undefined}
+        />
+      )}
+      {exporting && note && (
+        <ExportDialog
+          api={api}
+          vaultId={vault.id}
+          note={{ docId: note.docId, label: note.label }}
+          folder={(() => {
+            const f = parentFolder(tree, note.path);
+            return f && f.id ? { id: f.id, label: f.label } : null;
+          })()}
+          onClose={() => setExporting(false)}
+          onDone={(name) => {
+            setExporting(false);
+            toast(`Exported ${name}`);
+          }}
         />
       )}
       {moving && note && noteInMySpace && (

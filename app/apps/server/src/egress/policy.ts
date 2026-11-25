@@ -21,8 +21,8 @@ import type { McpAuth } from "../mcp/tokens.js";
  *    (the open web is outside the company). `/p/:token` also stops serving a
  *    note that is managed NOW, and its embedded attachments, so a link minted
  *    before the folder was marked dies with the marking.
- *  - `export`      — whole-note download. No such route exists today; the rule
- *    (owner/admin only, audited) is here so the first one has a gate to call.
+ *  - `export`      — whole-note download (`http/routes/export.ts`: Markdown,
+ *    Word, PDF, folder zips): owner/admin only for managed content, audited.
  *  - `share`       — a group/department/org grant on managed content: allowed
  *    to the space's owning department, else owner/admin only (audited).
  *  - `model:<n>` / `tool:<n>` — n must be on the org allowlist AND on every

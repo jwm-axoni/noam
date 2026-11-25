@@ -654,7 +654,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   living in a managed folder or embedded by a managed note; `share` (a group/org grant whose reach
   includes managed docs, by `docsForResource`, OR any managed folder even an empty one, by
   `managedFoldersForResource`: the folder's chain and subtree, a file's chain, every managed folder of
-  the org for the vault resource) only to the owning department unless owner/admin; `export` owner/admin only (no whole-note download route exists yet); `model:` /
+  the org for the vault resource) only to the owning department unless owner/admin; `export` owner/admin only (the page/folder export routes below); `model:` /
   `tool:` must be on `egress_allowlist` (default-deny) and every applicable space list. Moves
   (`managedMoveCheck`, HTTP `PATCH /notes/:id` + `/folders/:id` and MCP `move_note`/`move_folder`): a
   non-admin cannot move a note out of a managed space, nor move a folder that is, contains or sits in
@@ -815,6 +815,44 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `lib/approval/approvalCard.ts`), shown only for a synced note of a signed-in user. "Approve this
   revision" sends the sha256 of the text in the editor as `expectedRevision`; "View approved" reuses the
   version-preview overlay (`versionPreview` with a `label`).
+- `export/` + `http/routes/export.ts` — **page and folder export** (server only; the web Export window
+  is its client). `GET /api/notes/:docId/export?format=md|docx|pdf&images=1&stamp=1&tz=`,
+  `GET /api/vaults/:vaultId/export?format=…&folderId=` (no folderId = the whole vault) and
+  `GET …/export/summary?folderId=` (`{ name, folderId, pages, maxPages }`; a folder outside the caller's
+  `listVisibleFolders` is 404 like an unknown one, name included). Who may export is who may read:
+  `effectivePermission` for a page, `listReadableDocsInVault` for a folder (personal spaces, item-Private and
+  deleted notes never enter an archive), then `egressCheck` destination `export` (managed content: owner/admin
+  only, audited); a folder that reaches a managed page a member may not export is refused WHOLE, never thinned.
+  Images go in only when `canReadAttachment` allows that path (the blob route's gate); `model.ts` parses with
+  `marked`'s lexer only (no HTML is ever produced), resolves image paths from the page's own folder exactly as
+  the editor does (`resolveImagePath` mirrors `assetResolver.ts resolveVaultReference`: `/x` from the root), drops frontmatter and `%%comments%%` for Word/PDF, and keeps
+  http(s)/mailto links only. Markdown is the page's own text plus the stamp quote under the frontmatter, images
+  relinked to the copies a .zip carries (a single page with readable images comes back as a .zip); Word is
+  `docx` (real Heading styles, native lists, tables, embedded PNG/JPEG/GIF); PDF is `pdfkit` on built-in
+  Helvetica, so text is folded to Windows-1252 (`toWinAnsi`; known gap: non-Latin scripts need Word or
+  Markdown). Every file carries the **stamp** (`stamp.ts`: Approved when the live text is the approved text,
+  Needs review when the sweep says overdue/stale/unapproved, Reviewed when a "Still accurate" is newer than any
+  approval AND confirmed this exact text (`note_reviews.revision`), Draft when edited since an approval, else Not verified; names are folded to one line, plus "Exported from Noam on <date> by <name>") at the top and in every
+  Word/PDF footer with page numbers. Folder zips keep full vault paths (`zip.ts`, a dependency-free writer);
+  pages claim their entry names FIRST and attachments get the next free name (`ArchiveNames`), so a blob whose
+  uploader-chosen path is `HR/Leave.md` lands as `HR/Leave (2).md`, never over the page, and Markdown links
+  (inline and reference-style) follow the entry name actually written. **All parsing, rendering and zipping runs in a
+  worker thread** (`renderHost.ts` + `render-worker.ts`, one per export, 768 MB heap) under ONE deadline,
+  `EXPORT_RENDER_TIMEOUT_MS` (60 s), because `marked` and pdfkit are super-linear on some inputs (60 KB of
+  unmatched `*` took ~40 s): past it, or if the worker dies, the worker is terminated and the route answers 422
+  `export_too_complex` / `export_failed`, so the event loop never waits on it. At most `EXPORT_MAX_CONCURRENT` (2) render workers
+  run per process (`withRenderSlot`; more exports queue, and the deadline starts when the worker does). PDF
+  draws no image over `PDF_MAX_IMAGE_PIXELS` (4096²; pdfkit inflates PNGs, and inflated bytes live OUTSIDE
+  the worker heap limit), the cap reads a PNG's size with pdfkit's OWN png-js parser (`pdfImageSize`), so the
+  check and the decoder never see different headers, and `sniffImage` also refuses a PNG whose first chunk is
+  not a 13-byte IHDR, that has two, or whose chunk walk overruns; a corrupt image becomes its placeholder.
+  Archive names also keep a file from taking a folder's name (`HR` beside `HR/Leave.md`), renaming the
+  clashing FOLDER segment when a parent is the file. Known gaps: an image destination with parentheses or a single-quoted title is not relinked; the render slot is held for the whole job,
+  database reads included, and the queue has no limit.
+  Caps: 500 pages, 200 MB of images per export, 200 images per page, 2000 attachment lookups per export (the
+  blob row is looked up before the permission check). Content that never reached the server is
+  409 `content_not_on_server` for a page and skipped in a folder. Proofs: `tests/export.test.ts`,
+  `tests/export-units.test.ts`.
 - `factory/` + `http/routes/factories.ts` — **factories** (migration 034): a repeatable server-side job
   (e.g. a weekly project update) a team submits, inspects, maintains and improves, with no client
   connected. Tables: `factories` (org, vault, name, `owner_user_id`, status `active|paused`,
@@ -1185,7 +1223,7 @@ or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POL
 agent presence UI is picked) ·
 `FRESHNESS_SWEEP_MINUTES` (60; 0 = off) ·
 `ASK_ANTHROPIC_API_KEY` (optional; unset ⇒ the web Ask is off, 503) · `ASK_MODEL` (`claude-sonnet-5-5`) ·
-`ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
+`ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000) · `EXPORT_RENDER_TIMEOUT_MS` (60000) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
 `SOURCES_ALLOW_PRIVATE_NETWORKS` (off) · `SOURCES_UPLOAD_MAX_MB` (50) · `SOURCES_MAX_ITEMS` (5000) ·
 `SOURCES_SECRET_KEY` (optional; else `JWT_SECRET`) · `SOURCES_EXPORT_MAX_UNZIPPED_MB` (100) ·
 `SOURCES_EXPORT_MAX_ENTRIES` (20000).
