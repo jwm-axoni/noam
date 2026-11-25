@@ -1,0 +1,242 @@
+// "Your settings" (picked option B): a full page like Vault settings, for
+// everyone. Profile (name; email is read-only), Appearance (Light / Dark /
+// Match my system, device-local), My notes (the person's private folder in
+// this vault) and Password. Every decision lives in `mySettingsModel.ts`.
+
+import { useId, useState } from "react";
+import type { ApiClient } from "../lib/api";
+import { getThemeMode, setThemeMode, type ThemeMode } from "../lib/theme";
+import { NAME_MAX, PASSWORD_MIN, THEME_CHOICES, nameEdit, passwordEdit, passwordError } from "./mySettingsModel";
+import { ICON } from "./WebChrome";
+
+export function MySettingsPage({
+  api,
+  user,
+  onNameSaved,
+  myNotes,
+}: {
+  api: ApiClient;
+  user: { name: string; email: string };
+  onNameSaved: (name: string) => void;
+  /** Null when the vault's features leave My notes off for this person. */
+  myNotes: { count: number | null; onOpen: () => void; busy: boolean } | null;
+}) {
+  return (
+    <div className="web-features web-me">
+      <div className="web-features-main">
+        <div className="web-me-col">
+          <h1>Your settings</h1>
+          <p className="web-features-lede">Only you see these. They follow you to every vault.</p>
+          <ProfileCard api={api} user={user} onNameSaved={onNameSaved} />
+          <AppearanceCard />
+          {myNotes && (
+            <section className="web-me-card" aria-labelledby="me-notes">
+              <h2 id="me-notes">My notes</h2>
+              <p className="web-features-muted">
+                A private folder in each vault that only you can open. Admins can't see it either.
+                {myNotes.count !== null && myNotes.count > 0 && ` You have ${myNotes.count} ${myNotes.count === 1 ? "note" : "notes"} here.`}
+              </p>
+              <button type="button" className="web-btn" disabled={myNotes.busy} onClick={myNotes.onOpen}>
+                {ICON.lock}
+                <span>{myNotes.busy ? "Opening…" : "Open My notes"}</span>
+              </button>
+            </section>
+          )}
+          <PasswordCard api={api} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function ProfileCard({
+  api,
+  user,
+  onNameSaved,
+}: {
+  api: ApiClient;
+  user: { name: string; email: string };
+  onNameSaved: (name: string) => void;
+}) {
+  const nameId = useId();
+  const emailId = useId();
+  const [draft, setDraft] = useState(user.name);
+  const [state, setState] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; text: string }>({ kind: "idle" });
+  const save = async () => {
+    const edit = nameEdit(draft, user.name);
+    if (!edit.ok) {
+      setState(edit.reason ? { kind: "error", text: edit.reason } : { kind: "idle" });
+      return;
+    }
+    setState({ kind: "saving" });
+    try {
+      await api.updateUser({ name: edit.name });
+      setDraft(edit.name);
+      onNameSaved(edit.name);
+      setState({ kind: "saved" });
+    } catch {
+      setState({ kind: "error", text: "Couldn't save your name. Try again." });
+    }
+  };
+  return (
+    <section className="web-me-card" aria-labelledby="me-profile">
+      <h2 id="me-profile">Profile</h2>
+      <div className="web-me-fields">
+        <label className="web-me-field" htmlFor={nameId}>
+          <span>Name</span>
+          <input
+            id={nameId}
+            value={draft}
+            maxLength={NAME_MAX + 20}
+            autoComplete="name"
+            onChange={(e) => {
+              setDraft(e.target.value);
+              if (state.kind !== "saving") setState({ kind: "idle" });
+            }}
+            onBlur={() => void save()}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void save();
+              }
+            }}
+          />
+        </label>
+        <label className="web-me-field" htmlFor={emailId}>
+          <span>Email</span>
+          <input id={emailId} value={user.email} readOnly aria-readonly="true" />
+        </label>
+      </div>
+      <p className={`web-me-status${state.kind === "error" ? " is-error" : ""}`} role="status">
+        {state.kind === "saving" ? "Saving…" : state.kind === "saved" ? "Saved." : state.kind === "error" ? state.text : ""}
+      </p>
+    </section>
+  );
+}
+
+function AppearanceCard() {
+  const [mode, setMode] = useState<ThemeMode>(getThemeMode);
+  return (
+    <section className="web-me-card" aria-labelledby="me-appearance">
+      <h2 id="me-appearance">Appearance</h2>
+      <div className="web-me-themes" role="radiogroup" aria-labelledby="me-appearance">
+        {THEME_CHOICES.map((c) => (
+          <button
+            key={c.mode}
+            type="button"
+            role="radio"
+            aria-checked={mode === c.mode}
+            className={`web-me-theme${mode === c.mode ? " is-selected" : ""}`}
+            onClick={() => {
+              setThemeMode(c.mode);
+              setMode(c.mode);
+            }}
+          >
+            <span className={`web-me-swatch is-${c.mode}`} aria-hidden="true" />
+            <span>{c.label}</span>
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function PasswordCard({ api }: { api: ApiClient }) {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [again, setAgain] = useState("");
+  const [state, setState] = useState<{ kind: "idle" | "saving" | "saved" } | { kind: "error"; text: string }>({ kind: "idle" });
+  const ids = { current: useId(), next: useId(), again: useId() };
+  const submit = async () => {
+    const check = passwordEdit(current, next, again);
+    if (!check.ok) {
+      setState({ kind: "error", text: check.reason });
+      return;
+    }
+    setState({ kind: "saving" });
+    try {
+      await api.changePassword(current, next);
+      setCurrent("");
+      setNext("");
+      setAgain("");
+      setOpen(false);
+      setState({ kind: "saved" });
+    } catch (e) {
+      setState({ kind: "error", text: passwordError(e) });
+    }
+  };
+  return (
+    <section className="web-me-card" aria-labelledby="me-password">
+      <h2 id="me-password">Password</h2>
+      {!open ? (
+        <>
+          <button
+            type="button"
+            className="web-btn"
+            onClick={() => {
+              setOpen(true);
+              setState({ kind: "idle" });
+            }}
+          >
+            Change password…
+          </button>
+          {state.kind === "saved" && (
+            <p className="web-me-status" role="status">
+              Password changed.
+            </p>
+          )}
+        </>
+      ) : (
+        <form
+          className="web-me-password"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <label className="web-me-field" htmlFor={ids.current}>
+            <span>Current password</span>
+            <input id={ids.current} type="password" autoComplete="current-password" value={current} onChange={(e) => setCurrent(e.target.value)} />
+          </label>
+          <label className="web-me-field" htmlFor={ids.next}>
+            <span>New password</span>
+            <input
+              id={ids.next}
+              type="password"
+              autoComplete="new-password"
+              minLength={PASSWORD_MIN}
+              value={next}
+              onChange={(e) => setNext(e.target.value)}
+            />
+          </label>
+          <label className="web-me-field" htmlFor={ids.again}>
+            <span>New password again</span>
+            <input id={ids.again} type="password" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
+          </label>
+          <p className={`web-me-status${state.kind === "error" ? " is-error" : ""}`} role="status">
+            {state.kind === "error" ? state.text : state.kind === "saving" ? "Saving…" : ""}
+          </p>
+          <div className="web-me-actions">
+            <button type="submit" className="web-btn primary-dark" disabled={state.kind === "saving"}>
+              Change password
+            </button>
+            <button
+              type="button"
+              className="web-btn"
+              onClick={() => {
+                setOpen(false);
+                setCurrent("");
+                setNext("");
+                setAgain("");
+                setState({ kind: "idle" });
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+    </section>
+  );
+}

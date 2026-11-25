@@ -890,6 +890,25 @@ export class ApiClient {
     await this.request<unknown>("POST", "/api/auth/update-user", { body: input });
   }
 
+  /** Change the signed-in person's password (Better Auth); other sessions stay signed in. */
+  async changePassword(currentPassword: string, newPassword: string): Promise<void> {
+    await this.request<unknown>("POST", "/api/auth/change-password", {
+      body: { currentPassword, newPassword, revokeOtherSessions: false },
+    });
+  }
+
+  /**
+   * The caller's own private "My notes" folder in a vault, made on first call
+   * (idempotent server-side). Only its owner can open what is inside.
+   */
+  async ensurePersonalSpace(vaultId: string): Promise<{ folderId: string; path: string; created: boolean }> {
+    const { data } = await this.request<{ folderId: string; path: string; created: boolean }>(
+      "POST",
+      `/api/vaults/${encodeURIComponent(vaultId)}/personal-space`,
+    );
+    return data;
+  }
+
   // ---- Google sign-in (social, via desktop loopback) ----------------------
 
   /**

@@ -3323,3 +3323,231 @@ a.web-home-tile:focus-visible,
   background-size: 12px 12px;
   text-overflow: ellipsis;
 }
+
+/* ---- Your settings (picked option B) and Move to a team ------------------ */
+.web-me-col {
+  max-width: 760px !important;
+}
+.web-me-card {
+  margin-top: 20px;
+  padding: 20px 22px 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+}
+.web-me-card h2 {
+  margin: 0 0 14px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.web-me-card > .web-features-muted {
+  margin: -6px 0 14px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.web-me-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.web-me-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.web-me-field input {
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.web-me-field input[readonly] {
+  background: var(--bg-subtle);
+  color: var(--text-tertiary);
+}
+.web-me-field input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.web-me-status {
+  min-height: 18px;
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+.web-me-status:empty {
+  display: none;
+}
+.web-me-status.is-error {
+  color: var(--danger);
+}
+.web-me-themes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+.web-me-theme {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  padding: 10px 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: center;
+  cursor: pointer;
+}
+.web-me-theme:hover {
+  background: var(--bg-hover);
+}
+.web-me-theme.is-selected {
+  border: 2px solid var(--text-primary);
+  padding: 9px 9px 11px;
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.web-me-theme:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.web-me-swatch {
+  display: block;
+  height: 64px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+.web-me-swatch.is-light {
+  background: #f8f7f4;
+}
+.web-me-swatch.is-dark {
+  background: #1f1e1b;
+}
+.web-me-swatch.is-system {
+  background: linear-gradient(90deg, #f8f7f4 50%, #1f1e1b 50%);
+}
+.web-me-password {
+  display: grid;
+  gap: 14px;
+  max-width: 360px;
+}
+.web-me-password .web-me-status {
+  margin: 0;
+}
+.web-me-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+.web-me-card .web-btn {
+  height: 34px;
+  padding: 0 14px;
+}
+.web-side-me {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: none;
+  margin: auto 0 0;
+  padding: 10px 10px 12px;
+  border-top: 1px solid var(--border);
+  color: var(--text-primary);
+  font-size: 13px;
+  text-decoration: none;
+}
+.web-side-me > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-side-me:hover,
+.web-side-me.is-active {
+  background: var(--bg-hover);
+}
+.web-side-me:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.web-move {
+  width: min(440px, 100%);
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  color: var(--text-primary);
+}
+.web-move h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.web-move > .web-features-muted {
+  margin: 0 0 14px;
+  font-size: 13px;
+}
+.web-move-list {
+  display: grid;
+  gap: 2px;
+  max-height: 280px;
+  margin: 0 0 14px;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.web-move-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-move-row svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+  color: var(--text-tertiary);
+}
+.web-move-row > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-move-row:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+@media (max-width: 699px) {
+  .web-me-fields {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .web-me-themes {
+    gap: 8px;
+  }
+  .web-me-swatch {
+    height: 44px;
+  }
+}

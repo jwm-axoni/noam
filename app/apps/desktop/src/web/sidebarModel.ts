@@ -106,9 +106,11 @@ export function countLabel(n: number): string {
 export type ListSelection =
   | { kind: "all" }
   | { kind: "type"; value: string }
-  | { kind: "team"; groupId: string; name: string };
+  | { kind: "team"; groupId: string; name: string }
+  | { kind: "mine"; folderId: string };
 
 export function listKey(s: ListSelection): string {
+  if (s.kind === "mine") return "mine";
   return s.kind === "all" ? "all" : s.kind === "type" ? `type:${s.value}` : `team:${s.groupId}`;
 }
 
@@ -117,10 +119,12 @@ export function sameList(a: ListSelection | null, b: ListSelection | null): bool
 }
 
 export function listTitle(s: ListSelection): string {
+  if (s.kind === "mine") return "My notes";
   return s.kind === "all" ? "All notes" : s.kind === "type" ? typeLabel(s.value) : s.name;
 }
 
-export function listQuery(s: ListSelection): { type?: string; teamGroupId?: string } {
+export function listQuery(s: ListSelection): { type?: string; teamGroupId?: string; folderId?: string } {
+  if (s.kind === "mine") return { folderId: s.folderId };
   return s.kind === "type" ? { type: s.value } : s.kind === "team" ? { teamGroupId: s.groupId } : {};
 }
 
@@ -129,6 +133,7 @@ export function parseSelection(raw: unknown): ListSelection | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   if (r.kind === "all") return { kind: "all" };
+  if (r.kind === "mine" && typeof r.folderId === "string" && r.folderId) return { kind: "mine", folderId: r.folderId };
   if (r.kind === "type" && typeof r.value === "string" && r.value) return { kind: "type", value: r.value };
   if (r.kind === "team" && typeof r.groupId === "string" && typeof r.name === "string") {
     return { kind: "team", groupId: r.groupId, name: r.name };

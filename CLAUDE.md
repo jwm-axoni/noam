@@ -340,6 +340,17 @@ whose `sweep` counts become the status line. A days field commits on blur or Ent
 place without saving. The right-hand preview is the CALLER's own Needs review feed (`useNeedsReview`, reloaded
 after each save), not another person's. Every decision is in the pure `governanceModel.ts`. Browser proof:
 `scripts/web-e2e-governance.mjs` (review seed + a managed HR space, a group, and notes aged 200 days).
+**Your settings** (`/v/:vault/settings/me`, picked option B: one full page, for everyone) is opened by the
+person's name at the foot of the sidebar and by the Settings row (which sends owners/admins to Features
+and everyone else here; a non-admin on a Vault settings URL is redirected here). Profile saves the name
+through Better Auth `update-user` (email read-only; the participant colour is derived server-side and
+not settable). Appearance is the device-local `lib/theme.ts` mode (Light / Dark / Match my system).
+**My notes** is the item-private personal space: while `features/me` enables `personal_space` the web
+POSTs the idempotent `/api/vaults/:id/personal-space` once per vault open, draws a "My notes" row under
+All notes (a `mine` list over `notes-list?folderId=`), and offers "Move to a team…" in the ⋯ menu of a
+note inside it (a PATCH to a top-level folder; never another `My notes - …`). Password goes through
+Better Auth `change-password` and keeps other sessions. Every decision is in the pure
+`mySettingsModel.ts`. Browser proof: `scripts/web-e2e-settings.mjs` (review seed).
 **The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note) replaces the old
 bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Teams, Factories, Types and Folders
 as groups that start collapsed and remember a click per device (`noam.web.sidebar.collapsed`). The
