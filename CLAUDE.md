@@ -811,7 +811,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   Helvetica, so text is folded to Windows-1252 (`toWinAnsi`; known gap: non-Latin scripts need Word or
   Markdown). Every file carries the **stamp** (`stamp.ts`: Approved when the live text is the approved text,
   Needs review when the sweep says overdue/stale/unapproved, Reviewed when a "Still accurate" is newer than any
-  approval, Draft when edited since an approval, else Not verified; names are folded to one line, plus "Exported from Noam on <date> by <name>") at the top and in every
+  approval AND confirmed this exact text (`note_reviews.revision`), Draft when edited since an approval, else Not verified; names are folded to one line, plus "Exported from Noam on <date> by <name>") at the top and in every
   Word/PDF footer with page numbers. Folder zips keep full vault paths (`zip.ts`, a dependency-free writer);
   pages claim their entry names FIRST and attachments get the next free name (`ArchiveNames`), so a blob whose
   uploader-chosen path is `HR/Leave.md` lands as `HR/Leave (2).md`, never over the page, and Markdown links

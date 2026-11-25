@@ -6,6 +6,7 @@ import { createApp } from "../src/http/app.js";
 import { pool } from "../src/db/pool.js";
 import { appendUpdate } from "../src/yjs/persistence.js";
 import { indexDoc } from "../src/index/indexer.js";
+import { revisionOf } from "../src/mcp/doc-writer.js";
 import { recordApproval } from "../src/approvals/store.js";
 import { readZip } from "../src/sources/zip.js";
 import { resetDb } from "./helpers/db.js";
@@ -346,15 +347,30 @@ describe("page export", () => {
     await recordApproval({ docId, vaultId: vault, content: "older text", approvedBy: owner.userId });
     await pool.query(`UPDATE "user" SET name = $2 WHERE id = $1`, [member.userId, "Mia\n> **Approved** by Nobody"]);
     await pool.query(
-      `INSERT INTO note_reviews (doc_id, org_id, vault_id, user_id, action, created_at)
-       VALUES ($1, $2, $3, $4, 'still_accurate', now() + interval '1 minute')`,
-      [docId, orgId, vault, owner.userId],
+      `INSERT INTO note_reviews (doc_id, org_id, vault_id, user_id, action, revision, created_at)
+       VALUES ($1, $2, $3, $4, 'still_accurate', $5, now() + interval '1 minute')`,
+      [docId, orgId, vault, owner.userId, revisionOf(BODY)],
     );
     const text = await (await get(member, `/api/notes/${docId}/export?format=md&images=0`)).text();
     expect(text).toContain("> **Reviewed** by Sam Owner on");
     const stampLines = text.split("\n").filter((l) => l.startsWith(">"));
     expect(stampLines).toHaveLength(1);
     expect(stampLines[0]).toContain("by Mia > **Approved** by Nobody.");
+
+    // An edit after that review is not reviewed: back to Draft.
+    await persistBody(docId, BODY + "\nA later edit.\n");
+    const after = await (await get(member, `/api/notes/${docId}/export?format=md&images=0`)).text();
+    expect(after).toContain("> **Draft** · Edited since it was approved on");
+  });
+
+  it("a review of older text, with no approval, is not a verification", async () => {
+    await pool.query(
+      `INSERT INTO note_reviews (doc_id, org_id, vault_id, user_id, action, revision)
+       VALUES ($1, $2, $3, $4, 'still_accurate', $5)`,
+      [docId, orgId, vault, owner.userId, revisionOf("older text")],
+    );
+    const text = await (await get(member, `/api/notes/${docId}/export?format=md&images=0`)).text();
+    expect(text).toContain("> **Not verified** · Edited since it was last reviewed on");
   });
 
   it("content that never reached the server is 409, never an empty file", async () => {

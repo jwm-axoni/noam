@@ -68,8 +68,8 @@ export async function stampFor(
     "SELECT state FROM note_freshness WHERE doc_id = $1",
     [docId],
   );
-  const review = await db.query<{ created_at: Date; name: string | null }>(
-    `SELECT r.created_at, u.name
+  const review = await db.query<{ created_at: Date; name: string | null; revision: string | null }>(
+    `SELECT r.created_at, u.name, r.revision
        FROM note_reviews r LEFT JOIN "user" u ON u.id = r.user_id
       WHERE r.doc_id = $1 AND r.action = 'still_accurate'
       ORDER BY r.id DESC LIMIT 1`,
@@ -77,7 +77,8 @@ export async function stampFor(
   );
   const state = fresh.rows[0]?.state ?? null;
   const lastReview = review.rows[0] ?? null;
-  const approvedLive = approval !== null && approval.revision === revisionOf(liveText);
+  const liveRevision = revisionOf(liveText);
+  const approvedLive = approval !== null && approval.revision === liveRevision;
 
   // A name is one line of plain text here: a newline in it must not end the
   // Markdown stamp quote and start a forged one.
@@ -85,10 +86,13 @@ export async function stampFor(
     const clean = (name ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim();
     return clean ? ` by ${clean}` : "";
   };
-  // "Still accurate" after the last approval outranks that approval's drift:
-  // a reviewer looked at the edited text and kept it.
+  // "Still accurate" after the last approval outranks that approval's drift,
+  // but only for the text the reviewer actually confirmed: the review stores
+  // that text's revision, and an edit since then is not reviewed.
   const reviewedSince =
-    lastReview !== null && (approval === null || new Date(lastReview.created_at) > new Date(approval.approvedAt));
+    lastReview !== null &&
+    lastReview.revision === liveRevision &&
+    (approval === null || new Date(lastReview.created_at) > new Date(approval.approvedAt));
   let status: StampStatus;
   let detail: string;
   if (approvedLive && approval) {
@@ -108,6 +112,9 @@ export async function stampFor(
   } else if (approval) {
     status = "draft";
     detail = `Edited since it was approved on ${formatDay(approval.approvedAt, tz)}`;
+  } else if (lastReview) {
+    status = "unverified";
+    detail = `Edited since it was last reviewed on ${formatDay(lastReview.created_at, tz)}`;
   } else {
     status = "unverified";
     detail = "This page has not been reviewed or approved";
