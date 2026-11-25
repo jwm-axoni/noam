@@ -32,7 +32,9 @@ export type ImportImage = (url: string) => Promise<string>;
 /** At most this many distinct web images are stored per paste. */
 export const MAX_IMPORTED_IMAGES_PER_PASTE = 10;
 
-const MD_REMOTE_IMAGE_RE = /!\[[^\]\n]*\]\((https?:\/\/[^\s)]+)\)/g;
+// A URL holding "(" is skipped: Markdown would read its ")" as the end of the
+// link, so the stored path could land in the middle of it.
+const MD_REMOTE_IMAGE_RE = /!\[[^\]\n]*\]\((https?:\/\/[^\s()]+)\)/g;
 
 /** The distinct http(s) image URLs a pasted Markdown string embeds, in order. */
 export function remoteImageUrls(md: string): string[] {
@@ -511,11 +513,13 @@ export function smartPaste(save: SaveAttachment | undefined, importImage?: Impor
         if (md && md !== text) {
           event.preventDefault();
           const from = view.state.selection.main.from;
+          const singleCursor = view.state.selection.ranges.length === 1;
           view.dispatch(view.state.replaceSelection(md), {
             userEvent: "input.paste",
           });
           // Web images in the paste → stored in the vault, not hotlinked.
-          const urls = importImage ? remoteImageUrls(md) : [];
+          // One range is tracked, so a multi-cursor paste keeps its links.
+          const urls = importImage && singleCursor ? remoteImageUrls(md) : [];
           if (urls.length && lifetime) {
             importPastedImages(view, { from, to: from + md.length }, urls, importImage!, lifetimePlugin, lifetime);
           }

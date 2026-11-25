@@ -1,8 +1,9 @@
+import { Resolver } from "node:dns/promises";
 import http from "node:http";
 import https from "node:https";
 import { isIP } from "node:net";
 import type { LookupFunction } from "node:net";
-import { defaultLookup, isPrivateAddress, type LookupFn } from "../sources/net.js";
+import { isPrivateAddress, type LookupFn } from "../sources/net.js";
 
 /**
  * Fetch one web image so a pasted `![](https://…)` can be stored in the vault
@@ -99,16 +100,43 @@ export function parseImageUrl(raw: unknown): URL {
   return u;
 }
 
+/** How long one DNS query may take (per record type, one try). */
+const DNS_TIMEOUT_MS = 3_000;
+
+/**
+ * DNS through c-ares (`dns.Resolver`), NOT `dns.lookup`: getaddrinfo runs on
+ * libuv's 4-thread pool with no timeout, so a few imports aimed at a domain
+ * whose DNS never answers would stall fs, crypto and every other lookup in
+ * the process. c-ares is off that pool and times out. A and AAAA together.
+ */
+export const caresLookup: LookupFn = async (host) => {
+  const resolver = new Resolver({ timeout: DNS_TIMEOUT_MS, tries: 1 });
+  const [v4, v6] = await Promise.allSettled([resolver.resolve4(host), resolver.resolve6(host)]);
+  const out = [
+    ...(v4.status === "fulfilled" ? v4.value.map((address) => ({ address, family: 4 })) : []),
+    ...(v6.status === "fulfilled" ? v6.value.map((address) => ({ address, family: 6 })) : []),
+  ];
+  if (!out.length) throw new Error("ENOTFOUND");
+  return out;
+};
+
 /** Resolve `host` and return the address to pin, refusing any private one. */
-export async function resolvePublic(host: string, lookup: LookupFn, allowPrivate: boolean): Promise<PinnedAddress> {
+export async function resolvePublic(
+  host: string,
+  lookup: LookupFn,
+  allowPrivate: boolean,
+  signal?: AbortSignal,
+): Promise<PinnedAddress> {
   const bare = host.replace(/^\[|\]$/g, "");
   let addrs: Array<{ address: string; family: number }>;
   const kind = isIP(bare);
   if (kind) addrs = [{ address: bare, family: kind }];
   else {
     try {
-      addrs = await lookup(bare);
-    } catch {
+      addrs = await abortable(lookup(bare), signal);
+    } catch (err) {
+      if (signal?.aborted) throw new ImageImportError(504, "upstream_timeout", "The image took too long to load");
+      if (err instanceof ImageImportError) throw err;
       throw new ImageImportError(502, "host_unresolvable", "Could not resolve the image's host");
     }
   }
@@ -116,7 +144,29 @@ export async function resolvePublic(host: string, lookup: LookupFn, allowPrivate
   if (!allowPrivate && addrs.some((a) => isPrivateAddress(a.address))) {
     throw new ImageImportError(400, "private_address", "The image URL points at a private or internal address");
   }
-  return { address: addrs[0].address, family: addrs[0].family === 6 ? 6 : 4 };
+  // Prefer IPv4: plenty of hosts have no IPv6 route, and every answer passed.
+  const pick = addrs.find((a) => a.family === 4) ?? addrs[0];
+  return { address: pick.address, family: pick.family === 6 ? 6 : 4 };
+}
+
+/** `p`, or a rejection as soon as `signal` aborts (the work itself may run on). */
+function abortable<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  if (signal.aborted) return Promise.reject(new Error("aborted"));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new Error("aborted"));
+    signal.addEventListener("abort", onAbort, { once: true });
+    p.then(
+      (v) => {
+        signal.removeEventListener("abort", onAbort);
+        resolve(v);
+      },
+      (e) => {
+        signal.removeEventListener("abort", onAbort);
+        reject(e);
+      },
+    );
+  });
 }
 
 const IMAGE_TYPES: Array<{ mime: string; ext: string; test: (b: Buffer) => boolean }> = [
@@ -168,7 +218,7 @@ export async function fetchRemoteImage(rawUrl: unknown, deps: ImageImportDeps): 
   const signal = AbortSignal.timeout(deps.timeoutMs ?? IMAGE_IMPORT_TIMEOUT_MS);
   let url = parseImageUrl(rawUrl);
   for (let hop = 0; ; hop++) {
-    const pinned = await resolvePublic(url.hostname, deps.lookup, !!deps.allowPrivate);
+    const pinned = await resolvePublic(url.hostname, deps.lookup, !!deps.allowPrivate, signal);
     if (signal.aborted) throw new ImageImportError(504, "upstream_timeout", "The image took too long to load");
     let res: PinnedResponse;
     try {
@@ -259,4 +309,4 @@ export const pinnedGet: PinnedGet = (url, pinned, signal) =>
     req.end();
   });
 
-export const defaultImageImportDeps: ImageImportDeps = { lookup: defaultLookup, get: pinnedGet };
+export const defaultImageImportDeps: ImageImportDeps = { lookup: caresLookup, get: pinnedGet };

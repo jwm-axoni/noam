@@ -8,6 +8,7 @@ import {
   fetchRemoteImage,
   ImageImportError,
   parseImageUrl,
+  resolvePublic,
   pinnedGet,
   sniffImage,
   type ImageImportDeps,
@@ -199,6 +200,26 @@ describe("fetchRemoteImage (SSRF guard)", () => {
     expect(sniffImage(Buffer.from("GIF89a......"))?.ext).toBe("gif");
     expect(sniffImage(Buffer.from("RIFF\0\0\0\0WEBPVP8 "))?.ext).toBe("webp");
     expect(sniffImage(Buffer.from("\0\0\0\x1cftypavif\0\0"))?.ext).toBe("avif");
+  });
+
+  it("times out a DNS answer that never comes, and pins IPv4 when both families pass", async () => {
+    const hang: ImageImportDeps = {
+      lookup: () => new Promise(() => {}),
+      get: async () => {
+        throw new Error("never");
+      },
+      timeoutMs: 50,
+    };
+    expect(await codeOf(fetchRemoteImage("https://slow-dns.example/a.png", hang))).toBe("upstream_timeout");
+    const pinned = await resolvePublic(
+      "dual.example",
+      async () => [
+        { address: "2606:4700::1111", family: 6 },
+        { address: "93.184.216.34", family: 4 },
+      ],
+      false,
+    );
+    expect(pinned).toEqual({ address: "93.184.216.34", family: 4 });
   });
 
   it("times out a server that never answers", async () => {

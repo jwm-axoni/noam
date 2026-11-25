@@ -4,7 +4,7 @@
 // instead of hotlinked: each `![…](https://…)` is pointed at the stored copy
 // once it lands, and a failure keeps the remote link.
 
-import { Compartment } from "@codemirror/state";
+import { Compartment, EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
 import { createEditorState } from "./index";
@@ -62,6 +62,10 @@ describe("remoteImageUrls / imageSrcChanges", () => {
     expect(
       remoteImageUrls("![a](https://x/1.png) [l](https://x/2.png) ![b](/attachments/c.png) ![c](https://x/1.png) ![d](http://y/3.gif)"),
     ).toEqual(["https://x/1.png", "http://y/3.gif"]);
+  });
+
+  it("skips a URL with parentheses rather than cut it short", () => {
+    expect(remoteImageUrls("![w](https://upload.example/a/Foo_(bar).jpg) ![ok](https://x/1.png)")).toEqual(["https://x/1.png"]);
   });
 
   it("rewrites only the image embeds of that URL", () => {
@@ -140,6 +144,17 @@ describe("pasting a page with web images", () => {
     const html = Array.from({ length: 15 }, (_, i) => `<p><img src="https://cdn.example/${i}.png" alt="i${i}"></p>`).join("");
     paste(view, html, "x");
     expect(asked).toHaveLength(MAX_IMPORTED_IMAGES_PER_PASTE);
+  });
+
+  it("a multi-cursor paste keeps its remote links and asks nothing", () => {
+    const asked: string[] = [];
+    const view = mount("ab", (url) => {
+      asked.push(url);
+      return Promise.resolve("/attachments/x.png");
+    });
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(2)], 1) });
+    paste(view, PAGE, "Launch");
+    expect(asked).toEqual([]);
   });
 
   it("without importImage the pasted images stay remote and nothing is asked", () => {

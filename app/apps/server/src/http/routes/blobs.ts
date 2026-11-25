@@ -14,7 +14,6 @@ import { getSession } from "../session.js";
 import {
   defaultImageImportDeps,
   fetchRemoteImage,
-  IMAGE_IMPORT_MAX_BYTES,
   ImageImportError,
   type ImageImportDeps,
 } from "../../attachments/import-url.js";
@@ -258,6 +257,11 @@ blobRoutes.post(
  * always uses the pinned, private-address-refusing client.
  */
 let imageImportDeps: ImageImportDeps = defaultImageImportDeps;
+
+/** At most this many imports fetch at once per process (a counting budget:
+ *  one unit per import, a short queue, then 503). */
+const IMAGE_IMPORT_CONCURRENCY = positiveEnvInt("IMAGE_IMPORT_CONCURRENCY", 4);
+const importSlots = new ByteBudget(IMAGE_IMPORT_CONCURRENCY, 8, 15_000);
 export function setImageImportDepsForTests(deps: ImageImportDeps | null): void {
   imageImportDeps = deps ?? defaultImageImportDeps;
 }
@@ -294,22 +298,32 @@ blobRoutes.post("/vaults/:vaultId/blobs/import-url", bodyLimit({ maxSize: 16 * 1
   }
   const rawUrl = (body as { url?: unknown } | null)?.url;
 
-  // The import holds the fetched bytes (and their base64 copy) like an upload
-  // does, so it shares the upload budget at the import cap.
-  const reserve = IMAGE_IMPORT_MAX_BYTES;
+  // Imports wait on someone else's server, so they get their own small slot
+  // pool and never hold the shared upload budget during the network wait
+  // (five hung imports would otherwise starve every attachment upload). The
+  // fetched bytes and their base64 copy then take the upload budget like an
+  // upload of the same size.
+  if (!(await importSlots.acquire(1))) {
+    return c.json({ error: "Too many image imports in flight — retry shortly", code: "busy" }, 503, {
+      "Retry-After": "5",
+    });
+  }
+  let image;
+  try {
+    image = await fetchRemoteImage(rawUrl, imageImportDeps);
+  } catch (err) {
+    if (err instanceof ImageImportError) {
+      return c.json({ error: err.message, code: err.code }, err.status as 400);
+    }
+    throw err;
+  } finally {
+    importSlots.release(1);
+  }
+  const reserve = image.bytes.byteLength;
   if (!(await uploadBudget.acquire(reserve))) {
     return c.json({ error: "Too many uploads in flight — retry shortly" }, 503, { "Retry-After": "5" });
   }
   try {
-    let image;
-    try {
-      image = await fetchRemoteImage(rawUrl, imageImportDeps);
-    } catch (err) {
-      if (err instanceof ImageImportError) {
-        return c.json({ error: err.message, code: err.code }, err.status as 400);
-      }
-      throw err;
-    }
     const sha256 = createHash("sha256").update(image.bytes).digest("hex");
     const name = `${sha256.slice(0, 16)}.${image.ext}`;
     const stored = await storeBlob(vaultId, org, image.bytes, image.mime, `attachments/${name}`, name);
