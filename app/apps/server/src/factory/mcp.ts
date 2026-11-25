@@ -1,4 +1,5 @@
-import { McpToolError, type McpContext, type McpToolErrorCode } from "../mcp/service.js";
+import { McpToolError, egressGate, type McpContext, type McpToolErrorCode } from "../mcp/service.js";
+import { mcpWriteCheck } from "../egress/policy.js";
 import { mcpDocPermission, mcpFolderScope } from "../permissions/mcp-access.js";
 import { canSubmit, canViewRequests } from "./access.js";
 import {
@@ -70,6 +71,10 @@ export async function submitFactoryRequestTool(
       code: "forbidden",
     });
   }
+  // A request's `inputs` land where the output folder's readers see them
+  // (listings and traces), so submitting is a write into that folder: the
+  // run's managed taint and service-identity approval apply as for create_note.
+  await egressGate(() => mcpWriteCheck(ctx.auth, factory.output_folder_id, [], "submit_factory_request"));
   try {
     const { request, created } = await submitRequest({
       factory,

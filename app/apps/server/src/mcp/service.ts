@@ -149,7 +149,7 @@ function creatorId(auth: McpAuth): string | null {
 }
 
 /** An egress refusal as the tool error clients see: `egress_blocked` + reason. */
-async function egressGate<T>(fn: () => Promise<T>): Promise<T> {
+export async function egressGate<T>(fn: () => Promise<T>): Promise<T> {
   try {
     return await fn();
   } catch (err) {

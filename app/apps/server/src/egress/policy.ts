@@ -956,7 +956,8 @@ export async function isDocManaged(docId: string, db: Queryable = defaultPool): 
 /**
  * Must the public page withhold this attachment? Yes when its path lies in a
  * managed folder, or when any live managed note of the collection embeds it
- * (so an unmanaged note cannot publish an image a managed note uses), or
+ * by its file name, under any relative path (so an unmanaged note cannot
+ * publish an image a managed note uses), or
  * while any managed note's index is stale (fail closed until it catches up).
  */
 export async function isBlobWithheldFromPublic(
@@ -974,7 +975,13 @@ export async function isBlobWithheldFromPublic(
   const managed = await managedDocsInVault(vaultId, db);
   if (managed.size === 0) return false;
   const ids = [...managed.keys()];
-  if (await anyDocEmbeds(vaultId, ids, relPath, db)) return true;
+  // Match the FILE NAME, not the full path: a managed note may embed it by a
+  // relative path (`../attachments/chart.png` from `Projects/HR/`), which the
+  // full vault path never matches. The full path contains its file name, so
+  // this withholds at least as much; a same-named file elsewhere is withheld
+  // too, the safe direction.
+  const fileName = relPath.slice(relPath.lastIndexOf("/") + 1);
+  if (await anyDocEmbeds(vaultId, ids, fileName, db)) return true;
   // The embed check reads `note_index`, which trails a canonical edit by the
   // index debounce (and stays behind if indexing fails). Fail closed while
   // any managed note's index is not current: its newest body may embed this

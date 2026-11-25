@@ -4,6 +4,7 @@ import { createApp } from "../src/http/app.js";
 import { appendUpdate } from "../src/yjs/persistence.js";
 import { indexDoc, markKnowledgeIndexStale } from "../src/index/indexer.js";
 import { pool } from "../src/db/pool.js";
+import { createMcpToken } from "../src/mcp/tokens.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
@@ -341,7 +342,7 @@ describe("managed spaces: an HR agent drafts privately and cannot take the draft
     }
     await persistBody(
       f.salesNote,
-      "# Pipeline\n\nQ3 pipeline.\n\n![chart](attachments/chart.png)\n\n![org](HR/org.png)\n\n![fresh](attachments/fresh.png)\n",
+      "# Pipeline\n\nQ3 pipeline.\n\n![chart](attachments/chart.png)\n\n![org](HR/org.png)\n\n![fresh](attachments/fresh.png)\n\n![rel](Projects/attachments/rel.png)\n",
     );
     const minted = await req(f.owner, "POST", `/api/notes/${f.salesNote}/public-link`);
     expect(minted.status).toBe(201);
@@ -383,6 +384,22 @@ describe("managed spaces: an HR agent drafts privately and cannot take the draft
     expect((await pool.query(`SELECT state FROM note_knowledge_state WHERE doc_id = $1`, [hrNote])).rows[0].state).toBe("current");
     expect((await asset("attachments/fresh.png")).status).toBe(404);
 
+    // A managed note embedding by a RELATIVE path still withholds it: from
+    // Projects/HR/, `../attachments/rel.png` is `Projects/attachments/rel.png`,
+    // a path the note's text never spells out in full.
+    const projects = await seedFolder(f.vault, null, "Projects", "Projects");
+    const projectsHr = await seedFolder(f.vault, projects, "HR", "Projects/HR");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${projectsHr}`, {})).status).toBe(200);
+    await pool.query(
+      `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+       VALUES ('b4', $1, $2, 'b4', 3, 'image/png', '\\x010203', 'Projects/attachments/rel.png', 'rel.png')`,
+      [f.vault, f.org],
+    );
+    expect((await asset("Projects/attachments/rel.png")).status).toBe(200);
+    const relNote = await seedNote(f.vault, projectsHr, "Projects/HR/Policy.md");
+    await persistBody(relNote, "# Policy\n\n![rel](../attachments/rel.png)\n");
+    expect((await asset("Projects/attachments/rel.png")).status).toBe(404);
+
     // Mark Sales managed: the old link turns off (page and image).
     expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${f.salesFolder}`, {})).status).toBe(200);
     const off = await page();
@@ -396,5 +413,35 @@ describe("managed spaces: an HR agent drafts privately and cannot take the draft
     const moved = await req(f.owner, "PATCH", `/api/notes/${f.salesNote}`, { relPath: "HR/Pipeline.md" });
     expect(moved.status).toBe(200);
     expect((await page()).status).toBe(404);
+  });
+
+  it("a run that read managed HR cannot carry it into a Sales factory request's inputs", async () => {
+    const f = await fixture();
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${f.hrFolder}`, {})).status).toBe(200);
+    await seedUserVaultGrant(f.org, f.owner.userId, "edit");
+    const hrNote = await seedNote(f.vault, f.hrFolder, "HR/Bands.md");
+    await persistBody(hrNote, "# Bands\n\nConfidential salary bands.\n");
+    const created = await req(f.owner, "POST", "/api/factories", {
+      vaultId: f.vault,
+      name: "Weekly update",
+      outputFolderId: f.salesFolder,
+      recipe: { instructions: "Summarise.", sourceSelector: { docIds: [f.salesNote] }, outputTemplate: "{{sources}}" },
+    });
+    expect(created.status, await created.clone().text()).toBe(201);
+    const factoryId = ((await created.json()) as any).factory.id as string;
+    const { token } = await createMcpToken({ userId: f.owner.userId, organizationId: f.org }, "agent");
+
+    // Before touching HR, a submission is fine.
+    const first = await mcp(token, "submit_factory_request", { factoryId, inputs: { note: "hello" } });
+    expect(first.isError, first.text).toBe(false);
+    // Read the managed note: the run is now tainted with HR.
+    const read = await mcp(token, "read_note", { docId: hrNote });
+    expect(read.isError, read.text).toBe(false);
+    const leaked = await mcp(token, "submit_factory_request", { factoryId, inputs: { note: read.data.content } });
+    expect(leaked.isError).toBe(true);
+    expect(leaked.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    const { rows } = await pool.query("SELECT inputs FROM factory_requests WHERE factory_id = $1", [factoryId]);
+    expect(rows).toHaveLength(1);
+    expect(JSON.stringify(rows)).not.toContain("salary bands");
   });
 });
