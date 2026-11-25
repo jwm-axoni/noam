@@ -1,5 +1,6 @@
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
+import type { RelatedRecord } from "./editor/relatedRecords";
 import type { Participant } from "./presence/participants";
 
 // The ONE typed HTTP boundary to the Noam server. Every `fetch`
@@ -1931,6 +1932,24 @@ export class ApiClient {
     }
     if (this.token) headers.Authorization = `Bearer ${this.token}`;
     return headers;
+  }
+
+  /**
+   * The rows of a related-records view (S2b): the notes `docId` points at
+   * through `relation`, only those this session may read (server-filtered;
+   * an unreadable one is absent, never a locked row).
+   */
+  async relatedRecords(
+    vaultId: string,
+    docId: string,
+    query: { relation: string; columns: string[] },
+  ): Promise<RelatedRecord[]> {
+    const { data } = await this.request<{ items: RelatedRecord[] }>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/notes/${encodeURIComponent(docId)}/related`,
+      { query: { relation: query.relation, columns: query.columns.join(",") || undefined } },
+    );
+    return data.items ?? [];
   }
 
   /** List attachment metadata for a vault. */

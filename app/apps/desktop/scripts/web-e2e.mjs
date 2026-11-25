@@ -38,19 +38,26 @@
 //    sees Sign out under the message; an empty vault still opens the drawer
 //    (History disabled) and signs out; at 390 px the drawer is full screen and
 //    traps Tab; Sign out in the footer ends the session and empties the cache.
+//    S2b, the page editor (web-e2e-s2b.mjs): hidden ^id anchors, hover
+//    handles, drag and keyboard block moves (one undo), the "/" insert menu,
+//    a pasted image, the PDF card, the related records view for two users, a
+//    restricted embed placeholder, and the phone handle + Insert below sheet.
 // Fails on any uncaught page error or console error.
 //
 // Needs the `playwright` devDependency (pinned to 1.63.0) and its Chromium:
 // on a fresh machine run `pnpm exec playwright install chromium` once.
 //
 // Env: DATABASE_URL (default the W5 scratch db), WEB_E2E_PORT (4310),
-// WEB_E2E_SHOTS (screenshot dir, default /mnt/project-files/noam/mockups).
+// WEB_E2E_SHOTS (screenshot dir, default <os tmpdir>/noam-web-e2e-shots),
+// WEB_E2E_S2B_SHOTS (the S2b screenshots, same default).
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runS2b } from "./web-e2e-s2b.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -63,7 +70,7 @@ const pg = serverRequire("pg");
 const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_w5";
 const PORT = Number(process.env.WEB_E2E_PORT || 4310);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const SHOTS = process.env.WEB_E2E_SHOTS || "/mnt/project-files/noam/mockups";
+const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-shots");
 const WEB_APP_DIR = join(desktopDir, "dist-web");
 
 if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
@@ -1094,6 +1101,9 @@ try {
   await B.ctx.close();
   await C.ctx.close();
 
+  // ---- S2b: the page editor ----------------------------------------------
+  const s2bShots = await runS2b({ browser, ORIGIN, seed, db, check, watch, serverDir });
+
   if (problems.length) {
     console.error(`FAIL: ${problems.length} page/console problem(s)`);
     for (const p of problems) console.error(`  ${p}`);
@@ -1102,6 +1112,7 @@ try {
     console.log("PASS: no uncaught page errors, no console errors");
   }
   console.log(`${results.filter((r) => r.ok).length}/${results.length} checks passed`);
+  console.log(`S2b screenshots: ${s2bShots.join(" ")}`);
   console.log(
     `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png", "w5-built-image.png", "w5b-built-access.png", "w5b-built-history.png", "w5b-built-people.png", "w5b-built-phone.png", "w5b-built-empty.png"].map((f) => join(SHOTS, f)).join(" ")}`,
   );

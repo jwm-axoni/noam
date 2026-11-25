@@ -50,20 +50,31 @@ import { LazyPdfViewer as PdfViewer } from "../../components/filePreview/LazyPdf
 import { previewKind } from "../preview";
 import { frontmatterField } from "./frontmatter";
 import { CALLOUT_RE } from "./ofm/callout";
+import { isReading } from "./viewMode";
 import {
   activeLineChecker,
   focusMoved,
+  isFocused,
   lineSpanChecker,
   selectionTouches,
   setFocused,
   tokenOwner,
 } from "./reveal";
+import { assetLoadable, fileCardFor, FileCardWidget } from "./fileCard";
+import { RELATED_FENCE_LANG, relationEntriesInFrontmatter } from "./insertMenu";
+
+/** How far into the note the related view looks for its frontmatter. */
+const FRONTMATTER_SCAN = 64 * 1024;
+import { RelatedRecordsWidget, type RelatedSource } from "./relatedRecords";
 import { TableWidget } from "./table/TableWidget";
 import { TASK_RE } from "./tasks";
 import { wikilinkRe } from "./wikilinks";
 
 /** Turns an image `src` into a webview-loadable URL (see CreateEditorOptions). */
 type ResolveAsset = (src: string) => string;
+
+/** What the host knows about an attachment for THIS viewer (a file card's size). */
+export type AssetInfo = (src: string) => { size?: number | null } | null;
 
 const identityAsset: ResolveAsset = (src) => src;
 
@@ -336,6 +347,7 @@ function buildBlockDecorations(
   resolveAsset: ResolveAsset,
   onNavigate?: (target: string) => void,
   onOpenLink?: (href: string) => void,
+  related?: RelatedSource,
 ): BlockDecorations {
   const doc = state.doc;
   const decos: ReturnType<Decoration["range"]>[] = [];
@@ -377,6 +389,25 @@ function buildBlockDecorations(
       if (node.name === "FencedCode") {
         const info = node.node.getChild("CodeInfo");
         const lang = info ? (doc.sliceString(info.from, info.to).trim().split(/\s/)[0] ?? "").toLowerCase() : "";
+        // A related-records view (S2b): resolved per viewer, never written back.
+        if (lang === RELATED_FENCE_LANG && !isActive(node.from, node.to)) {
+          const codeNode = node.node.getChild("CodeText");
+          const body = codeNode ? doc.sliceString(codeNode.from, codeNode.to) : "";
+          decos.push(
+            Decoration.replace({
+              widget: new RelatedRecordsWidget(
+                body,
+                related,
+                onNavigate,
+                BLOCK_INSET_CLASS,
+                // The note's own relationships: editing them rebuilds the table.
+                relationEntriesInFrontmatter(doc.sliceString(0, Math.min(doc.length, FRONTMATTER_SCAN))).join("\n"),
+              ),
+              block: true,
+            }).range(node.from, node.to)
+          );
+          return false;
+        }
         if ((lang === "html" || lang === "htm") && !isActive(node.from, node.to)) {
           const codeNode = node.node.getChild("CodeText");
           const html = codeNode ? doc.sliceString(codeNode.from, codeNode.to) : "";
@@ -424,7 +455,12 @@ function blocksTouched(blocks: Array<[number, number]>, state: EditorState): boo
   return blocks.some(([from, to]) => onLine(from, to));
 }
 
-function buildDecorations(view: EditorView, resolveAsset: ResolveAsset): DecorationSet {
+function buildDecorations(
+  view: EditorView,
+  resolveAsset: ResolveAsset,
+  onOpenLink?: (href: string) => void,
+  assetInfo?: AssetInfo,
+): DecorationSet {
   const { state } = view;
   const doc = state.doc;
   const decos: ReturnType<Decoration["range"]>[] = [];
@@ -476,6 +512,34 @@ function buildDecorations(view: EditorView, resolveAsset: ResolveAsset): Decorat
     if (to > from) decos.push(hidden.range(from, to));
   };
 
+  /**
+   * A link (or a non-embeddable `![]()`) alone on its line that names an
+   * attachment THIS viewer can load → a file card over the link (S2b). An
+   * unloadable one stays the plain link text.
+   */
+  const revealing = isFocused(state) && !isReading(state);
+  const inside = (from: number, to: number) =>
+    revealing && state.selection.ranges.some((r) => r.from > from && r.to < to);
+  const fileCard = (node: SyntaxNodeRef): boolean => {
+    // A card unfolds only for a selection INSIDE its link: a click or tap on
+    // the card lands the caret at its edge, which selects the block (the
+    // phone's handle) without turning the card back into source.
+    if (inside(node.from, node.to)) return false;
+    const line = doc.lineAt(node.from);
+    const text = node.name === "Image" ? line.text.replace(/^( {0,3})!/, "$1") : line.text;
+    const card = fileCardFor(text);
+    if (!card) return false;
+    // The node must BE the line's link (an Image node starts at its `!`, which
+    // the stripped text dropped, so the offsets line up the same way).
+    if (line.from + card.from !== node.from) return false;
+    if (!assetLoadable(resolveAsset(card.src))) return false;
+    const size = assetInfo?.(card.src)?.size ?? null;
+    decos.push(
+      Decoration.replace({ widget: new FileCardWidget(card, size, onOpenLink) }).range(node.from, node.to),
+    );
+    return true;
+  };
+
   for (const { from, to } of view.visibleRanges) {
     syntaxTree(state).iterate({
       from,
@@ -503,7 +567,7 @@ function buildDecorations(view: EditorView, resolveAsset: ResolveAsset): Decorat
             ? (doc.sliceString(info.from, info.to).trim().split(/\s/)[0] ?? "").toLowerCase()
             : "";
           const active = isActive(node.from, node.to);
-          if ((lang === "html" || lang === "htm") && !active) {
+          if ((lang === "html" || lang === "htm" || lang === RELATED_FENCE_LANG) && !active) {
             return false;
           }
           if (!active) {
@@ -603,6 +667,14 @@ function buildDecorations(view: EditorView, resolveAsset: ResolveAsset): Decorat
             }
             break;
           case "Image": {
+            {
+              const urlNode = node.node.getChild("URL");
+              const src = urlNode ? doc.sliceString(urlNode.from, urlNode.to) : "";
+              const kind = src ? previewKind(src) : null;
+              if (kind !== "image" && kind !== "pdf" && kind !== "audio" && kind !== "video" && fileCard(node)) {
+                return false;
+              }
+            }
             if (isActiveToken(node)) break;
             // Render `![alt](src)` in place; skip its child marks. Images become
             // an inline <img>; PDFs become a framed preview block. (Both embed
@@ -627,6 +699,7 @@ function buildDecorations(view: EditorView, resolveAsset: ResolveAsset): Decorat
             break;
           }
           case "Link": {
+            if (fileCard(node)) return false;
             // Underline + make the visible text clickable; the URL is opened
             // externally on click (see the mousedown handler below). Dropped
             // while the link is being edited, or a click meant to place the
@@ -664,15 +737,19 @@ export function livePreview(
     resolveAsset?: ResolveAsset;
     onNavigate?: (target: string) => void;
     onOpenLink?: (href: string) => void;
+    related?: RelatedSource;
+    assetInfo?: AssetInfo;
   } = {}
 ) {
   const resolveAsset = opts.resolveAsset ?? identityAsset;
   const onNavigate = opts.onNavigate;
   const onOpenLink = opts.onOpenLink;
+  const related = opts.related;
+  const assetInfo = opts.assetInfo;
 
   const blockWidgets = StateField.define<BlockDecorations>({
     create: (state) =>
-      buildBlockDecorations(state, resolveAsset, onNavigate, onOpenLink),
+      buildBlockDecorations(state, resolveAsset, onNavigate, onOpenLink, related),
     update(value, tr) {
       if (tr.docChanged || tr.startState.readOnly !== tr.state.readOnly) {
         return buildBlockDecorations(
@@ -680,6 +757,7 @@ export function livePreview(
           resolveAsset,
           onNavigate,
           onOpenLink,
+          related,
         );
       }
       const selectionMoved = !tr.startState.selection.eq(tr.state.selection);
@@ -699,6 +777,7 @@ export function livePreview(
         resolveAsset,
         onNavigate,
         onOpenLink,
+        related,
       );
     },
     provide: (f) => EditorView.decorations.from(f, (v) => v.deco),
@@ -708,13 +787,13 @@ export function livePreview(
     class {
       decorations: DecorationSet;
       constructor(view: EditorView) {
-        this.decorations = buildDecorations(view, resolveAsset);
+        this.decorations = buildDecorations(view, resolveAsset, onOpenLink, assetInfo);
       }
       update(u: ViewUpdate) {
         // `focusMoved`: blurring hides every marker, so the set goes stale the
         // moment focus moves even though neither doc nor selection did.
         if (u.docChanged || u.viewportChanged || u.selectionSet || focusMoved(u)) {
-          this.decorations = buildDecorations(u.view, resolveAsset);
+          this.decorations = buildDecorations(u.view, resolveAsset, onOpenLink, assetInfo);
         }
       }
     },

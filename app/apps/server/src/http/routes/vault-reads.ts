@@ -3,12 +3,15 @@ import { pool } from "../../db/pool.js";
 import { orgRole, vaultOrg } from "../../permissions/lookup.js";
 import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { getSession } from "../session.js";
+import { currentApprovalRevision } from "../../approvals/store.js";
+import { extractDocText } from "../../index/indexer.js";
+import { revisionOf } from "../../mcp/doc-writer.js";
 import {
   createKnowledgeQuery,
   KnowledgeQueryError,
   type KnowledgeErrorCode,
 } from "../../knowledge/query.js";
-import { frontmatterEntries, frontmatterText } from "../../knowledge/markdown.js";
+import { frontmatterEntries, frontmatterTags, frontmatterText } from "../../knowledge/markdown.js";
 import { parseKnowledgeArgs } from "../../mcp/tools.js";
 import { McpToolError } from "../../mcp/service.js";
 
@@ -25,6 +28,8 @@ import { McpToolError } from "../../mcp/service.js";
  *   GET  /titles?limit=&cursor=    ← listNoteTitles (keyset-paginated)
  *   GET  /resolve-link?name=       ← resolveWikilink
  *   POST /knowledge/query          ← MCP `query_knowledge` input, same engine
+ *   GET  /notes/:docId/related?relation=&columns=   ← the page editor's related
+ *                                    records view (S2b), see below
  *
  * Every handler resolves the caller's readable set FIRST and every row, count
  * and title is computed only over it (`n.id = ANY(readable)`), so an unreadable
@@ -32,9 +37,9 @@ import { McpToolError } from "../../mcp/service.js";
  * target or a title. A backlinks request for an unreadable note is 404, the
  * same answer as a note that doesn't exist.
  *
- * Tags here are the frontmatter `tags` labels the server indexes
- * (`note_labels.kind = 'tag'`); inline `#tags` in the body are indexed only by
- * the desktop's Rust `TAG_RE` and are not served.
+ * Tags here are the values of the raw frontmatter `tags` key, read like the
+ * desktop's Rust `frontmatter_tags`; inline `#tags` in the body are indexed
+ * only by the desktop's Rust `TAG_RE` and are not served.
  */
 export const vaultReadRoutes = new Hono();
 
@@ -54,7 +59,7 @@ const TITLES_DEFAULT = 500;
 const TITLES_MAX = 1000;
 const MAX_NAME = 1024;
 /**
- * Frontmatter window for property keys/values AND `/recent`'s `noam_kind`
+ * Frontmatter window for tags, property keys/values AND `/recent`'s `noam_kind`
  * check: Rust refuses frontmatter over 64 KiB, so anything shorter must be read
  * whole or its closing fence is cut off.
  */
@@ -181,21 +186,23 @@ vaultReadRoutes.get("/vaults/:vaultId/notes/:docId/backlinks", async (c) => {
 });
 
 // ── tags ────────────────────────────────────────────────────────────────────
+// The RAW frontmatter `tags` key, read like Rust `frontmatter_tags`, over the
+// same readable frontmatter scan as the property routes below. NOT from
+// `note_labels`: its `kind = 'tag'` rows follow the knowledge catalog, which
+// can give another key the type `tag`, or give `tags` the type `label`.
 vaultReadRoutes.get("/vaults/:vaultId/tags", async (c) => {
   const g = await gate(c);
   if (!g.ok) return g.res;
   const limit = limitParam(c, TAGS_DEFAULT, TAGS_MAX);
-  const { rows } = await pool.query<{ name: string; count: number }>(
-    `SELECT l.label AS name, count(DISTINCT l.doc_id)::int AS count
-       FROM note_labels l
-       JOIN notes n ON n.id = l.doc_id AND n.vault_id = $1 AND n.deleted_at IS NULL
-      WHERE l.vault_id = $1 AND l.kind = 'tag' AND l.doc_id = ANY($2::text[])
-      GROUP BY l.label
-      ORDER BY count DESC, l.label ASC
-      LIMIT $3`,
-    [g.vaultId, g.readable, limit],
-  );
-  return c.json({ items: rows });
+  const counts = new Map<string, number>();
+  await scanFrontmatter(g.vaultId, g.readable, (head) => {
+    for (const tag of frontmatterTags(head)) counts.set(tag, (counts.get(tag) ?? 0) + 1);
+  });
+  const items = [...counts]
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => b.count - a.count || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
+    .slice(0, limit);
+  return c.json({ items });
 });
 
 // ── properties ──────────────────────────────────────────────────────────────
@@ -221,11 +228,11 @@ export function scanChunks(readable: readonly string[], size: number = SCAN_BATC
   return chunks;
 }
 
-/** Visit `frontmatterEntries` of every live readable note that opens with `---`. */
+/** Visit the frontmatter window of every live readable note that opens with `---`. */
 async function scanFrontmatter(
   vaultId: string,
   readable: string[],
-  visit: (entries: Array<{ key: string; values: string[] }>) => void,
+  visit: (head: string) => void,
 ): Promise<void> {
   for (const chunk of scanChunks(readable)) {
     const { rows } = await pool.query<{ head: string }>(
@@ -235,7 +242,7 @@ async function scanFrontmatter(
           AND (ni.content LIKE '---%' OR ni.content LIKE E'\\uFEFF---%')`,
       [vaultId, chunk],
     );
-    for (const row of rows) visit(frontmatterEntries(row.head));
+    for (const row of rows) visit(row.head);
   }
 }
 
@@ -244,8 +251,8 @@ vaultReadRoutes.get("/vaults/:vaultId/properties", async (c) => {
   if (!g.ok) return g.res;
   const limit = limitParam(c, PROPERTIES_DEFAULT, PROPERTIES_MAX);
   const counts = new Map<string, number>();
-  await scanFrontmatter(g.vaultId, g.readable, (entries) => {
-    for (const { key } of entries) counts.set(key, (counts.get(key) ?? 0) + 1);
+  await scanFrontmatter(g.vaultId, g.readable, (head) => {
+    for (const { key } of frontmatterEntries(head)) counts.set(key, (counts.get(key) ?? 0) + 1);
   });
   const items = [...counts]
     .map(([key, count]) => ({ key, count }))
@@ -261,8 +268,8 @@ vaultReadRoutes.get("/vaults/:vaultId/properties/:key/values", async (c) => {
   if (key.length > 256) return c.json({ error: "key too long" }, 400);
   const limit = limitParam(c, VALUES_DEFAULT, VALUES_MAX);
   const values = new Set<string>();
-  await scanFrontmatter(g.vaultId, g.readable, (entries) => {
-    for (const value of entries.find((entry) => entry.key === key)?.values ?? []) values.add(value);
+  await scanFrontmatter(g.vaultId, g.readable, (head) => {
+    for (const value of frontmatterEntries(head).find((entry) => entry.key === key)?.values ?? []) values.add(value);
   });
   const items = [...values].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, limit);
   return c.json({ items });
@@ -404,4 +411,96 @@ vaultReadRoutes.post("/vaults/:vaultId/knowledge/query", async (c) => {
     }
     throw error;
   }
+});
+
+// ── related records (S2b) ───────────────────────────────────────────────────
+const RELATED_MAX = 50;
+const RELATION_RE = /^[a-z][a-z0-9_-]{0,63}$/;
+const COLUMN_RE = /^[A-Za-z0-9_][A-Za-z0-9_ .-]{0,63}$/;
+
+/**
+ * The rows of a `noam-related` view: the notes `docId` points at through one
+ * typed relationship (`noam_relationships: [<relation>:<noam_document_id>]`,
+ * indexed into `note_relationships`), for THIS caller.
+ *
+ * The source note must be readable (else 404, like a note that does not
+ * exist). A target resolves only among the caller's readable notes — the same
+ * unique-identity rule the knowledge traversal uses — so an unreadable target
+ * is simply not a row, and nothing about it (title, count, status) is
+ * returned. Each row: `{ docId, title, path, properties, updatedAt, approval }`
+ * where `properties` holds the requested frontmatter `columns` (at most two)
+ * and `approval` compares the newest `note_approvals` revision with the
+ * note's persisted text (`approved` | `draft` | `none`). Capped at 50.
+ */
+vaultReadRoutes.get("/vaults/:vaultId/notes/:docId/related", async (c) => {
+  const g = await gate(c);
+  if (!g.ok) return g.res;
+  const docId = c.req.param("docId");
+  const relation = (c.req.query("relation") ?? "").trim().toLowerCase();
+  if (!RELATION_RE.test(relation)) return c.json({ error: "relation must be a relationship id" }, 400);
+  const columns = (c.req.query("columns") ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (columns.length > 2 || columns.some((col) => !COLUMN_RE.test(col))) {
+    return c.json({ error: "columns must be at most two frontmatter keys" }, 400);
+  }
+  if (!g.readable.includes(docId)) return c.json({ error: "Unknown note" }, 404);
+  const { rows: source } = await pool.query(
+    `SELECT 1 FROM notes WHERE id = $1 AND vault_id = $2 AND deleted_at IS NULL`,
+    [docId, g.vaultId],
+  );
+  if (source.length === 0) return c.json({ error: "Unknown note" }, 404);
+
+  const { rows } = await pool.query<{
+    doc_id: string;
+    rel_path: string;
+    updated_at: Date | null;
+    head: string | null;
+  }>(
+    `WITH unique_identity AS (
+       SELECT document_id, min(doc_id) AS doc_id
+         FROM note_knowledge_identities
+        WHERE vault_id = $1 AND doc_id = ANY($2::text[])
+        GROUP BY document_id HAVING count(*) = 1
+     ), edges AS (
+       SELECT DISTINCT ON (u.doc_id) u.doc_id, r.value_order
+         FROM note_relationships r
+         JOIN unique_identity u ON u.document_id = r.target_document_id
+        WHERE r.vault_id = $1 AND r.from_doc = $3 AND r.relationship_id = $4
+        ORDER BY u.doc_id, r.value_order
+     )
+     SELECT n.id AS doc_id, n.rel_path,
+            COALESCE(n.last_edited_at, n.updated_at) AS updated_at,
+            left(ni.content, ${FRONTMATTER_CHARS}) AS head
+       FROM edges e
+       JOIN notes n ON n.id = e.doc_id AND n.vault_id = $1 AND n.deleted_at IS NULL
+       LEFT JOIN note_index ni ON ni.doc_id = n.id
+      WHERE n.id = ANY($2::text[])
+      ORDER BY e.value_order, n.rel_path
+      LIMIT ${RELATED_MAX}`,
+    [g.vaultId, g.readable, docId, relation],
+  );
+
+  const items = await Promise.all(
+    rows.map(async (row) => {
+      const entries = row.head ? frontmatterEntries(row.head) : [];
+      const properties: Record<string, string> = {};
+      for (const col of columns) {
+        const hit = entries.find((e) => e.key === col);
+        properties[col] = hit ? hit.values.join(", ") : "";
+      }
+      const approved = await currentApprovalRevision(row.doc_id);
+      const live = approved === null ? null : revisionOf(await extractDocText(row.doc_id));
+      return {
+        docId: row.doc_id,
+        title: row.rel_path.replace(/^.*\//, "").replace(/\.[^.]+$/, ""),
+        path: row.rel_path,
+        properties,
+        updatedAt: row.updated_at ? new Date(row.updated_at).toISOString() : null,
+        approval: approved === null ? "none" : approved === live ? "approved" : "draft",
+      };
+    }),
+  );
+  return c.json({ relation, items });
 });

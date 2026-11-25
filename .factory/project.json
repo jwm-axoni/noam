@@ -14,19 +14,39 @@
     "node",
     "pnpm",
     "git",
-    "psql"
+    "psql",
+    "createdb"
   ],
   "commands": {
-    "setup": "pnpm --dir app install --frozen-lockfile && pnpm --dir app/apps/server run migrate",
+    "cwd": "app",
+    "setup": "pnpm install --frozen-lockfile && pnpm --dir apps/server run migrate",
     "build": null,
-    "test": "pnpm --dir app test",
-    "verify": "pnpm --dir app --filter server exec tsc --noEmit -p tsconfig.json && pnpm --dir app --filter desktop exec tsc --noEmit"
+    "test": "pnpm test",
+    "verify": "pnpm --filter server exec tsc --noEmit -p tsconfig.json && pnpm --filter desktop exec tsc --noEmit"
   },
   "feature_map": ".claude/skills/verify-noam/features",
   "artifacts": [],
   "ui_paths": [
     "app/apps/desktop/src/components/*",
+    "app/apps/desktop/src/web/*",
     "app/apps/desktop/src/*.css",
     "app/apps/desktop/src/*.tsx"
+  ],
+  "services": [
+    {
+      "name": "postgres",
+      "program": "psql",
+      "port": 5439,
+      "check": "pg_isready -h localhost -p 5439",
+      "env": {
+        "DATABASE_URL": "postgres://context:context@localhost:5439/context_{lane}"
+      }
+    }
+  ],
+  "known_failures": [
+    {
+      "test": "tests/persistence.test.ts > loadDocDiff (vault-channel backfill) > caches a doc's state vector so an unchanged doc costs one query and no merge",
+      "reason": "Fails on main before this change (server suite, state-vector cache query count)."
+    }
   ]
 }

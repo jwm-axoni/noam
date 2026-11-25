@@ -7,6 +7,7 @@ import type { ApiClient } from "../lib/api";
 import type { NoteTitle } from "../lib/ipc";
 import { createEditorState, editableExtensions, presentationExtensions, readOnlyGuardedKeymap } from "../lib/editor";
 import { remoteCursors } from "../lib/editor/remoteCursors";
+import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
 import { EDITOR_MEASURE_DEFAULT } from "../lib/prefs";
 import { presenceUser, withParticipantIdentity, type ParticipantIdentity } from "../lib/presence/color";
@@ -14,6 +15,7 @@ import { resolveRemoteIdentity, type Participant } from "../lib/presence/partici
 import type { DocSync } from "../lib/sync/syncManager";
 import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
+import { refreshRelatedRecords, type RelatedQuery } from "../lib/editor/relatedRecords";
 import { uploadWebAttachment, WebAssetIndex } from "./blobAssets";
 import { DocCacheBinding, docCacheKey, type DocCacheBackend } from "./docCache";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
@@ -119,6 +121,11 @@ export function LiveNote({
   // widget. When the blob list answers (or a re-list finds a just-pasted
   // image), the current view's presentation is rebuilt so its embeds redraw.
   const redrawEmbeds = useRef<() => void>(() => {});
+  // Tell the open view the note list changed (a registry change: a note added,
+  // moved, shared or unshared), so `![[note]]` embeds re-resolve and related
+  // records refetch.
+  const refreshTitles = useRef<() => void>(() => {});
+  useEffect(() => refreshTitles.current(), [notes]);
   const [assets, setAssets] = useState<WebAssetIndex | null>(null);
   useEffect(() => {
     const index = new WebAssetIndex({
@@ -210,8 +217,18 @@ export function LiveNote({
         const hit = resolveWikilink(context.current.notes, target);
         if (hit) context.current.onOpenNote(hit.docId);
       },
+      // The related-records view's rows, for THIS session (S2b): server-gated.
+      related: (query: RelatedQuery) => api.relatedRecords(vaultId, docId, query),
+      // A file card's size, for a blob this person may read.
+      assetInfo: (src: string) => assets.info(context.current.path, src),
       onOpenLink: (href: string) => {
         const { notes: list, path: from, onOpenNote: open } = context.current;
+        // An attachment (a file card's Open): its blob, in a new tab.
+        const url = assets.resolve(from, href);
+        if (url.startsWith("/api/blobs/")) {
+          window.open(url, "_blank", "noopener,noreferrer");
+          return;
+        }
         const action = decideMarkdownLink(list, from, href);
         if (action.kind === "external") window.open(action.url, "_blank", "noopener,noreferrer");
         else if (action.kind === "note") open(action.docId);
@@ -256,9 +273,14 @@ export function LiveNote({
       });
       liveView.current = { view, editable };
       current = view;
+      refreshTitles.current = () => {
+        refreshNoteTitles(view);
+        refreshRelatedRecords(view);
+      };
       return () => {
         current = null;
         redrawEmbeds.current = () => {};
+        refreshTitles.current = () => {};
         liveView.current = null;
         view.destroy();
         // No caret left behind for peers once this view is gone (a downgrade).
@@ -276,6 +298,10 @@ export function LiveNote({
       parent: host,
     });
     current = view;
+    refreshTitles.current = () => {
+      refreshNoteTitles(view);
+      refreshRelatedRecords(view);
+    };
     const render = () => {
       const next = text.toString();
       if (next === view.state.doc.toString()) return;
@@ -287,10 +313,11 @@ export function LiveNote({
     return () => {
       current = null;
       redrawEmbeds.current = () => {};
+      refreshTitles.current = () => {};
       text.unobserve(render);
       view.destroy();
     };
-  }, [session, shape, assets, api, vaultId]);
+  }, [session, shape, assets, api, vaultId, docId]);
 
   return (
     <div
