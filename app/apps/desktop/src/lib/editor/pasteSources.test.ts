@@ -352,9 +352,13 @@ describe("follow-up edge cases", () => {
     expect(htmlClipboardToMarkdown('<b style="font-weight:normal"><p>Plain</p></b>')).toBe("Plain");
   });
 
-  it("adjacent formatted runs don't glue into an ambiguous delimiter run", () => {
-    expect(htmlClipboardToMarkdown("<p><b>x</b><i>y</i></p>")).toBe("**x** *y*");
-    expect(htmlClipboardToMarkdown("<table><tr><th>A</th></tr><tr><td><b>x</b><i>y</i></td></tr></table>")).toBe("| A |\n| --- |\n| **x** *y* |");
+  it("formatting that changes mid-word keeps the word whole; same-mark runs merge", () => {
+    expect(htmlClipboardToMarkdown("<p><b>Hel</b><i>lo</i> world</p>")).toBe("**Hel***lo* world");
+    expect(htmlClipboardToMarkdown("<p><b>wo</b><b>rd</b></p>")).toBe("**word**");
+    expect(htmlClipboardToMarkdown('<p><span style="font-weight:700">wo</span><span style="font-weight:700;color:red">rd</span></p>')).toBe("**word**");
+    expect(htmlClipboardToMarkdown("<p><s>wo</s><s>rd</s></p>")).toBe("~~word~~");
+    expect(htmlClipboardToMarkdown("<p>2*<b>3</b></p>")).toBe("2***3**");
+    expect(htmlClipboardToMarkdown("<table><tr><th>A</th></tr><tr><td><b>x</b><i>y</i></td></tr></table>")).toBe("| A |\n| --- |\n| **x***y* |");
     expect(htmlClipboardToMarkdown("<p>Hello <b>world</b>!</p>")).toBe("Hello **world**!");
   });
 

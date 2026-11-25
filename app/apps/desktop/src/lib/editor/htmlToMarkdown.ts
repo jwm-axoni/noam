@@ -173,14 +173,31 @@ function inline(node: Node): string {
   }
 }
 
+/**
+ * Join two adjacent inline renderings. When both came from elements and the
+ * first closes with exactly the marker the second opens with (`**wo**` +
+ * `**rd**`, which Google Docs makes when a colour changes mid-word), the two
+ * runs merge into one (`**word**`): glued, `**wo****rd**` parses as one bold
+ * run with a literal `****` inside. Anything else joins as it is, so a word
+ * whose formatting changes mid-word (`**Hel***lo*`) never gains a space.
+ */
+function joinInline(acc: string, piece: string, bothElements: boolean): string {
+  if (bothElements) {
+    const end = /([*]+|~~)$/.exec(acc)?.[1];
+    if (end && piece.startsWith(end) && !piece.startsWith(end + end[0])) {
+      return acc.slice(0, -end.length) + piece.slice(end.length);
+    }
+  }
+  return acc + piece;
+}
+
 /** Concatenate the inline rendering of a node's children. */
 function childrenInline(el: Element): string {
   let out = "";
+  let prevElement = false;
   el.childNodes.forEach((c) => {
-    const piece = inline(c);
-    // `**x**` + `*y*` would glue into an ambiguous `**x***y*` run.
-    if (/[*~]$/.test(out) && /^[*~]/.test(piece) && isElement(c)) out += " ";
-    out += piece;
+    out = joinInline(out, inline(c), prevElement && isElement(c));
+    prevElement = isElement(c);
   });
   return out;
 }
@@ -241,8 +258,14 @@ function renderTable(table: Element): string {
       // Inline runs keep their adjacency (`<span>12</span><span>34</span>` is
       // 1234); only block children (a cell's paragraphs) get a space between.
       Array.from(c.childNodes)
-        .map((n) => (isElement(n) && BLOCK_TAGS.has(n.tagName) ? ` ${inline(n)} ` : inline(n)))
-        .reduce((acc, piece) => acc + (/[*~]$/.test(acc) && /^[*~]/.test(piece) ? " " : "") + piece, "")
+        .reduce<{ text: string; prevElement: boolean }>(
+          (acc, n) => {
+            const block = isElement(n) && BLOCK_TAGS.has(n.tagName);
+            const piece = block ? ` ${inline(n)} ` : inline(n);
+            return { text: joinInline(acc.text, piece, !block && acc.prevElement && isElement(n)), prevElement: !block && isElement(n) };
+          },
+          { text: "", prevElement: false },
+        ).text
         .replace(/\|/g, "\\|")
         .replace(/\s*\n\s*/g, " ")
         .replace(/ {2,}/g, " ")
