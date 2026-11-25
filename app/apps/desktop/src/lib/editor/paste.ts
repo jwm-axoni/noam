@@ -5,10 +5,17 @@
 //     the caret. `saveAttachment` (wired in Editor.tsx, which knows the vault +
 //     note) does the write and returns the embed `src`.
 //   • Paste a URL over a non-empty selection → it becomes `[selection](url)`.
+//   • Inside a code block, everything pastes literally as plain text.
+//   • Rich text (Google Docs, Word, web pages) converts to clean Markdown, unless
+//     its plain-text flavor already IS Markdown or code (VS Code, a .md file).
+//   • Hard-wrapped plain text (a PDF) is re-joined into paragraphs.
+//   • Mod-Shift-V pastes the clipboard's plain text exactly as it is.
 //
 // Everything else falls through to CodeMirror's normal paste/drop handling.
 
-import { EditorSelection } from "@codemirror/state";
+import { ensureSyntaxTree, syntaxTree } from "@codemirror/language";
+import { EditorSelection, type EditorState } from "@codemirror/state";
+import type { SyntaxNode } from "@lezer/common";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { htmlClipboardToMarkdown } from "./htmlToMarkdown";
 
@@ -47,6 +54,126 @@ export function fenceHtml(source: string): string {
   return `${fence}html\n${source.replace(/\n$/, "")}\n${fence}`;
 }
 
+/** Is `pos` inside a code block: an indented one, or a fenced one strictly
+ *  between its opening fence line and its closing fence (or the end of the
+ *  doc, while the fence is still open)? */
+export function inCodeBlock(state: EditorState, pos: number): boolean {
+  const tree = ensureSyntaxTree(state, pos, 50) ?? syntaxTree(state);
+  for (let node = tree.resolveInner(pos, -1) as SyntaxNode | null; node; node = node.parent) {
+    if (node.name === "CodeBlock") return true;
+    if (node.name !== "FencedCode") continue;
+    const openEnd = state.doc.lineAt(node.from).to;
+    if (pos <= openEnd) return false;
+    const fenceChar = /^\s*(`|~)/.exec(state.doc.lineAt(node.from).text)?.[1] ?? "`";
+    const last = state.doc.lineAt(node.to);
+    const closeRe = fenceChar === "`" ? /^\s*`{3,}\s*$/ : /^\s*~{3,}\s*$/;
+    const closed = last.from > openEnd && closeRe.test(last.text);
+    // Column 0 of the closing fence still lands the paste inside the block.
+    return !closed || pos <= last.from;
+  }
+  return false;
+}
+
+/** Markdown block syntax at the start of a line: heading, list item, quote,
+ *  fence, table row, rule. */
+const MD_LINE_RE = /^ {0,3}(#{1,6} |[-*+] |\d{1,3}[.)] |> |`{3}|~{3}|\|.*\||(-{3,}|\*{3,}|_{3,})\s*$)/;
+
+/**
+ * Does this plain text already read as Markdown? When it does, the text/html
+ * flavor next to it is a styled *picture* of that Markdown (VS Code, GitHub,
+ * an editor's syntax colouring), and converting it would mangle the source.
+ */
+export function looksLikeMarkdown(plain: string): boolean {
+  const lines = plain.split("\n");
+  if (lines.some((l) => MD_LINE_RE.test(l))) return true;
+  return /\*\*[^*\n]+\*\*|\[[^\]\n]+\]\([^)\s]+\)|\[\[[^\]\n]+\]\]/.test(plain);
+}
+
+/** Is this text/html a code editor's syntax-coloured copy (VS Code, JetBrains,
+ *  a highlighted <pre>)? Its plain flavor is the real source. */
+export function looksLikeCodeHtml(html: string): boolean {
+  // Only the OUTERMOST element counts, and only `white-space: pre` itself:
+  // Google Docs puts `pre-wrap` on every span, and an article that merely
+  // contains a <pre> code block is still an article.
+  // A bare <pre> is NOT counted: a code block copied from a web page goes to
+  // the converter, which fences it. Windows Chromium wraps the fragment in
+  // <html><body><!--StartFragment-->, so skip any such preamble first.
+  const body = html.replace(/^(?:\s+|<!--[\s\S]*?-->|<\/?(?:html|body)\b[^>]*>|<head\b[\s\S]*?<\/head>|<meta\b[^>]*>)*/i, "");
+  const m = /^<(div|code)\b([^>]*)>/i.exec(body);
+  return !!m && /white-space\s*:\s*pre\s*(;|["']|$)/i.test(m[2]);
+}
+
+/** Does this text/html carry real document structure (headings, lists,
+ *  tables, paragraphs, emphasis, links)? If so it is worth converting even
+ *  when its plain flavor happens to contain Markdown-looking lines. */
+export function htmlHasStructure(html: string): boolean {
+  return /<(h[1-6]|ul|ol|li|table|blockquote|p|strong|b|em|i|a|img)[\s>]/i.test(html);
+}
+
+const SENTENCE_END_RE = /[.!?:;"'\u201d)\]]$/;
+
+/**
+ * Re-join text that was hard-wrapped by its source, which is what copying from
+ * a PDF gives you: every visual line ends in a newline and a word split across
+ * lines keeps its hyphen ("infor-\nmation"). Returns null when the text doesn't
+ * look hard-wrapped, so ordinary multi-line pastes (lists, addresses, short
+ * lines) are left exactly as they are.
+ *
+ * Two lines join when the first is long (a wrap, not a paragraph end) and either
+ * the next starts lowercase or the first doesn't end a sentence. A short line
+ * ends its paragraph. Existing blank lines stay paragraph breaks.
+ */
+export function reflowHardWraps(plain: string): string | null {
+  const text = plain.replace(/\r\n?/g, "\n");
+  if (text.includes("\t") || looksLikeMarkdown(text)) return null;
+  const lines = text.split("\n").map((l) => l.replace(/\s+$/, ""));
+  const filled = lines.filter((l) => l.trim());
+  if (filled.length < 3) return null;
+  // Indented or code-shaped lines are not prose.
+  if (filled.some((l) => /^\s/.test(l) || /[{};]$/.test(l))) return null;
+  // Records, not prose: log lines, CSV rows, commit lists, numbered rows.
+  const recordLike = (l: string) =>
+    /^\d/.test(l) || /^[0-9a-f]{7,40}\s/.test(l) || (l.match(/,\S/g)?.length ?? 0) >= 2;
+  if (filled.filter(recordLike).length * 2 >= filled.length) return null;
+  const width = Math.max(...filled.map((l) => l.length));
+  if (width < 40) return null;
+
+  // Evidence the source hard-wrapped at a fixed width: a word split by a
+  // hyphen at a line end, or at least three lines filling most of the width…
+  // Without it (terminal output, URLs, a short note, a poem) leave the text be.
+  const hyphenSplit = lines.some((l, i) => /[a-z]-$/i.test(l.trim()) && /^[a-z]/.test(lines[i + 1]?.trim() ?? ""));
+  const fullLines = filled.filter((l) => l.length >= width * 0.85).length;
+  // …and a sentence visibly carried over: a full line followed by a line
+  // that starts lowercase. A note typed one sentence per line never has it.
+  const carried = lines.some((l, i) => l.trim().length >= width * 0.85 && /^[a-z]/.test(lines[i + 1]?.trim() ?? ""));
+  if (!hyphenSplit && (fullLines < 3 || !carried)) return null;
+  if (filled.some((l) => /^\s*(\$|>|#|https?:\/\/)/.test(l))) return null;
+
+  const wraps = (line: string, next: string) =>
+    line.length >= width * 0.6 && (/^[a-z(]/.test(next) || !SENTENCE_END_RE.test(line));
+
+  const paras: string[] = [];
+  let cur = "";
+  let joins = 0;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (!line) continue;
+    if (!cur) cur = line;
+    // "infor-" + "mation" → "information"; a hyphen before a capital is real.
+    else if (/[a-z]-$/i.test(cur) && /^[a-z]/.test(line)) cur = cur.slice(0, -1) + line;
+    else cur = `${cur} ${line}`;
+    const next = lines[i + 1]?.trim() ?? "";
+    if (next && wraps(line, next)) {
+      joins++;
+      continue;
+    }
+    paras.push(cur);
+    cur = "";
+  }
+  if (cur) paras.push(cur);
+  return joins > 0 ? paras.join("\n\n") : null;
+}
+
 /** Map an image MIME type to a file extension. */
 function extFor(type: string): string {
   const known: Record<string, string> = {
@@ -64,6 +191,15 @@ function extFor(type: string): string {
 class PasteLifetime {
   alive = true;
   editabilityEpoch = 0;
+  /** Set by Mod-Shift-V: the next paste inserts plain text, untouched. */
+  plainUntil = 0;
+  plainFallback: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped by every paste, so a fallback clipboard read still in flight
+   *  never inserts on top of a paste the browser delivered after all. */
+  pasteSeq = 0;
+  /** After the fallback inserted, a late browser paste for the same keypress
+   *  is dropped until this time. */
+  swallowUntil = 0;
 
   update(update: ViewUpdate) {
     if (update.startState.readOnly !== update.state.readOnly) {
@@ -73,6 +209,7 @@ class PasteLifetime {
 
   destroy() {
     this.alive = false;
+    if (this.plainFallback) clearTimeout(this.plainFallback);
   }
 }
 
@@ -124,18 +261,101 @@ function imageFile(data: DataTransfer | null): File | null {
   return null;
 }
 
+/** Insert text exactly as given at the selection, as one paste. */
+function insertLiteral(view: EditorView, text: string) {
+  view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste" });
+}
+
+/** How long a Mod-Shift-V keypress waits for the browser's own paste event. */
+const PLAIN_PASTE_WINDOW_MS = 400;
+/** If the browser fires no paste for Mod-Shift-V (Safari, the desktop
+ *  webview), read the clipboard ourselves after this long. */
+const PLAIN_PASTE_FALLBACK_MS = 80;
+
 export function smartPaste(save: SaveAttachment | undefined) {
   const lifetimePlugin = ViewPlugin.fromClass(PasteLifetime);
   const handlers = EditorView.domEventHandlers({
+    keydown(event, view) {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
+      if (!event.shiftKey) {
+        // A deliberate Mod-V is never the late echo of a plain paste.
+        if (event.key.toLowerCase() === "v") {
+          const lt = view.plugin(lifetimePlugin);
+          if (lt) lt.swallowUntil = 0;
+        }
+        return false;
+      }
+      if (event.key.toLowerCase() !== "v" || view.state.readOnly) return false;
+      const lifetime = view.plugin(lifetimePlugin);
+      if (!lifetime) return false;
+      // Let the browser run its own paste (Chrome/Firefox fire one for this
+      // chord); the paste handler sees the flag and inserts plain text.
+      lifetime.plainUntil = Date.now() + PLAIN_PASTE_WINDOW_MS;
+      if (lifetime.plainFallback) clearTimeout(lifetime.plainFallback);
+      lifetime.plainFallback = setTimeout(() => {
+        lifetime.plainFallback = null;
+        if (!lifetime.plainUntil || !lifetime.alive || view.state.readOnly) return;
+        const read = navigator.clipboard?.readText?.bind(navigator.clipboard);
+        if (!read) return;
+        const seq = lifetime.pasteSeq;
+        void read()
+          .then((text) => {
+            // A real paste arrived meanwhile (it was handled as plain text,
+            // since the window is still open): don't insert a second copy.
+            if (lifetime.pasteSeq !== seq) return;
+            if (text && lifetime.alive && !view.state.readOnly) {
+              insertLiteral(view, text);
+              // If the browser's own paste for this keypress shows up late,
+              // swallow it rather than inserting a second copy.
+              lifetime.swallowUntil = lifetime.plainUntil;
+            }
+            lifetime.plainUntil = 0;
+          })
+          .catch(() => {
+            /* clipboard read refused: nothing to paste */
+          });
+      }, PLAIN_PASTE_FALLBACK_MS);
+      return false;
+    },
+
     paste(event, view) {
       if (view.state.readOnly) return false;
       const data = event.clipboardData;
+      const lifetime = view.plugin(lifetimePlugin);
+      if (lifetime && lifetime.swallowUntil > Date.now()) {
+        lifetime.swallowUntil = 0;
+        event.preventDefault();
+        return true;
+      }
+      const plainOnly = !!lifetime && lifetime.plainUntil > Date.now();
+      if (lifetime) {
+        lifetime.pasteSeq++;
+        lifetime.plainUntil = 0;
+        if (lifetime.plainFallback) {
+          clearTimeout(lifetime.plainFallback);
+          lifetime.plainFallback = null;
+        }
+      }
+      const rawText = data?.getData("text/plain") ?? "";
+
+      // 0) Paste as plain text, or anywhere inside a code block: the clipboard's
+      //    plain text goes in exactly as it is. No HTML conversion, no fencing,
+      //    no re-wrapping, so code keeps its indentation.
+      const sel0 = view.state.selection.main;
+      if (plainOnly || inCodeBlock(view.state, sel0.from)) {
+        if (!rawText && !plainOnly) return false;
+        // Plain paste of a clipboard with no text (an image): insert nothing,
+        // and don't let the browser insert it either.
+        event.preventDefault();
+        if (!rawText) return true;
+        insertLiteral(view, rawText);
+        return true;
+      }
 
       // 1) An image on the clipboard → save + embed.
       const img = save ? imageFile(data) : null;
       if (img) {
         event.preventDefault();
-        const lifetime = view.plugin(lifetimePlugin);
         if (lifetime) {
           void embedImage(
             view,
@@ -178,12 +398,25 @@ export function smartPaste(save: SaveAttachment | undefined) {
         return true;
       }
 
-      // 4) Rich content whose plain flavor is prose but that also carries a
+      // 4) The plain flavor is already Markdown or code, and the HTML next to
+      //    it is only a styled rendering of it (VS Code, a highlighted <pre>):
+      //    insert the source itself.
+      const html = data?.getData("text/html") ?? "";
+      if (
+        html.trim() &&
+        rawText.trim() &&
+        (looksLikeCodeHtml(html) || (looksLikeMarkdown(rawText) && !htmlHasStructure(html)))
+      ) {
+        event.preventDefault();
+        insertLiteral(view, rawText);
+        return true;
+      }
+
+      // 5) Rich content whose plain flavor is prose but that also carries a
       //    `text/html` flavor (Notion, Google Docs, a web selection) → convert
       //    that HTML to clean Markdown. Only intervene when it actually yields
       //    Markdown that differs from the plain text; otherwise fall through to
       //    CodeMirror's plain-text paste.
-      const html = data?.getData("text/html") ?? "";
       if (html.trim()) {
         const md = htmlClipboardToMarkdown(html);
         if (md && md !== text) {
@@ -191,6 +424,16 @@ export function smartPaste(save: SaveAttachment | undefined) {
           view.dispatch(view.state.replaceSelection(md), {
             userEvent: "input.paste",
           });
+          return true;
+        }
+      }
+
+      // 6) Hard-wrapped plain text (a PDF) → whole paragraphs.
+      if (!html.trim()) {
+        const reflowed = reflowHardWraps(rawText);
+        if (reflowed) {
+          event.preventDefault();
+          insertLiteral(view, reflowed);
           return true;
         }
       }
