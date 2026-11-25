@@ -1,0 +1,364 @@
+import { Hono, type Context } from "hono";
+import type { DocWriter } from "../../mcp/doc-writer.js";
+import { orgRole } from "../../permissions/lookup.js";
+import { canSubmit, canViewRequests, isManager, isReviewer } from "../../factory/access.js";
+import { listEvalCases, runEvalCases, saveEvalCase } from "../../factory/eval.js";
+import { reviewRequest } from "../../factory/review.js";
+import { parseSourceSelector } from "../../factory/selector.js";
+import {
+  cancelRequest,
+  createFactory,
+  FactoryError,
+  factoryView,
+  listFactoriesInOrg,
+  listPins,
+  listRecipes,
+  listRequests,
+  pinnedVersion,
+  pinRecipe,
+  publishRecipe,
+  recipeView,
+  requestTrace,
+  requestView,
+  requireFactory,
+  requireRequestOf,
+  retryRequest,
+  setFactoryStatus,
+  submitRequest,
+  userDocPermission,
+  type FactoryRow,
+} from "../../factory/store.js";
+import { pool } from "../../db/pool.js";
+import { GeneratorError } from "../../factory/generator.js";
+import { getSession, type SessionInfo } from "../session.js";
+
+/**
+ * Factories over HTTP (session-authenticated). Who may do what is in
+ * src/factory/access.ts: MANAGE = org owner/admin, REVIEW = factory owner +
+ * org owner/admin, SUBMIT/VIEW = any member who can read the output folder.
+ *
+ *   POST /factories                                    create (manage) [+ first recipe]
+ *   GET  /factories?vaultId=                           list (members; filtered to what they may view)
+ *   GET  /factories/:id                                factory + recipes + pin history
+ *   POST /factories/:id/recipes                        publish next version (manage)
+ *   POST /factories/:id/pin            { version }     pin / roll back (manage; a new pin row)
+ *   POST /factories/:id/pause | /resume                (manage)
+ *   POST /factories/:id/requests       { inputs, idempotencyKey, via }   submit
+ *   GET  /factories/:id/requests                       list with attempts
+ *   GET  /factories/:id/requests/:rid                  trace
+ *   POST /factories/:id/requests/:rid/reviews { decision, expectedRevision, reason }  (review)
+ *   POST /factories/:id/requests/:rid/cancel | /retry  (manage, or the submitter)
+ *   POST /factories/:id/requests/:rid/eval-case { reason, expected }  (review)
+ *   GET  /factories/:id/eval-cases                     (review)
+ *   POST /factories/:id/recipes/:version/eval-runs     dry run over saved cases (review)
+ */
+
+export interface FactoryRouteDeps {
+  docWriter: DocWriter;
+  onRegistryChanged?: (vaultId: string, originId: string | null) => void;
+}
+
+type Handler = (c: Context, session: SessionInfo) => Promise<Response>;
+
+function wrap(fn: Handler) {
+  return async (c: Context) => {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: "Authentication required" }, 401);
+    try {
+      return await fn(c, session);
+    } catch (err) {
+      if (err instanceof FactoryError) {
+        return c.json({ error: err.message, code: err.code, ...(err.data ?? {}) }, err.status);
+      }
+      if (err instanceof GeneratorError) {
+        return c.json({ error: err.message, code: "generator_unavailable" }, 422);
+      }
+      throw err;
+    }
+  };
+}
+
+/** A path parameter (Hono's untyped Context reports them as possibly undefined). */
+function param(c: Context, name: string): string {
+  return c.req.param(name) ?? "";
+}
+
+async function body(c: Context): Promise<Record<string, unknown>> {
+  const b = await c.req.json().catch(() => ({}));
+  return b && typeof b === "object" && !Array.isArray(b) ? (b as Record<string, unknown>) : {};
+}
+
+async function requireManager(userId: string, f: FactoryRow) {
+  if (!(await isManager(userId, f.organization_id))) {
+    throw new FactoryError(403, "not_manager", "Only a vault owner or admin can manage factories");
+  }
+}
+
+async function requireViewer(userId: string, f: FactoryRow) {
+  // A member who may not view gets the same 404 as a stranger: a factory's
+  // existence is not something to confirm to someone who cannot use it.
+  if (!(await canViewRequests(userId, f))) throw new FactoryError(404, "not_found", "Unknown factory");
+}
+
+function reqString(v: unknown, label: string, max: number): string {
+  if (typeof v !== "string" || v.trim().length === 0 || v.length > max) {
+    throw new FactoryError(400, "invalid_request", `${label} must be a non-empty string of at most ${max} characters`);
+  }
+  return v;
+}
+
+function recipeInput(b: Record<string, unknown>, vaultId: string) {
+  return {
+    instructions: reqString(b.instructions, "instructions", 20_000),
+    outputTemplate: reqString(b.outputTemplate, "outputTemplate", 50_000),
+    sourceSelector: parseSourceSelector(b.sourceSelector, vaultId),
+    generator: b.generator === undefined ? undefined : reqString(b.generator, "generator", 100),
+  };
+}
+
+export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
+  const r = new Hono();
+  const reviewDeps = {
+    docWriter: deps.docWriter,
+    onRegistryChanged: (vaultId: string) => deps.onRegistryChanged?.(vaultId, null),
+  };
+
+  r.post(
+    "/factories",
+    wrap(async (c, s) => {
+      const b = await body(c);
+      const vaultId = reqString(b.vaultId, "vaultId", 256);
+      const { rows } = await pool.query<{ organization_id: string }>(
+        "SELECT organization_id FROM vaults WHERE id = $1",
+        [vaultId],
+      );
+      const org = rows[0]?.organization_id;
+      if (!org || !(await orgRole(org, s.userId))) throw new FactoryError(404, "not_found", "Unknown vault");
+      if (!(await isManager(s.userId, org))) {
+        throw new FactoryError(403, "not_manager", "Only a vault owner or admin can create factories");
+      }
+      const ownerUserId = b.ownerUserId === undefined ? s.userId : reqString(b.ownerUserId, "ownerUserId", 256);
+      if (!(await orgRole(org, ownerUserId))) {
+        throw new FactoryError(400, "invalid_owner", "The factory owner must be a member of this vault");
+      }
+      if (b.recipe !== undefined && (!b.recipe || typeof b.recipe !== "object" || Array.isArray(b.recipe))) {
+        throw new FactoryError(400, "invalid_request", "recipe must be an object");
+      }
+      const recipe = b.recipe === undefined ? null : recipeInput(b.recipe as Record<string, unknown>, vaultId);
+      const factory = await createFactory({
+        vaultId,
+        name: reqString(b.name, "name", 120),
+        outputFolderId: reqString(b.outputFolderId, "outputFolderId", 256),
+        ownerUserId,
+        createdBy: s.userId,
+      });
+      const published = recipe ? await publishRecipe({ factoryId: factory.id, ...recipe, userId: s.userId }) : null;
+      return c.json(
+        { factory: factoryView(factory, published?.pinned ? published.version : null), recipeVersion: published?.version ?? null },
+        201,
+      );
+    }),
+  );
+
+  r.get(
+    "/factories",
+    wrap(async (c, s) => {
+      const vaultId = c.req.query("vaultId");
+      if (!vaultId) throw new FactoryError(400, "invalid_request", "vaultId is required");
+      const { rows } = await pool.query<{ organization_id: string }>(
+        "SELECT organization_id FROM vaults WHERE id = $1",
+        [vaultId],
+      );
+      const org = rows[0]?.organization_id;
+      if (!org || !(await orgRole(org, s.userId))) throw new FactoryError(404, "not_found", "Unknown vault");
+      const out = [];
+      for (const f of await listFactoriesInOrg(org, vaultId)) {
+        if (!(await canViewRequests(s.userId, f))) continue;
+        out.push({
+          ...factoryView(f, await pinnedVersion(f.id)),
+          canSubmit: await canSubmit(s.userId, f),
+          canReview: await isReviewer(s.userId, f),
+          canManage: await isManager(s.userId, f.organization_id),
+        });
+      }
+      return c.json({ factories: out });
+    }),
+  );
+
+  r.get(
+    "/factories/:id",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      return c.json({
+        factory: factoryView(f, await pinnedVersion(f.id)),
+        recipes: (await listRecipes(f.id)).map(recipeView),
+        pins: await listPins(f.id),
+      });
+    }),
+  );
+
+  r.post(
+    "/factories/:id/recipes",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireManager(s.userId, f);
+      const b = await body(c);
+      const out = await publishRecipe({
+        factoryId: f.id,
+        ...recipeInput(b, f.vault_id),
+        pin: b.pin === true,
+        userId: s.userId,
+      });
+      return c.json(out, 201);
+    }),
+  );
+
+  r.post(
+    "/factories/:id/pin",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireManager(s.userId, f);
+      const b = await body(c);
+      if (!Number.isInteger(b.version)) throw new FactoryError(400, "invalid_request", "version must be an integer");
+      return c.json(await pinRecipe({ factoryId: f.id, version: b.version as number, userId: s.userId }));
+    }),
+  );
+
+  for (const [path, status] of [
+    ["pause", "paused"],
+    ["resume", "active"],
+  ] as const) {
+    r.post(
+      `/factories/:id/${path}`,
+      wrap(async (c, s) => {
+        const f = await requireFactory(param(c, "id"));
+        await requireManager(s.userId, f);
+        const updated = await setFactoryStatus(f.id, status);
+        return c.json({ factory: factoryView(updated, await pinnedVersion(f.id)) });
+      }),
+    );
+  }
+
+  r.post(
+    "/factories/:id/requests",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      if (!(await canSubmit(s.userId, f))) {
+        await requireViewer(s.userId, f);
+        throw new FactoryError(403, "not_submitter", "You need read access to this factory's output folder to submit");
+      }
+      const b = await body(c);
+      const via = b.via === undefined ? "api" : b.via;
+      if (via !== "ui" && via !== "api") throw new FactoryError(400, "invalid_request", "via must be ui or api");
+      if (b.idempotencyKey !== undefined && typeof b.idempotencyKey !== "string") {
+        throw new FactoryError(400, "invalid_idempotency_key", "idempotencyKey must be a string");
+      }
+      const { request, created } = await submitRequest({
+        factory: f,
+        userId: s.userId,
+        via,
+        inputs: b.inputs,
+        idempotencyKey: (b.idempotencyKey as string | undefined) ?? null,
+      });
+      return c.json({ created, request: requestView(request) }, created ? 201 : 200);
+    }),
+  );
+
+  r.get(
+    "/factories/:id/requests",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      const limit = Number(c.req.query("limit") ?? 50);
+      return c.json({ requests: await listRequests(f.id, Number.isFinite(limit) ? limit : 50) });
+    }),
+  );
+
+  r.get(
+    "/factories/:id/requests/:rid",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
+      const req = await requireRequestOf(f.id, param(c, "rid"));
+      return c.json(await requestTrace(req, userDocPermission(s.userId)));
+    }),
+  );
+
+  r.post(
+    "/factories/:id/requests/:rid/reviews",
+    wrap(async (c, s) => {
+      const b = await body(c);
+      const out = await reviewRequest(reviewDeps, {
+        factoryId: param(c, "id"),
+        requestId: param(c, "rid"),
+        reviewerId: s.userId,
+        decision: b.decision as "approve" | "reject",
+        expectedRevision: b.expectedRevision,
+        reason: b.reason,
+      });
+      return c.json(out, 201);
+    }),
+  );
+
+  for (const [path, run] of [
+    ["cancel", cancelRequest],
+    ["retry", retryRequest],
+  ] as const) {
+    r.post(
+      `/factories/:id/requests/:rid/${path}`,
+      wrap(async (c, s) => {
+        const f = await requireFactory(param(c, "id"));
+        await requireViewer(s.userId, f);
+        const req = await requireRequestOf(f.id, param(c, "rid"));
+        if (req.submitted_by !== s.userId && !(await isManager(s.userId, f.organization_id))) {
+          throw new FactoryError(403, "not_allowed", "Only the submitter or a vault owner/admin can do this");
+        }
+        return c.json({ request: requestView(await run(req.id)) });
+      }),
+    );
+  }
+
+  r.post(
+    "/factories/:id/requests/:rid/eval-case",
+    wrap(async (c, s) => {
+      const b = await body(c);
+      const out = await saveEvalCase({
+        factoryId: param(c, "id"),
+        requestId: param(c, "rid"),
+        userId: s.userId,
+        reason: b.reason,
+        expected: b.expected,
+      });
+      return c.json(out, 201);
+    }),
+  );
+
+  r.get(
+    "/factories/:id/eval-cases",
+    wrap(async (c, s) => {
+      const f = await requireFactory(param(c, "id"));
+      if (!(await isReviewer(s.userId, f))) {
+        throw new FactoryError(403, "not_reviewer", "Only the factory owner or a vault owner/admin can do this");
+      }
+      return c.json({ cases: await listEvalCases(f.id) });
+    }),
+  );
+
+  r.post(
+    "/factories/:id/recipes/:version/eval-runs",
+    wrap(async (c, s) => {
+      const version = Number(param(c, "version"));
+      if (!Number.isInteger(version)) throw new FactoryError(400, "invalid_request", "version must be an integer");
+      const out = await runEvalCases({
+        factoryId: param(c, "id"),
+        version,
+        userId: s.userId,
+        docWriter: deps.docWriter,
+      });
+      return c.json(out, 201);
+    }),
+  );
+
+  return r;
+}

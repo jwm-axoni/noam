@@ -1,0 +1,664 @@
+import { randomUUID } from "node:crypto";
+import type pg from "pg";
+import { pool } from "../db/pool.js";
+import { config } from "../config.js";
+import { effectivePermission, type Permission } from "../permissions/resolver.js";
+import type { FactoryAccessRow } from "./access.js";
+import type { SourceSelector } from "./sources.js";
+
+/**
+ * Factory model (migration 034): factories, immutable recipe versions, pins,
+ * the request queue and the per-request trace. The worker (worker.ts) and the
+ * review/publication path (review.ts) build on these.
+ */
+
+type Queryable = Pick<pg.Pool, "query">;
+
+/** A refusal with an HTTP status and a stable `code` (the MCP layer maps it to a tool error). */
+export class FactoryError extends Error {
+  constructor(
+    readonly status: 400 | 403 | 404 | 409 | 422,
+    readonly code: string,
+    message: string,
+    readonly data?: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+export type RequestStatus =
+  | "queued"
+  | "running"
+  | "draft_ready"
+  | "approved"
+  | "rejected"
+  | "failed"
+  | "cancelled";
+export type SubmitVia = "ui" | "mcp" | "api";
+
+export interface FactoryRow extends FactoryAccessRow {
+  name: string;
+  status: "active" | "paused";
+  created_by: string | null;
+  created_at: Date;
+  updated_at: Date;
+}
+
+export interface RecipeRow {
+  id: string;
+  factory_id: string;
+  version: number;
+  instructions: string;
+  source_selector: SourceSelector;
+  output_template: string;
+  generator: string;
+  published_by: string | null;
+  published_at: Date;
+}
+
+export interface RequestRow {
+  id: string;
+  factory_id: string;
+  submitted_by: string | null;
+  submitted_via: SubmitVia;
+  inputs: Record<string, string>;
+  idempotency_key: string | null;
+  status: RequestStatus;
+  recipe_version: number | null;
+  attempt_count: number;
+  max_attempts: number;
+  lease_owner: string | null;
+  lease_expires_at: Date | null;
+  last_error: string | null;
+  created_at: Date;
+  updated_at: Date;
+  completed_at: Date | null;
+}
+
+const iso = (d: Date | null | undefined) => (d ? new Date(d).toISOString() : null);
+
+// ── factories ───────────────────────────────────────────────────────────────
+
+export async function getFactory(id: string, db: Queryable = pool): Promise<FactoryRow | null> {
+  const { rows } = await db.query<FactoryRow>("SELECT * FROM factories WHERE id = $1", [id]);
+  return rows[0] ?? null;
+}
+
+export async function requireFactory(id: string, db: Queryable = pool): Promise<FactoryRow> {
+  const f = await getFactory(id, db);
+  if (!f) throw new FactoryError(404, "not_found", "Unknown factory");
+  return f;
+}
+
+export async function listFactoriesInOrg(
+  organizationId: string,
+  vaultId?: string,
+): Promise<FactoryRow[]> {
+  const { rows } = await pool.query<FactoryRow>(
+    `SELECT * FROM factories
+      WHERE organization_id = $1 AND ($2::text IS NULL OR vault_id = $2)
+      ORDER BY created_at ASC, id ASC`,
+    [organizationId, vaultId ?? null],
+  );
+  return rows;
+}
+
+export async function createFactory(input: {
+  vaultId: string;
+  name: string;
+  outputFolderId: string;
+  ownerUserId: string;
+  createdBy: string;
+}): Promise<FactoryRow> {
+  const name = input.name.trim();
+  if (!name || name.length > 120 || /[/\\\0]/.test(name)) {
+    throw new FactoryError(400, "invalid_name", "name must be 1-120 characters with no slashes");
+  }
+  const { rows: v } = await pool.query<{ organization_id: string }>(
+    "SELECT organization_id FROM vaults WHERE id = $1",
+    [input.vaultId],
+  );
+  if (!v[0]) throw new FactoryError(404, "not_found", "Unknown vault");
+  const { rows: f } = await pool.query<{ id: string }>(
+    "SELECT id FROM folders WHERE id = $1 AND vault_id = $2",
+    [input.outputFolderId, input.vaultId],
+  );
+  if (!f[0]) {
+    throw new FactoryError(400, "invalid_output_folder", "outputFolderId must be a folder in this vault");
+  }
+  const id = randomUUID();
+  try {
+    const { rows } = await pool.query<FactoryRow>(
+      `INSERT INTO factories (id, organization_id, vault_id, name, owner_user_id, output_folder_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+      [id, v[0].organization_id, input.vaultId, name, input.ownerUserId, input.outputFolderId, input.createdBy],
+    );
+    return rows[0];
+  } catch (err) {
+    if ((err as { code?: string }).code === "23505") {
+      throw new FactoryError(409, "name_taken", "A factory with this name already exists in this vault");
+    }
+    throw err;
+  }
+}
+
+export async function setFactoryStatus(id: string, status: "active" | "paused"): Promise<FactoryRow> {
+  const { rows } = await pool.query<FactoryRow>(
+    "UPDATE factories SET status = $2, updated_at = now() WHERE id = $1 RETURNING *",
+    [id, status],
+  );
+  if (!rows[0]) throw new FactoryError(404, "not_found", "Unknown factory");
+  return rows[0];
+}
+
+// ── recipes + pins ──────────────────────────────────────────────────────────
+
+export async function getRecipe(
+  factoryId: string,
+  version: number,
+  db: Queryable = pool,
+): Promise<RecipeRow | null> {
+  const { rows } = await db.query<RecipeRow>(
+    "SELECT * FROM factory_recipes WHERE factory_id = $1 AND version = $2",
+    [factoryId, version],
+  );
+  return rows[0] ?? null;
+}
+
+export async function listRecipes(factoryId: string): Promise<RecipeRow[]> {
+  const { rows } = await pool.query<RecipeRow>(
+    "SELECT * FROM factory_recipes WHERE factory_id = $1 ORDER BY version ASC",
+    [factoryId],
+  );
+  return rows;
+}
+
+/** The pinned version: the newest pin row. Null before anything is pinned. */
+export async function pinnedVersion(factoryId: string, db: Queryable = pool): Promise<number | null> {
+  const { rows } = await db.query<{ recipe_version: number }>(
+    "SELECT recipe_version FROM factory_recipe_pins WHERE factory_id = $1 ORDER BY id DESC LIMIT 1",
+    [factoryId],
+  );
+  return rows[0]?.recipe_version ?? null;
+}
+
+export async function listPins(factoryId: string) {
+  const { rows } = await pool.query<{
+    id: string;
+    recipe_version: number;
+    kind: string;
+    pinned_by: string | null;
+    pinned_at: Date;
+  }>(
+    "SELECT id, recipe_version, kind, pinned_by, pinned_at FROM factory_recipe_pins WHERE factory_id = $1 ORDER BY id ASC",
+    [factoryId],
+  );
+  return rows.map((r) => ({
+    id: Number(r.id),
+    version: r.recipe_version,
+    kind: r.kind,
+    pinnedBy: r.pinned_by,
+    pinnedAt: iso(r.pinned_at),
+  }));
+}
+
+/**
+ * Publish the next version. The version number is taken under a row lock on the
+ * factory, so two concurrent publishes get 2 and 3, never two 2s. The first
+ * version is pinned automatically (a factory with nothing pinned cannot run);
+ * later ones only when `pin` is true — publish, run the eval cases, then pin.
+ */
+export async function publishRecipe(input: {
+  factoryId: string;
+  instructions: string;
+  sourceSelector: SourceSelector;
+  outputTemplate: string;
+  generator?: string;
+  pin?: boolean;
+  userId: string;
+}): Promise<{ version: number; pinned: boolean }> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: f } = await client.query("SELECT id FROM factories WHERE id = $1 FOR UPDATE", [
+      input.factoryId,
+    ]);
+    if (!f[0]) throw new FactoryError(404, "not_found", "Unknown factory");
+    const { rows: m } = await client.query<{ v: number | null }>(
+      "SELECT max(version) AS v FROM factory_recipes WHERE factory_id = $1",
+      [input.factoryId],
+    );
+    const version = (m[0]?.v ?? 0) + 1;
+    await client.query(
+      `INSERT INTO factory_recipes
+         (factory_id, version, instructions, source_selector, output_template, generator, published_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [
+        input.factoryId,
+        version,
+        input.instructions,
+        JSON.stringify(input.sourceSelector),
+        input.outputTemplate,
+        input.generator ?? "builtin:assemble",
+        input.userId,
+      ],
+    );
+    const pin = version === 1 || input.pin === true;
+    if (pin) {
+      await client.query(
+        `INSERT INTO factory_recipe_pins (factory_id, recipe_version, kind, pinned_by)
+         VALUES ($1, $2, 'pin', $3)`,
+        [input.factoryId, version, input.userId],
+      );
+    }
+    await client.query("COMMIT");
+    return { version, pinned: pin };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * Pin a version. Never an edit: a NEW pin row, so the pin history is the audit
+ * of what ran when. Naming an older version than the current pin is recorded
+ * as a `rollback`. Requests already bound to a version keep it (see the worker).
+ */
+export async function pinRecipe(input: {
+  factoryId: string;
+  version: number;
+  userId: string;
+}): Promise<{ version: number; kind: "pin" | "rollback"; previous: number | null }> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows: f } = await client.query("SELECT id FROM factories WHERE id = $1 FOR UPDATE", [
+      input.factoryId,
+    ]);
+    if (!f[0]) throw new FactoryError(404, "not_found", "Unknown factory");
+    if (!(await getRecipe(input.factoryId, input.version, client))) {
+      throw new FactoryError(404, "unknown_version", `No recipe version ${input.version}`);
+    }
+    const previous = await pinnedVersion(input.factoryId, client);
+    const kind = previous !== null && input.version < previous ? "rollback" : "pin";
+    if (previous !== input.version) {
+      await client.query(
+        `INSERT INTO factory_recipe_pins (factory_id, recipe_version, kind, pinned_by)
+         VALUES ($1, $2, $3, $4)`,
+        [input.factoryId, input.version, kind, input.userId],
+      );
+    }
+    await client.query("COMMIT");
+    return { version: input.version, kind, previous };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+// ── inputs ──────────────────────────────────────────────────────────────────
+
+const INPUT_KEY = /^[a-zA-Z][a-zA-Z0-9_]{0,63}$/;
+
+/** Request inputs: a flat object of at most 32 short scalar values, stored as strings. */
+export function normalizeInputs(raw: unknown): Record<string, string> {
+  if (raw === undefined || raw === null) return {};
+  if (typeof raw !== "object" || Array.isArray(raw)) {
+    throw new FactoryError(400, "invalid_inputs", "inputs must be an object");
+  }
+  const out: Record<string, string> = {};
+  const entries = Object.entries(raw as Record<string, unknown>);
+  if (entries.length > 32) throw new FactoryError(400, "invalid_inputs", "inputs has more than 32 keys");
+  for (const [k, v] of entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!INPUT_KEY.test(k)) throw new FactoryError(400, "invalid_inputs", `inputs key "${k}" is not a simple name`);
+    if (!["string", "number", "boolean"].includes(typeof v)) {
+      throw new FactoryError(400, "invalid_inputs", `inputs.${k} must be text, a number or a boolean`);
+    }
+    const s = String(v);
+    if (s.length > 4_096 || s.includes("\0")) {
+      throw new FactoryError(400, "invalid_inputs", `inputs.${k} is too long`);
+    }
+    out[k] = s;
+  }
+  return out;
+}
+
+// ── requests ────────────────────────────────────────────────────────────────
+
+/** Key-order-free equality (JSONB hands keys back in its own order). */
+function sameInputs(a: Record<string, string>, b: Record<string, string>): boolean {
+  const ka = Object.keys(a).sort();
+  const kb = Object.keys(b).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i] && a[k] === b[k]);
+}
+
+/**
+ * Enqueue a request. With an `idempotencyKey`, a retried submit returns the
+ * request the first one created (`created: false`) and enqueues nothing; the
+ * unique index on (factory_id, idempotency_key) makes that hold under a race
+ * too. Reusing a key with DIFFERENT inputs is refused (409), never silently
+ * answered with a request for something else.
+ *
+ * A paused factory still accepts requests: they wait in the queue.
+ */
+export async function submitRequest(input: {
+  factory: FactoryRow;
+  userId: string;
+  via: SubmitVia;
+  inputs: unknown;
+  idempotencyKey?: string | null;
+}): Promise<{ request: RequestRow; created: boolean }> {
+  const inputs = normalizeInputs(input.inputs);
+  const key = input.idempotencyKey ?? null;
+  if (key !== null && (typeof key !== "string" || key.length === 0 || key.length > 200)) {
+    throw new FactoryError(400, "invalid_idempotency_key", "idempotencyKey must be 1-200 characters");
+  }
+  if ((await pinnedVersion(input.factory.id)) === null) {
+    throw new FactoryError(409, "no_recipe_pinned", "This factory has no recipe version pinned yet");
+  }
+  const { rows } = await pool.query<RequestRow>(
+    `INSERT INTO factory_requests
+       (id, factory_id, submitted_by, submitted_via, inputs, idempotency_key, max_attempts)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
+     ON CONFLICT (factory_id, idempotency_key) DO NOTHING
+     RETURNING *`,
+    [randomUUID(), input.factory.id, input.userId, input.via, JSON.stringify(inputs), key, config.factoryMaxAttempts],
+  );
+  if (rows[0]) return { request: rows[0], created: true };
+  const { rows: existing } = await pool.query<RequestRow>(
+    "SELECT * FROM factory_requests WHERE factory_id = $1 AND idempotency_key = $2",
+    [input.factory.id, key],
+  );
+  const prior = existing[0];
+  if (!prior) throw new Error("idempotent submit: conflicting row vanished");
+  if (!sameInputs(prior.inputs, inputs)) {
+    throw new FactoryError(
+      409,
+      "idempotency_conflict",
+      "This idempotencyKey was already used for a request with different inputs",
+      { requestId: prior.id },
+    );
+  }
+  return { request: prior, created: false };
+}
+
+export async function getRequest(id: string, db: Queryable = pool): Promise<RequestRow | null> {
+  const { rows } = await db.query<RequestRow>("SELECT * FROM factory_requests WHERE id = $1", [id]);
+  return rows[0] ?? null;
+}
+
+export async function requireRequestOf(factoryId: string, requestId: string): Promise<RequestRow> {
+  const r = await getRequest(requestId);
+  if (!r || r.factory_id !== factoryId) throw new FactoryError(404, "not_found", "Unknown request");
+  return r;
+}
+
+/** Cancel a request that has not been decided. A running attempt is fenced out by the status change. */
+export async function cancelRequest(requestId: string): Promise<RequestRow> {
+  const { rows } = await pool.query<RequestRow>(
+    `UPDATE factory_requests
+        SET status = 'cancelled', lease_owner = NULL, lease_expires_at = NULL,
+            completed_at = now(), updated_at = now()
+      WHERE id = $1 AND status IN ('queued', 'running', 'draft_ready', 'failed')
+      RETURNING *`,
+    [requestId],
+  );
+  if (!rows[0]) throw new FactoryError(409, "not_cancellable", "Only an undecided request can be cancelled");
+  await pool.query(
+    `UPDATE factory_attempts SET status = 'cancelled', finished_at = now()
+      WHERE request_id = $1 AND status = 'running'`,
+    [requestId],
+  );
+  return rows[0];
+}
+
+/**
+ * Safe retry of a FAILED request: back to the queue with a fresh attempt
+ * budget. Safe because nothing a retry does can double up — the draft, the
+ * review and the receipt are each unique per request.
+ */
+export async function retryRequest(requestId: string): Promise<RequestRow> {
+  const { rows } = await pool.query<RequestRow>(
+    `UPDATE factory_requests
+        SET status = 'queued', max_attempts = attempt_count + $2, last_error = NULL,
+            completed_at = NULL, lease_owner = NULL, lease_expires_at = NULL, updated_at = now()
+      WHERE id = $1 AND status = 'failed'
+      RETURNING *`,
+    [requestId, config.factoryMaxAttempts],
+  );
+  if (!rows[0]) throw new FactoryError(409, "not_retryable", "Only a failed request can be retried");
+  return rows[0];
+}
+
+// ── views ───────────────────────────────────────────────────────────────────
+
+export function factoryView(f: FactoryRow, pinned: number | null) {
+  return {
+    id: f.id,
+    organizationId: f.organization_id,
+    vaultId: f.vault_id,
+    name: f.name,
+    ownerUserId: f.owner_user_id,
+    status: f.status,
+    outputFolderId: f.output_folder_id,
+    pinnedVersion: pinned,
+    createdAt: iso(f.created_at),
+  };
+}
+
+export function recipeView(r: RecipeRow) {
+  return {
+    version: r.version,
+    instructions: r.instructions,
+    sourceSelector: r.source_selector,
+    outputTemplate: r.output_template,
+    generator: r.generator,
+    publishedBy: r.published_by,
+    publishedAt: iso(r.published_at),
+  };
+}
+
+export function requestView(r: RequestRow) {
+  return {
+    id: r.id,
+    factoryId: r.factory_id,
+    status: r.status,
+    submittedBy: r.submitted_by,
+    submittedVia: r.submitted_via,
+    inputs: r.inputs,
+    idempotencyKey: r.idempotency_key,
+    recipeVersion: r.recipe_version,
+    attemptCount: r.attempt_count,
+    maxAttempts: r.max_attempts,
+    lastError: r.last_error,
+    createdAt: iso(r.created_at),
+    updatedAt: iso(r.updated_at),
+    completedAt: iso(r.completed_at),
+  };
+}
+
+interface AttemptRow {
+  id: string;
+  request_id: string;
+  attempt_number: number;
+  worker_id: string;
+  recipe_version: number;
+  status: string;
+  step: string;
+  lease_expires_at: Date;
+  skipped_sources: number;
+  error: string | null;
+  started_at: Date;
+  finished_at: Date | null;
+}
+
+function attemptView(a: AttemptRow) {
+  return {
+    attemptNumber: a.attempt_number,
+    workerId: a.worker_id,
+    recipeVersion: a.recipe_version,
+    status: a.status,
+    step: a.step,
+    leaseExpiresAt: iso(a.lease_expires_at),
+    skippedSources: a.skipped_sources,
+    error: a.error,
+    startedAt: iso(a.started_at),
+    finishedAt: iso(a.finished_at),
+  };
+}
+
+export async function listRequests(factoryId: string, limit = 50) {
+  const { rows } = await pool.query<RequestRow>(
+    "SELECT * FROM factory_requests WHERE factory_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
+    [factoryId, Math.min(Math.max(limit, 1), 200)],
+  );
+  if (rows.length === 0) return [];
+  const { rows: attempts } = await pool.query<AttemptRow>(
+    "SELECT * FROM factory_attempts WHERE request_id = ANY($1::text[]) ORDER BY attempt_number ASC",
+    [rows.map((r) => r.id)],
+  );
+  return rows.map((r) => ({
+    ...requestView(r),
+    attempts: attempts.filter((a) => a.request_id === r.id).map(attemptView),
+  }));
+}
+
+interface SourceRow {
+  attempt_id: string;
+  ordinal: number;
+  doc_id: string;
+  rel_path: string;
+  title: string;
+  revision: string;
+  approval_status: string;
+  approved_revision: string | null;
+  used_text: string;
+  read_at: Date;
+}
+
+/**
+ * The full trace of one request: every attempt with the sources IT read (doc,
+ * revision, approval status at read time), the draft, the review and the
+ * receipt. `sources` at the top level are the ones behind the draft.
+ *
+ * `docPermission` is the VIEWER's access: a source they cannot read keeps its
+ * id, revision and approval status (that is the trace) but not its title or
+ * path, and is marked `restricted`.
+ */
+export async function requestTrace(
+  request: RequestRow,
+  docPermission: (docId: string) => Promise<Permission>,
+) {
+  const { rows: attempts } = await pool.query<AttemptRow>(
+    "SELECT * FROM factory_attempts WHERE request_id = $1 ORDER BY attempt_number ASC",
+    [request.id],
+  );
+  const { rows: sourceRows } = await pool.query<SourceRow>(
+    "SELECT * FROM factory_sources WHERE request_id = $1 ORDER BY attempt_id ASC, ordinal ASC",
+    [request.id],
+  );
+  const permCache = new Map<string, Permission>();
+  const visible = async (docId: string) => {
+    if (!permCache.has(docId)) permCache.set(docId, await docPermission(docId));
+    return permCache.get(docId) !== "none";
+  };
+  const sourceView = async (s: SourceRow) => {
+    const base = {
+      docId: s.doc_id,
+      revision: s.revision,
+      approvalStatus: s.approval_status,
+      approvedRevision: s.approved_revision,
+      usedText: s.used_text,
+      readAt: iso(s.read_at),
+    };
+    return (await visible(s.doc_id))
+      ? { ...base, title: s.title, relPath: s.rel_path, restricted: false }
+      : { ...base, restricted: true };
+  };
+  const bySource = new Map<string, Awaited<ReturnType<typeof sourceView>>[]>();
+  for (const s of sourceRows) {
+    const list = bySource.get(s.attempt_id) ?? [];
+    list.push(await sourceView(s));
+    bySource.set(s.attempt_id, list);
+  }
+
+  const { rows: drafts } = await pool.query<{
+    id: string;
+    attempt_id: string;
+    recipe_version: number;
+    generator: string;
+    content: string;
+    revision: string;
+    created_at: Date;
+  }>("SELECT * FROM factory_drafts WHERE request_id = $1", [request.id]);
+  const draft = drafts[0] ?? null;
+  const { rows: reviews } = await pool.query<{
+    id: string;
+    decision: string;
+    draft_revision: string;
+    reviewer_id: string | null;
+    reason: string | null;
+    created_at: Date;
+  }>("SELECT * FROM factory_reviews WHERE request_id = $1", [request.id]);
+  const { rows: receipts } = await pool.query<{
+    id: string;
+    note_id: string;
+    vault_id: string;
+    rel_path: string;
+    revision: string;
+    recipe_version: number;
+    sources: unknown;
+    status: string;
+    published_at: Date | null;
+  }>("SELECT * FROM factory_receipts WHERE request_id = $1", [request.id]);
+  const draftAttempt = draft ? attempts.find((a) => a.id === draft.attempt_id) : undefined;
+  const lastAttempt = attempts.at(-1);
+  const traced = draftAttempt ?? lastAttempt;
+
+  return {
+    request: requestView(request),
+    attempts: attempts.map((a) => ({ ...attemptView(a), sources: bySource.get(a.id) ?? [] })),
+    sources: traced ? bySource.get(traced.id) ?? [] : [],
+    draft: draft
+      ? {
+          id: draft.id,
+          attemptNumber: draftAttempt?.attempt_number ?? null,
+          recipeVersion: draft.recipe_version,
+          generator: draft.generator,
+          revision: draft.revision,
+          content: draft.content,
+          createdAt: iso(draft.created_at),
+        }
+      : null,
+    review: reviews[0]
+      ? {
+          decision: reviews[0].decision,
+          draftRevision: reviews[0].draft_revision,
+          reviewerId: reviews[0].reviewer_id,
+          reason: reviews[0].reason,
+          createdAt: iso(reviews[0].created_at),
+        }
+      : null,
+    receipt: receipts[0]
+      ? {
+          id: Number(receipts[0].id),
+          noteId: receipts[0].note_id,
+          vaultId: receipts[0].vault_id,
+          relPath: receipts[0].rel_path,
+          revision: receipts[0].revision,
+          recipeVersion: receipts[0].recipe_version,
+          sources: receipts[0].sources,
+          status: receipts[0].status,
+          publishedAt: iso(receipts[0].published_at),
+        }
+      : null,
+  };
+}
+
+/** Viewer access for the trace over HTTP (a session: the user's own permission). */
+export const userDocPermission = (userId: string) => (docId: string) =>
+  effectivePermission(userId, docId);
