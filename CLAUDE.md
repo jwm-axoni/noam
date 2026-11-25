@@ -364,7 +364,22 @@ whatever opens next. Picking a list from the Inbox or Settings goes to Home, whe
 Every browser run checks the layout before each screenshot (`scripts/web-e2e-layout.mjs`: a select's
 chevron needs 24 px of room, no cut-off control text, nothing past the right edge). Features decide what shows, never what
 opens. Every decision is in the pure `sidebarModel.ts`. Browser proof: `scripts/web-e2e-sidebar.mjs`
-(review seed + server `scripts/web-e2e-sidebar-seed.ts`: types, a group, a department, two factories).
+(review seed + server `scripts/web-e2e-sidebar-seed.ts`: types, a group, a department, two factories,
+and a generated `HR/_Index.md`). The folder tree asks `GET /api/notes?flags=hidden` and leaves out every
+row flagged `hidden` (index pages and folder companions, by `noam_kind`, never by filename).
+**Factory review** (`/v/:vault/factories/:id[/r/:rid]`, picked option B "Draft as a document") opens from a
+factory row in the sidebar's Factories section; the sidebar then shows that factory's requests in three
+groups (To review, In progress, Done) with Retry on a failed one and a New request form (title only,
+`submittedVia: "ui"`, a fresh idempotency key per submit). The page shows one request's trace
+(`GET …/requests/:rid`): the trail (submitted → each attempt → the review), the draft rendered read-only
+through the editor's reading mode (never as raw HTML), and the sources it read as the factory owner,
+with each one's approval state and which text was used. Approve publishes into the output folder;
+Reject takes an optional reason and can save the draft as an eval case (a reason is then required).
+Both send the draft's `expectedRevision`. A draft or source the viewer cannot read comes back
+`restricted` and is never drawn; the footer only offers a decision when `canReview` and the draft is
+readable. The page re-reads every 3 s while a request is queued or running. Every decision is in the
+pure `factoryReviewModel.ts`. Browser proof: `scripts/web-e2e-factory.mjs` (review seed + a factory
+created over HTTP, with `FACTORY_WORKER=on`).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
