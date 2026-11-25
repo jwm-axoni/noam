@@ -10,6 +10,12 @@ import {
   scopeFolderPermission,
   scopePermission,
 } from "./token-scope.js";
+import {
+  listServiceReadableDocsInVault,
+  listServiceVisibleFolders,
+  serviceFolderPermission,
+  servicePermission,
+} from "./service-scope.js";
 
 /**
  * What an MCP caller may do, in one place (ADR 0003 item 2).
@@ -21,12 +27,24 @@ import {
  *     min(effectivePermission(minter, doc), scope(token, doc))
  *
  * so the token can never exceed what its minter could do, and can be narrower.
+ *
+ * A `service` token (`svc_…`, S3c) has no minter in the loop: every answer for
+ * it comes from `service-scope.ts` (its group's grants and scope folders,
+ * capped at its `max_permission`), never from any user's grants.
  * The minter's grant is re-resolved on every call (a demoted or removed minter
  * takes their agents' reach with them), and a token with no scope rows gets
  * `none` on everything, which is what leaves it `list_vaults` and nothing else.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
+
+/**
+ * A SERVICE-IDENTITY token (`svc_…`) has no user behind it: every answer below
+ * comes from `service-scope.ts` instead, never from a user's grants.
+ */
+function serviceIdentityId(auth: McpAuth): string | null {
+  return auth.kind === "service" && auth.serviceIdentityId ? auth.serviceIdentityId : null;
+}
 
 function agentTokenId(auth: McpAuth): string | null {
   return auth.kind === "agent" && auth.tokenId ? auth.tokenId : null;
@@ -38,6 +56,8 @@ export async function mcpDocPermission(
   docId: string,
   db: Queryable = defaultPool,
 ): Promise<Permission> {
+  const svc = serviceIdentityId(auth);
+  if (svc) return servicePermission(svc, docId, db);
   const base = await effectivePermission(auth.userId, docId, db);
   const tokenId = agentTokenId(auth);
   if (!tokenId || base === "none") return base;
@@ -53,6 +73,8 @@ export async function mcpReadableDocsInVault(
   vaultId: string,
   db: Queryable = defaultPool,
 ): Promise<Set<string>> {
+  const svc = serviceIdentityId(auth);
+  if (svc) return listServiceReadableDocsInVault(svc, vaultId, db);
   const base = await listReadableDocsInVault(auth.userId, vaultId, db);
   const tokenId = agentTokenId(auth);
   if (!tokenId) return base;
@@ -73,6 +95,9 @@ export async function mcpScopeIsVaultWide(
   vaultId: string,
   db: Queryable = defaultPool,
 ): Promise<boolean> {
+  // A service identity never gets blob metadata: same reasoning as a
+  // folder-scoped agent token (it could write the reference itself).
+  if (serviceIdentityId(auth)) return false;
   const tokenId = agentTokenId(auth);
   if (!tokenId) return true;
   return (await listScopedDocsInVault(tokenId, vaultId, db)) === "all";
@@ -88,6 +113,8 @@ export async function mcpFolderScope(
   folderId: string | null,
   db: Queryable = defaultPool,
 ): Promise<Permission> {
+  const svc = serviceIdentityId(auth);
+  if (svc) return serviceFolderPermission(svc, auth.organizationId, folderId, db);
   const tokenId = agentTokenId(auth);
   if (!tokenId) return "edit";
   return scopeFolderPermission(tokenId, auth.organizationId, folderId, db);
@@ -105,6 +132,8 @@ export async function mcpVisibleFolders(
   vaultId: string,
   db: Queryable = defaultPool,
 ): Promise<Set<string>> {
+  const svc = serviceIdentityId(auth);
+  if (svc) return listServiceVisibleFolders(svc, vaultId, db);
   const base = new Set((await listVisibleFolders(auth.userId, vaultId, db)).map((f) => f.id));
   const tokenId = agentTokenId(auth);
   if (!tokenId) return base;

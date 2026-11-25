@@ -94,6 +94,29 @@ const unnestNeedles = needleCols.map((c) => `p.${c}`);
 const singleNeedles = (first: number) => Array.from({ length: NEEDLES }, (_, k) => `$${first + k}`);
 
 /**
+ * Does any of `docIds` (live note-index rows in `vaultId`) embed `relPath`?
+ * The WITHHOLD side of {@link embedsSql} (case-insensitive), because the one
+ * caller (`egress/policy.ts`, public serving of attachments referenced from
+ * managed notes) withholds on a match and withholding more is the safe way.
+ */
+export async function anyDocEmbeds(
+  vaultId: string,
+  docIds: string[],
+  relPath: string,
+  db: Queryable = defaultPool,
+): Promise<boolean> {
+  if (docIds.length === 0) return false;
+  const { rows } = await db.query<{ ok: number }>(
+    `SELECT 1 AS ok FROM note_index ni
+      WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
+        AND ${embedsSql("ni", singleNeedles(3), "withhold")}
+      LIMIT 1`,
+    [vaultId, docIds, ...referenceNeedles([relPath]).map((n) => n[0])],
+  );
+  return rows.length > 0;
+}
+
+/**
  * Authorization gates for the session-authenticated HTTP registry/blob routes.
  *
  * These exist so the HTTP layer stops authorizing structural mutations on bare

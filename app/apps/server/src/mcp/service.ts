@@ -27,6 +27,7 @@ import {
 import {
   TreeOpError,
   deleteFolderCascade,
+  dirname,
   findFolder,
   findNote,
   folderIsEmpty,
@@ -47,6 +48,19 @@ import { currentApproval, currentApprovalRevision } from "../approvals/store.js"
 import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
 import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./doc-writer.js";
+import {
+  EgressBlockedError,
+  managedMoveCheck,
+  mcpFilterFolders,
+  mcpFilterReadable,
+  mcpReadEgress,
+  mcpServiceApprovalCheck,
+  mcpRecordReturned,
+  mcpRecordListed,
+  mcpRecordReturnedFolders,
+  mcpWithheldDocs,
+  mcpWriteCheck,
+} from "../egress/policy.js";
 
 /**
  * The CRUD operations the MCP exposes, each one gated by the SAME ACL the rest
@@ -120,6 +134,86 @@ function relPathStem(relPath: string): string {
   return base.replace(/\.[^.]+$/, "");
 }
 
+/**
+ * Who a write is attributed to. A service identity is not a person: its edits
+ * carry its agent participant and NO user (`last_edited_by` stays NULL), and
+ * what it creates has no `created_by` — so no human gains the creator rule on
+ * a note an agent wrote.
+ */
+function writeActor(auth: McpAuth): { userId: string | null; participantId: string | null } {
+  return { userId: auth.kind === "service" ? null : auth.userId, participantId: auth.participantId };
+}
+
+function creatorId(auth: McpAuth): string | null {
+  return auth.kind === "service" ? null : auth.userId;
+}
+
+/** An egress refusal as the tool error clients see: `egress_blocked` + reason. */
+export async function egressGate<T>(fn: () => Promise<T>): Promise<T> {
+  try {
+    return await fn();
+  } catch (err) {
+    if (err instanceof EgressBlockedError) {
+      throw new McpToolError(`egress_blocked: ${err.reason}`, {
+        code: "forbidden",
+        data: { error: "egress_blocked", reason: err.reason, ...err.detail },
+      });
+    }
+    throw err;
+  }
+}
+
+/**
+ * The approval of {@link mcpServiceApprovalCheck} for a service token BEFORE a
+ * create or move resolves where it lands. Resolving answers too: a folder id's
+ * stored path comes back in "is not inside folder ...", and "No folder at ..."
+ * says which managed subfolders exist. So the named folder (`folderId` /
+ * `parentId`, when it is in this vault) and every existing folder along
+ * `dirname(path)` are judged first, and an unapproved token gets the same bare
+ * refusal for "HR/Comp 2027/x.md" as for "HR/Nope 2027/x.md". Anyone but a
+ * service token passes untouched; the resolved location is judged again after.
+ */
+async function servicePlacementCheck(
+  auth: McpAuth,
+  vaultId: string,
+  target: { path?: string; folderId?: string | null },
+  tool: string,
+  action: "write" | "move",
+): Promise<void> {
+  if (auth.kind !== "service") return;
+  const folderIds: string[] = [];
+  if (target.folderId != null) {
+    const named = await findFolder(pool, target.folderId);
+    if (named && named.vault_id === vaultId) folderIds.push(named.id);
+  }
+  if (typeof target.path === "string") {
+    const prefixes: string[] = [];
+    // Sent as typed and lowercased by Postgres on BOTH sides, like
+    // `findFolderByPath`: JS and Postgres disagree on "İ" and a final sigma,
+    // and a mismatch here would skip the check and let path resolution answer.
+    for (let dir = dirname(target.path); dir !== ""; dir = dirname(dir)) prefixes.push(dir);
+    if (prefixes.length > 0) {
+      const { rows } = await pool.query<{ id: string }>(
+        `SELECT id FROM folders
+          WHERE vault_id = $1 AND lower(path) = ANY(SELECT lower(x) FROM unnest($2::text[]) AS x)`,
+        [vaultId, prefixes],
+      );
+      for (const r of rows) folderIds.push(r.id);
+    }
+  }
+  if (folderIds.length === 0) return;
+  await egressGate(() => mcpServiceApprovalCheck(auth, { folderIds }, tool, action));
+}
+
+/**
+ * Owner/admin override for moves out of a managed space. Only a credential
+ * that acts AS its person (a user token or OAuth) carries the role; an agent
+ * token or a service identity never does, whoever minted it.
+ */
+async function actsAsAdmin(auth: McpAuth): Promise<boolean> {
+  return auth.kind === "user" && (await isAdmin(auth));
+}
+
 // ── scope + permission guards ───────────────────────────────────────────────
 
 /** Confirm a vault (a `vaults` note-collection row) exists and is in scope —
@@ -159,6 +253,9 @@ async function folderWritePermission(
   auth: McpAuth,
   folderId: string | null,
 ): Promise<Permission> {
+  // A service identity's own resolver already covers locks and its scope;
+  // there is no user behind it for the user gates below to resolve.
+  if (auth.kind === "service") return mcpFolderScope(auth, folderId);
   if ((await mcpFolderScope(auth, folderId)) !== "edit") return "none";
   return userFolderWritePermission(auth, folderId);
 }
@@ -227,14 +324,24 @@ export async function listFolders(ctx: McpContext, vaultId: string) {
   // The caller's visible folders, and for an agent token only those its
   // scopes reach as well (none without scopes).
   const visible = await mcpVisibleFolders(ctx.auth, vaultId);
-  return rows
-    .filter((r) => visible.has(r.id))
-    .map((r) => ({
-      folderId: r.id,
-      parentId: r.parent_id,
-      name: r.name,
-      path: r.path,
-    }));
+  // A service token whose model/tool may not receive a managed space's
+  // content does not see that space's folders either (names are content).
+  const allowed = await mcpFilterFolders(
+    ctx.auth,
+    vaultId,
+    new Set(rows.filter((r) => visible.has(r.id)).map((r) => r.id)),
+    "list_folders",
+  );
+  const out = rows.filter((r) => allowed.has(r.id));
+  // A managed folder's name and path went out: that taints a service token's
+  // run (`mcpRecordReturnedFolders`; listings taint service tokens only).
+  await mcpRecordReturnedFolders(ctx.auth, vaultId, out.map((r) => r.id), "list_folders");
+  return out.map((r) => ({
+    folderId: r.id,
+    parentId: r.parent_id,
+    name: r.name,
+    path: r.path,
+  }));
 }
 
 /**
@@ -269,6 +376,13 @@ export async function createFolder(
   // `path` is authoritative; `parentId` must be the folder at its dirname or is
   // resolved from it. Done before the permission check so the check judges the
   // real parent (see `resolveParentFolder`).
+  await servicePlacementCheck(
+    ctx.auth,
+    input.vaultId,
+    { path: input.path, folderId: input.parentId },
+    "create_folder",
+    "write",
+  );
   let parentId: string | null;
   let storedPath: string;
   try {
@@ -284,6 +398,7 @@ export async function createFolder(
       code: "forbidden",
     });
   }
+  await egressGate(() => mcpWriteCheck(ctx.auth, parentId, [], "create_folder"));
   // Adopt an existing row at this path instead of inserting a duplicate, exactly
   // as `POST /api/folders` does. Matched case-insensitively and echoing the
   // stored spelling: `Ideas` and `ideas` are one directory on macOS/Windows, and
@@ -298,6 +413,12 @@ export async function createFolder(
   );
   if (existing.rows[0]) {
     const row = existing.rows[0];
+    // The adopted folder's id and stored spelling are an answer too: a
+    // service token unapproved for a managed folder at this path learns none.
+    await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { folderIds: [row.id] }, "create_folder"));
+    // And an approved one has now been handed a managed folder's stored name
+    // and path, like a listing: that taints its run.
+    await mcpRecordReturnedFolders(ctx.auth, input.vaultId, [row.id], "create_folder");
     return { folderId: row.id, parentId, name: row.name, path: row.path, adopted: true };
   }
   // After the adopt path: freezing the root must not break re-registering a
@@ -313,7 +434,7 @@ export async function createFolder(
       // assistant couldn't see it in their own sidebar or rename it in the app.
       `INSERT INTO folders (id, vault_id, parent_id, name, path, sort, created_by)
        VALUES ($1, $2, $3, $4, $5, 0, $6)`,
-      [id, input.vaultId, parentId, input.name, storedPath, ctx.auth.userId],
+      [id, input.vaultId, parentId, input.name, storedPath, creatorId(ctx.auth)],
     );
   } catch (err) {
     // Lost the race against a concurrent create at this path (unique index
@@ -328,6 +449,8 @@ export async function createFolder(
       );
       const w = winner.rows[0];
       if (w) {
+        await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { folderIds: [w.id] }, "create_folder"));
+        await mcpRecordReturnedFolders(ctx.auth, input.vaultId, [w.id], "create_folder");
         return { folderId: w.id, parentId, name: w.name, path: w.path, adopted: true };
       }
     }
@@ -362,6 +485,10 @@ export async function deleteFolder(
       code: "forbidden",
     });
   }
+  // Before the emptiness check: "not empty" vs a delete says what is inside.
+  await egressGate(() =>
+    mcpServiceApprovalCheck(ctx.auth, { folderIds: [folderId], subtreeOf: [folderId] }, "delete_folder"),
+  );
   if (!opts.recursive) {
     const { rows: files } = await pool.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM files WHERE folder_id = $1",
@@ -398,12 +525,30 @@ export async function moveFolderTool(
       code: "forbidden",
     });
   }
+  // The folder, its chain and every managed space inside it; the destination
+  // is judged by `mcpWriteCheck` below.
+  await egressGate(() =>
+    mcpServiceApprovalCheck(
+      ctx.auth,
+      { folderIds: [input.folderId], subtreeOf: [input.folderId] },
+      "move_folder",
+      "move",
+    ),
+  );
   // Re-parenting must not be a way to change inherited access, so edit on the
   // destination is required too — but only for a real folder. `parentId: null`
   // means the vault root, which `folderWritePermission` treats as admin-only;
   // applying that here would make moving to the root admin-only over MCP while
   // HTTP allows it for the same user (it short-circuits on null the same way).
   const moveInput = { path: input.path, name: input.name, parentId: input.parentId };
+  // The destination named in the input, before planning names it back.
+  await servicePlacementCheck(
+    ctx.auth,
+    folder.vault_id,
+    { path: input.path, folderId: input.parentId },
+    "move_folder",
+    "move",
+  );
   // Judge the RESOLVED destination: a `path`-only move is a re-parent too.
   let plan;
   try {
@@ -421,6 +566,37 @@ export async function moveFolderTool(
       code: "forbidden",
     });
   }
+  // Managed spaces (S3c): a folder that is, contains or sits in a managed
+  // space may not be carried out of it. The run's taint applies to EVERY move
+  // and rename, a rename in place included: a new name is a write too, and
+  // one carrying managed text is as much a leak as a note body.
+  if (plan.parentId !== folder.parent_id) {
+    const decision = await managedMoveCheck(
+      { kind: "mcp", auth: ctx.auth },
+      {
+        kind: "folder",
+        id: input.folderId,
+        sourceFolderId: folder.parent_id,
+        destFolderId: plan.parentId,
+        isAdmin: await actsAsAdmin(ctx.auth),
+        tool: "move_folder",
+      },
+    );
+    if (!decision.allowed) {
+      await egressGate(() => Promise.reject(new EgressBlockedError(decision.reason)));
+    }
+  }
+  // The resulting location: the folder's new parent for a re-parent; for a
+  // rename in place the folder itself (its chain does not change), so a
+  // managed folder may still be renamed by a run tainted with that space.
+  await egressGate(() =>
+    mcpWriteCheck(
+      ctx.auth,
+      plan.parentId !== folder.parent_id ? plan.parentId : input.folderId,
+      [],
+      "move_folder",
+    ),
+  );
   // Moving a folder OUT to the root is a root creation by another name — the
   // same latch the HTTP registry honours (a rename in place at root is fine).
   if (plan.parentId === null && folder.parent_id !== null) {
@@ -443,10 +619,20 @@ export async function moveNoteTool(
   input: { docId: string; relPath?: string; title?: string; folderId?: string | null },
 ) {
   const note = await requireEditableNote(ctx.auth, input.docId);
+  await egressGate(() =>
+    mcpServiceApprovalCheck(ctx.auth, { docIds: [input.docId] }, "move_note", "move"),
+  );
   const moveInput = { relPath: input.relPath, title: input.title, folderId: input.folderId };
   // Judge the RESOLVED destination: `relPath` alone can move the note to another
   // folder or out to the root, and both gates below must see that.
   const row = (await findNote(pool, input.docId))!;
+  await servicePlacementCheck(
+    ctx.auth,
+    note.vault_id,
+    { path: input.relPath, folderId: input.folderId },
+    "move_note",
+    "move",
+  );
   let plan;
   try {
     plan = await planNoteMove(pool, row, moveInput);
@@ -466,6 +652,28 @@ export async function moveNoteTool(
       code: "forbidden",
     });
   }
+  // Managed spaces (S3c): out of a managed space only by an admin acting as
+  // themselves; and never outside what this run has touched, which is judged
+  // on EVERY move, rename or retitle (a new name or title is a write too).
+  if (plan.folderId !== note.folder_id) {
+    const decision = await managedMoveCheck(
+      { kind: "mcp", auth: ctx.auth },
+      {
+        kind: "note",
+        id: input.docId,
+        sourceFolderId: note.folder_id,
+        destFolderId: plan.folderId,
+        isAdmin: await actsAsAdmin(ctx.auth),
+        tool: "move_note",
+      },
+    );
+    if (!decision.allowed) {
+      await egressGate(() =>
+        Promise.reject(new EgressBlockedError(decision.reason, { docIds: [input.docId] })),
+      );
+    }
+  }
+  await egressGate(() => mcpWriteCheck(ctx.auth, plan.folderId, [input.docId], "move_note"));
   // Same root-freeze latch as HTTP's PATCH /api/notes/:id: dragging a note out
   // to a frozen root is refused; a rename in place at root is allowed.
   if (plan.folderId === null && note.folder_id !== null) {
@@ -537,7 +745,19 @@ export async function listNotes(
       updatedAt: r.updated_at,
     });
   }
-  return out;
+  // A service token whose model may not receive a managed note does not see
+  // it listed either (titles and paths are content too).
+  const allowed = await mcpFilterReadable(
+    ctx.auth,
+    vaultId,
+    new Set(out.map((n) => n.docId)),
+    "list_notes",
+  );
+  const listed = out.filter((n) => allowed.has(n.docId));
+  // Managed titles and paths went out: that taints a service token's run
+  // (`mcpRecordListed`; listings taint service tokens only).
+  await mcpRecordListed(ctx.auth, listed.map((n) => n.docId), "list_notes");
+  return listed;
 }
 
 /** Locate a live note + confirm it's in scope. Throws McpToolError otherwise. */
@@ -568,6 +788,7 @@ export async function readNote(ctx: McpContext, docId: string) {
   if (perm === "none") {
     throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   }
+  await egressGate(() => mcpReadEgress(ctx.auth, [docId], "read_note"));
   const content = await ctx.docWriter.readContent(note.vault_id, docId);
   const revision = revisionOf(content);
   // Revision only: the approved text itself is `read_approved_note`'s to fetch.
@@ -608,6 +829,7 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
   if (perm === "none") {
     throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   }
+  await egressGate(() => mcpReadEgress(ctx.auth, [docId], "read_approved_note"));
   const liveRevision = revisionOf(await ctx.docWriter.readContent(note.vault_id, docId));
   const approval = await currentApproval(docId);
   const base = {
@@ -646,6 +868,13 @@ export async function createNote(
   // (the 2026-08-27 phantom-root-folder: `folderId` of `Team/BenAI/…/Daily`,
   // `relPath` without the `Team/`) is told so instead of writing a row every
   // client renders at the root while the root-freeze latch sees a parent.
+  await servicePlacementCheck(
+    ctx.auth,
+    input.vaultId,
+    { path: input.relPath, folderId: input.folderId },
+    "create_note",
+    "write",
+  );
   let folderId: string | null;
   let storedRelPath: string;
   try {
@@ -661,6 +890,7 @@ export async function createNote(
       code: "forbidden",
     });
   }
+  await egressGate(() => mcpWriteCheck(ctx.auth, folderId, [], "create_note"));
   // Adopt the live note already at this path instead of inserting a second row,
   // exactly as `createFolder` does. A vault-relative path addresses ONE note —
   // nothing in the schema enforces that, and the desktop's path→docId map just
@@ -679,6 +909,11 @@ export async function createNote(
   );
   if (existing.rows[0]) {
     const row = existing.rows[0];
+    // The adopted note's id, stored title and spelling are an answer about
+    // managed content: the same model/tool approval as a read. (The folder
+    // chain was judged above; the note itself is judged too, so a case-variant
+    // resolution can never slip past.)
+    await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { docIds: [row.id] }, "create_note"));
     // Seed content only into an EMPTY note. "Create" must never become a way to
     // overwrite a note that already says something — that's `update_note`, which
     // the caller can reach for once `adopted` has told it what happened.
@@ -686,10 +921,7 @@ export async function createNote(
     if (input.content) {
       const current = await ctx.docWriter.readContent(input.vaultId, row.id);
       if (current.trim().length === 0) {
-        await ctx.docWriter.setContent(input.vaultId, row.id, input.content, {
-          userId: ctx.auth.userId,
-          participantId: ctx.auth.participantId,
-        });
+        await ctx.docWriter.setContent(input.vaultId, row.id, input.content, writeActor(ctx.auth));
         seeded = true;
       }
     }
@@ -712,13 +944,10 @@ export async function createNote(
   await pool.query(
     `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
      VALUES ($1, $2, $3, $4, $5, $1, $6)`,
-    [docId, input.vaultId, folderId, input.title ?? null, storedRelPath, ctx.auth.userId],
+    [docId, input.vaultId, folderId, input.title ?? null, storedRelPath, creatorId(ctx.auth)],
   );
   if (input.content) {
-    await ctx.docWriter.setContent(input.vaultId, docId, input.content, {
-      userId: ctx.auth.userId,
-      participantId: ctx.auth.participantId,
-    });
+    await ctx.docWriter.setContent(input.vaultId, docId, input.content, writeActor(ctx.auth));
   }
   // After the content, so a client that reacts to the announcement by pulling
   // the note finds it already written rather than briefly empty.
@@ -732,6 +961,20 @@ export async function createNote(
     adopted: false,
     seeded: Boolean(input.content),
   };
+}
+
+/**
+ * `requireEditableNote` for a CONTENT write (update/append/edit/blocks): a
+ * service token must be approved for the note's managed spaces (inside
+ * `mcpWriteCheck`, BEFORE any write: success, "anchor not found", a block id,
+ * a revision or a byte count would all answer for managed text), the run's
+ * taint must allow the note's folder, and a write into a managed space is
+ * audited. Not for delete/move, which have their own rules.
+ */
+async function requireWritableContent(auth: McpAuth, docId: string, tool: string) {
+  const note = await requireEditableNote(auth, docId);
+  await egressGate(() => mcpWriteCheck(auth, note.folder_id, [docId], tool));
+  return note;
 }
 
 async function requireEditableNote(auth: McpAuth, docId: string) {
@@ -822,7 +1065,7 @@ export async function updateNote(
   content: string,
   expectedRevision?: string,
 ) {
-  const note = await requireEditableNote(ctx.auth, docId);
+  const note = await requireWritableContent(ctx.auth, docId, "update_note");
   // The actor rides along so the edit is attributed to the MCP token's user —
   // an AI write shows up as "edited by <that user>" like any teammate's.
   const { revision } = await writeOrToolError(() =>
@@ -833,7 +1076,7 @@ export async function updateNote(
         requireRevision(current, expectedRevision);
         return replacementOp(current, content);
       },
-      { userId: ctx.auth.userId, participantId: ctx.auth.participantId },
+      writeActor(ctx.auth),
     ),
   );
   await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
@@ -882,7 +1125,7 @@ export async function appendNote(
   text: string,
   opts: { expectedRevision?: string; idempotencyKey?: string } = {},
 ) {
-  const note = await requireEditableNote(ctx.auth, docId);
+  const note = await requireWritableContent(ctx.auth, docId, "append_note");
   const key = opts.idempotencyKey ? `${docId}\n${opts.idempotencyKey}` : null;
   if (key) {
     const prior = recallAppend(key);
@@ -896,7 +1139,7 @@ export async function appendNote(
         requireRevision(current, opts.expectedRevision);
         return [{ index: current.length, deleteLength: 0, insert: text }];
       },
-      { userId: ctx.auth.userId, participantId: ctx.auth.participantId },
+      writeActor(ctx.auth),
     ),
   );
   if (key) rememberAppend(key, { revision });
@@ -994,7 +1237,7 @@ export async function editNote(
   edits: NoteEdit[],
   expectedRevision?: string,
 ) {
-  const note = await requireEditableNote(ctx.auth, docId);
+  const note = await requireWritableContent(ctx.auth, docId, "edit_note");
   const { revision, content } = await writeOrToolError(() =>
     ctx.docWriter.editContent(
       note.vault_id,
@@ -1003,7 +1246,7 @@ export async function editNote(
         requireRevision(current, expectedRevision);
         return planEdits(current, edits);
       },
-      { userId: ctx.auth.userId, participantId: ctx.auth.participantId },
+      writeActor(ctx.auth),
     ),
   );
   await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
@@ -1174,7 +1417,11 @@ async function resolveEmbed(
       LIMIT 20`,
     [vaultId, target, likeEscape(target)],
   );
+  // A service token whose model/tool may not receive a managed note does not
+  // learn its id, title or path through an embed either (as in list_notes).
+  const withheld = await mcpWithheldDocs(auth, rows.map((r) => r.id), "list_blocks");
   for (const r of rows) {
+    if (withheld.has(r.id)) continue;
     if ((await mcpDocPermission(auth, r.id)) !== "none") {
       return {
         kind: "note",
@@ -1199,17 +1446,21 @@ export async function listBlocks(ctx: McpContext, docId: string) {
   if (perm === "none") {
     throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   }
+  await egressGate(() => mcpReadEgress(ctx.auth, [docId], "list_blocks"));
   const content = await ctx.docWriter.readContent(note.vault_id, docId);
   const parsed = parseBlocks(content);
   const blocks = [];
   const scope: EmbedScope = { auth: ctx.auth, vaultId: note.vault_id };
   let budget = LIST_BLOCKS_EMBED_CAP;
   let truncated = false;
+  const embeddedNotes: string[] = [];
   for (const [index, b] of parsed.blocks.entries()) {
     const embeds = blockEmbeds(b);
     const refs: ResolvedRef[] = [];
     for (const e of embeds.slice(0, Math.max(0, budget))) {
-      refs.push(await resolveEmbed(scope, note.rel_path, e));
+      const ref = await resolveEmbed(scope, note.rel_path, e);
+      if (ref.kind === "note") embeddedNotes.push(ref.docId);
+      refs.push(ref);
     }
     const unresolved = embeds.length - refs.length;
     budget -= refs.length;
@@ -1227,6 +1478,9 @@ export async function listBlocks(ctx: McpContext, docId: string) {
       ...(unresolved > 0 ? { unresolvedEmbeds: unresolved } : {}),
     });
   }
+  // A resolved embed returns the target's id, title and path: a managed one
+  // taints a service token's run, like a listing (`mcpRecordListed`).
+  await mcpRecordListed(ctx.auth, embeddedNotes, "list_blocks");
   return {
     docId,
     vaultId: note.vault_id,
@@ -1257,7 +1511,7 @@ export async function editBlock(
   docId: string,
   input: { blockId: string; op: BlockOp; markdown?: string; expectedRevision?: string },
 ) {
-  const note = await requireEditableNote(ctx.auth, docId);
+  const note = await requireWritableContent(ctx.auth, docId, "edit_block");
   let blockId = "";
   const { revision, content } = await writeOrToolError(() =>
     ctx.docWriter.editContent(
@@ -1273,7 +1527,7 @@ export async function editBlock(
           return blockToolError(err);
         }
       },
-      { userId: ctx.auth.userId, participantId: ctx.auth.participantId },
+      writeActor(ctx.auth),
     ),
   );
   await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
@@ -1296,7 +1550,7 @@ export async function anchorBlock(
   locator: { index?: number; text?: string },
   expectedRevision?: string,
 ) {
-  const note = await requireEditableNote(ctx.auth, docId);
+  const note = await requireWritableContent(ctx.auth, docId, "anchor_block");
   // Already anchored → answer without taking the write path at all.
   const current = await ctx.docWriter.readContent(note.vault_id, docId);
   try {
@@ -1325,7 +1579,7 @@ export async function anchorBlock(
           return blockToolError(err);
         }
       },
-      { userId: ctx.auth.userId, participantId: ctx.auth.participantId },
+      writeActor(ctx.auth),
     ),
   );
   const r = result as unknown as { id: string; index: number; created: boolean };
@@ -1336,6 +1590,7 @@ export async function anchorBlock(
 /** Soft-delete a note (matches the app: sets deleted_at, keeps CRDT history). */
 export async function deleteNote(ctx: McpContext, docId: string) {
   const note = await requireEditableNote(ctx.auth, docId);
+  await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { docIds: [docId] }, "delete_note"));
   await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [docId]);
   // Drop derived index rows and kick any live editors off the now-gone doc.
   await purgeNoteIndex([docId]);
@@ -1370,8 +1625,15 @@ export async function searchNotes(
   //    selected `ni.content` + `ni.vector` for every row in the vault with no
   //    LIMIT and then pinned that whole array across the permission loop.
   // For an agent token the set is further intersected with its scopes.
-  const readable = await mcpReadableDocsInVault(ctx.auth, vaultId);
-  return searchNoteIndex({ vaultId, query, k: limit, readableDocIds: readable });
+  const readable = await mcpFilterReadable(
+    ctx.auth,
+    vaultId,
+    await mcpReadableDocsInVault(ctx.auth, vaultId),
+    "search_notes",
+  );
+  const hits = await searchNoteIndex({ vaultId, query, k: limit, readableDocIds: readable });
+  await mcpRecordReturned(ctx.auth, hits.map((h) => h.docId), "search_notes");
+  return hits;
 }
 
 /**
@@ -1387,15 +1649,34 @@ export async function queryKnowledgeTool(
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
   try {
-    return await createKnowledgeQuery(
+    const result = await createKnowledgeQuery(
       { actorId: ctx.auth.userId, vaultId },
-      // The caller's MCP readable set: an agent's query cannot see past its scopes.
-      { readableDocs: (_actorId, vid, db) => mcpReadableDocsInVault(ctx.auth, vid, db) },
+      // The caller's MCP readable set: an agent's query cannot see past its
+      // scopes, and a service token's past what its model may receive.
+      {
+        readableDocs: async (_actorId, vid, db) =>
+          mcpFilterReadable(ctx.auth, vid, await mcpReadableDocsInVault(ctx.auth, vid, db), "query_knowledge", db),
+      },
     )(query);
+    await mcpRecordReturned(ctx.auth, returnedDocIds(result), "query_knowledge");
+    return result;
   } catch (error) {
     if (error instanceof KnowledgeQueryError) {
       throw new McpToolError(`${error.code}: ${error.message}`);
     }
     throw error;
   }
+}
+
+/** Every `docId` string anywhere in a tool result (the evidence a query returned). */
+function returnedDocIds(value: unknown, out: Set<string> = new Set()): string[] {
+  if (Array.isArray(value)) {
+    for (const v of value) returnedDocIds(v, out);
+  } else if (value && typeof value === "object") {
+    for (const [k, v] of Object.entries(value)) {
+      if (k === "docId" && typeof v === "string") out.add(v);
+      else returnedDocIds(v, out);
+    }
+  }
+  return [...out];
 }

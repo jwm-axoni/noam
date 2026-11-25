@@ -511,6 +511,68 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   until all timed out (`tests/scim-pool-deadlock.test.ts`, pool max 3).
   Proofs: `tests/scim-department-move.test.ts`, `tests/scim-hardening.test.ts`, `tests/scim-hardening-2.test.ts`,
   `tests/scim-hardening-3.test.ts`, `tests/scim-postcommit-failclosed.test.ts` (mocked resolver).
+- **Managed spaces, service identities, egress checks** (migration 033, S3c; `egress/policy.ts`,
+  `permissions/service-scope.ts`, `mcp/service-tokens.ts`, `http/routes/egress.ts`; server only, no UI).
+  A row in `managed_folders` marks a folder's subtree as content that must not leave company control
+  (optional `owner_group_id` department and per-space `allowed_models`/`allowed_tools` that only NARROW
+  the org list). It is an **egress** marker: `resolver.ts` and `vault-docs.ts` never read it, so who can
+  read is unchanged. `egress/policy.ts` is the one place that decides and the only writer of
+  `egress_audit` (append-only: triggers refuse UPDATE, DELETE and TRUNCATE; one row per refusal and
+  per allowed egress of managed content; `tests/helpers/db.ts resetDb` disables the TRUNCATE trigger
+  only inside its own transaction). `egressCheck(principal, docIds, destination)` handles
+  `public_link`, `share`, `export`, `model` and `tool`; `managedMoveCheck` and `mcpWriteCheck` handle
+  moves and taint. Rules: `public_link` refused for everyone, and
+  `/p/:token` (page and `/a/*` assets) stops serving a note that is managed NOW, plus any attachment
+  living in a managed folder or embedded by a managed note; `share` (a group/org grant whose reach
+  includes managed docs, by `docsForResource`, OR any managed folder even an empty one, by
+  `managedFoldersForResource`: the folder's chain and subtree, a file's chain, every managed folder of
+  the org for the vault resource) only to the owning department unless owner/admin; `export` owner/admin only (no whole-note download route exists yet); `model:` /
+  `tool:` must be on `egress_allowlist` (default-deny) and every applicable space list. Moves
+  (`managedMoveCheck`, HTTP `PATCH /notes/:id` + `/folders/:id` and MCP `move_note`/`move_folder`): a
+  non-admin cannot move a note out of a managed space, nor move a folder that is, contains or sits in
+  one; MCP admin override only for a `user` token/OAuth acting as its person, never an agent or service.
+  Refusals are 403 / tool errors `{ error: "egress_blocked", reason }`. **Service identities**
+  (`service_identities`, `service_identity_folders`, `service_tokens`): an org-level agent principal
+  bound to one agent participant; `svc_…` tokens (sha256 only, plaintext once, each declares a `model`
+  and optional `tool`) authenticate at `POST /api/mcp` as `McpAuth.kind = "service"` with the synthetic
+  `userId` `svc:<id>` (no user-keyed check ever says yes to it). Permission = max(its group's view/edit
+  share rows, as a group member gets them incl. item-Private; its scope folders at `max_permission`,
+  surviving item-Private like a per-user grant), then min `max_permission`, then org locks cap at view;
+  re-read every call (`mcp-access.ts` routes service auth there; point and set forms pinned equal).
+  Writes carry `{userId: null, participantId}`, creates have `created_by` NULL. MCP reads of managed
+  docs by a service token whose model/tool is not approved are refused (`model_not_approved` /
+  `tool_not_approved`), and so is every other MCP tool call: **an unapproved model's service token
+  touches no managed doc or folder through any MCP tool**, writes included, because a write answers
+  too (`edit_note` success vs "anchor not found", `anchor_block` ids and revisions, `bytes`, the
+  `create_note`/`create_folder` adoption branch's id and title). One central check,
+  `mcpServiceApprovalCheck`, runs inside `mcpWriteCheck` (so every content write, create and move
+  destination) and on `delete_note`, `delete_folder` (before the emptiness check), the source of
+  `move_note`/`move_folder` (a folder's chain and subtree) and both adoption branches; its refusal is
+  `{ error, reason }` only, no ids, titles, revisions or byte counts, with one refused audit row;
+  search/list/query drop those docs, `list_folders` drops managed folders and
+  their subfolders, and `list_blocks` returns a managed embed target as `{kind:"embed", restricted:true}`
+  (one refused audit row each). Create and move tools run that check first (`servicePlacementCheck` in
+  `mcp/service.ts`: the named `folderId`/`parentId` and every existing folder along the requested path),
+  so path resolution never echoes a managed path or says which managed subfolders exist; approval,
+  read and `managed_taint` refusals are all bare `{ error, reason }` (ids go to the audit row only). **Run taint** (`egress_taint`): any MCP credential that reads, searches,
+  queries or writes managed content taints its run key; managed METADATA a call returns (`list_notes`,
+  `list_folders`, a resolved `list_blocks` embed, a `create_folder` adoption) taints `svc_` tokens
+  only (`mcpRecordListed`/`mcpRecordReturnedFolders`), so a person's assistant can list then write.
+  A taint survives deletion of its managed folder (`liveTaint` keeps rows whose folder is gone, and
+  they allow no write anywhere), and `planFolderMove` refuses a `name` that is not one segment. Run keys (the token id; `service:<identity id>` for every
+  `svc_` token of one identity; `user:<id>` for OAuth) stay tainted for `EGRESS_RUN_WINDOW_MINUTES` after the last
+  touch; meanwhile every MCP write must land inside EVERY tainted space (`managed_taint`), and that
+  includes every `move_note`/`move_folder`, a rename or retitle in place too (destination = the
+  resulting location; a folder renamed in place is judged at itself). `GET /api/orgs/:orgId/activity` (owner/admin)
+  returns three separate lists and counts: signed-in sessions (members with an unexpired `session`),
+  live collaborators (doc sockets on THIS process via `hocuspocus.ts listLiveConnections`, AppDeps
+  `liveConnections`), active agent runs (`mcp_audit` rows in `ACTIVITY_AGENT_WINDOW_MINUTES`, last tool
+  and doc, kind service/agent_token/user_token/oauth). Admin routes under `/api/orgs/:orgId/`:
+  `managed-folders[/:folderId]` (GET/PUT/DELETE), `egress-allowlist` (GET/PUT replaces), `egress-audit`,
+  `service-identities[/:id]` (GET/POST/PATCH/DELETE = revoke identity + tokens + participant),
+  `service-identities/:id/tokens[/:tokenId]` (GET/POST/DELETE). Proofs:
+  `tests/managed-spaces-egress.test.ts`, `tests/service-identities.test.ts`,
+  `tests/managed-spaces-egress-gaps.test.ts`.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
   `kind IN ('human','agent')`. Human rows are created by a Postgres **trigger on `member` inserts** (all
@@ -554,7 +616,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `recursive: true`. Move/delete semantics live in `src/registry/tree-ops.ts`, shared with the HTTP
   registry routes so the two surfaces cannot drift.
   Token = `mcp_…` minted from desktop Vault Settings → MCP; scoped to one (user, vault), gated by
-  the **same** per-file ACL. Only a sha256 hash is stored.
+  the **same** per-file ACL. Only a sha256 hash is stored. A `svc_…` service-identity token reaches
+  the same tools (see managed spaces above).
 - `approvals/store.ts` + `http/routes/approvals.ts` — **note approvals** (migration 029). `note_approvals`
   is append-only and is the only source of "approved": a note's current approval is its newest row, which
   holds the approved markdown and its `revision` (sha256, same as `read_note`'s). It is its own table so
@@ -660,7 +723,9 @@ camelCase quoted, migration 001), app tables (all ids `TEXT`, migration 002+): `
 token per note; revoke = DELETE), `note_approvals` (append-only; newest row per `doc_id` is the current
 approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares.principal_type` is
 `user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user; migration 031 adds
-`created_account`, `deactivated_role`, `orgs_at_deactivation`), and the `factory_*` tables (migration 034, see
+`created_account`, `deactivated_role`, `orgs_at_deactivation`), `managed_folders`, `egress_allowlist`,
+`service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
+`egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
 `factory/` above).
 
 ## Server env vars (`app/apps/server/.env`)
@@ -669,6 +734,7 @@ change in prod) · `BETTER_AUTH_URL` · `PORT` (3010) · `HOCUSPOCUS_PORT` (3011
 (600) · `COMPACTION_THRESHOLD` (50) · `CORS_ORIGINS` (optional) · `OPENAI_API_KEY` (optional) ·
 `EMAIL_FROM` + `SMTP_URL` | `RESEND_API_KEY` (optional; turns on password reset, sign-up verification
 and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Google OAuth) ·
+`EGRESS_RUN_WINDOW_MINUTES` (30; MCP run taint window) · `ACTIVITY_AGENT_WINDOW_MINUTES` (15) ·
 `OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET` (optional, all or none; workforce SSO) with
 `OIDC_DISPLAY_NAME`, `OIDC_SCOPES` (default `openid email profile`), `OIDC_JIT` (default false) and
 `OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`) ·

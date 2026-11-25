@@ -25,6 +25,7 @@ import {
   resolveParentFolder,
 } from "../../registry/tree-ops.js";
 import { getSession } from "../session.js";
+import { egressBody, managedMoveCheck } from "../../egress/policy.js";
 
 /** Most doc ids one `POST /vaults/:id/access-check` may ask about. The desktop
  *  imports the same contract and chunks requests to avoid a 400. */
@@ -539,6 +540,24 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
       return c.json({ error: "You cannot move this folder there" }, 403);
     }
 
+    // Managed spaces (S3c): a folder that is, contains or sits in a managed
+    // space leaves it only by an owner/admin's hand (audited either way).
+    if (plan.parentId !== current.parent_id) {
+      const org = await vaultOrg(row.vault_id);
+      const role = org ? await orgRole(org, session.userId) : null;
+      const egress = await managedMoveCheck(
+        { kind: "user", userId: session.userId, organizationId: org ?? "" },
+        {
+          kind: "folder",
+          id,
+          sourceFolderId: current.parent_id,
+          destFolderId: plan.parentId,
+          isAdmin: role === "owner" || role === "admin",
+        },
+      );
+      if (!egress.allowed) return c.json(egressBody(egress.reason), 403);
+    }
+
     // Moving a folder OUT to the root is a root creation by another name.
     if (plan.parentId === null && current.parent_id !== null && (await isRootFrozen(row.vault_id))) {
       return c.json(ROOT_FROZEN_ERROR, 403);
@@ -880,6 +899,22 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
       !(await canEditFolder(session.userId, plan.folderId))
     ) {
       return c.json({ error: "You cannot move this note there" }, 403);
+    }
+    // Managed spaces (S3c): out of a managed space only by an owner/admin.
+    if (plan.folderId !== row.folder_id) {
+      const org = await vaultOrg(row.vault_id);
+      const role = org ? await orgRole(org, session.userId) : null;
+      const egress = await managedMoveCheck(
+        { kind: "user", userId: session.userId, organizationId: org ?? "" },
+        {
+          kind: "note",
+          id,
+          sourceFolderId: row.folder_id,
+          destFolderId: plan.folderId,
+          isAdmin: role === "owner" || role === "admin",
+        },
+      );
+      if (!egress.allowed) return c.json(egressBody(egress.reason), 403);
     }
     // Dragging a note out to the root is a root creation by another name —
     // unless it already lives there, which is a rename, not a move.
