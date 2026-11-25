@@ -164,7 +164,7 @@ try {
     JSON.stringify(cardText),
   );
   check("Standard is for people in no group (Lena, until Sales gets a preset)", /1 person \+ everyone else/.test(cardText[1]), cardText[1]);
-  check("Power names the admins", /admins/i.test(cardText[2]), cardText[2]);
+  check("…and says owners and admins see everything", (await page.locator(".web-features-default").innerText()).includes("Owners and admins always see every feature"));
 
   // Edit Simple: one switch, one PUT, stored, and back.
   await page.locator(".web-features-card", { hasText: "Simple" }).click();
@@ -228,6 +228,7 @@ try {
   await page.locator(".web-features-card", { hasText: "Field team" }).waitFor({ timeout: 10000 });
   check("…renamed", (await page.locator(".web-features-card:not(.is-new)").count()) === 4);
   await page.getByRole("button", { name: "Delete" }).click();
+  await page.getByRole("button", { name: "Yes, delete" }).click();
   await settled(page);
   await page.waitForFunction(() => document.querySelectorAll(".web-features-card:not(.is-new)").length === 3, null, { timeout: 10000 });
   const { rows: customs } = await db.query("SELECT id FROM feature_presets WHERE org_id = $1 AND NOT builtin", [seed.orgId]);

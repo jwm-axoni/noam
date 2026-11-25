@@ -40,7 +40,7 @@ export interface PresetCard {
   groups: { id: string; name: string }[];
   people: number;
   isDefault: boolean;
-  /** "41 people", "18 people + everyone else", "23 people + admins", or just "Admins". */
+  /** "41 people", "18 people + everyone else", or just "Everyone else". */
   peopleLine: string;
 }
 
@@ -56,7 +56,9 @@ export function presetCards(config: FeatureConfig, members: readonly PersonLite[
     const set = new Set(p.features);
     const people = counts.get(p.id) ?? 0;
     const isDefault = p.id === config.defaultPresetId;
-    const extras = [isDefault ? "everyone else" : null, p.id === "power" ? "admins" : null].filter(Boolean);
+    // Owners and admins see every feature whatever Power holds (server
+    // `powerPreset`), so no card claims them.
+    const extras = [isDefault ? "everyone else" : null].filter(Boolean);
     return {
       id: p.id,
       name: p.name,
@@ -100,10 +102,15 @@ export function toggleFeature(config: FeatureConfig, presetId: string, featureId
 
 export const MAX_PRESET_NAME = 64;
 
+/** `base`, or `base 2`, `base 3`…, cut so the result (suffix included) fits the server's limit. */
 function uniqueName(config: FeatureConfig, base: string): string {
   const taken = new Set(config.presets.map((p) => p.name.toLowerCase()));
-  if (!taken.has(base.toLowerCase())) return base;
-  for (let n = 2; ; n++) if (!taken.has(`${base} ${n}`.toLowerCase())) return `${base} ${n}`;
+  const fit = (stem: string, suffix: string) => Array.from(stem).slice(0, MAX_PRESET_NAME - suffix.length).join("").trimEnd() + suffix;
+  if (!taken.has(fit(base, "").toLowerCase())) return fit(base, "");
+  for (let n = 2; ; n++) {
+    const name = fit(base, ` ${n}`);
+    if (!taken.has(name.toLowerCase())) return name;
+  }
 }
 
 /** A new custom preset copied from `fromId` (or from Simple). */
@@ -113,7 +120,7 @@ export function addPreset(
   fromId: string | null,
 ): { patch: FeatureConfigPatch; id: string; name: string } {
   const from = config.presets.find((p) => p.id === fromId) ?? config.presets.find((p) => p.id === "simple");
-  const name = uniqueName(config, fromId && from ? `Copy of ${from.name}`.slice(0, MAX_PRESET_NAME) : "New preset");
+  const name = uniqueName(config, fromId && from ? `Copy of ${from.name}` : "New preset");
   return {
     patch: { presets: [...presetsSection(config.presets), { id: newId, name, features: [...(from?.features ?? [])] }] },
     id: newId,

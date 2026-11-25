@@ -47,7 +47,8 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [status, setStatus] = useState<{ kind: "idle" | "saving" | "saved" | "error"; text: string }>({ kind: "idle", text: "" });
   const [editing, setEditing] = useState<string | null>(null);
-  const [renaming, setRenaming] = useState<string | null>(null);
+  /** A rename draft, bound to the preset it renames. */
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [renameError, setRenameError] = useState<string | null>(null);
   const [groupPicker, setGroupPicker] = useState(false);
   const [showOverrides, setShowOverrides] = useState(false);
@@ -57,6 +58,8 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
   const [previewUser, setPreviewUser] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ userId: string; data: ResolvedFeatures | null; error?: string } | null>(null);
   const inFlight = useRef(false);
+  const previewSeq = useRef(0);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -89,10 +92,13 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
 
   const refreshPreview = useCallback(
     (userId: string) => {
+      // Only the newest request may land: an answer from before a save
+      // would show what that save changed.
+      const mine = ++previewSeq.current;
       setPreview((prev) => (prev && prev.userId === userId ? prev : { userId, data: null }));
       api.featurePreview(orgId, userId).then(
-        (data) => setPreview((prev) => (prev?.userId === userId ? { userId, data } : prev)),
-        (e) => setPreview((prev) => (prev?.userId === userId ? { userId, data: null, error: featureErrorText(e) } : prev)),
+        (data) => mine === previewSeq.current && setPreview({ userId, data }),
+        (e) => mine === previewSeq.current && setPreview({ userId, data: null, error: featureErrorText(e) }),
       );
     },
     [api, orgId],
@@ -206,7 +212,7 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
               const r = addPreset(config, newPresetId(), null);
               void save(r.patch, () => {
                 setEditing(r.id);
-                setRenaming(r.name);
+                setRenaming({ id: r.id, value: r.name });
               });
             }}
           >
@@ -231,6 +237,7 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
               ))}
             </select>
           </label>
+          <span className="web-features-muted">Owners and admins always see every feature.</span>
           {overrides.length > 0 && (
             <button type="button" className="web-link-btn" aria-expanded={showOverrides} onClick={() => setShowOverrides((v) => !v)}>
               {overrides.length === 1 ? "1 personal override" : `${overrides.length} personal overrides`}
@@ -258,7 +265,14 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
             <div className="web-features-edit-bar">
               <label className="web-features-edit-pick">
                 <strong>Edit preset</strong>
-                <select value={editId ?? ""} onChange={(e) => setEditing(e.target.value)}>
+                <select
+                  value={editId ?? ""}
+                  onChange={(e) => {
+                    setEditing(e.target.value);
+                    setRenaming(null);
+                    setGroupPicker(false);
+                  }}
+                >
                   {config.presets.map((p) => (
                     <option key={p.id} value={p.id}>
                       {p.name}
@@ -293,12 +307,12 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
                   disabled={busy}
                   onClick={() => {
                     setRenameError(null);
-                    setRenaming(editPreset.name);
+                    setRenaming({ id: editPreset.id, value: editPreset.name });
                   }}
                 >
                   Rename
                 </button>
-                {!editPreset.builtin && (
+                {!editPreset.builtin && confirmDelete !== editPreset.id && (
                   <button
                     type="button"
                     className="web-btn"
@@ -306,20 +320,45 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
                     onClick={() => {
                       const r = deletePreset(config, editPreset.id);
                       if (!r.ok) setStatus({ kind: "error", text: r.message });
-                      else void save(r.patch, () => setEditing(null));
+                      else setConfirmDelete(editPreset.id);
                     }}
                   >
                     Delete
                   </button>
                 )}
+                {!editPreset.builtin && confirmDelete === editPreset.id && (
+                  <span className="web-features-confirm" role="group" aria-label="Confirm delete">
+                    <span>
+                      {editCard.groups.length > 0
+                        ? `${editCard.groups.map((g) => g.name).join(", ")} move to ${config.presets.find((p) => p.id === config.defaultPresetId)?.name ?? "the default"}.`
+                        : "Delete this preset?"}
+                    </span>
+                    <button
+                      type="button"
+                      className="web-btn primary-dark"
+                      disabled={busy}
+                      onClick={() => {
+                        const r = deletePreset(config, editPreset.id);
+                        setConfirmDelete(null);
+                        if (!r.ok) setStatus({ kind: "error", text: r.message });
+                        else void save(r.patch, () => setEditing(null));
+                      }}
+                    >
+                      Yes, delete
+                    </button>
+                    <button type="button" className="web-btn" onClick={() => setConfirmDelete(null)}>
+                      Keep
+                    </button>
+                  </span>
+                )}
               </span>
             </div>
-            {renaming !== null && (
+            {renaming !== null && renaming.id === editPreset.id && (
               <form
                 className="web-features-rename"
                 onSubmit={(e) => {
                   e.preventDefault();
-                  const r = renamePreset(config, editPreset.id, renaming);
+                  const r = renamePreset(config, renaming.id, renaming.value);
                   if (!r.ok) return setRenameError(r.message);
                   void save(r.patch, () => setRenaming(null));
                 }}
@@ -328,11 +367,11 @@ export function FeaturesPage({ api, orgId, vaultName }: { api: ApiClient; orgId:
                   <span className="web-sr-only">Preset name</span>
                   <input
                     autoFocus
-                    value={renaming}
+                    value={renaming.value}
                     maxLength={80}
                     aria-invalid={renameError ? true : undefined}
                     onChange={(e) => {
-                      setRenaming(e.target.value);
+                      setRenaming({ id: renaming.id, value: e.target.value });
                       setRenameError(null);
                     }}
                     onKeyDown={(e) => e.key === "Escape" && setRenaming(null)}

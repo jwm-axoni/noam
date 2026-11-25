@@ -263,7 +263,7 @@ function WebWorkspace({
     let cancelled = false;
     api.featuresMe(orgId).then(
       (r) => !cancelled && setMyRole({ orgId, role: r.role }),
-      () => !cancelled && setMyRole(null),
+      () => !cancelled && setMyRole({ orgId, role: "unknown" }),
     );
     return () => {
       cancelled = true;
@@ -644,7 +644,11 @@ function WebWorkspace({
                 <FeaturesPage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultName={vault.name} />
               ) : (
                 <div className="web-features web-review-quiet">
-                  {myRole && myRole.orgId === orgId ? "Only vault owners and admins can change settings." : "Loading…"}
+                  {!myRole || myRole.orgId !== orgId
+                    ? "Loading…"
+                    : myRole.role === "unknown"
+                      ? "Couldn't check your role in this vault. Reload to try again."
+                      : "Only vault owners and admins can change settings."}
                 </div>
               )
             ) : showReview ? (

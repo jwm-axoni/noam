@@ -2740,3 +2740,10 @@ a.web-home-tile:focus-visible,
     font-size: 12px;
   }
 }
+.web-features-confirm {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+}

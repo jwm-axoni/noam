@@ -54,9 +54,9 @@ describe("preset cards", () => {
     expect(cards.map((c) => [c.name, `${c.on} of ${c.total}`, c.groups.map((g) => g.name), c.peopleLine])).toEqual([
       ["Simple", "2 of 4", ["Sales"], "2 people"],
       ["Standard", "3 of 4", [], "1 person + everyone else"],
-      ["Power", "4 of 4", ["Engineering"], "1 person + admins"],
+      ["Power", "4 of 4", ["Engineering"], "1 person"],
     ]);
-    expect(presetCards(config(), members.filter((m) => m.userId !== "u-cy"), groups)[2].peopleLine).toBe("Admins");
+    expect(presetCards(config(), members.filter((m) => m.userId !== "u-dee"), groups)[1].peopleLine).toBe("Everyone else");
     expect(cards[0].segments).toEqual([false, true, false, true]);
     expect(usedByLine(cards[0])).toBe("Used by Sales · 2 people");
     expect(usedByLine(cards[1])).toBe("Used by people in no group · 1 person");
@@ -78,6 +78,13 @@ describe("editing presets", () => {
     expect(dup.patch.presets?.slice(-1)[0]).toEqual({ id: "custom-2", name: "Copy of Simple", features: ["properties_editing", "personal_space"] });
     c.presets.push({ id: "x", name: "New preset", builtin: false, features: [], catalogVersion: 1 });
     expect(addPreset(c, "custom-3", null).name).toBe("New preset 2");
+    const long = "L".repeat(60);
+    c.presets.push({ id: "long", name: long, builtin: false, features: [], catalogVersion: 1 });
+    const first = addPreset(c, "custom-4", "long").name;
+    expect(Array.from(first)).toHaveLength(64);
+    c.presets.push({ id: "custom-4", name: first, builtin: false, features: [], catalogVersion: 1 });
+    const second = addPreset(c, "custom-5", "long").name;
+    expect(second.endsWith(" 2") && Array.from(second).length <= 64).toBe(true);
   });
   it("rename refuses empty, too long and taken names", () => {
     expect(renamePreset(config(), "simple", "  ")).toMatchObject({ ok: false });
