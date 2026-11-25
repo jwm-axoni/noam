@@ -315,6 +315,36 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `organization` plugins (org = **vault**, the user-facing unified entity — Local / Synced / Remote states;
   roles owner/admin/member; 48h invitations). Session token is
   opaque (instant revocation), stored client-side only in the OS keychain.
+  **Workforce SSO** (`auth/oidc.ts`) makes Noam an OIDC *relying party* of the company IdP (the
+  `mcp` plugin's `oidcConfig` is the opposite direction and untouched). A small in-house Better Auth
+  plugin on `jose`, not `genericOAuth` (in 1.6 that plugin `decodeJwt`s the ID token unverified and
+  sends no nonce); registered only when `OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET` are
+  all set (a partial set throws at startup). `GET /api/auth/sso/oidc/start?next=` and
+  `/initiate?iss=&target_link_uri=` (third-party-initiated login, the IdP tile: `iss` ≠ issuer → 400,
+  off-origin target ignored, never accepts a token) begin a code + PKCE flow with state (verification
+  row + signed Lax cookie, single use) and nonce; `/callback` verifies the ID token against discovery's
+  JWKS (asymmetric algs only; iss, aud/azp, exp, nonce), then: linked `account` (`providerId 'oidc'`,
+  `accountId` = `<issuer>#<sub>`, so a new `OIDC_ISSUER` never inherits an old subject) → that user;
+  else same-email user → linked only if `email_verified`; else created only under `OIDC_JIT`. When
+  that same-email user's email was NOT verified locally, nothing tells the owner from someone who
+  registered the address first, and `OIDC_LINK_UNVERIFIED` decides: `reclaim` (default) links and,
+  in the SAME transaction, marks it verified and deletes every credential the earlier registrant
+  could hold — all sessions, the `credential` (password) account, `mcp_tokens` (user and agent),
+  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`, and every `public_links` row they minted; `refuse` does not link (409
+  `sso_link_unverified`, an admin sorts it out). On a server without a mailer every password
+  account is unverified, so under `reclaim` an existing password user's first SSO sign-in ends
+  their other sessions and removes their password — and the desktop has no SSO path yet, so they
+  then need an admin to run `pnpm run set-password` (a no-mailer server refuses password resets) to sign in there. Known gap: an already-minted
+  per-doc sync / vault JWT and a socket opened with one outlive the reclaim by up to
+  `SYNC_TOKEN_TTL_SECONDS` (10 min); there is no per-user socket kick on this branch. Two racing first
+  sign-ins land on one account: the `user.email` unique index and the `FOR UPDATE` row lock settle
+  it, and the loser follows the winner's row. Migration 032's unique (`providerId`, `accountId`)
+  index on `oidc` rows is a backstop no test reaches. A `sub`/email with
+  a control character is refused (`sso_invalid_claims`), `next`/`target_link_uri` never yield `//`
+  or `\`. Refusals are a server-rendered page with `x-noam-error: sso_*` and no
+  session. Success sets the session cookie and redirects to `/app/after-sign-in` — the ONE landing
+  step the password form and Google already share. `/api/auth-methods` adds `oidc: { id, name,
+  startUrl }` only when on; no sign-in button renders it yet.
 - `http/routes/` — `registry` (vaults/folders/notes/files), `shares` (folder/file ACL), `orgs` (join codes),
   `graph` (nodes/edges + semantic search), `sync-token`, `blobs` (attachment store), `mcp`, `billing`,
   `public-links` (`/api/notes/:docId/public-link` mint/inspect/revoke + public `GET /p/:token`
@@ -705,6 +735,9 @@ change in prod) · `BETTER_AUTH_URL` · `PORT` (3010) · `HOCUSPOCUS_PORT` (3011
 `EMAIL_FROM` + `SMTP_URL` | `RESEND_API_KEY` (optional; turns on password reset, sign-up verification
 and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Google OAuth) ·
 `EGRESS_RUN_WINDOW_MINUTES` (30; MCP run taint window) · `ACTIVITY_AGENT_WINDOW_MINUTES` (15) ·
+`OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET` (optional, all or none; workforce SSO) with
+`OIDC_DISPLAY_NAME`, `OIDC_SCOPES` (default `openid email profile`), `OIDC_JIT` (default false) and
+`OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`) ·
 `FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
 or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
 `FACTORY_MAX_ATTEMPTS` (3).

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
-import { auth, googleEnabled } from "../../auth/auth.js";
+import { auth, googleEnabled, oidcConfig } from "../../auth/auth.js";
+import { oidcMethod } from "../../auth/oidc.js";
 import { emailEnabled } from "../../email/mailer.js";
 import { mintDesktopCode, redeemDesktopCode } from "../../tokens/desktop-code.js";
 
@@ -28,6 +29,11 @@ export const desktopOauthRoutes = new Hono();
  * `passwordReset` / `invitationEmail` (issue #99) are both simply "can this
  * server send email" — kept as two flags so the client keys off the one it
  * needs (a "Forgot password?" link; "Invitation emailed" vs "copy this link").
+ *
+ * `oidc` (workforce SSO, auth/oidc.ts) is present ONLY when the server is
+ * configured for it: `{ id, name, startUrl }`, where `startUrl` is the GET that
+ * begins the sign-in in a browser. Absent, not `false`, so an older client that
+ * reads only the keys it knows is unaffected.
  */
 desktopOauthRoutes.get("/auth-methods", (c) => {
   const email = emailEnabled();
@@ -36,6 +42,7 @@ desktopOauthRoutes.get("/auth-methods", (c) => {
     google: googleEnabled,
     passwordReset: email,
     invitationEmail: email,
+    ...(oidcConfig ? { oidc: oidcMethod(oidcConfig) } : {}),
   });
 });
 

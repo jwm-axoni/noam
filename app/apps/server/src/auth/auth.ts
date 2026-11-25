@@ -9,6 +9,7 @@ import { canAddMember, canCreateOrganization } from "../billing/entitlements.js"
 import { announceMemberJoined } from "../sync/member-events.js";
 import { dispatchMail, emailEnabled } from "../email/mailer.js";
 import { verifyEmailEmail } from "../email/templates.js";
+import { resolveOidcConfig, workforceOidc } from "./oidc.js";
 
 /**
  * Better Auth (spec 04 §1/§2).
@@ -49,6 +50,12 @@ const socialProviders = googleEnabled
       },
     }
   : undefined;
+
+// Workforce SSO (auth/oidc.ts): Noam as an OIDC relying party of the company
+// IdP. Opt-in like Google — decided once at startup from env; with it unset the
+// plugin isn't registered, so its routes don't exist and `/api/auth-methods`
+// doesn't list it. A half-set config throws here rather than silently hiding SSO.
+export const oidcConfig = resolveOidcConfig(config);
 
 /** Password-reset links live one hour (Better Auth's default, made explicit
  *  because the email and the reset page both state it). Shared with
@@ -182,6 +189,7 @@ export const auth = betterAuth({
   },
   plugins: [
     bearer(),
+    ...(oidcConfig ? [workforceOidc(oidcConfig, authPool)] : []),
     organization({
       creatorRole: "owner",
       invitationExpiresIn: config.invitationExpiresInSeconds, // 48h

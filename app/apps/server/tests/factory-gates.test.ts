@@ -1045,7 +1045,18 @@ describe("factory gates", () => {
       const failing = createDocWriter(note.server, undefined, undefined, async () => {
         throw new Error("simulated persistence failure");
       });
-      expect(await sweepPendingPublications({ docWriter: failing }, { graceSeconds: 0 })).toBe(0);
+      // Hold Hocuspocus's own (un-awaited) onChange append while the failing
+      // sweep runs: if it landed first, the flush would find the body stored
+      // and never call the failing persist.
+      const blocker = await pool.connect();
+      try {
+        await blocker.query("BEGIN");
+        await blocker.query("LOCK TABLE doc_updates IN EXCLUSIVE MODE");
+        expect(await sweepPendingPublications({ docWriter: failing }, { graceSeconds: 0 })).toBe(0);
+      } finally {
+        await blocker.query("COMMIT").catch(() => {});
+        blocker.release();
+      }
       expect((await trace(f, requestId)).receipt.status).toBe("pending");
       expect(note.liveText()).toBe(draft.content);
       // The un-awaited onChange append is lost as well (the process died before
@@ -1069,6 +1080,31 @@ describe("factory gates", () => {
       expect(await storedText(noteId)).toBe(draft.content);
       expect((await trace(f, requestId)).receipt).toMatchObject({ status: "published", bodyWritten: true });
       expect(await sweepPendingPublications({ docWriter: createDocWriter(note.server) }, { graceSeconds: 0 })).toBe(0);
+    } finally {
+      await note.close();
+    }
+  });
+
+  it("a retry into a live doc opened before another instance stored the body publishes one copy", async () => {
+    const f = await fixture();
+    const { noteId, requestId, draft } = await pendingPublication(f);
+    // Instance B holds the note open live, still empty.
+    const note = await liveNote(f.vault, noteId);
+    try {
+      expect(note.liveText()).toBe("");
+      // Instance A stored the body detached, then died before the receipt
+      // committed: storage has the body, B's live doc never saw it.
+      await createDocWriter(serverWithNoLiveDocs()).setContent(f.vault, noteId, draft.content);
+      expect(await storedText(noteId)).toBe(draft.content);
+      expect(note.liveText()).toBe("");
+      expect((await trace(f, requestId)).receipt.status).toBe("pending");
+
+      // B's sweep merges what is stored before planning: it sees the body,
+      // inserts nothing, and publishes. One copy, live and stored.
+      expect(await sweepPendingPublications({ docWriter: createDocWriter(note.server) }, { graceSeconds: 0 })).toBe(1);
+      expect(note.liveText()).toBe(draft.content);
+      expect(await storedText(noteId)).toBe(draft.content);
+      expect((await trace(f, requestId)).receipt.status).toBe("published");
     } finally {
       await note.close();
     }
