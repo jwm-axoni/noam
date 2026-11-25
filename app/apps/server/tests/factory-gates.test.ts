@@ -692,6 +692,10 @@ describe("factory gates", () => {
     expect(reject.body.code).toBe("sources_restricted");
     expect((await pool.query("SELECT 1 FROM factory_reviews")).rowCount).toBe(0);
     await http(f.owner, "POST", path, { decision: "reject", expectedRevision: asOwner.draft.revision, reason: "No." });
+    // The reviewer's reason can quote the sources, so it follows the draft's gate.
+    expect((await trace(f, requestId, f.admin)).review).toMatchObject({ decision: "reject", reason: null });
+    expect((await mcp(adminToken, "get_factory_request", { requestId })).data.review.reason).toBeNull();
+    expect((await trace(f, requestId, f.owner)).review.reason).toBe("No.");
     const casePath = `/factories/${f.factoryId}/requests/${requestId}/eval-case`;
     const adminSave = await http(f.admin, "POST", casePath, { reason: "x", expected: { mustInclude: ["is on track"] } });
     expect(adminSave.status).toBe(403);
@@ -759,6 +763,44 @@ describe("factory gates", () => {
     const asOwner = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes/1/eval-runs`);
     const failed = asOwner.body.results.map((r: any) => r.failures.map((x: any) => x.check));
     expect(failed).toEqual([["maxChars"], ["mustInclude", "maxChars"]]);
+  });
+
+  it("a case saved from sources the caller cannot read stays restricted when a later recipe reads only readable ones", async () => {
+    const f = await fixture();
+    await seedDeny(f.org, "file", f.alpha, f.admin.userId);
+    const requestId = await submit(f);
+    expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+    const rev = (await trace(f, requestId)).draft.revision;
+    await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/reviews`, {
+      decision: "reject",
+      expectedRevision: rev,
+      reason: "Probe.",
+    });
+    const saved = await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/eval-case`, {
+      expected: { mustInclude: ["Delivery is on track"] },
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    // Version 2 reads only Beta, which the admin can read.
+    const beta = await mcp(f.ownerToken, "create_note", {
+      vaultId: f.vault,
+      relPath: "Projects/Beta.md",
+      content: "# Beta\n\nNothing to report.\n",
+    });
+    expect(beta.isError, beta.text).toBe(false);
+    const v2 = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes`, {
+      instructions: "Summarise.",
+      sourceSelector: { docIds: [beta.data.docId] },
+      outputTemplate: TEMPLATE,
+    });
+    expect(v2.status, JSON.stringify(v2.body)).toBe(201);
+    const asAdmin = await http(f.admin, "POST", `/factories/${f.factoryId}/recipes/${v2.body.recipe?.version ?? 2}/eval-runs`);
+    expect(asAdmin.status, JSON.stringify(asAdmin.body)).toBe(201);
+    expect(asAdmin.body.results).toEqual([{ caseId: saved.body.id, restricted: true }]);
+    expect(asAdmin.body).toMatchObject({ passed: null, failed: null, restricted: true });
+    expect(JSON.stringify(asAdmin.body)).not.toContain("on track");
+    const asOwner = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes/2/eval-runs`);
+    expect(asOwner.body.results[0]).toMatchObject({ restricted: false, passed: false });
+    expect(JSON.stringify(asOwner.body.results[0].failures)).toContain("Delivery is on track");
   });
 
   it("a draft whose source rows are not all visible is withheld, even from someone who can read everything", async () => {

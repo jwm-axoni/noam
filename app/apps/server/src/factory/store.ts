@@ -630,7 +630,8 @@ export async function requestTrace(
           decision: reviews[0].decision,
           draftRevision: reviews[0].draft_revision,
           reviewerId: reviews[0].reviewer_id,
-          reason: reviews[0].reason,
+          // A reviewer's reason can quote the sources, so it follows the draft's gate.
+          reason: draftReadable ? reviews[0].reason : null,
           createdAt: iso(reviews[0].created_at),
         }
       : null,

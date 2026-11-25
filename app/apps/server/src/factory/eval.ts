@@ -296,15 +296,25 @@ export async function runEvalCases(input: {
   ]);
   const { rows: cases } = await pool.query<{
     id: string;
+    attempt_id: string | null;
     inputs: Record<string, string>;
     rejected_revision: string;
     expected: EvalExpectations;
     created_at: Date;
   }>(
-    `SELECT id, inputs, rejected_revision, expected, created_at
-       FROM factory_eval_cases WHERE factory_id = $1 ORDER BY created_at ASC, id ASC`,
+    `SELECT c.id, d.attempt_id, c.inputs, c.rejected_revision, c.expected, c.created_at
+       FROM factory_eval_cases c
+       LEFT JOIN factory_drafts d ON d.request_id = c.request_id
+      WHERE c.factory_id = $1 ORDER BY c.created_at ASC, c.id ASC`,
     [factory.id],
   );
+  // A case's expectations (and so its failure details) can quote the sources
+  // of the draft it was saved from, not only what this run reads: the caller
+  // must be able to read those too, or the case is restricted like listing it.
+  const caseReadable = async (attemptId: string | null) => {
+    const ids = attemptId === null ? null : (await attemptSources(attemptId)).ids;
+    return ids !== null && (await canReadAllSources(input.userId, ids));
+  };
 
   const read = () =>
     readFactorySources({
@@ -343,10 +353,11 @@ export async function runEvalCases(input: {
       requestedAt: new Date(c.created_at),
     });
     const failures = checkExpectations(c.expected, output, c.rejected_revision, sources.length);
-    const readable = await canReadAllSources(
-      input.userId,
-      sources.map((s) => s.docId),
-    );
+    const readable =
+      (await canReadAllSources(
+        input.userId,
+        sources.map((s) => s.docId),
+      )) && (await caseReadable(c.attempt_id));
     results.push({
       caseId: c.id,
       passed: failures.length === 0,

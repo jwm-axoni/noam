@@ -506,7 +506,9 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   null` with `restricted: true`; approving AND rejecting need the same (403 `sources_restricted`).
   Eval expectations are a substring oracle over the owner's reads, so saving a case and running cases
   need it too (403 `sources_restricted`, the run checks once before generating), listing cases
-  returns a case the caller cannot read every source of as `{ id, restricted: true }` only, and a case whose
+  returns a case the caller cannot read every source of as `{ id, restricted: true }` only (an eval run
+  checks those original sources too, not only the ones it reads), a review's `reason` follows the draft's
+  gate in the trace, and a case whose
   sources the caller cannot read mid-run returns only `{ caseId, restricted: true }` with the run's
   totals `null`. Every-source checks FAIL CLOSED: `factory_attempts.source_count` is written in the
   same transaction as the attempt's `factory_sources` rows, and `store.ts attemptSources` /
