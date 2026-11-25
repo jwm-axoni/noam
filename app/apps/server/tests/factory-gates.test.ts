@@ -6,6 +6,7 @@ import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
 import { createFactoryWorker } from "../src/factory/worker.js";
 import { sweepPendingPublications } from "../src/factory/review.js";
+import { runEvalCases } from "../src/factory/eval.js";
 import {
   assertEgressAllowed,
   excerptOf,
@@ -39,17 +40,17 @@ function serverWithNoLiveDocs(): Server<SyncContext> {
 
 const docWriter = createDocWriter(serverWithNoLiveDocs());
 
-/** A doc writer whose first `setContent` calls fail (a crash mid-publication). */
+/** A doc writer whose first `editContent` calls fail (a crash mid-publication). */
 function flakyWriter(base: DocWriter, failures: number): DocWriter & { failed: number } {
   const w = {
     ...base,
     failed: 0,
-    async setContent(...args: Parameters<DocWriter["setContent"]>) {
+    async editContent(...args: Parameters<DocWriter["editContent"]>) {
       if (w.failed < failures) {
         w.failed++;
         throw new Error("simulated crash before the body landed");
       }
-      return base.setContent(...args);
+      return base.editContent(...args);
     },
   };
   return w;
@@ -681,18 +682,104 @@ describe("factory gates", () => {
     );
     expect(rows[0]).toEqual({ notes: 0, reviews: 0, receipts: 0 });
 
-    // Eval runs: the admin sees pass/fail but not the output; the owner sees it.
+    // Rejecting needs every source too (a rejected draft is what an eval case
+    // is saved from), and so do saving a case and running the cases.
+    const reject = await http(f.admin, "POST", path, { decision: "reject", expectedRevision: asOwner.draft.revision, reason: "No." });
+    expect(reject.status).toBe(403);
+    expect(reject.body.code).toBe("sources_restricted");
+    expect((await pool.query("SELECT 1 FROM factory_reviews")).rowCount).toBe(0);
     await http(f.owner, "POST", path, { decision: "reject", expectedRevision: asOwner.draft.revision, reason: "No." });
-    expect(
-      (await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/eval-case`, {})).status,
-    ).toBe(201);
+    const casePath = `/factories/${f.factoryId}/requests/${requestId}/eval-case`;
+    const adminSave = await http(f.admin, "POST", casePath, { reason: "x", expected: { mustInclude: ["is on track"] } });
+    expect(adminSave.status).toBe(403);
+    expect(adminSave.body.code).toBe("sources_restricted");
+    expect((await pool.query("SELECT 1 FROM factory_eval_cases")).rowCount).toBe(0);
+    expect((await http(f.owner, "POST", casePath, {})).status).toBe(201);
     const adminRun = await http(f.admin, "POST", `/factories/${f.factoryId}/recipes/1/eval-runs`);
-    expect(adminRun.status).toBe(201);
-    expect(adminRun.body.results[0]).toMatchObject({ output: null, restricted: true });
+    expect(adminRun.status).toBe(403);
+    expect(adminRun.body.code).toBe("sources_restricted");
     expect(JSON.stringify(adminRun.body)).not.toContain("on track");
+    expect((await pool.query("SELECT 1 FROM factory_eval_runs")).rowCount).toBe(0);
     const ownerRun = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes/1/eval-runs`);
     expect(ownerRun.body.results[0].restricted).toBe(false);
     expect(ownerRun.body.results[0].output).toContain("Delivery is on track.");
+  });
+
+  it("an eval result for a case the caller cannot read is its id only: a hit and a miss look the same", async () => {
+    const f = await fixture();
+    // Two rejected requests, saved by the OWNER (who reads Alpha) as cases
+    // whose only difference is whether the probe string is in Alpha.
+    const caseIds: string[] = [];
+    for (const probe of ["is on track", "is late"]) {
+      const requestId = await submit(f, { title: probe });
+      expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+      const rev = (await trace(f, requestId)).draft.revision;
+      await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/reviews`, {
+        decision: "reject",
+        expectedRevision: rev,
+        reason: "Probe.",
+      });
+      const saved = await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/eval-case`, {
+        expected: { mustInclude: [probe], maxChars: 0, differsFromRejected: false },
+      });
+      expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+      caseIds.push(saved.body.id);
+    }
+    // The admin passes the run's up-front gate, then loses Alpha before the
+    // cases run (access changing mid-run): every case is restricted.
+    let denied = false;
+    const out = await runEvalCases({
+      factoryId: f.factoryId,
+      version: 1,
+      userId: f.admin.userId,
+      docWriter,
+      beforeCase: async () => {
+        if (!denied) await seedDeny(f.org, "file", f.alpha, f.admin.userId);
+        denied = true;
+      },
+    });
+    expect(out.results).toEqual([
+      { caseId: caseIds[0], restricted: true },
+      { caseId: caseIds[1], restricted: true },
+    ]);
+    expect(out).toMatchObject({ passed: null, failed: null, restricted: true });
+    expect(JSON.stringify(out)).not.toMatch(/on track|is late|characters/);
+    // The owner, who can read Alpha, gets the verdicts: the probes differ.
+    const asOwner = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes/1/eval-runs`);
+    const failed = asOwner.body.results.map((r: any) => r.failures.map((x: any) => x.check));
+    expect(failed).toEqual([["maxChars"], ["mustInclude", "maxChars"]]);
+  });
+
+  it("a draft whose source rows are not all visible is withheld, even from someone who can read everything", async () => {
+    const f = await fixture();
+    const requestId = await submit(f);
+    expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+    expect((await trace(f, requestId)).draft.restricted).toBe(false);
+    // The interleaving the trace must survive: a draft visible while its
+    // attempt's source rows are not. Hide the rows, keep the recorded count.
+    const { rows } = await pool.query<{ id: string; source_count: number }>(
+      "SELECT id, source_count FROM factory_attempts WHERE request_id = $1",
+      [requestId],
+    );
+    expect(rows[0].source_count).toBe(1);
+    const hidden = await pool.query("DELETE FROM factory_sources WHERE attempt_id = $1 RETURNING *", [rows[0].id]);
+    expect(hidden.rowCount).toBe(1);
+    const t = await trace(f, requestId);
+    expect(t.draft).toMatchObject({ content: null, restricted: true });
+    // ...and so is every decision built on it.
+    for (const decision of ["approve", "reject"]) {
+      const r = await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/reviews`, {
+        decision,
+        expectedRevision: t.draft.revision,
+      });
+      expect([decision, r.status, r.body.code]).toEqual([decision, 403, "sources_restricted"]);
+    }
+    // A count never recorded (NULL) fails closed the same way.
+    await pool.query("UPDATE factory_attempts SET source_count = NULL WHERE id = $1", [rows[0].id]);
+    expect((await trace(f, requestId)).draft.restricted).toBe(true);
+    // An attempt that RECORDED zero sources has nothing to check: its draft shows.
+    await pool.query("UPDATE factory_attempts SET source_count = 0 WHERE id = $1", [rows[0].id]);
+    expect((await trace(f, requestId)).draft.restricted).toBe(false);
   });
 
   it("another org's factory id is 404 on every factory route", async () => {
@@ -738,8 +825,8 @@ describe("factory gates", () => {
 
   /**
    * A doc writer standing for ANOTHER server instance (its own per-process doc
-   * lock). Its `setContent` announces itself and then waits up to 300 ms for
-   * the rival instance to reach `setContent` too, so without a cross-instance
+   * lock). Its `editContent` announces itself and then waits up to 300 ms for
+   * the rival instance to reach `editContent` too, so without a cross-instance
    * lock both writes really overlap; with one, the rival never gets there and
    * the wait just times out.
    */
@@ -747,10 +834,10 @@ describe("factory gates", () => {
     const w = createDocWriter(serverWithNoLiveDocs());
     return {
       ...w,
-      async setContent(...a: Parameters<DocWriter["setContent"]>) {
+      async editContent(...a: Parameters<DocWriter["editContent"]>) {
         arrived.open();
         await Promise.race([rival.opened, new Promise((r) => setTimeout(r, 300))]);
-        return w.setContent(...a);
+        return w.editContent(...a);
       },
     };
   }
@@ -801,7 +888,59 @@ describe("factory gates", () => {
     await docWriter.setContent(f.vault, noteId, "Edited by hand.\n");
     expect(await sweepPendingPublications({ docWriter }, { graceSeconds: 0 })).toBe(1);
     expect(await docWriter.readContent(f.vault, noteId)).toBe("Edited by hand.\n");
-    expect((await trace(f, requestId)).receipt.status).toBe("published");
+    expect((await trace(f, requestId)).receipt).toMatchObject({ status: "published", bodyWritten: false });
+  });
+
+  it("a human edit landing between the emptiness check and the write is kept (one step under the doc lock)", async () => {
+    const f = await fixture();
+    const { noteId, requestId, draft } = await pendingPublication(f);
+    // The edit arrives the moment publication reaches the doc writer: before
+    // its plan runs, while the per-doc lock is queued behind it. A read-then-
+    // set would have read "" just before and then overwritten this.
+    const editingWriter: DocWriter = {
+      ...docWriter,
+      async editContent(...a: Parameters<DocWriter["editContent"]>) {
+        const human = docWriter.setContent(f.vault, noteId, "Typed by a person.\n");
+        const pub = docWriter.editContent(...a);
+        await human;
+        return pub;
+      },
+    };
+    expect(await sweepPendingPublications({ docWriter: editingWriter }, { graceSeconds: 0 })).toBe(1);
+    expect(await docWriter.readContent(f.vault, noteId)).toBe("Typed by a person.\n");
+    expect((await trace(f, requestId)).receipt).toMatchObject({ status: "published", bodyWritten: false });
+    // The normal path records that the body landed.
+    const other = await pendingPublication(f);
+    expect(await sweepPendingPublications({ docWriter }, { graceSeconds: 0 })).toBe(1);
+    expect(await docWriter.readContent(f.vault, other.noteId)).toBe(draft.content);
+    expect((await trace(f, other.requestId)).receipt.bodyWritten).toBe(true);
+  });
+
+  it("deleting a user who published a recipe keeps the recipe, minus attribution; other updates are refused", async () => {
+    const f = await fixture();
+    const before = await pool.query("SELECT * FROM factory_recipes WHERE factory_id = $1", [f.factoryId]);
+    expect(before.rows[0].published_by).toBe(f.owner.userId);
+    // Clearing attribution is no cover for changing contents in the same UPDATE.
+    await expect(
+      pool.query("UPDATE factory_recipes SET instructions = 'changed', published_by = NULL WHERE factory_id = $1", [
+        f.factoryId,
+      ]),
+    ).rejects.toThrow(/immutable/);
+    // Another owner keeps the org alive; then the publisher's account goes.
+    await pool.query(`UPDATE member SET role = 'owner' WHERE "organizationId" = $1 AND "userId" = $2`, [
+      f.org,
+      f.admin.userId,
+    ]);
+    await pool.query(`DELETE FROM "user" WHERE id = $1`, [f.owner.userId]);
+    const after = await pool.query("SELECT * FROM factory_recipes WHERE factory_id = $1", [f.factoryId]);
+    expect(after.rows[0]).toEqual({ ...before.rows[0], published_by: null });
+    // Contents stay immutable, and so does attribution in any other direction.
+    await expect(
+      pool.query("UPDATE factory_recipes SET instructions = 'changed' WHERE factory_id = $1", [f.factoryId]),
+    ).rejects.toThrow(/immutable/);
+    await expect(
+      pool.query("UPDATE factory_recipes SET published_by = $2 WHERE factory_id = $1", [f.factoryId, f.admin.userId]),
+    ).rejects.toThrow(/immutable/);
   });
 
   it("publication goes through the create gate: a locked output folder is 403 and creates no note", async () => {

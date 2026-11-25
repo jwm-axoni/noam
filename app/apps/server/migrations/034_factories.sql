@@ -58,8 +58,15 @@ CREATE TABLE factory_recipes (
 
 -- A published version is immutable: what a receipt says ran must still be
 -- what that version says. Deleting the factory still cascades (no DELETE rule).
+-- The one UPDATE let through is the FK's own ON DELETE SET NULL on
+-- `published_by` (deleting the account that published it): attribution goes,
+-- every other column must be unchanged.
 CREATE FUNCTION factory_recipes_immutable() RETURNS trigger AS $$
 BEGIN
+  IF NEW.published_by IS NULL AND OLD.published_by IS NOT NULL
+     AND (to_jsonb(NEW) - 'published_by') = (to_jsonb(OLD) - 'published_by') THEN
+    RETURN NEW;
+  END IF;
   RAISE EXCEPTION 'factory_recipes rows are immutable once published (publish a new version)';
 END;
 $$ LANGUAGE plpgsql;
@@ -124,6 +131,12 @@ CREATE TABLE factory_attempts (
   step             TEXT NOT NULL DEFAULT 'claimed',
   lease_expires_at TIMESTAMPTZ NOT NULL,
   skipped_sources  INTEGER NOT NULL DEFAULT 0,
+  -- How many factory_sources rows this attempt recorded, written in the SAME
+  -- transaction as those rows. NULL until then. A reader that sees a draft
+  -- whose attempt's visible source rows do not add up to this treats the draft
+  -- as restricted (fail closed), so "no rows visible" never means "nothing to
+  -- check" unless the attempt really read zero sources.
+  source_count     INTEGER,
   error            TEXT,
   started_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   finished_at      TIMESTAMPTZ,
@@ -190,6 +203,10 @@ CREATE TABLE factory_receipts (
   -- 'pending' between the note row and its content landing; the worker's
   -- publication sweep finishes a pending one (idempotently).
   status           TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'published')),
+  -- Set when published: true if the draft is the note's body, false if the
+  -- note already held other text (a human edit landed first) and the draft
+  -- was left unwritten. NULL while pending.
+  body_written     BOOLEAN,
   created_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
   published_at     TIMESTAMPTZ
 );

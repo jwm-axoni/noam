@@ -3,7 +3,7 @@ import { pool } from "../db/pool.js";
 import { revisionOf, type DocWriter } from "../mcp/doc-writer.js";
 import { canCreateIn } from "../permissions/http-gates.js";
 import { isReviewer } from "./access.js";
-import { canReadAllSources, FactoryError, requireFactory, type FactoryRow } from "./store.js";
+import { attemptSources, canReadAllSources, FactoryError, requireFactory, type FactoryRow } from "./store.js";
 
 /**
  * Review and publication.
@@ -36,7 +36,8 @@ import { canReadAllSources, FactoryError, requireFactory, type FactoryRow } from
  * publishing it. The draft was built from the factory OWNER's reads, so
  * approving also requires the reviewer to be able to read EVERY source behind
  * the draft (403 `sources_restricted`): nobody publishes what they could not
- * have read themselves.
+ * have read themselves. Rejecting needs the same, since a rejected draft is
+ * what an eval case is saved from.
  */
 
 /** How long a fresh pending receipt is left to the approve that created it. */
@@ -126,14 +127,19 @@ export async function reviewRequest(
       );
     }
 
-    const { rows: srcs } = await client.query<{
-      doc_id: string;
-      revision: string;
-      approval_status: string;
-    }>(
-      "SELECT doc_id, revision, approval_status FROM factory_sources WHERE attempt_id = $1 ORDER BY ordinal",
-      [draft.attempt_id],
-    );
+    // Either decision needs every source behind the draft (the draft was built
+    // from the OWNER's reads). Approving publishes it; rejecting is what makes
+    // an eval case, and a restricted reviewer must not be able to manufacture
+    // those (eval expectations are a substring oracle over the draft's text).
+    // Sources that are not all visible fail closed (`attemptSources`).
+    const { ids: sourceIds, rows: srcs } = await attemptSources(draft.attempt_id, client);
+    if (sourceIds === null || !(await canReadAllSources(input.reviewerId, sourceIds))) {
+      throw new FactoryError(
+        403,
+        "sources_restricted",
+        `You cannot read every source this draft was built from, so you cannot ${input.decision} it`,
+      );
+    }
 
     if (input.decision === "reject") {
       const { rows: rev } = await client.query<{ id: string }>(
@@ -149,15 +155,7 @@ export async function reviewRequest(
       return { requestId: req.id, decision: "reject", reviewId: Number(rev[0].id), receipt: null };
     }
 
-    // Approve → publish. Only someone who can read every source behind the
-    // draft may publish it (the draft was built from the OWNER's reads).
-    if (!(await canReadAllSources(input.reviewerId, srcs.map((s) => s.doc_id)))) {
-      throw new FactoryError(
-        403,
-        "sources_restricted",
-        "You cannot read every source this draft was built from, so you cannot approve it",
-      );
-    }
+    // Approve → publish (the every-source check above already ran).
     const { rows: folders } = await client.query<{ id: string; path: string }>(
       "SELECT id, path FROM folders WHERE id = $1 AND vault_id = $2",
       [factory.output_folder_id, factory.vault_id],
@@ -244,7 +242,11 @@ export async function reviewRequest(
  * `pending -> published` transition. A second caller (another instance's sweep,
  * or the approve racing a sweep) waits, then finds the receipt published and
  * returns. Inside the lock the body is still written only into an EMPTY note,
- * which covers a crash after the write and before the transition.
+ * which covers a crash after the write and before the transition. That check
+ * and the insert run as one `editContent` plan under the doc writer's per-doc
+ * lock, so a human edit cannot slip in between them and be overwritten; when
+ * the note already held other text the receipt is published with
+ * `body_written = false`.
  */
 export async function finishPublication(
   deps: ReviewDeps,
@@ -287,11 +289,25 @@ export async function finishPublication(
       return "published";
     }
     const actor = { userId: actorUserId ?? r.reviewer_id };
-    const current = await deps.docWriter.readContent(r.vault_id, r.note_id);
-    if (current.length === 0 && r.content.length > 0) {
-      await deps.docWriter.setContent(r.vault_id, r.note_id, r.content, actor);
-    }
-    const written = await deps.docWriter.readContent(r.vault_id, r.note_id);
+    // The emptiness check and the insert are ONE step under the doc writer's
+    // per-doc lock (`editContent` runs the plan on the text it is about to
+    // change): a human edit that lands first is seen by the plan and left
+    // alone, instead of being overwritten by a read-then-set.
+    let before = "";
+    const { content: written } = await deps.docWriter.editContent(
+      r.vault_id,
+      r.note_id,
+      (current) => {
+        before = current;
+        return current.length === 0 && r.content.length > 0 ? [{ index: 0, deleteLength: 0, insert: r.content }] : [];
+      },
+      actor,
+    );
+    // Did the draft land? Either this call inserted it, or an earlier try did
+    // (and crashed before the receipt moved on). Otherwise the note already
+    // held someone else's text and the draft was NOT written: the receipt says
+    // so (`body_written = false`).
+    const bodyWritten = before.length === 0 || revisionOf(before) === r.revision;
     if (written.length === 0 && r.content.length > 0) {
       await client.query("COMMIT");
       return "pending";
@@ -302,8 +318,9 @@ export async function finishPublication(
       console.warn(`[factory] receipt ${r.id}: note ${r.note_id} already differs from the published draft`);
     }
     const { rowCount } = await client.query(
-      "UPDATE factory_receipts SET status = 'published', published_at = now() WHERE id = $1 AND status = 'pending'",
-      [r.id],
+      `UPDATE factory_receipts SET status = 'published', published_at = now(), body_written = $2
+        WHERE id = $1 AND status = 'pending'`,
+      [r.id, bodyWritten],
     );
     await client.query("COMMIT");
     if (rowCount) published = r.vault_id;

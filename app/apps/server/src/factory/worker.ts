@@ -326,8 +326,14 @@ export function createFactoryWorker(opts: FactoryWorkerOptions): FactoryWorker {
             [c.attemptId, c.requestId, i, s.docId, s.relPath, s.title, s.revision, s.approvalStatus, s.approvedRevision, s.usedText],
           );
         }
+        // The count is written in the SAME transaction as the rows, so a reader
+        // can tell "this attempt read zero sources" from "its rows are not
+        // visible to me" (store.ts `draftSourceIds` fails closed on the latter).
         await client.query(
-          "UPDATE factory_attempts SET step = 'sources_read', skipped_sources = $2 WHERE id = $1",
+          `UPDATE factory_attempts
+              SET step = 'sources_read', skipped_sources = $2,
+                  source_count = (SELECT count(*)::int FROM factory_sources WHERE attempt_id = $1)
+            WHERE id = $1`,
           [c.attemptId, skipped],
         );
         await renew(c, client);

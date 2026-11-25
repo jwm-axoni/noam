@@ -503,7 +503,19 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   factory owner may publish a recipe, pin or roll back (403 `not_factory_owner`), since those decide
   what it reads as them. A draft's content (trace over HTTP and MCP `get_factory_request`) and an eval
   run's output are returned only to a viewer who can read EVERY source behind them, else `content:
-  null` / `output: null` with `restricted: true`; approving needs the same (403 `sources_restricted`).
+  null` with `restricted: true`; approving AND rejecting need the same (403 `sources_restricted`).
+  Eval expectations are a substring oracle over the owner's reads, so saving a case and running cases
+  need it too (403 `sources_restricted`, the run checks once before generating), and a case whose
+  sources the caller cannot read mid-run returns only `{ caseId, restricted: true }` with the run's
+  totals `null`. Every-source checks FAIL CLOSED: `factory_attempts.source_count` is written in the
+  same transaction as the attempt's `factory_sources` rows, and `store.ts attemptSources` /
+  `sourceIdsIfComplete` treat a draft whose visible rows do not match it (or a NULL count) as
+  restricted; the trace reads attempts, sources, draft, review and receipt in one REPEATABLE READ
+  snapshot. Publication's empty-note check and insert are one `editContent` plan under the doc
+  writer's per-doc lock, and `factory_receipts.body_written` is false when a human edit landed first.
+  The recipe immutability trigger lets through only the FK's `published_by -> NULL` (account delete).
+  `GET …/:id/requests` shows every request's `inputs` to anyone who can view the factory, so
+  submitters see each other's inputs (user text, not source text).
   Who: CREATE + pause/resume = org owner/admin; RECIPES/PIN = the factory owner; REVIEW (review, eval
   cases, eval runs) = factory owner + org owner/admin; SUBMIT/VIEW = any member who can read the output
   folder (plus, for an agent token, scope on it). Anyone who may not view a factory gets 404 on every

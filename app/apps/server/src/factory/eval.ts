@@ -9,7 +9,14 @@ import {
   type FactoryGenerator,
 } from "./generator.js";
 import { readFactorySources } from "./sources.js";
-import { canReadAllSources, FactoryError, getRecipe, requireFactory, type FactoryRow } from "./store.js";
+import {
+  attemptSources,
+  canReadAllSources,
+  FactoryError,
+  getRecipe,
+  requireFactory,
+  type FactoryRow,
+} from "./store.js";
 
 /**
  * Evaluation cases: a rejected draft turned into a test for the next recipe.
@@ -22,11 +29,21 @@ import { canReadAllSources, FactoryError, getRecipe, requireFactory, type Factor
  * its per-case results are stored, so "v3 passes the case v2 failed" is a
  * record, not a recollection.
  *
- * The sources are read as the factory OWNER, so a run's OUTPUT is returned only
- * to a caller who can read every source behind that case's output; otherwise
- * `output: null, restricted: true` (the pass/fail, the failures and the source
- * ids and revisions are still reported). The saved rejected output is never
- * returned by any route.
+ * The sources are read as the factory OWNER, and the expectations are chosen
+ * by whoever saves the case, so a case is a substring oracle over text the
+ * factory read: "does the output contain X?" answered case by case. Hence:
+ *   - saving a case needs the caller to read every source behind the rejected
+ *     draft, and rejecting needs it too (review.ts), else 403
+ *     `sources_restricted`;
+ *   - running needs the caller to read every source the run reads (checked
+ *     once before anything is generated), else 403 `sources_restricted`;
+ *   - and, in depth, a case whose sources the caller cannot read (access can
+ *     change mid-run) comes back as `{ caseId, restricted: true }` ONLY: no
+ *     passed, failures, output, revision, length or sources, and the run's
+ *     totals are withheld (`passed: null, failed: null`) since one case's
+ *     verdict would be readable from them. The stored run keeps the real
+ *     verdicts; no route returns stored runs.
+ * The saved rejected output is never returned by any route.
  */
 
 export interface EvalExpectations {
@@ -111,6 +128,14 @@ export function checkExpectations(
   return failures;
 }
 
+function restricted(what: string) {
+  return new FactoryError(
+    403,
+    "sources_restricted",
+    `You cannot read every source this factory reads, so you cannot ${what}`,
+  );
+}
+
 async function requireReviewer(userId: string, factory: FactoryRow) {
   if (!(await isReviewer(userId, factory))) {
     throw new FactoryError(403, "not_reviewer", "Only the factory owner or a vault owner/admin can do this");
@@ -135,10 +160,11 @@ export async function saveEvalCase(input: {
     content: string | null;
     revision: string | null;
     recipe_version: number | null;
+    attempt_id: string | null;
     decision: string | null;
     review_reason: string | null;
   }>(
-    `SELECT r.factory_id, r.status, r.inputs, d.content, d.revision, d.recipe_version,
+    `SELECT r.factory_id, r.status, r.inputs, d.content, d.revision, d.recipe_version, d.attempt_id,
             rv.decision, rv.reason AS review_reason
        FROM factory_requests r
        LEFT JOIN factory_drafts d ON d.request_id = r.id
@@ -148,8 +174,21 @@ export async function saveEvalCase(input: {
   );
   const r = rows[0];
   if (!r || r.factory_id !== factory.id) throw new FactoryError(404, "not_found", "Unknown request");
-  if (r.decision !== "reject" || r.content === null || r.revision === null || r.recipe_version === null) {
+  if (
+    r.decision !== "reject" ||
+    r.content === null ||
+    r.revision === null ||
+    r.recipe_version === null ||
+    r.attempt_id === null
+  ) {
     throw new FactoryError(409, "not_rejected", "Only a rejected draft can be saved as an evaluation case");
+  }
+  // The expectations are the caller's choice and are checked against text
+  // built from the owner's reads: only someone who could read all of it may
+  // set them. Sources that are not all visible fail closed.
+  const { ids: sourceIds } = await attemptSources(r.attempt_id);
+  if (sourceIds === null || !(await canReadAllSources(input.userId, sourceIds))) {
+    throw restricted("save this draft as an evaluation case");
   }
   const reason =
     (typeof input.reason === "string" && input.reason.trim()) || r.review_reason?.trim() || "";
@@ -221,6 +260,8 @@ export async function runEvalCases(input: {
   userId: string;
   docWriter: DocWriter;
   generators?: readonly FactoryGenerator[];
+  /** Test seam: runs before each case's sources are read. */
+  beforeCase?: (caseId: string) => Promise<void>;
 }) {
   const factory = await requireFactory(input.factoryId);
   await requireReviewer(input.userId, factory);
@@ -243,23 +284,35 @@ export async function runEvalCases(input: {
     [factory.id],
   );
 
-  const results: Array<{
-    caseId: string;
-    passed: boolean;
-    failures: Array<{ check: string; detail: string }>;
-    outputRevision: string;
-    output: string | null;
-    restricted: boolean;
-    sources: Array<{ docId: string; revision: string }>;
-  }> = [];
-  for (const c of cases) {
-    const { sources } = await readFactorySources({
+  const read = () =>
+    readFactorySources({
       ownerUserId: factory.owner_user_id,
       vaultId: factory.vault_id,
       outputFolderPath: folder[0]?.path ?? null,
       selector: recipe.source_selector,
       docWriter: input.docWriter,
     });
+  // The gate: the caller must read everything this run will read. Checked
+  // before any output exists, so a refused caller learns nothing.
+  if (cases.length > 0) {
+    const { sources } = await read();
+    if (!(await canReadAllSources(input.userId, sources.map((s) => s.docId)))) {
+      throw restricted("run its evaluation cases");
+    }
+  }
+
+  const results: Array<{
+    caseId: string;
+    passed: boolean;
+    failures: Array<{ check: string; detail: string }>;
+    outputRevision: string;
+    output: string;
+    restricted: boolean;
+    sources: Array<{ docId: string; revision: string }>;
+  }> = [];
+  for (const c of cases) {
+    await input.beforeCase?.(c.id);
+    const { sources } = await read();
     const output = await generator.generate({
       factory: { id: factory.id, name: factory.name },
       recipe: { version: recipe.version, instructions: recipe.instructions, outputTemplate: recipe.output_template },
@@ -277,7 +330,7 @@ export async function runEvalCases(input: {
       passed: failures.length === 0,
       failures,
       outputRevision: revisionOf(output),
-      output: readable ? output : null,
+      output,
       restricted: !readable,
       sources: sources.map((s) => ({ docId: s.docId, revision: s.revision })),
     });
@@ -308,5 +361,38 @@ export async function runEvalCases(input: {
   } finally {
     client.release();
   }
-  return { runId, factoryId: factory.id, version: recipe.version, passed, failed: results.length - passed, results };
+  // What the CALLER sees. A restricted case is its id and nothing else, and
+  // with any restricted case the totals go too (they would give its verdict).
+  const anyRestricted = results.some((r) => r.restricted);
+  return {
+    runId,
+    factoryId: factory.id,
+    version: recipe.version,
+    passed: anyRestricted ? null : passed,
+    failed: anyRestricted ? null : results.length - passed,
+    restricted: anyRestricted,
+    results: results.map(evalResultView),
+  };
+}
+
+/** One case's result as returned to the caller (see the module comment). */
+export function evalResultView(r: {
+  caseId: string;
+  passed: boolean;
+  failures: Array<{ check: string; detail: string }>;
+  outputRevision: string;
+  output: string;
+  restricted: boolean;
+  sources: Array<{ docId: string; revision: string }>;
+}) {
+  if (r.restricted) return { caseId: r.caseId, restricted: true as const };
+  return {
+    caseId: r.caseId,
+    passed: r.passed,
+    failures: r.failures,
+    outputRevision: r.outputRevision,
+    output: r.output,
+    restricted: false as const,
+    sources: r.sources,
+  };
 }

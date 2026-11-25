@@ -492,6 +492,7 @@ interface AttemptRow {
   step: string;
   lease_expires_at: Date;
   skipped_sources: number;
+  source_count: number | null;
   error: string | null;
   started_at: Date;
   finished_at: Date | null;
@@ -560,14 +561,7 @@ export async function requestTrace(
   request: RequestRow,
   docPermission: (docId: string) => Promise<Permission>,
 ) {
-  const { rows: attempts } = await pool.query<AttemptRow>(
-    "SELECT * FROM factory_attempts WHERE request_id = $1 ORDER BY attempt_number ASC",
-    [request.id],
-  );
-  const { rows: sourceRows } = await pool.query<SourceRow>(
-    "SELECT * FROM factory_sources WHERE request_id = $1 ORDER BY attempt_id ASC, ordinal ASC",
-    [request.id],
-  );
+  const { attempts, sourceRows, drafts, reviews, receipts } = await readTraceSnapshot(request.id);
   const permCache = new Map<string, Permission>();
   const visible = async (docId: string) => {
     if (!permCache.has(docId)) permCache.set(docId, await docPermission(docId));
@@ -593,42 +587,22 @@ export async function requestTrace(
     bySource.set(s.attempt_id, list);
   }
 
-  const { rows: drafts } = await pool.query<{
-    id: string;
-    attempt_id: string;
-    recipe_version: number;
-    generator: string;
-    content: string;
-    revision: string;
-    created_at: Date;
-  }>("SELECT * FROM factory_drafts WHERE request_id = $1", [request.id]);
   const draft = drafts[0] ?? null;
-  const { rows: reviews } = await pool.query<{
-    id: string;
-    decision: string;
-    draft_revision: string;
-    reviewer_id: string | null;
-    reason: string | null;
-    created_at: Date;
-  }>("SELECT * FROM factory_reviews WHERE request_id = $1", [request.id]);
-  const { rows: receipts } = await pool.query<{
-    id: string;
-    note_id: string;
-    vault_id: string;
-    rel_path: string;
-    revision: string;
-    recipe_version: number;
-    sources: unknown;
-    status: string;
-    published_at: Date | null;
-  }>("SELECT * FROM factory_receipts WHERE request_id = $1", [request.id]);
   const draftAttempt = draft ? attempts.find((a) => a.id === draft.attempt_id) : undefined;
   const lastAttempt = attempts.at(-1);
   const traced = draftAttempt ?? lastAttempt;
   let draftReadable = true;
   if (draft) {
-    for (const s of sourceRows) {
-      if (s.attempt_id === draft.attempt_id && !(await visible(s.doc_id))) {
+    // Fail closed: the draft's sources must be ALL there in this snapshot (the
+    // attempt's recorded `source_count`), or there is nothing trustworthy to
+    // check and the content is withheld.
+    const ids = sourceIdsIfComplete(
+      draftAttempt?.source_count ?? null,
+      sourceRows.filter((s) => s.attempt_id === draft.attempt_id).map((s) => s.doc_id),
+    );
+    draftReadable = ids !== null;
+    for (const id of ids ?? []) {
+      if (!(await visible(id))) {
         draftReadable = false;
         break;
       }
@@ -670,10 +644,114 @@ export async function requestTrace(
           recipeVersion: receipts[0].recipe_version,
           sources: receipts[0].sources,
           status: receipts[0].status,
+          bodyWritten: receipts[0].body_written,
           publishedAt: iso(receipts[0].published_at),
         }
       : null,
   };
+}
+
+interface DraftRow {
+  id: string;
+  attempt_id: string;
+  recipe_version: number;
+  generator: string;
+  content: string;
+  revision: string;
+  created_at: Date;
+}
+
+/**
+ * Everything the trace shows, read in ONE snapshot (a REPEATABLE READ, read
+ * only transaction). Read statement by statement, a draft committed between
+ * the sources query and the drafts query could appear with none of its source
+ * rows, and the every-source gate would then check nothing.
+ */
+async function readTraceSnapshot(requestId: string) {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const { rows: attempts } = await client.query<AttemptRow>(
+      "SELECT * FROM factory_attempts WHERE request_id = $1 ORDER BY attempt_number ASC",
+      [requestId],
+    );
+    const { rows: sourceRows } = await client.query<SourceRow>(
+      "SELECT * FROM factory_sources WHERE request_id = $1 ORDER BY attempt_id ASC, ordinal ASC",
+      [requestId],
+    );
+    const { rows: drafts } = await client.query<DraftRow>("SELECT * FROM factory_drafts WHERE request_id = $1", [
+      requestId,
+    ]);
+    const { rows: reviews } = await client.query<{
+      id: string;
+      decision: string;
+      draft_revision: string;
+      reviewer_id: string | null;
+      reason: string | null;
+      created_at: Date;
+    }>("SELECT * FROM factory_reviews WHERE request_id = $1", [requestId]);
+    const { rows: receipts } = await client.query<{
+      id: string;
+      note_id: string;
+      vault_id: string;
+      rel_path: string;
+      revision: string;
+      recipe_version: number;
+      sources: unknown;
+      status: string;
+      body_written: boolean | null;
+      published_at: Date | null;
+    }>("SELECT * FROM factory_receipts WHERE request_id = $1", [requestId]);
+    await client.query("COMMIT");
+    return { attempts, sourceRows, drafts, reviews, receipts };
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * The source ids behind an attempt, or `null` when they cannot be trusted to
+ * be complete: the attempt never recorded a count, or fewer (or more) rows are
+ * visible than it recorded. `null` means "treat what was built from them as
+ * restricted". Zero ids is only returned when the attempt RECORDED zero.
+ */
+export function sourceIdsIfComplete(sourceCount: number | null, ids: string[]): string[] | null {
+  if (sourceCount === null || sourceCount !== ids.length) return null;
+  return ids;
+}
+
+/**
+ * The source rows behind `attemptId` in ONE statement (one snapshot), with the
+ * fail-closed rule of {@link sourceIdsIfComplete}: `ids` is null when they are
+ * not all visible. `rows` are what is visible either way (for a receipt).
+ */
+export async function attemptSources(
+  attemptId: string,
+  db: Queryable = pool,
+): Promise<{
+  ids: string[] | null;
+  rows: Array<{ doc_id: string; revision: string; approval_status: string }>;
+}> {
+  const { rows } = await db.query<{
+    source_count: number | null;
+    sources: Array<{ doc_id: string; revision: string; approval_status: string }>;
+  }>(
+    `SELECT a.source_count,
+            COALESCE(
+              (SELECT json_agg(json_build_object('doc_id', s.doc_id, 'revision', s.revision,
+                                                 'approval_status', s.approval_status)
+                               ORDER BY s.ordinal)
+                 FROM factory_sources s WHERE s.attempt_id = a.id),
+              '[]'::json) AS sources
+       FROM factory_attempts a WHERE a.id = $1`,
+    [attemptId],
+  );
+  const r = rows[0];
+  if (!r) return { ids: null, rows: [] };
+  return { ids: sourceIdsIfComplete(r.source_count, r.sources.map((s) => s.doc_id)), rows: r.sources };
 }
 
 /**
