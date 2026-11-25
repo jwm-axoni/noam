@@ -5,6 +5,7 @@ import { appendUpdate } from "../src/yjs/persistence.js";
 import { indexDoc, markKnowledgeIndexStale } from "../src/index/indexer.js";
 import { pool } from "../src/db/pool.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
+import { createFactoryWorker } from "../src/factory/worker.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
@@ -443,5 +444,34 @@ describe("managed spaces: an HR agent drafts privately and cannot take the draft
     const { rows } = await pool.query("SELECT inputs FROM factory_requests WHERE factory_id = $1", [factoryId]);
     expect(rows).toHaveLength(1);
     expect(JSON.stringify(rows)).not.toContain("salary bands");
+  });
+
+  it("reading a factory draft built from managed HR taints the run like reading HR itself", async () => {
+    const f = await fixture();
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${f.hrFolder}`, {})).status).toBe(200);
+    await seedUserVaultGrant(f.org, f.owner.userId, "edit");
+    const hrNote = await seedNote(f.vault, f.hrFolder, "HR/Bands.md");
+    await persistBody(hrNote, "# Bands\n\nConfidential salary bands.\n");
+    const created = await req(f.owner, "POST", "/api/factories", {
+      vaultId: f.vault,
+      name: "Weekly update",
+      outputFolderId: f.salesFolder,
+      recipe: { instructions: "Summarise.", sourceSelector: { docIds: [hrNote] }, outputTemplate: "{{sources}}" },
+    });
+    expect(created.status, await created.clone().text()).toBe(201);
+    const factoryId = ((await created.json()) as any).factory.id as string;
+    const submitted = await req(f.owner, "POST", `/api/factories/${factoryId}/requests`, { inputs: {} });
+    expect(submitted.status).toBe(201);
+    const requestId = ((await submitted.json()) as any).request.id as string;
+    expect(await createFactoryWorker({ docWriter: rec.docWriter, workerId: "w" }).runOnce()).toBe("draft_ready");
+
+    const { token } = await createMcpToken({ userId: f.owner.userId, organizationId: f.org }, "agent");
+    const trace = await mcp(token, "get_factory_request", { requestId });
+    expect(trace.isError, trace.text).toBe(false);
+    expect(trace.data.draft.content).toContain("salary bands");
+    // The draft's text is HR's: the run may not now write it into Sales.
+    const copied = await mcp(token, "create_note", { vaultId: f.vault, relPath: "Sales/Copy.md", content: trace.data.draft.content });
+    expect(copied.isError).toBe(true);
+    expect(copied.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
   });
 });

@@ -259,6 +259,22 @@ describe("freshness governance", () => {
     expect(await fresh(n)).toMatchObject({ state: "stale", reasons: ["review_overdue"] });
   });
 
+  it("still_accurate restarts the review interval", async () => {
+    const f = await fixture();
+    const n = await seedNote(f.vault, null, "n.md", f.owner.userId);
+    await backdate(n, 31);
+    await setPolicy(f.owner, f.org, policy({ default: { reviewIntervalDays: 30, reviewer: { kind: "owner" } } }));
+    expect(await fresh(n)).toMatchObject({ state: "overdue", reasons: ["review_overdue"] });
+    const ok = await req(f.owner, "POST", `/notes/${n}/review`, { action: "still_accurate" });
+    expect(ok.status).toBe(201);
+    expect((await fresh(n))?.state).toBe("fresh");
+    // Due again a full interval after the review, not after creation.
+    await sweepOrg(f.org, { now: inDays(20) });
+    expect((await fresh(n))?.state).toBe("fresh");
+    await sweepOrg(f.org, { now: inDays(31) });
+    expect((await fresh(n))?.state).toBe("overdue");
+  });
+
   it("no-edit staleness counts from the last edit", async () => {
     const f = await fixture();
     const n = await seedNote(f.vault, null, "n.md", f.member.userId);
@@ -520,6 +536,7 @@ describe("freshness governance", () => {
       expect(item.liveRevision).toBe(revisionOf("pricing draft text\n"));
       expect(JSON.stringify(item.passages)).toContain("approved");
       expect(JSON.stringify(item.passages)).not.toContain("draft");
+      expect((await call(f.token, "read_approved_note", { docId: f.doc })).data.content).toBe("pricing approved text\n");
       // A fresh note is served live.
       expect((await call(f.token, "read_note", { docId: f.freshDoc })).data.servedText).toBe("live");
     });
@@ -536,6 +553,26 @@ describe("freshness governance", () => {
       const q = await call(f.token, "query_knowledge", { vaultId: f.vault, text: "pricing" });
       expect(q.data.items.map((i: any) => i.docId)).toEqual([f.freshDoc]);
       expect(q.data.count).toBe(1);
+      const approved = await call(f.token, "read_approved_note", { docId: f.doc });
+      expect(approved.isError).toBe(true);
+      expect(approved.data?.code).toBe("stale_hidden");
+      expect(approved.text).not.toContain("pricing approved text");
+    });
+
+    it("list_blocks follows the same policy: refused for a stale note under hidden and approved_text_flag", async () => {
+      for (const [mode, code] of [
+        ["hidden", "stale_hidden"],
+        ["approved_text_flag", "stale_approved_only"],
+      ] as const) {
+        const f = await mcpFixture(mode);
+        const blocks = await call(f.token, "list_blocks", { docId: f.doc });
+        expect(blocks.isError, mode).toBe(true);
+        expect(blocks.data?.code).toBe(code);
+        expect(blocks.text).not.toContain("pricing draft text");
+        expect((await call(f.token, "list_blocks", { docId: f.freshDoc })).isError).toBe(false);
+      }
+      const n = await mcpFixture("normal");
+      expect((await call(n.token, "list_blocks", { docId: n.doc })).isError).toBe(false);
     });
 
     it("an ungoverned org's reads are unchanged", async () => {
