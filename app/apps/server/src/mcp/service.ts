@@ -53,6 +53,7 @@ import {
   mcpFilterFolders,
   mcpFilterReadable,
   mcpReadEgress,
+  mcpServiceApprovalCheck,
   mcpRecordReturned,
   mcpWithheldDocs,
   mcpWriteCheck,
@@ -358,6 +359,9 @@ export async function createFolder(
   );
   if (existing.rows[0]) {
     const row = existing.rows[0];
+    // The adopted folder's id and stored spelling are an answer too: a
+    // service token unapproved for a managed folder at this path learns none.
+    await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { folderIds: [row.id] }, "create_folder"));
     return { folderId: row.id, parentId, name: row.name, path: row.path, adopted: true };
   }
   // After the adopt path: freezing the root must not break re-registering a
@@ -388,6 +392,7 @@ export async function createFolder(
       );
       const w = winner.rows[0];
       if (w) {
+        await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { folderIds: [w.id] }, "create_folder"));
         return { folderId: w.id, parentId, name: w.name, path: w.path, adopted: true };
       }
     }
@@ -422,6 +427,10 @@ export async function deleteFolder(
       code: "forbidden",
     });
   }
+  // Before the emptiness check: "not empty" vs a delete says what is inside.
+  await egressGate(() =>
+    mcpServiceApprovalCheck(ctx.auth, { folderIds: [folderId], subtreeOf: [folderId] }, "delete_folder"),
+  );
   if (!opts.recursive) {
     const { rows: files } = await pool.query<{ n: number }>(
       "SELECT count(*)::int AS n FROM files WHERE folder_id = $1",
@@ -458,6 +467,16 @@ export async function moveFolderTool(
       code: "forbidden",
     });
   }
+  // The folder, its chain and every managed space inside it; the destination
+  // is judged by `mcpWriteCheck` below.
+  await egressGate(() =>
+    mcpServiceApprovalCheck(
+      ctx.auth,
+      { folderIds: [input.folderId], subtreeOf: [input.folderId] },
+      "move_folder",
+      "move",
+    ),
+  );
   // Re-parenting must not be a way to change inherited access, so edit on the
   // destination is required too — but only for a real folder. `parentId: null`
   // means the vault root, which `folderWritePermission` treats as admin-only;
@@ -534,6 +553,9 @@ export async function moveNoteTool(
   input: { docId: string; relPath?: string; title?: string; folderId?: string | null },
 ) {
   const note = await requireEditableNote(ctx.auth, input.docId);
+  await egressGate(() =>
+    mcpServiceApprovalCheck(ctx.auth, { docIds: [input.docId] }, "move_note", "move"),
+  );
   const moveInput = { relPath: input.relPath, title: input.title, folderId: input.folderId };
   // Judge the RESOLVED destination: `relPath` alone can move the note to another
   // folder or out to the root, and both gates below must see that.
@@ -803,6 +825,11 @@ export async function createNote(
   );
   if (existing.rows[0]) {
     const row = existing.rows[0];
+    // The adopted note's id, stored title and spelling are an answer about
+    // managed content: the same model/tool approval as a read. (The folder
+    // chain was judged above; the note itself is judged too, so a case-variant
+    // resolution can never slip past.)
+    await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { docIds: [row.id] }, "create_note"));
     // Seed content only into an EMPTY note. "Create" must never become a way to
     // overwrite a note that already says something — that's `update_note`, which
     // the caller can reach for once `adopted` has told it what happened.
@@ -853,9 +880,12 @@ export async function createNote(
 }
 
 /**
- * `requireEditableNote` for a CONTENT write (update/append/edit/blocks): the
- * run's taint must allow the note's folder, and a write into a managed space
- * is audited. Not for delete/move, which have their own rules.
+ * `requireEditableNote` for a CONTENT write (update/append/edit/blocks): a
+ * service token must be approved for the note's managed spaces (inside
+ * `mcpWriteCheck`, BEFORE any write: success, "anchor not found", a block id,
+ * a revision or a byte count would all answer for managed text), the run's
+ * taint must allow the note's folder, and a write into a managed space is
+ * audited. Not for delete/move, which have their own rules.
  */
 async function requireWritableContent(auth: McpAuth, docId: string, tool: string) {
   const note = await requireEditableNote(auth, docId);
@@ -1470,6 +1500,7 @@ export async function anchorBlock(
 /** Soft-delete a note (matches the app: sets deleted_at, keeps CRDT history). */
 export async function deleteNote(ctx: McpContext, docId: string) {
   const note = await requireEditableNote(ctx.auth, docId);
+  await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { docIds: [docId] }, "delete_note"));
   await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [docId]);
   // Drop derived index rows and kick any live editors off the now-gone doc.
   await purgeNoteIndex([docId]);

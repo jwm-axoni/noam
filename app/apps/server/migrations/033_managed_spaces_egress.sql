@@ -90,7 +90,9 @@ CREATE TABLE service_tokens (
 );
 CREATE INDEX service_tokens_identity_idx ON service_tokens (identity_id);
 
--- 4. RUN TAINT. Per MCP credential (`run_key`: the token id, or `user:<id>`
+-- 4. RUN TAINT. Per MCP run (`run_key`: the token id for an `mcp_` token;
+--    `service:<identity id>` for every `svc_` token of one service identity,
+--    so a second token of the same identity does not start clean; `user:<id>`
 --    for OAuth), the managed spaces it read or wrote, with the last time it
 --    did. A row is live for `EGRESS_RUN_WINDOW_MINUTES` after `last_at`; while
 --    any row is live, writes outside those spaces are refused. Not an audit

@@ -382,3 +382,195 @@ describe("S3c fix round 1", () => {
     expect(tools).toEqual(expect.arrayContaining(["create_folder", "edit_note", "edit_block"]));
   });
 });
+
+/**
+ * Fix round 2: a service token whose model (or declared tool) is not approved
+ * for a managed space touches none of it through ANY MCP tool. Before, only
+ * reads asked; a write path answered for managed text instead: `edit_note`
+ * succeeded, failed "anchor not found" or "matches N times" (a substring
+ * oracle), `anchor_block` returned block ids and the revision, writes returned
+ * `bytes`, and `create_note` at an existing managed note's path returned its
+ * id and stored title (the adoption branch).
+ */
+describe("S3c fix round 2: an unapproved model touches no managed doc or folder", () => {
+  beforeEach(async () => {
+    await resetDb();
+    rec.reset();
+  });
+
+  const HR_BODY = "# Policy\n\nSalary bands are confidential.\n";
+  const refused = (reason = "model_not_approved") => ({ error: "egress_blocked", reason });
+
+  /** The refusal carries the reason and nothing else: no id, title, revision or byte count. */
+  function expectBareRefusal(r: { isError: boolean; data: any; text: string }, f: Base, reason?: string) {
+    expect(r.isError).toBe(true);
+    expect(r.data).toEqual(refused(reason));
+    expect(r.text).not.toContain(f.hrNote);
+    expect(r.text).not.toContain(f.hrFolder);
+    expect(r.text).not.toMatch(/Policy|Salary|[0-9a-f]{64}/);
+  }
+
+  it("edit_note: a matching, a missing and a repeated anchor refuse identically and write nothing", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f, "unapproved-model");
+    const hit = await mcp(bot.token, "edit_note", {
+      docId: f.hrNote,
+      edits: [{ type: "insert_after", anchor: "Salary bands are confidential", text: "" }],
+    });
+    const miss = await mcp(bot.token, "edit_note", {
+      docId: f.hrNote,
+      edits: [{ type: "insert_after", anchor: "Salary bands are public", text: "" }],
+    });
+    const dup = await mcp(bot.token, "edit_note", {
+      docId: f.hrNote,
+      edits: [{ type: "insert_after", anchor: "a", text: "" }],
+    });
+    for (const r of [hit, miss, dup]) expectBareRefusal(r, f);
+    expect(miss.text).toBe(hit.text);
+    expect(dup.text).toBe(hit.text);
+    expect(miss.data).toEqual(hit.data);
+    expect(dup.data).toEqual(hit.data);
+    expect(rec.docWriter.store.get(f.hrNote)).toBe(HR_BODY);
+    const rows = (await refusals(f.org)).filter((r) => r.tool === "edit_note");
+    expect(rows).toHaveLength(3);
+    for (const r of rows) {
+      expect(r).toMatchObject({ action: "write", reason: "model_not_approved", destination: "model:unapproved-model" });
+    }
+  });
+
+  it("anchor_block, edit_block and list_blocks refuse with no block id or revision", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f, "unapproved-model");
+    const byIndex = await mcp(bot.token, "anchor_block", { docId: f.hrNote, index: 1 });
+    const byText = await mcp(bot.token, "anchor_block", { docId: f.hrNote, text: "Salary bands" });
+    const missing = await mcp(bot.token, "anchor_block", { docId: f.hrNote, text: "no such text" });
+    for (const r of [byIndex, byText, missing]) expectBareRefusal(r, f);
+    expect(byText.text).toBe(missing.text);
+    const block = await mcp(bot.token, "edit_block", { docId: f.hrNote, blockId: "x1", op: "delete" });
+    expectBareRefusal(block, f);
+    // A read refusal echoes the doc id the caller named (and nothing else).
+    const listed = await mcp(bot.token, "list_blocks", { docId: f.hrNote });
+    expect(listed.data).toEqual({ ...refused(), docIds: [f.hrNote] });
+    expect(rec.docWriter.store.get(f.hrNote)).toBe(HR_BODY);
+    const tools = (await refusals(f.org)).map((r) => r.tool);
+    expect(tools).toEqual(expect.arrayContaining(["anchor_block", "edit_block", "list_blocks"]));
+  });
+
+  it("update_note and append_note refuse with no bytes or revision and write nothing", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f, "unapproved-model");
+    expectBareRefusal(await mcp(bot.token, "update_note", { docId: f.hrNote, content: "replaced" }), f);
+    expectBareRefusal(await mcp(bot.token, "append_note", { docId: f.hrNote, text: "\nmore\n" }), f);
+    expect(rec.docWriter.store.get(f.hrNote)).toBe(HR_BODY);
+    const tools = (await refusals(f.org)).map((r) => r.tool);
+    expect(tools).toEqual(expect.arrayContaining(["update_note", "append_note"]));
+  });
+
+  it("create_note at an existing managed note's path does not adopt it (no id, no title)", async () => {
+    const f = await base();
+    await manageHr(f);
+    await pool.query("UPDATE notes SET title = 'Confidential pay policy' WHERE id = $1", [f.hrNote]);
+    const bot = await hrBot(f, "unapproved-model");
+    const same = await mcp(bot.token, "create_note", { vaultId: f.vault, relPath: "HR/Policy.md" });
+    const caseVariant = await mcp(bot.token, "create_note", { vaultId: f.vault, relPath: "hr/policy.md" });
+    const fresh = await mcp(bot.token, "create_note", { vaultId: f.vault, relPath: "HR/Absent.md" });
+    for (const r of [same, caseVariant, fresh]) {
+      expectBareRefusal(r, f);
+      expect(r.text).not.toContain("Confidential pay policy");
+    }
+    expect(fresh.text).toBe(same.text);
+    const { rows } = await pool.query("SELECT 1 FROM notes WHERE rel_path = 'HR/Absent.md'");
+    expect(rows).toHaveLength(0);
+    // create_folder's adoption branch too: a managed folder inside unmanaged
+    // Sales, so the destination (Sales) is unmanaged and only the adopted row is.
+    const secret = await seedFolder(f.vault, f.salesFolder, "Secret", "Sales/Secret");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${secret}`, {})).status).toBe(200);
+    const folder = await mcp(bot.token, "create_folder", { vaultId: f.vault, name: "Secret", path: "Sales/Secret" });
+    expectBareRefusal(folder, f);
+    expect(folder.text).not.toContain(secret);
+    // Control: an unmanaged sibling is still adopted.
+    const open = await seedFolder(f.vault, f.salesFolder, "Open", "Sales/Open");
+    const adopted = await mcp(bot.token, "create_folder", { vaultId: f.vault, name: "Open", path: "Sales/Open" });
+    expect(adopted.data).toMatchObject({ folderId: open, adopted: true });
+    const tools = (await refusals(f.org)).map((r) => r.tool);
+    expect(tools).toEqual(expect.arrayContaining(["create_note", "create_folder"]));
+  });
+
+  it("delete_note, move_note, move_folder and delete_folder refuse and change nothing", async () => {
+    const f = await base();
+    await manageHr(f);
+    const sub = await seedFolder(f.vault, f.hrFolder, "Sub", "HR/Sub");
+    const bot = await hrBot(f, "unapproved-model");
+    expectBareRefusal(await mcp(bot.token, "move_note", { docId: f.hrNote, relPath: "HR/Renamed.md" }), f);
+    expectBareRefusal(await mcp(bot.token, "move_note", { docId: f.hrNote, relPath: "Sales/Policy.md" }), f);
+    expectBareRefusal(await mcp(bot.token, "move_folder", { folderId: sub, path: "HR/Sub2" }), f);
+    expectBareRefusal(await mcp(bot.token, "move_folder", { folderId: f.hrFolder, path: "Sales/HR" }), f);
+    // "not empty" vs a delete would say what is inside: both refuse the same.
+    const empty = await mcp(bot.token, "delete_folder", { folderId: sub });
+    const full = await mcp(bot.token, "delete_folder", { folderId: f.hrFolder });
+    expectBareRefusal(empty, f);
+    expect(full.text).toBe(empty.text);
+    expectBareRefusal(await mcp(bot.token, "delete_note", { docId: f.hrNote }), f);
+    // A folder that CONTAINS a managed space (Sales holds a managed Secret).
+    const secret = await seedFolder(f.vault, f.salesFolder, "Secret", "Sales/Secret");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${secret}`, {})).status).toBe(200);
+    expectBareRefusal(await mcp(bot.token, "move_folder", { folderId: f.salesFolder, path: "Sales2" }), f);
+    expectBareRefusal(await mcp(bot.token, "delete_folder", { folderId: f.salesFolder, recursive: true }), f);
+    // Moving an unmanaged note INTO the managed space is a write there too.
+    expectBareRefusal(await mcp(bot.token, "move_note", { docId: f.salesNote, relPath: "HR/Pipeline.md" }), f);
+    const { rows: notes } = await pool.query("SELECT id, rel_path, deleted_at FROM notes ORDER BY rel_path");
+    expect(notes.map((n) => [n.rel_path, n.deleted_at])).toEqual([
+      ["HR/Policy.md", null],
+      ["Sales/Pipeline.md", null],
+    ]);
+    const { rows: folders } = await pool.query("SELECT path FROM folders ORDER BY path");
+    expect(folders.map((r) => r.path)).toEqual(["HR", "HR/Sub", "Sales", "Sales/Secret"]);
+    const tools = (await refusals(f.org)).map((r) => r.tool);
+    expect(tools).toEqual(expect.arrayContaining(["move_note", "move_folder", "delete_folder", "delete_note"]));
+  });
+
+  it("an approved model with an unapproved declared tool is refused as tool_not_approved", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f);
+    const minted = await req(f.owner, "POST", `/api/orgs/${f.org}/service-identities/${bot.id}/tokens`, {
+      model: "approved-model",
+      tool: "unlisted-tool",
+    });
+    expect(minted.status).toBe(201);
+    const token = ((await minted.json()) as { token: string }).token;
+    const r = await mcp(token, "edit_note", {
+      docId: f.hrNote,
+      edits: [{ type: "insert_after", anchor: "Salary bands are confidential", text: "" }],
+    });
+    expectBareRefusal(r, f, "tool_not_approved");
+    const rows = (await refusals(f.org)).filter((x) => x.tool === "edit_note");
+    expect(rows).toEqual([expect.objectContaining({ reason: "tool_not_approved", destination: "tool:unlisted-tool" })]);
+  });
+
+  it("controls: an approved model still writes the managed space, and an unapproved one still writes outside it", async () => {
+    const f = await base();
+    await manageHr(f);
+    const ok = await hrBot(f);
+    const w = await mcp(ok.token, "edit_note", {
+      docId: f.hrNote,
+      edits: [{ type: "insert_after", anchor: "Salary bands are confidential.", text: " Ask HR." }],
+    });
+    expect(w.isError, w.text).toBe(false);
+    const created = await mcp(ok.token, "create_note", { vaultId: f.vault, relPath: "HR/Policy.md" });
+    expect(created.isError, created.text).toBe(false);
+    expect(created.data).toMatchObject({ docId: f.hrNote, adopted: true });
+
+    const other = await hrBot(f, "unapproved-model", "HR bot 2");
+    const s = await mcp(other.token, "edit_note", {
+      docId: f.salesNote,
+      edits: [{ type: "insert_after", anchor: "Q3 pipeline.", text: " Ok." }],
+    });
+    expect(s.isError, s.text).toBe(false);
+    const mv = await mcp(other.token, "move_note", { docId: f.salesNote, relPath: "Sales/Pipeline 2.md" });
+    expect(mv.isError, mv.text).toBe(false);
+  });
+});

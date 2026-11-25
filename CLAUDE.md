@@ -511,7 +511,15 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   re-read every call (`mcp-access.ts` routes service auth there; point and set forms pinned equal).
   Writes carry `{userId: null, participantId}`, creates have `created_by` NULL. MCP reads of managed
   docs by a service token whose model/tool is not approved are refused (`model_not_approved` /
-  `tool_not_approved`); search/list/query drop those docs, `list_folders` drops managed folders and
+  `tool_not_approved`), and so is every other MCP tool call: **an unapproved model's service token
+  touches no managed doc or folder through any MCP tool**, writes included, because a write answers
+  too (`edit_note` success vs "anchor not found", `anchor_block` ids and revisions, `bytes`, the
+  `create_note`/`create_folder` adoption branch's id and title). One central check,
+  `mcpServiceApprovalCheck`, runs inside `mcpWriteCheck` (so every content write, create and move
+  destination) and on `delete_note`, `delete_folder` (before the emptiness check), the source of
+  `move_note`/`move_folder` (a folder's chain and subtree) and both adoption branches; its refusal is
+  `{ error, reason }` only, no ids, titles, revisions or byte counts, with one refused audit row;
+  search/list/query drop those docs, `list_folders` drops managed folders and
   their subfolders, and `list_blocks` returns a managed embed target as `{kind:"embed", restricted:true}`
   (one refused audit row each). **Run taint** (`egress_taint`): any MCP credential that reads, searches,
   queries or writes managed content taints its run key (the token id; `service:<identity id>` for every

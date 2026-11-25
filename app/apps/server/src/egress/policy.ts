@@ -730,7 +730,69 @@ async function withholdForModel(
 }
 
 /**
+ * The model/tool approval of {@link mcpReadEgress}, for EVERY MCP call by a
+ * service token that touches managed docs or folders, writes included. A
+ * write path answers too: success or "anchor not found" from `edit_note`, an
+ * adopted note's id from `create_note`, a block id, a revision or a byte
+ * count all tell the model something about managed text. So a service token
+ * whose model (or declared tool) is not approved for every managed space in
+ * `scope` touches none of it: one `refused` audit row, and an
+ * {@link EgressBlockedError} with NO detail (no ids, titles or revisions).
+ *
+ * `scope`: docs (their managed roots), folders (their chain, inclusive; null
+ * is the root) and subtrees (managed folders inside, for a folder move or
+ * delete). Anyone but a service token passes untouched.
+ */
+export async function mcpServiceApprovalCheck(
+  auth: McpAuth,
+  scope: { docIds?: string[]; folderIds?: (string | null)[]; subtreeOf?: string[] },
+  tool: string,
+  action: EgressAction = "write",
+  db: Queryable = defaultPool,
+): Promise<void> {
+  if (auth.kind !== "service") return;
+  const roots = new Set<string>();
+  const docIds = [...new Set(scope.docIds ?? [])];
+  for (const rs of (await managedRootsOfDocs(docIds, db)).values()) rs.forEach((r) => roots.add(r));
+  for (const f of new Set(scope.folderIds ?? [])) {
+    for (const r of await managedRootsOfFolder(f, db)) roots.add(r);
+  }
+  for (const f of new Set(scope.subtreeOf ?? [])) {
+    for (const r of await managedInSubtree(db, f)) roots.add(r);
+  }
+  if (roots.size === 0) return;
+  const list = [...roots];
+  const model = auth.model ?? "undeclared";
+  let dest: EgressDestination = { type: "model", name: model };
+  let reason: string | null = null;
+  if (!(await approved(db, auth.organizationId, "model", model, list))) {
+    reason = "model_not_approved";
+  } else if (auth.tool && !(await approved(db, auth.organizationId, "tool", auth.tool, list))) {
+    dest = { type: "tool", name: auth.tool };
+    reason = "tool_not_approved";
+  }
+  if (!reason) return;
+  await recordEgress(
+    {
+      principal: { kind: "mcp", auth },
+      action,
+      destination: destinationString(dest),
+      docIds,
+      managedFolderIds: list,
+      outcome: "refused",
+      reason,
+      tool,
+    },
+    db,
+  );
+  throw new EgressBlockedError(reason);
+}
+
+/**
  * Gate an MCP WRITE that lands in `destFolderId` (null = root).
+ *  0. A service token must be approved for every managed space the write
+ *     touches: the destination's and those of `docIds`
+ *     ({@link mcpServiceApprovalCheck}).
  *  1. Run taint: refused (`managed_taint`) unless the destination lies inside
  *     every managed space this credential touched in the run window.
  *  2. A write INTO a managed space is allowed, audited, and taints the run.
@@ -742,6 +804,7 @@ export async function mcpWriteCheck(
   tool: string,
   db: Queryable = defaultPool,
 ): Promise<void> {
+  await mcpServiceApprovalCheck(auth, { docIds, folderIds: [destFolderId] }, tool, "write", db);
   const principal: EgressPrincipal = { kind: "mcp", auth };
   const destChain = new Set(await ancestorFolderIds(db, destFolderId));
   const taint = await liveTaint(auth, db);
