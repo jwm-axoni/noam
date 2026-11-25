@@ -93,7 +93,16 @@ export interface DocWriter {
     docId: string,
     plan: (current: string) => TextOp[],
     actor?: DocActor,
-    opts?: { durable?: boolean },
+    opts?: {
+      durable?: boolean;
+      /**
+       * Runs after the ops are applied, STILL under the doc's write lock, with
+       * the resulting text. For a caller whose follow-up must be atomic with
+       * the plan's check (a source run soft-deleting a note only if it is
+       * unchanged). A rejection propagates; the text write has happened.
+       */
+      afterApply?: (content: string) => Promise<void>;
+    },
   ): Promise<{ revision: string; content: string }>;
   /** Replace the whole note body. */
   setContent(
@@ -361,19 +370,22 @@ export function createDocWriter(
   return {
     editContent: async (vaultId, docId, plan, actor, opts) => {
       let result = "";
-      await mutate(
-        vaultId,
-        docId,
-        (text) => {
-          // The plan sees the text under the lock; a throw here (stale revision,
-          // missing anchor) leaves the transaction empty — nothing is written.
-          const ops = plan(text.toString());
-          applyOps(text, ops);
-          result = text.toString();
-        },
-        actor,
-        opts?.durable ?? false,
-      );
+      await withDocLock(docId, async () => {
+        await mutateLocked(
+          vaultId,
+          docId,
+          (text) => {
+            // The plan sees the text under the lock; a throw here (stale revision,
+            // missing anchor) leaves the transaction empty — nothing is written.
+            const ops = plan(text.toString());
+            applyOps(text, ops);
+            result = text.toString();
+          },
+          actor,
+          opts?.durable ?? false,
+        );
+        if (opts?.afterApply) await opts.afterApply(result);
+      });
       return { revision: revisionOf(result), content: result };
     },
 

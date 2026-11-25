@@ -22,7 +22,7 @@ export function memoryDocWriter(): MemoryDocWriter {
   return {
     store,
     writes,
-    async editContent(vaultId, docId, plan: (current: string) => TextOp[], actor) {
+    async editContent(vaultId, docId, plan: (current: string) => TextOp[], actor, opts) {
       let text = store.get(docId) ?? "";
       for (const op of plan(text)) {
         if (op.index < 0 || op.deleteLength < 0 || op.index + op.deleteLength > text.length) {
@@ -32,6 +32,7 @@ export function memoryDocWriter(): MemoryDocWriter {
       }
       store.set(docId, text);
       writes.push({ vaultId, docId, content: text, actor });
+      if (opts?.afterApply) await opts.afterApply(text);
       return { revision: revisionOf(text), content: text };
     },
     async setContent(vaultId, docId, content, actor) {

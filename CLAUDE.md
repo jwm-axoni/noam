@@ -999,6 +999,54 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   one query by the approval row id its feed query selected. Home PUT bodies are capped at 64 KB (413
   `body_too_large`), and bidi controls (and, in one-line fields, zero-width characters) are 400
   `invalid_characters`. Proofs: `tests/home.test.ts`.
+- `sources/` + `http/routes/sources.ts` — **connected sources** (migration 040, server only): import
+  another system's pages into a target folder and keep them updated. `types.ts` is the provider contract
+  (`SourceProvider`: `validateConfig`, `pull(config, secret, cursor, env)` page by page, `toMarkdown`);
+  `registry.ts` lists providers — today `confluence` (Cloud REST v2: `{ baseUrl, spaceKey, email }` +
+  `apiToken`, every current page with its storage body, `parentId` = the tree) and `confluence_export`
+  (an uploaded HTML space export zip, parsed offline by the dependency-free `zip.ts`, which caps entries,
+  each entry (`MAX_ITEM_BYTES` 8 MB, also the cap on any page body parsed) and TOTAL inflated bytes, and
+  refuses entries that share or overlap bytes; tree from the export's index page, else breadcrumbs).
+  `html.ts` is linear on hostile input (depth cap 128, stack with per-name open counts, tag-scan cap). `html.ts` + `markdown.ts`
+  convert storage/HTML (headings, lists, task lists, GFM tables, code macros → fences, info/note/tip/
+  warning/panel/expand → callouts; links to imported pages → `[[wikilinks]]`; any other macro → ONE short
+  callout naming it, never raw XML; fences sized by ONE linear scan for the longest backtick run; tables
+capped at 64 columns / 2000 rows / 1M chars and a page at 4M chars, each cut with a marker and a gap;
+lists and quotes stop indenting past 16 levels; wikilinks name the target's vault PATH, so a same-named
+note elsewhere cannot capture them; attachments/images are NOT imported yet — a placeholder plus a
+  `gaps` count in the run report). `runner.ts runSource`: per-source session advisory lock (409
+  `run_in_progress`), writes AS the source's creator (still owner/admin; `canCreateIn` on the target AND
+  on every destination folder, existing or newly created — a refused one skips its notes, reported; a
+  move also runs `managedMoveCheck`; each update `canEditDoc`; notes and folders get `created_by`). A new
+  note's row and its `source_items` mapping commit together before the content write, so a failed write
+  is retried into the same doc, and that first write fills the note only while it is still empty (a
+  person who typed into it first gets a reported conflict), through `createDocWriter` (`editContent`,
+  one minimal span, `durable`), then one `registry-changed`. `source_items` maps upstream id → `doc_id`,
+  so a re-run updates the SAME note: unchanged `content_hash` writes nothing; a note is moved only when
+  upstream asks for a different place than last time (`planned_path`), never back from where a person
+  put it, and a blocked move stays pending (`planned_path` not advanced); a note edited in Noam since the import (`last_revision`, checked inside the edit plan under the
+  doc lock) is a reported conflict, never overwritten; a note deleted in Noam stays deleted. Pages gone
+  upstream are reported (`missing`) and soft-deleted only with `deleteMissing` (and only if untouched, checked and deleted under the doc writer's
+  per-doc lock via `editContent`'s `afterApply`).
+  Imported notes carry `source` / `source_id` / `source_url` frontmatter and no approval (drafts for
+  Needs review). `net.ts` is the SSRF guard: https only, no URL credentials, requests stay on the
+  configured origin (an off-origin pagination link is refused), every resolved address must be public
+  (private/loopback/link-local/CGNAT/ULA/mapped refused unless `SOURCES_ALLOW_PRIVATE_NETWORKS`, which also lifts the port-443-only rule),
+  redirects are never followed, responses are time-boxed and size-capped while STREAMING (`readCapped`
+  cancels the reader past the cap); known gap: DNS rebinding between
+  the check and `fetch`. Secrets are AES-256-GCM in `sources.secret_enc` (HKDF of `SOURCES_SECRET_KEY`,
+  else `JWT_SECRET`; `secrets.ts`) and no response carries them (`sourceView` → `hasSecret`). Routes
+  (org owner/admin; member 403, non-member 404; every `/:id` action ALSO needs the caller's `canCreateIn`
+  on the source's target — else 404, and the list leaves it out — because a run writes as the creator and
+  its reports name titles/docIds, so an admin who cannot reach the creator's personal space or a denied
+  folder must neither see nor drive it): `GET /api/sources/providers`, `POST/GET /api/sources`
+  (`?orgId=`), `GET/PATCH/DELETE /api/sources/:id` (a PATCH of config or target re-binds `created_by` to
+  the caller after their `canCreateIn`, and so does toggling `deleteMissing`; changing `baseUrl` or
+  `email` needs the token re-entered in the same PATCH, 400 `secret_required`), stored errors are a code +
+  fixed text, deleting the target folder deletes the source (FK cascade; imported notes go with the folder), `POST …/:id/run` (inline), `POST …/:id/upload` (raw zip,
+  `SOURCES_UPLOAD_MAX_MB`, 413 `upload_too_large`), `GET …/:id/runs`. Schedules (`schedule_minutes`
+  15–10080, pulling providers only) run from `runSourcesTick` (`SOURCES_POLL_SECONDS`, 0 = off; tick
+  advisory lock, 5 runs per tick). Proofs: `tests/sources.test.ts`, `tests/sources-convert.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -1016,7 +1064,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -1035,7 +1083,10 @@ or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POL
 agent presence UI is picked) ·
 `FRESHNESS_SWEEP_MINUTES` (60; 0 = off) ·
 `ASK_ANTHROPIC_API_KEY` (optional; unset ⇒ the web Ask is off, 503) · `ASK_MODEL` (`claude-sonnet-5-5`) ·
-`ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000).
+`ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
+`SOURCES_ALLOW_PRIVATE_NETWORKS` (off) · `SOURCES_UPLOAD_MAX_MB` (50) · `SOURCES_MAX_ITEMS` (5000) ·
+`SOURCES_SECRET_KEY` (optional; else `JWT_SECRET`) · `SOURCES_EXPORT_MAX_UNZIPPED_MB` (100) ·
+`SOURCES_EXPORT_MAX_ENTRIES` (20000).
 
 ## Conventions & gotchas
 

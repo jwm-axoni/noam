@@ -301,6 +301,18 @@ export const config = {
    * 0 = off. Safe on every instance: a tick takes a Postgres advisory lock.
    */
   factoryTriggerPollSeconds: int("FACTORY_TRIGGER_POLL_SECONDS", 30),
+  /**
+   * Connected sources (src/sources/): seconds between schedule ticks; 0 = off
+   * (manual "run now" and uploads still work). Safe on every instance: a tick
+   * takes a Postgres advisory lock and every run a per-source one.
+   */
+  sourcesPollSeconds: int("SOURCES_POLL_SECONDS", 300),
+  /** Let a source reach private/loopback addresses (a wiki on the LAN). Default off. */
+  sourcesAllowPrivateNetworks: onOff("SOURCES_ALLOW_PRIVATE_NETWORKS", false),
+  /** Cap on an uploaded export (MB). */
+  sourcesUploadMaxMb: int("SOURCES_UPLOAD_MAX_MB", 50),
+  /** Items one run imports at most; past it the run is `partial` and nothing is reported missing. */
+  sourcesMaxItems: int("SOURCES_MAX_ITEMS", 5000),
 
   /**
    * The web Ask (src/ask/). The provider key (`ASK_ANTHROPIC_API_KEY`) and the
