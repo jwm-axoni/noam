@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type pg from "pg";
 import { pool } from "../../db/pool.js";
-import { frontmatterEntries, frontmatterText } from "../../knowledge/markdown.js";
+import { frontmatterEntries } from "../../knowledge/markdown.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
@@ -12,7 +12,8 @@ import {
   NEEDS_REVIEW_EXCERPT_SOURCE_CHARS,
   NEEDS_REVIEW_PEEK_CAP,
 } from "./governance.js";
-import { FRONTMATTER_CHARS, gate as vaultGate, scanChunks, TITLE_SQL } from "./vault-reads.js";
+import { hiddenNotesAmong, isHiddenHead, scanHeads } from "../../registry/note-kinds.js";
+import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
 
 /**
  * Read endpoints behind the web client's sidebar (layout A):
@@ -33,9 +34,10 @@ import { FRONTMATTER_CHARS, gate as vaultGate, scanChunks, TITLE_SQL } from "./v
  *
  * `type` is the RAW frontmatter `type` key, read exactly like
  * `/properties/:key/values` (`frontmatterEntries`: key case-sensitive, values
- * trimmed, case kept, list members flattened). Folder companions
- * (`noam_kind: folder-presentation`) are skipped by both routes, like
- * `/recent`, so `/types` counts and `/notes-list?type=` totals agree.
+ * trimmed, case kept, list members flattened). Hidden kinds (folder companions
+ * and generated index pages, `registry/note-kinds.ts`) are skipped by all
+ * three, like `/recent`, so `/types` counts, `/teams` counts and the
+ * `/notes-list` totals agree.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -48,7 +50,24 @@ export class ListCursorError extends Error {}
 
 export type NotesListSort = "updated" | "title";
 
-/** Keyset position: `t` is epoch MICROseconds (sort=updated) or the title (sort=title). */
+/**
+ * `sort=title` keys on the first TITLE_KEY_CHARS characters of the title (plus
+ * the id), in ORDER BY, the keyset comparison and the cursor alike, so a cursor
+ * stays small whatever the title's length.
+ */
+export const TITLE_KEY_CHARS = 512;
+const TITLE_KEY_SQL = `(left(${TITLE_SQL}, ${TITLE_KEY_CHARS}) COLLATE "C")`;
+/**
+ * Decoder bounds, sized to accept anything the encoder emits: `t` is at most
+ * TITLE_KEY_CHARS code points (2 UTF-16 units each at worst), `d` a doc id, and
+ * the raw cursor their JSON (a control character escapes to 6 bytes, any other
+ * code point is at most 4 UTF-8 bytes) in base64url (4/3).
+ */
+const CURSOR_T_UNITS = TITLE_KEY_CHARS * 2;
+const CURSOR_D_UNITS = 1024;
+const CURSOR_RAW_CHARS = Math.ceil(((TITLE_KEY_CHARS + CURSOR_D_UNITS) * 6 + 64) / 3) * 4;
+
+/** Keyset position: `t` is epoch MICROseconds (sort=updated) or the title key (sort=title). */
 interface ListCursor {
   s: NotesListSort;
   t: string;
@@ -63,7 +82,7 @@ const PG_BIGINT_MAX = 9223372036854775807n;
 
 /** Validated like the feed cursor (`portal/feed.ts decodeCursor`): a bad one is a 400, never a 500. */
 export function decodeListCursor(raw: string, sort: NotesListSort): ListCursor {
-  if (raw.length <= 4096) {
+  if (raw.length <= CURSOR_RAW_CHARS) {
     try {
       const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<ListCursor> | null;
       if (
@@ -73,9 +92,12 @@ export function decodeListCursor(raw: string, sort: NotesListSort): ListCursor {
         typeof c.t === "string" &&
         typeof c.d === "string" &&
         c.d.length > 0 &&
-        c.d.length <= 200 &&
+        c.d.length <= CURSOR_D_UNITS &&
+        // Postgres text cannot hold NUL: binding one is a 500, not a 400.
+        !c.d.includes("\u0000") &&
+        !c.t.includes("\u0000") &&
         (sort === "title"
-          ? c.t.length <= 2048
+          ? c.t.length <= CURSOR_T_UNITS
           : /^-?\d{1,19}$/.test(c.t) && BigInt(c.t) <= PG_BIGINT_MAX && BigInt(c.t) >= -PG_BIGINT_MAX - 1n)
       ) {
         return { s: c.s, t: c.t, d: c.d };
@@ -87,46 +109,9 @@ export function decodeListCursor(raw: string, sort: NotesListSort): ListCursor {
   throw new ListCursorError("Invalid cursor");
 }
 
-/**
- * The frontmatter window of the live notes among `ids` whose window contains
- * `needle` (a cheap SQL prefilter; the parse decides). Chunked like the
- * property scan (`scanChunks`), so memory per round trip stays bounded.
- */
-async function scanHeads(
-  vaultId: string,
-  ids: string[],
-  needle: string,
-  visit: (id: string, head: string) => void,
-  db: Queryable = pool,
-): Promise<void> {
-  for (const chunk of scanChunks(ids)) {
-    const { rows } = await db.query<{ id: string; head: string }>(
-      `SELECT n.id, left(ni.content, ${FRONTMATTER_CHARS}) AS head
-         FROM notes n JOIN note_index ni ON ni.doc_id = n.id
-        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-          AND (ni.content LIKE '---%' OR ni.content LIKE E'\\uFEFF---%')
-          AND strpos(left(ni.content, ${FRONTMATTER_CHARS}), $3) > 0`,
-      [vaultId, chunk, needle],
-    );
-    for (const row of rows) visit(row.id, row.head);
-  }
-}
-
-const isCompanion = (head: string) => frontmatterText(head, "noam_kind") === "folder-presentation";
-
-/** The folder companions among `ids` (only heads that mention `noam_kind` are parsed). */
-async function companionsAmong(vaultId: string, ids: string[]): Promise<Set<string>> {
-  const out = new Set<string>();
-  if (ids.length === 0) return out;
-  await scanHeads(vaultId, ids, "noam_kind", (id, head) => {
-    if (isCompanion(head)) out.add(id);
-  });
-  return out;
-}
-
-/** Distinct `type` values of one frontmatter window (null for a folder companion). */
+/** Distinct `type` values of one frontmatter window (null for a hidden-kind note). */
 function typesOf(head: string): string[] | null {
-  if (isCompanion(head)) return null;
+  if (isHiddenHead(head)) return null;
   return [...new Set(frontmatterEntries(head).find((e) => e.key === "type")?.values ?? [])];
 }
 
@@ -153,20 +138,14 @@ function privateSql(org: string): string {
 }
 
 /**
- * Notes among `ids` reached by a view/edit grant of a live group of this org:
- * on the vault (`resource_id` = org), on a folder (its whole subtree) or on
- * the note itself. One row per (group, note, grant permission). `groupIds`
- * null = every group of the org. ONE query, whatever the number of groups.
+ * CTE `reach(gid, doc, permission)`: notes among `$3` (text[]) reached by a
+ * view/edit grant of a live group of org `$1` — on the vault (`resource_id` =
+ * org), on a folder (its whole subtree) or on the note itself — minus deleted
+ * notes and anything under an item set Private. `$2` (text[]) narrows the
+ * groups; NULL = every group of the org. Set-based: one statement whatever the
+ * number of groups.
  */
-async function groupReach(
-  orgId: string,
-  groupIds: string[] | null,
-  ids: string[],
-  db: Queryable = pool,
-): Promise<Array<{ gid: string; doc: string; permission: "view" | "edit" }>> {
-  if (ids.length === 0) return [];
-  const { rows } = await db.query<{ gid: string; doc: string; permission: "view" | "edit" }>(
-    `WITH RECURSIVE g AS (
+const REACH_SQL = `WITH RECURSIVE g AS (
        SELECT id FROM groups
         WHERE org_id = $1 AND deleted_at IS NULL AND ($2::text[] IS NULL OR id = ANY($2::text[]))
      ),
@@ -180,7 +159,7 @@ async function groupReach(
        UNION
        SELECT sub.gid, f.id, sub.permission FROM folders f JOIN sub ON f.parent_id = sub.fid
      ),
-     reach AS (
+     raw AS (
        SELECT sub.gid, n.id AS doc, sub.permission
          FROM sub JOIN notes n ON n.folder_id = sub.fid WHERE n.id = ANY($3::text[])
        UNION
@@ -189,12 +168,56 @@ async function groupReach(
        SELECT gs.gid, x.id, gs.permission
          FROM gs CROSS JOIN unnest($3::text[]) AS x(id) WHERE gs.rt = 'vault' AND gs.rid = $1
      ),
-     ${privateSql("$1")}
-     SELECT r.gid, r.doc, r.permission
-       FROM reach r JOIN notes n ON n.id = r.doc AND n.deleted_at IS NULL
-      WHERE r.doc NOT IN (SELECT id FROM priv_files)
-        AND (n.folder_id IS NULL OR n.folder_id NOT IN (SELECT id FROM priv_folders))`,
-    [orgId, groupIds, ids],
+     ${privateSql("$1")},
+     reach AS (
+       SELECT r.gid, r.doc, r.permission
+         FROM raw r JOIN notes n ON n.id = r.doc AND n.deleted_at IS NULL
+        WHERE r.doc NOT IN (SELECT id FROM priv_files)
+          AND (n.folder_id IS NULL OR n.folder_id NOT IN (SELECT id FROM priv_folders))
+     )`;
+
+/** The notes among `ids` that ONE group's grants reach (bounded by `ids`). */
+async function docsReachedByGroup(orgId: string, groupId: string, ids: string[], db: Queryable = pool): Promise<string[]> {
+  if (ids.length === 0) return [];
+  const { rows } = await db.query<{ doc: string }>(`${REACH_SQL} SELECT DISTINCT doc FROM reach`, [
+    orgId,
+    [groupId],
+    ids,
+  ]);
+  return rows.map((r) => r.doc);
+}
+
+/**
+ * Per group of the org, how many of `ids` its grants reach and whether every
+ * reaching grant is `view`, aggregated in SQL (one row per group, never one
+ * per (group, note)); groups that reach nothing are absent.
+ */
+async function teamCounts(
+  orgId: string,
+  userId: string,
+  ids: string[],
+  db: Queryable = pool,
+): Promise<Array<{ id: string; name: string; kind: string; note_count: number; all_view: boolean; is_member: boolean }>> {
+  if (ids.length === 0) return [];
+  const { rows } = await db.query<{
+    id: string;
+    name: string;
+    kind: string;
+    note_count: number;
+    all_view: boolean;
+    is_member: boolean;
+  }>(
+    `${REACH_SQL},
+     agg AS (
+       SELECT gid, count(DISTINCT doc)::int AS note_count, bool_and(permission = 'view') AS all_view
+         FROM reach GROUP BY gid
+     )
+     SELECT gr.id, gr.name, gr.kind, agg.note_count, agg.all_view,
+            EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = gr.id AND gm.user_id = $4) AS is_member
+       FROM agg JOIN groups gr ON gr.id = agg.gid
+      WHERE agg.note_count > 0
+      ORDER BY lower(gr.name), gr.id`,
+    [orgId, null, ids, userId],
   );
   return rows;
 }
@@ -255,13 +278,16 @@ function badRequest(c: Context, code: string, error: string) {
   return c.json({ error, code }, 400);
 }
 
-/** An optional short string query param; `undefined` when absent or blank, `null` when too long. */
+/**
+ * An optional short string query param; `undefined` when absent or blank,
+ * `null` when too long or holding a NUL (which Postgres text refuses).
+ */
 function optionalParam(c: Context, name: string): string | undefined | null {
   const raw = c.req.query(name);
   if (raw === undefined) return undefined;
   const v = raw.trim();
   if (v === "") return undefined;
-  return v.length > MAX_PARAM ? null : v;
+  return v.length > MAX_PARAM || v.includes("\u0000") ? null : v;
 }
 
 export interface SidebarListDeps {
@@ -290,9 +316,9 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     const g = await vaultGate(c);
     if (!g.ok) return g.res;
     const counts = new Map<string, number>();
-    await scanHeads(g.vaultId, g.readable, "type", (_id, head) => {
+    await scanHeads(g.readable, "type", (_id, head) => {
       for (const value of typesOf(head) ?? []) counts.set(value, (counts.get(value) ?? 0) + 1);
-    });
+    }, g.vaultId);
     const types = [...counts]
       .map(([value, count]) => ({ value, count }))
       .sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
@@ -307,9 +333,9 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     const type = optionalParam(c, "type");
     const folderId = optionalParam(c, "folderId");
     const teamGroupId = optionalParam(c, "teamGroupId");
-    if (type === null) return badRequest(c, "invalid_type", "type is too long");
-    if (folderId === null) return badRequest(c, "invalid_folder", "folderId is too long");
-    if (teamGroupId === null) return badRequest(c, "invalid_team", "teamGroupId is too long");
+    for (const [name, v] of [["type", type], ["folderId", folderId], ["teamGroupId", teamGroupId]] as const) {
+      if (v === null) return badRequest(c, "invalid_param", `${name} is too long or contains a NUL character`);
+    }
     const sort = (c.req.query("sort") || "updated") as NotesListSort;
     if (sort !== "updated" && sort !== "title") {
       return badRequest(c, "invalid_sort", "sort must be updated or title");
@@ -351,18 +377,18 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
       ids = rows.map((r) => r.id);
     }
     if (teamGroupId && ids.length > 0) {
-      ids = [...new Set((await groupReach(orgId, [teamGroupId], ids)).map((r) => r.doc))];
+      ids = await docsReachedByGroup(orgId, teamGroupId, ids);
     }
     if (ids.length > 0) {
       if (type) {
         const keep: string[] = [];
-        await scanHeads(g.vaultId, ids, "type", (id, head) => {
+        await scanHeads(ids, "type", (id, head) => {
           if (typesOf(head)?.includes(type)) keep.push(id);
-        });
+        }, g.vaultId);
         ids = keep;
       } else {
-        const companions = await companionsAmong(g.vaultId, ids);
-        if (companions.size > 0) ids = ids.filter((id) => !companions.has(id));
+        const hidden = await hiddenNotesAmong(ids, g.vaultId);
+        if (hidden.size > 0) ids = ids.filter((id) => !hidden.has(id));
       }
     }
     if (ids.length === 0) return c.json({ items: [], nextCursor: null, total: 0 });
@@ -379,7 +405,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     // `page` is cut BEFORE the per-row joins, so they run for at most limit+1 notes.
     const { rows } = await pool.query<PageRow>(
       `WITH base AS (
-         SELECT (n.id COLLATE "C") AS id, n.rel_path, (${TITLE_SQL} COLLATE "C") AS title,
+         SELECT (n.id COLLATE "C") AS id, n.rel_path, ${TITLE_KEY_SQL} AS title,
                 COALESCE(n.last_edited_at, n.updated_at) AS at,
                 (floor(extract(epoch FROM COALESCE(n.last_edited_at, n.updated_at)) * 1000000))::bigint AS at_us,
                 n.created_by, n.vault_id
@@ -460,46 +486,26 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
       "SELECT id FROM vaults WHERE organization_id = $1",
       [orgId],
     );
-    // Readable notes minus folder companions, so `noteCount` equals the
+    // Readable notes minus hidden kinds (companions, index pages), so `noteCount` equals the
     // `notes-list?teamGroupId=` total for the same team.
     const readable: string[] = [];
     for (const v of vaults) {
       const ids = [...(await listReadableDocsInVault(session.userId, v.id))];
-      const companions = await companionsAmong(v.id, ids);
-      for (const id of ids) if (!companions.has(id)) readable.push(id);
+      const hidden = await hiddenNotesAmong(ids, v.id);
+      for (const id of ids) if (!hidden.has(id)) readable.push(id);
     }
 
-    const reach = await groupReach(orgId, null, readable);
-    const byGroup = new Map<string, { docs: Set<string>; allView: boolean }>();
-    for (const r of reach) {
-      const e = byGroup.get(r.gid) ?? { docs: new Set<string>(), allView: true };
-      e.docs.add(r.doc);
-      if (r.permission !== "view") e.allView = false;
-      byGroup.set(r.gid, e);
-    }
-    if (byGroup.size === 0) return c.json({ teams: [] });
-
-    // Names, kinds and the CALLER's membership only; never a member list.
-    const { rows } = await pool.query<{ id: string; name: string; kind: string; is_member: boolean }>(
-      `SELECT g.id, g.name, g.kind,
-              EXISTS (SELECT 1 FROM group_members gm WHERE gm.group_id = g.id AND gm.user_id = $3) AS is_member
-         FROM groups g
-        WHERE g.org_id = $1 AND g.deleted_at IS NULL AND g.id = ANY($2::text[])
-        ORDER BY lower(g.name), g.id`,
-      [orgId, [...byGroup.keys()], session.userId],
-    );
+    // Names, kinds, counts and the CALLER's membership only; never a member list.
+    const rows = await teamCounts(orgId, session.userId, readable);
     return c.json({
-      teams: rows.map((g) => {
-        const e = byGroup.get(g.id)!;
-        return {
-          groupId: g.id,
-          name: g.name,
-          kind: g.kind,
-          noteCount: e.docs.size,
-          ...(e.allView ? { locked: true } : {}),
-          isMember: g.is_member,
-        };
-      }),
+      teams: rows.map((g) => ({
+        groupId: g.id,
+        name: g.name,
+        kind: g.kind,
+        noteCount: g.note_count,
+        ...(g.all_view ? { locked: true } : {}),
+        isMember: g.is_member,
+      })),
     });
   });
 

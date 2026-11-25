@@ -19,7 +19,9 @@ a path you set in your (git-ignored) `.env`; only these scripts live in git.
   so the tree exceeds the target size and looks busy
 - an **org-wide "Open" (edit) grant** so every member can open every note
 - generated **per-folder index notes** (`<Folder>/_Index.md`) + a root
-  `_Vault Index.md`, and a full **search + wikilink-graph index**
+  `_Vault Index.md`, each opening with `noam_kind: index` frontmatter so the
+  server leaves them out of What's new, All notes, types and team counts
+  (re-seed an older demo vault to add it), and a full **search + wikilink-graph index**
 
 ## Prerequisites
 

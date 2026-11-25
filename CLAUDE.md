@@ -467,14 +467,20 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (member; frontmatter `type` values read like `/properties/:key/values`, `{ types: [{ value, count }] }`
   by count then value), `GET /api/vaults/:vaultId/notes-list?type=&folderId=&teamGroupId=&sort=updated|title
   &cursor=&limit=` (member; default 50, max 200; folder = subtree; keyset cursor validated like the feed's,
-  400 `invalid_cursor`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
+  400 `invalid_cursor` — `sort=title` keys on `left(title, 512)` + id in ORDER BY, keyset and cursor
+  alike, so a long title cannot outgrow the decoder; a NUL byte in a param is 400 `invalid_param`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
   ownerName }], nextCursor, total }`, excerpts cut like Needs review's, approval from
   `note_knowledge_state.source_revision` like the sweep, `team` = the group whose grant reaches the note
   most closely) and `GET /api/orgs/:orgId/teams` (member, 403 otherwise; `{ teams: [{ groupId, name, kind,
   noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,
-  `locked` when every such grant is `view`, never a member list). A group grant reaches nothing under an
-  item set Private, as in the resolver, and folder companions are skipped everywhere, like `/recent`.
-  Proofs: `tests/sidebar-lists.test.ts`.
+  `locked` when every such grant is `view`, never a member list; counted per group in SQL). A group
+  grant reaches nothing under an item set Private, as in the resolver.
+  **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
+  companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
+  `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts
+  and What's new — never by filename, since real notes may start with "_". Needs review still lists
+  them when governance flags them. A demo vault seeded before the marker keeps unmarked index pages
+  until it is re-seeded (`pnpm run seed:demo:reset`). Proofs: `tests/sidebar-lists.test.ts`.
 - **Groups, departments and SCIM** (migration 030; `groups/store.ts`, `scim/`, `http/routes/scim.ts`).
   `groups` are org-scoped (`kind` `group` | `department`, immutable; `external_id` = SCIM `externalId`;
   soft-deleted via `deleted_at`, which also drops the group's memberships, stewards and share rows in one

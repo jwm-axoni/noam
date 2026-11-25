@@ -4,6 +4,7 @@ import { aiGovernance } from "../governance/ai.js";
 import { revisionOf } from "../mcp/doc-writer.js";
 import { userGroupIdsSql } from "../permissions/groups.js";
 import { listReadableDocsInVault } from "../permissions/vault-docs.js";
+import { hiddenNotesAmong } from "../registry/note-kinds.js";
 import { EXCERPT_CONCURRENCY, excerptOf, mapLimit, teamOf } from "./excerpt.js";
 
 /**
@@ -11,7 +12,9 @@ import { EXCERPT_CONCURRENCY, excerptOf, mapLimit, teamOf } from "./excerpt.js";
  * (approved, factory output, updated, created), newest first, over the
  * caller's READABLE set only (`listReadableDocsInVault`, computed first, per
  * vault of the org). A note outside that set never appears — not as an item,
- * a title, an excerpt or a count. Deleted notes never appear.
+ * a title, an excerpt or a count. Deleted notes never appear, and neither do
+ * hidden kinds (folder companions, generated index pages:
+ * `registry/note-kinds.ts`), dropped from the set before the page is cut.
  *
  * Excerpts:
  *   - an `approved` item's excerpt is ALWAYS cut from the approved text (the
@@ -166,6 +169,10 @@ export async function whatsNew(
 ): Promise<FeedPage> {
   let ids = await readableInOrg(input.userId, input.orgId, db);
   if (input.filter === "my-teams" && ids.length > 0) ids = await teamDocs(input.userId, input.orgId, ids, db);
+  if (ids.length > 0) {
+    const hidden = await hiddenNotesAmong(ids, null, db);
+    if (hidden.size > 0) ids = ids.filter((id) => !hidden.has(id));
+  }
   if (ids.length === 0) return { items: [], nextCursor: null };
 
   const approvedOnly = input.filter === "approved";

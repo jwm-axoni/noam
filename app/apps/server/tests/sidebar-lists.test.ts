@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import * as Y from "yjs";
+import { buildIndexNotes, INDEX_FRONTMATTER } from "../scripts/demo/content.js";
 import { createApp } from "../src/http/app.js";
+import { isHiddenHead } from "../src/registry/note-kinds.js";
 import { encodeListCursor } from "../src/http/routes/sidebar-lists.js";
 import { indexDoc } from "../src/index/indexer.js";
 import { revisionOf } from "../src/mcp/doc-writer.js";
@@ -10,6 +12,8 @@ import { testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
 import {
+  sealVault,
+  seedDeny,
   seedFolder,
   seedGroup,
   seedGroupMember,
@@ -293,6 +297,44 @@ describe("sidebar lists", () => {
       const ok = await get(f.alice, `/vaults/${f.vault}/notes-list?sort=title&limit=200&cursor=${encodeListCursor({ s: "title", t: "a", d: "x" })}`);
       expect(ok.status).toBe(200);
     });
+
+    it("answers a NUL byte in a param or the cursor with 400, never 500", async () => {
+      for (const q of ["folderId=a%00b", "teamGroupId=a%00b", "type=a%00b"]) {
+        const res = await get(f.alice, `/vaults/${f.vault}/notes-list?${q}`);
+        expect(res.status, q).toBe(400);
+        expect(res.body.code, q).toBe("invalid_param");
+      }
+      for (const [sort, t, d] of [
+        ["title", "a\u0000b", "x"],
+        ["title", "a", "x\u0000y"],
+        ["updated", "1", "x\u0000y"],
+      ] as const) {
+        const res = await get(
+          f.alice,
+          `/vaults/${f.vault}/notes-list?sort=${sort}&cursor=${encodeListCursor({ s: sort, t, d })}`,
+        );
+        expect(res.status, `${sort} ${JSON.stringify([t, d])}`).toBe(400);
+        expect(res.body.code).toBe("invalid_cursor");
+      }
+    });
+
+    it("pages sort=title through long ASCII and CJK titles with limit=1", async () => {
+      const ascii = "A" + "x".repeat(2099);
+      const longIds: string[] = [];
+      for (const title of [ascii, ascii + "tail", "B" + "漢".repeat(1099), "C" + "😀".repeat(600)]) {
+        const id = await seedNote(f.vault, null, `long-${longIds.length}.md`, f.alice.userId);
+        await pool.query("UPDATE notes SET title = $2 WHERE id = $1", [id, title]);
+        longIds.push(id);
+      }
+      const expected = [f.notes.spec, f.notes.deep, f.notes.deal, f.notes.readme, ...longIds].sort();
+      const { ids, total } = await listAll(f.alice, f.vault, "sort=title", 1);
+      expect(total).toBe(8);
+      expect(new Set(ids).size).toBe(ids.length);
+      expect([...ids].sort()).toEqual(expected);
+      // The two ASCII titles share their first 512 characters: the id breaks the tie.
+      const [a, b] = [longIds[0], longIds[1]].sort();
+      expect(ids.indexOf(a) + 1).toBe(ids.indexOf(b));
+    });
   });
 
   describe("GET /orgs/:orgId/teams", () => {
@@ -330,6 +372,139 @@ describe("sidebar lists", () => {
       const names = (await get(f.owner, `/orgs/${f.org}/teams`)).body.teams.map((t: any) => t.name);
       expect(names).not.toContain("Leftovers");
       expect(names).not.toContain("Empty");
+    });
+  });
+
+  describe("team gates", () => {
+    it("/teams counts only readable notes, also when the unreadable one is not Private", async () => {
+      // A per-user deny (not item-Private) takes one Eng note from alice only.
+      await seedDeny(f.org, "file", f.notes.deep, f.alice.userId);
+      const denyOnly = await seedGroup(f.org, "Deny only");
+      await seedGroupShare(f.org, "file", f.notes.deep, denyOnly, "view");
+      const teams = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams;
+      expect(teams.map((t: any) => [t.name, t.noteCount])).toEqual([
+        ["Engineers", 1],
+        ["Sales team", 1],
+      ]);
+      const asBob = (await get(f.bob, `/orgs/${f.org}/teams`)).body.teams;
+      expect(asBob.map((t: any) => [t.name, t.noteCount])).toContainEqual(["Deny only", 1]);
+
+      // A sealed vault: the group grant lifts its members only.
+      const org = await seedOrg("Sealed", `sealed-${randomUUID()}`);
+      await seedMember(org, f.alice.userId, "member");
+      await seedMember(org, f.bob.userId, "member");
+      await sealVault(org);
+      const vault = await seedVault(org);
+      const ops = await seedFolder(vault, null, "Ops", "Ops");
+      await seedNote(vault, ops, "Ops/runbook.md", f.alice.userId);
+      const g = await seedGroup(org, "Ops team");
+      await seedGroupMember(g, f.bob.userId);
+      await seedGroupShare(org, "folder", ops, g, "view");
+      expect((await get(f.alice, `/orgs/${org}/teams`)).body.teams).toEqual([]);
+      expect((await get(f.bob, `/orgs/${org}/teams`)).body.teams.map((t: any) => [t.name, t.noteCount])).toEqual([
+        ["Ops team", 1],
+      ]);
+    });
+
+    it("never names a team for a note under an item set Private", async () => {
+      // bob reads the Private secret by name; Engineers' folder grant covers it but is dropped.
+      const items = (await get(f.bob, `/vaults/${f.vault}/notes-list?limit=200`)).body.items;
+      const secret = items.find((i: any) => i.docId === f.notes.secret);
+      expect(secret).toBeDefined();
+      expect(secret.team).toBeNull();
+      expect(items.find((i: any) => i.docId === f.notes.spec).team).toBe("Engineers");
+    });
+
+    it("a Private ancestor covers a group grant on a subfolder", async () => {
+      const priv = await seedFolder(f.vault, null, "Priv", "Priv");
+      const inner = await seedFolder(f.vault, priv, "Inner", "Priv/Inner");
+      const deeper = await seedFolder(f.vault, inner, "Deeper", "Priv/Inner/Deeper");
+      const x = await seedNote(f.vault, deeper, "Priv/Inner/Deeper/x.md", f.owner.userId);
+      await seedItemPrivate(f.org, "folder", priv);
+      await seedShare(f.org, "file", x, f.alice.userId, "view");
+      const g = await seedGroup(f.org, "Inner team");
+      await seedGroupMember(g, f.alice.userId);
+      await seedGroupShare(f.org, "folder", inner, g, "edit");
+
+      const list = await get(f.alice, `/vaults/${f.vault}/notes-list?limit=200`);
+      const item = list.body.items.find((i: any) => i.docId === x);
+      expect(item).toBeDefined(); // readable by name
+      expect(item.team).toBeNull();
+      expect((await get(f.alice, `/vaults/${f.vault}/notes-list?teamGroupId=${g}`)).body.total).toBe(0);
+      const names = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.map((t: any) => t.name);
+      expect(names).not.toContain("Inner team");
+    });
+
+    it("a deleted group reaches nothing and names nothing", async () => {
+      const g = await seedGroup(f.org, "AAA deleted");
+      await seedGroupMember(g, f.alice.userId);
+      // A grant on the note itself would win the team name over Engineers' folder grant.
+      await seedGroupShare(f.org, "file", f.notes.spec, g, "edit");
+      await seedGroupShare(f.org, "folder", f.folders.eng, g, "edit");
+      const live = await get(f.alice, `/vaults/${f.vault}/notes-list?limit=200`);
+      expect(live.body.items.find((i: any) => i.docId === f.notes.spec).team).toBe("AAA deleted");
+
+      await pool.query("UPDATE groups SET deleted_at = now() WHERE id = $1", [g]);
+      const after = await get(f.alice, `/vaults/${f.vault}/notes-list?limit=200`);
+      expect(after.body.items.find((i: any) => i.docId === f.notes.spec).team).toBe("Engineers");
+      expect((await get(f.alice, `/vaults/${f.vault}/notes-list?teamGroupId=${g}`)).body.total).toBe(0);
+      const names = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.map((t: any) => t.name);
+      expect(names).toEqual(["Engineers", "Sales team"]);
+    });
+  });
+
+  describe("hidden kinds (noam_kind: index)", () => {
+    it("the demo seed marks every generated index page", () => {
+      const pages = buildIndexNotes(["Eng/spec.md", "Eng/Sub/deep.md", "Sales/deal.md"]);
+      expect(pages.map((p) => p.relPath)).toEqual(["Eng/_Index.md", "Sales/_Index.md", "_Vault Index.md"]);
+      for (const p of pages) {
+        expect(p.body.startsWith(INDEX_FRONTMATTER)).toBe(true);
+        expect(isHiddenHead(p.body)).toBe(true);
+      }
+    });
+
+    it("an index page is left out of whats-new, notes-list, types, teams and recent, but not needs-review", async () => {
+      const idx = await seedNote(f.vault, f.folders.eng, "Eng/_Index.md", f.alice.userId);
+      await body(idx, "---\nnoam_kind: index\ntype: spec\n---\n# Eng\n\n- [[spec]]\n");
+      // A real note whose name starts with "_" is NOT hidden: the server never judges by filename.
+      const underscore = await seedNote(f.vault, null, "_scratch.md", f.alice.userId);
+      await body(underscore, "Scratch.");
+
+      const list = await get(f.alice, `/vaults/${f.vault}/notes-list?limit=200`);
+      const ids = list.body.items.map((i: any) => i.docId);
+      expect(ids).not.toContain(idx);
+      expect(ids).toContain(underscore);
+      expect(list.body.total).toBe(5);
+      expect((await get(f.alice, `/vaults/${f.vault}/notes-list?folderId=${f.folders.eng}`)).body.total).toBe(2);
+      expect((await get(f.alice, `/vaults/${f.vault}/notes-list?type=spec`)).body.total).toBe(2);
+      expect((await get(f.alice, `/vaults/${f.vault}/types`)).body.types).toEqual([
+        { value: "spec", count: 2 },
+        { value: "deal", count: 1 },
+      ]);
+      const teams = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams;
+      expect(teams.find((t: any) => t.name === "Engineers").noteCount).toBe(2);
+      const recent = (await get(f.alice, `/vaults/${f.vault}/recent?limit=50`)).body.items.map((i: any) => i.id);
+      expect(recent).not.toContain(idx);
+      expect(recent).toContain(underscore);
+
+      const feed = await get(f.alice, `/orgs/${f.org}/whats-new?limit=50`);
+      expect(feed.status).toBe(200);
+      const feedIds = feed.body.items.map((i: any) => i.docId);
+      expect(feedIds).not.toContain(idx);
+      expect(feedIds).not.toContain(f.notes.companion);
+      expect(feedIds).toContain(underscore);
+      expect(feedIds).toContain(f.notes.spec);
+
+      // Needs review is unchanged: governance still flags the index page to its owner.
+      await pool.query("INSERT INTO governance_policies (org_id) VALUES ($1)", [f.org]);
+      await pool.query(
+        `INSERT INTO note_freshness (doc_id, org_id, vault_id, state, reviewer_kind)
+         VALUES ($1, $2, $3, 'unapproved', 'owner')`,
+        [idx, f.org, f.vault],
+      );
+      const review = await get(f.alice, `/orgs/${f.org}/needs-review`);
+      expect(review.status).toBe(200);
+      expect(review.body.items.map((i: any) => i.docId)).toContain(idx);
     });
   });
 

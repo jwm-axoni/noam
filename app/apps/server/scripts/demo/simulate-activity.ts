@@ -197,7 +197,9 @@ function tick(client: Client): void {
 
   // Occasional transient "typing" on safe notes only — inserted then removed so
   // the note's content is left exactly as seeded.
-  if (isSafeToEdit(client.note.relPath) && client.rand() < 0.18) {
+  // Never inside a leading frontmatter block: the index notes' `noam_kind: index`
+  // must stay intact or the server would list them while the edit is live.
+  if (isSafeToEdit(client.note.relPath) && i >= frontmatterEnd(ytext.toString()) && client.rand() < 0.18) {
     const word = " ✍";
     ytext.insert(i, word);
     setTimeout(() => {
@@ -206,6 +208,13 @@ function tick(client: Client): void {
       if (i + word.length <= cur.length) cur.delete(i, word.length);
     }, 600);
   }
+}
+
+/** Offset just past a leading `---` frontmatter block, or 0 when there is none. */
+function frontmatterEnd(text: string): number {
+  if (!text.startsWith("---\n")) return 0;
+  const close = text.indexOf("\n---\n", 3);
+  return close === -1 ? text.length : close + 5;
 }
 
 // ---- Crowd / live-compose mode: N teammates writing + editing one doc ----
@@ -265,7 +274,8 @@ async function runCompose(crowd: Client[]): Promise<void> {
     const ytext = client.doc.getText("content");
     const text = ytext.toString();
     // ~30% of the time make a CHANGE to existing text; otherwise write new.
-    const words = [...text.matchAll(/\b[A-Za-z]{4,}\b/g)];
+    const fmEnd = frontmatterEnd(text);
+    const words = [...text.matchAll(/\b[A-Za-z]{4,}\b/g)].filter((m) => (m.index ?? 0) >= fmEnd);
     if (words.length > 6 && client.rand() < 0.3) {
       const w = words[Math.floor(client.rand() * words.length)];
       const start = w.index ?? 0;
