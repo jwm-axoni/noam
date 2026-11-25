@@ -140,6 +140,8 @@ try {
           { docId: seed.notes.find((n) => n.title === "Parental leave").docId, title: "Parental leave", revision: "x", approved: true },
         ],
         suggestions: [
+          // A CRLF insert first: every later op must still land where it was planned.
+          { id: "s0", docId: body.docId, revision: live.liveRevision, description: "Heading", edit: { type: "insert_before", anchor: "The on-call rota now", text: "Rota.\r\n" } },
           { id: "s1", docId: body.docId, revision: live.liveRevision, description: "Longer cycle", edit: { type: "replace", find: "two-week cycle", replace: "three-week cycle" } },
           { id: "s2", docId: body.docId, revision: live.liveRevision, description: "Holidays", edit: { type: "insert_after", anchor: "48 hours ahead.", text: " A public holiday counts as a full week." } },
         ],
@@ -174,15 +176,15 @@ try {
   check("bold in the answer is drawn bold", (await panel.locator(".web-ask-answer strong").innerText()) === "two-week");
   check("a wikilink in the answer is a link", (await panel.locator(".web-ask-link", { hasText: "Parental leave" }).count()) === 1);
   check("another page it read is listed, the open one is not", (await panel.locator(".web-ask-chip").allInnerTexts()).join("|") === "Parental leave");
-  check("two numbered changes, not applied yet", (await panel.locator(".web-ask-change").count()) === 2 && (await panel.locator(".web-ask-pill").innerText()) === "Not applied yet");
-  check("a replace shows the old text struck and the new inserted", (await panel.locator(".web-ask-change").first().locator("del").innerText()).includes("two") && (await panel.locator(".web-ask-change").first().locator("ins").innerText()).includes("three"));
+  check("three numbered changes, not applied yet", (await panel.locator(".web-ask-change").count()) === 3 && (await panel.locator(".web-ask-pill").innerText()) === "Not applied yet");
+  check("a replace shows the old text struck and the new inserted", (await panel.locator(".web-ask-change").nth(1).locator("del").innerText()).includes("two") && (await panel.locator(".web-ask-change").nth(1).locator("ins").innerText()).includes("three"));
   check("nothing in the page changed before Apply", (await editor.innerText()).includes("two-week cycle"));
   await page.screenshot({ path: join(SHOTS, "ask-suggestions.png") });
 
   await panel.getByRole("button", { name: "Apply changes" }).click();
   await panel.locator(".web-ask-pill", { hasText: "Applied" }).waitFor({ timeout: 10000 });
   const after = await editor.innerText();
-  check("Apply writes both changes into the page", after.includes("three-week cycle") && after.includes("A public holiday counts as a full week."), after.slice(0, 200));
+  check("Apply writes every change into the page, after a CRLF insert too", after.includes("Rota.") && after.includes("three-week cycle") && after.includes("48 hours ahead. A public holiday counts as a full week."), after.slice(0, 260));
   check("the buttons go once applied", (await panel.getByRole("button", { name: "Apply changes" }).count()) === 0);
   // The edit reaches the server like typing does.
   let synced = false;
@@ -195,7 +197,7 @@ try {
   await editor.click();
   await page.keyboard.press("Control+z");
   await page.waitForTimeout(300);
-  check("one undo takes the whole Apply back", (await editor.innerText()).includes("two-week cycle") && !(await editor.innerText()).includes("public holiday"));
+  check("one undo takes the whole Apply back", (await editor.innerText()).includes("two-week cycle") && !(await editor.innerText()).includes("public holiday") && !(await editor.innerText()).includes("Rota."));
   await page.screenshot({ path: join(SHOTS, "ask-applied.png") });
 
   // ── A page that moved on is refused ───────────────────────────────────────

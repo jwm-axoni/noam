@@ -123,7 +123,8 @@ export function AskPanel({
       planned: ops !== null,
     });
     // The text may have moved while the hash was computed.
-    if (refusal || !handle || !ops || handle.text() !== text) {
+    // The view may also have been rebuilt (a reconnect, a note switch) meanwhile.
+    if (refusal || !handle || !ops || editHandle.current !== handle || handle.text() !== text) {
       update(k, turn.id, { changes: "stale", error: refusal ?? "This page changed after Claude read it. Ask again to get changes for the current text." });
       return;
     }

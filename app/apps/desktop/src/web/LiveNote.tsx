@@ -114,7 +114,8 @@ export function LiveNote({
   /**
    * Filled with this note's bound editor while there is one, so the Ask panel
    * can apply accepted suggestions as ONE ordinary editor transaction (Yjs
-   * undo, live sync); null while the note is read-only or not loaded.
+   * undo, live sync); set for any bound view (`editable()` reports the grant),
+   * null while there is none.
    */
   editHandle?: MutableRefObject<LiveEditHandle | null>;
 }) {
@@ -333,7 +334,10 @@ export function LiveNote({
           let changes = ChangeSet.empty(view.state.doc.length);
           for (const op of ops) {
             changes = changes.compose(
-              ChangeSet.of({ from: op.index, to: op.index + op.deleteLength, insert: op.insert }, changes.newLength),
+              // "\n" as the line separator, as the editor's state has: the
+              // default splitter would drop the CR of an inserted "\r\n"
+              // and shift every later op.
+              ChangeSet.of({ from: op.index, to: op.index + op.deleteLength, insert: op.insert }, changes.newLength, "\n"),
             );
           }
           view.dispatch({ changes, userEvent: "input.ask" });
