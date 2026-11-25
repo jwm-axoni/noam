@@ -402,6 +402,11 @@ sha256 still equals every suggestion's `revision` and the edits still plan (`pla
 page while the panel is mounted. Every decision is in the pure `askModel.ts`. Browser proof:
 `scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
 no model key, with suggestions planned against the note's real live revision).
+**Page info** is the rail's fifth tool (`PageInfoPanel.tsx`, from the picked properties/page-info mockup;
+needs a note): "On this page" is the editor's own outline (`lib/editor/outline.ts` `extractOutline`, which
+`LiveNote` publishes for its bound AND reading views, so a fenced `#` is not a heading; a click moves the
+cursor there) and "Linked from" is `GET …/notes/:docId/backlinks` (no context snippets yet). Indents and
+labels are in the pure `pageInfoModel.ts`. Browser proof: `scripts/web-e2e-info.mjs` (review seed).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same

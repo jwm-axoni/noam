@@ -29,14 +29,16 @@ export const ASK_MAX_QUESTION_CHARS = 4000;
 export const ASK_MAX_HISTORY_TURNS = 12;
 
 /**
- * What earlier turns go back as `history`: the answered ones only, newest last,
+ * What earlier turns go back as `history`: the answered ones with a non-blank
+ * answer only, newest last,
  * at most 12 entries, each cut to the server's per-turn limit, starting with a
  * user turn (the server drops a leading assistant turn anyway).
  */
 export function historyFor(turns: readonly AskTurn[]): AskHistoryTurn[] {
   const out: AskHistoryTurn[] = [];
   for (const t of turns) {
-    if (t.state !== "answered" || !t.reply) continue;
+    // A blank answer (suggestions only) would be refused as history by the server.
+    if (t.state !== "answered" || !t.reply || !t.reply.answer.trim() || !t.question.trim()) continue;
     out.push({ role: "user", content: t.question.slice(0, ASK_MAX_QUESTION_CHARS) });
     out.push({ role: "assistant", content: t.reply.answer.slice(0, ASK_MAX_QUESTION_CHARS) });
   }

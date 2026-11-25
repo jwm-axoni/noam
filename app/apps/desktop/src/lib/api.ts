@@ -570,6 +570,14 @@ export interface NoteApprovalReceipt {
 }
 
 /** A rejected server response — carries the HTTP status for callers to branch on. */
+/** One note linking to another: `GET /api/vaults/:id/notes/:docId/backlinks`. */
+export interface NoteBacklink {
+  id: string;
+  path: string;
+  title: string;
+  linkText: string;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
@@ -1284,6 +1292,15 @@ export class ApiClient {
       `/api/vaults/${encodeURIComponent(vaultId)}/search?${params}`,
     );
     return { items: Array.isArray(data?.items) ? data.items : [], nextCursor: data?.nextCursor ?? null, total: Number(data?.total ?? 0) };
+  }
+
+  /** The readable notes whose wikilinks resolve to this one (server stand-in for the desktop index). */
+  async noteBacklinks(vaultId: string, docId: string): Promise<{ items: NoteBacklink[]; truncated: boolean }> {
+    const { data } = await this.request<{ items: NoteBacklink[]; truncated: boolean }>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/notes/${encodeURIComponent(docId)}/backlinks`,
+    );
+    return { items: Array.isArray(data?.items) ? data.items : [], truncated: !!data?.truncated };
   }
 
   /** Whether this server's web Ask is on, and allowed for this org. */

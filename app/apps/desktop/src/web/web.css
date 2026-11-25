@@ -4334,3 +4334,103 @@ a.web-home-tile:focus-visible,
   width: 11px;
   height: 11px;
 }
+
+/* ---- Page info: the outline and the pages linking here ---- */
+.web-drawer-title-icon.is-muted {
+  color: var(--text-secondary);
+}
+.web-info {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  padding-top: 4px;
+}
+.web-info-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0 0 8px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
+}
+.web-info-count {
+  font-weight: 500;
+  letter-spacing: 0.04em;
+}
+.web-info-empty {
+  margin: 0;
+  line-height: 1.5;
+}
+.web-info-outline {
+  display: flex;
+  flex-direction: column;
+}
+.web-info-heading {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px 6px calc(8px + var(--info-depth, 0) * 16px);
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.web-info-heading:hover {
+  background: color-mix(in srgb, var(--text-primary) 6%, transparent);
+}
+.web-info-links {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.web-info-link {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.web-info-link:hover {
+  border-color: var(--accent);
+}
+.web-info-link-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+.web-info-link-folder {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.web-info-heading:focus-visible,
+.web-info-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

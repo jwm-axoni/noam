@@ -12,6 +12,7 @@ import { useStore } from "../store";
 import { canManageVault, DRAWER_TABS, drawerReducer, drawerTabNeedsNote, escClosesDrawer, type DrawerTab } from "./drawer";
 import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./NoteDrawer";
 import { AskPanel } from "./AskPanel";
+import { PageInfoPanel } from "./PageInfoPanel";
 import { NoteTopBar, QuickOpen, SidebarTop, ICON, type MenuItem } from "./WebChrome";
 import { isSearchShortcut, createUntitledNote } from "./shell";
 import { readPropertiesMode, writePropertiesMode } from "../lib/prefs";
@@ -988,6 +989,11 @@ function WebWorkspace({
                     editHandle={editHandle}
                     onOpenNote={openNote}
                   />
+                ) : null
+              }
+              info={
+                drawer === "info" && note ? (
+                  <PageInfoPanel api={api} vaultId={vault.id} docId={note.docId} onOpenNote={openNote} />
                 ) : null
               }
             />
