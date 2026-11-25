@@ -234,11 +234,12 @@ export function planSave(view: NoteVerification, d: Draft): { ok: true; plan: Sa
       : { ...page, verifiers: [] }
     : { ...inheritedRule(view), verifiers: [] };
   const mine = naming ? r.rule : { ...r.rule, verifiers: [] };
-  // An exempt page (Off, or no rule at all) opens on a suggested recurring check. That
-  // suggestion is not a choice: only a mode, interval or verifier the person changed adds a rule,
-  // so ticking "I've reviewed" never puts an exempt page on a schedule.
+  // An exempt page (Off, or no rule at all) opens on a suggested recurring check. Ticking
+  // "I've reviewed" alone does not adopt it, so a confirm never puts an exempt page on a schedule;
+  // a mode, interval or verifier the person changed does, and so does Save with the box unticked
+  // (choosing the suggestion is then the only thing the press can mean).
   const exempt = compareTo.mode === "off" || compareTo.mode === null;
-  const changed = exempt ? !sameDraft(d, initialDraft(view)) : !sameRule(mine, compareTo);
+  const changed = exempt ? !d.reviewed || !sameDraft(d, initialDraft(view)) : !sameRule(mine, compareTo);
   const rule = changed && view.canEditRule ? mine : undefined;
   const confirm = d.reviewed ? confirmKind(view, d.mode) : null;
   if (rule === undefined && confirm === null) {

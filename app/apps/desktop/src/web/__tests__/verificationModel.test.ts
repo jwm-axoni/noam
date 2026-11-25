@@ -182,6 +182,8 @@ describe("planSave", () => {
       expect(planSave(v, { ...d, reviewed: true })).toEqual({ ok: true, plan: { rule: undefined, confirm: "still_accurate" } });
       const picked = planSave(v, { ...d, amount: "30", reviewed: true });
       expect(picked.ok && picked.plan.rule).toEqual({ mode: "recurring", reviewIntervalDays: 30, verifiers: [] });
+      // Save with the box unticked adopts the suggestion as it stands.
+      expect(planSave(v, d)).toEqual({ ok: true, plan: { rule: { mode: "recurring", reviewIntervalDays: 90, verifiers: [] }, confirm: null } });
     }
   });
   it("a reader who can neither change the rule nor confirm gets a plain refusal", () => {

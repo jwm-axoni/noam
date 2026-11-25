@@ -398,11 +398,14 @@ function WebWorkspace({
   const [verifyOpen, setVerifyOpen] = useState(false);
   const verifyDocId = note?.docId ?? null;
   useEffect(() => setVerifyOpen(false), [verifyDocId]);
-  // Opening the window always re-reads, so it never shows a verdict another person has since changed.
+  // Opening the window always re-reads, so it never shows a verdict another person has since
+  // changed. `refresh` marks the read pending in the same update that opens the window, so its
+  // first render is "Loading…" and the draft is built from the fresh answer, never the cached one.
   const refreshVerification = verification.refresh;
-  useEffect(() => {
-    if (verifyOpen) refreshVerification();
-  }, [verifyOpen, refreshVerification]);
+  const openVerify = useCallback(() => {
+    refreshVerification();
+    setVerifyOpen(true);
+  }, [refreshVerification]);
   const [role, setRole] = useState<{ orgId: string; role: string | null } | null>(null);
   const vaultForPanels = open ? { id: open.vault.id, organizationId: open.vault.organizationId } : null;
   // Bound on first open of the drawer (per vault), not on load: a person who
@@ -670,7 +673,7 @@ function WebWorkspace({
       disabled: !note && drawerTabNeedsNote(tab),
       onSelect: () => toggleTool(tab),
     })),
-    ...(note ? [{ key: "verification", label: "Verification…", onSelect: () => setVerifyOpen(true) }] : []),
+    ...(note ? [{ key: "verification", label: "Verification…", onSelect: openVerify }] : []),
     "separator",
     {
       key: "properties-source",
@@ -975,7 +978,7 @@ function WebWorkspace({
                 propertiesMode={propsMode}
                 versionPreview={drawer === "history" ? preview : null}
                 editHandle={editHandle}
-                byline={<VerificationByline state={verification.state} onOpen={() => setVerifyOpen(true)} />}
+                byline={<VerificationByline state={verification.state} onOpen={openVerify} />}
               />
             ) : null}
           </div>
@@ -984,7 +987,7 @@ function WebWorkspace({
               open={drawer}
               hasNote={!!note}
               onToggle={toggleTool}
-              onVerify={note ? () => setVerifyOpen(true) : undefined}
+              onVerify={note ? openVerify : undefined}
               verifyOpen={verifyOpen}
             />
           )}
