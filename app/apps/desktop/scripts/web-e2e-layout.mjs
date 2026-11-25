@@ -28,12 +28,14 @@ export async function layoutProblems(page, where = "") {
       if (!visible(el)) continue;
       const cs = getComputedStyle(el);
       if (cs.textOverflow === "ellipsis") continue;
-      if (el.scrollWidth > el.clientWidth + 1 && cs.overflowX !== "visible") out.push(`text cut off: ${name(el)}`);
+      // Wider content than box: clipped when overflow hides it, spilling over its neighbours when it doesn't.
+      if (el.scrollWidth > el.clientWidth + 1) out.push(`${cs.overflowX === "visible" ? "text spills out" : "text cut off"}: ${name(el)}`);
       const r = el.getBoundingClientRect();
       let scrolled = false;
       for (let a = el.parentElement; a; a = a.parentElement) {
         const ox = getComputedStyle(a).overflowX;
-        if (ox === "auto" || ox === "scroll" || ox === "hidden") scrolled = true;
+        // Only a container that scrolls sideways may hold content past the viewport on purpose.
+        if ((ox === "auto" || ox === "scroll") && a.scrollWidth > a.clientWidth + 1) scrolled = true;
       }
       if (!scrolled && r.right > window.innerWidth + 1) out.push(`past the right edge: ${name(el)}`);
     }

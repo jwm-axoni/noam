@@ -517,6 +517,7 @@ function WebWorkspace({
   const notes = flattenNotes(tree);
   const openNote = (docId: string) => {
     setSheetOpen(false);
+    setListUp(false);
     navigate(noteHref(vaultKey(vault), docId));
   };
   // A new, empty note at the vault root, then open it. The server decides
@@ -631,6 +632,7 @@ function WebWorkspace({
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                 e.preventDefault();
                 setSheetOpen(false);
+                setListUp(false);
                 navigate(vaultHref(vaultKey(vault)));
               }}
             >
@@ -664,6 +666,7 @@ function WebWorkspace({
               inboxActive={showReview}
               onInbox={() => {
                 setSheetOpen(false);
+                setListUp(false);
                 navigate(reviewHref(vaultKey(vault)));
               }}
               list={list}

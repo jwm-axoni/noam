@@ -3304,7 +3304,7 @@ a.web-home-tile:focus-visible,
 
 /* Every select in the web shell: our own chevron, with room on both sides of it,
    so the arrow never sits on the border and the text never runs under it. */
-select:not([multiple]) {
+:root[data-shell="web"] select:not([multiple]) {
   appearance: none;
   -webkit-appearance: none;
   padding-right: 32px;
