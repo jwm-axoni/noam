@@ -83,15 +83,30 @@ export function HomeEditor({
     else onClose();
   };
 
+  // Give focus back to whatever opened the panel when it closes. Declared
+  // before the autofocus below, because effects run in order and this one
+  // must see the opener, not the panel's first field. After a save the edit
+  // buttons are re-drawn once the new Home is read back, so a detached opener
+  // is found again by its data-home-edit name for a few seconds.
+  useEffect(() => {
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const name = opener?.dataset.homeEdit ?? null;
+    return () => {
+      if (opener?.isConnected) return opener.focus();
+      if (!name) return;
+      const until = Date.now() + 3000;
+      const find = () => {
+        const again = document.querySelector<HTMLElement>(`[data-home-edit="${name}"]`);
+        if (again) again.focus();
+        else if (Date.now() < until) requestAnimationFrame(find);
+      };
+      requestAnimationFrame(find);
+    };
+  }, []);
   // Focus the first field when the panel opens; Escape closes (or asks first).
   useEffect(() => {
     panelRef.current?.querySelector<HTMLElement>("input, textarea")?.focus();
   }, [tab]);
-  // Give focus back to whatever opened the panel when it closes.
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => opener?.focus();
-  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;

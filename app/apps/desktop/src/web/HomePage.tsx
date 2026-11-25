@@ -178,7 +178,7 @@ export function HomePage({
   const canEdit = settings?.canEdit === true && home?.version === homeVersion;
   const editButton = (tab: EditTab, label: string) =>
     canEdit && (
-      <button type="button" className="web-home-edit-btn" onClick={() => setEditing(tab)}>
+      <button type="button" className="web-home-edit-btn" data-home-edit={tab} onClick={() => setEditing(tab)}>
         {ICON.pencil}
         {label}
       </button>

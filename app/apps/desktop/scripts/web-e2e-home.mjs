@@ -324,7 +324,7 @@ try {
   await page.waitForFunction(() => document.querySelector(".web-home-banner h1")?.textContent?.includes("Sample Org!"), null, { timeout: 10000 });
   const tilesAfter = await page.locator(".web-home-tile-label").allInnerTexts();
   check("…removing it lets the save through", JSON.stringify(tilesAfter) === JSON.stringify(["VPN setup", "Help center"]), JSON.stringify(tilesAfter));
-  check("…and focus goes back to the button that opened the panel", await page.evaluate(() => document.activeElement?.textContent?.includes("Edit banner") ?? false));
+  check("…and focus goes back to the button that opened the panel", await page.waitForFunction(() => document.activeElement?.getAttribute("data-home-edit") === "banner", null, { timeout: 4000 }).then(() => true, () => false));
 
   // Dark mode.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
