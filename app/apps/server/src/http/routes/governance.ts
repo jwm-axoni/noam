@@ -12,6 +12,7 @@ import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
 import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
+import { excerptOf, teamOf } from "../../portal/excerpt.js";
 import { getSession } from "../session.js";
 
 /**
@@ -31,6 +32,10 @@ import { getSession } from "../session.js";
 export const FEED_LIMIT = 500;
 export const MAX_SNOOZE_DAYS = 90;
 const DEFAULT_SNOOZE_DAYS = 7;
+/** Needs review excerpts are a little longer than the Home feed's. */
+export const NEEDS_REVIEW_EXCERPT_CHARS = 280;
+/** Concurrent doc-state loads while excerpting one feed page. */
+const EXCERPT_CONCURRENCY = 8;
 
 export interface GovernanceRouteDeps {
   docWriter: Pick<DocWriter, "peekContent">;
@@ -111,11 +116,12 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       since: Date | null;
       last_reviewed_at: Date | null;
       review_due_at: Date | null;
+      last_edited_at: Date | null;
       counts: Record<string, number>;
     }>(
       `WITH m AS (
        SELECT f.doc_id, f.vault_id, n.title, n.rel_path, f.state, f.reasons, f.since,
-              f.last_reviewed_at, f.review_due_at
+              f.last_reviewed_at, f.review_due_at, n.last_edited_at
          FROM note_freshness f
          JOIN notes n ON n.id = f.doc_id AND n.deleted_at IS NULL
          JOIN governance_policies p ON p.org_id = f.org_id
@@ -148,8 +154,23 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     for (const k of ["overdue", "stale", "unapproved", "due"] as const) counts[k] = Number(byState[k] ?? 0);
     counts.total = counts.overdue + counts.stale + counts.unapproved + counts.due;
     const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
+    const page = rows.slice(0, FEED_LIMIT);
+    // Every row is already in the caller's readable set (filtered above), so
+    // its live text is theirs to preview. Live text comes from the doc writer,
+    // never `note_index` (which can lag); null = never reached the server.
+    const excerpts = new Array<string | null>(page.length).fill(null);
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(EXCERPT_CONCURRENCY, page.length) }, async () => {
+        while (next < page.length) {
+          const i = next++;
+          const live = await deps.docWriter.peekContent(page[i].vault_id, page[i].doc_id);
+          excerpts[i] = live === null ? null : excerptOf(live, NEEDS_REVIEW_EXCERPT_CHARS);
+        }
+      }),
+    );
     return c.json({
-      items: rows.slice(0, FEED_LIMIT).map((r) => ({
+      items: page.map((r, i) => ({
         docId: r.doc_id,
         vaultId: r.vault_id,
         title: r.title ?? r.rel_path.replace(/^.*\//, "").replace(/\.[^.]+$/, ""),
@@ -159,6 +180,9 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         since: iso(r.since),
         lastReviewedAt: iso(r.last_reviewed_at),
         reviewDueAt: iso(r.review_due_at),
+        lastEditedAt: iso(r.last_edited_at),
+        team: teamOf(r.rel_path),
+        excerpt: excerpts[i],
       })),
       counts,
       truncated: rows.length > FEED_LIMIT,

@@ -7,7 +7,7 @@ import { effectivePermission } from "../permissions/resolver.js";
  * quick-link groups and a pinned announcement. One row per org; PUT replaces
  * it in full.
  *
- * Note links store only a `docId`. Every GET resolves them FOR THE READER: a
+ * Note links store only a `docId` + `vaultId`. Every GET resolves them FOR THE READER: a
  * note they can read comes back with its current title + path, anything else
  * (no access, another org's note, deleted) comes back `restricted: true` with
  * no title at all, so a link never names a note to someone who cannot open it.
@@ -40,7 +40,7 @@ export const MAX_HREF_CHARS = 2048;
 const MAX_DOC_ID_CHARS = 200;
 const COLOR_COUNT = 8;
 
-export type LinkTarget = { kind: "note"; docId: string } | { kind: "url"; href: string };
+export type LinkTarget = { kind: "note"; docId: string; vaultId: string } | { kind: "url"; href: string };
 
 export interface HomeLink {
   label: string;
@@ -78,7 +78,7 @@ type UserRef = { id: string; name: string | null } | null;
 
 export type ResolvedTarget =
   | { kind: "url"; href: string }
-  | { kind: "note"; docId: string; restricted: true }
+  | { kind: "note"; docId: string; vaultId: string; restricted: true }
   | { kind: "note"; docId: string; restricted: false; vaultId: string; title: string; relPath: string };
 
 export interface HomeSettings {
@@ -170,12 +170,15 @@ function target(v: unknown, field: string): LinkTarget {
     return { kind: "url", href: href(has(v, "href", field), `${field}.href`) };
   }
   if (v.kind === "note") {
-    onlyKeys(v, field, ["kind", "docId"], ["title", "relPath", "vaultId", "restricted"]);
-    const docId = has(v, "docId", field);
-    if (typeof docId !== "string" || docId.length === 0 || docId.length > MAX_DOC_ID_CHARS || /\s/.test(docId)) {
-      throw new HomeValidationError(`${field}.docId must be a note id`, "invalid_target");
-    }
-    return { kind: "note", docId };
+    onlyKeys(v, field, ["kind", "docId", "vaultId"], ["title", "relPath", "restricted"]);
+    const id = (key: "docId" | "vaultId") => {
+      const x = has(v, key, field);
+      if (typeof x !== "string" || x.length === 0 || x.length > MAX_DOC_ID_CHARS || /\s/.test(x)) {
+        throw new HomeValidationError(`${field}.${key} must be an id`, "invalid_target");
+      }
+      return x;
+    };
+    return { kind: "note", docId: id("docId"), vaultId: id("vaultId") };
   }
   throw new HomeValidationError(`${field}.kind must be note or url`, "invalid_target");
 }
@@ -239,22 +242,34 @@ export async function checkNoteLinks(
   input: HomeSettingsInput,
   db: Queryable = defaultPool,
 ): Promise<void> {
-  const ids = noteIds(input.linkGroups);
-  if (ids.length === 0) return;
-  const { rows } = await db.query<{ id: string }>(
-    `SELECT n.id FROM notes n JOIN vaults v ON v.id = n.vault_id
-      WHERE n.id = ANY($1::text[]) AND v.organization_id = $2 AND n.deleted_at IS NULL`,
-    [ids, orgId],
+  const links = noteLinks(input.linkGroups);
+  if (links.length === 0) return;
+  const vaultIds = [...new Set(links.map((l) => l.vaultId))];
+  const { rows: vaults } = await db.query<{ id: string }>(
+    "SELECT id FROM vaults WHERE id = ANY($1::text[]) AND organization_id = $2",
+    [vaultIds, orgId],
   );
-  const found = new Set(rows.map((r) => r.id));
-  const missing = ids.find((id) => !found.has(id));
-  if (missing) throw new HomeValidationError(`Linked note ${missing} is not a note in this vault`, "unknown_note");
+  const orgVaults = new Set(vaults.map((r) => r.id));
+  const badVault = vaultIds.find((id) => !orgVaults.has(id));
+  if (badVault) throw new HomeValidationError(`Vault ${badVault} does not belong to this vault's org`, "unknown_vault");
+  const { rows } = await db.query<{ id: string; vault_id: string }>(
+    `SELECT n.id, n.vault_id FROM notes n
+      WHERE n.id = ANY($1::text[]) AND n.vault_id = ANY($2::text[]) AND n.deleted_at IS NULL`,
+    [links.map((l) => l.docId), vaultIds],
+  );
+  const found = new Set(rows.map((r) => `${r.vault_id}\u0000${r.id}`));
+  const missing = links.find((l) => !found.has(`${l.vaultId}\u0000${l.docId}`));
+  if (missing) throw new HomeValidationError(`Linked note ${missing.docId} is not a note in that vault`, "unknown_note");
 }
 
-function noteIds(groups: LinkGroup[]): string[] {
-  const ids = new Set<string>();
-  for (const g of groups) for (const l of g.links) if (l.target.kind === "note") ids.add(l.target.docId);
-  return [...ids];
+function noteLinks(groups: LinkGroup[]): { docId: string; vaultId: string }[] {
+  const out = new Map<string, { docId: string; vaultId: string }>();
+  for (const g of groups) {
+    for (const l of g.links) {
+      if (l.target.kind === "note") out.set(`${l.target.vaultId}\u0000${l.target.docId}`, l.target);
+    }
+  }
+  return [...out.values()];
 }
 
 interface HomeRow {
@@ -339,7 +354,7 @@ export async function readHomeSettings(
 
   // Resolve note links for THIS reader. Same org, not deleted, and readable
   // per the resolver — anything else is restricted and carries no title.
-  const ids = noteIds(row.link_groups);
+  const ids = [...new Set(noteLinks(row.link_groups).map((l) => l.docId))];
   const readable = new Map<string, { vaultId: string; title: string; relPath: string }>();
   if (ids.length > 0) {
     const { rows } = await db.query<{ id: string; vault_id: string; title: string | null; rel_path: string }>(
@@ -370,9 +385,11 @@ export async function readHomeSettings(
       links: g.links.map((l) => {
         if (l.target.kind === "url") return { ...l, target: { kind: "url" as const, href: l.target.href } };
         const hit = readable.get(l.target.docId);
-        const resolved: ResolvedTarget = hit
-          ? { kind: "note", docId: l.target.docId, restricted: false, ...hit }
-          : { kind: "note", docId: l.target.docId, restricted: true };
+        // A hit in another collection than the stored one is not this link's note.
+        const resolved: ResolvedTarget =
+          hit && hit.vaultId === l.target.vaultId
+            ? { kind: "note", docId: l.target.docId, restricted: false, ...hit }
+            : { kind: "note", docId: l.target.docId, vaultId: l.target.vaultId, restricted: true };
         return { ...l, target: resolved };
       }),
     })),

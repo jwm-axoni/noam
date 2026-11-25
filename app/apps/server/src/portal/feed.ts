@@ -4,6 +4,7 @@ import { aiGovernance } from "../governance/ai.js";
 import { revisionOf } from "../mcp/doc-writer.js";
 import { userGroupIdsSql } from "../permissions/groups.js";
 import { listReadableDocsInVault } from "../permissions/vault-docs.js";
+import { excerptOf, teamOf } from "./excerpt.js";
 
 /**
  * The Home page's "What's new" feed: ONE item per note, its most recent event
@@ -86,36 +87,7 @@ export function decodeCursor(raw: string): Cursor {
   throw new FeedCursorError("Invalid cursor");
 }
 
-/** A short plain-text preview of a note's markdown. */
-export function excerptOf(markdown: string, max = EXCERPT_CHARS): string | null {
-  let s = markdown.replace(/^﻿/, "");
-  // Frontmatter
-  s = s.replace(/^---\r?\n[\s\S]*?\r?\n(?:---|\.\.\.)[ \t]*(?:\r?\n|$)/, "");
-  s = s
-    .replace(/```[\s\S]*?(```|$)/g, " ") // fenced code
-    .replace(/%%[\s\S]*?(%%|$)/g, " ") // Obsidian comments
-    .replace(/<!--[\s\S]*?(-->|$)/g, " ")
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, " ") // images
-    .replace(/!\[\[[^\]]*\]\]/g, " ") // embeds
-    .replace(/\[\[([^\]|]*)\|([^\]]*)\]\]/g, "$2")
-    .replace(/\[\[([^\]]*)\]\]/g, "$1")
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/<[^>]+>/g, " ")
-    .replace(/(^|\s)\^[A-Za-z0-9-]+(?=\s|$)/g, "$1") // block ids
-    .replace(/^[ \t]*(#{1,6}|>+|[-*+]|\d+[.)])[ \t]+(\[[ xX]\][ \t]+)?/gm, "") // line markers
-    .replace(/^[ \t]*([-*_][ \t]*){3,}$/gm, " ") // rules
-    .replace(/(\*\*|__|==|~~|`)/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (s.length === 0) return null;
-  if (s.length <= max) return s;
-  const cut = s.slice(0, max);
-  const space = cut.lastIndexOf(" ");
-  return `${(space > max * 0.6 ? cut.slice(0, space) : cut).trimEnd()}…`;
-}
-
 const stem = (relPath: string) => relPath.replace(/^.*\//, "").replace(/\.[^.]+$/, "");
-const teamOf = (relPath: string) => (relPath.includes("/") ? relPath.slice(0, relPath.indexOf("/")) : null);
 
 /**
  * The caller's readable notes in every collection of the org. Files (non-note
@@ -282,7 +254,7 @@ export async function whatsNew(
         actor: r.actor_id && r.actor_exists ? { id: r.actor_id, name: r.actor_name } : null,
         at: new Date(r.at).toISOString(),
         approval,
-        excerpt: source === null ? null : excerptOf(source),
+        excerpt: source === null ? null : excerptOf(source, EXCERPT_CHARS),
         stale,
       };
     }),

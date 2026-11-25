@@ -3,7 +3,7 @@ import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import type { Server } from "@hocuspocus/server";
 import { recordApproval } from "../src/approvals/store.js";
 import { createApp } from "../src/http/app.js";
-import { excerptOf } from "../src/portal/feed.js";
+import { excerptOf } from "../src/portal/excerpt.js";
 import { createDocWriter } from "../src/mcp/doc-writer.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
 import { testAppDeps } from "./helpers/app.js";
@@ -138,7 +138,9 @@ describe("Home settings", () => {
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "url", href: "javascript:alert(1)" } }])] }), "invalid_url"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "url", href: "https://u:p@example.com" } }])] }), "invalid_url"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "file", id: "x" } }])] }), "invalid_target"],
-      [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID() } }])] }), "unknown_note"],
+      [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID(), vaultId: f.vault } }])] }), "unknown_note"],
+      [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID() } }])] }), "missing_field"],
+      [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID(), vaultId: randomUUID() } }])] }), "unknown_vault"],
     ];
     for (const [body, code] of cases) {
       const res = await put(body);
@@ -149,16 +151,20 @@ describe("Home settings", () => {
     expect((await req(f.admin, "GET", `/orgs/${f.org}/home`)).body.banner).toBeNull();
   });
 
-  it("refuses a note link into another org", async () => {
+  it("refuses a note link into another org, by vault or by note", async () => {
     const f = await fixture();
     const other = await seedOrg("Other", `other-${randomUUID()}`);
     const otherVault = await seedVault(other);
     const foreign = await seedNote(otherVault, null, "Elsewhere.md");
-    const res = await req(f.admin, "PUT", `/orgs/${f.org}/home`, home({
-      linkGroups: [{ title: "G", links: [{ ...urlLink(), target: { kind: "note", docId: foreign } }] }],
-    }));
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe("unknown_note");
+    const put = (target: unknown) =>
+      req(f.admin, "PUT", `/orgs/${f.org}/home`, home({ linkGroups: [{ title: "G", links: [{ ...urlLink(), target }] }] }));
+    const byVault = await put({ kind: "note", docId: foreign, vaultId: otherVault });
+    expect(byVault.status).toBe(400);
+    expect(byVault.body.code).toBe("unknown_vault");
+    // The right org's vault id does not launder another org's note.
+    const byNote = await put({ kind: "note", docId: foreign, vaultId: f.vault });
+    expect(byNote.status).toBe(400);
+    expect(byNote.body.code).toBe("unknown_note");
   });
 
   it("resolves note links per reader and redacts what they cannot read", async () => {
@@ -167,7 +173,7 @@ describe("Home settings", () => {
     const secret = await seedNote(f.vault, null, "Salary bands.md");
     const doomed = await seedNote(f.vault, null, "Old plan.md");
     await seedDeny(f.org, "file", secret, f.member.userId);
-    const link = (docId: string) => ({ ...urlLink(), label: "L", target: { kind: "note", docId } });
+    const link = (docId: string) => ({ ...urlLink(), label: "L", target: { kind: "note", docId, vaultId: f.vault } });
     const put = await req(f.admin, "PUT", `/orgs/${f.org}/home`, home({
       linkGroups: [{ title: "Notes", links: [link(open), link(secret), link(doomed)] }],
     }));
@@ -177,8 +183,8 @@ describe("Home settings", () => {
     const asMember = await req(f.member, "GET", `/orgs/${f.org}/home`);
     const [a, b, c] = asMember.body.linkGroups[0].links.map((l: any) => l.target);
     expect(a).toEqual({ kind: "note", docId: open, restricted: false, vaultId: f.vault, title: "Handbook.md", relPath: "Handbook.md" });
-    expect(b).toEqual({ kind: "note", docId: secret, restricted: true });
-    expect(c).toEqual({ kind: "note", docId: doomed, restricted: true });
+    expect(b).toEqual({ kind: "note", docId: secret, vaultId: f.vault, restricted: true });
+    expect(c).toEqual({ kind: "note", docId: doomed, vaultId: f.vault, restricted: true });
     expect(JSON.stringify(asMember.body)).not.toContain("Salary");
 
     // Someone who CAN read it gets the title.
@@ -369,11 +375,47 @@ describe("What's new feed", () => {
   });
 });
 
+describe("Needs review excerpts", () => {
+  beforeEach(resetDb);
+
+  it("adds excerpt, team and lastEditedAt over the readable set only", async () => {
+    const f = await fixture();
+    const ops = await seedFolder(f.vault, null, "Operations", "Operations");
+    const synced = await seedNote(f.vault, ops, "Operations/Runbook.md", f.member.userId);
+    const never = await seedNote(f.vault, null, "Empty.md", f.member.userId);
+    const hidden = await seedNote(f.vault, null, "Hidden.md", f.member.userId);
+    await docWriter.setContent(f.vault, synced, "---\nowner: ops\n---\n# Runbook\n\nRestart the **queue** first.");
+    await docWriter.setContent(f.vault, hidden, "Secret procedure text.");
+    await seedDeny(f.org, "file", hidden, f.member.userId);
+    await pool.query("UPDATE notes SET last_edited_at = '2026-03-01T00:00:00Z' WHERE id = $1", [synced]);
+    await pool.query("INSERT INTO governance_policies (org_id) VALUES ($1)", [f.org]);
+    for (const id of [synced, never, hidden]) {
+      await pool.query(
+        `INSERT INTO note_freshness (doc_id, org_id, vault_id, state, reasons, reviewer_kind)
+         VALUES ($1, $2, $3, 'stale', '{no_edit}', 'owner')`,
+        [id, f.org, f.vault],
+      );
+    }
+
+    const res = await req(f.member, "GET", `/orgs/${f.org}/needs-review`);
+    expect(res.status).toBe(200);
+    const byId = new Map(res.body.items.map((i: any) => [i.docId, i]));
+    expect([...byId.keys()].sort()).toEqual([synced, never].sort());
+    expect(byId.get(synced)).toMatchObject({
+      team: "Operations",
+      excerpt: "Runbook Restart the queue first.",
+      lastEditedAt: "2026-03-01T00:00:00.000Z",
+    });
+    expect(byId.get(never)).toMatchObject({ team: null, excerpt: null, lastEditedAt: null });
+    expect(JSON.stringify(res.body)).not.toContain("Secret procedure");
+  });
+});
+
 describe("excerptOf", () => {
   it("strips frontmatter and markdown and caps the length", () => {
-    expect(excerptOf("---\ntitle: X\n---\n# Head\n\n- [ ] task [[Link|alias]] `code` ^abc")).toBe("Head task alias code");
-    expect(excerptOf("")).toBeNull();
-    const long = excerptOf("word ".repeat(100))!;
+    expect(excerptOf("---\ntitle: X\n---\n# Head\n\n- [ ] task [[Link|alias]] `code` ^abc", 200)).toBe("Head task alias code");
+    expect(excerptOf("", 200)).toBeNull();
+    const long = excerptOf("word ".repeat(100), 200)!;
     expect(long.length).toBeLessThanOrEqual(201);
     expect(long.endsWith("…")).toBe(true);
   });

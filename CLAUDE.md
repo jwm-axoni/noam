@@ -789,13 +789,13 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `GET /api/orgs/:orgId/home` (any member; non-member 403) / `PUT` (owner/admin, 403 `not_admin`;
   replaces in full) over one `org_home` row per org: `banner { title, body }` (body ≤ 1000 chars),
   `linkGroups` (≤ 8 groups, ≤ 12 links each; a link is `{ label, icon, color 0–7, target }`, icon one
-  of `HOME_ICONS`, target `{kind:"note", docId}` or `{kind:"url", href}` https only, no credentials)
+  of `HOME_ICONS`, target `{kind:"note", docId, vaultId}` or `{kind:"url", href}` https only, no credentials)
   and `announcement { title, body }`; every refusal is 400 with a `code`, and a note link must name a
-  live note of THIS org (`unknown_note`). The server stamps `banner.updatedBy/At` and
+  vault of THIS org (`unknown_vault`) and a live note in that vault (`unknown_note`). The server stamps `banner.updatedBy/At` and
   `announcement.pinnedBy/At`, and moves a stamp only when that block's text changed. Note links store
   only the doc id and are resolved PER READER on every GET: readable → `{ restricted:false, vaultId,
   title, relPath }`, anything else (`effectivePermission` none, another org, deleted) →
-  `{ restricted:true }` with no title. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
+  `{ restricted:true, vaultId }` with no title. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
   my-teams&cursor=&limit=` (default 20, max 50; keyset cursor over `(event time in µs, doc_id)`) is
   ONE item per note — its newest event of `approved | factory_output | updated | created` — over
   `listReadableDocsInVault` for every vault of the org, computed FIRST; deleted notes never appear.
@@ -803,7 +803,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   is always cut from the APPROVED text. Governance: under `ai_stale_mode: hidden` a stale note loses its
   excerpt (`stale: true`), under `approved_text_flag` it is excerpted from approved text only.
   `my-teams` = notes under a folder (or the note itself) on which a group/department the caller is in
-  holds a view/edit grant, intersected with the readable set. Proofs: `tests/home.test.ts`.
+  holds a view/edit grant, intersected with the readable set. The governance `needs-review` items also
+  carry `excerpt` (≤ 280 chars of the LIVE text via `peekContent`, frontmatter stripped; null when the
+  content never reached the server), `team` and `lastEditedAt`; both feeds share
+  `portal/excerpt.ts`. Proofs: `tests/home.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
