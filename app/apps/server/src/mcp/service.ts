@@ -854,6 +854,15 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
     throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   }
   await egressGate(() => mcpReadEgress(ctx.auth, [docId], "read_approved_note"));
+  // `hidden` keeps a stale note from every AI read until it is reviewed, its
+  // approved text included (`approved_text_flag` serves that text on purpose).
+  const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
+  if (gov?.mode === "hidden" && gov.isStale(docId)) {
+    throw new McpToolError(
+      "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
+      { code: "forbidden", data: { code: "stale_hidden", freshness: gov.freshness(docId) } },
+    );
+  }
   const liveRevision = revisionOf(await ctx.docWriter.readContent(note.vault_id, docId));
   const approval = await currentApproval(docId);
   const base = {

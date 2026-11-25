@@ -536,6 +536,7 @@ describe("freshness governance", () => {
       expect(item.liveRevision).toBe(revisionOf("pricing draft text\n"));
       expect(JSON.stringify(item.passages)).toContain("approved");
       expect(JSON.stringify(item.passages)).not.toContain("draft");
+      expect((await call(f.token, "read_approved_note", { docId: f.doc })).data.content).toBe("pricing approved text\n");
       // A fresh note is served live.
       expect((await call(f.token, "read_note", { docId: f.freshDoc })).data.servedText).toBe("live");
     });
@@ -552,6 +553,10 @@ describe("freshness governance", () => {
       const q = await call(f.token, "query_knowledge", { vaultId: f.vault, text: "pricing" });
       expect(q.data.items.map((i: any) => i.docId)).toEqual([f.freshDoc]);
       expect(q.data.count).toBe(1);
+      const approved = await call(f.token, "read_approved_note", { docId: f.doc });
+      expect(approved.isError).toBe(true);
+      expect(approved.data?.code).toBe("stale_hidden");
+      expect(approved.text).not.toContain("pricing approved text");
     });
 
     it("list_blocks follows the same policy: refused for a stale note under hidden and approved_text_flag", async () => {
