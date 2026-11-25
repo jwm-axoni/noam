@@ -690,6 +690,7 @@ function WebWorkspace({
             onOpen={openNote}
             onClose={() => chooseList(null)}
             onOpenSidebar={() => setSheetOpen(true)}
+            refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
           />
         )}
         <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}`}>

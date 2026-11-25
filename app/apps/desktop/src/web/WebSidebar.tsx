@@ -295,6 +295,7 @@ export function NoteListColumn({
   onOpen,
   onClose,
   onOpenSidebar,
+  refreshKey = "",
 }: {
   api: ApiClient;
   vaultId: string;
@@ -304,21 +305,26 @@ export function NoteListColumn({
   onClose: () => void;
   /** Phone only: the list covers the page, so its header carries the menu button. */
   onOpenSidebar?: () => void;
+  /** Changes when the vault's notes do (a create, rename or delete): the list is read again. */
+  refreshKey?: string;
 }) {
   const [state, setState] = useState<ListState>({ status: "loading" });
   const seq = useRef(0);
   const query = JSON.stringify(listQuery(list));
 
+  const lastQuery = useRef<string | null>(null);
   useEffect(() => {
     const mine = ++seq.current;
-    setState({ status: "loading" });
+    // A new list shows "Loading…"; the same list re-read after an edit keeps its rows until the answer lands.
+    if (lastQuery.current !== query) setState({ status: "loading" });
+    lastQuery.current = query;
     api.listNotesPage(vaultId, { ...JSON.parse(query), limit: 50 }).then(
       (p) => mine === seq.current && setState({ status: "ready", items: p.items, total: p.total, nextCursor: p.nextCursor, more: false }),
       (e) =>
         mine === seq.current &&
         setState({ status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these notes." }),
     );
-  }, [api, vaultId, query]);
+  }, [api, vaultId, query, refreshKey]);
 
   const loadMore = useCallback(() => {
     if (state.status !== "ready" || !state.nextCursor || state.more) return;
