@@ -5,7 +5,7 @@ brain" where notes are plain `.md` files on disk that an AI can edit directly **
 edit together in real time. Every OSS competitor does one or the other; the whole product is the
 *bridge* between them.
 
-- All product docs live under `docs/` (only this `CLAUDE.md` stays at the repo root).
+- All product docs live under `docs/` (only this `CLAUDE.md` and `AGENTS.md`, which holds the PR review guidelines automated reviewers read, stay at the repo root).
 - Docs index: `docs/Noam.md` · live build status: `docs/STATUS.md` · branding policy: `docs/BRANDING.md`
 - Specs (source of truth for design): `docs/specs/00`–`04` + `docs/specs/REQUIREMENTS.md` (the 12-requirement yardstick)
 
