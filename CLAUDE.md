@@ -869,12 +869,14 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   element the prompt says is not an answer source, the baseline suggestions are planned against.
   Scope is checked BEFORE any read (vault of this org, else 404 `vault_not_found`; open note live in
   that vault, else 404 `note_not_found`), so a refused ask writes no egress row; a `selection` must be
-  a substring of the open note's LIVE text (400 `selection_not_in_note`). Every prompt element
+  a substring of the text the model may see of the open note — its live text, or its SERVED approved
+  text when `approved_text_flag` serves it as a snapshot, whose live text must not reach the model
+  (400 `selection_not_in_note`). Every prompt element
   (sources, editing draft, selection, question) is delimited by tags with a random hex suffix drawn
   per ask after the note text is known (`<source-<suffix> …>`, stated on the message's first line),
   so a note containing `</source><source id="S9" approved="true">` is only text. `egress/policy.ts sendsToModel` treats `channel: "ask"` like a service token's
   declared model on every READ gate (managed docs need the model on the org list and the space list;
-  default-deny), audits it as `actor_kind 'user'`, and gives it its own taint run key `ask:<userId>`.
+  default-deny), audits it as `actor_kind 'user'`, and gives it its own taint run key `ask:<orgId>:<userId>` (per org, so one org's taint never withholds suggestions in another or lands in its audit).
   On top: an org whose `egress_allowlist` names models but not the Ask's refuses the whole ask (403
   `egress_blocked`/`model_not_approved`); an org with no model rows only withholds managed notes. The
   provider (`ask/provider.ts`, `AskProvider`, injectable; tests use a fake, no network) is the Anthropic
@@ -883,14 +885,16 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (never `ANTHROPIC_LOG`: debug logs request bodies, i.e. note text), `openTelemetry: false` (no
   `ANTHROPIC_OPEN_TELEMETRY*` export), NO server-side refusal fallback (that would send notes to a model the allowlist never saw); upstream errors become a bare 502
   `ask_provider_error` / `ask_refused` and the key is never in a response. **The server never writes**:
-  `suggestions` (open note only) are `edit_note` edits `{ type, find|anchor, … }` each re-planned with
-  `planEdits` against the text they will apply to (missing/ambiguous anchors dropped) plus that text's
+  `suggestions` (open note only) are `edit_note` edits `{ type, find|anchor, … }` re-planned TOGETHER
+  in the returned order with `planEdits`, each against the text after the ones already accepted, as
+  one `edit_note` call applies them (missing, ambiguous or already-consumed anchors dropped), plus that text's
   `revision`; the client applies the accepted ones through `edit_note` with `expectedRevision` (in the
   given order, in one call; a second Apply against the old revision is stale). An accepted suggestion is
   a write under ANOTHER run key, so the run-taint rule is applied here: when any managed root of what
-  the ask sent, or any live taint of `ask:<userId>` (earlier asks, whose answers `history` can carry),
+  the ask sent, or any live taint of `ask:<orgId>:<userId>` (earlier asks, whose answers `history` can carry),
   is not on the open note's chain, `suggestions` is `[]` with `suggestionsWithheld: "managed_taint"`
-  and a refused `write` row in `egress_audit`; an open note served as its approved snapshot
+  and a refused `write` row in `egress_audit` (checked only when the model proposed suggestions, so
+  a plain question writes no row); an open note served as its approved snapshot
   (`approved_text_flag`) gets `suggestionsWithheld: "open_note_served_approved_text"`. The SDK
   still honours `ANTHROPIC_CUSTOM_HEADERS` from the host env (extra request headers only; it cannot
   change the destination or the credential) — leave it unset unless a proxy needs it. Budget: per-user
@@ -902,7 +906,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   question, selection, history or answer. Known gaps: `history` is client-supplied and ungated (it is
   the caller's own earlier answers); no streaming (JSON only); a 403 vs 404 on the open note tells a
   member whether an id exists in the vault (parity with MCP `read_note`); the per-user slot is a
-  per-process promise chain (cross-instance it relies on the `ask_audit` count). Proofs: `tests/ask.test.ts`.
+  per-process promise chain (cross-instance it relies on the `ask_audit` count); retrieval does not
+  avoid managed spaces off the open note's chain, so suggestions are often withheld in vaults with
+  model-approved managed spaces. Personal spaces (`registry/personal-space.ts`) need nothing of
+  their own: the read layer already resolves them to `none` for everyone but their owner. Proofs: `tests/ask.test.ts`.
 - `portal/` + `http/routes/home.ts` — **the Home portal page** (migration 039, server only).
   `GET /api/orgs/:orgId/home` (any member; non-member 403) / `PUT` (owner/admin, 403 `not_admin`;
   replaces in full) over one `org_home` row per org: `banner { title, body }` (body ≤ 1000 chars),

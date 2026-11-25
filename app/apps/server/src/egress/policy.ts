@@ -530,8 +530,10 @@ export async function managedMoveCheck(
  */
 function runKey(auth: McpAuth): string {
   // The web Ask never writes, but its reads are a run of their own: they must
-  // not taint (or be cleared by) the same person's OAuth MCP connection.
-  if (auth.channel === "ask") return `ask:${auth.userId}`;
+  // not taint (or be cleared by) the same person's OAuth MCP connection. Per
+  // ORG too: an ask in one org must not withhold suggestions in another, nor
+  // write the first org's folder ids into the second's audit.
+  if (auth.channel === "ask") return `ask:${auth.organizationId}:${auth.userId}`;
   // A service identity is ONE run whichever of its tokens made the call: a
   // second token of the same identity must not start clean.
   if (auth.kind === "service") return `service:${auth.serviceIdentityId ?? auth.userId}`;

@@ -390,7 +390,7 @@ type NoteRead = Awaited<ReturnType<typeof readNote>>;
  * the run-taint rule (`mcpWriteCheck`: a write must land inside every tainted
  * managed space) is applied here, against the open note: every managed root
  * of what this ask sent, and every live taint of the Ask's own run
- * (`ask:<userId>`, which earlier asks in this conversation set), must be on
+ * (`ask:<orgId>:<userId>`, which earlier asks in this conversation set), must be on
  * the open note's chain. Otherwise the suggestions are withheld and the
  * refusal is audited like `mcpWriteCheck`'s.
  */
@@ -519,9 +519,16 @@ export async function runAsk(
         throw err;
       }
       const snapshot = "servedText" in read && read.servedText === "approved";
-      const liveText = snapshot ? await deps.docWriter.readContent(read.vaultId, read.docId) : read.content;
-      if (input.selection !== undefined && !liveText.includes(input.selection)) {
-        throw new AskError(400, "selection_not_in_note", { message: "selection must be text from the open note" });
+      // Checked against the text the model may see of this note: the live
+      // text normally (sent as the source or as the editing draft), but the
+      // SERVED approved text for a snapshot-served note, whose live text must
+      // not reach the model, a selection of it included.
+      if (input.selection !== undefined && !read.content.includes(input.selection)) {
+        throw new AskError(400, "selection_not_in_note", {
+          message: snapshot
+            ? "selection must be text from the note's approved version (this note is served as its approved text)"
+            : "selection must be text from the open note",
+        });
       }
 
       let answerText = read.content;
@@ -658,29 +665,36 @@ export async function runAsk(
       if (s) citations.push({ docId: s.docId, title: s.title, revision: s.revision, approved: s.approved });
     }
 
-    // 6. Suggestions: open note only, each re-planned against the LIVE text it
-    // will be applied to (an anchor that is missing or ambiguous is dropped
-    // here, not discovered by the user's Apply). Nothing is written. Withheld
-    // outright when the run's managed taint does not allow a write there.
+    // 6. Suggestions: open note only, re-planned TOGETHER in the returned
+    // order against the LIVE text they will be applied to, the way edit_note
+    // applies one call's edits: each against the text after the ones already
+    // accepted (an anchor that an earlier edit consumed, or that is missing or
+    // ambiguous, is dropped here, not discovered by the user's Apply). Nothing
+    // is written. Withheld outright when the run's managed taint does not
+    // allow a write there; that check (and its refused audit row) runs only
+    // when the model proposed something.
     let suggestions: AskSuggestion[] | undefined;
     if (input.docId) suggestions = [];
     if (
       open &&
+      parsed.suggestions.length > 0 &&
       !(await managedTaintAllowsSuggestions(auth, open.docId, open.folderId, sources.map((s) => s.docId)))
     ) {
       withheld = "managed_taint";
     }
     if (open && suggestions && !withheld) {
+      const accepted: NoteEdit[] = [];
       for (const s of parsed.suggestions) {
         if (suggestions.length >= limits.maxSuggestions) break;
         const edit = toNoteEdit(s);
         if (!edit) continue;
         try {
-          planEdits(open.content, [edit]);
+          planEdits(open.content, [...accepted, edit]);
         } catch (err) {
           if (err instanceof EditError) continue;
           throw err;
         }
+        accepted.push(edit);
         suggestions.push({
           id: `s${suggestions.length + 1}`,
           docId: open.docId,

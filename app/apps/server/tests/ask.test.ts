@@ -17,6 +17,7 @@ import { testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
 import { seedDeny, seedMember, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+import { ensurePersonalSpace } from "../src/registry/personal-space.js";
 
 /**
  * The web Ask (`POST /api/orgs/:orgId/ask`, src/ask/). The model is a FAKE
@@ -352,7 +353,7 @@ describe("web Ask", () => {
       expect(rows).toContainEqual({ actor_kind: "user", destination: `model:${MODEL}`, outcome: "allowed" });
       // Its own run: the person's OAuth MCP run is not tainted by the Ask.
       const { rows: taint } = await pool.query("SELECT DISTINCT run_key FROM egress_taint WHERE org_id = $1", [f.org]);
-      expect(taint.map((t) => t.run_key)).toEqual([`ask:${f.member.userId}`]);
+      expect(taint.map((t) => t.run_key)).toEqual([`ask:${f.org}:${f.member.userId}`]);
     });
   });
 
@@ -613,6 +614,95 @@ describe("web Ask", () => {
       expect(inside.body.suggestions).toHaveLength(1);
     });
 
+    it("no proposed suggestions: no taint check, no refused write row", async () => {
+      const f = await fixture();
+      await managedHr(f);
+      const res = await ask(f.member, f.org, { question: "launch budget for hiring", vaultId: f.vault, docId: f.plan });
+      expect(res.status, res.text).toBe(200);
+      expect(fake.sent()).toContain("okapi-seven");
+      expect(res.body.suggestions).toEqual([]);
+      expect(res.body.suggestionsWithheld).toBeUndefined();
+      const { rows } = await pool.query("SELECT 1 FROM egress_audit WHERE org_id = $1 AND action = 'write'", [f.org]);
+      expect(rows).toHaveLength(0);
+    });
+
+    it("the Ask's taint is per org: an ask in one org does not withhold suggestions in another", async () => {
+      const a = await fixture();
+      const b = await fixture();
+      await seedMember(b.org, a.member.userId, "member");
+      await managedHr(a);
+      expect((await ask(a.member, a.org, { question: "summarize", vaultId: a.vault, docId: a.hr })).status).toBe(200);
+      fake.reply = () => ({
+        answer: "ok",
+        cited: ["S1"],
+        suggestions: [{ description: "x", type: "replace", target: "forty thousand", text: "fifty thousand" }],
+      });
+      const res = await direct({ member: a.member, org: b.org }, {
+        question: "Change the budget",
+        vaultId: b.vault,
+        docId: b.plan,
+      }, { searchNotes: async () => [] });
+      expect(res.suggestionsWithheld).toBeUndefined();
+      expect(res.suggestions).toHaveLength(1);
+      const { rows } = await pool.query("SELECT managed_folder_ids FROM egress_audit WHERE org_id = $1", [b.org]);
+      expect(JSON.stringify(rows)).not.toContain(a.hrFolder);
+      // Same org, same person: still tainted.
+      const same = await direct(a, { question: "Change it", vaultId: a.vault, docId: a.plan }, { searchNotes: async () => [] });
+      expect(same.suggestionsWithheld).toBe("managed_taint");
+    });
+
+    it("suggestions are validated together, in order, like one edit_note call", async () => {
+      const f = await fixture();
+      fake.reply = () => ({
+        answer: "ok",
+        cited: ["S1"],
+        suggestions: [
+          { description: "Rewrite the sentence", type: "replace", target: "The launch budget is forty thousand.", text: "The launch budget is fifty thousand." },
+          // Overlaps the paragraph edit: its anchor is gone once that one applies.
+          { description: "Change the figure", type: "replace", target: "forty thousand", text: "sixty thousand" },
+          // Anchored on the text the first edit wrote: valid after it.
+          { description: "Mark approved", type: "insert_after", target: "fifty thousand", text: " (approved)" },
+        ],
+      });
+      const res = await ask(f.member, f.org, { question: "Rewrite the budget line", vaultId: f.vault, docId: f.plan });
+      expect(res.status, res.text).toBe(200);
+      expect(res.body.suggestions.map((s: any) => s.description)).toEqual(["Rewrite the sentence", "Mark approved"]);
+      const memberToken = (await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "m")).token;
+      const applied = await call(memberToken, "edit_note", {
+        docId: f.plan,
+        edits: res.body.suggestions.map((s: any) => s.edit),
+        expectedRevision: res.body.suggestions[0].revision,
+      });
+      expect(applied.isError, applied.text).toBe(false);
+      expect(await writer.readContent(f.vault, f.plan)).toBe("# Plan\n\nThe launch budget is fifty thousand (approved).\n");
+    });
+
+    it("never sends text from someone else's personal space", async () => {
+      const f = await fixture();
+      const space = await ensurePersonalSpace(f.vault, f.org, f.member.userId);
+      expect(space.ok).toBe(true);
+      if (!space.ok) return;
+      const memberToken = (await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "m")).token;
+      const mine = await call(memberToken, "create_note", {
+        vaultId: f.vault,
+        relPath: `${space.path}/Diary.md`,
+        content: "# Diary\n\nThe launch budget I think is pangolin-three.\n",
+      });
+      expect(mine.isError, mine.text).toBe(false);
+      // Its owner's Ask reads it (control).
+      expect((await ask(f.member, f.org, { question: "launch budget", vaultId: f.vault })).status).toBe(200);
+      expect(fake.sent()).toContain("pangolin-three");
+      // The vault OWNER's Ask does not, by search or by naming it.
+      fake.requests = [];
+      const res = await ask(f.owner, f.org, { question: "launch budget pangolin", vaultId: f.vault });
+      expect(res.status, res.text).toBe(200);
+      expect(fake.sent()).not.toContain("pangolin-three");
+      expect(res.body.citations.map((c: any) => c.docId)).not.toContain(mine.data.docId);
+      const named = await ask(f.owner, f.org, { question: "x", vaultId: f.vault, docId: mine.data.docId });
+      expect(named.status).toBe(403);
+      expect(fake.sent()).not.toContain("pangolin-three");
+    });
+
     it("an earlier ask's managed read still taints this run (history can carry it)", async () => {
       const f = await fixture();
       await managedHr(f);
@@ -720,9 +810,15 @@ describe("web Ask", () => {
       expect(fake.sent()).not.toContain("stale-walrus");
       expect(res.body.suggestions).toEqual([]);
       expect(res.body.suggestionsWithheld).toBe("open_note_served_approved_text");
-      // The selection is checked against the LIVE text, even here.
+      // The selection is checked against the SERVED (approved) text here: a selection of
+      // the unapproved live text is refused, and nothing reaches the model.
+      expect(fake.requests).toHaveLength(1);
+      expect(lastMsg()).toMatch(/<selection-[0-9a-f]+>\nlaunch budget\n<\/selection-/);
       const live = await ask(f.member, f.org, { question: "x", vaultId: f.vault, docId: f.plan, selection: "stale-walrus" });
-      expect(live.status, live.text).toBe(200);
+      expect(live.status).toBe(400);
+      expect(live.body.error).toBe("selection_not_in_note");
+      expect(fake.requests).toHaveLength(1);
+      expect(fake.sent()).not.toContain("stale-walrus");
     });
 
     it("a selection must be text from the open note", async () => {
