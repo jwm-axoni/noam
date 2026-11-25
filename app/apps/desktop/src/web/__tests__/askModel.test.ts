@@ -98,6 +98,10 @@ describe("historyFor", () => {
     expect(h[h.length - 1]).toEqual({ role: "assistant", content: "a8" });
     expect(h.some((t) => t.content === "q3")).toBe(false);
   });
+  it("skips a blank answer, which the server would refuse as history", () => {
+    const blank: AskTurn = { id: 1, question: "q", state: "answered", reply: { answer: "  ", model: "m", citations: [] } };
+    expect(historyFor([blank])).toEqual([]);
+  });
   it("cuts a long answer to the server's per-turn limit", () => {
     const long: AskTurn = { id: 1, question: "q", state: "answered", reply: { answer: "x".repeat(5000), model: "m", citations: [] } };
     expect(historyFor([long])[1].content).toHaveLength(4000);
