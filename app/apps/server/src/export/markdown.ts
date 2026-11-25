@@ -9,22 +9,23 @@ import { stampLine, stampParts, type ExportStamp } from "./stamp.js";
  * place in it), so the folder opens correctly in any Markdown editor.
  */
 
-/** Byte offset just past a leading `---` frontmatter block, else 0. */
+/** Offset just past a leading `---` frontmatter block (LF or CRLF), else 0. */
 function frontmatterEnd(md: string): number {
-  if (!md.startsWith("---\n")) return 0;
-  const end = md.indexOf("\n---", 3);
-  if (end === -1) return 0;
-  const after = md.indexOf("\n", end + 1);
-  return after === -1 ? md.length : after + 1;
+  const open = /^---\r?\n/.exec(md);
+  if (!open) return 0;
+  const close = /\r?\n---[ \t]*(\r?\n|$)/.exec(md.slice(open[0].length - 1));
+  if (!close) return 0;
+  return open[0].length - 1 + close.index + close[0].length;
 }
 
 export function stampMarkdown(md: string, stamp: ExportStamp | null): string {
   if (!stamp) return md;
   const at = frontmatterEnd(md);
   const { lead, rest } = stampParts(stamp);
-  const line = `> **${lead}**${rest}. ${stamp.exported}.\n\n`;
+  const eol = /\r\n/.test(md.slice(0, at || md.length)) ? "\r\n" : "\n";
+  const line = `> **${lead}**${rest}. ${stamp.exported}.${eol}${eol}`;
   const head = md.slice(0, at);
-  const sep = head !== "" && !head.endsWith("\n") ? "\n" : "";
+  const sep = head !== "" && !head.endsWith("\n") ? eol : "";
   return head + sep + line + md.slice(at);
 }
 

@@ -90,6 +90,10 @@ describe("markdown export", () => {
       "---\na: 1\n---\n> **Approved** by Dana Ruiz on Mar 8, 2026. Exported from Noam on Nov 25, 2026 by Sam Owner.\n\nBody",
     );
     expect(stampMarkdown("Body", approved).startsWith("> **Approved** by")).toBe(true);
+    // CRLF frontmatter stays first, and the stamp follows its line endings.
+    const crlf = stampMarkdown("---\r\na: 1\r\n---\r\nBody", approved);
+    expect(crlf.startsWith("---\r\na: 1\r\n---\r\n> **Approved**")).toBe(true);
+    expect(crlf.endsWith(".\r\n\r\nBody")).toBe(true);
     expect(stampLine({ ...approved, status: "unverified", label: "Not verified", detail: "Never reviewed" })).toBe(
       "Not verified · Never reviewed. Exported from Noam on Nov 25, 2026 by Sam Owner.",
     );
