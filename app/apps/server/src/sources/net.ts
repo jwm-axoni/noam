@@ -133,6 +133,33 @@ export async function assertPublicHost(host: string, lookup: LookupFn, allowPriv
   }
 }
 
+/**
+ * Read a response body, at most `max` bytes. Streams it and cancels the
+ * reader the moment the total passes `max`, so a source that sends far more
+ * than the cap (or never stops) costs at most `max` + one chunk of memory.
+ */
+export async function readCapped(res: Response, max: number): Promise<Buffer> {
+  if (!res.body) return Buffer.alloc(0);
+  const reader = res.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) {
+        await reader.cancel().catch(() => {});
+        throw new SourceError(502, "upstream_too_large", "The source's answer is too large");
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks, total);
+}
+
 export interface GuardedFetchOptions {
   origin: string;
   headers?: Record<string, string>;
@@ -175,8 +202,7 @@ export async function guardedGetJson(url: string, env: { fetch: typeof fetch; lo
   const max = opts.maxBytes ?? 32 * 1024 * 1024;
   const declared = Number(res.headers.get("content-length") ?? "0");
   if (declared > max) throw new SourceError(502, "upstream_too_large", "The source's answer is too large");
-  const buf = Buffer.from(await res.arrayBuffer());
-  if (buf.length > max) throw new SourceError(502, "upstream_too_large", "The source's answer is too large");
+  const buf = await readCapped(res, max);
   try {
     return JSON.parse(buf.toString("utf8"));
   } catch {

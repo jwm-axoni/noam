@@ -956,13 +956,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `html.ts` is linear on hostile input (depth cap 128, stack with per-name open counts, tag-scan cap). `html.ts` + `markdown.ts`
   convert storage/HTML (headings, lists, task lists, GFM tables, code macros → fences, info/note/tip/
   warning/panel/expand → callouts; links to imported pages → `[[wikilinks]]`; any other macro → ONE short
-  callout naming it, never raw XML; attachments/images are NOT imported yet — a placeholder plus a
+  callout naming it, never raw XML; fences sized by ONE linear scan for the longest backtick run; tables
+capped at 64 columns / 2000 rows / 1M chars and a page at 4M chars, each cut with a marker and a gap;
+lists and quotes stop indenting past 16 levels; wikilinks name the target's vault PATH, so a same-named
+note elsewhere cannot capture them; attachments/images are NOT imported yet — a placeholder plus a
   `gaps` count in the run report). `runner.ts runSource`: per-source session advisory lock (409
   `run_in_progress`), writes AS the source's creator (still owner/admin; `canCreateIn` on the target AND
   on every destination folder, existing or newly created — a refused one skips its notes, reported; a
   move also runs `managedMoveCheck`; each update `canEditDoc`; notes and folders get `created_by`). A new
   note's row and its `source_items` mapping commit together before the content write, so a failed write
-  is retried into the same doc, through `createDocWriter` (`editContent`,
+  is retried into the same doc, and that first write fills the note only while it is still empty (a
+  person who typed into it first gets a reported conflict), through `createDocWriter` (`editContent`,
   one minimal span, `durable`), then one `registry-changed`. `source_items` maps upstream id → `doc_id`,
   so a re-run updates the SAME note: unchanged `content_hash` writes nothing; a note is moved only when
   upstream asks for a different place than last time (`planned_path`), never back from where a person
@@ -974,7 +978,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   Needs review). `net.ts` is the SSRF guard: https only, no URL credentials, requests stay on the
   configured origin (an off-origin pagination link is refused), every resolved address must be public
   (private/loopback/link-local/CGNAT/ULA/mapped refused unless `SOURCES_ALLOW_PRIVATE_NETWORKS`, which also lifts the port-443-only rule),
-  redirects are never followed, responses are time-boxed and capped; known gap: DNS rebinding between
+  redirects are never followed, responses are time-boxed and size-capped while STREAMING (`readCapped`
+  cancels the reader past the cap); known gap: DNS rebinding between
   the check and `fetch`. Secrets are AES-256-GCM in `sources.secret_enc` (HKDF of `SOURCES_SECRET_KEY`,
   else `JWT_SECRET`; `secrets.ts`) and no response carries them (`sourceView` → `hasSecret`). Routes
   (org owner/admin; member 403, non-member 404): `GET /api/sources/providers`, `POST/GET /api/sources`

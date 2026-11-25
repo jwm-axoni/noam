@@ -1,7 +1,8 @@
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { htmlToMarkdown, type ConvertContext } from "../src/sources/markdown.js";
-import { isPrivateAddress, parseBaseUrl } from "../src/sources/net.js";
+import { guardedGetJson, isPrivateAddress, parseBaseUrl } from "../src/sources/net.js";
+import { TABLE_MAX_CHARS } from "../src/sources/markdown.js";
 import { confluenceCloud, confluenceExport, parseExport } from "../src/sources/providers/confluence.js";
 import { readZip } from "../src/sources/zip.js";
 import { stemOf, minimalOps } from "../src/sources/runner.js";
@@ -106,6 +107,36 @@ describe("parser stays linear on hostile input", () => {
     const src = '<a href="'.repeat(50_000) + "< ".repeat(100_000) + "</x".repeat(50_000) + "<!x".repeat(50_000);
     expect(time(() => htmlToMarkdown(src, ctx()))).toBeLessThan(1000);
   });
+  it("2 MB of backtick runs in code blocks and inline code (linear fence choice)", () => {
+    let runs = "";
+    for (let k = 1; runs.length < 2_000_000; k = (k % 400) + 1) runs += "`".repeat(k) + " ";
+    const src = `<pre>${runs}</pre><p><code>${runs.slice(0, 500_000)}</code></p>`;
+    let md = "";
+    expect(time(() => (md = htmlToMarkdown(src, ctx())))).toBeLessThan(1000);
+    expect(md.startsWith("`".repeat(401) + "\n")).toBe(true);
+  });
+  it("tables cannot amplify: columns, rows and size are capped", () => {
+    const wide = "<tr>" + "<td>c</td>".repeat(200) + "</tr>";
+    const spans = '<tr><td colspan="50">x</td></tr>'.repeat(800);
+    const small = `<table>${wide}${spans}</table>`;
+    expect(small.length).toBeLessThan(30_000);
+    const c = ctx();
+    const md = htmlToMarkdown(small, c);
+    expect(md.length).toBeLessThan(TABLE_MAX_CHARS + 1000);
+    expect(md.split("\n")[0].split(" | ").length).toBeLessThanOrEqual(64);
+    expect(c.gaps.get("table_truncated")).toBe(1);
+    const big = `<table>${wide}${'<tr><td colspan="999">x</td></tr>'.repeat(60_000)}</table>`;
+    let out = "";
+    expect(time(() => (out = htmlToMarkdown(big, ctx())))).toBeLessThan(2000);
+    expect(out.length).toBeLessThan(TABLE_MAX_CHARS + 1000);
+    expect(out).toContain("table truncated");
+  });
+  it("deep lists stop re-indenting past 16 levels", () => {
+    const src = "<ul><li>x".repeat(60) + "leaf";
+    const md = htmlToMarkdown(src, ctx());
+    const leaf = md.split("\n").find((l) => l.includes("leaf"))!;
+    expect(leaf.length - leaf.trimStart().length).toBeLessThanOrEqual(2 * 17);
+  });
   it("very deep nesting converts without a stack overflow", () => {
     const src = "<blockquote><ul><li>".repeat(50_000) + "deep";
     let md = "";
@@ -165,6 +196,33 @@ describe("SSRF guard", () => {
     const ok = await confluenceCloud.validateConfig(body, null, { ...env, allowPrivateNetworks: true });
     expect(ok.config).toEqual({ baseUrl: "https://wiki.example.com", spaceKey: "ENG", email: "a@example.com" });
     expect(ok.secret).toBe("test-token");
+  });
+});
+
+describe("bounded upstream reads", () => {
+  it("cancels a body that passes the cap instead of buffering it", async () => {
+    let pulled = 0;
+    let cancelled = false;
+    const chunk = new Uint8Array(64 * 1024).fill(32);
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        pulled++;
+        controller.enqueue(chunk);
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    const env = {
+      fetch: (async () => new Response(endless, { status: 200 })) as typeof fetch,
+      lookup: async () => [{ address: "93.184.216.34", family: 4 }],
+      allowPrivateNetworks: false,
+    };
+    await expect(
+      guardedGetJson("https://wiki.example.com/wiki/api/v2/x", env, { origin: "https://wiki.example.com", maxBytes: 1024 * 1024 }),
+    ).rejects.toMatchObject({ code: "upstream_too_large" });
+    expect(cancelled).toBe(true);
+    expect(pulled).toBeLessThan(40); // ~17 chunks to pass 1 MB, never the whole stream
   });
 });
 

@@ -471,9 +471,12 @@ async function execute(
   // ── links ──
   const stemById = new Map<string, string>();
   const stemByTitle = new Map<string, string>();
+  // Link targets are vault-relative PATHS (without `.md`), never bare
+  // basenames: another note of the same name anywhere in the vault would
+  // otherwise win the link (resolution is path, then basename, then title).
   for (const p of placements) {
     if (!p.final) continue;
-    const stem = basename(p.final).replace(/\.md$/, "");
+    const stem = p.final.replace(/\.md$/, "");
     stemById.set(p.item.externalId, stem);
     const key = p.item.title.trim().toLowerCase();
     if (!stemByTitle.has(key)) stemByTitle.set(key, stem);
@@ -520,6 +523,9 @@ async function execute(
                 id: docId,
                 sourceFolderId: note.folder_id,
                 destFolderId,
+                // The creator is checked to be owner/admin at the start of every
+                // run, so this audits and never refuses today (the refusal
+                // branch is unreachable while that holds; a known gap).
                 isAdmin: true,
               })
             : { allowed: false as const, reason: "unknown_note" };
@@ -610,13 +616,25 @@ async function execute(
         client.release();
       }
       structural = true;
-      const res = await deps.docWriter.editContent(
-        source.vault_id,
-        docId,
-        (current) => minimalOps(current, body),
-        actor,
-        { durable: true },
-      );
+      let res: { revision: string };
+      try {
+        res = await deps.docWriter.editContent(
+          source.vault_id,
+          docId,
+          (current) => {
+            // The note is visible from the commit above; someone may already
+            // have typed into it. Only a still-empty note is filled.
+            if (revisionOf(current) !== EMPTY_REVISION) throw new LockedEdit();
+            return minimalOps(current, body);
+          },
+          actor,
+          { durable: true },
+        );
+      } catch (err) {
+        if (!(err instanceof LockedEdit)) throw err;
+        conflict(it, docId, "edited_in_noam");
+        return;
+      }
       await pool.query(
         `UPDATE source_items SET content_hash = $3, last_revision = $4, last_synced_at = now()
           WHERE source_id = $1 AND external_id = $2`,
@@ -650,8 +668,12 @@ async function execute(
         if (!(await canEditDoc(creator, g.doc_id))) reason = "no_write_access";
         else {
           // The untouched check and the soft delete run under the doc
-          // writer's per-doc lock, like the conflict check of an update: no
-          // writer edit can land between them.
+          // writer's per-doc lock, like the conflict check of an update, so no
+          // other DOC-WRITER edit (MCP, factories, another run on this
+          // process) lands between them. A live Hocuspocus edit does not take
+          // that lock: one typed in the instant between the check and the
+          // UPDATE can still be soft-deleted with the note (recoverable; a
+          // known gap).
           let deleted = false;
           try {
             await deps.docWriter.editContent(

@@ -88,18 +88,29 @@ function wrap(inner: string, mark: string): string {
   return `${m[1]}${mark}${m[2]}${mark}${m[3]}`;
 }
 
+/** Length of the longest run of backticks in `s` (one linear pass). */
+export function longestBacktickRun(s: string): number {
+  let best = 0;
+  let run = 0;
+  for (let i = 0; i < s.length; i++) {
+    if (s.charCodeAt(i) === 96) {
+      run++;
+      if (run > best) best = run;
+    } else run = 0;
+  }
+  return best;
+}
+
 function codeSpan(text: string): string {
   const t = text.replace(/\s+/g, " ");
   if (!t.trim()) return t;
-  let ticks = "`";
-  while (t.includes(ticks)) ticks += "`";
+  const ticks = "`".repeat(longestBacktickRun(t) + 1);
   const pad = t.startsWith("`") || t.endsWith("`") ? " " : "";
   return `${ticks}${pad}${t}${pad}${ticks}`;
 }
 
 function fence(body: string, lang: string): string {
-  let f = "```";
-  while (body.includes(f)) f += "`";
+  const f = "`".repeat(Math.max(3, longestBacktickRun(body) + 1));
   const clean = body.replace(/^\n+/, "").replace(/\s+$/, "");
   return `${f}${lang.replace(/[^A-Za-z0-9_+#.-]/g, "")}\n${clean}\n${f}`;
 }
@@ -293,7 +304,24 @@ function renderBlocks(nodes: HtmlNode[], ctx: ConvertContext): string[] {
   return out;
 }
 
+/**
+ * Lists and quotes deeper than this stop adding indentation: every level
+ * re-pads all lines below it, so unbounded nesting would multiply the output
+ * by its depth. Rendering is synchronous, so a module counter is safe.
+ */
+export const MAX_VISUAL_NESTING = 16;
+let nesting = 0;
+function nested<T>(fn: () => T): T {
+  nesting++;
+  try {
+    return fn();
+  } finally {
+    nesting--;
+  }
+}
+
 function quote(lines: string, prefix = "> "): string {
+  if (nesting > MAX_VISUAL_NESTING) return lines;
   return lines
     .split("\n")
     .map((l) => (l ? `${prefix}${l}` : prefix.trimEnd()))
@@ -315,7 +343,7 @@ function renderBlock(e: HtmlElement, ctx: ConvertContext): string[] {
     case "pre":
       return [fence(textContent(e), "")];
     case "blockquote":
-      return [quote(renderBlocks(e.children, ctx).join("\n\n"))];
+      return [quote(nested(() => renderBlocks(e.children, ctx).join("\n\n")))];
     case "hr":
       return ["---"];
     case "table":
@@ -337,17 +365,27 @@ function renderList(e: HtmlElement, ordered: boolean, ctx: ConvertContext): stri
   const items: string[] = [];
   let idx = 0;
   for (const c of e.children) {
-    if (c.type !== "element") continue;
+    if (c.type !== "element") {
+      // Stray text directly in a list (malformed HTML, or past the parser's
+      // nesting cap): keep it as an item rather than dropping it.
+      const t = cleanInline(inline(c, ctx));
+      if (t) {
+        items.push((ordered ? `${start + idx}. ` : "- ") + t);
+        idx++;
+      }
+      continue;
+    }
     const marker = ordered ? `${start + idx}. ` : "- ";
-    const blocks = c.name === "li" ? renderBlocks(c.children, ctx) : renderBlock(c, ctx);
+    const blocks = nested(() => (c.name === "li" ? renderBlocks(c.children, ctx) : renderBlock(c, ctx)));
+    const flat = nesting >= MAX_VISUAL_NESTING;
     if (c.name !== "li" && (c.name === "ul" || c.name === "ol") && items.length) {
       // A list nested directly in a list (no <li>): attach to the previous item.
-      const pad = " ".repeat(ordered ? `${start + idx - 1}. `.length : 2);
+      const pad = flat ? "" : " ".repeat(ordered ? `${start + idx - 1}. `.length : 2);
       items[items.length - 1] += "\n" + blocks.join("\n").split("\n").map((l) => pad + l).join("\n");
       continue;
     }
     const body = blocks.join("\n") || "";
-    const pad = " ".repeat(marker.length);
+    const pad = flat ? "" : " ".repeat(marker.length);
     const lines = body.split("\n");
     items.push(marker + lines[0] + lines.slice(1).map((l) => "\n" + (l ? pad + l : "")).join(""));
     idx++;
@@ -375,11 +413,41 @@ function tableRows(e: HtmlElement): HtmlElement[] {
   return rows;
 }
 
+/** Table bounds: a colspan or a ragged row can no longer multiply the output. */
+export const TABLE_MAX_COLUMNS = 64;
+export const TABLE_MAX_ROWS = 2000;
+export const TABLE_MAX_CHARS = 1_000_000;
+
+/** Text sitting directly in a table, its sections or rows (malformed HTML): kept, after the table. */
+function strayTableText(e: HtmlElement, ctx: ConvertContext): string {
+  const parts: string[] = [];
+  const walk = (n: HtmlElement) => {
+    for (const c of n.children) {
+      if (c.type === "text") parts.push(inline(c, ctx));
+      else if (["thead", "tbody", "tfoot", "tr"].includes(c.name)) walk(c);
+    }
+  };
+  walk(e);
+  return cleanInline(parts.join(" "));
+}
+
 function renderTable(e: HtmlElement, ctx: ConvertContext): string {
-  const rows = tableRows(e).map((tr) => {
+  const stray = strayTableText(e, ctx);
+  const table = renderTableRows(e, ctx);
+  return [table, stray].filter(Boolean).join("\n\n");
+}
+
+function renderTableRows(e: HtmlElement, ctx: ConvertContext): string {
+  const all = tableRows(e);
+  let droppedCols = false;
+  const rows = all.slice(0, TABLE_MAX_ROWS).map((tr) => {
     const cells: string[] = [];
     for (const td of childElements(tr)) {
       if (td.name !== "td" && td.name !== "th") continue;
+      if (cells.length >= TABLE_MAX_COLUMNS) {
+        droppedCols = true;
+        break;
+      }
       const text = renderBlocks(td.children, ctx)
         .join("\n")
         .replace(/\|/g, "\\|")
@@ -388,15 +456,31 @@ function renderTable(e: HtmlElement, ctx: ConvertContext): string {
         .filter(Boolean)
         .join(" <br> ");
       cells.push(text);
-      const span = Math.min(Number.parseInt(td.attrs.colspan ?? "1", 10) || 1, 50);
+      const span = Math.min(Number.parseInt(td.attrs.colspan ?? "1", 10) || 1, TABLE_MAX_COLUMNS - cells.length + 1);
       for (let k = 1; k < span; k++) cells.push("");
     }
     return cells;
   });
   if (!rows.length) return "";
-  const width = Math.max(1, ...rows.map((r) => r.length));
+  let width = 1;
+  for (const r of rows) if (r.length > width) width = r.length;
   const line = (r: string[]) => `| ${Array.from({ length: width }, (_, i) => r[i] ?? "").join(" | ")} |`;
-  return [line(rows[0]), `| ${Array(width).fill("---").join(" | ")} |`, ...rows.slice(1).map(line)].join("\n");
+  const out = [line(rows[0]), `| ${Array(width).fill("---").join(" | ")} |`];
+  let size = out[0].length + out[1].length;
+  let kept = 1;
+  for (const r of rows.slice(1)) {
+    const l = line(r);
+    if (size + l.length + 1 > TABLE_MAX_CHARS) break;
+    out.push(l);
+    size += l.length + 1;
+    kept++;
+  }
+  const droppedRows = all.length - kept;
+  if (droppedRows > 0 || droppedCols) {
+    gap(ctx, "table_truncated");
+    out.push("", `*(table truncated: ${droppedRows > 0 ? `${droppedRows} more rows` : "extra columns"} not imported)*`);
+  }
+  return out.join("\n");
 }
 
 function renderMacro(e: HtmlElement, ctx: ConvertContext): string[] {
@@ -411,7 +495,7 @@ function renderMacro(e: HtmlElement, ctx: ConvertContext): string[] {
     const kind = name === "expand" ? "note" : CALLOUTS[name];
     const title = macroParam(e, "title") ?? "";
     const head = `[!${kind}]${name === "expand" ? "-" : ""}${title ? " " + escapeText(title) : ""}`;
-    const inner = body ? renderBlocks(body.children, ctx).join("\n\n") : "";
+    const inner = body ? nested(() => renderBlocks(body.children, ctx).join("\n\n")) : "";
     return [quote(inner ? `${head}\n${inner}` : head)];
   }
   if (INLINE_MACROS.has(name)) return [cleanInline(inlineMacro(e, ctx))];
@@ -425,9 +509,16 @@ export function htmlToMarkdown(src: string, ctx: ConvertContext): string {
   return nodesToMarkdown(parseHtml(src).children, ctx);
 }
 
+/** Longest Markdown one page may become; the rest is cut with a marker. */
+export const MAX_MARKDOWN_CHARS = 4_000_000;
+
 export function nodesToMarkdown(nodes: HtmlNode[], ctx: ConvertContext): string {
-  const md = renderBlocks(nodes, ctx)
-    .join("\n\n")
+  let joined = renderBlocks(nodes, ctx).join("\n\n");
+  if (joined.length > MAX_MARKDOWN_CHARS) {
+    gap(ctx, "page_truncated");
+    joined = joined.slice(0, MAX_MARKDOWN_CHARS) + "\n\n*(page truncated: the rest was not imported)*";
+  }
+  const md = joined
     .replace(/[ \t]+$/gm, "")
     .replace(/\n{3,}/g, "\n\n")
     .trim();

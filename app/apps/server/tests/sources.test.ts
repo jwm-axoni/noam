@@ -5,6 +5,7 @@ import { createApp } from "../src/http/app.js";
 import { createDocWriter } from "../src/mcp/doc-writer.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
 import { lockKey } from "../src/sources/runner.js";
+import { revisionOf } from "../src/mcp/doc-writer.js";
 import { runSourcesTick } from "../src/sources/store.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
@@ -254,8 +255,8 @@ describe("Confluence Cloud import", () => {
     expect(text.startsWith(
       `---\nsource: "confluence"\nsource_id: "100"\nsource_url: "${BASE}/wiki/spaces/ENG/pages/100"\n---\n`,
     )).toBe(true);
-    expect(text).toContain("[[Onboarding|our onboarding guide]]");
-    expect(text).toContain("[[Release Process]]");
+    expect(text).toContain("[[Imports/Engineering Handbook/Onboarding|our onboarding guide]]");
+    expect(text).toContain("[[Imports/Release Process|Release Process]]");
     expect(text).not.toMatch(/<\/?(ac|ri):/);
 
     // Draft: no approval row, so the Needs review flow sees it as unapproved.
@@ -300,7 +301,7 @@ describe("Confluence Cloud import", () => {
     expect(text).toContain("Releases go out on *Thursdays*.");
     // The handbook's link follows the rename.
     const handbook = (await notesIn(f.vault)).find((n) => n.rel_path === "Imports/Engineering Handbook.md")!;
-    expect(await docWriter.readContent(f.vault, handbook.id)).toContain("[[Release Checklist]]");
+    expect(await docWriter.readContent(f.vault, handbook.id)).toContain("[[Imports/Release Checklist|Release Checklist]]");
   });
 
   it("never moves a note back from where a person put it, and never overwrites a note edited in Noam", async () => {
@@ -322,7 +323,7 @@ describe("Confluence Cloud import", () => {
     const after = (await notesIn(f.vault)).find((n) => n.id === release.id)!;
     expect(after.rel_path).toBe("Imports/Moved by hand.md");
     const handbook = (await notesIn(f.vault)).find((n) => n.rel_path === "Imports/Engineering Handbook.md")!;
-    expect(await docWriter.readContent(f.vault, handbook.id)).toContain("[[Moved by hand|Release Process]]");
+    expect(await docWriter.readContent(f.vault, handbook.id)).toContain("[[Imports/Moved by hand|Release Process]]");
   });
 
   it("reports a page deleted upstream and keeps the note, unless deleteMissing is on", async () => {
@@ -453,7 +454,7 @@ describe("Confluence export upload", () => {
     const handbook = notes[0];
     const text = await docWriter.readContent(f.vault, handbook.id);
     expect(text).toContain('source: "confluence_export"');
-    expect(text).toContain("[[Onboarding]]");
+    expect(text).toContain("[[Imports/Engineering Handbook/Onboarding|Onboarding]]");
     expect(text).not.toContain("source_url");
 
     const again = await http(f.owner, "POST", `/sources/${id}/upload`, undefined, sampleExportZip());
@@ -555,7 +556,7 @@ describe("fix round 1: token binding, destination gates, crash safety", () => {
       expect(rows).toEqual([]);
       // The handbook's link to a refused page is plain text, not a dangling wikilink.
       const handbook = (await byPath(f.vault, "Imports/Engineering Handbook.md"))!;
-      expect(await docWriter.readContent(f.vault, handbook.id)).not.toContain("[[Onboarding");
+      expect(await docWriter.readContent(f.vault, handbook.id)).not.toMatch(/\[\[[^\]]*Onboarding/);
     });
   }
 
@@ -730,5 +731,86 @@ describe("fix round 1: token binding, destination gates, crash safety", () => {
     expect(rows).toEqual([]);
     expect((await notesIn(f.vault)).find((n) => n.id === release.id)!.rel_path).toBe("Imports/Release Process.md");
     expect((await byPath(f.vault, "Imports/Private Corner.md"))).toBeDefined();
+  });
+});
+
+describe("fix round 2", () => {
+  async function createAndRun(f: Awaited<ReturnType<typeof fixture>>) {
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
+    const id = created.body.source.id as string;
+    const run = await http(f.owner, "POST", `/sources/${id}/run`);
+    return { id, run: run.body.run };
+  }
+  const byPath = async (vault: string, path: string) => (await notesIn(vault)).find((n) => n.rel_path === path);
+
+  it("never clobbers a human edit made between the note's commit and its first content write", async () => {
+    const f = await fixture();
+    const typing: DocWriter = {
+      ...docWriter,
+      async editContent(vaultId, docId, plan, actor, opts) {
+        const { rows } = await pool.query("SELECT rel_path FROM notes WHERE id = $1", [docId]);
+        if (rows[0]?.rel_path === "Imports/Release Process.md" && (await docWriter.readContent(vaultId, docId)) === "") {
+          await docWriter.appendContent(vaultId, docId, "typed by a person\n", { userId: f.member.userId });
+        }
+        return docWriter.editContent(vaultId, docId, plan, actor, opts);
+      },
+    };
+    const typingApp = createApp(
+      recordingAppDeps({ docWriter: typing, sources: { fetch: fake.fetch, lookup: publicLookup } }).deps,
+    );
+    const call = async (method: string, path: string, body?: unknown) =>
+      (await (
+        await typingApp.fetch(
+          new Request(`http://local/api${path}`, {
+            method,
+            headers: { authorization: `Bearer ${f.owner.token}`, "content-type": "application/json" },
+            ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+          }),
+        )
+      ).json()) as any;
+    const created = await call("POST", "/sources", cloudBody(f.vault, f.imports));
+    const run = (await call("POST", `/sources/${created.source.id}/run`)).run;
+    expect(run.counts).toMatchObject({ created: 3, conflicts: 1 });
+    expect(run.report.conflicts).toEqual([expect.objectContaining({ externalId: "400", reason: "edited_in_noam" })]);
+    const release = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    const text = await docWriter.readContent(f.vault, release.id);
+    expect(text).toBe("typed by a person\n");
+  });
+
+  it("a crash after the write and before the bookkeeping does not leave a permanent conflict", async () => {
+    const f = await fixture();
+    const { id } = await createAndRun(f);
+    const release = (await byPath(f.vault, "Imports/Release Process.md"))!;
+    // As if the process died after the content write: the mapping still says "empty, not written".
+    await pool.query(
+      "UPDATE source_items SET content_hash = '', last_revision = $2 WHERE doc_id = $1",
+      [release.id, revisionOf("")],
+    );
+    const r = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(r.body.run.counts.conflicts).toBe(0);
+    const text = await docWriter.readContent(f.vault, release.id);
+    const { rows } = await pool.query("SELECT last_revision FROM source_items WHERE doc_id = $1", [release.id]);
+    expect(rows[0].last_revision).toBe(revisionOf(text));
+    const again = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(again.body.run.counts).toMatchObject({ unchanged: 4, conflicts: 0, updated: 0 });
+  });
+
+  it("skips a page over the 8 MB body cap without creating a note", async () => {
+    const f = await fixture();
+    fake.pages[3] = { ...fake.pages[3], body: "<p>" + "x".repeat(8 * 1024 * 1024) + "</p>" };
+    const { run } = await createAndRun(f);
+    expect(run).toMatchObject({ status: "partial", counts: { created: 3, failed: 1 } });
+    expect(run.report.failures).toEqual([expect.objectContaining({ externalId: "400", reason: "page_too_large" })]);
+    expect(await byPath(f.vault, "Imports/Release Process.md")).toBeUndefined();
+  });
+
+  it("links by vault path, so a same-named note elsewhere cannot capture the link", async () => {
+    const f = await fixture();
+    await seedNote(f.vault, null, "Onboarding.md", f.member.userId);
+    await createAndRun(f);
+    const handbook = (await byPath(f.vault, "Imports/Engineering Handbook.md"))!;
+    const text = await docWriter.readContent(f.vault, handbook.id);
+    expect(text).toContain("[[Imports/Engineering Handbook/Onboarding|our onboarding guide]]");
+    expect(text).not.toMatch(/\[\[Onboarding[|\]]/);
   });
 });

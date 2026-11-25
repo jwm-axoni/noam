@@ -82,7 +82,7 @@ function parseAttrs(src: string): Record<string, string> {
 }
 
 /** Deepest element nesting kept; deeper elements attach to the deepest open one. */
-export const MAX_HTML_DEPTH = 128;
+export const MAX_HTML_DEPTH = 64;
 /** Longest start tag looked for; past it the `<` is text (no quadratic quote scans). */
 const MAX_TAG_LENGTH = 8192;
 const RAW_END: Record<string, RegExp> = {
@@ -228,6 +228,10 @@ export function parseHtml(src: string): HtmlElement {
       continue;
     }
 
+    // Past the nesting cap a non-void start tag is ignored (its text still
+    // lands in the deepest open element), and so are its implied ends.
+    if (stack.length >= MAX_HTML_DEPTH && !selfClosing && !VOID.has(name)) continue;
+
     // Implied end tags.
     if (BLOCKS_CLOSING_P.has(name)) {
       const k = inScope("p", P_STOP);
@@ -249,7 +253,7 @@ export function parseHtml(src: string): HtmlElement {
     const parent = cur();
     const node = el(name, attrs, parent);
     parent.children.push(node);
-    if (!selfClosing && !VOID.has(name) && stack.length < MAX_HTML_DEPTH) {
+    if (!selfClosing && !VOID.has(name)) {
       stack.push(node);
       open.set(name, (open.get(name) ?? 0) + 1);
     }
