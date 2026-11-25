@@ -8,7 +8,7 @@ import { useEffect, useState, useSyncExternalStore, type CSSProperties } from "r
 import type { ApiClient, NoteBacklink } from "../lib/api";
 import { getEditorOutlineSnapshot, subscribeEditorOutline } from "../lib/editor/outline";
 import { noteLabel } from "../lib/notePath";
-import { backlinkFolder, outlineRows } from "./pageInfoModel";
+import { backlinkFolder, outlineRows, uniqueBacklinks } from "./pageInfoModel";
 
 type Links = { docId: string; status: "loading" } | { docId: string; status: "ready"; items: NoteBacklink[]; truncated: boolean } | { docId: string; status: "error" };
 
@@ -31,7 +31,7 @@ export function PageInfoPanel({
     let cancelled = false;
     setLinks({ docId, status: "loading" });
     api.noteBacklinks(vaultId, docId).then(
-      (r) => !cancelled && setLinks({ docId, status: "ready", items: r.items.filter((b) => b.id !== docId), truncated: r.truncated }),
+      (r) => !cancelled && setLinks({ docId, status: "ready", items: uniqueBacklinks(r.items, docId), truncated: r.truncated }),
       () => !cancelled && setLinks({ docId, status: "error" }),
     );
     return () => {

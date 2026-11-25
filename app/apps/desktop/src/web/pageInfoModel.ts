@@ -31,3 +31,13 @@ export function backlinkFolder(path: string): string {
   const parts = path.split("/");
   return parts.length > 1 ? parts[parts.length - 2] : "";
 }
+
+/**
+ * The pages that link here, once each and never this page itself. The server
+ * returns one row per link spelling (`[[Beta]]` and `[[Projects/Beta]]` from one
+ * page are two rows), so the same page can come back twice.
+ */
+export function uniqueBacklinks<T extends { id: string }>(items: readonly T[], selfId: string): T[] {
+  const seen = new Set<string>([selfId]);
+  return items.filter((b) => !seen.has(b.id) && (seen.add(b.id), true));
+}

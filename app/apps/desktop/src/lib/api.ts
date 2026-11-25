@@ -569,7 +569,6 @@ export interface NoteApprovalReceipt {
   approvedBy: string;
 }
 
-/** A rejected server response — carries the HTTP status for callers to branch on. */
 /** One note linking to another: `GET /api/vaults/:id/notes/:docId/backlinks`. */
 export interface NoteBacklink {
   id: string;
@@ -578,6 +577,7 @@ export interface NoteBacklink {
   linkText: string;
 }
 
+/** A rejected server response — carries the HTTP status for callers to branch on. */
 export class ApiError extends Error {
   constructor(
     public status: number,
