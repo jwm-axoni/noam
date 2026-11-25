@@ -324,6 +324,14 @@ vault or an https URL, and a loaded note link is sent back verbatim while its te
 link to another vault or to a note this admin cannot open survives a save. The panel is portalled to
 `<body>` (the page column clips fixed children).
 Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
+**Vault settings → Features** (`/v/:vault/settings/features`, picked option B: preset cards, an editable
+preset table, Preview as, plus option A's per-feature table under Advanced) is reached from a Settings row in
+the sidebar that only owners/admins get (the role comes from `GET …/features/me`); on a settings URL the
+sidebar shows the settings list instead of the tree. It reads `GET /api/orgs/:orgId/features`, the groups and
+the members, and every change is one `PUT …/features` of the sections it touches, whose answer replaces the
+screen; Preview as reads `GET …/features/preview`. Features are what people SEE, never what they can open.
+Every decision is in the pure `featuresModel.ts`. Browser proof: `scripts/web-e2e-features.mjs` (review seed +
+a member in a department).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same

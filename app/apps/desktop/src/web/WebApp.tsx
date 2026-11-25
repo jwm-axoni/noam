@@ -32,6 +32,7 @@ import {
   parseRoute,
   readLastLocation,
   reviewHref,
+  settingsHref,
   vaultHref,
   vaultKey,
   writeLastLocation,
@@ -50,6 +51,8 @@ import {
 import { WebSignIn } from "./WebSignIn";
 import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
 import { HomePage } from "./HomePage";
+import { FeaturesPage } from "./FeaturesPage";
+import { isAdminRole } from "./featuresModel";
 
 /**
  * Root of the browser build (chosen in `main.tsx` when the platform seam says
@@ -187,19 +190,21 @@ function WebWorkspace({
     () => (vaults ? decideLanding(route, vaults, readLastLocation(browserStorage(), userId)) : null),
     [vaults, route, userId],
   );
-  const vaultOpen = decision?.action === "open" || decision?.action === "review" || decision?.action === "home";
+  const vaultOpen =
+    decision?.action === "open" || decision?.action === "review" || decision?.action === "home" || decision?.action === "settings";
   const openVaultId = vaultOpen ? decision.vault.id : null;
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
   const showReview = decision?.action === "review";
   const showHome = decision?.action === "home";
+  const showSettings = decision?.action === "settings";
   /** A page that isn't a note: no note rail, no ⋯ note tools. */
-  const isPage = showReview || showHome;
+  const isPage = showReview || showHome || showSettings;
   const landingKind = decision ? (vaultOpen ? "vault" : decision.action) : null;
 
   // Load the tree whenever the vault changes (not on every note click).
   useEffect(() => {
     if (!decision) return;
-    if (decision.action !== "open" && decision.action !== "review" && decision.action !== "home") {
+    if (decision.action !== "open" && decision.action !== "review" && decision.action !== "home" && decision.action !== "settings") {
       setLanding({ status: decision.action });
       return;
     }
@@ -250,6 +255,21 @@ function WebWorkspace({
     if (showReview) reloadReview();
   }, [showReview, reloadReview]);
   const reviewCount = review.feed.status === "ready" ? review.feed.counts.total : null;
+  // The caller's role in this org, from what they see (any member may ask):
+  // owners and admins get the Settings link.
+  const [myRole, setMyRole] = useState<{ orgId: string; role: string } | null>(null);
+  useEffect(() => {
+    if (!orgId) return;
+    let cancelled = false;
+    api.featuresMe(orgId).then(
+      (r) => !cancelled && setMyRole({ orgId, role: r.role }),
+      () => !cancelled && setMyRole(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId]);
+  const isVaultAdmin = myRole !== null && myRole.orgId === orgId && isAdminRole(myRole.role);
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -375,6 +395,13 @@ function WebWorkspace({
     const canonical = reviewHref(vaultKey(open.vault));
     if (window.location.pathname !== canonical) navigate(canonical, true);
   }, [open, showReview, openVaultId, navigate]);
+
+  // Settings' URL names its vault and tab the way links do.
+  useEffect(() => {
+    if (!open || !showSettings || open.vault.id !== openVaultId) return;
+    const canonical = settingsHref(vaultKey(open.vault));
+    if (window.location.pathname !== canonical) navigate(canonical, true);
+  }, [open, showSettings, openVaultId, navigate]);
 
   // Home's URL names its vault too: `/` becomes `/v/<slug>`.
   useEffect(() => {
@@ -518,6 +545,28 @@ function WebWorkspace({
       <div className="app web-workspace">
         <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
           {sidebarTop}
+          {showSettings ? (
+            <nav className="web-side-nav web-settings-nav" aria-label="Vault settings">
+              <a
+                href={vaultHref(vaultKey(vault))}
+                className="web-side-nav-row"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setSheetOpen(false);
+                  navigate(vaultHref(vaultKey(vault)));
+                }}
+              >
+                <span className="web-settings-back">{ICON.chevron}</span>
+                <span>Back to notes</span>
+              </a>
+              <div className="web-side-label">Vault settings</div>
+              <a href={settingsHref(vaultKey(vault))} className="web-side-nav-row is-active" aria-current="page">
+                {ICON.sliders}
+                <span>Features</span>
+              </a>
+            </nav>
+          ) : (
           <nav className="web-side-nav" aria-label="Pages">
             <a
               href={vaultHref(vaultKey(vault))}
@@ -553,22 +602,52 @@ function WebWorkspace({
                 </span>
               )}
             </a>
+            {isVaultAdmin && (
+              <a
+                href={settingsHref(vaultKey(vault))}
+                className="web-side-nav-row"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setSheetOpen(false);
+                  navigate(settingsHref(vaultKey(vault)));
+                }}
+              >
+                {ICON.sliders}
+                <span>Settings</span>
+              </a>
+            )}
           </nav>
-          {notes.length > 0 && <div className="web-side-label">Notes</div>}
-          <WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />
+          )}
+          {!showSettings && notes.length > 0 && <div className="web-side-label">Notes</div>}
+          {!showSettings && <WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />}
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
         <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}`}>
           <NoteTopBar
             note={!isPage && note ? { path: note.path, label: note.label } : null}
             page={
-              showReview ? { label: "Needs review", icon: INBOX_ICON } : showHome ? { label: "Home", icon: ICON.home } : null
+              showReview
+                ? { label: "Needs review", icon: INBOX_ICON }
+                : showHome
+                  ? { label: "Home", icon: ICON.home }
+                  : showSettings
+                    ? { label: "Settings", icon: ICON.sliders }
+                    : null
             }
             onOpenSidebar={() => setSheetOpen(true)}
             menuItems={menuItems}
           />
           <div className="editor-wrap">
-            {showReview ? (
+            {showSettings ? (
+              isVaultAdmin ? (
+                <FeaturesPage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultName={vault.name} />
+              ) : (
+                <div className="web-features web-review-quiet">
+                  {myRole && myRole.orgId === orgId ? "Only vault owners and admins can change settings." : "Loading…"}
+                </div>
+              )
+            ) : showReview ? (
               <ReviewPage
                 api={api}
                 feed={review.feed}
@@ -613,7 +692,7 @@ function WebWorkspace({
             ) : null}
           </div>
           {!isPage && <NoteRail open={drawer} hasNote={!!note} onToggle={toggleTool} />}
-          {drawer && !showReview && (
+          {drawer && !showReview && !showSettings && (
             <NoteDrawer
               ready={panelsReady}
               tab={drawer}

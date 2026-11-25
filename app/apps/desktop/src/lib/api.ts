@@ -4,6 +4,7 @@ import type { RelatedRecord } from "./editor/relatedRecords";
 import type { Participant } from "./presence/participants";
 import type { NeedsReviewFeed, ReviewAction } from "./reviewTypes";
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
+import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
 
 // The ONE typed HTTP boundary to the Noam server. Every `fetch`
 // to the server lives here — auth, organizations, registry, shares, sync-token.
@@ -1091,6 +1092,41 @@ export class ApiClient {
     },
   ): Promise<void> {
     await this.request("PUT", `/api/orgs/${encodeURIComponent(organizationId)}/home`, { body: home });
+  }
+
+  /** What the caller sees in this org, and why (any member). Visibility only. */
+  async featuresMe(organizationId: string): Promise<ResolvedFeatures> {
+    const { data } = await this.request<ResolvedFeatures>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/features/me`);
+    return data;
+  }
+
+  /** Owner/admin: the catalog and the org's whole feature config. */
+  async getFeatureConfig(organizationId: string): Promise<FeatureConfig> {
+    const { data } = await this.request<FeatureConfig>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/features`);
+    return data;
+  }
+
+  /** Owner/admin: replace the sections the patch names; returns the saved config. */
+  async putFeatureConfig(organizationId: string, patch: FeatureConfigPatch): Promise<FeatureConfig> {
+    const { data } = await this.request<FeatureConfig>("PUT", `/api/orgs/${encodeURIComponent(organizationId)}/features`, {
+      body: patch,
+    });
+    return data;
+  }
+
+  /** Owner/admin: what one member sees ("Preview as"). */
+  async featurePreview(organizationId: string, userId: string): Promise<ResolvedFeatures> {
+    const { data } = await this.request<ResolvedFeatures>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/features/preview?userId=${encodeURIComponent(userId)}`,
+    );
+    return data;
+  }
+
+  /** Owner/admin: the org's groups and departments with their member ids. */
+  async listOrgGroups(organizationId: string): Promise<OrgGroup[]> {
+    const { data } = await this.request<{ groups: OrgGroup[] }>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/groups`);
+    return Array.isArray(data?.groups) ? data.groups : [];
   }
 
   /** One page of the "What's new" feed. 400 `filter_unsupported` / `invalid_cursor` on a bad ask. */
