@@ -35,7 +35,9 @@
 //    sees their own readable notes with the open one selected; People shows
 //    vault presence, the join code and members; History lists, previews and
 //    reverts; an access change made there reaches the guest; a no-vault user
-//    sees Sign out under the message; an empty vault still opens the drawer
+//    sees Sign out under the message and joins from there with a code (empty
+//    can't be sent, typing reads upper-case, an unknown code is refused in
+//    place, a real one opens the vault without a page load); an empty vault still opens the drawer
 //    (History disabled) and signs out; at 390 px the drawer is full screen and
 //    traps Tab; Sign out in the footer ends the session and empties the cache.
 //    S2b, the page editor (web-e2e-s2b.mjs): hidden ^id anchors, hover
@@ -991,10 +993,49 @@ try {
       (await pageJ.locator(".web-message .web-message-account", { hasText: "Sample Joiner" }).getByRole("button", { name: "Sign out" }).count()) === 1,
     JSON.stringify(noVaultText),
   );
-  const joined = await call(pageJ, "POST", "/api/orgs/join", { code: joinCode });
-  check("a new user signs up and joins with the drawer's join code", signUp.status === 200 && joined.status === 200, `sign-up ${signUp.status}, join ${joined.status} ${JSON.stringify(joined.json)}`);
-  await pageJ.goto(`${ORIGIN}/`, { waitUntil: "load" });
+  check("a new user signs up", signUp.status === 200, `sign-up ${signUp.status}`);
+  // The join form on that screen: empty can't be sent, typing reads upper-case,
+  // an unknown code shows the server's message and stays, the real one lands.
+  const joinForm = pageJ.locator(".web-message .web-join");
+  const joinField = joinForm.getByLabel("Have a join code?");
+  const joinButton = joinForm.getByRole("button", { name: "Join vault" });
+  check("…sees a join-code field and a disabled Join vault button while it is empty", (await joinField.count()) === 1 && (await joinButton.isDisabled()));
+  await pageJ.evaluate(() => {
+    window.__noReload = true;
+  });
+  await joinField.pressSequentially("zzzz9999");
+  check("…the field upper-cases what is typed", (await joinField.inputValue()) === "ZZZZ9999", await joinField.inputValue());
+  // The unknown code's 404 is the expected answer; Chromium logs it as a
+  // console error. As in the revoke window: let through only that one log line,
+  // only for page J, only when the 404 came from POST /api/orgs/join.
+  const joinWindowStart = problems.length;
+  const notFound = [];
+  const on404 = (res) => {
+    if (res.status() === 404) notFound.push(`${res.request().method()} ${new URL(res.url()).pathname}`);
+  };
+  pageJ.on("response", on404);
+  await joinButton.click();
+  await joinForm.locator(".web-join-error").waitFor({ timeout: 15000 });
+  pageJ.off("response", on404);
+  const joinWindow = problems.splice(joinWindowStart);
+  const expected404 = joinWindow.filter((p) => /^\[J\] console\.error: Failed to load resource: the server responded with a status of 404/.test(p));
+  problems.push(...joinWindow.filter((p) => !expected404.includes(p)));
+  check(
+    "…the only console error for the unknown code is the browser's log of its 404 from POST /api/orgs/join",
+    expected404.length === notFound.length && notFound.length === 1 && notFound[0] === "POST /api/orgs/join",
+    `404s: ${JSON.stringify(notFound)}, logged: ${expected404.length}`,
+  );
+  check(
+    "…an unknown code shows the server's message under the field and stays on the screen",
+    (await joinForm.locator(".web-join-error").innerText()) === "Unknown join code" && !/\/v\//.test(pageJ.url()),
+    await joinForm.locator(".web-join-error").innerText(),
+  );
+  await joinField.fill(joinCode.toLowerCase());
+  check("…a pasted lower-case code reads upper-case", (await joinField.inputValue()) === joinCode.toUpperCase(), await joinField.inputValue());
+  await pageJ.screenshot({ path: join(SHOTS, "w6-built-join.png") });
+  await joinButton.click();
   await pageJ.waitForURL(/\/v\//, { timeout: 15000 });
+  check("…Join vault lands in the joined vault without a page load", await pageJ.evaluate(() => window.__noReload === true));
   await pageJ.waitForSelector(".web-tree .tree-row");
   const joinerRows = await pageJ.locator(".web-tree .tree-row").allInnerTexts();
   check(
@@ -1114,7 +1155,7 @@ try {
   console.log(`${results.filter((r) => r.ok).length}/${results.length} checks passed`);
   console.log(`S2b screenshots: ${s2bShots.join(" ")}`);
   console.log(
-    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png", "w5-built-image.png", "w5b-built-access.png", "w5b-built-history.png", "w5b-built-people.png", "w5b-built-phone.png", "w5b-built-empty.png"].map((f) => join(SHOTS, f)).join(" ")}`,
+    `screenshots: ${["w2-built-signin.png", "w2-built-note.png", "w3-built-collab.png", "w3-built-collab-b.png", "w5-built-image.png", "w5b-built-access.png", "w5b-built-history.png", "w5b-built-people.png", "w5b-built-phone.png", "w5b-built-empty.png", "w6-built-join.png"].map((f) => join(SHOTS, f)).join(" ")}`,
   );
 } catch (err) {
   console.error(err);
