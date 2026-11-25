@@ -14,11 +14,13 @@ import { callouts } from "./callout";
 import { ofmComment } from "./comment";
 import { hashtagPills, ofmHashtag } from "./hashtag";
 import { ofmHighlight } from "./highlight";
+import { mentionPills, ofmMention } from "./mention";
 
-export const ofmMarkdown: MarkdownConfig[] = [ofmHighlight, ofmComment, ofmHashtag];
+export const ofmMarkdown: MarkdownConfig[] = [ofmHighlight, ofmComment, ofmHashtag, ofmMention];
 
-export const ofmDecorations: Extension[] = [callouts, hashtagPills];
+export const ofmDecorations: Extension[] = [callouts, hashtagPills, mentionPills];
 
 export { CALLOUT_RE } from "./callout";
+export { parseMention, type Mention } from "./mention";
 export { tagCompletions, type TagSuggestion } from "./hashtag";
 export { hashtagTag, highlightTag } from "./tags";

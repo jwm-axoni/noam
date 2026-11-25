@@ -67,7 +67,7 @@ type ResolveAsset = (src: string) => string;
 
 const identityAsset: ResolveAsset = (src) => src;
 
-/** The • that stands in for a `-`/`*`/`+` list marker on non-active lines. */
+/** The dot that stands in for a `-`/`*`/`+` list marker (and the space after it). */
 class BulletWidget extends WidgetType {
   eq() {
     return true;
@@ -75,7 +75,10 @@ class BulletWidget extends WidgetType {
   toDOM() {
     const s = document.createElement("span");
     s.className = "cm-bullet";
-    s.textContent = "•";
+    s.setAttribute("aria-hidden", "true");
+    const dot = document.createElement("span");
+    dot.className = "cm-bullet-dot";
+    s.append(dot);
     return s;
   }
 }
@@ -269,6 +272,13 @@ class MediaEmbedWidget extends WidgetType {
 
 const bullet = Decoration.replace({ widget: new BulletWidget() });
 const hidden = Decoration.replace({});
+/**
+ * The box an ordered marker of `digits` digits gets: a generous figure width
+ * per digit plus the `.`/`)`. Shared with ./indentGuides' hanging indent.
+ */
+export function listNumberWidth(digits: number): string {
+  return `${(digits * 0.6 + 0.4).toFixed(2)}em`;
+}
 
 /**
  * Block replace widgets are direct children of `.cm-content`, siblings of
@@ -533,7 +543,17 @@ function buildDecorations(view: EditorView, resolveAsset: ResolveAsset): Decorat
             if (!isActive(node.from, node.to)) hide(node.from, node.from + 1);
             break;
           case "ListMark": {
-            if (!/^[-*+]$/.test(doc.sliceString(node.from, node.to))) break;
+            if (!/^[-*+]$/.test(doc.sliceString(node.from, node.to))) {
+              // `1.` / `1)` stays text; it only gets a class (theme.ts).
+              const digits = node.to - node.from - 1;
+              decos.push(
+                Decoration.mark({
+                  class: "cm-list-number",
+                  attributes: { style: `--list-number-width:${listNumberWidth(digits)}` },
+                }).range(node.from, node.to),
+              );
+              break;
+            }
             const line = doc.lineAt(node.from);
             const task = TASK_RE.exec(line.text);
             if (task) {
@@ -549,7 +569,10 @@ function buildDecorations(view: EditorView, resolveAsset: ResolveAsset): Decorat
               // that changes shape under the caret is the flicker this stage
               // exists to remove. Backspace still deletes the real `-`
               // (deleteMarkupBackward) — the decoration never touches the doc.
-              decos.push(bullet.range(node.from, node.to));
+              // The widget also covers ONE following space, so the marker is a
+              // fixed-width box the hanging indent can count on (theme.ts).
+              const end = doc.sliceString(node.to, node.to + 1) === " " ? node.to + 1 : node.to;
+              decos.push(bullet.range(node.from, end));
             }
             break;
           }

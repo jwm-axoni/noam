@@ -97,8 +97,8 @@ describe("editor theme geometry", () => {
     expect(editorThemeSpec[".cm-block-inset"].marginInline).toBe("var(--editor-pad-x)");
   });
 
-  it("dims the • bullet to the faint marker tier, not the accent", () => {
-    expect(editorThemeSpec[".cm-bullet"].color).toBe("var(--text-faint)");
+  it("gives the bullet the muted tier, not the accent: a faint speck got lost", () => {
+    expect(editorThemeSpec[".cm-bullet"].color).toBe("var(--text-muted)");
   });
 
   it("sets no horizontal padding on the code-block line class", () => {

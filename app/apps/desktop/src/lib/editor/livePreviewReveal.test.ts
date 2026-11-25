@@ -174,8 +174,9 @@ describe("live preview: token-scoped reveal", () => {
     const doc = "- one\n- two";
     const view = mount(doc);
     const text = at(view, doc.indexOf("one"));
-    expect(text).toContain("•");
-    expect(text).not.toContain("- one");
+    // The dot widget covers the dash and its space; the text starts right after.
+    expect(text).toBe("one\ntwo");
+    expect(view.contentDOM.querySelectorAll(".cm-bullet")).toHaveLength(2);
     view.destroy();
   });
 

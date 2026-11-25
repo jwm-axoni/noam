@@ -28,7 +28,8 @@
 // custom property, and a wrapped line's guides run the full height of every row
 // it occupies (the pseudo-element stretches `top: 0; bottom: 0`).
 
-import { indentUnit } from "@codemirror/language";
+import { indentUnit, syntaxTree } from "@codemirror/language";
+import type { SyntaxNode } from "@lezer/common";
 import type { Extension } from "@codemirror/state";
 import {
   Decoration,
@@ -36,7 +37,11 @@ import {
   EditorView,
   ViewPlugin,
   type ViewUpdate,
+  WidgetType,
 } from "@codemirror/view";
+import { listNumberWidth } from "./livePreview";
+import { activeLineChecker, focusMoved } from "./reveal";
+import { TASK_RE } from "./tasks";
 
 /** Deepest level we draw. Past this a line is not nested, it is broken. */
 const MAX_DEPTH = 12;
@@ -81,7 +86,13 @@ const indentStepProbe = ViewPlugin.fromClass(
       view.scrollDOM.appendChild(probe);
       this.probe = probe;
       this.measure();
+      // A webfont finishing its load re-sets every space, but a line whose
+      // height did not change reports no geometry change — so the step stayed
+      // at the fallback font's width (a quarter too wide in Radio Canada Big).
+      document.fonts?.addEventListener("loadingdone", this.onFonts);
     }
+
+    onFonts = () => this.measure();
 
     update(u: ViewUpdate) {
       // Geometry changes cover a font swap, a zoom and a window resize; the
@@ -93,8 +104,12 @@ const indentStepProbe = ViewPlugin.fromClass(
       this.unit = this.view.state.facet(indentUnit);
       const unitWidth = Math.max(1, this.unit.length);
       this.view.requestMeasure({
-        read: () => this.probe.getBoundingClientRect().width / PROBE_SPACES,
-        write: (spaceWidth) => {
+        read: () => {
+          const spaceWidth = this.probe.getBoundingClientRect().width / PROBE_SPACES;
+          const fontSize = parseFloat(getComputedStyle(this.probe).fontSize);
+          return { spaceWidth, spaceEm: fontSize > 0 ? spaceWidth / fontSize : 0 };
+        },
+        write: ({ spaceWidth, spaceEm }) => {
           // jsdom (and a detached editor) measures zero — leave the last good
           // value rather than collapsing every guide onto the same pixel.
           if (!(spaceWidth > 0)) return;
@@ -102,35 +117,184 @@ const indentStepProbe = ViewPlugin.fromClass(
           if (Math.abs(step - this.last) < 0.01) return;
           this.last = step;
           this.view.scrollDOM.style.setProperty("--indent-guide-step", `${step}px`);
+          // One space, for the list guides and hanging indent, which count
+          // columns rather than indent units. In `em`, so it resolves against
+          // the LINE's font size: the scroller the probe sits in can be set
+          // smaller than the prose (it was, on the phone, and every hanging
+          // row overshot its text by a space per four).
+          if (spaceEm > 0) {
+            this.view.scrollDOM.style.setProperty("--indent-space", `${spaceEm.toFixed(4)}em`);
+          }
         },
       });
     }
 
     destroy() {
+      document.fonts?.removeEventListener("loadingdone", this.onFonts);
       this.probe.remove();
     }
   },
 );
 
+/** Columns a leading run occupies, tabs expanded to the next stop. */
+function columnsOf(text: string, tabSize: number): number {
+  let columns = 0;
+  for (const ch of text) {
+    if (ch === " ") columns += 1;
+    else if (ch === "\t") columns += tabSize - (columns % tabSize);
+    else break;
+  }
+  return columns;
+}
+
+/**
+ * Where an item's marker sits. Not `ListItem.from`: lezer starts a nested item
+ * at its parent's content column, so `    - x` under `- a` begins two spaces
+ * before its dash.
+ */
+function markerPos(item: SyntaxNode): number {
+  return item.getChild("ListMark")?.from ?? item.from;
+}
+
+class TabWidget extends WidgetType {
+  constructor(readonly columns: number) {
+    super();
+  }
+  eq(other: TabWidget) {
+    return other.columns === this.columns;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-list-tab";
+    s.style.width = `calc(${spaces(this.columns)})`;
+    return s;
+  }
+}
+
+/** `n` columns of rendered space, in CSS. */
+const spaces = (n: number) => `${n} * var(--indent-space, 0.27em)`;
+
+const BULLET_LINE = /^[-*+]( *)/;
+const ORDERED_LINE = /^(\d{1,9})[.)]( *)/;
+
+/** Where the guide for a parent item drops from: the middle of its marker. */
+function guideOffset(markerText: string): string {
+  return TASK_RE.test(markerText) ? "0.5em" : "var(--list-guide-offset)";
+}
+
+/**
+ * How far a list line's later rows hang: the rendered width of everything
+ * before its text. Mirrors what livePreview and ./tasks draw for the marker —
+ * the bullet box covers `- `, a task's dash folds away and its box is 0.9em plus
+ * a 0.4em margin, an ordered marker stays text in a box of known width.
+ */
+function markerHang(rest: string, taskRendered: boolean): string | null {
+  if (TASK_RE.test(rest)) {
+    if (!taskRendered) return null;
+    return "1.3em + var(--indent-space, 0.27em)";
+  }
+  const bullet = BULLET_LINE.exec(rest);
+  if (bullet) {
+    const extra = Math.max(0, bullet[1].length - 1);
+    return `var(--list-marker-width) + ${spaces(extra)}`;
+  }
+  const ordered = ORDERED_LINE.exec(rest);
+  if (ordered) return `${listNumberWidth(ordered[1].length)} + ${spaces(ordered[2].length)}`;
+  return null;
+}
+
+const NON_PROSE = new Set(["FencedCode", "CodeBlock", "Blockquote", "HTMLBlock", "Table"]);
+
 function buildGuides(view: EditorView): DecorationSet {
   const decos = [];
   const { state } = view;
+  const tree = syntaxTree(state);
   const unitWidth = Math.max(1, state.facet(indentUnit).length);
   const tabSize = state.tabSize;
+  const active = activeLineChecker(state);
   for (const { from, to } of view.visibleRanges) {
     let pos = from;
     while (pos <= to) {
       const line = state.doc.lineAt(pos);
-      const depth = indentDepth(line.text, unitWidth, tabSize);
-      if (depth > 0) {
+      pos = line.to + 1;
+      const lead = line.text.length - line.text.trimStart().length;
+      if (lead === line.text.length) continue; // blank
+
+      // The list items this line sits in, innermost first — unless it sits in
+      // code, a quote or a table, where the old per-unit guides still apply.
+      const items = [];
+      let plain = false;
+      for (let n: SyntaxNode | null = tree.resolveInner(line.from + lead, 1); n; n = n.parent) {
+        if (NON_PROSE.has(n.name)) plain = true;
+        else if (n.name === "ListItem") items.push(n);
+      }
+
+      if (items.length === 0 || plain) {
+        const depth = indentDepth(line.text, unitWidth, tabSize);
+        if (depth > 0) {
+          decos.push(
+            Decoration.line({
+              class: "cm-indent-guides",
+              attributes: { style: `--indent-depth:${depth}` },
+            }).range(line.from),
+          );
+        }
+        continue;
+      }
+
+      const cols = columnsOf(line.text, tabSize);
+      const own = markerPos(items[0]) === line.from + lead ? items[0] : null;
+      const positions: string[] = [];
+      for (const item of items) {
+        const at = markerPos(item);
+        if (item === own || at >= line.from) continue;
+        const markerLine = state.doc.lineAt(at);
+        const col = columnsOf(markerLine.text.slice(0, at - markerLine.from), tabSize);
+        // A lazy continuation line starts left of its parent's marker; a guide
+        // there would run through its text.
+        if (col >= cols) continue;
+        positions.push(
+          `calc(${spaces(col)} + ${guideOffset(state.doc.sliceString(at, markerLine.to))}) 0`,
+        );
+      }
+
+      const hangMarker = own
+        ? markerHang(line.text.slice(lead), !active(line.from, line.to))
+        : "0px";
+      const style: string[] = [];
+      const classes: string[] = [];
+      if (positions.length) {
+        classes.push("cm-list-guides");
+        style.push(
+          `--guide-img:${positions.map(() => "linear-gradient(var(--indent-guide), var(--indent-guide))").join(",")}`,
+          `--guide-pos:${positions.join(",")}`,
+        );
+      }
+      if (hangMarker !== null && (own || cols > 0)) {
+        classes.push("cm-hang");
+        style.push(`--hang:calc(${spaces(cols)} + ${hangMarker})`);
+        // A tab's width depends on where the tab stops fall, and a negative
+        // text-indent moves them; a box of the tab's own columns does not move.
+        let col = 0;
+        for (let i = 0; i < lead; i++) {
+          const ch = line.text[i];
+          const width = ch === "\t" ? tabSize - (col % tabSize) : 1;
+          if (ch === "\t") {
+            decos.push(
+              Decoration.replace({ widget: new TabWidget(width) }).range(line.from + i, line.from + i + 1),
+            );
+          }
+          col += width;
+        }
+      }
+      if (classes.length) {
         decos.push(
           Decoration.line({
-            class: "cm-indent-guides",
-            attributes: { style: `--indent-depth:${depth}` },
+            class: classes.join(" "),
+            attributes: { style: style.join(";") },
           }).range(line.from),
         );
       }
-      pos = line.to + 1;
     }
   }
   return Decoration.set(decos, true);
@@ -143,7 +307,11 @@ const indentGuidePlugin = ViewPlugin.fromClass(
       this.decorations = buildGuides(view);
     }
     update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged) this.decorations = buildGuides(u.view);
+      // Selection and focus too: a task line on the active line shows its raw
+      // `- [ ]`, so its hanging indent comes off while it is being edited.
+      if (u.docChanged || u.viewportChanged || u.selectionSet || focusMoved(u)) {
+        this.decorations = buildGuides(u.view);
+      }
     }
   },
   { decorations: (v) => v.decorations },
