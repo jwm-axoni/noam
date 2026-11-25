@@ -83,6 +83,9 @@ export function useFactoryData(api: ApiClient, vaultId: string | null, orgId: st
     };
   }, [api, orgId]);
 
+  // A different factory starts from "loading", never from the last one's rows.
+  useEffect(() => setRequests({ status: "loading" }), [factoryId]);
+
   useEffect(() => {
     if (!factoryId) return;
     const mine = ++seq.current;
@@ -286,6 +289,25 @@ export function FactoryReviewPage({
       () => mine === seq.current && setTrace({ id: requestId, load: { status: "error", message: "Couldn't load this request." } }),
     );
   }, [api, f, requestId, rowKey, tick]);
+
+  // An approval whose body the worker's sweep finishes later leaves the receipt
+  // pending: keep re-reading until it is published, then reload the tree so
+  // "Open the note" can find the new note.
+  const receipt = trace && trace.id === requestId && trace.load.status === "ready" ? trace.load.value.receipt : null;
+  const pending = !!receipt && receipt.status !== "published";
+  const wasPending = useRef(false);
+  useEffect(() => {
+    if (!pending) return;
+    const t = window.setInterval(() => setTick((x) => x + 1), 3000);
+    return () => window.clearInterval(t);
+  }, [pending]);
+  useEffect(() => {
+    if (pending) wasPending.current = true;
+    else if (wasPending.current && receipt?.status === "published") {
+      wasPending.current = false;
+      onPublished();
+    }
+  }, [pending, receipt?.status, onPublished]);
 
   if (data.factory.status === "error") return <div className="web-factory-page web-review-quiet">{data.factory.message}</div>;
   if (!f || data.requests.status === "loading") return <div className="web-factory-page web-review-quiet">Loading…</div>;

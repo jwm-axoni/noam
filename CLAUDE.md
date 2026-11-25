@@ -365,8 +365,9 @@ Every browser run checks the layout before each screenshot (`scripts/web-e2e-lay
 chevron needs 24 px of room, no cut-off control text, nothing past the right edge). Features decide what shows, never what
 opens. Every decision is in the pure `sidebarModel.ts`. Browser proof: `scripts/web-e2e-sidebar.mjs`
 (review seed + server `scripts/web-e2e-sidebar-seed.ts`: types, a group, a department, two factories,
-and a generated `HR/_Index.md`). The folder tree asks `GET /api/notes?flags=hidden` and leaves out every
-row flagged `hidden` (index pages and folder companions, by `noam_kind`, never by filename).
+and a generated `HR/_Index.md`). The folder tree asks `GET /api/notes?flags=hidden`; rows flagged `hidden` (index pages and
+folder companions, by `noam_kind`, never by filename) stay in the tree data so links and URLs still
+resolve to them, but the folder tree, quick open and the note counts leave them out.
 **Factory review** (`/v/:vault/factories/:id[/r/:rid]`, picked option B "Draft as a document") opens from a
 factory row in the sidebar's Factories section; the sidebar then shows that factory's requests in three
 groups (To review, In progress, Done) with Retry on a failed one and a New request form (title only,

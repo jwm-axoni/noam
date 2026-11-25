@@ -336,7 +336,9 @@ function WebWorkspace({
   const factoryRows = factoryData.requests.status === "ready" ? factoryData.requests.value : null;
   useEffect(() => {
     if (!factoryRoute || factoryRoute.requestId || !factoryRows) return;
-    const pick = defaultRequest(factoryRows);
+    // Rows from the factory open before this one can still be on screen until
+    // this one's list lands: only pick from rows that belong to it.
+    const pick = defaultRequest(factoryRows.filter((r) => r.factoryId === factoryRoute.factoryId));
     if (pick) navigate(factoryHref(vaultKey(factoryRoute.vault), factoryRoute.factoryId, pick.id), true);
   }, [factoryRoute, factoryRows, navigate]);
   // The middle list column's selection, remembered per vault on this device.
@@ -586,6 +588,8 @@ function WebWorkspace({
 
   const { vault, tree } = landing;
   const notes = flattenNotes(tree);
+  // Index pages and folder companions resolve (links, URLs) but are not counted or listed.
+  const shownNotes = notes.filter((n) => !n.hidden);
   const openNote = (docId: string) => {
     setSheetOpen(false);
     setListUp(false);
@@ -600,7 +604,7 @@ function WebWorkspace({
       navigate(vaultHref(vaultKey(vault)));
     }
   };
-  const myNotesCount = mySpace ? notes.filter((n) => inSpace(n.path, mySpace.path)).length : null;
+  const myNotesCount = mySpace ? shownNotes.filter((n) => inSpace(n.path, mySpace.path)).length : null;
   const openMyNotes = async () => {
     if (spaceBusy) return;
     setSpaceBusy(true);
@@ -795,7 +799,7 @@ function WebWorkspace({
               activeFactoryId={null}
               data={sidebarData}
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
-              noteCount={notes.length}
+              noteCount={shownNotes.length}
               reviewCount={reviewCount}
               inboxHref={reviewHref(vaultKey(vault))}
               inboxActive={showReview}
@@ -926,7 +930,7 @@ function WebWorkspace({
                 api={api}
                 vault={vault}
                 vaults={vaults ?? [vault]}
-                hasNotes={notes.length > 0}
+                hasNotes={shownNotes.length > 0}
                 notes={notes}
                 creating={creating}
                 onNewNote={() => void newNote()}
@@ -972,7 +976,7 @@ function WebWorkspace({
           )}
         </main>
       </div>
-      {searchOpen && <QuickOpen notes={notes} onOpen={openNote} onClose={() => setSearchOpen(false)} />}
+      {searchOpen && <QuickOpen notes={shownNotes} onOpen={openNote} onClose={() => setSearchOpen(false)} />}
       {moving && note && noteInMySpace && (
         <MoveToTeamDialog
           api={api}
@@ -1112,6 +1116,7 @@ function WebTree({
   const rows: ReactElement[] = [];
   const walk = (list: WebTreeNode[], depth: number) => {
     for (const node of list) {
+      if (node.kind === "note" && node.hidden) continue;
       // No row icons: a folder starts with its chevron, and a note lines up
       // with its parent folder's name (a root note with the folders' chevrons).
       const indent = { paddingLeft: 6 + depth * 18 };
