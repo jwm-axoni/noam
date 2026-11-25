@@ -432,7 +432,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   membership and writes the result once. Then, before reading anyone's prior state, it takes a
   per-(org, user) `pg_advisory_xact_lock` (`lockUsers`, sorted keys, always after the group locks): two
   moves of ONE person into two departments lock different groups, and without it both read the old
-  department as prior and the second deleted the first's new membership without kicking its docs. It resolves the affected users on every doc their groups are
+  department as prior and the second deleted the first's new membership without kicking its docs. A rewrite of a group's members (`replaceMembers`, SCIM PUT and PATCH) inserts only the users the write CHANGES, which are the ones it locked and compares; a member kept from its snapshot who has since moved to another department is not pulled back. It resolves the affected users on every doc their groups are
   granted, applies, commits, resolves again, and closes only THAT user's sockets (`hocuspocus.ts disconnectUserDoc`, AppDeps
   `disconnectUserDoc`) on docs whose rank dropped, then `onAclChanged` every collection of the org; a
   widening kicks nobody; past `EXACT_KICK_BUDGET` (2000 resolutions) it kicks every candidate instead.

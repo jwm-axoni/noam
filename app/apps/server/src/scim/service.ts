@@ -662,12 +662,13 @@ export async function replaceGroup(deps: ScimDeps, orgId: string, groupId: strin
       const { g, current } = await lockedGroup(client, orgId, groupId);
       const kind = kindOf(body);
       if (kind && kind !== g.kind) throw new ScimError(400, "A group's kind cannot change", "mutability");
+      const users = changed(current, members);
       return {
-        users: changed(current, members),
+        users,
         extraGroupIds: [g.id],
         apply: async (c) => {
           await updateGroupFields(c, g, { name, externalId: str(body.externalId) ?? null });
-          await replaceMembers(c, g, members);
+          await replaceMembers(c, g, members, users);
         },
       };
     });
@@ -750,7 +751,7 @@ export async function patchGroup(deps: ScimDeps, orgId: string, groupId: string,
         extraGroupIds: [g.id],
         apply: async (c) => {
           if (fields.name !== undefined || fields.externalId !== undefined) await updateGroupFields(c, g, fields);
-          if (users.length) await replaceMembers(c, g, [...working]);
+          if (users.length) await replaceMembers(c, g, [...working], users);
         },
       };
     });

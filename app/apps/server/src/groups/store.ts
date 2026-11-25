@@ -367,7 +367,19 @@ export async function removeMembers(client: Queryable, group: GroupRow, userIds:
   await client.query("UPDATE groups SET updated_at = now() WHERE id = $1", [group.id]);
 }
 
-export async function replaceMembers(client: Queryable, group: GroupRow, userIds: string[]): Promise<void> {
+/**
+ * Make `userIds` the group's members. Only `toAdd` (the users this write
+ * changes, which the caller locked and compares) are inserted: a member kept
+ * from the caller's snapshot who has since left (a concurrent move into another
+ * department committed meanwhile) is NOT put back, because re-adding them
+ * would pull them out of that department without locking or kicking them.
+ */
+export async function replaceMembers(
+  client: Queryable,
+  group: GroupRow,
+  userIds: string[],
+  toAdd: string[] = userIds,
+): Promise<void> {
   await client.query("DELETE FROM group_members WHERE group_id = $1 AND NOT (user_id = ANY($2::text[]))", [
     group.id,
     userIds,
@@ -376,7 +388,8 @@ export async function replaceMembers(client: Queryable, group: GroupRow, userIds
     group.id,
     userIds,
   ]);
-  await addMembers(client, group, userIds);
+  const keep = new Set(userIds);
+  await addMembers(client, group, toAdd.filter((u) => keep.has(u)));
 }
 
 /**
