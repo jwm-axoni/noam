@@ -220,7 +220,9 @@ describe("SCIM Users", () => {
     expect((await json(off)).active).toBe(false);
     expect(await isMember(o.org, id)).toBe(false);
     expect(await effectivePermission(id, note)).toBe("none");
-    expect((await req(worker, "GET", `/api/notes?vaultId=${o.vault}`)).status).toBe(401); // session revoked
+    // A LINKED account keeps its session (round 3: only an account this
+    // org's SCIM created is signed out), but the session reaches nothing here.
+    expect((await req(worker, "GET", `/api/notes?vaultId=${o.vault}`)).status).toBe(403);
     expect((await call()).status).toBe(401); // MCP token refused
     expect(rec.disconnected).toContainEqual({ vaultId: o.vault, docId: note });
     expect(rec.aclBroadcasts).toContain(o.vault);
@@ -493,12 +495,12 @@ describe("group shares and department stewards", () => {
     const listed = await json(await req(o.owner, "GET", `/api/orgs/${o.org}/groups`));
     expect(listed.groups.find((g: any) => g.id === sales)).toMatchObject({ kind: "department", stewards: [stewardId] });
 
-    // A deactivated steward manages nothing (their sessions are gone too, so
-    // ask the rule directly).
+    // A deactivated steward manages nothing (the rule, and the route: their
+    // linked account keeps its session, which is refused as a non-member).
     expect(await isStewardFor(stewardId, o.org, null, [salesFolder])).toBe(true);
     await scim(o.token, "PATCH", `${USERS}/${stewardId}`, { Operations: [{ op: "replace", path: "active", value: false }] });
     expect(await isStewardFor(stewardId, o.org, null, [salesFolder])).toBe(false);
-    expect((await shareTo("folder", salesFolder)).status).toBe(401);
+    expect((await shareTo("folder", salesFolder)).status).toBe(403);
   });
 });
 

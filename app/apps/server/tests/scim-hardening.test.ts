@@ -142,17 +142,20 @@ describe("fix 1: a SCIM token cannot reach another org's people", () => {
     expect(await isMember(b.org, both.userId)).toBe(true);
     expect(await sessionWorks(both)).toBe(true);
 
-    // With no membership left, deactivation does sign them out.
+    // Round 3: with no membership left, a LINKED account still keeps its
+    // sessions (it is the person's own; only an account this org's SCIM
+    // created is signed out — scim-hardening-2/3). The membership is gone.
     const solo = await signUp("solo@example.com");
     await seedMember(a.org, solo.userId, "member");
     const soloId = (await json(await provision(a, solo.email))).id;
     await scim(a.token, "PATCH", `${USERS}/${soloId}`, { Operations: [{ op: "replace", path: "active", value: false }] });
-    expect(await sessionWorks(solo)).toBe(false);
+    expect(await isMember(a.org, solo.userId)).toBe(false);
+    expect(await sessionWorks(solo)).toBe(true);
   });
 });
 
 describe("fix 2: POST with active:false runs the real deactivation", () => {
-  it("removes an existing member's membership, MCP tokens and sessions", async () => {
+  it("removes an existing member's membership and MCP tokens (a linked account keeps its sessions)", async () => {
     const a = await setup("i1");
     const worker = await signUp("worker@example.com");
     await seedMember(a.org, worker.userId, "member");
@@ -164,7 +167,9 @@ describe("fix 2: POST with active:false runs the real deactivation", () => {
     void mcp;
     const { rows } = await pool.query("SELECT 1 FROM mcp_tokens WHERE user_id = $1", [worker.userId]);
     expect(rows).toHaveLength(0);
-    expect(await sessionWorks(worker)).toBe(false);
+    // Round 3: a linked account keeps its sessions; it reaches nothing here.
+    expect(await sessionWorks(worker)).toBe(true);
+    expect((await req(worker, "GET", `/api/notes?vaultId=${a.vault}`)).status).toBe(403);
   });
 
   it("refuses to link the owner as inactive, and writes nothing", async () => {

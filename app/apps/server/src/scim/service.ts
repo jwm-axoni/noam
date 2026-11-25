@@ -340,7 +340,9 @@ async function deactivate(deps: ScimDeps, orgId: string, userId: string): Promis
         WHERE org_id = $1 AND user_id = $2`,
       [orgId, userId, role === "admin" ? "admin" : "member"],
     );
-    await revokeMembership(deps, orgId, userId);
+    // Group MEMBERSHIPS are kept (the IdP owns them and may not re-send them
+    // on reactivation; inert while the member row is gone); stewardships go.
+    await revokeMembership(deps, orgId, userId, { keepGroupMemberships: true });
   } else {
     // Not a member (already deactivated, or removed by hand): redo the
     // database half of `revokeMembership` — its socket kick has nothing left
@@ -353,19 +355,21 @@ async function deactivate(deps: ScimDeps, orgId: string, userId: string): Promis
       `UPDATE session SET "activeOrganizationId" = NULL WHERE "userId" = $1 AND "activeOrganizationId" = $2`,
       [userId, orgId],
     );
+    await pool.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
   }
   await pool.query("DELETE FROM mcp_tokens WHERE user_id = $1 AND organization_id = $2", [userId, orgId]);
-  // Sign the person out only when no org membership remains AND this org has
-  // a say over the account: it held their membership (now or at an earlier
-  // deactivation), or its SCIM client created the account. A user who still
-  // belongs to another org keeps their sessions there, and an account that
-  // merely got linked while in no org is not this IdP's to sign out.
+  // Sign the person out only when no org membership remains AND this org's
+  // SCIM client CREATED the account. Holding the membership is not enough: a
+  // POST /Users that links an existing account (in no org, or already this
+  // org's member) makes it a member without the person's say, and the
+  // account — its password, its sessions — stays the person's own whatever
+  // `active` said at link time. Removing the member row already cuts every
+  // route into this org.
   await pool.query(
     `DELETE FROM session WHERE "userId" = $1
         AND NOT EXISTS (SELECT 1 FROM member WHERE "userId" = $1)
         AND EXISTS (SELECT 1 FROM scim_users s
-                     WHERE s.org_id = $2 AND s.user_id = $1
-                       AND (s.created_account OR s.deactivated_role IS NOT NULL))`,
+                     WHERE s.org_id = $2 AND s.user_id = $1 AND s.created_account)`,
     [userId, orgId],
   );
   await pool.query("UPDATE scim_users SET active = false, updated_at = now() WHERE org_id = $1 AND user_id = $2", [

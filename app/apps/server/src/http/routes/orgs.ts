@@ -120,11 +120,21 @@ async function resolveActiveOrg(
  *
  * Shares the user *created for others* (`created_by`) are untouched — only
  * grants TO this user (`principal_id`) go.
+ *
+ * Groups (migration 030): the person's department STEWARDSHIPS in this org
+ * always go — stewardship is appointed, never restored by rejoining. Their
+ * group MEMBERSHIPS go too on an ordinary removal or leave, so someone who
+ * rejoins through a join code or an invitation starts with no group grants.
+ * SCIM deactivation passes `keepGroupMemberships`: the IdP owns those rows,
+ * keeps its group assignments for a suspended person, and does not reliably
+ * re-send them on reactivation; while the member row is gone they grant
+ * nothing (group grants are membership-gated).
  */
 export async function revokeMembership(
   deps: Pick<OrgDeps, "disconnectDoc" | "onAclChanged">,
   orgId: string,
   userId: string,
+  opts: { keepGroupMemberships?: boolean } = {},
 ): Promise<void> {
   // Snapshot the org's docs so we can kill any live sockets the departing
   // member holds. closeConnections on a doc with no live socket is a cheap
@@ -160,6 +170,10 @@ export async function revokeMembership(
         WHERE "userId" = $1 AND "activeOrganizationId" = $2`,
       [userId, orgId],
     );
+    await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+    if (!opts.keepGroupMemberships) {
+      await client.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+    }
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");

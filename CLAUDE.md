@@ -414,20 +414,31 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `canManage.stewardCap`). The cap is the department grant's EFFECTIVE worth there, as the resolver
   treats a group grant: `none` under item-Private (org `denied`) or a deny on the steward, `view` under a
   lock; and it requires the steward to still be in the department and the org. Leaving a department (a
-  move, a removal, a replace, a SCIM user DELETE) deletes that steward row in the same transaction;
-  coming back does not restore it. A steward grants view/edit only, at most the cap (org-wide included),
+  move, a removal, a replace, a SCIM user DELETE) or the ORG (`orgs.ts revokeMembership` — admin
+  removal, leave, SCIM deactivation) deletes that steward row in the same transaction; coming back does
+  not restore it. An ordinary removal or leave also deletes the person's `group_members` rows in that
+  org, so a rejoin by join code or invitation starts with no group grants; SCIM deactivation KEEPS them
+  (`keepGroupMemberships`: the IdP owns them and may not re-send them on reactivation; inert while the
+  member row is gone). A steward grants view/edit only, at most the cap (org-wide included),
   only to a member or a live group of the org, and changes or deletes ONLY a view/edit row they created
-  (`created_by`; a row with no creator counts as admin-made). Those last rules live in the write itself —
+  (`created_by`; a row with no creator counts as admin-made). An owner/admin upsert sets `created_by` to
+  the admin, so a grant an admin narrowed cannot be put back by the steward who first wrote it. Those last rules live in the write itself —
   the upsert's `ON CONFLICT … DO UPDATE … WHERE shares.permission IN ('view','edit') AND
   shares.created_by = <steward>` and a `DELETE … WHERE permission IN (…) AND created_by = …` — so a lock
   an admin commits while the steward's write waits is never overwritten; 0 rows → 403
   `steward_not_creator`. Every membership write and every group delete goes through `withAccessChange`,
   which takes `SELECT … FOR UPDATE` on the group row (`lockGroups`) and reads the members UNDER it, so a
   delete cannot miss a member a concurrent PATCH added; a PATCH folds its operations in order over that
-  membership and writes the result once. It resolves the affected users on every doc their groups are
+  membership and writes the result once. Then, before reading anyone's prior state, it takes a
+  per-(org, user) `pg_advisory_xact_lock` (`lockUsers`, sorted keys, always after the group locks): two
+  moves of ONE person into two departments lock different groups, and without it both read the old
+  department as prior and the second deleted the first's new membership without kicking its docs. It resolves the affected users on every doc their groups are
   granted, applies, commits, resolves again, and closes only THAT user's sockets (`hocuspocus.ts disconnectUserDoc`, AppDeps
   `disconnectUserDoc`) on docs whose rank dropped, then `onAclChanged` every collection of the org; a
   widening kicks nobody; past `EXACT_KICK_BUDGET` (2000 resolutions) it kicks every candidate instead.
+  Everything after the COMMIT fails closed: if the comparison throws, every affected user is kicked off
+  every candidate doc, the error is logged, and `acl-changed` still goes out (a retry would see no
+  change and never kick); the request still reports the committed write.
   **SCIM 2.0** at `/scim/v2` (`Users`, `Groups`, `ServiceProviderConfig`; filters `userName`/`externalId`
   (Users) and `displayName`/`externalId` (Groups) `eq` only, anything else 400 `invalidFilter`) is
   authenticated by an org's `scim_…` bearer (`scim_tokens`, sha256 + prefix only, minted/listed/revoked by
@@ -441,9 +452,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   records the role and the person's OTHER orgs on `scim_users` (`deactivated_role`,
   `orgs_at_deactivation`, migration 031), runs `orgs.ts revokeMembership` if still a member (else just its
   database half: per-user shares, `activeOrganizationId`), deletes their `mcp_tokens` in that org, and
-  deletes their `session` rows only when no org membership remains AND this org has a say over the
-  account (`created_account` — its SCIM client created it — or it held their membership); an account
-  merely linked while in no org keeps its sessions. The owner cannot be deactivated (400 `mutability`).
+  deletes their `session` rows only when no org membership remains AND this org's SCIM client CREATED
+  the account (`created_account`). A LINKED account keeps its sessions whatever its membership or
+  `active` was at link time — linking makes it a member without the person's say, and the account is
+  still theirs; it reaches nothing in this org once the member row is gone. The owner cannot be deactivated (400 `mutability`).
   `active: true` re-adds the member WITH THE REMEMBERED ROLE, but only if every org they are in now was
   in `orgs_at_deactivation` (none, for someone never deactivated here); anyone who joined another org
   since is 409 `uniqueness`.
@@ -458,7 +470,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   pass calls (`effectivePermission`, `unknownUsers`, `canAddMember`) takes the transaction's client — on
   the pool, more concurrent writes than `PG_POOL_MAX` each held one connection and waited for a second
   until all timed out (`tests/scim-pool-deadlock.test.ts`, pool max 3).
-  Proofs: `tests/scim-department-move.test.ts`, `tests/scim-hardening.test.ts`, `tests/scim-hardening-2.test.ts`.
+  Proofs: `tests/scim-department-move.test.ts`, `tests/scim-hardening.test.ts`, `tests/scim-hardening-2.test.ts`,
+  `tests/scim-hardening-3.test.ts`, `tests/scim-postcommit-failclosed.test.ts` (mocked resolver).
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
   `kind IN ('human','agent')`. Human rows are created by a Postgres **trigger on `member` inserts** (all

@@ -485,11 +485,14 @@ export function createShareRoutes(deps: ShareDeps): Hono {
          (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (resource_type, resource_id, principal_type, principal_id)
-       DO UPDATE SET permission = EXCLUDED.permission
        ${
          gate.stewardCap
-           ? `WHERE shares.permission IN ('view', 'edit') AND shares.created_by = $8`
-           : ""
+           ? `DO UPDATE SET permission = EXCLUDED.permission
+              WHERE shares.permission IN ('view', 'edit') AND shares.created_by = $8`
+           : // An owner/admin write takes ownership of the row: once an admin
+             // has set a grant (say, narrowed a steward's edit to view), the
+             // steward's own-rows rule no longer lets them put it back.
+             `DO UPDATE SET permission = EXCLUDED.permission, created_by = EXCLUDED.created_by`
        }
        RETURNING id`,
       [
