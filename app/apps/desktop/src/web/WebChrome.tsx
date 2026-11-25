@@ -55,6 +55,19 @@ export const ICON = {
   pencil: stroke(<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />),
   sliders: stroke(<path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4" />),
   shield: stroke(<path d="M12 3.5 18.5 6v5.5c0 4-2.8 7-6.5 8.5-3.7-1.5-6.5-4.5-6.5-8.5V6z" />),
+  file: stroke(<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20zM14 3.5V8h4M9.5 12.5h5M9.5 16h5" />),
+  sparkle: stroke(<path d="M12 4c.6 3.9 2.1 5.4 6 6-3.9.6-5.4 2.1-6 6-.6-3.9-2.1-5.4-6-6 3.9-.6 5.4-2.1 6-6z" />),
+  project: stroke(<path d="M4 6.5h16v12H4zM4 10h16M9 6.5V4.5h6v2" />),
+  decision: stroke(<path d="M12 20V11M12 11 7 6M12 11l5-5M5 6h4M15 6h4" />),
+  calendar: stroke(<path d="M4.5 6.5h15v13h-15zM4.5 10.5h15M8.5 4v4M15.5 4v4" />),
+  person: stroke(
+    <>
+      <circle cx="12" cy="8.5" r="3.5" />
+      <path d="M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5" />
+    </>,
+  ),
+  folder: stroke(<path d="M3.5 7a1 1 0 0 1 1-1h4.2l2 2h8.8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" />),
+  lock: stroke(<path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9h-13z" />),
 };
 
 export interface MenuItem {

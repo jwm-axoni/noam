@@ -105,6 +105,15 @@ export function announcementRow(a: HomeAnnouncement, now: number): FeedRow {
 }
 
 /**
+ * A note whose filename starts with "_" (`_Index.md`, `_Vault Index.md`) is a
+ * generated index page, not news: the feed leaves it out so real updates show.
+ */
+export function isSystemNote(relPath: string | null | undefined): boolean {
+  if (!relPath) return false;
+  return (relPath.split("/").pop() ?? "").startsWith("_");
+}
+
+/**
  * The feed as shown under one tab. The org's announcement rides in
  * "Everything" only, placed by its time among the items (newest first, as
  * the server orders them); an announcement with no time goes first.
@@ -115,7 +124,7 @@ export function feedRows(
   filter: WhatsNewFilter,
   now: number,
 ): FeedRow[] {
-  const rows = items.map((i) => ({ row: feedRow(i, now), at: Date.parse(i.at) }));
+  const rows = items.filter((i) => !isSystemNote(i.relPath)).map((i) => ({ row: feedRow(i, now), at: Date.parse(i.at) }));
   if (announcement && filter === "everything") {
     const at = announcement.pinnedAt ? Date.parse(announcement.pinnedAt) : Number.POSITIVE_INFINITY;
     const idx = rows.findIndex((r) => !(r.at >= at));

@@ -93,6 +93,14 @@ describe("feedRows", () => {
     expect(rows[2].meta).toBe("Announcement · Sara Adams · 2 days ago");
     expect(rows[2].open).toBeNull();
   });
+  it("leaves generated index pages out", () => {
+    const withIndex = [
+      item({ docId: "i", at: ago(1 * H), relPath: "Team/_Index.md" }),
+      item({ docId: "v", at: ago(2 * H), relPath: "_Vault Index.md" }),
+      ...items,
+    ];
+    expect(feedRows(withIndex, null, "everything", NOW).map((r) => r.open?.docId)).toEqual(["a", "b", "c"]);
+  });
   it("leaves it out of the other tabs", () => {
     expect(feedRows(items, ann, "approved", NOW)).toHaveLength(3);
     expect(feedRows(items, ann, "my-teams", NOW)).toHaveLength(3);

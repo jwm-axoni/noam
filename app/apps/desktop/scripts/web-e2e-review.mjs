@@ -6,7 +6,7 @@
 //    one owner, notes in team folders, and a freshness row per flagged note.
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web and the interval
 //    sweep off (FRESHNESS_SWEEP_MINUTES=0), so the seeded states hold.
-// 3. Drives headless Chromium: signs in; the sidebar's "Needs review" row
+// 3. Drives headless Chromium: signs in; the sidebar's "Inbox" row
 //    shows the server's total; it opens /v/<vault>/review; the chips carry
 //    the per-state counts; the list is ordered overdue first and a fresh note
 //    is absent; selecting a page shows its breadcrumb, pill, "approved … by …"
@@ -26,6 +26,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -111,6 +112,7 @@ try {
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
+  checkLayoutOnScreenshots(page, problems, "page ");
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") problems.push(`console.error: ${msg.text()}`);
@@ -122,11 +124,11 @@ try {
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
 
-  const badge = page.locator(".web-side-nav-badge");
+  const badge = page.locator(".web-side-nav-row", { hasText: "Inbox" }).locator(".web-sec-count");
   await badge.waitFor({ timeout: 15000 });
   check("sidebar Needs review badge shows the server's total", (await badge.innerText()).trim().startsWith("6"), await badge.innerText());
 
-  await page.locator(".web-side-nav-row", { hasText: "Needs review" }).click();
+  await page.locator(".web-side-nav-row", { hasText: "Inbox" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/review`, { timeout: 15000 });
   await page.locator(".web-review-item").first().waitFor({ timeout: 15000 });
   check("the row is marked current", (await page.locator(".web-side-nav-row.is-active").count()) === 1);
@@ -168,7 +170,7 @@ try {
   await page.locator(".web-review-item", { hasText: "On-call rota" }).click();
   await page.getByRole("button", { name: "Still accurate" }).click();
   await page.waitForFunction(() => ![...document.querySelectorAll(".web-review-item-title")].some((e) => e.textContent === "On-call rota"), null, { timeout: 10000 });
-  await page.waitForFunction(() => document.querySelector(".web-side-nav-badge")?.textContent?.startsWith("5 "), null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector(".web-sections .web-sec-count")?.textContent?.startsWith("5 "), null, { timeout: 10000 });
   check("Still accurate removes the page and drops the badge to 5", true);
   const { rows: reviews } = await db.query("SELECT action FROM note_reviews WHERE doc_id = $1", [byTitle["On-call rota"].docId]);
   check("server recorded still_accurate", reviews.length === 1 && reviews[0].action === "still_accurate", JSON.stringify(reviews));
@@ -178,7 +180,7 @@ try {
   // Snooze 14 days on the newly selected page.
   await page.getByRole("button", { name: "Snooze" }).click();
   await page.getByRole("menuitem", { name: "Snooze 14 days" }).click();
-  await page.waitForFunction(() => document.querySelector(".web-side-nav-badge")?.textContent?.startsWith("4 "), null, { timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector(".web-sections .web-sec-count")?.textContent?.startsWith("4 "), null, { timeout: 10000 });
   const { rows: snoozes } = await db.query(
     "SELECT action, round(extract(epoch FROM snoozed_until - created_at) / 86400) AS days FROM note_reviews WHERE doc_id = $1",
     [byTitle["VPN setup on a new laptop"].docId],
@@ -201,9 +203,9 @@ try {
   await page.goto(`${ORIGIN}/v/${seed.vaultId}/review`, { waitUntil: "load" });
   await page.waitForURL(`${ORIGIN}/v/sample-org/review`, { timeout: 15000 });
   check("/v/<vault id>/review settles on the slug URL", true);
-  await page.locator(".web-side-nav-badge").waitFor({ timeout: 15000 });
-  const linkName = await page.locator(".web-side-nav-row", { hasText: "Needs review" }).evaluate((el) => el.textContent);
-  check("the row's text reads 'Needs review 4 to review' for a screen reader", /Needs review\s*4 to review/.test(linkName), linkName);
+  await page.locator(".web-side-nav-row", { hasText: "Inbox" }).locator(".web-sec-count").waitFor({ timeout: 15000 });
+  const linkName = await page.locator(".web-side-nav-row", { hasText: "Inbox" }).evaluate((el) => el.textContent);
+  check("the row's text reads 'Inbox 4 to review' for a screen reader", /Inbox\s*4 to review/.test(linkName), linkName);
   check("chips are toggle buttons", (await page.locator('.web-review-chip[aria-pressed="true"]').count()) === 1);
 
   // Dark theme.
@@ -217,6 +219,7 @@ try {
   // Phone: list, then preview with Back.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await context.storageState() });
   const p2 = await phone.newPage();
+  checkLayoutOnScreenshots(p2, problems, "p2 ");
   p2.on("pageerror", (err) => problems.push(`pageerror(phone): ${err.message}`));
   p2.on("console", (msg) => {
     if (msg.type() === "error") problems.push(`console.error(phone): ${msg.text()}`);
