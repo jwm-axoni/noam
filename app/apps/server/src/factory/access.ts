@@ -35,6 +35,8 @@ export interface FactoryAccessRow {
   vault_id: string;
   owner_user_id: string | null;
   output_folder_id: string | null;
+  /** The agent participant the factory runs as (migration 041), or null. */
+  run_as_participant_id?: string | null;
 }
 
 export async function isManager(

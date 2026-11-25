@@ -121,8 +121,21 @@ describe("participant registry", () => {
       // to come off first — the same statements as
       // scripts/rollback/028_agent_tokens.down.sql. 033 (S3c) binds service
       // identities to a participant, so its rollback runs first
-      // (scripts/rollback/033_managed_spaces_egress.down.sql).
+      // (scripts/rollback/033_managed_spaces_egress.down.sql). 041 (agent
+      // principals) references `participants` too and comes off before both
+      // (scripts/rollback/041_agent_principals.down.sql).
       await pool.query(`
+        DROP TRIGGER IF EXISTS participants_agent_deactivated_trg ON participants;
+        DROP FUNCTION IF EXISTS participants_agent_deactivated();
+        ALTER TABLE factory_drafts DROP COLUMN IF EXISTS run_as_participant_id;
+        ALTER TABLE factories DROP COLUMN IF EXISTS run_as_participant_id;
+        ALTER TABLE notes DROP COLUMN IF EXISTS created_participant;
+        DELETE FROM shares WHERE principal_type = 'agent';
+        ALTER TABLE shares DROP CONSTRAINT IF EXISTS shares_agent_grant_only_chk;
+        ALTER TABLE shares DROP CONSTRAINT IF EXISTS shares_principal_type_check;
+        ALTER TABLE shares ADD CONSTRAINT shares_principal_type_check
+          CHECK (principal_type IN ('user', 'org', 'group'));
+        DELETE FROM _migrations WHERE name = '041_agent_principals.sql';
         DROP TABLE IF EXISTS egress_audit;
         DROP FUNCTION IF EXISTS egress_audit_append_only();
         DROP TABLE IF EXISTS egress_taint;
@@ -182,6 +195,7 @@ describe("participant registry", () => {
         "027_participants.sql",
         "028_agent_tokens.sql",
         "033_managed_spaces_egress.sql",
+        "041_agent_principals.sql",
       ]);
 
       // Exactly one live human row per member row, checked by count query.

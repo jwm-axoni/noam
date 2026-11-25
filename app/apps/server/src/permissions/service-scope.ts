@@ -2,6 +2,7 @@ import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { ancestorFolderIds, maxPermission, type Permission } from "./resolver.js";
 import { minPermission } from "./token-scope.js";
+import { grantCovering, loadAgentGrants, type AgentGrant } from "./agent-grants.js";
 
 /**
  * What a SERVICE IDENTITY may do (migration 033; S3c).
@@ -17,7 +18,11 @@ import { minPermission } from "./token-scope.js";
  *     for it to withdraw);
  *   - each folder named in `service_identity_folders`, which reaches that
  *     folder's subtree at the identity's `max_permission` — the same standing
- *     as a per-user grant, so it survives item-Private like one does.
+ *     as a per-user grant, so it survives item-Private like one does;
+ *   - every Access grant naming its agent participant (`shares.principal_type
+ *     'agent'`, migration 041; `agent-grants.ts`): a per-principal grant too,
+ *     so it survives item-Private like a per-user grant and is then capped by
+ *     `max_permission` and org locks like everything else here.
  *
  * Nothing at all reaches inside a PERSONAL SPACE ("My notes", migration 037
  * `personal_spaces`): a doc or folder whose chain contains one is `none` for
@@ -48,6 +53,8 @@ export interface ServiceIdentity {
   /** A LIVE group of the same org, or null (a deleted group grants nothing). */
   groupId: string | null;
   folderIds: string[];
+  /** Access grants that name its participant (migration 041). */
+  agentGrants: AgentGrant[];
 }
 
 /** The live identity, re-read on every call. Null when revoked or unknown. */
@@ -85,6 +92,7 @@ export async function loadServiceIdentity(
     maxPermission: r.max_permission,
     groupId: r.group_id && r.group_live ? r.group_id : null,
     folderIds: f.map((x) => x.folder_id),
+    agentGrants: await loadAgentGrants(r.participant_id, db),
   };
 }
 
@@ -126,6 +134,10 @@ function decide(
   if (folderChain.some((f) => identity.folderIds.includes(f))) {
     granted = maxPermission(granted, identity.maxPermission);
   }
+  granted = maxPermission(
+    granted,
+    grantCovering(identity.agentGrants, identity.organizationId, docId, folderChain),
+  );
   granted = minPermission(granted, identity.maxPermission);
   if (granted !== "none" && keys.some((k) => facts.orgLocked.has(k))) return "view";
   return granted;

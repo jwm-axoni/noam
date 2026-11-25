@@ -129,7 +129,11 @@ export async function reviewRequest(
       revision: string;
       recipe_version: number;
       attempt_id: string;
-    }>("SELECT id, content, revision, recipe_version, attempt_id FROM factory_drafts WHERE request_id = $1", [req.id]);
+      run_as_participant_id: string | null;
+    }>(
+      "SELECT id, content, revision, recipe_version, attempt_id, run_as_participant_id FROM factory_drafts WHERE request_id = $1",
+      [req.id],
+    );
     const draft = drafts[0];
     if (!draft) throw new FactoryError(409, "not_ready", "This request has no draft to review");
     if (draft.revision !== input.expectedRevision) {
@@ -194,9 +198,12 @@ export async function reviewRequest(
     }
     const noteId = randomUUID();
     await client.query(
-      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
-       VALUES ($1, $2, $3, NULL, $4, $1, $5)`,
-      [noteId, factory.vault_id, folder.id, relPath, input.reviewerId],
+      // The reviewer creates the note (the create gate is theirs); a draft
+      // built under a run-as agent names that agent as the participant behind
+      // it (migration 041), so the feed and registry show the agent.
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_participant)
+       VALUES ($1, $2, $3, NULL, $4, $1, $5, $6)`,
+      [noteId, factory.vault_id, folder.id, relPath, input.reviewerId, draft.run_as_participant_id],
     );
     const { rows: rev } = await client.query<{ id: string }>(
       `INSERT INTO factory_reviews (request_id, draft_id, decision, draft_revision, reviewer_id, reason)
@@ -288,8 +295,10 @@ export async function finishPublication(
       content: string;
       revision: string;
       reviewer_id: string | null;
+      run_as_participant_id: string | null;
     }>(
-      `SELECT rc.id, rc.vault_id, rc.note_id, rc.status, d.content, d.revision, rv.reviewer_id
+      `SELECT rc.id, rc.vault_id, rc.note_id, rc.status, d.content, d.revision, rv.reviewer_id,
+              d.run_as_participant_id
          FROM factory_receipts rc
          JOIN factory_reviews rv ON rv.id = rc.review_id
          JOIN factory_drafts d ON d.id = rv.draft_id
@@ -303,7 +312,10 @@ export async function finishPublication(
       await client.query("COMMIT");
       return "published";
     }
-    const actor = { userId: actorUserId ?? r.reviewer_id };
+    // The body is the agent's work when the draft ran as one: stamped with that
+    // participant (`last_edited_participant`, the version's author), while the
+    // user stays the reviewer who approved it.
+    const actor = { userId: actorUserId ?? r.reviewer_id, participantId: r.run_as_participant_id };
     // The emptiness check and the insert are ONE step under the doc writer's
     // per-doc lock (`editContent` runs the plan on the text it is about to
     // change): a human edit that lands first is seen by the plan and left
