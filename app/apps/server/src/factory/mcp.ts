@@ -1,5 +1,5 @@
 import { McpToolError, egressGate, type McpContext, type McpToolErrorCode } from "../mcp/service.js";
-import { mcpWriteCheck } from "../egress/policy.js";
+import { mcpReadEgress, mcpWriteCheck } from "../egress/policy.js";
 import { mcpDocPermission, mcpFolderScope } from "../permissions/mcp-access.js";
 import { canSubmit, canViewRequests } from "./access.js";
 import {
@@ -96,5 +96,15 @@ export async function getFactoryRequestTool(ctx: McpContext, requestId: string) 
   if (!(await canViewRequests(ctx.auth.userId, factory)) || !(await agentCanReach(ctx, factory))) {
     throw new McpToolError("Unknown request", { code: "not_found" });
   }
-  return requestTrace(request, (docId) => mcpDocPermission(ctx.auth, docId));
+  const trace = await requestTrace(request, (docId) => mcpDocPermission(ctx.auth, docId));
+  // A readable draft (and the review reason that follows its gate) carries
+  // its sources' text, so returning it is a READ of those sources: account it
+  // like read_note, which taints the run for managed ones and refuses a
+  // service token whose model may not receive them.
+  if (trace.draft && !trace.draft.restricted) {
+    const attempt = trace.attempts.find((a) => a.attemptNumber === trace.draft!.attemptNumber);
+    const docIds = (attempt?.sources ?? []).map((s) => s.docId);
+    await egressGate(() => mcpReadEgress(ctx.auth, docIds, "get_factory_request"));
+  }
+  return trace;
 }
