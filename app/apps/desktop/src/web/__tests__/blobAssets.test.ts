@@ -202,6 +202,31 @@ describe("paste upload on the web", () => {
     expect(await uploadWebAttachment(api, "v", Uint8Array.of(1), "png")).toBe("/attachments/noam/covers/c.png");
   });
 
+  it("encodes each path segment, so #, ? and a space survive and resolve back to the blob", async () => {
+    const stored = ["attachments/photo#1.png", "attachments/what?.png", "attachments/My Pic.png"];
+    const index = indexBlobs(stored.map((p, i) => meta(`b-${i}`, p)));
+    const srcs: string[] = [];
+    for (const [i, relPath] of stored.entries()) {
+      const fetchImpl = (async () =>
+        new Response(JSON.stringify({ ...meta(`b-${i}`, relPath), deduped: true }), {
+          status: 200,
+        })) as unknown as typeof fetch;
+      const api = new ApiClient({ baseUrl: "https://notes.example.com", cookieSession: true, fetchImpl });
+      const src = await uploadWebAttachment(api, "v", Uint8Array.of(i), "png");
+      srcs.push(src);
+      // The editor resolves the embed it wrote to that same blob, from any note.
+      expect(resolveWebAsset({ index, documentPath: "Folder/Note.md", source: src })).toEqual({
+        kind: "url",
+        url: blobUrl(`b-${i}`),
+      });
+    }
+    expect(srcs).toEqual([
+      "/attachments/photo%231.png",
+      "/attachments/what%3F.png",
+      "/attachments/My%20Pic.png",
+    ]);
+  });
+
   it("never embeds an unsafe path the server echoes back", async () => {
     const fetchImpl = (async () =>
       new Response(JSON.stringify(meta("x", ".context/index.sqlite")), { status: 200 })) as unknown as typeof fetch;

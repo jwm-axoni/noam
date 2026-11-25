@@ -20,35 +20,77 @@ function likeEscape(s: string): string {
   return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
-/** The URL-encoded spelling of an attachment path (`attachments/My%20Pic.png`
- *  for `attachments/My Pic.png`) — a markdown or HTML embed may write either. */
-function encodedPath(path: string): string {
+/** One encoder, guarded: a lone surrogate cannot be encoded, and the raw
+ *  needle still matches it. */
+function tryEncode(path: string, encode: (p: string) => string): string {
   try {
-    return encodeURI(path);
+    return encode(path);
   } catch {
-    return path; // a lone surrogate cannot be encoded; the raw form still matches
+    return path;
   }
 }
 
-/** The two LIKE needles for each path, raw and URL-encoded, both escaped. */
-function referenceNeedles(paths: string[]): [string[], string[]] {
-  return [paths.map(likeEscape), paths.map((p) => likeEscape(encodedPath(p)))];
+/**
+ * The spellings an embed of `path` may use: raw (`attachments/My Pic.png`),
+ * `encodeURI` (`attachments/My%20Pic.png`) and `encodeURIComponent` per segment
+ * (`attachments/Q%232.png` for `attachments/Q#2.png`; `encodeURI` leaves `#`,
+ * `?`, `(` and `)` alone, and per-segment is what the web paste writes). Mixed
+ * spellings (one character encoded, another raw) are a known gap: note text is
+ * never decoded.
+ */
+function spellings(path: string): string[] {
+  return [
+    path,
+    tryEncode(path, encodeURI),
+    tryEncode(path, (p) => p.split("/").map(encodeURIComponent).join("/")),
+  ];
+}
+
+/** How many needles each path gets: one per spelling. */
+const NEEDLES = 3;
+
+/**
+ * The LIKE needles for each path, one array per spelling (parallel to `paths`),
+ * each escaped. A spelling equal to an earlier one of the same path is `null`:
+ * deduped without changing the arity, since `LIKE '%' || NULL || '%'` is NULL
+ * and drops out of the OR.
+ */
+function referenceNeedles(paths: string[]): (string | null)[][] {
+  const columns: (string | null)[][] = Array.from({ length: NEEDLES }, () => []);
+  for (const path of paths) {
+    const seen = new Set<string>();
+    spellings(path).forEach((spelling, k) => {
+      columns[k].push(seen.has(spelling) ? null : likeEscape(spelling));
+      seen.add(spelling);
+    });
+  }
+  return columns;
 }
 
 /**
- * "Does note-index row `alias` embed the path whose needles are `raw`/`enc`?"
+ * "Does note-index row `alias` embed the path whose needles are `needles`?"
+ * Any spelling counts (see {@link spellings}). Still a substring test: a prose
+ * mention counts as an embed (known, by design).
  *
- * Case-insensitive (ILIKE) and spelling-insensitive (raw OR URL-encoded): a
- * reference written `Attachments/BOARD.png` or `attachments/My%20Pic.png` is
- * still a reference, so a note withheld from someone cannot slip its image past
- * the check by changing case or encoding. Every embeds check below uses this one
- * predicate, so the grant side (a readable note) and the withhold side agree.
- * Still a substring test: a prose mention counts as an embed (known, by design).
+ * The two sides differ in case on purpose. WITHHOLD (`ILIKE`): a hidden note
+ * writing `Attachments/BOARD.png` still withholds `attachments/board.png`,
+ * because withholding more is the safe direction. GRANT (`LIKE`): a readable
+ * note's `board.png` grants `attachments/board.png` only, never an
+ * `attachments/Board.png` that only a hidden note embeds.
  */
-function embedsSql(alias: string, raw: string, enc: string): string {
-  return `(${alias}.content ILIKE '%' || ${raw} || '%' ESCAPE '\\'
-          OR ${alias}.content ILIKE '%' || ${enc} || '%' ESCAPE '\\')`;
+function embedsSql(alias: string, needles: string[], side: "grant" | "withhold"): string {
+  const op = side === "grant" ? "LIKE" : "ILIKE";
+  return `(${needles
+    .map((n) => `${alias}.content ${op} '%' || ${n} || '%' ESCAPE '\\'`)
+    .join("\n          OR ")})`;
 }
+
+/** `$a::text[], $b::text[], ...` for an unnest of the needle columns. */
+const needleParams = (first: number) =>
+  Array.from({ length: NEEDLES }, (_, k) => `$${first + k}::text[]`).join(", ");
+const needleCols = Array.from({ length: NEEDLES }, (_, k) => `n${k}`);
+const unnestNeedles = needleCols.map((c) => `p.${c}`);
+const singleNeedles = (first: number) => Array.from({ length: NEEDLES }, (_, k) => `$${first + k}`);
 
 /**
  * Authorization gates for the session-authenticated HTTP registry/blob routes.
@@ -146,12 +188,11 @@ export async function isEmbeddedInVault(
   relPath: string,
   db: Queryable = defaultPool,
 ): Promise<boolean> {
-  const [[raw], [enc]] = referenceNeedles([relPath]);
   const { rows } = await db.query(
     `SELECT 1 FROM note_index ni
-      WHERE ni.vault_id = $1 AND ${embedsSql("ni", "$2", "$3")}
+      WHERE ni.vault_id = $1 AND ${embedsSql("ni", singleNeedles(2), "withhold")}
       LIMIT 1`,
-    [vaultId, raw, enc],
+    [vaultId, ...referenceNeedles([relPath]).map((n) => n[0])],
   );
   return rows.length > 0;
 }
@@ -197,7 +238,7 @@ export async function canReadAttachment(
   const { rows } = await db.query<{ ok: number }>(
     `SELECT 1 AS ok FROM note_index ni
       WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-        AND ${embedsSql("ni", "$3", "$4")}
+        AND ${embedsSql("ni", singleNeedles(3), "grant")}
       LIMIT 1`,
     [vaultId, [...readable], ...referenceNeedles([relPath]).map((n) => n[0])],
   );
@@ -235,16 +276,18 @@ async function withheldFromVaultWide(
   if (hidden.length === 0) return new Set();
   const { rows } = await db.query<{ rel_path: string }>(
     `SELECT p.rel_path
-       FROM unnest($4::text[], $5::text[], $6::text[]) AS p(rel_path, needle, enc)
+       FROM unnest($4::text[], ${needleParams(5)}) AS p(rel_path, ${needleCols.join(", ")})
       WHERE EXISTS (
         SELECT 1 FROM note_index ni
          WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-           AND ${embedsSql("ni", "p.needle", "p.enc")}
+           AND ${embedsSql("ni", unnestNeedles, "withhold")}
       )
         AND NOT EXISTS (
+        -- The rescue ("a note they CAN read embeds it too") is a grant, so it
+        -- matches case-sensitively, like the scoped read gates.
         SELECT 1 FROM note_index ni
          WHERE ni.vault_id = $1 AND ni.doc_id = ANY($3::text[])
-           AND ${embedsSql("ni", "p.needle", "p.enc")}
+           AND ${embedsSql("ni", unnestNeedles, "grant")}
       )`,
     [vaultId, hidden, [...readable], paths, ...referenceNeedles(paths)],
   );
@@ -284,15 +327,15 @@ export async function filterReadableBlobs<T extends { rel_path: string | null }>
   const paths = [...new Set(blobs.map((b) => b.rel_path).filter((p): p is string => !!p))];
   if (paths.length === 0) return [];
 
-  // Parallel arrays, not one: the escaped forms (raw + URL-encoded) are what
-  // ILIKE matches, the raw path is what maps the answer back onto the blob rows.
+  // Parallel arrays, not one: the escaped spellings are what LIKE matches, the
+  // raw path is what maps the answer back onto the blob rows.
   const { rows } = await db.query<{ rel_path: string }>(
     `SELECT p.rel_path
-       FROM unnest($3::text[], $4::text[], $5::text[]) AS p(rel_path, needle, enc)
+       FROM unnest($3::text[], ${needleParams(4)}) AS p(rel_path, ${needleCols.join(", ")})
       WHERE EXISTS (
         SELECT 1 FROM note_index ni
          WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-           AND ${embedsSql("ni", "p.needle", "p.enc")}
+           AND ${embedsSql("ni", unnestNeedles, "grant")}
       )`,
     [vaultId, [...readable], paths, ...referenceNeedles(paths)],
   );

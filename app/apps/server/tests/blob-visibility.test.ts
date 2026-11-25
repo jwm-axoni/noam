@@ -216,16 +216,58 @@ describe("filterReadableBlobs (attachment visibility)", () => {
     expect(await canReadAttachment(member, vault, "attachments/board.png")).toBe(false);
   });
 
-  it("grants a scoped member a blob their readable note embeds URL-encoded or in another case", async () => {
-    // The grant side uses the same predicate, so the two sides cannot disagree.
-    await seedIndex(vault, memberNote, "![](attachments/My%20Pic.png) ![](ATTACHMENTS/Other.png)");
+  it("grants a scoped member a blob their readable note embeds URL-encoded, never in another case", async () => {
+    // Every spelling counts on the grant side; case does not (see the next test).
+    await seedIndex(
+      vault,
+      memberNote,
+      "![](attachments/My%20Pic.png) ![](attachments/Q%232.png) ![](ATTACHMENTS/Other.png)",
+    );
     const out = await filterReadableBlobs(member, vault, [
       blob("attachments/My Pic.png"),
+      blob("attachments/Q#2.png"),
       blob("attachments/other.png"),
       blob("attachments/unrelated.png"),
     ]);
-    expect(out.map((b) => b.rel_path)).toEqual(["attachments/My Pic.png", "attachments/other.png"]);
+    expect(out.map((b) => b.rel_path)).toEqual(["attachments/My Pic.png", "attachments/Q#2.png"]);
     expect(await canReadAttachment(member, vault, "attachments/My Pic.png")).toBe(true);
+    expect(await canReadAttachment(member, vault, "attachments/Q#2.png")).toBe(true);
+    expect(await canReadAttachment(member, vault, "attachments/other.png")).toBe(false);
+  });
+
+  it("withholds a hidden note's per-segment-encoded embed (%23 for #) from a vault-wide reader", async () => {
+    // encodeURI leaves `#` alone, so only the encodeURIComponent spelling of
+    // `attachments/Q#2.png` is `attachments/Q%232.png`, which is what the web paste writes.
+    await seedVaultGrant(org, "edit");
+    const hidden = await seedNote(vault, null, "Hidden.md", owner);
+    await seedDeny(org, "file", hidden, member);
+    await seedIndex(vault, hidden, "![](/attachments/Q%232.png)");
+    expect(await filterReadableBlobs(member, vault, [blob("attachments/Q#2.png")])).toEqual([]);
+    expect(await canReadAttachment(member, vault, "attachments/Q#2.png")).toBe(false);
+    expect(await canReadAttachment(owner, vault, "attachments/Q#2.png")).toBe(true);
+  });
+
+  it("grants only the exact-case blob: a readable board.png never frees a hidden note's Board.png", async () => {
+    const hidden = await seedNote(vault, null, "Hidden.md", owner);
+    await seedIndex(vault, memberNote, "![](/attachments/board.png)");
+    await seedIndex(vault, hidden, "![](/attachments/Board.png)");
+    const both = [blob("attachments/board.png"), blob("attachments/Board.png")];
+
+    // A scoped member (this vault is Private; the hidden note is the owner's).
+    expect((await filterReadableBlobs(member, vault, both)).map((b) => b.rel_path)).toEqual([
+      "attachments/board.png",
+    ]);
+    expect(await canReadAttachment(member, vault, "attachments/board.png")).toBe(true);
+    expect(await canReadAttachment(member, vault, "attachments/Board.png")).toBe(false);
+
+    // A vault-wide member, with the note hidden from them by name: the same.
+    await seedVaultGrant(org, "edit");
+    await seedDeny(org, "file", hidden, member);
+    expect((await filterReadableBlobs(member, vault, both)).map((b) => b.rel_path)).toEqual([
+      "attachments/board.png",
+    ]);
+    expect(await canReadAttachment(member, vault, "attachments/board.png")).toBe(true);
+    expect(await canReadAttachment(member, vault, "attachments/Board.png")).toBe(false);
   });
 
   it("gives a non-member nothing", async () => {

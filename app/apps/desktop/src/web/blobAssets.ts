@@ -224,5 +224,8 @@ export async function uploadWebAttachment(
     fileName: prepared.relPath.slice(prepared.relPath.lastIndexOf("/") + 1),
   });
   const stored = meta.relPath && isSafeAttachmentRelPath(meta.relPath) ? meta.relPath : prepared.relPath;
-  return `/${stored}`;
+  // Encoded per segment: a stored `attachments/photo#1.png` embedded raw would
+  // read `#1.png` as a fragment (and `?` as a query, a space as the end of the
+  // link). The resolver decodes each segment back (`resolveVaultReference`).
+  return `/${stored.split("/").map(encodeURIComponent).join("/")}`;
 }
