@@ -104,12 +104,11 @@ describe("decideLanding", () => {
     });
   });
 
-  it("falls back to the first vault when there is no (valid) last location", () => {
-    expect(decideLanding(parseRoute("/"), vaults, null)).toEqual({ action: "open", vault: handbook, docId: null });
+  it("falls back to the first vault's Home when there is no (valid) last location", () => {
+    expect(decideLanding(parseRoute("/"), vaults, null)).toEqual({ action: "home", vault: handbook });
     expect(decideLanding(parseRoute("/"), vaults, { vaultId: "gone", docId: "d" })).toEqual({
-      action: "open",
+      action: "home",
       vault: handbook,
-      docId: null,
     });
   });
 
@@ -119,7 +118,7 @@ describe("decideLanding", () => {
       vault: handbook,
       docId: "d1",
     });
-    expect(decideLanding(parseRoute("/v/vault-2"), vaults, null)).toEqual({ action: "open", vault: eng, docId: null });
+    expect(decideLanding(parseRoute("/v/vault-2"), vaults, null)).toEqual({ action: "home", vault: eng });
     expect(decideLanding(parseRoute("/v/someone-elses/n/d1"), vaults, null)).toEqual({ action: "not-found" });
   });
 

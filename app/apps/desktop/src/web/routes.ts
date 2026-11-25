@@ -4,8 +4,8 @@
 //   /sign-in[?next=…]   signed out
 //   /v/:vault/n/:docId  one note (`:vault` is the vault's slug, or its id)
 //   /v/:vault/review    the Needs review inbox (pages this person looks after)
-//   /v/:vault           a vault; opens its first note
-//   /                   the last vault + note this person had open, else the first vault
+//   /v/:vault           a vault's Home page (banner, What's new, Find your way)
+//   /                   the last vault + note this person had open, else the first vault's Home
 //
 // Signed-out access to any app route goes to /sign-in with `next` set, and the
 // server's `/app/after-sign-in` landing step brings the browser back there.
@@ -156,6 +156,7 @@ export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string
 export type LandingDecision =
   | { action: "open"; vault: WebVault; docId: string | null }
   | { action: "review"; vault: WebVault }
+  | { action: "home"; vault: WebVault }
   | { action: "no-vaults" }
   | { action: "not-found" };
 
@@ -169,12 +170,12 @@ export function decideLanding(
     const vault = findVault(vaults, route.vault);
     if (!vault) return { action: "not-found" };
     if (route.kind === "review") return { action: "review", vault };
-    return { action: "open", vault, docId: route.kind === "note" ? route.docId : null };
+    return route.kind === "note" ? { action: "open", vault, docId: route.docId } : { action: "home", vault };
   }
-  // `/`: the last place, if that vault is still one of theirs.
+  // `/`: the last place, if that vault is still one of theirs, else Home.
   const lastVault = last ? vaults.find((v) => v.id === last.vaultId) : undefined;
   if (lastVault && last) return { action: "open", vault: lastVault, docId: last.docId };
-  return { action: "open", vault: vaults[0], docId: null };
+  return { action: "home", vault: vaults[0] };
 }
 
 /** Minimal Storage surface, so tests can pass a fake (or a throwing one). */
