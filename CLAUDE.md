@@ -324,15 +324,16 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   registered the address first, and `OIDC_LINK_UNVERIFIED` decides: `reclaim` (default) links and,
   in the SAME transaction, marks it verified and deletes every credential the earlier registrant
   could hold — all sessions, the `credential` (password) account, `mcp_tokens` (user and agent),
-  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`; `refuse` does not link (409
+  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`, and every `public_links` row they minted; `refuse` does not link (409
   `sso_link_unverified`, an admin sorts it out). On a server without a mailer every password
   account is unverified, so under `reclaim` an existing password user's first SSO sign-in ends
   their other sessions and removes their password — and the desktop has no SSO path yet, so they
-  then need a password reset (or `set-password`) to sign in there. Known gap: an already-minted
+  then need an admin to run `pnpm run set-password` (a no-mailer server refuses password resets) to sign in there. Known gap: an already-minted
   per-doc sync / vault JWT and a socket opened with one outlive the reclaim by up to
-  `SYNC_TOKEN_TTL_SECONDS` (10 min); there is no per-user socket kick on this branch. Migration 032
-  makes (`providerId`, `accountId`) unique for `oidc` rows, so two racing first sign-ins land on one
-  account (the loser follows the winner's row instead of a 500). A `sub`/email with
+  `SYNC_TOKEN_TTL_SECONDS` (10 min); there is no per-user socket kick on this branch. Two racing first
+  sign-ins land on one account: the `user.email` unique index and the `FOR UPDATE` row lock settle
+  it, and the loser follows the winner's row. Migration 032's unique (`providerId`, `accountId`)
+  index on `oidc` rows is a backstop no test reaches. A `sub`/email with
   a control character is refused (`sso_invalid_claims`), `next`/`target_link_uri` never yield `//`
   or `\`. Refusals are a server-rendered page with `x-noam-error: sso_*` and no
   session. Success sets the session cookie and redirects to `/app/after-sign-in` — the ONE landing

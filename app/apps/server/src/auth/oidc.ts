@@ -327,6 +327,9 @@ async function linkExistingUser(
       await client.query(`DELETE FROM "oauthAccessToken" WHERE "userId" = $1`, [userId]);
       await client.query(`DELETE FROM "oauthConsent" WHERE "userId" = $1`, [userId]);
       await client.query(`DELETE FROM mcp_oauth_vault WHERE user_id = $1`, [userId]);
+      // A public link is an unauthenticated capability the earlier registrant
+      // may have minted; it would keep rendering the reclaimed owner's writes.
+      await client.query(`DELETE FROM public_links WHERE created_by = $1`, [userId]);
     }
     try {
       await client.query(
