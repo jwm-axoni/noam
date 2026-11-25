@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { OrgHome, WhatsNewFilter, WhatsNewItem } from "../lib/homeTypes";
+import { HomeEditor } from "./HomeEditor";
+import type { EditTab, NoteChoice } from "./homeEditModel";
 import { ICON } from "./WebChrome";
 import {
   bannerFootnote,
@@ -88,6 +90,7 @@ export function HomePage({
   vault,
   vaults,
   hasNotes,
+  notes,
   creating,
   onNewNote,
   onInvite,
@@ -97,26 +100,30 @@ export function HomePage({
   vault: WebVault;
   vaults: readonly WebVault[];
   hasNotes: boolean;
+  /** The open vault's notes, for the editor's "Opens" field. */
+  notes: readonly NoteChoice[];
   creating: boolean;
   onNewNote: () => void;
   onInvite: () => void;
   navigate: (to: string) => void;
 }) {
   const orgId = vault.organizationId;
-  const [home, setHome] = useState<{ orgId: string; home: OrgHome | null } | null>(null);
+  const [home, setHome] = useState<{ orgId: string; home: OrgHome | null; version: number } | null>(null);
+  const [homeVersion, setHomeVersion] = useState(0);
+  const [editing, setEditing] = useState<EditTab | null>(null);
   useEffect(() => {
     let cancelled = false;
     api.getOrgHome(orgId).then(
-      (h) => !cancelled && setHome({ orgId, home: h }),
+      (h) => !cancelled && setHome({ orgId, home: h, version: homeVersion }),
       (e) => {
         console.warn("[home] settings fetch failed", e);
-        if (!cancelled) setHome({ orgId, home: null });
+        if (!cancelled) setHome({ orgId, home: null, version: homeVersion });
       },
     );
     return () => {
       cancelled = true;
     };
-  }, [api, orgId]);
+  }, [api, orgId, homeVersion]);
   const settings = home && home.orgId === orgId ? home.home : null;
 
   const [filter, setFilter] = useState<WhatsNewFilter>("everything");
@@ -166,10 +173,28 @@ export function HomePage({
     navigate(noteHref(vaultKey(v), row.open.docId));
   };
 
+  // Not while a re-read after a save is in flight: a draft opened from the
+  // previous Home would PUT it back over the save (PUT replaces in full).
+  const canEdit = settings?.canEdit === true && home?.version === homeVersion;
+  const editButton = (tab: EditTab, label: string) =>
+    canEdit && (
+      <button type="button" className="web-home-edit-btn" data-home-edit={tab} onClick={() => setEditing(tab)}>
+        {ICON.pencil}
+        {label}
+      </button>
+    );
+
   return (
     <div className="web-home">
+      {!banner && canEdit && (
+        <section className="web-home-banner is-placeholder" aria-label="Welcome">
+          <p>Greet everyone who opens {vault.name}: a title, a short message, the links people need and an announcement.</p>
+          {editButton("banner", "Set up Home")}
+        </section>
+      )}
       {banner && (
         <section className="web-home-banner" aria-label="Welcome">
+          {editButton("banner", "Edit banner")}
           <h1>
             <span className="web-home-mono" aria-hidden="true">
               {bannerMonogram(vault.name)}
@@ -180,7 +205,7 @@ export function HomePage({
           <div className="web-home-banner-foot">{bannerFootnote(banner)}</div>
         </section>
       )}
-      <div className={`web-home-cols${groups.length === 0 ? " is-single" : ""}`}>
+      <div className={`web-home-cols${groups.length === 0 && !canEdit ? " is-single" : ""}`}>
         <section className="web-home-feed" aria-labelledby="web-home-feed-title">
           <div className="web-home-head">
             <h2 id="web-home-feed-title">What's new</h2>
@@ -257,11 +282,13 @@ export function HomePage({
             </ul>
           )}
         </section>
-        {groups.length > 0 && (
+        {(groups.length > 0 || canEdit) && (
           <section className="web-home-links" aria-labelledby="web-home-links-title">
             <div className="web-home-head">
               <h2 id="web-home-links-title">Find your way</h2>
+              {editButton("links", groups.length > 0 ? "Edit links" : "Add links")}
             </div>
+            {groups.length === 0 && <p className="web-home-quiet">No links yet. Add the pages people look for most.</p>}
             {groups.map((g, gi) => (
               <div key={`${gi}:${g.title}`} className="web-home-group">
                 {g.title && <h3>{g.title}</h3>}
@@ -312,6 +339,20 @@ export function HomePage({
           </section>
         )}
       </div>
+      {editing && canEdit && (
+        <HomeEditor
+          api={api}
+          orgId={orgId}
+          vaultId={vault.id}
+          vaultName={vault.name}
+          home={settings}
+          notes={notes}
+          initialTab={editing}
+          iconFor={(icon) => TILE_ICON[tileIcon(icon)]}
+          onClose={() => setEditing(null)}
+          onSaved={() => setHomeVersion((v) => v + 1)}
+        />
+      )}
     </div>
   );
 }

@@ -586,6 +586,7 @@ function WebWorkspace({
                 vault={vault}
                 vaults={vaults ?? [vault]}
                 hasNotes={notes.length > 0}
+                notes={notes}
                 creating={creating}
                 onNewNote={() => void newNote()}
                 onInvite={() => openTool("people")}

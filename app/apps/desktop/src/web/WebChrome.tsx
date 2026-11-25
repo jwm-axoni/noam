@@ -52,6 +52,7 @@ export const ICON = {
   close: stroke(<path d="M6 6l12 12M18 6 6 18" />),
   check: stroke(<path d="M5 12l5 5 9-10" />, 2),
   home: stroke(<path d="M4 11 12 4l8 7v8a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z" />),
+  pencil: stroke(<path d="M4 20h4L19 9l-4-4L4 16zM13.5 6.5l4 4" />),
 };
 
 export interface MenuItem {

@@ -317,7 +317,12 @@ inbox opens, and only the newest request may land.
 note) reads `GET /api/orgs/:orgId/home` (banner, link tiles, announcement) and `GET …/whats-new`
 (Everything / Approved / My teams); every decision (feed rows, the announcement's place, which tiles
 show, https-only web links) is in the pure `homeModel.ts`. A note link the reader cannot open comes
-back `restricted` and is not drawn. It is view-only for now; the admin editor waits on a mockup pick.
+back `restricted` and is not drawn. Owners/admins (`canEdit`) edit it in the **Edit Home** side panel
+(`HomeEditor.tsx`, picked option B: Banner / Links / Announcement tabs, one full `PUT /home`); the draft
+↔ PUT rules live in the pure `homeEditModel.ts`. A link's "Opens" field takes a note name from the open
+vault or an https URL, and a loaded note link is sent back verbatim while its text is untouched, so a
+link to another vault or to a note this admin cannot open survives a save. The panel is portalled to
+`<body>` (the page column clips fixed children).
 Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
 
 ### Server (`app/apps/server/src/`)
