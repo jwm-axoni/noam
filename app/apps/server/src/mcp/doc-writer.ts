@@ -3,7 +3,7 @@ import * as Y from "yjs";
 import type { LocalTransactionOrigin, Server } from "@hocuspocus/server";
 import { formatDocName } from "../sync/doc-name.js";
 import type { SyncContext } from "../sync/hocuspocus.js";
-import { appendUpdate, loadDocState } from "../yjs/persistence.js";
+import { appendUpdate, compareStateVectors, loadDocState } from "../yjs/persistence.js";
 import { indexDoc } from "../index/indexer.js";
 import { config } from "../config.js";
 
@@ -80,12 +80,20 @@ export interface DocWriter {
    * CURRENT text and returns the ops to apply, or throws to abort with nothing
    * written — that is where a revision precondition is checked, so the check and
    * the write are one atomic step. Returns the resulting text's revision.
+   *
+   * `durable: true` resolves only once the doc's text is in `doc_updates`. The
+   * detached path always is; on the live path the persist is Hocuspocus's
+   * `onChange`, which nobody awaits, so the writer appends whatever the live doc
+   * holds that storage lacks itself (still under the doc lock, and also when
+   * the plan changed nothing, which is what lets a retry finish a flush that
+   * failed). A failed append rejects.
    */
   editContent(
     vaultId: string,
     docId: string,
     plan: (current: string) => TextOp[],
     actor?: DocActor,
+    opts?: { durable?: boolean },
   ): Promise<{ revision: string; content: string }>;
   /** Replace the whole note body. */
   setContent(
@@ -153,6 +161,8 @@ export function createDocWriter(
   server: Server<SyncContext>,
   publishUpdate?: DocUpdatePublisher,
   onDocWritten?: DocWrittenHook,
+  /** The writer's own appends to `doc_updates` (tests inject a failing one). */
+  persistUpdate: (docId: string, update: Uint8Array) => Promise<unknown> = appendUpdate,
 ): DocWriter {
   /**
    * Per-doc write serialisation. The detached path awaits between reading the
@@ -184,8 +194,26 @@ export function createDocWriter(
     docId: string,
     fn: (text: Y.Text) => void,
     actor?: DocActor,
+    durable = false,
   ): Promise<void> {
-    return withDocLock(docId, () => mutateLocked(vaultId, docId, fn, actor));
+    return withDocLock(docId, () => mutateLocked(vaultId, docId, fn, actor, durable));
+  }
+
+  /**
+   * Make a live doc's inserts durable: when it holds ops that `doc_updates`
+   * and the snapshot lack (its state vector runs past theirs), append exactly
+   * those. Idempotent with the `onChange` append it races (applying a Yjs
+   * update twice is a no-op), and a no-op once storage has caught up. A
+   * delete-only change does not move a state vector and is left to `onChange`;
+   * publication only inserts.
+   */
+  async function flushLive(docId: string, live: Y.Doc): Promise<void> {
+    const stored = await loadDocState(docId);
+    // An empty state vector is the single varuint 0.
+    const storedVector = stored ? Y.encodeStateVectorFromUpdate(stored) : new Uint8Array([0]);
+    if (compareStateVectors(Y.encodeStateVector(live), storedVector).clientAhead) {
+      await persistUpdate(docId, Y.encodeStateAsUpdate(live, storedVector));
+    }
   }
 
   async function mutateLocked(
@@ -193,6 +221,7 @@ export function createDocWriter(
     docId: string,
     fn: (text: Y.Text) => void,
     actor?: DocActor,
+    durable = false,
   ): Promise<void> {
     const userId = actor?.userId ?? null;
     const participantId = actor?.participantId ?? null;
@@ -210,6 +239,9 @@ export function createDocWriter(
         source: "local",
         context: { source: MCP_ORIGIN, userId, participantId },
       } satisfies LocalTransactionOrigin);
+      // That persist is not awaited by anyone; a caller that must not move on
+      // before the text is stored (factory publication) flushes it here.
+      if (durable) await flushLive(docId, live);
       return;
     }
 
@@ -229,7 +261,7 @@ export function createDocWriter(
       }
       if (updates.length > 0) {
         const merged = Y.mergeUpdates(updates);
-        await appendUpdate(docId, merged);
+        await persistUpdate(docId, merged);
         // Fan out to background subscribers, which the live path gets free from
         // Hocuspocus's onChange. Best-effort like the re-index: the write is
         // already durable, and failing it here would turn a delivery problem
@@ -312,7 +344,7 @@ export function createDocWriter(
   };
 
   return {
-    editContent: async (vaultId, docId, plan, actor) => {
+    editContent: async (vaultId, docId, plan, actor, opts) => {
       let result = "";
       await mutate(
         vaultId,
@@ -325,6 +357,7 @@ export function createDocWriter(
           result = text.toString();
         },
         actor,
+        opts?.durable ?? false,
       );
       return { revision: revisionOf(result), content: result };
     },

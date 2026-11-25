@@ -23,6 +23,11 @@ import {
   type NoteEdit,
 } from "./service.js";
 import type { KnowledgeQuery, PropertyPredicate } from "../knowledge/query.js";
+import {
+  getFactoryRequestTool,
+  listFactoriesTool,
+  submitFactoryRequestTool,
+} from "../factory/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -647,6 +652,54 @@ export const TOOLS: McpTool[] = [
         name: optStr(a, "name"),
         parentId: optStrOrNull(a, "parentId"),
       }),
+  },
+  // ── factories (src/factory/) ── submit + inspect; review stays HTTP (a person approves).
+  {
+    name: "list_factories",
+    description:
+      "List the factories (repeatable jobs such as a weekly project update) you can submit to or inspect, each with its factoryId, status (active/paused) and pinned recipe version.",
+    inputSchema: {
+      type: "object",
+      properties: { vaultId: S("Optional vault id from list_vaults to list only that vault's factories") },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listFactoriesTool(ctx, optStr(a, "vaultId")),
+  },
+  {
+    name: "submit_factory_request",
+    description:
+      "Queue a request on a factory. The server's worker runs it with no app open; a reviewer then approves or rejects the draft. Pass an idempotencyKey so a retried call returns the first request instead of queueing a second one (created: false). inputs is a flat object of short values the recipe's template can use as {{inputs.<key>}}; inputs.title names the published note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        factoryId: S("Factory id from list_factories"),
+        inputs: {
+          type: "object",
+          description: "Flat object of text/number/boolean values (at most 32 keys)",
+          additionalProperties: { type: ["string", "number", "boolean"] },
+        },
+        idempotencyKey: S("Optional key (1-200 chars); the same key on this factory never queues twice"),
+      },
+      required: ["factoryId"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) =>
+      submitFactoryRequestTool(ctx, reqStr(a, "factoryId"), a.inputs, optStr(a, "idempotencyKey")),
+  },
+  {
+    name: "get_factory_request",
+    description:
+      "Read a factory request's status and full trace: every attempt (with the recipe version it ran), every source it read with that note's revision and approval status at read time, the draft (markdown + revision), the review and the publication receipt.",
+    inputSchema: {
+      type: "object",
+      properties: { requestId: S("Request id from submit_factory_request") },
+      required: ["requestId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => getFactoryRequestTool(ctx, reqStr(a, "requestId")),
   },
 ];
 
