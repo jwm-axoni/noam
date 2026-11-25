@@ -201,7 +201,11 @@ export async function guardedGetJson(url: string, env: { fetch: typeof fetch; lo
   if (!res.ok) throw new SourceError(502, "upstream_error", "The source answered with an error");
   const max = opts.maxBytes ?? 32 * 1024 * 1024;
   const declared = Number(res.headers.get("content-length") ?? "0");
-  if (declared > max) throw new SourceError(502, "upstream_too_large", "The source's answer is too large");
+  if (declared > max) {
+    // Refused on the declared size alone: never read a byte of it.
+    await res.body?.cancel().catch(() => {});
+    throw new SourceError(502, "upstream_too_large", "The source's answer is too large");
+  }
   const buf = await readCapped(res, max);
   try {
     return JSON.parse(buf.toString("utf8"));

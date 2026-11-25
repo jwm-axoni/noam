@@ -7,6 +7,7 @@ import type { SyncContext } from "../src/sync/hocuspocus.js";
 import { lockKey, runSource } from "../src/sources/runner.js";
 import { revisionOf } from "../src/mcp/doc-writer.js";
 import { runSourcesTick } from "../src/sources/store.js";
+import { MAX_ITEM_BYTES } from "../src/sources/types.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
@@ -198,15 +199,22 @@ describe("source CRUD and gates", () => {
     const r = await http(f.admin, "POST", "/sources", cloudBody(f.vault, f.imports));
     expect(r).toMatchObject({ status: 403, body: { code: "no_write_access" } });
 
-    // A source whose creator later loses write access: the routes no longer
-    // reach it for them (404), and a scheduled run fails, writing nothing.
+    // A source whose creator later loses write access: they can no longer
+    // drive it (403), and a scheduled run fails, writing nothing.
     const ok = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
     await seedDeny(f.org, "folder", f.imports, f.owner.userId);
-    expect((await http(f.owner, "POST", `/sources/${ok.body.source.id}/run`)).status).toBe(404);
+    expect((await http(f.owner, "POST", `/sources/${ok.body.source.id}/run`)).body.code).toBe("no_write_access");
     const run = { body: { run: await runSource(ok.body.source.id, { trigger: "schedule", userId: null }, { docWriter, fetch: fake.fetch, lookup: publicLookup }) } };
     expect(run.body.run).toMatchObject({ status: "failed" });
     expect(run.body.run.error).toMatch(/^no_write_access/);
     expect(await notesIn(f.vault)).toEqual([]);
+    // As its creator they still see it and can delete it — but, unable to
+    // read the target, never its run reports.
+    const seen = await http(f.owner, "GET", `/sources/${ok.body.source.id}`);
+    expect(seen.status).toBe(200);
+    expect(seen.body.runs).toEqual([expect.objectContaining({ report: null, reportRestricted: true })]);
+    expect((await http(f.owner, "GET", `/sources/${ok.body.source.id}/runs`)).body.runs[0].report).toBeNull();
+    expect((await http(f.owner, "DELETE", `/sources/${ok.body.source.id}`)).status).toBe(200);
   });
 });
 
@@ -797,9 +805,11 @@ describe("fix round 2", () => {
     expect(again.body.run.counts).toMatchObject({ unchanged: 4, conflicts: 0, updated: 0 });
   });
 
-  it("skips a page over the 8 MB body cap without creating a note", async () => {
+  it("skips a page over the 2 MB body cap without creating a note", async () => {
+    expect(MAX_ITEM_BYTES).toBe(2 * 1024 * 1024);
     const f = await fixture();
-    fake.pages[3] = { ...fake.pages[3], body: "<p>" + "x".repeat(8 * 1024 * 1024) + "</p>" };
+    // One byte over: "<p>" + "</p>" is 7.
+    fake.pages[3] = { ...fake.pages[3], body: "<p>" + "x".repeat(MAX_ITEM_BYTES - 6) + "</p>" };
     const { run } = await createAndRun(f);
     expect(run).toMatchObject({ status: "partial", counts: { created: 3, failed: 1 } });
     expect(run.report.failures).toEqual([expect.objectContaining({ externalId: "400", reason: "page_too_large" })]);
@@ -900,5 +910,134 @@ describe("fix round 3: managing a source needs access to its destination", () =>
     expect((await http(f.admin, "POST", `/sources/${id}/run`)).body.run.status).toBe("succeeded");
     expect((await http(f.owner, "PATCH", `/sources/${id}`, { name: "Still mine" })).status).toBe(200);
     expect((await http(f.owner, "DELETE", `/sources/${id}`)).status).toBe(200);
+  });
+});
+
+describe("hardening: Read-only posture and report redaction", () => {
+  async function setPosture(org: string, permission: "view" | "edit") {
+    await pool.query(
+      `UPDATE shares SET permission = $2
+        WHERE resource_type = 'vault' AND resource_id = $1 AND principal_type = 'org'`,
+      [org, permission],
+    );
+  }
+
+  it("under a Read-only vault the creator and other admins still see and delete the source, but cannot drive it", async () => {
+    const f = await fixture();
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
+    const id = created.body.source.id as string;
+    expect((await http(f.owner, "POST", `/sources/${id}/run`)).body.run.counts.created).toBe(4);
+    await setPosture(f.org, "view");
+
+    for (const who of [f.owner, f.admin]) {
+      const list = await http(who, "GET", `/sources?orgId=${f.org}`);
+      expect(list.body.sources.map((s: any) => s.id)).toEqual([id]);
+      const one = await http(who, "GET", `/sources/${id}`);
+      expect(one.status).toBe(200);
+      expect(one.body).toMatchObject({ itemCount: 4, source: { id } });
+      // Everyone can read the target under Read-only, so reports are whole.
+      expect(one.body.runs[0].report).toMatchObject({ conflicts: [], failures: [] });
+      expect((await http(who, "GET", `/sources/${id}/runs`)).body.runs).toHaveLength(1);
+      // Run, upload and PATCH stay gated on canCreateIn.
+      expect(await http(who, "POST", `/sources/${id}/run`)).toMatchObject({ status: 403, body: { code: "no_write_access" } });
+      expect(await http(who, "PATCH", `/sources/${id}`, { name: "Nope" })).toMatchObject({
+        status: 403,
+        body: { code: "no_write_access" },
+      });
+    }
+    // Members stay out, whatever the posture.
+    expect((await http(f.member, "GET", `/sources/${id}`)).status).toBe(403);
+    const { rows: runs } = await pool.query("SELECT count(*)::int AS n FROM source_runs WHERE source_id = $1", [id]);
+    expect(runs[0].n).toBe(1);
+    expect((await http(f.owner, "DELETE", `/sources/${id}`)).status).toBe(200);
+    expect((await http(f.owner, "GET", `/sources/${id}`)).status).toBe(404);
+  });
+
+  it("an export source under Read-only refuses the upload but can be deleted by its creator", async () => {
+    const f = await fixture();
+    const exp = await http(f.admin, "POST", "/sources", {
+      vaultId: f.vault,
+      targetFolderId: f.imports,
+      provider: "confluence_export",
+      name: "Export",
+    });
+    const id = exp.body.source.id as string;
+    await setPosture(f.org, "view");
+    expect(await http(f.admin, "POST", `/sources/${id}/upload`, undefined, sampleExportZip())).toMatchObject({
+      status: 403,
+      body: { code: "no_write_access" },
+    });
+    expect((await notesIn(f.vault)).length).toBe(0);
+    expect((await http(f.admin, "DELETE", `/sources/${id}`)).status).toBe(200);
+  });
+
+  it("redacts report entries naming notes the viewer cannot read", async () => {
+    const f = await fixture();
+    const adminB = await signUp(`admin-b-${randomUUID()}@example.com`);
+    await seedMember(f.org, adminB.userId, "admin");
+    const created = await http(f.owner, "POST", "/sources", cloudBody(f.vault, f.imports));
+    const id = created.body.source.id as string;
+    expect((await http(f.owner, "POST", `/sources/${id}/run`)).body.run.counts.created).toBe(4);
+    const notes = await notesIn(f.vault);
+    const firstWeek = notes.find((n) => n.rel_path.endsWith("/First Week.md"))!;
+    const release = notes.find((n) => n.rel_path === "Imports/Release Process.md")!;
+
+    // Conflicts with a docId: one hidden from adminB (First Week), one not (Release Process).
+    await docWriter.appendContent(f.vault, firstWeek.id, "\nLocal.\n", { userId: f.owner.userId });
+    await docWriter.appendContent(f.vault, release.id, "\nLocal.\n", { userId: f.owner.userId });
+    fake.pages[2] = { ...fake.pages[2], version: 2, body: "<p>Week one, revised.</p>" };
+    fake.pages[3] = { ...fake.pages[3], version: 2, body: "<p>Release, revised.</p>" };
+    // A failure WITHOUT a docId but mapped to a hidden note (Onboarding), and
+    // one for a page that never landed in Noam (kept: it names only upstream data).
+    fake.pages[1] = { ...fake.pages[1], version: 2, body: "<p>" + "x".repeat(MAX_ITEM_BYTES) + "</p>" };
+    fake.pages.push({ id: "500", title: "Huge New Page", parentId: null, version: 1, body: "<p>" + "y".repeat(MAX_ITEM_BYTES) + "</p>" });
+    const { rows: hb } = await pool.query("SELECT id FROM folders WHERE vault_id = $1 AND path = $2", [
+      f.vault,
+      "Imports/Engineering Handbook",
+    ]);
+    await seedDeny(f.org, "folder", hb[0].id, adminB.userId);
+
+    const full = await http(f.owner, "POST", `/sources/${id}/run`);
+    expect(full.body.run.report.conflicts).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ externalId: "300", title: "First Week", docId: firstWeek.id, reason: "edited_in_noam" }),
+        expect.objectContaining({ externalId: "400", title: "Release Process", docId: release.id }),
+      ]),
+    );
+    expect(full.body.run.report.failures).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ externalId: "200", title: "Onboarding", reason: "page_too_large" }),
+        expect.objectContaining({ externalId: "500", title: "Huge New Page", reason: "page_too_large" }),
+      ]),
+    );
+
+    const check = (report: any, text: string) => {
+      expect(report.conflicts).toEqual(
+        expect.arrayContaining([
+          { externalId: "300", reason: "edited_in_noam", restricted: true },
+          expect.objectContaining({ externalId: "400", title: "Release Process", docId: release.id }),
+        ]),
+      );
+      expect(report.failures).toEqual(
+        expect.arrayContaining([
+          { externalId: "200", reason: "page_too_large", restricted: true },
+          expect.objectContaining({ externalId: "500", title: "Huge New Page" }),
+        ]),
+      );
+      expect(text).not.toContain("First Week");
+      expect(text).not.toContain(firstWeek.id);
+      expect(text).not.toContain('"Onboarding"');
+    };
+    const one = await http(adminB, "GET", `/sources/${id}`);
+    check(one.body.runs[0].report, one.text);
+    const runs = await http(adminB, "GET", `/sources/${id}/runs`);
+    check(runs.body.runs[0].report, runs.text);
+    // adminB can still create in the target, so may run it: that answer is redacted too.
+    const mine = await http(adminB, "POST", `/sources/${id}/run`);
+    expect(mine.status).toBe(200);
+    check(mine.body.run.report, mine.text);
+    // The stored report is untouched: the owner still sees every name.
+    const owner = await http(f.owner, "GET", `/sources/${id}/runs`);
+    expect(owner.text).toContain("First Week");
   });
 });

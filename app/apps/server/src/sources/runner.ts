@@ -121,11 +121,20 @@ export function minimalOps(a: string, b: string): TextOp[] {
   return [{ index: start, deleteLength: endA - start, insert: b.slice(start, endB) }];
 }
 
+/** One macrotask turn: lets sockets, timers and other requests run between items. */
+export function yieldToEventLoop(): Promise<void> {
+  return new Promise((r) => setImmediate(r));
+}
+
 async function mapLimit<T>(items: T[], limit: number, fn: (t: T) => Promise<void>): Promise<void> {
   let next = 0;
   const worker = async () => {
     while (next < items.length) {
       const i = next++;
+      // Converting a page is synchronous CPU (up to ~1-2 s for a hostile page
+      // at MAX_ITEM_BYTES); yield before each so a run of such pages never
+      // holds the event loop for more than one page at a time.
+      await yieldToEventLoop();
       await fn(items[i]);
     }
   };
