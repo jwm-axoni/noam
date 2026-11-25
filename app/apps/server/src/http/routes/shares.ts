@@ -423,7 +423,9 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     // department holds here and no more: a grant (never a lock or a block),
     // at most at the department's own level, to a member or a live group of
     // this org (the org-wide principal included, at that same ceiling) — and
-    // they cannot overwrite a `locked`/`denied` row someone else set.
+    // they may change only a row THEY created, never a `locked`/`denied` one.
+    // Those last two are enforced by the upsert itself below (one statement,
+    // so no admin write can slip between a check and the write).
     if (gate.stewardCap) {
       if (permission !== "view" && permission !== "edit") {
         return c.json({ error: "A steward cannot set locks or blocks" }, 403);
@@ -437,14 +439,6 @@ export function createShareRoutes(deps: ShareDeps): Hono {
           [gate.organizationId, principalId],
         );
         if (!m[0]) return c.json({ error: "A steward can only share with members of this vault" }, 403);
-      }
-      const { rows: prev } = await pool.query<{ permission: string }>(
-        `SELECT permission FROM shares
-          WHERE resource_type = $1 AND resource_id = $2 AND principal_type = $3 AND principal_id = $4`,
-        [resourceType, resourceId, principalType, principalId],
-      );
-      if (prev[0] && (prev[0].permission === "locked" || prev[0].permission === "denied")) {
-        return c.json({ error: "A steward cannot change a lock or block" }, 403);
       }
     }
 
@@ -480,12 +474,23 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     }
 
     const id = randomUUID();
+    // For a steward the conflict branch only fires on a view/edit row the
+    // steward created; anything else (an admin's grant, a row with no
+    // recorded creator — treated as admin-made — a lock, a block) updates no
+    // row, RETURNING is empty, and the request is refused. In the same
+    // statement as the write, so an admin's lock landing a moment earlier is
+    // seen rather than overwritten.
     const { rows } = await pool.query<{ id: string }>(
       `INSERT INTO shares
          (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
        ON CONFLICT (resource_type, resource_id, principal_type, principal_id)
        DO UPDATE SET permission = EXCLUDED.permission
+       ${
+         gate.stewardCap
+           ? `WHERE shares.permission IN ('view', 'edit') AND shares.created_by = $8`
+           : ""
+       }
        RETURNING id`,
       [
         id,
@@ -498,6 +503,12 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         session.userId,
       ],
     );
+    if (!rows[0]) {
+      return c.json(
+        { error: "A steward can only change view/edit shares they created", code: "steward_not_creator" },
+        403,
+      );
+    }
 
     // An Everyone/org lock subsumes any per-user locks on the same resource —
     // drop them so a single Unlock actually unlocks. (Those users stay locked by
@@ -711,6 +722,12 @@ export function createShareRoutes(deps: ShareDeps): Hono {
 
     const vaultIds = gate.vaultIds ?? [];
     const permission = MODE_PERMISSION[mode];
+    // Group grants are cleared by an enforce like any other team-level
+    // override, but the desktop's confirm dialog counts only `overrides` (the
+    // org rows) — so a group grant must never disappear behind a count that
+    // did not include it. Without an explicit opt-in the PUT refuses with the
+    // group counts and writes nothing.
+    const clearGroupGrants = body?.clearGroupGrants === true;
 
     // What has to be force-disconnected. NOT "everything that was deleted": a
     // client reconnects and re-mints its own token, so a change that gives
@@ -739,6 +756,20 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       const groupRows = await groupOverrides(client, orgId, vaultIds);
       const dead = await deadNoteOverrideIds(client, orgId, vaultIds);
       const posture = await vaultPostureRow(client, orgId);
+      if (groupRows.length > 0 && !clearGroupGrants) {
+        const count = (t: string) => groupRows.filter((o) => o.resourceType === t).length;
+        await client.query("ROLLBACK");
+        return c.json(
+          {
+            error: "Group grants would be cleared; resend with clearGroupGrants: true to clear them",
+            code: "group_overrides_present",
+            groupOverrides: groupRows.length,
+            counts: { folders: count("folder"), files: count("file"), vault: count("vault") },
+            overrides: overrides.length,
+          },
+          409,
+        );
+      }
       // Compared as RAW permissions, not as modes. Sealing a vault that was
       // merely never shared is a change even though both read as Private — it
       // is the change that stops authorship keeping a note — and reporting it
@@ -903,14 +934,24 @@ export function createShareRoutes(deps: ShareDeps): Hono {
 
     const gate = await canManage(session.userId, share.resource_type, share.resource_id);
     if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
-    // Removing a lock or a block WIDENS access; a steward may never do it.
-    if (gate.stewardCap && share.permission !== "view" && share.permission !== "edit") {
-      return c.json({ error: "A steward cannot change a lock or block" }, 403);
-    }
-
     // Compute affected docs BEFORE deleting (folder subtree join needs the rows).
     const docs = await docsForResource(share.resource_type, share.resource_id);
-    await pool.query("DELETE FROM shares WHERE id = $1", [shareId]);
+    // A steward deletes only a view/edit row they created (removing a lock or
+    // a block WIDENS access, and an admin's grant is the admin's). The rule is
+    // part of the DELETE itself, so a row an admin turned into a lock after
+    // the read above is not deleted.
+    const { rowCount } = gate.stewardCap
+      ? await pool.query(
+          `DELETE FROM shares WHERE id = $1 AND permission IN ('view', 'edit') AND created_by = $2`,
+          [shareId, session.userId],
+        )
+      : await pool.query("DELETE FROM shares WHERE id = $1", [shareId]);
+    if (gate.stewardCap && !rowCount) {
+      return c.json(
+        { error: "A steward can only remove view/edit shares they created", code: "steward_not_creator" },
+        403,
+      );
+    }
 
     for (const d of docs) {
       deps.disconnectDoc(d.vaultId, d.docId);

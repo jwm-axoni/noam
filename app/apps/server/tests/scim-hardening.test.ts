@@ -315,7 +315,11 @@ describe("fix 6: Entire vault → Private enforces over group rows", () => {
     expect(before.overrides).toEqual([]); // the desktop's team-mode list is untouched
 
     rec.reset();
-    const put = await json(await req(a.owner, "PUT", `/api/orgs/${a.org}/team-access`, { mode: "private" }));
+    // Round 2: clearing group grants is an explicit opt-in (see
+    // scim-hardening-2.test.ts for the refusal without it).
+    const put = await json(
+      await req(a.owner, "PUT", `/api/orgs/${a.org}/team-access`, { mode: "private", clearGroupGrants: true }),
+    );
     expect(put.cleared).toBe(2);
     const { rows } = await pool.query("SELECT 1 FROM shares WHERE principal_type = 'group'");
     expect(rows).toHaveLength(0);

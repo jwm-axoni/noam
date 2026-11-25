@@ -22,7 +22,7 @@ import {
   ScimError,
   type ScimDeps,
 } from "../../scim/service.js";
-import { getGroup, groupMembers, groupStewards, listGroups, setStewards } from "../../groups/store.js";
+import { getGroup, groupMembers, groupStewards, listGroups, lockGroups, setStewards } from "../../groups/store.js";
 
 /**
  * SCIM 2.0 (RFC 7644 subset) at `/scim/v2`, authenticated by an org's SCIM
@@ -231,15 +231,23 @@ export function createGroupAdminRoutes(): Hono {
     const outsiders = userIds.filter((u) => !members.has(u));
     if (outsiders.length) return c.json({ error: "Stewards must be vault members", outsiders }, 400);
     const client = await pool.connect();
+    let notInDepartment: string[] = [];
     try {
       await client.query("BEGIN");
-      await setStewards(client, group, userIds);
-      await client.query("COMMIT");
+      await lockGroups(client, [group.id]);
+      notInDepartment = await setStewards(client, group, userIds);
+      await client.query(notInDepartment.length ? "ROLLBACK" : "COMMIT");
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       throw err;
     } finally {
       client.release();
+    }
+    if (notInDepartment.length) {
+      return c.json(
+        { error: "Stewards must be members of the department", code: "not_in_department", outsiders: notInDepartment },
+        400,
+      );
     }
     return c.json({ groupId: group.id, stewards: await groupStewards(group.id) });
   });

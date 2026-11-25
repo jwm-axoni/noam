@@ -199,18 +199,25 @@ function emailOf(body: Json): string | undefined {
   return candidate && candidate.includes("@") ? candidate.toLowerCase() : undefined;
 }
 
-async function addMemberRow(orgId: string, userId: string, client: Pick<pg.Pool, "query">): Promise<boolean> {
+async function addMemberRow(
+  orgId: string,
+  userId: string,
+  client: Pick<pg.Pool, "query">,
+  role: "admin" | "member" = "member",
+): Promise<boolean> {
   const { rows } = await client.query(
     `SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
     [orgId, userId],
   );
   if (rows[0]) return false;
-  const seat = await canAddMember(orgId);
+  // On the caller's client: inside a transaction, a pool query here would
+  // need a second connection while the first is held.
+  const seat = await canAddMember(orgId, client);
   if (!seat.allowed) throw new ScimError(403, `member_limit_reached (limit ${seat.limit})`);
   await client.query(
     `INSERT INTO member (id, "organizationId", "userId", role, "createdAt")
-     VALUES ($1, $2, $3, 'member', now())`,
-    [randomUUID(), orgId, userId],
+     VALUES ($1, $2, $3, $4, now())`,
+    [randomUUID(), orgId, userId, role],
   );
   return true;
 }
@@ -267,9 +274,13 @@ export async function createUser(deps: ScimDeps, orgId: string, body: Json): Pro
         [userId, displayNameOf(body) ?? email.split("@")[0], email],
       );
     }
+    // `created_account` records that THIS org's SCIM client made the account
+    // (it did not exist before): only then may a deactivation here sign out a
+    // person who belongs to no org (see `deactivate`).
     await client.query(
-      `INSERT INTO scim_users (org_id, user_id, user_name, external_id, active) VALUES ($1, $2, $3, $4, $5)`,
-      [orgId, userId, userName, externalId, active],
+      `INSERT INTO scim_users (org_id, user_id, user_name, external_id, active, created_account)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [orgId, userId, userName, externalId, active, !existing[0]],
     );
     if (active) await addMemberRow(orgId, userId, client);
     await client.query("COMMIT");
@@ -288,41 +299,125 @@ export async function createUser(deps: ScimDeps, orgId: string, body: Json): Pro
 }
 
 /**
- * Flip `active`. Deactivation is the security-relevant direction and is
- * written to fail closed: membership goes first (which alone makes every
- * gate refuse), then sessions and tokens.
+ * Flip `active`. Both directions are idempotent and are run on EVERY request
+ * that states the value (POST, PUT, PATCH, DELETE), never only on a change:
+ * `active` is derived from the member row, so a person an admin removed by
+ * hand already reads `active: false`, and an IdP's `active: false` must still
+ * sweep up what that removal left (sessions, MCP tokens).
  */
 async function setActive(deps: ScimDeps, orgId: string, userId: string, active: boolean): Promise<void> {
-  if (!active) {
-    const { rows } = await pool.query<{ role: string }>(
-      `SELECT role FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
-      [orgId, userId],
-    );
-    if (rows[0]?.role === "owner") {
-      throw new ScimError(400, "The vault owner cannot be deactivated through SCIM", "mutability");
-    }
-    if (rows[0]) await revokeMembership(deps, orgId, userId);
-    // Sign the person out only when no org membership remains. Removing the
-    // member row already cuts every route into THIS org (sync tokens, MCP,
-    // blobs, the registry); a user who still belongs to another org keeps
-    // their sessions there — this org's IdP does not own them.
+  if (!active) return deactivate(deps, orgId, userId);
+  return reactivate(deps, orgId, userId);
+}
+
+/**
+ * Deactivation is the security-relevant direction and is written to fail
+ * closed: membership goes first (which alone makes every gate refuse), then
+ * tokens and sessions. Every step is safe to repeat, so a retry after a
+ * partial failure, or a second `active: false`, finishes the job.
+ *
+ * The member's role and the other orgs they belong to are remembered on the
+ * `scim_users` row: the role is restored on reactivation, and the org list is
+ * what lets reactivation tell "came back" from "is someone else's now".
+ */
+async function deactivate(deps: ScimDeps, orgId: string, userId: string): Promise<void> {
+  const { rows } = await pool.query<{ role: string }>(
+    `SELECT role FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
+    [orgId, userId],
+  );
+  const role = rows[0]?.role ?? null;
+  if (role === "owner") {
+    throw new ScimError(400, "The vault owner cannot be deactivated through SCIM", "mutability");
+  }
+  if (role) {
+    // Recorded BEFORE the member row goes, so a failure after this point
+    // still leaves the role to restore.
     await pool.query(
-      `DELETE FROM session WHERE "userId" = $1
-          AND NOT EXISTS (SELECT 1 FROM member WHERE "userId" = $1)`,
-      [userId],
+      `UPDATE scim_users SET deactivated_role = $3,
+              orgs_at_deactivation = ARRAY(SELECT "organizationId" FROM member
+                                            WHERE "userId" = $2 AND "organizationId" <> $1),
+              updated_at = now()
+        WHERE org_id = $1 AND user_id = $2`,
+      [orgId, userId, role === "admin" ? "admin" : "member"],
     );
-    await pool.query("DELETE FROM mcp_tokens WHERE user_id = $1 AND organization_id = $2", [userId, orgId]);
-    await pool.query("UPDATE scim_users SET active = false, updated_at = now() WHERE org_id = $1 AND user_id = $2", [
+    await revokeMembership(deps, orgId, userId);
+  } else {
+    // Not a member (already deactivated, or removed by hand): redo the
+    // database half of `revokeMembership` — its socket kick has nothing left
+    // to kick for someone the sync server already refuses at connect.
+    await pool.query(`DELETE FROM shares WHERE org_id = $1 AND principal_type = 'user' AND principal_id = $2`, [
       orgId,
       userId,
     ]);
-    return;
+    await pool.query(
+      `UPDATE session SET "activeOrganizationId" = NULL WHERE "userId" = $1 AND "activeOrganizationId" = $2`,
+      [userId, orgId],
+    );
   }
-  const added = await addMemberRow(orgId, userId, pool);
-  await pool.query("UPDATE scim_users SET active = true, updated_at = now() WHERE org_id = $1 AND user_id = $2", [
+  await pool.query("DELETE FROM mcp_tokens WHERE user_id = $1 AND organization_id = $2", [userId, orgId]);
+  // Sign the person out only when no org membership remains AND this org has
+  // a say over the account: it held their membership (now or at an earlier
+  // deactivation), or its SCIM client created the account. A user who still
+  // belongs to another org keeps their sessions there, and an account that
+  // merely got linked while in no org is not this IdP's to sign out.
+  await pool.query(
+    `DELETE FROM session WHERE "userId" = $1
+        AND NOT EXISTS (SELECT 1 FROM member WHERE "userId" = $1)
+        AND EXISTS (SELECT 1 FROM scim_users s
+                     WHERE s.org_id = $2 AND s.user_id = $1
+                       AND (s.created_account OR s.deactivated_role IS NOT NULL))`,
+    [userId, orgId],
+  );
+  await pool.query("UPDATE scim_users SET active = false, updated_at = now() WHERE org_id = $1 AND user_id = $2", [
     orgId,
     userId,
   ]);
+}
+
+/**
+ * Re-add the member row, with the role they had when deactivated. Allowed
+ * only for a person who is in no other org, or who was this org's member when
+ * deactivated and has joined no NEW org since (the orgs they belong to now are
+ * a subset of the ones they belonged to then). Anyone else is now another
+ * org's person, and this org's IdP does not get to pull them in: 409.
+ */
+async function reactivate(deps: ScimDeps, orgId: string, userId: string): Promise<void> {
+  const client = await pool.connect();
+  let added = false;
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ deactivated_role: "admin" | "member" | null; orgs: string[] | null }>(
+      `SELECT deactivated_role, orgs_at_deactivation AS orgs FROM scim_users
+        WHERE org_id = $1 AND user_id = $2 FOR UPDATE`,
+      [orgId, userId],
+    );
+    const { rows: mine } = await client.query(
+      `SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
+      [orgId, userId],
+    );
+    if (!mine[0]) {
+      const { rows: others } = await client.query<{ organizationId: string }>(
+        `SELECT "organizationId" FROM member WHERE "userId" = $1 AND "organizationId" <> $2`,
+        [userId, orgId],
+      );
+      const known = new Set(rows[0]?.deactivated_role ? (rows[0].orgs ?? []) : []);
+      if (others.some((o) => !known.has(o.organizationId))) {
+        throw new ScimError(409, "User belongs to another organization", "uniqueness");
+      }
+      added = await addMemberRow(orgId, userId, client, rows[0]?.deactivated_role ?? "member");
+    }
+    await client.query(
+      `UPDATE scim_users SET active = true, deactivated_role = NULL, orgs_at_deactivation = NULL, updated_at = now()
+        WHERE org_id = $1 AND user_id = $2`,
+      [orgId, userId],
+    );
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
   if (added) await broadcastOrg(deps, orgId);
 }
 
@@ -357,7 +452,10 @@ async function applyUserPatch(deps: ScimDeps, orgId: string, row: ScimUserRow, p
       [row.user_id, p.displayName, orgId],
     );
   }
-  if (p.active !== undefined && p.active !== row.active) await setActive(deps, orgId, row.user_id, p.active);
+  // Not `p.active !== row.active`: both directions are idempotent, and a
+  // repeated `active: false` is exactly what has to finish a cleanup a hand
+  // removal or an earlier failure left behind.
+  if (p.active !== undefined) await setActive(deps, orgId, row.user_id, p.active);
 }
 
 export async function replaceUser(deps: ScimDeps, orgId: string, userId: string, body: Json): Promise<Json> {
@@ -426,6 +524,7 @@ export async function deleteUser(deps: ScimDeps, orgId: string, userId: string):
   const row = await readUser(orgId, userId);
   if (!row) throw new ScimError(404, "User not found");
   await setActive(deps, orgId, userId, false);
+  await pool.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
   await pool.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
   await pool.query("DELETE FROM scim_users WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
 }
@@ -501,8 +600,8 @@ function memberIds(value: unknown): string[] {
   });
 }
 
-async function requireKnownUsers(orgId: string, ids: string[]): Promise<void> {
-  const unknown = await unknownUsers(orgId, ids);
+async function requireKnownUsers(orgId: string, ids: string[], db: Pick<pg.Pool, "query"> = pool): Promise<void> {
+  const unknown = await unknownUsers(orgId, ids, db);
   if (unknown.length) throw new ScimError(400, `Unknown member(s): ${unknown.join(", ")}`, "invalidValue");
 }
 
@@ -606,7 +705,8 @@ export async function patchGroup(deps: ScimDeps, orgId: string, groupId: string,
       };
       const putMembers = async (op: string, value: unknown) => {
         const ids = memberIds(value);
-        await requireKnownUsers(orgId, ids);
+        // The transaction's client: see `withAccessChange` on pool re-entry.
+        await requireKnownUsers(orgId, ids, client);
         if (op === "replace") working.clear();
         ids.forEach((u) => working.add(u));
       };

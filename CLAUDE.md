@@ -398,12 +398,21 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   by item-Private, still lifts out of a sealed vault, capped by locks and user denies; a vault-resource
   group grant is vault-wide (`vaultRootWritable` honours a group vault `edit` too). Pinned by
   `tests/group-grants.test.ts` (resolver ⇔ readable set ⇔ who-can-access on the same fixtures).
-  **Stewards** (`group_stewards`, departments only, members only; `PUT /api/orgs/:orgId/groups/:id/stewards`,
-  owner/admin) pass `shares.ts canManage` on a folder/file that their department holds a view/edit row on
-  (itself or an ancestor folder) — never on the vault posture — as a capped delegate (`stewardCapFor`,
-  `canManage.stewardCap`): they grant view/edit only, at most the department's own level there (org-wide
-  included), only to a member or a live group of the org, and never create, overwrite or delete a
-  `locked`/`denied` row. Every membership write and every group delete goes through `withAccessChange`,
+  **Stewards** (`group_stewards`, departments only; `PUT /api/orgs/:orgId/groups/:id/stewards`,
+  owner/admin, refuses anyone not a CURRENT member of that department, 400 `not_in_department`) pass
+  `shares.ts canManage` on a folder/file that their department holds a view/edit row on (itself or an
+  ancestor folder) — never on the vault posture — as a capped delegate (`stewardCapFor`,
+  `canManage.stewardCap`). The cap is the department grant's EFFECTIVE worth there, as the resolver
+  treats a group grant: `none` under item-Private (org `denied`) or a deny on the steward, `view` under a
+  lock; and it requires the steward to still be in the department and the org. Leaving a department (a
+  move, a removal, a replace, a SCIM user DELETE) deletes that steward row in the same transaction;
+  coming back does not restore it. A steward grants view/edit only, at most the cap (org-wide included),
+  only to a member or a live group of the org, and changes or deletes ONLY a view/edit row they created
+  (`created_by`; a row with no creator counts as admin-made). Those last rules live in the write itself —
+  the upsert's `ON CONFLICT … DO UPDATE … WHERE shares.permission IN ('view','edit') AND
+  shares.created_by = <steward>` and a `DELETE … WHERE permission IN (…) AND created_by = …` — so a lock
+  an admin commits while the steward's write waits is never overwritten; 0 rows → 403
+  `steward_not_creator`. Every membership write and every group delete goes through `withAccessChange`,
   which takes `SELECT … FOR UPDATE` on the group row (`lockGroups`) and reads the members UNDER it, so a
   delete cannot miss a member a concurrent PATCH added; a PATCH folds its operations in order over that
   membership and writes the result once. It resolves the affected users on every doc their groups are
@@ -418,14 +427,29 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (`scim_users` holds userName/externalId per org). POST links an existing account by email ONLY when it
   is already a member of the token's org or belongs to no org (else 409 `uniqueness`), and SCIM renames
   `"user".name` only for a user in no OTHER org. `active` is DERIVED from the `member` row (an admin's manual
-  removal reads as inactive, and `active: true` restores it). `active: false` — on PATCH/PUT, on a POST
-  that links an existing member, or via DELETE — runs `orgs.ts revokeMembership` (member row, per-user
-  shares, every doc socket, `acl-changed`), deletes their `mcp_tokens` in that org, and deletes their
-  `session` rows only when no org membership remains; the owner cannot be deactivated (400 `mutability`).
-  `PUT /orgs/:orgId/team-access` enforces over GROUP rows too (folder/file and vault-scoped): reported as
-  `groupOverrides` (kept out of `overrides`, which the desktop reads as the item's team mode), cleared,
-  counted in `cleared`, kicked on a narrowing; `/locks` lifts include the caller's own groups' `edit` rows.
-  Proofs: `tests/scim-department-move.test.ts`, `tests/scim-hardening.test.ts`.
+  removal reads as inactive, and `active: true` restores it). Both directions run on EVERY request that
+  states `active` (POST, PUT, PATCH, DELETE), never only on a change, and are idempotent. `active: false`
+  records the role and the person's OTHER orgs on `scim_users` (`deactivated_role`,
+  `orgs_at_deactivation`, migration 031), runs `orgs.ts revokeMembership` if still a member (else just its
+  database half: per-user shares, `activeOrganizationId`), deletes their `mcp_tokens` in that org, and
+  deletes their `session` rows only when no org membership remains AND this org has a say over the
+  account (`created_account` — its SCIM client created it — or it held their membership); an account
+  merely linked while in no org keeps its sessions. The owner cannot be deactivated (400 `mutability`).
+  `active: true` re-adds the member WITH THE REMEMBERED ROLE, but only if every org they are in now was
+  in `orgs_at_deactivation` (none, for someone never deactivated here); anyone who joined another org
+  since is 409 `uniqueness`.
+  `PUT /orgs/:orgId/team-access` enforces over GROUP rows too (folder/file and vault-scoped), but only on
+  request: without `clearGroupGrants: true` it is 409 `group_overrides_present` with `groupOverrides`
+  and `counts { folders, files, vault }` and writes nothing (the desktop's confirm counts only
+  `overrides`, so a group grant must never vanish behind it). With it they are cleared, counted in
+  `cleared`, kicked on a narrowing. `GET` reports them as `groupOverrides` (kept out of `overrides`,
+  which the desktop reads as the item's team mode); `/locks` lifts include the caller's own groups'
+  `edit` rows.
+  **No pool re-entry inside a transaction:** everything `withAccessChange`'s plan and prior-permission
+  pass calls (`effectivePermission`, `unknownUsers`, `canAddMember`) takes the transaction's client — on
+  the pool, more concurrent writes than `PG_POOL_MAX` each held one connection and waited for a second
+  until all timed out (`tests/scim-pool-deadlock.test.ts`, pool max 3).
+  Proofs: `tests/scim-department-move.test.ts`, `tests/scim-hardening.test.ts`, `tests/scim-hardening-2.test.ts`.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
   `kind IN ('human','agent')`. Human rows are created by a Postgres **trigger on `member` inserts** (all
@@ -498,7 +522,8 @@ camelCase quoted, migration 001), app tables (all ids `TEXT`, migration 002+): `
 `blobs`, `org_join_codes`, `note_index`, `note_links`, `mcp_tokens`, `public_links` (one plaintext
 token per note; revoke = DELETE), `note_approvals` (append-only; newest row per `doc_id` is the current
 approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares.principal_type` is
-`user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user).
+`user` | `org` | `group`), `scim_tokens` (sha256 only), `scim_users` (per-org SCIM view of a user; migration 031 adds
+`created_account`, `deactivated_role`, `orgs_at_deactivation`).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

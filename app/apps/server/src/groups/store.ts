@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { pool } from "../db/pool.js";
 import { docsForResource, docsForResources } from "../permissions/lookup.js";
-import { effectivePermission, type Permission } from "../permissions/resolver.js";
+import { effectivePermission, isDenied, isLocked, type Permission } from "../permissions/resolver.js";
 
 /**
  * Groups and departments (migration 030). Every write that can change what a
@@ -138,9 +138,12 @@ export async function withAccessChange<T>(
     exact = users.length * candidates.length <= EXACT_KICK_BUDGET;
     if (exact) {
       // Nothing is written yet, so the transaction still sees the committed
-      // state; resolving on the pool keeps the resolver's own queries simple.
+      // state. The resolver MUST run on this transaction's client: on the pool
+      // it would need a second connection while this one is held, and enough
+      // concurrent writes (more than PG_POOL_MAX) would each hold one and wait
+      // forever for another — every SCIM request timing out together.
       for (const u of users) {
-        for (const d of candidates) prior.set(`${u}\u0000${d.docId}`, await effectivePermission(u, d.docId));
+        for (const d of candidates) prior.set(`${u}\u0000${d.docId}`, await effectivePermission(u, d.docId, client));
       }
     }
     result = await p.apply(client);
@@ -290,6 +293,12 @@ export async function addMembers(client: Queryable, group: GroupRow, userIds: st
           WHERE org_id = $1 AND user_id = $2 AND kind = 'department' AND group_id <> $3`,
         [group.org_id, u, group.id],
       );
+      // Stewardship belongs to the department, not the person: leaving it
+      // (here, by moving) ends it in the same transaction.
+      await client.query(
+        "DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2 AND group_id <> $3",
+        [group.org_id, u, group.id],
+      );
     }
     await client.query(
       `INSERT INTO group_members (group_id, org_id, kind, user_id) VALUES ($1, $2, $3, $4)
@@ -305,11 +314,19 @@ export async function removeMembers(client: Queryable, group: GroupRow, userIds:
     group.id,
     userIds,
   ]);
+  await client.query("DELETE FROM group_stewards WHERE group_id = $1 AND user_id = ANY($2::text[])", [
+    group.id,
+    userIds,
+  ]);
   await client.query("UPDATE groups SET updated_at = now() WHERE id = $1", [group.id]);
 }
 
 export async function replaceMembers(client: Queryable, group: GroupRow, userIds: string[]): Promise<void> {
   await client.query("DELETE FROM group_members WHERE group_id = $1 AND NOT (user_id = ANY($2::text[]))", [
+    group.id,
+    userIds,
+  ]);
+  await client.query("DELETE FROM group_stewards WHERE group_id = $1 AND NOT (user_id = ANY($2::text[]))", [
     group.id,
     userIds,
   ]);
@@ -330,7 +347,25 @@ export async function deleteGroupRows(client: Queryable, group: GroupRow): Promi
   );
 }
 
-export async function setStewards(client: Queryable, group: GroupRow, userIds: string[]): Promise<void> {
+/**
+ * Replace a department's stewards. Every steward must be a current member of
+ * THAT department (checked under the caller's transaction): stewardship is a
+ * department role, and {@link stewardCapFor} re-checks the membership on
+ * every use as well. Returns the ids that are not members (nothing written).
+ */
+export async function setStewards(client: Queryable, group: GroupRow, userIds: string[]): Promise<string[]> {
+  const ids = [...new Set(userIds)];
+  // FOR SHARE holds each membership row until commit, so a concurrent move
+  // out of this department (which deletes the row, and this department's
+  // steward rows with it) either finishes first and is seen here, or waits
+  // and then removes the steward row this call writes.
+  const { rows } = await client.query<{ user_id: string }>(
+    "SELECT user_id FROM group_members WHERE group_id = $1 AND user_id = ANY($2::text[]) FOR SHARE",
+    [group.id, ids],
+  );
+  const inGroup = new Set(rows.map((r) => r.user_id));
+  const outsiders = ids.filter((u) => !inGroup.has(u));
+  if (outsiders.length) return outsiders;
   await client.query("DELETE FROM group_stewards WHERE group_id = $1", [group.id]);
   for (const u of new Set(userIds)) {
     await client.query(
@@ -338,14 +373,22 @@ export async function setStewards(client: Queryable, group: GroupRow, userIds: s
       [group.id, group.org_id, u],
     );
   }
+  return [];
 }
 
 /**
  * The steward rule. `userId` may manage shares on a folder/file only as a
- * steward of a live department that holds a view/edit grant on it — the
- * resource itself or any ancestor folder — and only up to that grant: the
- * return value is the highest such department permission (`none` = not a
- * steward here). Never the vault-wide posture.
+ * steward of a live department they are STILL A MEMBER OF, which holds a
+ * view/edit grant on it — the resource itself or any ancestor folder — and
+ * only up to what that grant is actually worth there. The return value is the
+ * cap (`none` = not a steward here). Never the vault-wide posture.
+ *
+ * "Actually worth" follows the resolver's treatment of a group grant:
+ *   - an item set Private (org `denied` on it or an ancestor) drops every
+ *     group grant, so a steward manages nothing there — an admin's Private
+ *     is not something a steward can share around;
+ *   - a per-user deny on the steward is the same `none`;
+ *   - a lock (org-wide, or on the steward) caps the grant at view.
  *
  * The steward must still be a member of the org: a deactivated steward
  * manages nothing.
@@ -360,6 +403,7 @@ export async function stewardCapFor(
   const { rows } = await db.query<{ permission: string }>(
     `SELECT s.permission FROM group_stewards st
        JOIN groups g ON g.id = st.group_id AND g.deleted_at IS NULL AND g.kind = 'department'
+       JOIN group_members gm ON gm.group_id = g.id AND gm.user_id = st.user_id
        JOIN shares s ON s.principal_type = 'group' AND s.principal_id = g.id
                     AND s.permission IN ('view', 'edit')
       WHERE st.user_id = $1 AND g.org_id = $2
@@ -370,7 +414,12 @@ export async function stewardCapFor(
         )`,
     [userId, organizationId, docId, folderIds],
   );
-  return rows.some((r) => r.permission === "edit") ? "edit" : rows.length ? "view" : "none";
+  const raw: Permission = rows.some((r) => r.permission === "edit") ? "edit" : rows.length ? "view" : "none";
+  if (raw === "none") return "none";
+  if (await isDenied(db, "org", organizationId, docId, folderIds)) return "none";
+  if (await isDenied(db, "user", userId, docId, folderIds)) return "none";
+  if (await isLocked(db, userId, docId, folderIds)) return "view";
+  return raw;
 }
 
 export async function isStewardFor(
