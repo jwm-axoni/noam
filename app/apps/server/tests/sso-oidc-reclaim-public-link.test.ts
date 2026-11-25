@@ -56,3 +56,40 @@ it("an SSO reclaim revokes every public link the earlier registrant minted", asy
   const { rows } = await pool.query("SELECT 1 FROM public_links WHERE created_by = $1", [squatter.userId]);
   expect(rows).toHaveLength(0);
 });
+
+it("an SSO reclaim revokes every service-identity token the earlier registrant minted", async () => {
+  const { resetDb } = await import("./helpers/db.js");
+  const { signUp, createOrg, authHeaders } = await import("./helpers/auth.js");
+  await resetDb();
+  // The squatter registers the victim's address and runs their own vault.
+  const squatter = await signUp("alex@example.com", "attacker-pass-123");
+  const org = await createOrg(squatter, "Squat", `squat-${Date.now()}`);
+  const post = (path: string, body: unknown) =>
+    app.fetch(
+      new Request(`${ORIGIN}${path}`, {
+        method: "POST",
+        headers: { ...authHeaders(squatter), "content-type": "application/json" },
+        body: JSON.stringify(body),
+      }),
+    );
+  const identity = await post(`/api/orgs/${org.id}/service-identities`, { name: "Bot", maxPermission: "view" });
+  expect(identity.status, await identity.clone().text()).toBe(201);
+  const { id } = (await identity.json()) as { id: string };
+  const minted = await post(`/api/orgs/${org.id}/service-identities/${id}/tokens`, { model: "any-model" });
+  expect(minted.status).toBe(201);
+  const { token } = (await minted.json()) as { token: string };
+  const call = () =>
+    app.fetch(
+      new Request(`${ORIGIN}/api/mcp`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+    );
+  expect((await call()).status).toBe(200);
+  // Real Alex reclaims via SSO: the squatter's bearer stops working.
+  idp.user = { sub: "idp-alex-2", email: "alex@example.com", email_verified: true, name: "Alex" };
+  const run = await runSso(app, ORIGIN, "/api/auth/sso/oidc/start", new CookieJar());
+  expect(run.callback!.status).toBe(302);
+  expect((await call()).status).toBe(401);
+});

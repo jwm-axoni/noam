@@ -330,7 +330,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   registered the address first, and `OIDC_LINK_UNVERIFIED` decides: `reclaim` (default) links and,
   in the SAME transaction, marks it verified and deletes every credential the earlier registrant
   could hold — all sessions, the `credential` (password) account, `mcp_tokens` (user and agent),
-  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`, and every `public_links` row they minted; `refuse` does not link (409
+  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`, and every `public_links` row they minted, and revokes every `service_tokens` row they minted; `refuse` does not link (409
   `sso_link_unverified`, an admin sorts it out). On a server without a mailer every password
   account is unverified, so under `reclaim` an existing password user's first SSO sign-in ends
   their other sessions and removes their password — and the desktop has no SSO path yet, so they
@@ -561,7 +561,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   A taint survives deletion of its managed folder (`liveTaint` keeps rows whose folder is gone, and
   they allow no write anywhere), and `planFolderMove` refuses a `name` that is not one segment. Run keys (the token id; `service:<identity id>` for every
   `svc_` token of one identity; `user:<id>` for OAuth) stay tainted for `EGRESS_RUN_WINDOW_MINUTES` after the last
-  touch; meanwhile every MCP write must land inside EVERY tainted space (`managed_taint`), and that
+  touch (MCP `get_factory_request` returning a readable draft counts as a read of its sources, and
+  `submit_factory_request` is a write into the factory's output folder); meanwhile every MCP write must land inside EVERY tainted space (`managed_taint`), and that
   includes every `move_note`/`move_folder`, a rename or retitle in place too (destination = the
   resulting location; a folder renamed in place is judged at itself). `GET /api/orgs/:orgId/activity` (owner/admin)
   returns three separate lists and counts: signed-in sessions (members with an unexpired `session`),
