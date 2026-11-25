@@ -54,4 +54,6 @@ export interface SidebarPrefs {
   order: string[];
   hidden: string[];
   pinned: { kind: string; id: string }[];
+  /** Null while the person has never saved prefs: the order is then the server's default, not a choice. */
+  updatedAt?: string | null;
 }

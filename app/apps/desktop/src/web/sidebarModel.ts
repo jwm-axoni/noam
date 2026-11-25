@@ -17,7 +17,9 @@ export const COLLAPSIBLE: ReadonlySet<DrawnSection> = new Set(["teams", "factori
 
 export function visibleSections(prefs: SidebarPrefs | null, enabledFeatures: readonly string[] | null): DrawnSection[] {
   const drawn = new Set<string>(DRAWN_SECTIONS);
-  const order = [...(prefs?.order ?? []).filter((s) => drawn.has(s)), ...DRAWN_SECTIONS];
+  // An order nobody saved is the server's catalogue order; draw the mockup's instead.
+  const chosen = prefs?.updatedAt ? prefs.order : [];
+  const order = [...chosen.filter((s) => drawn.has(s)), ...DRAWN_SECTIONS];
   const hidden = new Set((prefs?.hidden ?? []).filter((s) => s !== "inbox"));
   const enabled = enabledFeatures ? new Set(enabledFeatures) : null;
   const out: DrawnSection[] = [];

@@ -340,6 +340,17 @@ whose `sweep` counts become the status line. A days field commits on blur or Ent
 place without saving. The right-hand preview is the CALLER's own Needs review feed (`useNeedsReview`, reloaded
 after each save), not another person's. Every decision is in the pure `governanceModel.ts`. Browser proof:
 `scripts/web-e2e-governance.mjs` (review seed + a managed HR space, a group, and notes aged 200 days).
+**The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note) replaces the old
+bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Teams, Factories, Types and Folders
+as groups that start collapsed and remember a click per device (`noam.web.sidebar.collapsed`). The
+order and hidden sections come from `GET …/sidebar-prefs` (an order nobody saved, `updatedAt: null`,
+is the server's catalogue order, so the mockup's is drawn), Factories only while `features/me` enables
+`factories_section`, and a section whose list endpoint fails is simply not drawn. A type or a team opens
+the middle list (`GET /api/vaults/:id/notes-list`, keyset "Load more", only the newest request lands),
+remembered per vault (`noam.web.list.<vaultId>`); a note opened from it keeps the list beside it, and
+below 700 px the list takes the screen until a note opens. Features decide what shows, never what
+opens. Every decision is in the pure `sidebarModel.ts`. Browser proof: `scripts/web-e2e-sidebar.mjs`
+(review seed + server `scripts/web-e2e-sidebar-seed.ts`: types, a group, a department, two factories).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same

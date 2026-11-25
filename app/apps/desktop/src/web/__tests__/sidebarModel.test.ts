@@ -22,8 +22,12 @@ describe("sections", () => {
     const enabled = ["factories_section"];
     expect(visibleSections(null, enabled)).toEqual(["inbox", "all_notes", "teams", "factories", "types", "folders"]);
     expect(
-      visibleSections({ order: ["types", "inbox", "sources"], hidden: ["inbox", "teams"], pinned: [] }, enabled),
+      visibleSections({ order: ["types", "inbox", "sources"], hidden: ["inbox", "teams"], pinned: [], updatedAt: "2026-11-25T00:00:00Z" }, enabled),
     ).toEqual(["types", "inbox", "all_notes", "factories", "folders"]);
+  });
+  it("draw the mockup's order while the person has never saved one", () => {
+    const serverDefault = { order: ["inbox", "all_notes", "teams", "types", "factories", "folders"], hidden: [], pinned: [], updatedAt: null };
+    expect(visibleSections(serverDefault, ["factories_section"])).toEqual(["inbox", "all_notes", "teams", "factories", "types", "folders"]);
   });
   it("leave a feature-gated section out until features say it's on", () => {
     expect(visibleSections(null, null)).not.toContain("factories");
