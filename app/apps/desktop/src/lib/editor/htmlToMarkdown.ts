@@ -37,6 +37,8 @@ function collapse(s: string): string {
 function emphasize(inner: string, marker: string): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
   if (!m || !m[2]) return inner;
+  // Already wrapped in this marker (<b><span style="font-weight:700">): once.
+  if (m[2].startsWith(marker) && m[2].endsWith(marker) && m[2].length > marker.length * 2) return inner;
   return `${m[1]}${marker}${m[2]}${marker}${m[3]}`;
 }
 
@@ -322,8 +324,13 @@ export function htmlElementToMarkdown(root: Element): string {
 function wordListLevel(p: Element): number {
   const css = p.getAttribute("style") ?? "";
   const m = /mso-list:\s*l\d+\s+level(\d+)/i.exec(css);
-  if (m) return Number(m[1]);
-  return /^MsoListParagraph/i.test(p.getAttribute("class") ?? "") ? 1 : 0;
+  // A MsoListParagraph class alone is continuation text under an item.
+  return m ? Number(m[1]) : 0;
+}
+
+/** Which Word list a paragraph belongs to (`mso-list:l3 …` → "l3"). */
+function wordListId(p: Element): string {
+  return /mso-list:\s*(l\d+)/i.exec(p.getAttribute("style") ?? "")?.[1] ?? "";
 }
 
 /**
@@ -339,8 +346,9 @@ function normalizeWordLists(doc: Document): void {
   // Every list rooted at depth 0 of the current run, deepest last.
   let stack: Element[] = [];
   let lastPara: Element | null = null;
+  let lastId = "";
   for (const p of paras) {
-    const level = wordListLevel(p);
+    const id = wordListId(p);
     const ignore = Array.from(p.querySelectorAll("span")).find((s) =>
       /mso-list:\s*ignore/i.test(s.getAttribute("style") ?? ""),
     );
@@ -349,10 +357,15 @@ function normalizeWordLists(doc: Document): void {
     const ordered = /^(\d+|[a-z]|[ivxlc]+)[.)]$/i.test(marker);
     // A paragraph that does not directly follow the previous list item starts
     // a fresh list.
-    if (!lastPara || p.previousElementSibling !== lastPara) stack = [];
+    if (!lastPara || p.previousElementSibling !== lastPara || id !== lastId) stack = [];
+    lastId = id;
+    // A run that opens below level 1 starts at the top, not under an empty item.
+    const level = Math.min(wordListLevel(p), stack.length + 1);
     while (stack.length > level) stack.pop();
     while (stack.length < level) {
       const list = doc.createElement(ordered ? "ol" : "ul");
+      const start = /^(\d+)/.exec(marker)?.[1];
+      if (ordered && start && start !== "1") list.setAttribute("start", start);
       const parentList = stack[stack.length - 1];
       if (parentList) {
         const host = parentList.lastElementChild ?? parentList.appendChild(doc.createElement("li"));

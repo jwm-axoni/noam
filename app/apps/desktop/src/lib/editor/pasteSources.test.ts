@@ -12,9 +12,9 @@ import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { htmlClipboardToMarkdown } from "./htmlToMarkdown";
 import { createEditorState } from "./index";
-import { inCodeBlock, looksLikeMarkdown, reflowHardWraps } from "./paste";
+import { htmlHasStructure, inCodeBlock, looksLikeCodeHtml, looksLikeMarkdown, reflowHardWraps } from "./paste";
 
-const GOOGLE_DOCS = `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1a2b"><h1 dir="ltr"><span style="font-size:20pt;font-family:Arial;color:#000000;font-weight:400;">Q3 plan</span></h1><p dir="ltr" style="line-height:1.38;"><span style="font-family:Arial;color:#000000;font-weight:700;">Bold lead</span><span style="font-weight:400;"> then normal and </span><span style="color:#ff0000;font-weight:400;font-style:italic;">italic</span><span style="font-weight:400;">.</span></p><ul><li dir="ltr" style="list-style-type:disc;"><p dir="ltr" role="presentation"><span>First</span></p></li><li dir="ltr"><p dir="ltr" role="presentation"><span>Second</span></p></li></ul><br><div dir="ltr" align="left"><table><colgroup><col width="100"><col width="100"></colgroup><tbody><tr><td><p dir="ltr"><span style="font-weight:700;">Owner</span></p></td><td><p dir="ltr"><span style="font-weight:700;">Task</span></p></td></tr><tr><td><p dir="ltr"><span>Dana</span></p></td><td><p dir="ltr"><span>Draft</span></p></td></tr></tbody></table></div></b>`;
+const GOOGLE_DOCS = `<meta charset="utf-8"><b style="font-weight:normal;" id="docs-internal-guid-1a2b"><h1 dir="ltr"><span style="font-size:20pt;font-family:Arial;color:#000000;font-weight:400;">Q3 plan</span></h1><p dir="ltr" style="line-height:1.38;"><span style="font-family:Arial;color:#000000;font-weight:700;white-space:pre;white-space:pre-wrap;">Bold lead</span><span style="font-weight:400;"> then normal and </span><span style="color:#ff0000;font-weight:400;font-style:italic;">italic</span><span style="font-weight:400;">.</span></p><ul><li dir="ltr" style="list-style-type:disc;"><p dir="ltr" role="presentation"><span>First</span></p></li><li dir="ltr"><p dir="ltr" role="presentation"><span>Second</span></p></li></ul><br><div dir="ltr" align="left"><table><colgroup><col width="100"><col width="100"></colgroup><tbody><tr><td><p dir="ltr"><span style="font-weight:700;">Owner</span></p></td><td><p dir="ltr"><span style="font-weight:700;">Task</span></p></td></tr><tr><td><p dir="ltr"><span>Dana</span></p></td><td><p dir="ltr"><span>Draft</span></p></td></tr></tbody></table></div></b>`;
 
 const WORD = `<html xmlns:o="urn:schemas-microsoft-com:office:office"><head><style><!-- p.MsoNormal {font-family:Calibri;} --></style></head><body><!--StartFragment--><h1><span style='color:#2F5496'>Quarterly review<o:p></o:p></span></h1><p class=MsoNormal><span style='color:#C00000'>The team </span><b><span>met</span></b><span> targets.<o:p></o:p></span></p><p class=MsoListParagraphCxSpFirst style='text-indent:-.25in;mso-list:l0 level1 lfo1'><![if !supportLists]><span style='font-family:Symbol'><span style='mso-list:Ignore'>·<span style='font:7.0pt "Times New Roman"'>&nbsp;&nbsp;&nbsp; </span></span></span><![endif]>Hiring<o:p></o:p></p><p class=MsoListParagraphCxSpMiddle style='mso-list:l0 level2 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>o<span>&nbsp;&nbsp; </span></span><![endif]>Two engineers<o:p></o:p></p><p class=MsoListParagraphCxSpLast style='mso-list:l0 level1 lfo1'><![if !supportLists]><span style='mso-list:Ignore'>·<span>&nbsp;&nbsp; </span></span><![endif]>Budget<o:p></o:p></p><p class=MsoNormal>After the list.</p><p class=MsoListParagraph style='mso-list:l1 level1 lfo2'><![if !supportLists]><span style='mso-list:Ignore'>1.<span>&nbsp;&nbsp; </span></span><![endif]>Step one<o:p></o:p></p><!--EndFragment--></body></html>`;
 
@@ -223,5 +223,62 @@ describe("inCodeBlock", () => {
   it("treats an unclosed fence as open to the end", () => {
     const view = mount("```py\nprint(1)", 0);
     expect(inCodeBlock(view.state, view.state.doc.length)).toBe(true);
+  });
+});
+
+describe("round 1 review cases", () => {
+  it("code-editor HTML is only the outermost white-space:pre (not Docs' pre-wrap, not an article with a <pre>)", () => {
+    expect(looksLikeCodeHtml(VSCODE_CODE_HTML)).toBe(true);
+    expect(looksLikeCodeHtml(GOOGLE_DOCS)).toBe(false);
+    expect(looksLikeCodeHtml('<article><h1>T</h1><pre style="white-space: pre">x</pre></article>')).toBe(false);
+    expect(looksLikeCodeHtml('<div style="white-space: pre-wrap"><p>Slack</p></div>')).toBe(false);
+  });
+
+  it("rich HTML is converted even when its plain flavor has Markdown-ish lines", () => {
+    const view = mount("", 0);
+    paste(view, { "text/plain": "Agenda\n1. Budget review\n> quoted", "text/html": "<h2>Agenda</h2><ol><li>Budget review</li></ol><blockquote>quoted</blockquote>" });
+    expect(view.state.doc.toString()).toBe("## Agenda\n\n1. Budget review\n\n> quoted");
+    expect(htmlHasStructure(VSCODE_MD_HTML)).toBe(false);
+    expect(looksLikeMarkdown("Intro paragraph\n1.\tFirst step")).toBe(false);
+  });
+
+  it("does not reflow logs, CSV or commit lists", () => {
+    const logs = "2026-11-25 10:00:01 INFO server started on port 3010 with defaults\n2026-11-25 10:00:02 INFO connected to the database pool ok\n2026-11-25 10:00:03 WARN slow query took longer than expected";
+    const csv = "name,email,role,team,location\nDana Lee,dana@example.com,owner,platform,remote office\nLee Park,lee@example.com,member,platform,main office";
+    const git = "b2139cb editor: paste from Google Docs lands as clean Markdown now\n666675b web: colour themes on Your settings, plus two follow-ups\n15b3542 web full-text search API and personal-space lookup here";
+    for (const t of [logs, csv, git]) expect(reflowHardWraps(t)).toBeNull();
+  });
+
+  it("Mod-Shift-V inserts once when the browser's paste arrives after the fallback started", async () => {
+    vi.useFakeTimers();
+    let resolveRead!: (t: string) => void;
+    const readText = vi.fn(() => new Promise<string>((r) => (resolveRead = r)));
+    Object.defineProperty(navigator, "clipboard", { value: { readText }, configurable: true });
+    const view = mount("", 0);
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "V", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(100);
+    expect(readText).toHaveBeenCalledOnce();
+    paste(view, { "text/plain": "PLAIN", "text/html": "<h1>PLAIN</h1>" });
+    resolveRead("PLAIN");
+    await vi.advanceTimersByTimeAsync(10);
+    expect(view.state.doc.toString()).toBe("PLAIN");
+  });
+
+  it("nested bold is marked once", () => {
+    expect(htmlClipboardToMarkdown('<p><b><span style="font-weight:700">x</span></b> y</p>')).toBe("**x** y");
+  });
+
+  it("Word: continuation text, separate lists, deep start and start numbers", () => {
+    const item = (id: string, lvl: number, marker: string, text: string) =>
+      `<p class=MsoListParagraph style='mso-list:${id} level${lvl} lfo1'><span style='mso-list:Ignore'>${marker}<span>&nbsp; </span></span>${text}</p>`;
+    const html = `<body>${item("l0", 1, "·", "Bullet")}<p class=MsoListParagraph>Continuation</p>${item("l0", 2, "o", "Deep")}<p class=MsoNormal>x</p>${item("l1", 1, "3.", "Third")}${item("l2", 1, "·", "Other list")}</body>`;
+    expect(htmlClipboardToMarkdown(html)).toBe("- Bullet\n\nContinuation\n\n- Deep\n\nx\n\n3. Third\n\n- Other list");
+  });
+
+  it("inCodeBlock: column 0 of the closing fence is inside; a ~~~ line does not close a backtick fence", () => {
+    const view = mount("```js\ncode\n```", 0);
+    expect(inCodeBlock(view.state, 11)).toBe(true);
+    const open = mount("```js\na\n~~~", 0);
+    expect(inCodeBlock(open.state, open.state.doc.length)).toBe(true);
   });
 });

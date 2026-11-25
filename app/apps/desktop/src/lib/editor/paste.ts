@@ -64,16 +64,19 @@ export function inCodeBlock(state: EditorState, pos: number): boolean {
     if (node.name !== "FencedCode") continue;
     const openEnd = state.doc.lineAt(node.from).to;
     if (pos <= openEnd) return false;
+    const fenceChar = /^\s*(`|~)/.exec(state.doc.lineAt(node.from).text)?.[1] ?? "`";
     const last = state.doc.lineAt(node.to);
-    const closed = last.from > openEnd && /^\s*(`{3,}|~{3,})\s*$/.test(last.text);
-    return !closed || pos < last.from;
+    const closeRe = fenceChar === "`" ? /^\s*`{3,}\s*$/ : /^\s*~{3,}\s*$/;
+    const closed = last.from > openEnd && closeRe.test(last.text);
+    // Column 0 of the closing fence still lands the paste inside the block.
+    return !closed || pos <= last.from;
   }
   return false;
 }
 
 /** Markdown block syntax at the start of a line: heading, list item, quote,
  *  fence, table row, rule. */
-const MD_LINE_RE = /^\s{0,3}(#{1,6}\s|[-*+]\s|\d{1,3}[.)]\s|>|`{3}|~{3}|\|.*\||(-{3,}|\*{3,}|_{3,})\s*$)/;
+const MD_LINE_RE = /^ {0,3}(#{1,6} |[-*+] |\d{1,3}[.)] |> |`{3}|~{3}|\|.*\||(-{3,}|\*{3,}|_{3,})\s*$)/;
 
 /**
  * Does this plain text already read as Markdown? When it does, the text/html
@@ -89,7 +92,20 @@ export function looksLikeMarkdown(plain: string): boolean {
 /** Is this text/html a code editor's syntax-coloured copy (VS Code, JetBrains,
  *  a highlighted <pre>)? Its plain flavor is the real source. */
 export function looksLikeCodeHtml(html: string): boolean {
-  return /white-space\s*:\s*pre\b/i.test(html) || /^\s*(<meta[^>]*>\s*)?<pre[\s>]/i.test(html);
+  // Only the OUTERMOST element counts, and only `white-space: pre` itself:
+  // Google Docs puts `pre-wrap` on every span, and an article that merely
+  // contains a <pre> code block is still an article.
+  const m = /^\s*(?:<meta[^>]*>\s*)*(?:<!--StartFragment-->\s*)?<(pre|div|code)\b([^>]*)>/i.exec(html);
+  if (!m) return false;
+  if (m[1].toLowerCase() === "pre") return true;
+  return /white-space\s*:\s*pre\s*(;|["']|$)/i.test(m[2]);
+}
+
+/** Does this text/html carry real document structure (headings, lists,
+ *  tables, paragraphs, emphasis, links)? If so it is worth converting even
+ *  when its plain flavor happens to contain Markdown-looking lines. */
+export function htmlHasStructure(html: string): boolean {
+  return /<(h[1-6]|ul|ol|li|table|blockquote|p|strong|b|em|i|a|img)[\s>]/i.test(html);
 }
 
 const SENTENCE_END_RE = /[.!?:;"'\u201d)\]]$/;
@@ -113,11 +129,15 @@ export function reflowHardWraps(plain: string): string | null {
   if (filled.length < 3) return null;
   // Indented or code-shaped lines are not prose.
   if (filled.some((l) => /^\s/.test(l) || /[{};]$/.test(l))) return null;
+  // Records, not prose: log lines, CSV rows, commit lists, numbered rows.
+  const recordLike = (l: string) =>
+    /^\d/.test(l) || /^[0-9a-f]{7,40}\s/.test(l) || (l.match(/,\S/g)?.length ?? 0) >= 2;
+  if (filled.filter(recordLike).length * 2 >= filled.length) return null;
   const width = Math.max(...filled.map((l) => l.length));
   if (width < 40) return null;
 
   const wraps = (line: string, next: string) =>
-    line.length >= width * 0.6 && (/^[a-z0-9(]/.test(next) || !SENTENCE_END_RE.test(line));
+    line.length >= width * 0.6 && (/^[a-z(]/.test(next) || !SENTENCE_END_RE.test(line));
 
   const paras: string[] = [];
   let cur = "";
@@ -161,6 +181,9 @@ class PasteLifetime {
   /** Set by Mod-Shift-V: the next paste inserts plain text, untouched. */
   plainUntil = 0;
   plainFallback: ReturnType<typeof setTimeout> | null = null;
+  /** Bumped by every paste, so a fallback clipboard read still in flight
+   *  never inserts on top of a paste the browser delivered after all. */
+  pasteSeq = 0;
 
   update(update: ViewUpdate) {
     if (update.startState.readOnly !== update.state.readOnly) {
@@ -248,11 +271,15 @@ export function smartPaste(save: SaveAttachment | undefined) {
       lifetime.plainFallback = setTimeout(() => {
         lifetime.plainFallback = null;
         if (!lifetime.plainUntil || !lifetime.alive || view.state.readOnly) return;
-        lifetime.plainUntil = 0;
         const read = navigator.clipboard?.readText?.bind(navigator.clipboard);
         if (!read) return;
+        const seq = lifetime.pasteSeq;
         void read()
           .then((text) => {
+            // A real paste arrived meanwhile (it was handled as plain text,
+            // since the window is still open): don't insert a second copy.
+            if (lifetime.pasteSeq !== seq) return;
+            lifetime.plainUntil = 0;
             if (text && lifetime.alive && !view.state.readOnly) insertLiteral(view, text);
           })
           .catch(() => {
@@ -268,6 +295,7 @@ export function smartPaste(save: SaveAttachment | undefined) {
       const lifetime = view.plugin(lifetimePlugin);
       const plainOnly = !!lifetime && lifetime.plainUntil > Date.now();
       if (lifetime) {
+        lifetime.pasteSeq++;
         lifetime.plainUntil = 0;
         if (lifetime.plainFallback) {
           clearTimeout(lifetime.plainFallback);
@@ -281,8 +309,11 @@ export function smartPaste(save: SaveAttachment | undefined) {
       //    no re-wrapping, so code keeps its indentation.
       const sel0 = view.state.selection.main;
       if (plainOnly || inCodeBlock(view.state, sel0.from)) {
-        if (!rawText) return plainOnly;
+        if (!rawText && !plainOnly) return false;
+        // Plain paste of a clipboard with no text (an image): insert nothing,
+        // and don't let the browser insert it either.
         event.preventDefault();
+        if (!rawText) return true;
         insertLiteral(view, rawText);
         return true;
       }
@@ -337,7 +368,11 @@ export function smartPaste(save: SaveAttachment | undefined) {
       //    it is only a styled rendering of it (VS Code, a highlighted <pre>):
       //    insert the source itself.
       const html = data?.getData("text/html") ?? "";
-      if (html.trim() && rawText.trim() && (looksLikeMarkdown(rawText) || looksLikeCodeHtml(html))) {
+      if (
+        html.trim() &&
+        rawText.trim() &&
+        (looksLikeCodeHtml(html) || (looksLikeMarkdown(rawText) && !htmlHasStructure(html)))
+      ) {
         event.preventDefault();
         insertLiteral(view, rawText);
         return true;
