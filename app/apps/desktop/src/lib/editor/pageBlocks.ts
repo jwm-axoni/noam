@@ -133,8 +133,8 @@ export function planBlockMove(text: string, fromIndex: number, toIndex: number):
  *
  *   up    plain block → above the block before it.
  *         heading     → above the previous section of the SAME level when one
- *                       directly precedes it (sections swap), else above the
- *                       block before it.
+ *                       directly precedes it, subsections included (sections
+ *                       swap), else above the block before it.
  *   down  plain block → below the block after it (only that heading's line
  *                       when the next block is a heading).
  *         heading     → below the next section of the same level (sections
@@ -150,6 +150,9 @@ export function moveTarget(blocks: readonly Block[], index: number, dir: "up" | 
       for (let h = i - 1; h >= 0; h--) {
         const o = blocks[h];
         if (o.kind !== "heading") continue;
+        // A deeper heading belongs to the previous sibling's section: keep
+        // looking for that sibling instead of dropping inside its subsection.
+        if ((o.headingLevel ?? 0) > (b.headingLevel ?? 0)) continue;
         if ((o.headingLevel ?? 0) === b.headingLevel && unitRange(blocks, h)[1] === i - 1) return h;
         break;
       }

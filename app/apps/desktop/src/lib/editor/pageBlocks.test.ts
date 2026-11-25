@@ -157,6 +157,14 @@ describe("keyboard move", () => {
     const plan = planKeyboardMove(text, text.indexOf("## Two"), "up")!;
     expect(apply(text, plan.changes)).toBe("## Two\n\ntwo body\n\n## One\n\none body\n");
   });
+
+  it("swaps with a previous sibling section that has a subheading", () => {
+    const text = "## One\n\n### Child\n\nchild body\n\n## Two\n\ntwo body\n";
+    const blocks = parseBlocks(text).blocks;
+    expect(moveTarget(blocks, 3, "up")).toBe(0);
+    const plan = planKeyboardMove(text, text.indexOf("## Two"), "up")!;
+    expect(apply(text, plan.changes)).toBe("## Two\n\ntwo body\n\n## One\n\n### Child\n\nchild body\n");
+  });
 });
 
 describe("a block move in Yjs", () => {
