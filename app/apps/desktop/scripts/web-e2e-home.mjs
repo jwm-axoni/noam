@@ -7,8 +7,10 @@
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium: sign-in lands on /v/<vault> with Home showing
 //    the default welcome and the What's new feed (titles are filename stems);
-//    the owner saves banner, link tiles and an announcement through
-//    PUT /api/orgs/:orgId/home; a reload shows them; a note tile opens its
+//    the owner sets up banner, link tiles (a note by name, a web link) and an
+//    announcement in the Edit Home side panel (Cancel asks before discarding,
+//    the icon picker, an http:// link refused on its tab), one PUT saves them
+//    and Home shows them without a reload; reopening shows the notes by name; a note tile opens its
 //    note in the app; the Home row in the sidebar comes back; the Approved
 //    tab filters; dark mode and 390 px render without horizontal scroll.
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-home).
@@ -108,8 +110,16 @@ try {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
+  // The one refused PUT the run provokes on purpose (a link to a deleted note)
+  // is logged by the browser itself; nothing else may be.
+  let expectedRefusals = 0;
   page.on("console", (msg) => {
-    if (msg.type() === "error") problems.push(`console.error: ${msg.text()}`);
+    if (msg.type() !== "error") return;
+    if (expectedRefusals > 0 && msg.text().includes("status of 400")) {
+      expectedRefusals--;
+      return;
+    }
+    problems.push(`console.error: ${msg.text()}`);
   });
 
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
@@ -133,35 +143,82 @@ try {
   const tabs = await page.locator(".web-home-tabs [role=tab]").allInnerTexts();
   check("feed tabs are Everything / Approved / My teams", JSON.stringify(tabs) === JSON.stringify(["Everything", "Approved", "My teams"]), JSON.stringify(tabs));
 
-  // The owner sets the page up through the real API.
+  // The owner sets the page up in the Edit Home side panel (picked option B).
   const welcome = byTitle["Welcome"];
   const vpn = byTitle["VPN setup on a new laptop"];
-  const put = await page.evaluate(
-    async ({ orgId, vaultId, welcome, vpn }) => {
-      const r = await fetch(`/api/orgs/${orgId}/home`, {
-        method: "PUT",
-        credentials: "include",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          banner: { title: "Welcome to Sample Org", body: "Everything you need to do your job, in one place. Start with the links below." },
-          linkGroups: [
-            {
-              title: "Getting started",
-              links: [
-                { label: "Start here", icon: "hand", color: 0, target: { kind: "note", docId: welcome, vaultId } },
-                { label: "VPN setup", icon: "wifi", color: 1, target: { kind: "note", docId: vpn, vaultId } },
-                { label: "Help center", icon: "help", color: 2, target: { kind: "url", href: "https://example.com/help" } },
-              ],
-            },
-          ],
-          announcement: { title: "Office closed Friday", body: "The office is closed this Friday for maintenance." },
-        }),
-      });
-      return r.status;
-    },
-    { orgId: seed.orgId, vaultId: seed.vaultId, welcome: welcome.docId, vpn: vpn.docId },
+  const panel = page.locator(".web-home-edit");
+  await page.getByRole("button", { name: "Set up Home" }).click();
+  await panel.waitFor({ timeout: 10000 });
+  check("an admin with an empty Home sees Set up Home, which opens the Edit Home panel", (await panel.locator("h2").innerText()) === "Edit Home");
+  check("…on the Banner tab", (await panel.locator("[role=tab][aria-selected=true]").innerText()) === "Banner");
+  check("Save is disabled until something changes", await panel.getByRole("button", { name: "Save" }).isDisabled());
+  await panel.getByLabel("Title").fill("Welcome to Sample Org");
+  await panel.getByLabel("Message").fill("Everything you need to do your job, in one place. Start with the links below.");
+
+  // Cancel with changes asks first; Keep editing keeps them.
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await panel.getByText("Discard your changes?").waitFor();
+  await panel.getByRole("button", { name: "Keep editing" }).click();
+  check("Cancel with changes asks before discarding, and Keep editing keeps them", (await panel.getByLabel("Title").inputValue()) === "Welcome to Sample Org");
+
+  await panel.getByRole("tab", { name: "Links" }).click();
+  await panel.getByRole("button", { name: "+ Add group" }).click();
+  await panel.getByLabel("Group name").fill("Getting started");
+  const rows = panel.locator(".web-home-edit-link");
+  await rows.nth(0).locator("input").nth(0).fill("Start here");
+  await rows.nth(0).locator("input").nth(1).fill("welcome");
+  await panel.getByRole("button", { name: "+ Add link" }).click();
+  await rows.nth(1).locator("input").nth(0).fill("VPN setup");
+  await rows.nth(1).locator("input").nth(1).fill("VPN setup on a new laptop");
+  await rows.nth(1).getByRole("button", { name: "Icon and colour for VPN setup" }).click();
+  await panel.getByRole("button", { name: "Wi-Fi" }).click();
+  await panel.getByRole("button", { name: "Colour 2" }).click();
+  check("the icon picker marks the chosen icon and colour", (await panel.getByRole("button", { name: "Wi-Fi" }).getAttribute("aria-pressed")) === "true");
+  await page.keyboard.press("Escape");
+  check("Escape closes the picker, not the panel", (await panel.locator(".web-home-edit-picker").count()) === 0 && (await panel.count()) === 1);
+  await panel.getByRole("button", { name: "+ Add link" }).click();
+  await rows.nth(2).locator("input").nth(0).fill("Help center");
+  await rows.nth(2).locator("input").nth(1).fill("http://example.com/help");
+  await panel.getByRole("tab", { name: "Announcement" }).click();
+  await panel.getByLabel("Title").fill("Office closed Friday");
+  await panel.getByLabel("Message").fill("The office is closed this Friday for maintenance.");
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: join(SHOTS, "home-edit-announcement.png") });
+
+  // An http:// link is refused in plain words, on the Links tab.
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.locator(".web-home-edit-error").waitFor();
+  check(
+    "an http:// link is refused before saving, on the Links tab",
+    (await panel.locator(".web-home-edit-error").innerText()).includes("https://") &&
+      (await panel.locator("[role=tab][aria-selected=true]").innerText()) === "Links",
   );
-  check("the owner saves Home through PUT /home", put === 200, String(put));
+  await rows.nth(2).locator("input").nth(1).fill("https://example.com/help");
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: join(SHOTS, "home-edit-links.png") });
+  const putDone = page.waitForResponse((r) => r.url().endsWith(`/api/orgs/${seed.orgId}/home`) && r.request().method() === "PUT");
+  await panel.getByRole("button", { name: "Save" }).click();
+  const put = await putDone;
+  check("Save sends one PUT /home and it is accepted", put.status() === 200, String(put.status()));
+  await panel.waitFor({ state: "detached", timeout: 10000 });
+  await page.locator(".web-home-banner h1").waitFor({ timeout: 15000 });
+  check("the panel closes and Home shows the new banner without a reload", (await page.locator(".web-home-banner h1").innerText()).includes("Welcome to Sample Org"));
+  const stored = (await db.query("SELECT link_groups FROM org_home WHERE org_id = $1", [seed.orgId])).rows[0];
+  const targets = stored.link_groups[0].links.map((l) => l.target);
+  check(
+    "the server stored note links by doc id and the web link as typed",
+    targets[0].docId === welcome.docId && targets[1].docId === vpn.docId && targets[2].href === "https://example.com/help",
+    JSON.stringify(targets),
+  );
+
+  // Reopening shows what was saved, note links by name; an untouched save keeps them.
+  await page.getByRole("button", { name: "Edit links" }).click();
+  await panel.waitFor();
+  const opens = await panel.locator(".web-home-edit-link").evaluateAll((els) => els.map((e) => e.querySelectorAll("input")[1].value));
+  check("reopening shows each link's note by name", JSON.stringify(opens) === JSON.stringify(["Welcome", "VPN setup on a new laptop", "https://example.com/help"]), JSON.stringify(opens));
+  await panel.getByRole("button", { name: "Cancel" }).click();
+  await panel.waitFor({ state: "detached", timeout: 5000 });
+  check("Cancel with no changes closes at once", true);
 
   await page.reload({ waitUntil: "load" });
   await page.locator(".web-home-banner h1").waitFor({ timeout: 15000 });
@@ -180,6 +237,7 @@ try {
   check("the announcement sits in What's new", (await page.locator(".web-home-item", { hasText: "Office closed Friday" }).count()) === 1, first);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "home-desktop.png") });
+  check("an admin sees Edit banner and Edit links", (await page.getByRole("button", { name: "Edit banner" }).count()) === 1 && (await page.getByRole("button", { name: "Edit links" }).count()) === 1);
 
   // Approved filter: only the approved note, excerpted from the APPROVED text,
   // badged Draft because its live text has moved on since; no announcement.
@@ -241,6 +299,33 @@ try {
   check("a missing note lands on Home", true);
   await page.locator(".web-home-banner").waitFor({ timeout: 15000 });
 
+  // A linked note is deleted: saving names that link and marks its row
+  // instead of failing blind; removing it lets the save through.
+  await db.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [welcome.docId]);
+  await page.reload({ waitUntil: "load" });
+  await page.getByRole("button", { name: "Edit banner" }).click();
+  await panel.waitFor();
+  await panel.getByLabel("Title").fill("Welcome to Sample Org!");
+  expectedRefusals = 1;
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.locator(".web-home-edit-error").waitFor({ timeout: 10000 });
+  const deadText = await panel.locator(".web-home-edit-error").innerText();
+  check(
+    "a link to a deleted note is named on the Links tab, its row marked",
+    deadText.includes('"Start here"') && deadText.includes("deleted") &&
+      (await panel.locator("[role=tab][aria-selected=true]").innerText()) === "Links" &&
+      (await panel.locator(".web-home-edit-link.is-dead").count()) === 1,
+    deadText,
+  );
+  check("…and the browser logged only that one refusal", expectedRefusals === 0);
+  await panel.getByRole("button", { name: "Remove Start here" }).click();
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.waitFor({ state: "detached", timeout: 10000 });
+  await page.waitForFunction(() => document.querySelector(".web-home-banner h1")?.textContent?.includes("Sample Org!"), null, { timeout: 10000 });
+  const tilesAfter = await page.locator(".web-home-tile-label").allInnerTexts();
+  check("…removing it lets the save through", JSON.stringify(tilesAfter) === JSON.stringify(["VPN setup", "Help center"]), JSON.stringify(tilesAfter));
+  check("…and focus goes back to the button that opened the panel", await page.waitForFunction(() => document.activeElement?.getAttribute("data-home-edit") === "banner", null, { timeout: 4000 }).then(() => true, () => false));
+
   // Dark mode.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await page.waitForTimeout(200);
@@ -261,6 +346,13 @@ try {
   await p2.screenshot({ path: join(SHOTS, "home-phone-390.png"), fullPage: true });
   const overflow = await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
   check("phone: no horizontal scroll", !overflow);
+  await p2.getByRole("button", { name: "Edit banner" }).click();
+  await p2.locator(".web-home-edit").waitFor();
+  const panelBox = await p2.locator(".web-home-edit").boundingBox();
+  check("phone: Edit Home fills the screen width", Math.round(panelBox.x) === 0 && Math.round(panelBox.width) === 390, JSON.stringify(panelBox));
+  await p2.waitForTimeout(150);
+  await p2.screenshot({ path: join(SHOTS, "home-edit-phone-390.png") });
+  await p2.getByRole("button", { name: "Cancel" }).click();
 
   check("no page or console errors", problems.length === 0, problems.join(" | "));
 } catch (e) {

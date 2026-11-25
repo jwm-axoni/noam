@@ -4,6 +4,7 @@
 //   /sign-in[?next=…]   signed out
 //   /v/:vault/n/:docId  one note (`:vault` is the vault's slug, or its id)
 //   /v/:vault/review    the Needs review inbox (pages this person looks after)
+//   /v/:vault/settings/features  vault settings: Features (owners/admins; `/settings` lands here)
 //   /v/:vault           a vault's Home page (banner, What's new, Find your way)
 //   /                   the last vault + note this person had open, else the first vault's Home
 //
@@ -16,7 +17,10 @@ export type WebRoute =
   | { kind: "vault"; vault: string }
   | { kind: "note"; vault: string; docId: string }
   | { kind: "review"; vault: string }
+  | { kind: "settings"; vault: string; tab: SettingsTab }
   | { kind: "unknown" };
+
+export type SettingsTab = "features";
 
 function decodeSegment(raw: string): string | null {
   try {
@@ -39,6 +43,9 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
   if (!vault) return { kind: "unknown" };
   if (parts.length === 2) return { kind: "vault", vault };
   if (parts.length === 3 && parts[2] === "review") return { kind: "review", vault };
+  if (parts[2] === "settings" && (parts.length === 3 || (parts.length === 4 && parts[3] === "features"))) {
+    return { kind: "settings", vault, tab: "features" };
+  }
   if (parts.length === 4 && parts[2] === "n") {
     const docId = decodeSegment(parts[3]);
     if (docId) return { kind: "note", vault, docId };
@@ -98,6 +105,10 @@ export function reviewHref(vaultKey: string): string {
   return `/v/${encodeURIComponent(vaultKey)}/review`;
 }
 
+export function settingsHref(vaultKey: string, tab: SettingsTab = "features"): string {
+  return `/v/${encodeURIComponent(vaultKey)}/settings/${tab}`;
+}
+
 /**
  * Where a join code lands: the joined organization's vault, once the vault
  * list has been re-read after `POST /api/orgs/join`. `null` while the list
@@ -141,7 +152,7 @@ export type EntryDecision =
 export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string): EntryDecision {
   if (!signedIn) {
     if (route.kind === "sign-in") return { action: "sign-in", next: route.next };
-    if (route.kind === "note" || route.kind === "vault" || route.kind === "review") {
+    if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings") {
       return { action: "redirect", to: signInHref(pathname) };
     }
     return { action: "redirect", to: "/sign-in" };
@@ -156,6 +167,7 @@ export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string
 export type LandingDecision =
   | { action: "open"; vault: WebVault; docId: string | null }
   | { action: "review"; vault: WebVault }
+  | { action: "settings"; vault: WebVault; tab: SettingsTab }
   | { action: "home"; vault: WebVault }
   | { action: "no-vaults" }
   | { action: "not-found" };
@@ -166,10 +178,11 @@ export function decideLanding(
   last: LastLocation | null,
 ): LandingDecision {
   if (vaults.length === 0) return { action: "no-vaults" };
-  if (route.kind === "note" || route.kind === "vault" || route.kind === "review") {
+  if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings") {
     const vault = findVault(vaults, route.vault);
     if (!vault) return { action: "not-found" };
     if (route.kind === "review") return { action: "review", vault };
+    if (route.kind === "settings") return { action: "settings", vault, tab: route.tab };
     return route.kind === "note" ? { action: "open", vault, docId: route.docId } : { action: "home", vault };
   }
   // `/`: the last place, if that vault is still one of theirs, else Home.

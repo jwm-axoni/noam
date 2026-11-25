@@ -17,6 +17,7 @@ const TABLES = [
   "subscriptions",
   "mcp_audit",
   "egress_audit",
+  "ask_audit",
   "mcp_tokens",
   "shares",
   "notes",
@@ -37,8 +38,8 @@ const TABLES = [
 ];
 
 /**
- * `egress_audit` refuses TRUNCATE (migration 033). The reset turns that one
- * trigger off INSIDE its own transaction and back on before COMMIT: ALTER
+ * `egress_audit` and `ask_audit` refuse TRUNCATE (migrations 033, 038). The reset turns those
+ * triggers off INSIDE its own transaction and back on before COMMIT: ALTER
  * TABLE takes an ACCESS EXCLUSIVE lock and is transactional, so no other
  * session ever sees the table without the trigger, and a failed reset rolls
  * the trigger back on. Only the table owner can do this, which is the limit
@@ -51,8 +52,10 @@ export async function resetDb(): Promise<void> {
   try {
     await client.query("BEGIN");
     await client.query("ALTER TABLE egress_audit DISABLE TRIGGER egress_audit_no_truncate");
+    await client.query("ALTER TABLE ask_audit DISABLE TRIGGER ask_audit_no_truncate");
     await client.query(`TRUNCATE ${TABLES.join(", ")} RESTART IDENTITY CASCADE`);
     await client.query("ALTER TABLE egress_audit ENABLE TRIGGER egress_audit_no_truncate");
+    await client.query("ALTER TABLE ask_audit ENABLE TRIGGER ask_audit_no_truncate");
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

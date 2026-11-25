@@ -304,6 +304,18 @@ export const config = {
   sourcesUploadMaxMb: int("SOURCES_UPLOAD_MAX_MB", 50),
   /** Items one run imports at most; past it the run is `partial` and nothing is reported missing. */
   sourcesMaxItems: int("SOURCES_MAX_ITEMS", 5000),
+
+  /**
+   * The web Ask (src/ask/). The provider key (`ASK_ANTHROPIC_API_KEY`) and the
+   * model (`ASK_MODEL`) are deliberately NOT here: `src/ask/provider.ts` reads
+   * them once, so the key never sits in an object anything might log or return.
+   */
+  /** Asks per user per rolling minute. Every audited ask counts (ok, refused, error) except the rate-limit refusals themselves. */
+  askRequestsPerMinute: int("ASK_REQUESTS_PER_MINUTE", 10),
+  /** Longest question accepted, in characters (also each history turn). */
+  askMaxQuestionChars: int("ASK_MAX_QUESTION_CHARS", 4_000),
+  /** Ceiling on note text sent to the model per ask, in characters. */
+  askMaxContextChars: int("ASK_MAX_CONTEXT_CHARS", 48_000),
 } as const;
 
 /**

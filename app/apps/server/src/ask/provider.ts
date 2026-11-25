@@ -1,0 +1,160 @@
+import Anthropic from "@anthropic-ai/sdk";
+
+/**
+ * The model behind the web Ask, behind one small interface so tests inject a
+ * fake (no network) and a later provider can replace this one.
+ *
+ * The contract a provider keeps:
+ *   - `model` is the exact name the egress allowlist is checked against. It
+ *     is what the notes are sent to, so it must be the model that runs: no
+ *     server-side fallback to another model (that would be an unapproved
+ *     destination the allowlist never saw).
+ *   - It sees only what the Ask service hands it, already read AS THE CALLER
+ *     through the MCP read layer. It never reads notes itself.
+ *   - It returns the model's raw text (JSON per {@link ASK_OUTPUT_SCHEMA});
+ *     the service parses and validates it. It writes nothing anywhere.
+ *   - Its errors carry a code, never the upstream message: an SDK error can
+ *     quote the request, and nothing upstream says reaches a client.
+ */
+
+export interface AskModelMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface AskModelRequest {
+  system: string;
+  messages: AskModelMessage[];
+  maxTokens: number;
+}
+
+export interface AskModelReply {
+  text: string;
+  usage?: { inputTokens: number; outputTokens: number };
+}
+
+export interface AskProvider {
+  readonly model: string;
+  complete(req: AskModelRequest): Promise<AskModelReply>;
+}
+
+export type AskProviderErrorCode = "provider_error" | "refused" | "truncated";
+
+export class AskProviderError extends Error {
+  constructor(
+    readonly code: AskProviderErrorCode,
+    /** Upstream HTTP status, when there was one. Logged, never returned. */
+    readonly status?: number,
+  ) {
+    super(`ask provider: ${code}${status ? ` (${status})` : ""}`);
+  }
+}
+
+/** The default `ASK_MODEL`: the current Sonnet. */
+export const DEFAULT_ASK_MODEL = "claude-sonnet-5-5";
+
+/**
+ * What the model must return. Every field required and no extras, so the
+ * structured-output constraint leaves nothing to guess. A suggestion is one
+ * exact-anchor edit in `edit_note`'s vocabulary: `target` is the `find` text
+ * (replace/delete) or the `anchor` (insert_*), `text` the replacement or the
+ * inserted text ("" for delete).
+ */
+export const ASK_OUTPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    answer: { type: "string" },
+    cited: { type: "array", items: { type: "string" } },
+    suggestions: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          description: { type: "string" },
+          type: { type: "string", enum: ["replace", "insert_before", "insert_after", "delete"] },
+          target: { type: "string" },
+          text: { type: "string" },
+        },
+        required: ["description", "type", "target", "text"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["answer", "cited", "suggestions"],
+  additionalProperties: false,
+} as const;
+
+/** Options for the Anthropic provider. `fetch` exists for tests (no network). */
+export interface AnthropicAskOptions {
+  apiKey: string;
+  model: string;
+  baseURL?: string;
+  fetch?: typeof fetch;
+  timeoutMs?: number;
+  maxRetries?: number;
+}
+
+export function createAnthropicAskProvider(opts: AnthropicAskOptions): AskProvider {
+  const client = new Anthropic({
+    apiKey: opts.apiKey,
+    // Pinned, never read from the SDK's own env vars (ANTHROPIC_BASE_URL,
+    // ANTHROPIC_AUTH_TOKEN): where notes are sent, and with which credential,
+    // is decided by the ASK_* settings alone, not by whatever else the host
+    // process happens to have in its environment.
+    authToken: null,
+    baseURL: opts.baseURL ?? "https://api.anthropic.com",
+    ...(opts.fetch ? { fetch: opts.fetch } : {}),
+    timeout: opts.timeoutMs ?? 120_000,
+    maxRetries: opts.maxRetries ?? 2,
+    // Explicit, never `ANTHROPIC_LOG`: at debug/info the SDK logs requests,
+    // and a request here is note text. `warn` logs no bodies.
+    logLevel: "warn",
+    // No traces: the SDK's OpenTelemetry hooks (ANTHROPIC_OPEN_TELEMETRY*)
+    // could export the request elsewhere. `ANTHROPIC_CUSTOM_HEADERS` is still
+    // merged by the SDK (documented in CLAUDE.md); it adds headers, never a
+    // destination or a body.
+    openTelemetry: false,
+  });
+  return {
+    model: opts.model,
+    async complete(req) {
+      let response: Anthropic.Message;
+      try {
+        response = await client.messages.create({
+          model: opts.model,
+          max_tokens: req.maxTokens,
+          system: req.system,
+          messages: req.messages,
+          output_config: { format: { type: "json_schema", schema: ASK_OUTPUT_SCHEMA } },
+        });
+      } catch (err) {
+        if (err instanceof Anthropic.APIError) {
+          throw new AskProviderError("provider_error", typeof err.status === "number" ? err.status : undefined);
+        }
+        throw new AskProviderError("provider_error");
+      }
+      if (response.stop_reason === "refusal") throw new AskProviderError("refused");
+      if (response.stop_reason === "max_tokens") throw new AskProviderError("truncated");
+      const text = response.content
+        .filter((b): b is Anthropic.TextBlock => b.type === "text")
+        .map((b) => b.text)
+        .join("");
+      return {
+        text,
+        usage: { inputTokens: response.usage.input_tokens, outputTokens: response.usage.output_tokens },
+      };
+    },
+  };
+}
+
+/**
+ * The provider this server is configured with, or null (Ask off, 503).
+ * `ASK_ANTHROPIC_API_KEY` is read here and only here; it is held by the SDK
+ * client and never stored on any object a route can return.
+ */
+export function askProviderFromEnv(env: NodeJS.ProcessEnv = process.env): AskProvider | null {
+  const apiKey = env.ASK_ANTHROPIC_API_KEY?.trim();
+  if (!apiKey) return null;
+  const model = env.ASK_MODEL?.trim() || DEFAULT_ASK_MODEL;
+  return createAnthropicAskProvider({ apiKey, model });
+}
