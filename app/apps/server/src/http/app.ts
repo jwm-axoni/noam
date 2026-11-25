@@ -27,6 +27,7 @@ import { createApprovalRoutes } from "./routes/approvals.js";
 import { createGovernanceRoutes } from "./routes/governance.js";
 import { createHomeRoutes } from "./routes/home.js";
 import { createSidebarListRoutes } from "./routes/sidebar-lists.js";
+import { createSearchRoutes } from "./routes/search.js";
 import { createFactoryRoutes } from "./routes/factories.js";
 import { createBillingRoutes } from "./routes/billing.js";
 import { PolarBillingProvider } from "../billing/polar.js";
@@ -293,6 +294,8 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createHomeRoutes({ docWriter: deps.docWriter }));
   // Sidebar lists for the web client: types, notes-list, teams (over the readable set).
   app.route("/api", createSidebarListRoutes({ docWriter: deps.docWriter }));
+  // Before graphRoutes: owns GET /vaults/:vaultId/search and hands legacy `?k=` calls on to it.
+  app.route("/api", createSearchRoutes({ docWriter: deps.docWriter }));
   app.route(
     "/api",
     createAskRoutes({
