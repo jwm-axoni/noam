@@ -25,6 +25,7 @@ import {
   retryRequest,
   setFactoryStatus,
   submitRequest,
+  triggerDocVisible,
   userDocPermission,
   type FactoryRow,
 } from "../../factory/store.js";
@@ -66,8 +67,10 @@ import {
  *   GET  /factories/:id/triggers                       list (anyone who can view the factory)
  *   POST /factories/:id/triggers       { kind, config, enabled }  (review: factory owner + org owner/admin;
  *                                                       the caller becomes the creator, who must be able to submit)
- *   PATCH/DELETE /factories/:id/triggers/:tid          { enabled, config } (review)
- *   POST /factories/:id/triggers/:tid/fire             manual test fire, schedule only (review)
+ *   PATCH/DELETE /factories/:id/triggers/:tid          { enabled, config } (review; a config change makes
+ *                                                       the caller the creator, after the submit check)
+ *   POST /factories/:id/triggers/:tid/fire             manual test fire, schedule only (review; submitted
+ *                                                       by the caller, who must be able to submit)
  */
 
 export interface FactoryRouteDeps {
@@ -318,7 +321,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       const f = await requireFactory(param(c, "id"));
       await requireViewer(s.userId, f);
       const limit = Number(c.req.query("limit") ?? 50);
-      return c.json({ requests: await listRequests(f.id, Number.isFinite(limit) ? limit : 50) });
+      return c.json({ requests: await listRequests(f.id, Number.isFinite(limit) ? limit : 50, userDocPermission(s.userId)) });
     }),
   );
 
@@ -362,7 +365,10 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
         if (req.submitted_by !== s.userId && !(await isManager(s.userId, f.organization_id))) {
           throw new FactoryError(403, "not_allowed", "Only the submitter or a vault owner/admin can do this");
         }
-        return c.json({ request: requestView(await run(req.id)) });
+        const out = await run(req.id);
+        return c.json({
+          request: requestView(out, { triggerDocVisible: await triggerDocVisible(out, userDocPermission(s.userId)) }),
+        });
       }),
     );
   }
@@ -455,7 +461,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       if (b.kind !== undefined && b.kind !== t.kind) {
         throw new FactoryError(400, "invalid_trigger", "A trigger's kind cannot change");
       }
-      return c.json({ trigger: triggerView(await updateTrigger(t, f, { enabled: b.enabled, config: b.config })) });
+      return c.json({ trigger: triggerView(await updateTrigger(t, f, { enabled: b.enabled, config: b.config }, s.userId)) });
     }),
   );
 
@@ -477,7 +483,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       await requireViewer(s.userId, f);
       await requireTriggerManager(s.userId, f);
       const t = await requireTriggerOf(f.id, param(c, "tid"));
-      return c.json({ request: requestView(await fireTriggerNow(t, f)) }, 201);
+      return c.json({ request: requestView(await fireTriggerNow(t, f, s.userId)) }, 201);
     }),
   );
 

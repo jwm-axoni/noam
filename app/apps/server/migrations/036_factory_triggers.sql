@@ -43,6 +43,14 @@ ALTER TABLE factory_requests ADD CONSTRAINT factory_requests_submitted_via_check
 -- Which trigger submitted it (NULL for a person's submission, or once the
 -- trigger is deleted: the request and its trace outlive the trigger).
 ALTER TABLE factory_requests ADD COLUMN trigger_id TEXT REFERENCES factory_triggers (id) ON DELETE SET NULL;
+-- The note a note_stale / note_created trigger fired for. No FK: like
+-- factory_sources.doc_id it is a trace that outlives the note. It is a GATE:
+-- a viewer who cannot read this note sees the request's event-derived inputs
+-- redacted, and its draft is treated as built from this note too (the
+-- every-source checks include it).
+ALTER TABLE factory_requests ADD COLUMN trigger_doc_id TEXT;
 ALTER TABLE factory_requests ADD CONSTRAINT factory_requests_trigger_via_check
   CHECK (trigger_id IS NULL OR submitted_via = 'trigger');
+ALTER TABLE factory_requests ADD CONSTRAINT factory_requests_trigger_doc_check
+  CHECK (trigger_doc_id IS NULL OR submitted_via = 'trigger');
 CREATE INDEX factory_requests_trigger_idx ON factory_requests (trigger_id) WHERE trigger_id IS NOT NULL;

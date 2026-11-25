@@ -7,6 +7,7 @@ import { CronError, isValidTimeZone, nextFireAfter, parseCron } from "./cron.js"
 import {
   FactoryError,
   getFactory,
+  EVENT_INPUT_KEYS,
   normalizeInputs,
   pinnedVersion,
   submitRequest,
@@ -35,7 +36,18 @@ import {
  * (`canSubmit`: a member who can read the output folder) — else `last_error`
  * and nothing fires; and a note event only fires for a note in the creator's
  * readable set (`listReadableDocsInVault`), so an unreadable note's id or
- * title never lands in a request's inputs. A PAUSED factory fires nothing and
+ * title never lands in a request's inputs. The creator is whoever last set
+ * the trigger's CONFIG: a PATCH that changes it re-binds `created_by` to the
+ * caller (after the same `canSubmit` check as a create), so nobody can point
+ * someone else's trigger at notes only that person reads. A creator demoted
+ * from admin keeps their triggers firing as long as `canSubmit` holds (by
+ * design: firing is a submit, and members may submit).
+ *
+ * A note trigger's request records the note in `factory_requests.trigger_doc_id`.
+ * Its event-derived inputs (docId, title, reasons) are shown only to viewers
+ * who can read that note (`store.ts requestView`), the every-source gates on
+ * its draft include it (`attemptSources`), and its published output is never
+ * named after them (`review.ts fileStem`). A PAUSED factory fires nothing and
  * records nothing (a schedule's window stays due, a watermark stays put, so
  * they fire once on resume).
  *
@@ -56,6 +68,8 @@ const STALE_STATES: readonly StaleState[] = ["stale", "overdue", "unapproved"];
 export const TRIGGER_MAX_PER_TICK = 20;
 /** A factory with this many queued requests takes no more from triggers. */
 export const FACTORY_QUEUE_CAP = 100;
+/** Triggers one factory may have (409 `trigger_limit`). */
+export const MAX_TRIGGERS_PER_FACTORY = 20;
 /** Notes a note_created trigger looks at per tick. */
 export const NOTE_CREATED_SCAN = 50;
 /**
@@ -116,7 +130,9 @@ async function folderInVault(folderId: unknown, vaultId: string, db: Queryable):
 }
 
 /** Inputs a note event writes; fixed inputs may not use them. */
-const MAPPED_KEYS = ["docId", "title", "reasons"];
+const MAPPED_KEYS: readonly string[] = EVENT_INPUT_KEYS;
+/** Inputs a request may carry (store.ts normalizeInputs). */
+const MAX_INPUT_KEYS = 32;
 
 export async function parseTriggerConfig(
   kind: TriggerKind,
@@ -142,6 +158,11 @@ export async function parseTriggerConfig(
   }
   for (const k of MAPPED_KEYS) {
     if (k in inputs) bad(`inputs.${k} is filled in from the note and cannot be fixed`);
+  }
+  // Leave room for the keys the note event adds (3 for note_stale, 2 for note_created).
+  const added = kind === "note_stale" ? 3 : 2;
+  if (Object.keys(inputs).length > MAX_INPUT_KEYS - added) {
+    bad(`inputs may have at most ${MAX_INPUT_KEYS - added} keys for a ${kind} trigger`, "invalid_inputs");
   }
   const folderId = await folderInVault(c.folderId, factory.vault_id, db);
   if (kind === "note_created") return { folderId, inputs };
@@ -195,14 +216,33 @@ export async function createTrigger(input: {
   const config = await parseTriggerConfig(kind, input.config, input.factory);
   const now = new Date();
   const next = kind === "schedule" ? scheduleNext(config as ScheduleConfig, now) : null;
-  const { rows } = await pool.query<TriggerRow>(
-    `INSERT INTO factory_triggers
-       (id, factory_id, kind, enabled, created_by, config, next_fire_at, watermark_at)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $3 = 'note_created' THEN now() END)
-     RETURNING *`,
-    [randomUUID(), input.factory.id, kind, input.enabled ?? true, input.userId, JSON.stringify(config), next],
-  );
-  return rows[0];
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    // The factory row lock serialises creates, so the cap holds under a race.
+    await client.query("SELECT 1 FROM factories WHERE id = $1 FOR UPDATE", [input.factory.id]);
+    const { rows: c } = await client.query<{ n: number }>(
+      "SELECT count(*)::int AS n FROM factory_triggers WHERE factory_id = $1",
+      [input.factory.id],
+    );
+    if ((c[0]?.n ?? 0) >= MAX_TRIGGERS_PER_FACTORY) {
+      throw new FactoryError(409, "trigger_limit", `A factory can have at most ${MAX_TRIGGERS_PER_FACTORY} triggers`);
+    }
+    const { rows } = await client.query<TriggerRow>(
+      `INSERT INTO factory_triggers
+         (id, factory_id, kind, enabled, created_by, config, next_fire_at, watermark_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $3 = 'note_created' THEN now() END)
+       RETURNING *`,
+      [randomUUID(), input.factory.id, kind, input.enabled ?? true, input.userId, JSON.stringify(config), next],
+    );
+    await client.query("COMMIT");
+    return rows[0];
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 /**
@@ -215,10 +255,17 @@ export async function updateTrigger(
   t: TriggerRow,
   factory: FactoryRow,
   patch: { enabled?: unknown; config?: unknown },
+  userId: string,
 ): Promise<TriggerRow> {
   if (patch.enabled !== undefined && typeof patch.enabled !== "boolean") bad("enabled must be a boolean");
   if (patch.enabled === undefined && patch.config === undefined) bad("nothing to change (enabled, config)");
+  // Changing what it fires on or with makes the caller its creator: it then
+  // reads and submits as THEM, never as whoever set it up first.
+  if (patch.config !== undefined && !(await canSubmit(userId, factory))) {
+    throw new FactoryError(403, "not_submitter", "You need read access to this factory's output folder");
+  }
   const config = patch.config === undefined ? t.config : await parseTriggerConfig(t.kind, patch.config, factory);
+  const creator = patch.config === undefined ? t.created_by : userId;
   const enabled = (patch.enabled as boolean | undefined) ?? t.enabled;
   const turnedOn = enabled && !t.enabled;
   const now = new Date();
@@ -228,12 +275,12 @@ export async function updateTrigger(
   }
   const { rows } = await pool.query<TriggerRow>(
     `UPDATE factory_triggers
-        SET enabled = $2, config = $3, next_fire_at = $4, updated_at = now(),
+        SET enabled = $2, config = $3, next_fire_at = $4, updated_at = now(), created_by = $6,
             last_error = CASE WHEN $5 THEN NULL ELSE last_error END,
             watermark_at = CASE WHEN $5 AND kind = 'note_created' THEN now() ELSE watermark_at END,
             watermark_id = CASE WHEN $5 AND kind = 'note_created' THEN NULL ELSE watermark_id END
       WHERE id = $1 RETURNING *`,
-    [t.id, enabled, JSON.stringify(config), next, turnedOn],
+    [t.id, enabled, JSON.stringify(config), next, turnedOn, creator],
   );
   if (!rows[0]) throw new FactoryError(404, "not_found", "Unknown trigger");
   return rows[0];
@@ -308,6 +355,7 @@ async function submitFor(
   creator: string,
   inputs: Record<string, string>,
   key: string,
+  triggerDocId: string | null = null,
 ): Promise<boolean> {
   try {
     const { created } = await submitRequest({
@@ -317,6 +365,7 @@ async function submitFor(
       inputs,
       idempotencyKey: key,
       triggerId: t.id,
+      triggerDocId,
     });
     return created;
   } catch (err) {
@@ -328,6 +377,35 @@ async function submitFor(
 }
 
 const clip = (s: string) => (s.length > 4_000 ? s.slice(0, 4_000) : s);
+
+/**
+ * A note event's key part for the note: a sha256 prefix of the doc id, since
+ * doc ids are client-supplied and unbounded while a key is at most 200
+ * characters. (Same expression as {@link KEY_DOC_SQL}.)
+ */
+const KEY_DOC_SQL = (col: string) => `substr(encode(sha256(convert_to(${col}, 'UTF8')), 'hex'), 1, 32)`;
+
+/**
+ * Submit one note event's request, isolated: a refusal for THIS note is
+ * recorded in `last_error` and the caller moves on (a note_created watermark
+ * still advances past it), so one bad note cannot stall the trigger.
+ */
+async function submitNoteEvent(
+  t: TriggerRow,
+  factory: FactoryRow,
+  creator: string,
+  inputs: Record<string, string>,
+  key: string,
+  docId: string,
+): Promise<{ created: boolean; error: string | null }> {
+  try {
+    return { created: await submitFor(t, factory, creator, inputs, key, docId), error: null };
+  } catch (err) {
+    const code = err instanceof FactoryError ? err.code : "internal_error";
+    if (!(err instanceof FactoryError)) console.error(`[factory-triggers] trigger ${t.id} submit failed:`, err);
+    return { created: false, error: `submit_failed:${code}` };
+  }
+}
 
 function noteTitle(title: string | null, relPath: string): string {
   if (title && title.trim()) return title;
@@ -362,6 +440,14 @@ async function fireSchedule(t: TriggerRow, factory: FactoryRow, now: Date): Prom
   return { status: "fired", created: created ? 1 : 0 };
 }
 
+/** The factory's own output folder subtree ($9 / the named parameter). */
+const OUT_SCOPE_CTE = `
+  out_scope AS (
+    SELECT id FROM folders WHERE id = $9::text
+    UNION
+    SELECT f.id FROM folders f JOIN out_scope s ON f.parent_id = s.id
+  )`;
+
 /** The folder subtree (as an id list) or null for the whole vault. */
 const SCOPE_CTE = `
   scope AS (
@@ -388,16 +474,17 @@ async function fireNoteStale(t: TriggerRow, factory: FactoryRow): Promise<FireOu
     reasons: string[];
     key: string;
   }>(
-    `WITH RECURSIVE ${SCOPE_CTE},
+    `WITH RECURSIVE ${SCOPE_CTE}, ${OUT_SCOPE_CTE},
      cand AS (
        SELECT nf.doc_id, nf.since, n.title, n.rel_path, nf.reasons,
-              'trigger:' || $3::text || ':' || nf.doc_id || ':' ||
+              'trigger:' || $3::text || ':' || ${KEY_DOC_SQL("nf.doc_id")} || ':' ||
                 to_char(nf.since AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS key
          FROM note_freshness nf
          JOIN notes n ON n.id = nf.doc_id AND n.deleted_at IS NULL
         WHERE nf.vault_id = $1 AND n.vault_id = $1
           AND nf.state = ANY($4::text[]) AND nf.since IS NOT NULL
           AND ($2::text IS NULL OR n.folder_id IN (SELECT id FROM scope))
+          AND (n.folder_id IS NULL OR n.folder_id NOT IN (SELECT id FROM out_scope))
           AND nf.doc_id = ANY($5::text[])
      )
      SELECT c.doc_id, c.title, c.rel_path, c.reasons, c.key FROM cand c
@@ -406,9 +493,20 @@ async function fireNoteStale(t: TriggerRow, factory: FactoryRow): Promise<FireOu
          WHERE r.factory_id = $6 AND r.submitted_by = $7 AND r.idempotency_key = c.key)
       ORDER BY c.since ASC, c.doc_id ASC
       LIMIT $8`,
-    [factory.vault_id, config.folderId, t.id, config.states, readable, factory.id, pre.creator, budget],
+    [
+      factory.vault_id,
+      config.folderId,
+      t.id,
+      config.states,
+      readable,
+      factory.id,
+      pre.creator,
+      budget,
+      factory.output_folder_id,
+    ],
   );
   let created = 0;
+  let lastError: string | null = null;
   for (const r of rows) {
     const inputs = {
       ...config.inputs,
@@ -416,13 +514,15 @@ async function fireNoteStale(t: TriggerRow, factory: FactoryRow): Promise<FireOu
       title: clip(noteTitle(r.title, r.rel_path)),
       reasons: clip(r.reasons.join(", ")),
     };
-    if (await submitFor(t, factory, pre.creator, inputs, r.key)) created++;
+    const out = await submitNoteEvent(t, factory, pre.creator, inputs, r.key, r.doc_id);
+    if (out.created) created++;
+    lastError = out.error ?? lastError;
   }
   await pool.query(
-    `UPDATE factory_triggers SET last_error = NULL,
+    `UPDATE factory_triggers SET last_error = $3,
             last_fired_at = CASE WHEN $2 > 0 THEN now() ELSE last_fired_at END
       WHERE id = $1`,
-    [t.id, created],
+    [t.id, created, lastError],
   );
   return { status: "fired", created };
 }
@@ -452,29 +552,26 @@ async function fireNoteCreated(t: TriggerRow, factory: FactoryRow, now: Date): P
     created_at: Date;
     key: string;
   }>(
-    `WITH RECURSIVE ${SCOPE_CTE},
-     out_scope AS (
-       SELECT id FROM folders WHERE id = $7::text
-       UNION
-       SELECT f.id FROM folders f JOIN out_scope s ON f.parent_id = s.id
-     )
+    // The watermark is compared against the STORED row (microseconds), never
+    // a round trip through a JS Date (milliseconds), so notes sharing one
+    // millisecond are not handed back again.
+    `WITH RECURSIVE ${SCOPE_CTE}, ${OUT_SCOPE_CTE.replace("$9", "$5")}
      SELECT n.id, n.title, n.rel_path, n.created_at,
-            'trigger:' || $3::text || ':' || n.id || ':' ||
+            'trigger:' || $3::text || ':' || ${KEY_DOC_SQL("n.id")} || ':' ||
               to_char(n.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS key
        FROM notes n
+       JOIN factory_triggers t ON t.id = $3
       WHERE n.vault_id = $1 AND n.deleted_at IS NULL
         AND ($2::text IS NULL OR n.folder_id IN (SELECT id FROM scope))
         AND (n.folder_id IS NULL OR n.folder_id NOT IN (SELECT id FROM out_scope))
-        AND (n.created_at, n.id) > ($4::timestamptz, COALESCE($5::text, ''))
-        AND n.created_at <= $6::timestamptz
+        AND (n.created_at, n.id) > (COALESCE(t.watermark_at, t.created_at), COALESCE(t.watermark_id, ''))
+        AND n.created_at <= $4::timestamptz
       ORDER BY n.created_at ASC, n.id ASC
       LIMIT ${NOTE_CREATED_SCAN}`,
     [
       factory.vault_id,
       config.folderId,
       t.id,
-      t.watermark_at ?? t.created_at,
-      t.watermark_id,
       new Date(now.getTime() - NOTE_CREATED_SETTLE_MS),
       factory.output_folder_id,
     ],
@@ -484,12 +581,15 @@ async function fireNoteCreated(t: TriggerRow, factory: FactoryRow, now: Date): P
   let created = 0;
   let fired = 0;
   let mark: string | null = null;
+  let lastError: string | null = null;
   for (const r of rows) {
     if (readable.has(r.id)) {
       if (fired >= budget) break;
       fired++;
       const inputs = { ...config.inputs, docId: r.id, title: clip(noteTitle(r.title, r.rel_path)) };
-      if (await submitFor(t, factory, pre.creator, inputs, r.key)) created++;
+      const out = await submitNoteEvent(t, factory, pre.creator, inputs, r.key, r.id);
+      if (out.created) created++;
+      lastError = out.error ?? lastError;
     }
     mark = r.id;
   }
@@ -498,12 +598,12 @@ async function fireNoteCreated(t: TriggerRow, factory: FactoryRow, now: Date): P
     // The created_at is re-read by id so its microseconds survive.
     await pool.query(
       `UPDATE factory_triggers t
-          SET watermark_at = n.created_at, watermark_id = n.id, last_error = NULL,
+          SET watermark_at = n.created_at, watermark_id = n.id, last_error = $4,
               last_fired_at = CASE WHEN $3 > 0 THEN now() ELSE t.last_fired_at END
          FROM notes n
         WHERE t.id = $1 AND n.id = $2
           AND (t.watermark_at IS NULL OR (n.created_at, n.id) > (t.watermark_at, COALESCE(t.watermark_id, '')))`,
-      [t.id, mark, created],
+      [t.id, mark, created, lastError],
     );
   }
   return { status: "fired", created };
@@ -524,23 +624,22 @@ export async function runTrigger(
 
 /**
  * The manual test fire (`POST …/triggers/:tid/fire`, schedule only): one
- * request now with the trigger's inputs, attributed like a real fire. The
- * schedule's next window is untouched.
+ * request now with the trigger's inputs, submitted by the CALLER (who must be
+ * able to submit) with `trigger_id` set. The schedule's next window is untouched.
  */
-export async function fireTriggerNow(t: TriggerRow, factory: FactoryRow) {
+export async function fireTriggerNow(t: TriggerRow, factory: FactoryRow, userId: string) {
   if (t.kind !== "schedule") {
     throw new FactoryError(400, "not_schedule", "Only a schedule trigger can be fired by hand");
   }
   if (factory.status !== "active") throw new FactoryError(409, "factory_paused", "This factory is paused");
-  const pre = await preflight({ ...t, enabled: true }, factory);
-  if (!pre.ok) {
-    const error = pre.outcome.status === "blocked" ? pre.outcome.error : "not_fired";
-    throw new FactoryError(409, error, `The trigger cannot fire: ${error}`);
+  // A manual fire is the CALLER's submission (the trigger only lends its inputs).
+  if (!(await canSubmit(userId, factory))) {
+    throw new FactoryError(403, "not_submitter", "You need read access to this factory's output folder");
   }
   if ((await queueRoom(factory.id)) <= 0) throw new FactoryError(409, "queue_full", "The factory's queue is full");
   const { request } = await submitRequest({
     factory,
-    userId: pre.creator,
+    userId,
     via: "trigger",
     inputs: (t.config as ScheduleConfig).inputs,
     idempotencyKey: `trigger:${t.id}:manual:${randomUUID()}`,
@@ -549,7 +648,11 @@ export async function fireTriggerNow(t: TriggerRow, factory: FactoryRow) {
   return request;
 }
 
-/** After a freshness sweep commits: fire the org's note_stale triggers. Best-effort. */
+/**
+ * Fire the org's note_stale triggers. Best-effort. Called by the interval
+ * sweep tick after each org's sweep commits (never from an HTTP path: the
+ * approval/review/governance routes leave it to the ticks).
+ */
 export async function fireNoteStaleTriggersForOrg(orgId: string): Promise<void> {
   const { rows } = await pool.query<TriggerRow>(
     `SELECT t.* FROM factory_triggers t

@@ -5,7 +5,7 @@ import { createApp } from "../src/http/app.js";
 import { createDocWriter } from "../src/mcp/doc-writer.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
-import { sweepOrg } from "../src/governance/sweep.js";
+import { runSweepTick, sweepOrg } from "../src/governance/sweep.js";
 import {
   FACTORY_QUEUE_CAP,
   runTrigger,
@@ -13,6 +13,8 @@ import {
   TRIGGER_MAX_PER_TICK,
   type TriggerRow,
 } from "../src/factory/triggers.js";
+import { createFactoryWorker } from "../src/factory/worker.js";
+import { MAX_TRIGGERS_PER_FACTORY } from "../src/factory/triggers.js";
 import { testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
@@ -27,7 +29,8 @@ import { seedDeny, seedFolder, seedMember, seedNote, seedOrg, seedVault, seedVau
 function serverWithNoLiveDocs(): Server<SyncContext> {
   return { hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>;
 }
-const app = createApp(testAppDeps({ docWriter: createDocWriter(serverWithNoLiveDocs()) }));
+const docWriter = createDocWriter(serverWithNoLiveDocs());
+const app = createApp(testAppDeps({ docWriter }));
 
 const DAY = 86_400_000;
 const MIN = 60_000;
@@ -239,8 +242,11 @@ describe("factory triggers", () => {
     await seedDeny(f.org, "file", hidden, f.owner.userId);
     for (const d of [old, outOfScope, hidden]) await backdate(d, 40);
 
-    // The governance PUT sweeps, and the sweep fires the trigger after it commits.
+    // The governance PUT sweeps but never runs triggers inline (an HTTP path)...
     expect((await http(f.owner, "PUT", `/orgs/${f.org}/governance`, policy(30))).status).toBe(200);
+    expect(await requestsOf(t.id)).toHaveLength(0);
+    // ...the interval sweep tick fires them after each org's sweep commits.
+    expect((await runSweepTick()).ran).toBe(true);
     let reqs = await requestsOf(t.id);
     expect(reqs).toHaveLength(1);
     expect(reqs[0].inputs).toEqual({ mode: "refresh", docId: old, title: "Projects/Sub/Old.md", reasons: "no_edit" });
@@ -258,7 +264,7 @@ describe("factory triggers", () => {
     expect((await http(f.owner, "POST", `/notes/${old}/review`, { action: "still_accurate" })).status).toBeLessThan(300);
     expect(await requestsOf(t.id)).toHaveLength(1);
     // Stale again 31 days later: a new episode fires once more.
-    await sweepOrg(f.org, { now: new Date(Date.now() + 31 * DAY) });
+    await sweepOrg(f.org, { now: new Date(Date.now() + 31 * DAY), fireTriggers: true });
     // (Alpha, created today, is stale 31 days on too: its first episode.)
     reqs = (await requestsOf(t.id)).filter((r) => r.inputs.docId === old);
     expect(reqs).toHaveLength(2);
@@ -371,10 +377,11 @@ describe("factory triggers", () => {
     expect(on.status).toBe(200);
     expect(new Date(on.body.trigger.nextFireAt).getTime()).toBeGreaterThan(Date.now());
     expect((await http(f.owner, "PATCH", `${base}/${tid}`, { kind: "note_created" })).status).toBe(400);
-    // Manual test fire: a request as the CREATOR (the admin), the window untouched.
+    // Manual test fire: the window untouched.
     const fired = await http(f.owner, "POST", `${base}/${tid}/fire`);
     expect(fired.status).toBe(201);
-    expect(fired.body.request).toMatchObject({ triggerId: tid, submittedBy: f.admin.userId, submittedVia: "trigger" });
+    // (Submitted by the CALLER, the owner, not the trigger's creator.)
+    expect(fired.body.request).toMatchObject({ triggerId: tid, submittedBy: f.owner.userId, submittedVia: "trigger" });
     expect((await http(f.owner, "GET", base)).body.triggers[0].nextFireAt).toBe(on.body.trigger.nextFireAt);
     // Only schedules fire by hand.
     const stale = await http(f.owner, "POST", base, { kind: "note_stale", config: {} });
@@ -408,5 +415,246 @@ describe("factory triggers", () => {
     );
     const body = (await res.json()) as any;
     expect(body.result.structuredContent.request.triggerId).toBe(t.id);
+  });
+
+  // ── fix round 1 ───────────────────────────────────────────────────────────
+
+  async function mcpGetRequest(user: TestUser, org: string, requestId: string) {
+    const token = (await createMcpToken({ userId: user.userId, organizationId: org }, "t")).token;
+    const res = await app.fetch(
+      new Request("http://local/api/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "get_factory_request", arguments: { requestId } },
+        }),
+      }),
+    );
+    return ((await res.json()) as any).result.structuredContent;
+  }
+
+  it("a note trigger's request hides the note from viewers who cannot read it (HTTP list/get, MCP, draft, filename)", async () => {
+    const f = await fixture();
+    const pub = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes`, {
+      instructions: "Summarise.",
+      sourceSelector: { docIds: [f.alpha] },
+      outputTemplate: "# {{factory}}\n\nAbout: {{inputs.title}}\n",
+      pin: true,
+    });
+    expect(pub.status, JSON.stringify(pub.body)).toBe(201);
+    const t = await addTrigger(f, "note_created", { folderId: f.projects, inputs: { lane: "intake" } });
+    const secret = await seedNote(f.vault, f.projects, "Projects/Acquisition plan.md", f.owner.userId);
+    await seedDeny(f.org, "file", secret, f.member.userId);
+    expect((await runTriggerTick(pool, { now: later() })).created).toBe(1);
+    const [req] = await requestsOf(t.id);
+
+    const leaks = (x: unknown) => {
+      const j = JSON.stringify(x);
+      return j.includes(secret) || j.includes("Acquisition");
+    };
+    // HTTP list + get, and MCP, for the member: redacted.
+    const list = await http(f.member, "GET", `/factories/${f.factoryId}/requests`);
+    const mine = list.body.requests.find((r: { id: string }) => r.id === req.id);
+    expect(mine).toMatchObject({ inputs: { lane: "intake" }, inputsRedacted: true, idempotencyKey: null, triggerId: t.id });
+    expect(leaks(list.body)).toBe(false);
+    const got = await http(f.member, "GET", `/factories/${f.factoryId}/requests/${req.id}`);
+    expect(got.body.request.inputsRedacted).toBe(true);
+    expect(leaks(got.body)).toBe(false);
+    const viaMcp = await mcpGetRequest(f.member, f.org, req.id);
+    expect(viaMcp.request.inputsRedacted).toBe(true);
+    expect(leaks(viaMcp)).toBe(false);
+    // The owner (who can read it) sees it in full.
+    const own = await http(f.owner, "GET", `/factories/${f.factoryId}/requests/${req.id}`);
+    expect(own.body.request).toMatchObject({ inputsRedacted: false, inputs: { docId: secret, title: "Projects/Acquisition plan.md" } });
+    expect((await mcpGetRequest(f.owner, f.org, req.id)).request.inputs.docId).toBe(secret);
+
+    // The draft carries the title, so it is gated on the note as well.
+    const worker = createFactoryWorker({ docWriter, workerId: "w-leak", heartbeat: false });
+    expect(await worker.runOnce()).toBe("draft_ready");
+    const ownerTrace = (await http(f.owner, "GET", `/factories/${f.factoryId}/requests/${req.id}`)).body;
+    expect(ownerTrace.draft.content).toContain("Acquisition");
+    const memberTrace = (await http(f.member, "GET", `/factories/${f.factoryId}/requests/${req.id}`)).body;
+    expect(memberTrace.draft).toMatchObject({ content: null, restricted: true });
+    expect(leaks(memberTrace)).toBe(false);
+    expect(leaks(await mcpGetRequest(f.member, f.org, req.id))).toBe(false);
+
+    // A reviewer who cannot read the note cannot approve the draft built on it.
+    await seedDeny(f.org, "file", secret, f.admin.userId);
+    const refused = await http(f.admin, "POST", `/factories/${f.factoryId}/requests/${req.id}/reviews`, {
+      decision: "approve",
+      expectedRevision: ownerTrace.draft.revision,
+    });
+    expect(refused.status).toBe(403);
+    expect(refused.body.code).toBe("sources_restricted");
+    // Published under a neutral name, never the source note's title.
+    const approved = await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${req.id}/reviews`, {
+      decision: "approve",
+      expectedRevision: ownerTrace.draft.revision,
+    });
+    expect(approved.status, JSON.stringify(approved.body)).toBe(201);
+    const { rows } = await pool.query("SELECT rel_path FROM factory_receipts WHERE request_id = $1", [req.id]);
+    expect(rows[0].rel_path).toMatch(/^Updates\/Weekly update \d{4}-\d{2}-\d{2} \(/);
+    expect(rows[0].rel_path).not.toContain("Acquisition");
+  });
+
+  it("re-scoping someone else's trigger makes the caller its creator, so nothing they cannot read gets out", async () => {
+    const f = await fixture();
+    const secretFolder = await seedFolder(f.vault, null, "Board", "Board", f.owner.userId);
+    await seedDeny(f.org, "folder", secretFolder, f.admin.userId);
+    const t = await addTrigger(f, "note_created", { folderId: f.projects });
+    expect((await trigger(t.id)).created_by).toBe(f.owner.userId);
+    // Toggling alone keeps the creator.
+    const off = await http(f.admin, "PATCH", `/factories/${f.factoryId}/triggers/${t.id}`, { enabled: true });
+    expect(off.body.trigger.createdBy).toBe(f.owner.userId);
+    // The admin points the owner's trigger at a folder only the owner reads.
+    const moved = await http(f.admin, "PATCH", `/factories/${f.factoryId}/triggers/${t.id}`, {
+      config: { folderId: secretFolder },
+    });
+    expect(moved.status).toBe(200);
+    expect(moved.body.trigger.createdBy).toBe(f.admin.userId);
+    await seedNote(f.vault, secretFolder, "Board/Minutes.md", f.owner.userId);
+    expect((await runTriggerTick(pool, { now: later() })).created).toBe(0);
+    expect(await requestsOf(t.id)).toHaveLength(0);
+  });
+
+  it("a manager who cannot submit cannot create, re-scope or fire a trigger", async () => {
+    const f = await fixture();
+    const t = await addTrigger(f, "schedule", { cron: "0 * * * *" });
+    await seedDeny(f.org, "folder", f.updates, f.admin.userId);
+    const base = `/factories/${f.factoryId}/triggers`;
+    const create = await http(f.admin, "POST", base, { kind: "schedule", config: { cron: "0 * * * *" } });
+    expect(create.status).toBe(403);
+    expect(create.body.code).toBe("not_submitter");
+    const patch = await http(f.admin, "PATCH", `${base}/${t.id}`, { config: { cron: "5 * * * *" } });
+    expect(patch.status).toBe(403);
+    expect(patch.body.code).toBe("not_submitter");
+    const fire = await http(f.admin, "POST", `${base}/${t.id}/fire`);
+    expect(fire.status).toBe(403);
+    expect(await requestsOf(t.id)).toHaveLength(0);
+  });
+
+  it("a long doc id is hashed into the key, and one note's failure does not stall the trigger", async () => {
+    const f = await fixture();
+    const t = await addTrigger(f, "note_created", { folderId: f.projects });
+    const longId = "n".repeat(150);
+    await seedNote(f.vault, f.projects, "Projects/Long.md", f.owner.userId, longId);
+    // An id too long for an input value (> 4096): its submit is refused.
+    const hugeId = "h".repeat(5000);
+    await seedNote(f.vault, f.projects, "Projects/Huge.md", f.owner.userId, hugeId);
+    const after = await seedNote(f.vault, f.projects, "Projects/After.md", f.owner.userId);
+    await pool.query("UPDATE notes SET created_at = created_at + interval '1 millisecond' WHERE id = $1", [after]);
+    expect((await runTriggerTick(pool, { now: later() })).created).toBe(2);
+    const reqs = await requestsOf(t.id);
+    expect(reqs.map((r) => r.inputs.docId).sort()).toEqual([after, longId].sort());
+    for (const r of reqs) expect(r.idempotency_key.length).toBeLessThanOrEqual(200);
+    const row = await trigger(t.id);
+    expect(row.last_error).toBe("submit_failed:invalid_inputs");
+    expect(row.watermark_id).toBe(after);
+    // The next tick does not retry the refused note.
+    expect((await runTriggerTick(pool, { now: later() })).created).toBe(0);
+  });
+
+  it("note_created's watermark keeps microseconds: many notes in one millisecond are not handed back", async () => {
+    const f = await fixture();
+    const t = await addTrigger(f, "note_created", {});
+    const ids: string[] = [];
+    for (let i = 0; i < TRIGGER_MAX_PER_TICK + 5; i++) ids.push(await seedNote(f.vault, f.projects, `Projects/M${i}.md`, f.owner.userId));
+    // All in the same millisecond, distinct microseconds.
+    await pool.query(
+      `UPDATE notes SET created_at = (now() + interval '1 second') + make_interval(secs => (array_position($1::text[], id))::float / 1e6)
+        WHERE id = ANY($1::text[])`,
+      [ids],
+    );
+    const at = new Date(Date.now() + 2 * MIN);
+    expect((await runTriggerTick(pool, { now: at })).created).toBe(TRIGGER_MAX_PER_TICK);
+    expect((await runTriggerTick(pool, { now: at })).created).toBe(5);
+    expect((await runTriggerTick(pool, { now: at })).created).toBe(0);
+    expect(new Set((await requestsOf(t.id)).map((r) => r.inputs.docId)).size).toBe(ids.length);
+  });
+
+  it("caps triggers per factory and reserves input slots for note events", async () => {
+    const f = await fixture();
+    const base = `/factories/${f.factoryId}/triggers`;
+    const many = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`k${i}`, "v"]));
+    const tooMany = await http(f.owner, "POST", base, { kind: "note_stale", config: { inputs: many(30) } });
+    expect(tooMany.status).toBe(400);
+    expect(tooMany.body.code).toBe("invalid_inputs");
+    expect((await http(f.owner, "POST", base, { kind: "note_created", config: { inputs: many(31) } })).status).toBe(400);
+    expect((await http(f.owner, "POST", base, { kind: "note_stale", config: { inputs: many(29) } })).status).toBe(201);
+    expect((await http(f.owner, "POST", base, { kind: "note_created", config: { inputs: many(30) } })).status).toBe(201);
+    expect((await http(f.owner, "POST", base, { kind: "schedule", config: { cron: "0 0 * * *", inputs: many(32) } })).status).toBe(201);
+    for (let i = 3; i < MAX_TRIGGERS_PER_FACTORY; i++) {
+      expect((await http(f.owner, "POST", base, { kind: "schedule", config: { cron: "0 0 * * *" } })).status).toBe(201);
+    }
+    const over = await http(f.owner, "POST", base, { kind: "schedule", config: { cron: "0 0 * * *" } });
+    expect(over.status).toBe(409);
+    expect(over.body.code).toBe("trigger_limit");
+  });
+
+  it("note_stale skips the factory's own output folder", async () => {
+    const f = await fixture();
+    const t = await addTrigger(f, "note_stale", {});
+    const out = await seedNote(f.vault, f.updates, "Updates/Old output.md", f.owner.userId);
+    const src = await seedNote(f.vault, f.misc, "Misc/Old source.md", f.owner.userId);
+    for (const d of [out, src, f.alpha]) await backdate(d, 40);
+    await http(f.owner, "PUT", `/orgs/${f.org}/governance`, policy(30));
+    await runTriggerTick();
+    const docs = (await requestsOf(t.id)).map((r) => r.inputs.docId).sort();
+    expect(docs).toEqual([src, f.alpha].sort());
+  });
+
+  it("a trigger of another factory is 404 under this one", async () => {
+    const f = await fixture();
+    const other = await http(f.owner, "POST", "/factories", {
+      vaultId: f.vault,
+      name: "Other",
+      outputFolderId: f.updates,
+      recipe: { instructions: "x", sourceSelector: { docIds: [f.alpha] }, outputTemplate: "# x\n" },
+    });
+    const otherId = other.body.factory.id;
+    const r = await http(f.owner, "POST", `/factories/${otherId}/triggers`, { kind: "schedule", config: { cron: "0 0 * * *" } });
+    const tid = r.body.trigger.id;
+    for (const [m, p] of [
+      ["PATCH", `/factories/${f.factoryId}/triggers/${tid}`],
+      ["DELETE", `/factories/${f.factoryId}/triggers/${tid}`],
+      ["POST", `/factories/${f.factoryId}/triggers/${tid}/fire`],
+    ] as const) {
+      expect((await http(f.owner, m, p, { enabled: false })).status, m).toBe(404);
+    }
+    expect((await trigger(tid)).enabled).toBe(true);
+  });
+
+  it("a stale schedule run never overwrites a window someone else moved (compare-and-set)", async () => {
+    const f = await fixture();
+    const t = await addTrigger(f, "schedule", { cron: "*/5 * * * *" });
+    await setDue(t.id, new Date(Date.now() - MIN));
+    const stale = await trigger(t.id);
+    await runTrigger(stale);
+    // Meanwhile the window is moved (e.g. a config change) far ahead.
+    const moved = new Date(Date.now() + 30 * DAY);
+    await setDue(t.id, moved);
+    await runTrigger(stale);
+    expect((await trigger(t.id)).next_fire_at!.toISOString()).toBe(moved.toISOString());
+    expect(await requestsOf(t.id)).toHaveLength(1);
+  });
+
+  it("re-enabling a trigger restarts it from now", async () => {
+    const f = await fixture();
+    const sched = await addTrigger(f, "schedule", { cron: "0 0 1 1 *" });
+    const created = await addTrigger(f, "note_created", { folderId: f.projects });
+    for (const t of [sched, created]) {
+      await http(f.owner, "PATCH", `/factories/${f.factoryId}/triggers/${t.id}`, { enabled: false });
+    }
+    await setDue(sched.id, new Date(Date.now() - 60 * MIN));
+    await seedNote(f.vault, f.projects, "Projects/While off.md", f.owner.userId);
+    await pool.query("UPDATE notes SET created_at = now() - interval '1 second' WHERE rel_path = 'Projects/While off.md'");
+    for (const t of [sched, created]) {
+      await http(f.owner, "PATCH", `/factories/${f.factoryId}/triggers/${t.id}`, { enabled: true });
+    }
+    expect((await trigger(sched.id)).next_fire_at!.getTime()).toBeGreaterThan(Date.now());
+    expect((await runTriggerTick(pool, { now: later() })).created).toBe(0);
   });
 });

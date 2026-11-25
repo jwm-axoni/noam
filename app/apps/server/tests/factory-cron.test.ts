@@ -88,3 +88,21 @@ describe("factory cron", () => {
     expect(isValidTimeZone(5)).toBe(false);
   });
 });
+
+describe("factory cron, follow-ups", () => {
+  it("across a DST gap picks the earliest real instant, not the first wall time", () => {
+    // Lord Howe Island: 2026-10-04 02:00 (+10:30) -> 02:30 (+11). 02:15 is
+    // skipped (shifted to 02:45 = 15:45Z) but 02:30 is real (15:30Z).
+    expect(next("15,30 2 * * *", "Australia/Lord_Howe", "2026-10-03T14:00:00Z")).toBe("2026-10-03T15:30:00.000Z");
+    expect(next("15,30 2 * * *", "Australia/Lord_Howe", "2026-10-03T15:30:00Z")).toBe("2026-10-03T15:45:00.000Z");
+  });
+
+  it("*/1 in day-of-month or weekday counts as unrestricted", () => {
+    expect(parseCron("0 0 */1 * 5").daysStar).toBe(true);
+    // Fridays only (dom unrestricted), not every day.
+    expect(next("0 0 */1 * 5", "UTC", "2026-12-11T00:00:00Z")).toBe("2026-12-18T00:00:00.000Z");
+    expect(next("0 0 13 * */1", "UTC", "2026-12-11T00:00:00Z")).toBe("2026-12-13T00:00:00.000Z");
+    // A restricted range is still restricted (classic OR).
+    expect(next("0 0 1-31 * 5", "UTC", "2026-12-11T00:00:00Z")).toBe("2026-12-12T00:00:00.000Z");
+  });
+});

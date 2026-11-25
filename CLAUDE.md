@@ -723,23 +723,40 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   note events add `inputs.docId/title` (+ `reasons` for stale), which fixed inputs may not use). A
   fire is an ordinary `submitRequest` with `submitted_via = 'trigger'`, `submitted_by` = the creator
   and `factory_requests.trigger_id` (FK, SET NULL on delete; `requestView.triggerId`, so the HTTP and
-  MCP traces show it); exactly-once rides on the `(factory_id, submitted_by, idempotency_key)` index
-  with keys `trigger:<id>:<scheduled instant>` and `trigger:<id>:<docId>:<since | created_at>` (one
-  fire per stale episode; a review moves `since`). The tick (`runTriggerTick`,
+  MCP traces show it). A note trigger also records the note in `factory_requests.trigger_doc_id`, a
+  READ GATE: `requestView` withholds the event-derived inputs (`docId/title/reasons`) and the
+  idempotency key (`inputsRedacted: true`) unless the caller checked the viewer can read that note
+  (fails closed by default; HTTP list/get/cancel/retry and MCP `get_factory_request` all check), the
+  every-source gates on its draft include it (`store.ts attemptSources` / `withTriggerDoc`, so draft
+  content, approve/reject and eval cases need it too), and `review.ts fileStem` never names the
+  published note after its inputs (neutral `<factory> <date> (<id>)`). Exactly-once rides on the
+  `(factory_id, submitted_by, idempotency_key)` index with keys `trigger:<id>:<scheduled instant>`
+  and `trigger:<id>:<sha256(docId)[0:32]>:<since | created_at>` (doc ids are client-supplied and
+  unbounded; one fire per stale episode, a review moves `since`); a submit refused for one note sets
+  `last_error` (`submit_failed:<code>`) and the loop moves on. The tick (`runTriggerTick`,
   `FACTORY_TRIGGER_POLL_SECONDS`, 0 = off) takes a session `pg_try_advisory_lock`; a due schedule fires
   ONCE however many windows it missed, then `next_fire_at` moves past now (compare-and-set on the old
-  window); note_stale also fires from `sweep.ts sweepOrg` after its COMMIT; note_created looks at
-  notes older than `NOTE_CREATED_SETTLE_MS` (10 s) past the watermark, oldest first, 50 per tick, and
-  never at the factory's own output folder. Never escalates: a paused factory or disabled trigger fires
+  window); note_stale also fires from the INTERVAL sweep (`runSweepTick` → `sweepOrg({ fireTriggers:
+  true })`) after each org's COMMIT, never inline on an HTTP path (approvals, reviews, governance
+  PUT/sweep leave it to the ticks); note_created looks at notes older than `NOTE_CREATED_SETTLE_MS`
+  (10 s) past the watermark, which is compared in SQL against the stored microsecond value, oldest
+  first, 50 per tick. Both note kinds skip the factory's own output folder subtree. Never escalates: a paused factory or disabled trigger fires
   and records nothing (the window/watermark waits); a creator who cannot SUBMIT any more (`canSubmit`)
   or is deleted gets `last_error` (`creator_cannot_submit`/`creator_missing`) and no request; a note
   event only fires for a note in the creator's `listReadableDocsInVault` set (an unreadable
   note_created note is passed over for good). Flood guards: `TRIGGER_MAX_PER_TICK` (20) requests per
   trigger per tick and nothing while the factory has `FACTORY_QUEUE_CAP` (100) queued (`queue_full`).
-  Enabling a trigger restarts it from now. Routes (factory owner or org owner/admin manage; the
-  caller becomes the creator and must be able to submit; anyone who can view the factory lists):
-  `GET/POST /api/factories/:id/triggers`, `PATCH/DELETE …/triggers/:tid`, `POST …/:tid/fire` (manual
-  test fire, schedule only, leaves the window alone). No new MCP tools. Proofs:
+  At most `MAX_TRIGGERS_PER_FACTORY` (20) triggers per factory (409 `trigger_limit`, counted under the
+  factory row lock); fixed inputs leave room for the keys a note event adds (29 for note_stale, 30 for
+  note_created). Enabling a trigger restarts it from now. Routes (factory owner or org owner/admin
+  manage; the caller becomes the creator and must be able to submit; anyone who can view the factory
+  lists): `GET/POST /api/factories/:id/triggers`, `PATCH/DELETE …/triggers/:tid` (a PATCH that changes
+  `config` RE-BINDS `created_by` to the caller after the same `canSubmit` check, so nobody points
+  another person's trigger at what only that person reads; toggling `enabled` keeps the creator),
+  `POST …/:tid/fire` (manual test fire, schedule only, submitted BY THE CALLER who must be able to
+  submit, leaves the window alone). A creator demoted from admin keeps their triggers firing while
+  `canSubmit` holds (by design). Cron: a field starting with `*` (`*/1`) is unrestricted for the
+  dom/dow OR rule, and across a DST gap the earliest real instant wins. No new MCP tools. Proofs:
   `tests/factory-triggers.test.ts`, `tests/factory-cron.test.ts`.
 - `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
   (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer

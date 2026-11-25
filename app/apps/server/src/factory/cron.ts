@@ -13,7 +13,7 @@
  * (`*\/15`, `1-30/5`, and `5/10` meaning `5-max/10`). Names (JAN, MON) and the
  * non-standard `L`, `W`, `#`, `?` are refused. Day-of-month and weekday follow
  * classic cron: when BOTH are restricted (neither is `*`), a day matches if
- * EITHER matches.
+ * EITHER matches; a field starting with `*` (`*`, `*\/1`) counts as unrestricted.
  *
  * Times are wall-clock times in an IANA timezone. Across a DST change:
  *   - a wall time that does not exist (spring forward) fires at the same
@@ -45,7 +45,7 @@ export interface CronSchedule {
   days: Set<number>;
   months: Set<number>;
   weekdays: Set<number>;
-  /** True when the field was written as a bare `*` (classic dom/dow OR rule). */
+  /** True when the field starts with `*` (classic dom/dow OR rule). */
   daysStar: boolean;
   weekdaysStar: boolean;
 }
@@ -106,8 +106,10 @@ export function parseCron(expr: unknown): CronSchedule {
     days: sets[2],
     months: sets[3],
     weekdays,
-    daysStar: parts[2] === "*",
-    weekdaysStar: parts[4] === "*",
+    // Classic (Vixie) cron: a field that STARTS with `*` (`*`, `*/1`, `*/2`)
+    // counts as unrestricted for the day-of-month / weekday OR rule.
+    daysStar: parts[2].startsWith("*"),
+    weekdaysStar: parts[4].startsWith("*"),
   };
 }
 
@@ -206,17 +208,29 @@ export function nextFireAfter(schedule: CronSchedule, tz: string, after: Date): 
   // every candidate is converted and kept only if it lands after `after`.
   const startWall = Math.floor(wallMs(tz, afterMs) / MINUTE) * MINUTE - 2 * HOUR;
   const startDay = Math.floor(startWall / DAY) * DAY;
+  // Wall order is instant order EXCEPT across a DST gap, where a skipped wall
+  // time is shifted forward past later, real ones (02:15 in a 30-minute gap
+  // fires at 02:45, after a real 02:30). So once a candidate is found, the
+  // walls within a gap's reach after it are checked too and the EARLIEST
+  // instant wins.
+  const GAP_REACH = 3 * HOUR;
+  let best: number | null = null;
+  let firstWall: number | null = null;
   for (let i = 0; i <= MAX_DAYS; i++) {
     const dayStart = startDay + i * DAY;
+    if (firstWall !== null && dayStart > firstWall + GAP_REACH) break;
     if (!dayMatches(schedule, new Date(dayStart))) continue;
     for (const h of schedule.hours) {
       for (const m of schedule.minutes) {
         const wall = dayStart + h * HOUR + m * MINUTE;
         if (wall < startWall) continue;
+        if (firstWall !== null && wall > firstWall + GAP_REACH) break;
         const t = wallToInstant(tz, wall);
-        if (t > afterMs) return new Date(t);
+        if (t <= afterMs) continue;
+        if (firstWall === null) firstWall = wall;
+        if (best === null || t < best) best = t;
       }
     }
   }
-  return null;
+  return best === null ? null : new Date(best);
 }
