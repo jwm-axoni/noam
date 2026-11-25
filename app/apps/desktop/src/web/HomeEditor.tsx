@@ -1,0 +1,366 @@
+// "Edit Home": the side panel an owner/admin edits the Home page in (picked
+// option B). Banner / Links / Announcement tabs over one draft, saved in one
+// PUT (the server replaces Home in full). Decisions live in homeEditModel.ts.
+
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import type { ApiClient } from "../lib/api";
+import type { OrgHome } from "../lib/homeTypes";
+import { noteLabel } from "../lib/notePath";
+import {
+  COLOR_COUNT,
+  EDIT_ICONS,
+  EDIT_TABS,
+  LIMITS,
+  draftChanged,
+  draftToHome,
+  emptyGroup,
+  emptyLink,
+  homeToDraft,
+  saveErrorText,
+  type EditTab,
+  type GroupDraft,
+  type HomeDraft,
+  type LinkDraft,
+  type NoteChoice,
+} from "./homeEditModel";
+import { tileTint } from "./homeModel";
+
+export function HomeEditor({
+  api,
+  orgId,
+  vaultId,
+  vaultName,
+  home,
+  notes,
+  initialTab,
+  iconFor,
+  onClose,
+  onSaved,
+}: {
+  api: ApiClient;
+  orgId: string;
+  vaultId: string;
+  vaultName: string;
+  home: OrgHome | null;
+  notes: readonly NoteChoice[];
+  initialTab: EditTab;
+  iconFor: (icon: string) => ReactNode;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const loaded = useMemo(() => homeToDraft(home), [home]);
+  const [draft, setDraft] = useState<HomeDraft>(loaded);
+  const [tab, setTab] = useState<EditTab>(initialTab);
+  const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const [picker, setPicker] = useState<string | null>(null);
+  const titleId = useId();
+  const listId = useId();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const changed = draftChanged(draft, loaded);
+  useEffect(() => setError(null), [draft]);
+
+  // Names a note can be picked by: its stem, or its path where two share one.
+  const noteNames = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const n of notes) counts.set(noteLabel(n.path).toLowerCase(), (counts.get(noteLabel(n.path).toLowerCase()) ?? 0) + 1);
+    return notes
+      .map((n) => ((counts.get(noteLabel(n.path).toLowerCase()) ?? 0) > 1 ? n.path.replace(/\.md$/i, "") : noteLabel(n.path)))
+      .sort((a, b) => a.localeCompare(b));
+  }, [notes]);
+
+  const requestClose = () => {
+    if (saving) return;
+    if (changed) setConfirmDiscard(true);
+    else onClose();
+  };
+
+  // Focus the first field when the panel opens; Escape closes (or asks first).
+  useEffect(() => {
+    panelRef.current?.querySelector<HTMLElement>("input, textarea")?.focus();
+  }, [tab]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      if (picker) setPicker(null);
+      else if (confirmDiscard) setConfirmDiscard(false);
+      else requestClose();
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  });
+
+  const setGroup = (gi: number, next: (g: GroupDraft) => GroupDraft) =>
+    setDraft((d) => ({ ...d, groups: d.groups.map((g, i) => (i === gi ? next(g) : g)) }));
+  const setLink = (gi: number, li: number, patch: Partial<LinkDraft>) =>
+    setGroup(gi, (g) => ({ ...g, links: g.links.map((l, i) => (i === li ? { ...l, ...patch } : l)) }));
+
+  const save = async () => {
+    setError(null);
+    const result = draftToHome(draft, notes, vaultId);
+    if (!result.ok) {
+      setTab(result.tab);
+      setError(result.message);
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.putOrgHome(orgId, result.home);
+      onSaved();
+      onClose();
+    } catch (e) {
+      const why = saveErrorText(e);
+      if (why.tab) setTab(why.tab);
+      setError(why.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const textField = (
+    label: string,
+    value: string,
+    onChange: (v: string) => void,
+    opts: { multiline?: boolean; max: number; hint?: string; placeholder?: string },
+  ) => (
+    <label className="web-home-edit-field">
+      <span>{label}</span>
+      {opts.multiline ? (
+        <textarea value={value} maxLength={opts.max} placeholder={opts.placeholder} onChange={(e) => onChange(e.target.value)} />
+      ) : (
+        <input value={value} maxLength={opts.max} placeholder={opts.placeholder} onChange={(e) => onChange(e.target.value)} />
+      )}
+      {opts.hint && <small>{opts.hint}</small>}
+    </label>
+  );
+
+  // Portalled to <body>: the page column clips fixed children.
+  return createPortal(
+    <div className="web-home-edit-layer">
+      <div className="web-home-edit-scrim" onClick={requestClose} />
+      <div className="web-home-edit" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={panelRef}>
+        <header className="web-home-edit-head">
+          <h2 id={titleId}>Edit Home</h2>
+          <p>Everyone in {vaultName} sees this page. Changes show as soon as you save.</p>
+          <div className="web-home-edit-tabs" role="tablist" aria-label="Part of Home">
+            {EDIT_TABS.map((t) => (
+              <button
+                key={t.tab}
+                type="button"
+                role="tab"
+                aria-selected={tab === t.tab}
+                className={tab === t.tab ? "is-active" : undefined}
+                onClick={() => {
+                  setTab(t.tab);
+                  setPicker(null);
+                }}
+              >
+                {t.label}
+              </button>
+            ))}
+          </div>
+        </header>
+
+        <div className="web-home-edit-body" role="tabpanel">
+          {tab === "banner" && (
+            <>
+              {textField("Title", draft.banner.title, (v) => setDraft((d) => ({ ...d, banner: { ...d.banner, title: v } })), {
+                max: LIMITS.title,
+                placeholder: `Welcome to ${vaultName}`,
+              })}
+              {textField("Message", draft.banner.body, (v) => setDraft((d) => ({ ...d, banner: { ...d.banner, body: v } })), {
+                multiline: true,
+                max: LIMITS.body,
+                hint: "Plain text, up to 1,000 characters. Leave both empty to hide the banner.",
+              })}
+            </>
+          )}
+
+          {tab === "announcement" && (
+            <>
+              {textField(
+                "Title",
+                draft.announcement.title,
+                (v) => setDraft((d) => ({ ...d, announcement: { ...d.announcement, title: v } })),
+                { max: LIMITS.title, placeholder: "Office closed Friday" },
+              )}
+              {textField(
+                "Message",
+                draft.announcement.body,
+                (v) => setDraft((d) => ({ ...d, announcement: { ...d.announcement, body: v } })),
+                {
+                  multiline: true,
+                  max: LIMITS.body,
+                  hint: "Pinned at the top of What's new. Leave both empty to take it down.",
+                },
+              )}
+            </>
+          )}
+
+          {tab === "links" && (
+            <>
+              <datalist id={listId}>
+                {noteNames.map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
+              {draft.groups.length === 0 && (
+                <p className="web-home-edit-quiet">No links yet. Add a group, then the notes and pages people look for most.</p>
+              )}
+              {draft.groups.map((g, gi) => (
+                <section key={g.key} className="web-home-edit-group">
+                  <div className="web-home-edit-group-head">
+                    <input
+                      aria-label="Group name"
+                      className="web-home-edit-group-title"
+                      value={g.title}
+                      maxLength={LIMITS.groupTitle}
+                      placeholder="Group name, like Getting started"
+                      onChange={(e) => setGroup(gi, (x) => ({ ...x, title: e.target.value }))}
+                    />
+                    <button
+                      type="button"
+                      className="web-home-edit-x"
+                      aria-label={`Remove group ${g.title || gi + 1}`}
+                      onClick={() => setDraft((d) => ({ ...d, groups: d.groups.filter((_, i) => i !== gi) }))}
+                    >
+                      ✕
+                    </button>
+                  </div>
+                  <div className="web-home-edit-cols" aria-hidden="true">
+                    <span />
+                    <span>Name</span>
+                    <span>Opens</span>
+                    <span />
+                  </div>
+                  {g.links.map((l, li) => {
+                    const tint = tileTint(l.color);
+                    const name = l.label.trim() || `link ${li + 1}`;
+                    return (
+                      <div key={l.key} className="web-home-edit-link">
+                        <div className="web-home-edit-icon-wrap">
+                          <button
+                            type="button"
+                            className="web-home-edit-icon"
+                            style={{ background: tint.bg, color: tint.fg }}
+                            aria-label={`Icon and colour for ${name}`}
+                            aria-expanded={picker === l.key}
+                            onClick={() => setPicker((p) => (p === l.key ? null : l.key))}
+                          >
+                            {iconFor(l.icon)}
+                          </button>
+                          {picker === l.key && (
+                            <div className="web-home-edit-picker" role="group" aria-label={`Icon and colour for ${name}`}>
+                              <div className="web-home-edit-picker-icons">
+                                {EDIT_ICONS.map((ic) => (
+                                  <button
+                                    key={ic.icon}
+                                    type="button"
+                                    aria-label={ic.label}
+                                    title={ic.label}
+                                    aria-pressed={l.icon === ic.icon}
+                                    onClick={() => setLink(gi, li, { icon: ic.icon })}
+                                  >
+                                    {iconFor(ic.icon)}
+                                  </button>
+                                ))}
+                              </div>
+                              <div className="web-home-edit-picker-colors">
+                                {Array.from({ length: COLOR_COUNT }, (_, c) => (
+                                  <button
+                                    key={c}
+                                    type="button"
+                                    aria-label={`Colour ${c + 1}`}
+                                    aria-pressed={l.color === c}
+                                    style={{ background: tileTint(c).bg, borderColor: tileTint(c).fg }}
+                                    onClick={() => setLink(gi, li, { color: c })}
+                                  />
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                        <input
+                          aria-label={`Name of link ${li + 1} in ${g.title || "this group"}`}
+                          value={l.label}
+                          maxLength={LIMITS.label}
+                          placeholder="Your first week"
+                          onChange={(e) => setLink(gi, li, { label: e.target.value })}
+                        />
+                        <input
+                          aria-label={`What ${name} opens`}
+                          list={listId}
+                          value={l.target}
+                          placeholder="A note, or https://…"
+                          onChange={(e) => setLink(gi, li, { target: e.target.value })}
+                        />
+                        <button
+                          type="button"
+                          className="web-home-edit-x"
+                          aria-label={`Remove ${name}`}
+                          onClick={() => setGroup(gi, (x) => ({ ...x, links: x.links.filter((_, i) => i !== li) }))}
+                        >
+                          ✕
+                        </button>
+                      </div>
+                    );
+                  })}
+                  {g.links.length < LIMITS.linksPerGroup && (
+                    <button
+                      type="button"
+                      className="web-home-edit-add"
+                      onClick={() => setGroup(gi, (x) => ({ ...x, links: [...x.links, emptyLink(x.links.length)] }))}
+                    >
+                      + Add link
+                    </button>
+                  )}
+                </section>
+              ))}
+              {draft.groups.length < LIMITS.groups && (
+                <button
+                  type="button"
+                  className="web-home-edit-add"
+                  onClick={() => setDraft((d) => ({ ...d, groups: [...d.groups, emptyGroup()] }))}
+                >
+                  + Add group
+                </button>
+              )}
+            </>
+          )}
+        </div>
+
+        <footer className="web-home-edit-foot">
+          {error && (
+            <p className="web-home-edit-error" role="alert">
+              {error}
+            </p>
+          )}
+          {confirmDiscard ? (
+            <div className="web-home-edit-acts">
+              <span className="web-home-edit-ask">Discard your changes?</span>
+              <button type="button" className="web-btn" onClick={() => setConfirmDiscard(false)}>
+                Keep editing
+              </button>
+              <button type="button" className="web-btn primary-dark" onClick={onClose}>
+                Discard
+              </button>
+            </div>
+          ) : (
+            <div className="web-home-edit-acts">
+              <button type="button" className="web-btn" onClick={requestClose} disabled={saving}>
+                Cancel
+              </button>
+              <button type="button" className="web-btn primary-dark" onClick={() => void save()} disabled={saving || !changed}>
+                {saving ? "Saving…" : "Save"}
+              </button>
+            </div>
+          )}
+        </footer>
+      </div>
+    </div>,
+    document.body,
+  );
+}

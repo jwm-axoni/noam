@@ -1081,6 +1081,18 @@ export class ApiClient {
     };
   }
 
+  /** Owner/admin: replace the org's Home in full (banner, link groups, announcement). */
+  async putOrgHome(
+    organizationId: string,
+    home: {
+      banner: { title: string; body: string } | null;
+      linkGroups: unknown[];
+      announcement: { title: string; body: string } | null;
+    },
+  ): Promise<void> {
+    await this.request("PUT", `/api/orgs/${encodeURIComponent(organizationId)}/home`, { body: home });
+  }
+
   /** One page of the "What's new" feed. 400 `filter_unsupported` / `invalid_cursor` on a bad ask. */
   async whatsNew(
     organizationId: string,
