@@ -655,6 +655,9 @@ async function execute(
       if (!(err instanceof SourceError)) console.error(`[sources] item ${it.externalId} of ${source.id} failed:`, err);
       pushCapped(report.failures, {
         externalId: it.externalId,
+        // Record the note this failure touched, so the run report can still be
+        // redacted by note after the source_items mapping is gone.
+        ...(p.existing?.doc_id ? { docId: p.existing.doc_id } : {}),
         title: it.title,
         reason: err instanceof SourceError ? err.code : "write_failed",
       });

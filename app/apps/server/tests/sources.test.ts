@@ -987,8 +987,8 @@ describe("hardening: Read-only posture and report redaction", () => {
     await docWriter.appendContent(f.vault, release.id, "\nLocal.\n", { userId: f.owner.userId });
     fake.pages[2] = { ...fake.pages[2], version: 2, body: "<p>Week one, revised.</p>" };
     fake.pages[3] = { ...fake.pages[3], version: 2, body: "<p>Release, revised.</p>" };
-    // A failure WITHOUT a docId but mapped to a hidden note (Onboarding), and
-    // one for a page that never landed in Noam (kept: it names only upstream data).
+    // A failure on a mapped page that is hidden (Onboarding), and one for a
+    // page that never landed in Noam (kept: it names only upstream data).
     fake.pages[1] = { ...fake.pages[1], version: 2, body: "<p>" + "x".repeat(MAX_ITEM_BYTES) + "</p>" };
     fake.pages.push({ id: "500", title: "Huge New Page", parentId: null, version: 1, body: "<p>" + "y".repeat(MAX_ITEM_BYTES) + "</p>" });
     const { rows: hb } = await pool.query("SELECT id FROM folders WHERE vault_id = $1 AND path = $2", [
@@ -1009,6 +1009,10 @@ describe("hardening: Read-only posture and report redaction", () => {
         expect.objectContaining({ externalId: "200", title: "Onboarding", reason: "page_too_large" }),
         expect.objectContaining({ externalId: "500", title: "Huge New Page", reason: "page_too_large" }),
       ]),
+    );
+    const onboarding = notes.find((n) => n.rel_path.endsWith("/Onboarding.md"))!;
+    expect(full.body.run.report.failures).toEqual(
+      expect.arrayContaining([expect.objectContaining({ externalId: "200", docId: onboarding.id })]),
     );
 
     const check = (report: any, text: string) => {
@@ -1039,5 +1043,18 @@ describe("hardening: Read-only posture and report redaction", () => {
     // The stored report is untouched: the owner still sees every name.
     const owner = await http(f.owner, "GET", `/sources/${id}/runs`);
     expect(owner.text).toContain("First Week");
+
+    // Once the mapping is gone (the page left the source), the old report is
+    // still redacted, because the failure carries the note's docId itself.
+    await pool.query("DELETE FROM source_items WHERE source_id = $1", [id]);
+    const later = await http(adminB, "GET", `/sources/${id}/runs`);
+    expect(later.body.runs.length).toBeGreaterThanOrEqual(2);
+    for (const r of later.body.runs.filter((r: any) => r.report?.failures?.length)) {
+      expect(r.report.failures).toEqual(
+        expect.arrayContaining([{ externalId: "200", reason: "page_too_large", restricted: true }]),
+      );
+    }
+    expect(later.text).not.toContain('"Onboarding"');
+    expect(later.text).not.toContain("First Week");
   });
 });

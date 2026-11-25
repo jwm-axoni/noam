@@ -399,7 +399,7 @@ function renderList(e: HtmlElement, ordered: boolean, ctx: ConvertContext): stri
       // A list nested directly in a list (no <li>): attach to the previous item.
       const pad = flat ? "" : " ".repeat(ordered ? `${start + idx - 1}. `.length : 2);
       const sub = capped(blocks.join("\n"));
-      items[items.length - 1] += "\n" + (pad ? pad + sub.replace(/\n/g, "\n" + pad) : sub);
+      items[items.length - 1] += "\n" + (pad ? pad + sub.replace(/\n(?=[^\n])/g, "\n" + pad) : sub);
       continue;
     }
     const body = capped(blocks.join("\n"));

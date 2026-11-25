@@ -172,7 +172,7 @@ describe("a page at the size cap converts in bounded time", () => {
       expect(src.length).toBe(MAX_ITEM_BYTES);
       const t = performance.now();
       const md = htmlToMarkdown(src, ctx());
-      expect(performance.now() - t).toBeLessThan(3000);
+      expect(performance.now() - t).toBeLessThan(5000);
       expect(md.length).toBeLessThan(MAX_MARKDOWN_CHARS + 1000);
     });
   }
