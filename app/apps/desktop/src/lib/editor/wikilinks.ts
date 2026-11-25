@@ -115,7 +115,48 @@ class HeadingSepWidget extends WidgetType {
 
 const headingSep = Decoration.replace({ widget: new HeadingSepWidget() });
 
-function buildDecorations(view: EditorView): DecorationSet {
+/**
+ * Does a NOTE embed's target resolve among the notes this viewer has (the
+ * readable set: the web's tree, the desktop's local index)? Path, then
+ * basename, then title, case-insensitively — the order links resolve in.
+ * Missing and not-readable answer the same, on purpose.
+ */
+export function noteEmbedResolves(titles: readonly NoteTitle[], target: string): boolean {
+  const t = target.trim().replace(/\.md$/i, "").toLowerCase();
+  if (!t) return false;
+  return titles.some((n) => {
+    if (n.kind === FOLDER_PRESENTATION_KIND) return false;
+    const path = n.path.replace(/\.md$/i, "").toLowerCase();
+    return path === t || path.split("/").pop() === t || n.title.toLowerCase() === t;
+  });
+}
+
+/** A file extension makes `![[x.pdf]]` an attachment embed, not a note embed. */
+const FILE_TARGET_RE = /\.[A-Za-z0-9]{1,8}$/;
+
+/**
+ * What a note embed (`![[x]]`) the viewer cannot read shows instead of the
+ * link: the same neutral line a missing note gets — never the target's title,
+ * or anything else read from it.
+ */
+class RestrictedEmbedWidget extends WidgetType {
+  eq() {
+    return true;
+  }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "cm-embed-unavailable";
+    s.textContent = "Embedded note unavailable";
+    return s;
+  }
+  ignoreEvent() {
+    return false;
+  }
+}
+
+const restrictedEmbed = Decoration.replace({ widget: new RestrictedEmbedWidget() });
+
+function buildDecorations(view: EditorView, getTitles?: () => NoteTitle[]): DecorationSet {
   const decos: Range<Decoration>[] = [];
   const touches = selectionTouches(view.state);
   for (const { from, to } of view.visibleRanges) {
@@ -125,6 +166,18 @@ function buildDecorations(view: EditorView): DecorationSet {
     while ((m = re.exec(text)) !== null) {
       const start = from + m.index;
       const end = start + m[0].length;
+      const embed = start > 0 && view.state.doc.sliceString(start - 1, start) === "!";
+      const target = m[1].split("|")[0].split("#")[0].trim();
+      if (
+        embed &&
+        getTitles &&
+        !FILE_TARGET_RE.test(target) &&
+        !touches(start - 1, end) &&
+        !noteEmbedResolves(getTitles(), target)
+      ) {
+        decos.push(restrictedEmbed.range(start - 1, end));
+        continue;
+      }
       decos.push(wikilinkMark.range(start, end));
       if (touches(start, end)) continue;
 
@@ -175,13 +228,13 @@ export function wikilinks(opts: WikilinkOptions) {
     class {
       decorations: DecorationSet;
       constructor(view: EditorView) {
-        this.decorations = buildDecorations(view);
+        this.decorations = buildDecorations(view, opts.getTitles);
       }
       update(u: ViewUpdate) {
         // Selection and focus matter now that the brackets fold away off the
         // caret (they did not when this only painted a colour).
         if (u.docChanged || u.viewportChanged || u.selectionSet || focusMoved(u)) {
-          this.decorations = buildDecorations(u.view);
+          this.decorations = buildDecorations(u.view, opts.getTitles);
         }
       }
     },

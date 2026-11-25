@@ -40,6 +40,8 @@ import { colorForUser, PRESENCE_OFFLINE, statusTone, ringShowsColor } from "../l
 import type { ActivityStatus } from "../lib/prefs";
 import { useStore } from "../store";
 import * as ipc from "../lib/ipc";
+import { authManager } from "../lib/auth/authManager";
+import { createLocalRelatedSource } from "../lib/editor/relatedRecords";
 import { HtmlView } from "./HtmlView";
 import { FilePreview } from "./FilePreview";
 import { previewKind } from "../lib/preview";
@@ -619,11 +621,31 @@ export function Editor() {
         useStore.getState().vault?.path ?? null,
         notePath,
       );
+      // The related-records view (S2b), resolved from this device's own index:
+      // only notes on this device, which in a synced vault are the ones this
+      // person may read. Approval status comes from the server when signed in.
+      const related = createLocalRelatedSource({
+        relationships: async (relation) => {
+          const page = await ipc.queryKnowledge(
+            { kind: "relationships", noteId: docId, direction: "outgoing", relationshipIds: [relation] },
+            { limit: 50 },
+          );
+          return page.items.flatMap((item) =>
+            item.kind === "relationship" && item.resolution === "resolved"
+              ? [{ relationshipId: item.relationshipId, targetNoteId: item.targetNoteId, targetPath: item.targetPath }]
+              : [],
+          );
+        },
+        noteMeta: (path) => ipc.getNoteMeta(path, useStore.getState().vault?.epoch),
+        approval: async (id) =>
+          useStore.getState().session ? (await authManager.api.getNoteApproval(id)).status : null,
+      });
       const presentationOptions = {
         getTitles,
         onNavigate,
         onOpenLink,
         resolveAsset,
+        related,
       };
       viewModeExtensionsRef.current = (mode) =>
         presentationExtensions(mode, presentationOptions);
@@ -678,6 +700,7 @@ export function Editor() {
         onNavigate,
         onOpenLink,
         resolveAsset,
+        related,
         saveAttachment,
         extraExtensions: [
           yCollab(bridge.text, awareness, { undoManager: bridge.undoManager }),

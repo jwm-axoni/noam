@@ -277,6 +277,12 @@ lives in `lib/editor/ofm/` — note the node names `OfmComment*`, because `@leze
 (`ofm/hashtag.ts`) and Rust's `TAG_RE` (`parse.rs`) are ONE contract: change one, change both, or a
 tag becomes visible but unsearchable.
 
+The **page editor** (S2b, `lib/editor/pageEditor.ts` + the pure `pageBlocks.ts`) hides block `^id`s at
+LINE scope, draws hover handles (grip + "+") over the S2a block model, and moves a block as ONE transaction
+(`planBlockMove`, re-parsed before it is applied; Ctrl/Cmd+Shift+Alt+Arrow moves by keyboard). The "/" menu's
+Insert block section (`insertMenu.ts`) writes plain Markdown; `fileCard.ts` and `relatedRecords.ts` are the
+attachment card and the ```` ```noam-related ```` view. Below 700 px there is no hover gutter.
+
 Above the body sit two more block decorations, both React inside a CM6 widget (`lib/editor/noteHeader.ts`;
 `updateDOM` returns **true** so the host node — and the focused `<input>` — survives a remote keystroke,
 and the title widget's `eq()` compares only `{path, readOnly, hasFrontmatter, mode}`, never doc content):
@@ -383,7 +389,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   (keyset cursor), `resolve-link?name=` (path → basename → title, case-insensitive, like `index.rs`) and
   `POST knowledge/query` (MCP `query_knowledge` input via `parseKnowledgeArgs` + `createKnowledgeQuery`).
   Each resolves `listReadableDocsInVault` FIRST and computes every row, count and link target over it;
-  an unreadable note's backlinks are 404. Tags are frontmatter `tags` only (inline `#tags` are not
+  an unreadable note's backlinks are 404. `notes/:docId/related?relation=&columns=` feeds the page
+  editor's related records view (S2b): the note's typed `noam_relationships` edges of one relation, each
+  target only if readable (else absent), with up to two frontmatter properties and approval status.
+  Tags are frontmatter `tags` only (inline `#tags` are not
   indexed server-side); no tasks endpoint (the server has no task index). Every list is capped.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
