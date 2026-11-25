@@ -56,10 +56,10 @@ export function colorSlot(name: string): number {
 export type TypeIcon = "project" | "decision" | "policy" | "meeting" | "person" | "doc";
 
 export function typeIcon(value: string): TypeIcon {
-  const v = value.trim().toLowerCase().replace(/s$/, "");
+  const v = value.trim().toLowerCase().replace(/ies$/, "y").replace(/s$/, "");
   if (v === "project") return "project";
   if (v === "decision" || v === "adr") return "decision";
-  if (v === "policy" || v === "polic") return "policy";
+  if (v === "policy") return "policy";
   if (v === "meeting" || v === "meeting-note") return "meeting";
   if (v === "person" || v === "people" || v === "contact") return "person";
   return "doc";

@@ -12,6 +12,7 @@ import {
   parseSelection,
   teamRows,
   toggleCollapsed,
+  typeIcon,
   typeLabel,
   typeRows,
   visibleSections,
@@ -42,6 +43,9 @@ describe("sections", () => {
 });
 
 describe("rows", () => {
+  it("give singular and plural type values the same icon", () => {
+    expect(["policy", "policies", "Meetings", "people", "adr", "box"].map(typeIcon)).toEqual(["policy", "policy", "meeting", "person", "decision", "doc"]);
+  });
   it("name a type as its plural list, with a steady icon and colour", () => {
     expect(["policy", "Project", "meeting", "person", "people", "box", "Decisions", ""].map(typeLabel)).toEqual([
       "Policies",

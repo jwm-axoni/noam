@@ -294,6 +294,7 @@ export function NoteListColumn({
   selectedDocId,
   onOpen,
   onClose,
+  onOpenSidebar,
 }: {
   api: ApiClient;
   vaultId: string;
@@ -301,6 +302,8 @@ export function NoteListColumn({
   selectedDocId: string | null;
   onOpen: (docId: string) => void;
   onClose: () => void;
+  /** Phone only: the list covers the page, so its header carries the menu button. */
+  onOpenSidebar?: () => void;
 }) {
   const [state, setState] = useState<ListState>({ status: "loading" });
   const seq = useRef(0);
@@ -335,6 +338,11 @@ export function NoteListColumn({
   return (
     <section className="web-list-col" aria-label={title}>
       <header className="web-list-head">
+        {onOpenSidebar && (
+          <button type="button" className="web-icon-btn web-list-menu" aria-label="Open sidebar" onClick={onOpenSidebar}>
+            {ICON.menu}
+          </button>
+        )}
         <h2>{title}</h2>
         {state.status === "ready" && <span className="web-list-count">{countLine(state.items.length, state.total)}</span>}
         <span className="web-list-sort">Updated</span>

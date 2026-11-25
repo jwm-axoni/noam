@@ -287,9 +287,18 @@ function WebWorkspace({
     setListSel({ vaultId: openVaultId, list: stored });
   }, [openVaultId]);
   const list = listSel && listSel.vaultId === openVaultId ? listSel.list : null;
+  // On a phone the list and the page share one screen: the list is in front
+  // right after it is chosen, and steps behind once anything else opens.
+  const [listUp, setListUp] = useState(false);
+  const keepListUp = useRef(false);
+  useEffect(() => {
+    if (keepListUp.current) keepListUp.current = false;
+    else setListUp(false);
+  }, [location.pathname]);
   const chooseList = (next: ListSelection | null) => {
     if (!openVaultId) return;
     setListSel({ vaultId: openVaultId, list: next });
+    setListUp(next !== null);
     try {
       if (next) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(next));
       else localStorage.removeItem(`noam.web.list.${openVaultId}`);
@@ -572,7 +581,7 @@ function WebWorkspace({
   );
   return (
     <div className="app-shell web-shell">
-      <div className={`app web-workspace${showList ? " has-list" : ""}${showList && note && !isPage ? " has-note" : ""}`}>
+      <div className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}`}>
         <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
           {sidebarTop}
           {showSettings ? (
@@ -661,6 +670,11 @@ function WebWorkspace({
               onList={(next) => {
                 setSheetOpen(false);
                 chooseList(next);
+                // Review and settings have no list column: go where the chosen list shows.
+                if (next && (showReview || showSettings)) {
+                  keepListUp.current = true;
+                  navigate(vaultHref(vaultKey(vault)));
+                }
               }}
               folders={<WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />}
             />
@@ -675,6 +689,7 @@ function WebWorkspace({
             selectedDocId={note?.docId ?? null}
             onOpen={openNote}
             onClose={() => chooseList(null)}
+            onOpenSidebar={() => setSheetOpen(true)}
           />
         )}
         <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}`}>

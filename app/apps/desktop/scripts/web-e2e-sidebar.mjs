@@ -24,6 +24,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -124,6 +125,7 @@ try {
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
+  checkLayoutOnScreenshots(page, problems, "page ");
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   page.on("console", (msg) => {
     if (msg.type() === "error") problems.push(`console.error: ${msg.text()}`);
@@ -222,20 +224,42 @@ try {
   await page.locator(".web-tree .tree-row", { hasText: "Welcome" }).waitFor({ timeout: 10000 });
   check("Folders holds the vault tree", true);
 
-  // ── Phone ─────────────────────────────────────────────────────────────────
+  // ── From the Inbox, picking a list goes where the list shows ─────────────
+  await row(page, "Inbox").click();
+  await page.waitForURL(`${ORIGIN}/v/sample-org/review`, { timeout: 15000 });
   await row(page, "Policies").click();
+  await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
   await page.locator(".web-list-col h2", { hasText: "Policies" }).waitFor({ timeout: 10000 });
+  check("picking a list from the Inbox shows it", (await page.locator(".web-list-col").count()) === 1);
+
+  // ── Phone ─────────────────────────────────────────────────────────────────
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await context.storageState() });
   const p2 = await phone.newPage();
+  checkLayoutOnScreenshots(p2, problems, "p2 ");
   p2.on("pageerror", (err) => problems.push(`pageerror(phone): ${err.message}`));
   p2.on("console", (msg) => {
     if (msg.type() === "error") problems.push(`console.error(phone): ${msg.text()}`);
   });
   await p2.goto(`${ORIGIN}/v/sample-org`, { waitUntil: "load" });
+  await p2.locator(".web-home, .web-main").first().waitFor({ timeout: 15000 });
+  await p2.waitForTimeout(500);
+  check("phone: a remembered list does not cover Home on arrival", !(await p2.locator(".web-list-col").isVisible()));
+  await p2.getByRole("button", { name: "Open sidebar" }).first().click();
+  await row(p2, "Policies").click();
   await p2.locator(".web-list-item").first().waitFor({ timeout: 15000 });
   await p2.waitForTimeout(200);
+  check("phone: a chosen list takes the screen", await p2.locator(".web-list-col").isVisible());
   await p2.screenshot({ path: join(SHOTS, "sidebar-phone-390.png"), fullPage: true });
   check("phone: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+  await p2.locator(".web-list-item", { hasText: "Parental leave" }).click();
+  await p2.waitForURL(`${ORIGIN}/v/sample-org/n/${byTitle["Parental leave"].docId}`, { timeout: 15000 });
+  await p2.waitForTimeout(500);
+  check("phone: opening a note puts it in front", !(await p2.locator(".web-list-col").isVisible()) && (await p2.locator(".web-main").isVisible()));
+  await p2.getByRole("button", { name: "Open sidebar" }).first().click();
+  await row(p2, "All notes").click();
+  await p2.locator(".web-list-col h2", { hasText: "All notes" }).waitFor({ timeout: 10000 });
+  check("phone: the sidebar brings a list back over the note", await p2.locator(".web-list-col").isVisible());
+  check("phone: the list header has the menu button", await p2.locator(".web-list-menu").isVisible());
   await phone.close();
 
   check("no page or console errors", problems.length === 0, problems.join(" | "));

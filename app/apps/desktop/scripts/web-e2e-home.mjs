@@ -24,6 +24,7 @@ import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
 
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
@@ -109,6 +110,7 @@ try {
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
+  checkLayoutOnScreenshots(page, problems, "page ");
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   // The one refused PUT the run provokes on purpose (a link to a deleted note)
   // is logged by the browser itself; nothing else may be.
@@ -337,6 +339,7 @@ try {
   // Phone.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, storageState: await context.storageState() });
   const p2 = await phone.newPage();
+  checkLayoutOnScreenshots(p2, problems, "p2 ");
   p2.on("pageerror", (err) => problems.push(`pageerror(phone): ${err.message}`));
   p2.on("console", (msg) => {
     if (msg.type() === "error") problems.push(`console.error(phone): ${msg.text()}`);

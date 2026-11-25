@@ -2205,7 +2205,17 @@ a.web-home-tile:focus-visible,
 }
 
 /* ---- Vault settings → Features (picked option B) ---- */
+/* A flex box of its own, so the chevron centres on the text instead of sitting on its baseline. */
+.web-settings-back {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
 .web-settings-back svg {
+  display: block;
   transform: rotate(180deg);
 }
 .web-settings-nav .web-side-label {
@@ -3137,6 +3147,9 @@ a.web-home-tile:focus-visible,
   border-right: 1px solid var(--border);
   background: var(--bg-surface);
 }
+.web-list-menu {
+  display: none;
+}
 .web-list-head {
   display: flex;
   align-items: center;
@@ -3274,14 +3287,30 @@ a.web-home-tile:focus-visible,
   .web-workspace.has-list {
     grid-template-columns: 1fr;
   }
-  /* On a phone the list takes the screen; the note opens over it. */
+  .web-list-menu {
+    display: inline-flex;
+  }
+  /* On a phone the list takes the screen while it is in front (`list-up`); anything opened covers it. */
   .web-workspace.has-list .web-list-col {
     grid-row: 1;
     grid-column: 1;
     border-right: 0;
   }
-  .web-workspace.has-list.has-note .web-list-col,
-  .web-workspace.has-list:not(.has-note) .web-main {
+  .web-workspace.has-list:not(.list-up) .web-list-col,
+  .web-workspace.has-list.list-up .web-main {
     display: none;
   }
+}
+
+/* Every select in the web shell: our own chevron, with room on both sides of it,
+   so the arrow never sits on the border and the text never runs under it. */
+select:not([multiple]) {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 32px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12' fill='none' stroke='%23888' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 4.5l3 3 3-3'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 12px 12px;
+  text-overflow: ellipsis;
 }
