@@ -17,6 +17,7 @@ import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
 import {
   seedAgentParticipant,
+  seedLock,
   seedDeny,
   seedFolder,
   seedMember,
@@ -130,13 +131,22 @@ async function fixture(opts: { factoryOwner?: "owner" | "member" } = {}) {
   // The factory owner cannot read Secret.
   await seedDeny(org, "file", secret, factoryOwner.userId);
 
-  const created = await http(owner, "POST", "/factories", {
+  // A factory is owned by whoever creates it. A member-owned factory is one an
+  // admin created and then lost the admin role.
+  const setRole = (role: string) =>
+    pool.query(`UPDATE member SET role = $1 WHERE "organizationId" = $2 AND "userId" = $3`, [
+      role,
+      org,
+      member.userId,
+    ]);
+  if (opts.factoryOwner === "member") await setRole("admin");
+  const created = await http(factoryOwner, "POST", "/factories", {
     vaultId: vault,
     name: "Weekly update",
     outputFolderId: updates,
-    ownerUserId: factoryOwner.userId,
     recipe: { instructions: "Summarise.", sourceSelector: { docIds: [alpha, secret] }, outputTemplate: TEMPLATE },
   });
+  if (opts.factoryOwner === "member") await setRole("member");
   if (created.status !== 201) throw new Error(JSON.stringify(created.body));
   return {
     owner,
@@ -400,8 +410,10 @@ describe("factory gates", () => {
     });
     expect(again.status).toBe(409);
 
-    expect(await sweepPendingPublications({ docWriter })).toBe(1);
+    // A fresh pending receipt is left to its approve for a grace period.
     expect(await sweepPendingPublications({ docWriter })).toBe(0);
+    expect(await sweepPendingPublications({ docWriter }, { graceSeconds: 0 })).toBe(1);
+    expect(await sweepPendingPublications({ docWriter }, { graceSeconds: 0 })).toBe(0);
     expect(await docWriter.readContent(f.vault, approved.body.noteId)).toBe(draft.content);
     const t = await trace(f, requestId);
     expect(t.receipt).toMatchObject({ status: "published", revision: draft.revision, noteId: approved.body.noteId });
@@ -452,14 +464,36 @@ describe("factory gates", () => {
     const c = await http(f.member, "POST", path, { inputs: { week: "49" }, idempotencyKey: "k" });
     expect(c.status).toBe(409);
     expect(c.body).toMatchObject({ code: "idempotency_conflict", requestId: a.body.request.id });
-    // Racing submits with one key: still one row.
-    const race = await Promise.all(
-      Array.from({ length: 5 }, () => mcp(f.memberToken, "submit_factory_request", { factoryId: f.factoryId, idempotencyKey: "r" })),
-    );
+    // Racing submits with one key: still one row. A trigger holds every insert
+    // of this key for 300 ms, so the five really overlap: each one's insert
+    // starts before any commits. A check-then-insert would see no row five
+    // times and then hit the unique index; ON CONFLICT answers all five.
+    await pool.query(`CREATE OR REPLACE FUNCTION factory_test_slow_insert() RETURNS trigger AS $$
+      BEGIN PERFORM pg_sleep(0.3); RETURN NEW; END $$ LANGUAGE plpgsql`);
+    await pool.query(`CREATE TRIGGER factory_test_slow_insert BEFORE INSERT ON factory_requests
+      FOR EACH ROW WHEN (NEW.idempotency_key = 'r') EXECUTE FUNCTION factory_test_slow_insert()`);
+    let race: Awaited<ReturnType<typeof mcp>>[];
+    try {
+      race = await Promise.all(
+        Array.from({ length: 5 }, () =>
+          mcp(f.memberToken, "submit_factory_request", { factoryId: f.factoryId, idempotencyKey: "r" }),
+        ),
+      );
+    } finally {
+      await pool.query("DROP TRIGGER IF EXISTS factory_test_slow_insert ON factory_requests");
+      await pool.query("DROP FUNCTION IF EXISTS factory_test_slow_insert()");
+    }
+    expect(race.map((r) => r.isError)).toEqual([false, false, false, false, false]);
     expect(new Set(race.map((r) => r.data.request.id)).size).toBe(1);
     expect(race.filter((r) => r.data.created)).toHaveLength(1);
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM factory_requests");
     expect(rows[0].n).toBe(2);
+
+    // The key is per submitter: another member's "k" is a request of their own.
+    const other = await http(f.admin, "POST", path, { inputs: { week: "50" }, idempotencyKey: "k" });
+    expect(other.status).toBe(201);
+    expect(other.body.request).toMatchObject({ submittedBy: f.admin.userId, inputs: { week: "50" } });
+    expect(other.body.request.id).not.toBe(a.body.request.id);
   });
 
   // ── owner-permission reads ───────────────────────────────────────────────
@@ -484,6 +518,8 @@ describe("factory gates", () => {
     expect(t.sources[0]).toMatchObject({ docId: f.alpha, restricted: true, approvalStatus: "none" });
     expect(t.sources[0].title).toBeUndefined();
     expect(t.sources[0].relPath).toBeUndefined();
+    // The draft was built from that source, so its content is withheld too.
+    expect(t.draft).toMatchObject({ content: null, restricted: true, revision: expect.any(String) });
   });
 
   // ── who may do what ──────────────────────────────────────────────────────
@@ -504,8 +540,17 @@ describe("factory gates", () => {
     expect((await http(f.member, "POST", `/factories/${f.factoryId}/recipes`, recipe)).status).toBe(403);
     expect((await http(f.member, "POST", `/factories/${f.factoryId}/pin`, { version: 1 })).status).toBe(403);
     expect((await http(f.member, "POST", `/factories/${f.factoryId}/pause`)).status).toBe(403);
-    // An admin can.
-    expect((await http(f.admin, "POST", `/factories/${f.factoryId}/recipes`, recipe)).status).toBe(201);
+    // An admin may pause and resume someone else's factory, but not change
+    // what it reads: recipes and pins are the factory owner's alone.
+    const adminRecipe = await http(f.admin, "POST", `/factories/${f.factoryId}/recipes`, recipe);
+    expect(adminRecipe.status).toBe(403);
+    expect(adminRecipe.body.code).toBe("not_factory_owner");
+    const adminPin = await http(f.admin, "POST", `/factories/${f.factoryId}/pin`, { version: 1 });
+    expect(adminPin.status).toBe(403);
+    expect(adminPin.body.code).toBe("not_factory_owner");
+    expect((await http(f.admin, "POST", `/factories/${f.factoryId}/pause`)).status).toBe(200);
+    expect((await http(f.admin, "POST", `/factories/${f.factoryId}/resume`)).status).toBe(200);
+    expect((await http(f.owner, "POST", `/factories/${f.factoryId}/recipes`, recipe)).status).toBe(201);
 
     // The outsider cannot read the output folder: no submit, no listing, no trace.
     expect((await http(f.outsider, "POST", `/factories/${f.factoryId}/requests`, {})).status).toBe(404);
@@ -547,6 +592,14 @@ describe("factory gates", () => {
       outputTemplate: "y",
     });
     expect(empty.status).toBe(400);
+    const unknownGenerator = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes`, {
+      instructions: "x",
+      sourceSelector: { docIds: [f.alpha] },
+      outputTemplate: "y",
+      generator: "nope",
+    });
+    expect(unknownGenerator.status).toBe(400);
+    expect(unknownGenerator.body.code).toBe("unknown_generator");
     await expect(
       pool.query("UPDATE factory_recipes SET instructions = 'changed' WHERE factory_id = $1", [f.factoryId]),
     ).rejects.toThrow(/immutable/);
@@ -570,6 +623,270 @@ describe("factory gates", () => {
     expect((await http(f.owner, "POST", path, { reason: "Wrong." })).body.code).toBe("already_saved");
     const cases = await http(f.owner, "GET", `/factories/${f.factoryId}/eval-cases`);
     expect(cases.body.cases).toHaveLength(1);
+  });
+
+  // ── borrowed access (fix round 1, H1) ────────────────────────────────────
+
+  it("a factory is owned by its creator: naming another owner is refused", async () => {
+    const f = await fixture();
+    const base = { vaultId: f.vault, outputFolderId: f.updates };
+    const other = await http(f.admin, "POST", "/factories", { ...base, name: "Other", ownerUserId: f.member.userId });
+    expect(other.status).toBe(400);
+    expect(other.body.code).toBe("invalid_owner");
+    const self = await http(f.admin, "POST", "/factories", { ...base, name: "Mine", ownerUserId: f.admin.userId });
+    expect(self.status).toBe(201);
+    expect(self.body.factory.ownerUserId).toBe(f.admin.userId);
+    const implicit = await http(f.admin, "POST", "/factories", { ...base, name: "Mine too" });
+    expect(implicit.body.factory.ownerUserId).toBe(f.admin.userId);
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM factories WHERE owner_user_id = $1", [
+      f.member.userId,
+    ]);
+    expect(rows[0].n).toBe(0);
+  });
+
+  it("an admin who cannot read a source gets no draft content, no eval output, and cannot approve", async () => {
+    const f = await fixture();
+    // The factory owner reads Alpha; the admin is denied it.
+    await seedDeny(f.org, "file", f.alpha, f.admin.userId);
+    const requestId = await submit(f);
+    expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+
+    const asOwner = await trace(f, requestId, f.owner);
+    expect(asOwner.draft).toMatchObject({ restricted: false });
+    expect(asOwner.draft.content).toContain("Delivery is on track.");
+
+    const asAdmin = await trace(f, requestId, f.admin);
+    expect(asAdmin.sources[0]).toMatchObject({ docId: f.alpha, restricted: true });
+    expect(asAdmin.draft).toMatchObject({ content: null, restricted: true, revision: asOwner.draft.revision });
+    expect(JSON.stringify(asAdmin)).not.toContain("on track");
+
+    const adminToken = (await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "a")).token;
+    const viaMcp = await mcp(adminToken, "get_factory_request", { requestId });
+    expect(viaMcp.isError, viaMcp.text).toBe(false);
+    expect(viaMcp.data.draft).toMatchObject({ content: null, restricted: true });
+    expect(JSON.stringify(viaMcp.data)).not.toContain("on track");
+    const memberView = await mcp(f.memberToken, "get_factory_request", { requestId });
+    expect(memberView.data.draft.content).toContain("Delivery is on track.");
+
+    // Approving needs every source too; nothing is written.
+    const path = `/factories/${f.factoryId}/requests/${requestId}/reviews`;
+    const approve = await http(f.admin, "POST", path, { decision: "approve", expectedRevision: asOwner.draft.revision });
+    expect(approve.status).toBe(403);
+    expect(approve.body.code).toBe("sources_restricted");
+    const { rows } = await pool.query<{ notes: number; reviews: number; receipts: number }>(
+      `SELECT (SELECT count(*)::int FROM notes WHERE folder_id = $1) AS notes,
+              (SELECT count(*)::int FROM factory_reviews) AS reviews,
+              (SELECT count(*)::int FROM factory_receipts) AS receipts`,
+      [f.updates],
+    );
+    expect(rows[0]).toEqual({ notes: 0, reviews: 0, receipts: 0 });
+
+    // Eval runs: the admin sees pass/fail but not the output; the owner sees it.
+    await http(f.owner, "POST", path, { decision: "reject", expectedRevision: asOwner.draft.revision, reason: "No." });
+    expect(
+      (await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/eval-case`, {})).status,
+    ).toBe(201);
+    const adminRun = await http(f.admin, "POST", `/factories/${f.factoryId}/recipes/1/eval-runs`);
+    expect(adminRun.status).toBe(201);
+    expect(adminRun.body.results[0]).toMatchObject({ output: null, restricted: true });
+    expect(JSON.stringify(adminRun.body)).not.toContain("on track");
+    const ownerRun = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes/1/eval-runs`);
+    expect(ownerRun.body.results[0].restricted).toBe(false);
+    expect(ownerRun.body.results[0].output).toContain("Delivery is on track.");
+  });
+
+  it("another org's factory id is 404 on every factory route", async () => {
+    const f = await fixture();
+    const requestId = await submit(f);
+    const stranger = await signUp(`stranger-${crypto.randomUUID()}@example.com`);
+    const strangerOrg = await seedOrg("Other Co", `other-${crypto.randomUUID()}`);
+    await seedMember(strangerOrg, stranger.userId, "owner");
+    const base = `/factories/${f.factoryId}`;
+    const calls: Array<[string, string, unknown?]> = [
+      ["GET", base],
+      ["POST", `${base}/recipes`, { instructions: "x", sourceSelector: { docIds: [f.alpha] }, outputTemplate: "y" }],
+      ["POST", `${base}/pin`, { version: 1 }],
+      ["POST", `${base}/pause`],
+      ["POST", `${base}/requests/${requestId}/reviews`, { decision: "approve", expectedRevision: "x" }],
+      ["POST", `${base}/requests/${requestId}/eval-case`, { reason: "x" }],
+      ["GET", `${base}/eval-cases`],
+      ["POST", `${base}/recipes/1/eval-runs`],
+    ];
+    for (const [method, path, b] of calls) {
+      const r = await http(stranger, method, path, b);
+      expect([method, path, r.status]).toEqual([method, path, 404]);
+    }
+  });
+
+  // ── publication across instances (fix round 1, M1) ───────────────────────
+
+  /** A draft-ready request whose approve committed the note row but not the body. */
+  async function pendingPublication(f: Awaited<ReturnType<typeof fixture>>) {
+    const requestId = await submit(f);
+    expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+    const draft = (await trace(f, requestId)).draft;
+    writerForApp = flakyWriter(docWriter, 1);
+    const ap = await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/reviews`, {
+      decision: "approve",
+      expectedRevision: draft.revision,
+    });
+    writerForApp = docWriter;
+    expect(ap.status).toBe(201);
+    expect(ap.body.receipt.status).toBe("pending");
+    return { requestId, draft, noteId: ap.body.noteId as string };
+  }
+
+  /**
+   * A doc writer standing for ANOTHER server instance (its own per-process doc
+   * lock). Its `setContent` announces itself and then waits up to 300 ms for
+   * the rival instance to reach `setContent` too, so without a cross-instance
+   * lock both writes really overlap; with one, the rival never gets there and
+   * the wait just times out.
+   */
+  function instance(arrived: ReturnType<typeof gate>, rival: ReturnType<typeof gate>): DocWriter {
+    const w = createDocWriter(serverWithNoLiveDocs());
+    return {
+      ...w,
+      async setContent(...a: Parameters<DocWriter["setContent"]>) {
+        arrived.open();
+        await Promise.race([rival.opened, new Promise((r) => setTimeout(r, 300))]);
+        return w.setContent(...a);
+      },
+    };
+  }
+
+  it("two instances sweeping one pending receipt publish one copy of the body, every time", async () => {
+    const f = await fixture();
+    for (let i = 0; i < 4; i++) {
+      const { draft, noteId, requestId } = await pendingPublication(f);
+      const a = gate();
+      const b = gate();
+      await Promise.all([
+        sweepPendingPublications({ docWriter: instance(a, b) }, { graceSeconds: 0 }),
+        sweepPendingPublications({ docWriter: instance(b, a) }, { graceSeconds: 0 }),
+      ]);
+      expect(await docWriter.readContent(f.vault, noteId)).toBe(draft.content);
+      expect((await trace(f, requestId)).receipt.status).toBe("published");
+    }
+  });
+
+  it("an approve on one instance racing another instance's sweep publishes one copy, every time", async () => {
+    const f = await fixture();
+    for (let i = 0; i < 4; i++) {
+      const requestId = await submit(f);
+      expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+      const draft = (await trace(f, requestId)).draft;
+      const a = gate();
+      const b = gate();
+      writerForApp = instance(a, b);
+      const approve = http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/reviews`, {
+        decision: "approve",
+        expectedRevision: draft.revision,
+      });
+      await a.opened; // the receipt is committed as pending and A is about to write the body
+      const [ap] = await Promise.all([
+        approve,
+        sweepPendingPublications({ docWriter: instance(b, a) }, { graceSeconds: 0 }),
+      ]);
+      writerForApp = docWriter;
+      expect(ap.status).toBe(201);
+      expect(await docWriter.readContent(f.vault, ap.body.noteId)).toBe(draft.content);
+      expect((await trace(f, requestId)).receipt.status).toBe("published");
+    }
+  });
+
+  it("the sweep never writes the draft into a note that already has content", async () => {
+    const f = await fixture();
+    const { noteId, requestId } = await pendingPublication(f);
+    await docWriter.setContent(f.vault, noteId, "Edited by hand.\n");
+    expect(await sweepPendingPublications({ docWriter }, { graceSeconds: 0 })).toBe(1);
+    expect(await docWriter.readContent(f.vault, noteId)).toBe("Edited by hand.\n");
+    expect((await trace(f, requestId)).receipt.status).toBe("published");
+  });
+
+  it("publication goes through the create gate: a locked output folder is 403 and creates no note", async () => {
+    const f = await fixture();
+    const requestId = await submit(f);
+    expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+    const rev = (await trace(f, requestId)).draft.revision;
+    await seedLock(f.org, "folder", f.updates, { type: "user", id: f.owner.userId });
+    const ap = await http(f.owner, "POST", `/factories/${f.factoryId}/requests/${requestId}/reviews`, {
+      decision: "approve",
+      expectedRevision: rev,
+    });
+    expect(ap.status, JSON.stringify(ap.body)).toBe(403);
+    expect(ap.body.code).toBe("no_write_access");
+    const { rows } = await pool.query<{ notes: number; receipts: number; status: string }>(
+      `SELECT (SELECT count(*)::int FROM notes WHERE folder_id = $1) AS notes,
+              (SELECT count(*)::int FROM factory_receipts) AS receipts,
+              (SELECT status FROM factory_requests WHERE id = $2) AS status`,
+      [f.updates, requestId],
+    );
+    expect(rows[0]).toEqual({ notes: 0, receipts: 0, status: "draft_ready" });
+  });
+
+  // ── what a recipe can read (fix round 1) ─────────────────────────────────
+
+  it("an explicit docId from another vault is never read, even though the owner can read it", async () => {
+    const f = await fixture();
+    const otherVault = await seedVault(f.org, "Elsewhere");
+    const made = await mcp(f.ownerToken, "create_note", {
+      vaultId: otherVault,
+      relPath: "Elsewhere.md",
+      content: "# Elsewhere\n\nOther vault text.\n",
+    });
+    expect(made.isError, made.text).toBe(false);
+    const foreign = made.data.docId as string;
+    const ownerCanRead = await mcp(f.ownerToken, "read_note", { docId: foreign });
+    expect(ownerCanRead.isError).toBe(false); // the owner really can read it
+    const v2 = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes`, {
+      instructions: "x",
+      sourceSelector: { docIds: [foreign, f.alpha] },
+      outputTemplate: TEMPLATE,
+      pin: true,
+    });
+    expect(v2.status).toBe(201);
+    const requestId = await submit(f);
+    expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+    const t = await trace(f, requestId);
+    expect(t.sources.map((s: any) => s.docId)).toEqual([f.alpha]);
+    expect(t.attempts[0].skippedSources).toBe(1);
+    expect(t.draft.content).not.toContain("Other vault text");
+  });
+
+  it("maxSources counts eligible sources: prior outputs never crowd out real ones", async () => {
+    const f = await fixture();
+    for (let i = 1; i <= 5; i++) {
+      const r = await mcp(f.ownerToken, "create_note", {
+        vaultId: f.vault,
+        relPath: `Projects/Report ${i}.md`,
+        content: `# Report ${i}\n\nDelivery report ${i}.\n`,
+      });
+      expect(r.isError, r.text).toBe(false);
+    }
+    const query = { text: "Delivery", consistency: "allow-stale" };
+    // The query pages in docId order: move its FIRST three hits under the
+    // output folder, as if they were earlier outputs of this factory.
+    const hits = await mcp(f.ownerToken, "query_knowledge", { vaultId: f.vault, ...query });
+    expect(hits.isError, hits.text).toBe(false);
+    const ordered = hits.data.items.map((x: any) => x.docId as string);
+    expect(ordered.length).toBeGreaterThanOrEqual(5);
+    for (const docId of ordered.slice(0, 3)) {
+      const moved = await mcp(f.ownerToken, "move_note", { docId, folderId: f.updates });
+      expect(moved.isError, moved.text).toBe(false);
+    }
+    const v2 = await http(f.owner, "POST", `/factories/${f.factoryId}/recipes`, {
+      instructions: "x",
+      sourceSelector: { query, maxSources: 2 },
+      outputTemplate: TEMPLATE,
+      pin: true,
+    });
+    expect(v2.status).toBe(201);
+    const requestId = await submit(f);
+    expect(await createFactoryWorker({ docWriter, heartbeat: false }).runOnce()).toBe("draft_ready");
+    const t = await trace(f, requestId);
+    expect(t.sources.map((s: any) => s.docId)).toEqual(ordered.slice(3, 5));
+    expect(t.sources.every((s: any) => !s.relPath.startsWith("Updates/"))).toBe(true);
   });
 });
 

@@ -104,7 +104,9 @@ CREATE TABLE factory_requests (
   completed_at     TIMESTAMPTZ
 );
 -- A retried submit with the same key returns the first request (NULL keys are distinct).
-CREATE UNIQUE INDEX factory_requests_idem_uq ON factory_requests (factory_id, idempotency_key);
+-- An idempotency key is scoped to its SUBMITTER: another member reusing the
+-- same key gets their own request, never someone else's.
+CREATE UNIQUE INDEX factory_requests_idem_uq ON factory_requests (factory_id, submitted_by, idempotency_key);
 CREATE INDEX factory_requests_factory_idx ON factory_requests (factory_id, created_at DESC);
 -- The claim scan: queued work, and running work whose lease may have expired.
 CREATE INDEX factory_requests_claim_idx ON factory_requests (status, created_at)

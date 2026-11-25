@@ -3,7 +3,7 @@ import { pool } from "../db/pool.js";
 import { revisionOf, type DocWriter } from "../mcp/doc-writer.js";
 import { canCreateIn } from "../permissions/http-gates.js";
 import { isReviewer } from "./access.js";
-import { FactoryError, requireFactory, type FactoryRow } from "./store.js";
+import { canReadAllSources, FactoryError, requireFactory, type FactoryRow } from "./store.js";
 
 /**
  * Review and publication.
@@ -21,13 +21,26 @@ import { FactoryError, requireFactory, type FactoryRow } from "./store.js";
  * The note body is then written through the doc writer (persisted + broadcast
  * with no client connected), and the receipt flips to `published`. If the
  * process dies between the two, the worker's publication sweep finishes the
- * pending receipt — idempotently: it writes the draft only into a still-empty
- * note, so it can never append a second copy.
+ * pending receipt. Both paths go through `finishPublication`, which holds a
+ * Postgres transaction-scoped advisory lock keyed on the NOTE id (plus a row
+ * lock on the receipt) across the body read, the body write and the receipt
+ * transition, so two instances (the approving one and another instance's
+ * sweep, or two sweeps) are serialized: the second sees the receipt published,
+ * or the body already there, and writes nothing. The doc writer's own per-doc
+ * lock is per process and could not do this. The sweep also leaves a receipt
+ * alone for `PUBLICATION_SWEEP_GRACE_SECONDS` after it was created, so it does
+ * not even contend with an approve that is still finishing.
  *
  * The note is created through the normal create gate (`canCreateIn`) AS THE
  * REVIEWER, who is also its author (`created_by`): the reviewer is the person
- * publishing it.
+ * publishing it. The draft was built from the factory OWNER's reads, so
+ * approving also requires the reviewer to be able to read EVERY source behind
+ * the draft (403 `sources_restricted`): nobody publishes what they could not
+ * have read themselves.
  */
+
+/** How long a fresh pending receipt is left to the approve that created it. */
+export const PUBLICATION_SWEEP_GRACE_SECONDS = 30;
 
 export interface ReviewDeps {
   docWriter: DocWriter;
@@ -113,6 +126,15 @@ export async function reviewRequest(
       );
     }
 
+    const { rows: srcs } = await client.query<{
+      doc_id: string;
+      revision: string;
+      approval_status: string;
+    }>(
+      "SELECT doc_id, revision, approval_status FROM factory_sources WHERE attempt_id = $1 ORDER BY ordinal",
+      [draft.attempt_id],
+    );
+
     if (input.decision === "reject") {
       const { rows: rev } = await client.query<{ id: string }>(
         `INSERT INTO factory_reviews (request_id, draft_id, decision, draft_revision, reviewer_id, reason)
@@ -127,7 +149,15 @@ export async function reviewRequest(
       return { requestId: req.id, decision: "reject", reviewId: Number(rev[0].id), receipt: null };
     }
 
-    // Approve → publish.
+    // Approve → publish. Only someone who can read every source behind the
+    // draft may publish it (the draft was built from the OWNER's reads).
+    if (!(await canReadAllSources(input.reviewerId, srcs.map((s) => s.doc_id)))) {
+      throw new FactoryError(
+        403,
+        "sources_restricted",
+        "You cannot read every source this draft was built from, so you cannot approve it",
+      );
+    }
     const { rows: folders } = await client.query<{ id: string; path: string }>(
       "SELECT id, path FROM folders WHERE id = $1 AND vault_id = $2",
       [factory.output_folder_id, factory.vault_id],
@@ -160,14 +190,6 @@ export async function reviewRequest(
       `INSERT INTO factory_reviews (request_id, draft_id, decision, draft_revision, reviewer_id, reason)
        VALUES ($1, $2, 'approve', $3, $4, $5) RETURNING id`,
       [req.id, draft.id, draft.revision, input.reviewerId, reason],
-    );
-    const { rows: srcs } = await client.query<{
-      doc_id: string;
-      revision: string;
-      approval_status: string;
-    }>(
-      "SELECT doc_id, revision, approval_status FROM factory_sources WHERE attempt_id = $1 ORDER BY ordinal",
-      [draft.attempt_id],
     );
     const { rows: rec } = await client.query<{ id: string }>(
       `INSERT INTO factory_receipts
@@ -215,57 +237,99 @@ export async function reviewRequest(
 
 /**
  * Write a pending receipt's draft into its note and mark it published.
- * Idempotent: the body is written only while the note is still empty, so a
- * crash-and-sweep (or two sweeps racing) can never leave two copies.
+ *
+ * Exactly once ACROSS INSTANCES: everything happens in one transaction that
+ * first takes `pg_advisory_xact_lock` on the note id and then locks the receipt
+ * row, and keeps both through the body read, the body write and the
+ * `pending -> published` transition. A second caller (another instance's sweep,
+ * or the approve racing a sweep) waits, then finds the receipt published and
+ * returns. Inside the lock the body is still written only into an EMPTY note,
+ * which covers a crash after the write and before the transition.
  */
 export async function finishPublication(
   deps: ReviewDeps,
   receiptId: string,
   actorUserId: string | null,
 ): Promise<"pending" | "published"> {
-  const { rows } = await pool.query<{
-    id: string;
-    vault_id: string;
-    note_id: string;
-    status: string;
-    content: string;
-    revision: string;
-    reviewer_id: string | null;
-  }>(
-    `SELECT rc.id, rc.vault_id, rc.note_id, rc.status, d.content, d.revision, rv.reviewer_id
-       FROM factory_receipts rc
-       JOIN factory_reviews rv ON rv.id = rc.review_id
-       JOIN factory_drafts d ON d.id = rv.draft_id
-      WHERE rc.id = $1`,
-    [receiptId],
-  );
-  const r = rows[0];
-  if (!r) throw new Error(`Unknown receipt ${receiptId}`);
-  if (r.status === "published") return "published";
-  const actor = { userId: actorUserId ?? r.reviewer_id };
-  const current = await deps.docWriter.readContent(r.vault_id, r.note_id);
-  if (current.length === 0 && r.content.length > 0) {
-    await deps.docWriter.setContent(r.vault_id, r.note_id, r.content, actor);
+  const client = await pool.connect();
+  let published: string | null = null;
+  try {
+    await client.query("BEGIN");
+    const { rows: head } = await client.query<{ note_id: string }>(
+      "SELECT note_id FROM factory_receipts WHERE id = $1",
+      [receiptId],
+    );
+    if (!head[0]) throw new Error(`Unknown receipt ${receiptId}`);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [
+      `factory-publication:${head[0].note_id}`,
+    ]);
+    const { rows } = await client.query<{
+      id: string;
+      vault_id: string;
+      note_id: string;
+      status: string;
+      content: string;
+      revision: string;
+      reviewer_id: string | null;
+    }>(
+      `SELECT rc.id, rc.vault_id, rc.note_id, rc.status, d.content, d.revision, rv.reviewer_id
+         FROM factory_receipts rc
+         JOIN factory_reviews rv ON rv.id = rc.review_id
+         JOIN factory_drafts d ON d.id = rv.draft_id
+        WHERE rc.id = $1
+        FOR UPDATE OF rc`,
+      [receiptId],
+    );
+    const r = rows[0];
+    if (!r) throw new Error(`Unknown receipt ${receiptId}`);
+    if (r.status === "published") {
+      await client.query("COMMIT");
+      return "published";
+    }
+    const actor = { userId: actorUserId ?? r.reviewer_id };
+    const current = await deps.docWriter.readContent(r.vault_id, r.note_id);
+    if (current.length === 0 && r.content.length > 0) {
+      await deps.docWriter.setContent(r.vault_id, r.note_id, r.content, actor);
+    }
+    const written = await deps.docWriter.readContent(r.vault_id, r.note_id);
+    if (written.length === 0 && r.content.length > 0) {
+      await client.query("COMMIT");
+      return "pending";
+    }
+    if (revisionOf(written) !== r.revision) {
+      // Someone edited the note between the row and this check; what was
+      // published is still the draft revision the receipt names.
+      console.warn(`[factory] receipt ${r.id}: note ${r.note_id} already differs from the published draft`);
+    }
+    const { rowCount } = await client.query(
+      "UPDATE factory_receipts SET status = 'published', published_at = now() WHERE id = $1 AND status = 'pending'",
+      [r.id],
+    );
+    await client.query("COMMIT");
+    if (rowCount) published = r.vault_id;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
-  const written = await deps.docWriter.readContent(r.vault_id, r.note_id);
-  if (written.length === 0 && r.content.length > 0) return "pending";
-  if (revisionOf(written) !== r.revision) {
-    // Someone edited the note between the row and this check; what was
-    // published is still the draft revision the receipt names.
-    console.warn(`[factory] receipt ${r.id}: note ${r.note_id} already differs from the published draft`);
-  }
-  const { rowCount } = await pool.query(
-    "UPDATE factory_receipts SET status = 'published', published_at = now() WHERE id = $1 AND status = 'pending'",
-    [r.id],
-  );
-  if (rowCount) deps.onRegistryChanged?.(r.vault_id);
+  if (published) deps.onRegistryChanged?.(published);
   return "published";
 }
 
-/** Finish every pending receipt (the worker calls this each loop). Returns how many it published. */
-export async function sweepPendingPublications(deps: ReviewDeps): Promise<number> {
+/**
+ * Finish every pending receipt older than the grace period (the worker calls
+ * this each loop). Returns how many it published.
+ */
+export async function sweepPendingPublications(
+  deps: ReviewDeps,
+  opts: { graceSeconds?: number } = {},
+): Promise<number> {
   const { rows } = await pool.query<{ id: string }>(
-    "SELECT id FROM factory_receipts WHERE status = 'pending' ORDER BY id LIMIT 20",
+    `SELECT id FROM factory_receipts
+      WHERE status = 'pending' AND created_at <= now() - make_interval(secs => $1)
+      ORDER BY id LIMIT 20`,
+    [opts.graceSeconds ?? PUBLICATION_SWEEP_GRACE_SECONDS],
   );
   let n = 0;
   for (const r of rows) {

@@ -7,20 +7,26 @@ import { buildAccessContext, resolveAccessForUser } from "../permissions/resolve
 type Queryable = Pick<pg.Pool, "query">;
 
 /**
- * Who may do what with a factory. Deliberately three plain roles:
+ * Who may do what with a factory. Deliberately plain roles:
  *
- *   manage   — org owner/admin: create factories, publish recipe versions,
- *              pin/roll back, pause/resume.
- *   review   — the factory's owner plus org owners/admins: approve/reject a
+ *   manage:  org owner/admin: create factories (the creator becomes the
+ *              factory OWNER; nobody can name someone else) and pause/resume.
+ *   owner:   the factory's owner ONLY: publish recipe versions, pin and roll
+ *              back. Those decide what the factory reads, and it reads with
+ *              the owner's access, so an admin who could re-point another
+ *              person's factory would be reading through that person.
+ *   review:  the factory's owner plus org owners/admins: approve/reject a
  *              draft, save a rejected draft as an eval case, run eval cases.
- *   submit   — any member who can READ the factory's output folder (that is
+ *   submit:  any member who can READ the factory's output folder (that is
  *              where the result lands, so it is who the result is for). The
  *              same people may read a request's status and trace.
  *
  * None of these is a content permission. What the factory READS is decided by
- * the resolver as the factory OWNER (src/factory/sources.ts); what gets
- * PUBLISHED goes through the normal create gate as the reviewer
- * (src/factory/review.ts).
+ * the resolver as the factory OWNER (src/factory/sources.ts). Anything derived
+ * from those reads (a draft's content, an eval run's output) is shown only to
+ * a viewer who can read EVERY source behind it (store.ts `requestTrace`,
+ * eval.ts), and approving needs the same (review.ts); what gets PUBLISHED goes
+ * through the normal create gate as the reviewer.
  */
 
 export interface FactoryAccessRow {

@@ -465,8 +465,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `factory_recipe_pins` (the NEWEST row is the pin; rollback = a new row naming an older version, kind
   `rollback`; v1 auto-pins, later versions only with `pin: true` or `POST …/pin`), `factory_requests`
   (the queue: `submitted_via ui|mcp|api`, `inputs`, status `queued|running|draft_ready|approved|rejected|
-  failed|cancelled`, unique `(factory_id, idempotency_key)`, the lease, and `attempt_count` as the
-  fencing token), `factory_attempts` (one per try: worker id, lease, recipe version, step
+  failed|cancelled`, unique `(factory_id, submitted_by, idempotency_key)` so a key is per submitter,
+  the lease, and `attempt_count` as the fencing token), `factory_attempts` (one per try: worker id, lease, recipe version, step
   `claimed → sources_read → draft_written`), `factory_sources` (per attempt: doc id, path, title,
   `revision` = sha256 like `read_note`, approval status + approved revision AT READ TIME, and whether the
   approved or live text was used), `factory_drafts` (UNIQUE per request), `factory_reviews` (UNIQUE per
@@ -481,18 +481,33 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   at the draft write (attempt `paused`, request re-queued, budget refunded). **Sources are read AS THE
   FACTORY OWNER** (`sources.ts`: the knowledge query's actor is the owner, then
   `effectivePermission(owner, docId)` per doc, explicit ids included; unreadable → skipped and
-  counted; the output folder is excluded from query results). The generation step is a
+  counted; the output folder is excluded from query results, and `maxSources` counts ELIGIBLE sources,
+  so the query keeps paging past prior outputs until the cap is filled or it runs out; an explicit id
+  outside the factory's vault is skipped). The generation step is a
   `FactoryGenerator` (`generator.ts`; `id`, `model: string | null`, `generate`); the only one shipped is
   the deterministic `builtin:assemble` (template placeholders `factory/date/week/instructions/
   source_count/sources/links/inputs.<key>`, approved-text excerpts, wikilinks); a generator naming a
-  model is refused by `assertEgressAllowed` (TODO S3c). **Review** (`review.ts`) is HTTP only:
+  model is refused by `assertEgressAllowed` (TODO S3c); an unknown generator id is 400
+  `unknown_generator` at publish. **Review** (`review.ts`) is HTTP only:
   `expectedRevision` must equal the draft's (409 `revision_conflict` + `currentRevision`); approve writes
   review + `notes` row (created through `canCreateIn` AS THE REVIEWER, who is `created_by`) + pending
   receipt in one transaction, then the body through the doc writer; a second approve is 409
-  `already_reviewed`; a crash before the body lands is finished by the worker's publication sweep
-  (writes only into a still-empty note). Who: MANAGE (create, recipes, pin, pause/resume) = org
-  owner/admin; REVIEW (review, eval cases, eval runs) = factory owner + org owner/admin; SUBMIT/VIEW =
-  any member who can read the output folder (plus, for an agent token, scope on it). Routes:
+  `already_reviewed`; a crash before the body lands is finished by the worker's publication sweep.
+  Both paths run `finishPublication`, which holds `pg_advisory_xact_lock` on the note id plus a row lock
+  on the receipt through the body read, the body write and `pending → published`, so two INSTANCES
+  cannot both write the body (the doc writer's own lock is per process); inside it the body is written
+  only into a still-empty note, and the sweep skips receipts younger than
+  `PUBLICATION_SWEEP_GRACE_SECONDS` (30). With `FACTORY_WORKER=off` on every instance nothing sweeps,
+  so a pending receipt stays pending. **Borrowed access is closed off**: a factory is owned by the
+  admin/owner who CREATES it (`ownerUserId` naming anyone else is 400 `invalid_owner`), and only the
+  factory owner may publish a recipe, pin or roll back (403 `not_factory_owner`), since those decide
+  what it reads as them. A draft's content (trace over HTTP and MCP `get_factory_request`) and an eval
+  run's output are returned only to a viewer who can read EVERY source behind them, else `content:
+  null` / `output: null` with `restricted: true`; approving needs the same (403 `sources_restricted`).
+  Who: CREATE + pause/resume = org owner/admin; RECIPES/PIN = the factory owner; REVIEW (review, eval
+  cases, eval runs) = factory owner + org owner/admin; SUBMIT/VIEW = any member who can read the output
+  folder (plus, for an agent token, scope on it). Anyone who may not view a factory gets 404 on every
+  `:id` route, including review and eval routes. Routes:
   `POST/GET /api/factories`, `GET /api/factories/:id`, `POST …/:id/recipes`, `…/:id/pin`,
   `…/:id/pause|resume`, `POST/GET …/:id/requests`, `GET …/:id/requests/:rid` (trace; sources the
   viewer cannot read keep id/revision/status only, `restricted`), `POST …/requests/:rid/reviews|cancel|
@@ -516,7 +531,8 @@ change in prod) · `BETTER_AUTH_URL` · `PORT` (3010) · `HOCUSPOCUS_PORT` (3011
 (600) · `COMPACTION_THRESHOLD` (50) · `CORS_ORIGINS` (optional) · `OPENAI_API_KEY` (optional) ·
 `EMAIL_FROM` + `SMTP_URL` | `RESEND_API_KEY` (optional; turns on password reset, sign-up verification
 and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Google OAuth) ·
-`FACTORY_WORKER` (`on`|`off`, default on) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
+`FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
+or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
 `FACTORY_MAX_ATTEMPTS` (3).
 
 ## Conventions & gotchas

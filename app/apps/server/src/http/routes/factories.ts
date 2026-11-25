@@ -29,19 +29,22 @@ import {
   type FactoryRow,
 } from "../../factory/store.js";
 import { pool } from "../../db/pool.js";
-import { GeneratorError } from "../../factory/generator.js";
+import { BUILTIN_GENERATORS, GeneratorError } from "../../factory/generator.js";
 import { getSession, type SessionInfo } from "../session.js";
 
 /**
  * Factories over HTTP (session-authenticated). Who may do what is in
- * src/factory/access.ts: MANAGE = org owner/admin, REVIEW = factory owner +
- * org owner/admin, SUBMIT/VIEW = any member who can read the output folder.
+ * src/factory/access.ts: CREATE = org owner/admin (who becomes the factory
+ * OWNER), CHANGE WHAT IT READS (recipes, pin, rollback) = the factory owner
+ * only, PAUSE/RESUME = org owner/admin, REVIEW = factory owner + org
+ * owner/admin, SUBMIT/VIEW = any member who can read the output folder.
+ * Anyone who may not view a factory gets 404 on every `:id` route.
  *
- *   POST /factories                                    create (manage) [+ first recipe]
+ *   POST /factories                                    create (manage; the caller is the owner) [+ first recipe]
  *   GET  /factories?vaultId=                           list (members; filtered to what they may view)
  *   GET  /factories/:id                                factory + recipes + pin history
- *   POST /factories/:id/recipes                        publish next version (manage)
- *   POST /factories/:id/pin            { version }     pin / roll back (manage; a new pin row)
+ *   POST /factories/:id/recipes                        publish next version (factory owner)
+ *   POST /factories/:id/pin            { version }     pin / roll back (factory owner; a new pin row)
  *   POST /factories/:id/pause | /resume                (manage)
  *   POST /factories/:id/requests       { inputs, idempotencyKey, via }   submit
  *   GET  /factories/:id/requests                       list with attempts
@@ -94,6 +97,21 @@ async function requireManager(userId: string, f: FactoryRow) {
   }
 }
 
+/**
+ * Recipes and pins decide what the factory READS, and it reads as its owner.
+ * So only the owner may change them: an admin who could re-point someone
+ * else's factory would read through that person's access.
+ */
+async function requireFactoryOwner(userId: string, f: FactoryRow) {
+  if (f.owner_user_id !== userId || !(await orgRole(f.organization_id, userId))) {
+    throw new FactoryError(
+      403,
+      "not_factory_owner",
+      "Only the factory's owner can change its recipe, because the factory reads with the owner's access",
+    );
+  }
+}
+
 async function requireViewer(userId: string, f: FactoryRow) {
   // A member who may not view gets the same 404 as a stranger: a factory's
   // existence is not something to confirm to someone who cannot use it.
@@ -108,11 +126,16 @@ function reqString(v: unknown, label: string, max: number): string {
 }
 
 function recipeInput(b: Record<string, unknown>, vaultId: string) {
+  const generator = b.generator === undefined ? undefined : reqString(b.generator, "generator", 100);
+  // Refused at PUBLISH, like an invalid selector, so a pinned version can run.
+  if (generator !== undefined && !BUILTIN_GENERATORS.some((g) => g.id === generator)) {
+    throw new FactoryError(400, "unknown_generator", `Unknown generator: ${generator}`);
+  }
   return {
     instructions: reqString(b.instructions, "instructions", 20_000),
     outputTemplate: reqString(b.outputTemplate, "outputTemplate", 50_000),
     sourceSelector: parseSourceSelector(b.sourceSelector, vaultId),
-    generator: b.generator === undefined ? undefined : reqString(b.generator, "generator", 100),
+    generator,
   };
 }
 
@@ -137,10 +160,16 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       if (!(await isManager(s.userId, org))) {
         throw new FactoryError(403, "not_manager", "Only a vault owner or admin can create factories");
       }
-      const ownerUserId = b.ownerUserId === undefined ? s.userId : reqString(b.ownerUserId, "ownerUserId", 256);
-      if (!(await orgRole(org, ownerUserId))) {
-        throw new FactoryError(400, "invalid_owner", "The factory owner must be a member of this vault");
+      // The factory reads as its owner, so the owner is always the person who
+      // creates it: naming someone else would borrow their access.
+      if (b.ownerUserId !== undefined && b.ownerUserId !== s.userId) {
+        throw new FactoryError(
+          400,
+          "invalid_owner",
+          "A factory is owned by the person who creates it (ownerUserId must be you or left out)",
+        );
       }
+      const ownerUserId = s.userId;
       if (b.recipe !== undefined && (!b.recipe || typeof b.recipe !== "object" || Array.isArray(b.recipe))) {
         throw new FactoryError(400, "invalid_request", "recipe must be an object");
       }
@@ -179,6 +208,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
           canSubmit: await canSubmit(s.userId, f),
           canReview: await isReviewer(s.userId, f),
           canManage: await isManager(s.userId, f.organization_id),
+          canEditRecipe: f.owner_user_id === s.userId,
         });
       }
       return c.json({ factories: out });
@@ -202,7 +232,8 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
     "/factories/:id/recipes",
     wrap(async (c, s) => {
       const f = await requireFactory(param(c, "id"));
-      await requireManager(s.userId, f);
+      await requireViewer(s.userId, f);
+      await requireFactoryOwner(s.userId, f);
       const b = await body(c);
       const out = await publishRecipe({
         factoryId: f.id,
@@ -218,7 +249,8 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
     "/factories/:id/pin",
     wrap(async (c, s) => {
       const f = await requireFactory(param(c, "id"));
-      await requireManager(s.userId, f);
+      await requireViewer(s.userId, f);
+      await requireFactoryOwner(s.userId, f);
       const b = await body(c);
       if (!Number.isInteger(b.version)) throw new FactoryError(400, "invalid_request", "version must be an integer");
       return c.json(await pinRecipe({ factoryId: f.id, version: b.version as number, userId: s.userId }));
@@ -233,6 +265,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       `/factories/:id/${path}`,
       wrap(async (c, s) => {
         const f = await requireFactory(param(c, "id"));
+        await requireViewer(s.userId, f);
         await requireManager(s.userId, f);
         const updated = await setFactoryStatus(f.id, status);
         return c.json({ factory: factoryView(updated, await pinnedVersion(f.id)) });
@@ -288,6 +321,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
   r.post(
     "/factories/:id/requests/:rid/reviews",
     wrap(async (c, s) => {
+      await requireViewer(s.userId, await requireFactory(param(c, "id")));
       const b = await body(c);
       const out = await reviewRequest(reviewDeps, {
         factoryId: param(c, "id"),
@@ -322,6 +356,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
   r.post(
     "/factories/:id/requests/:rid/eval-case",
     wrap(async (c, s) => {
+      await requireViewer(s.userId, await requireFactory(param(c, "id")));
       const b = await body(c);
       const out = await saveEvalCase({
         factoryId: param(c, "id"),
@@ -338,6 +373,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
     "/factories/:id/eval-cases",
     wrap(async (c, s) => {
       const f = await requireFactory(param(c, "id"));
+      await requireViewer(s.userId, f);
       if (!(await isReviewer(s.userId, f))) {
         throw new FactoryError(403, "not_reviewer", "Only the factory owner or a vault owner/admin can do this");
       }
@@ -348,6 +384,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
   r.post(
     "/factories/:id/recipes/:version/eval-runs",
     wrap(async (c, s) => {
+      await requireViewer(s.userId, await requireFactory(param(c, "id")));
       const version = Number(param(c, "version"));
       if (!Number.isInteger(version)) throw new FactoryError(400, "invalid_request", "version must be an integer");
       const out = await runEvalCases({

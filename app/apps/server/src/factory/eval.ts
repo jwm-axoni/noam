@@ -9,7 +9,7 @@ import {
   type FactoryGenerator,
 } from "./generator.js";
 import { readFactorySources } from "./sources.js";
-import { FactoryError, getRecipe, requireFactory, type FactoryRow } from "./store.js";
+import { canReadAllSources, FactoryError, getRecipe, requireFactory, type FactoryRow } from "./store.js";
 
 /**
  * Evaluation cases: a rejected draft turned into a test for the next recipe.
@@ -21,6 +21,12 @@ import { FactoryError, getRecipe, requireFactory, type FactoryRow } from "./stor
  * request, no draft, no note — and every expectation is checked. The run and
  * its per-case results are stored, so "v3 passes the case v2 failed" is a
  * record, not a recollection.
+ *
+ * The sources are read as the factory OWNER, so a run's OUTPUT is returned only
+ * to a caller who can read every source behind that case's output; otherwise
+ * `output: null, restricted: true` (the pass/fail, the failures and the source
+ * ids and revisions are still reported). The saved rejected output is never
+ * returned by any route.
  */
 
 export interface EvalExpectations {
@@ -242,7 +248,8 @@ export async function runEvalCases(input: {
     passed: boolean;
     failures: Array<{ check: string; detail: string }>;
     outputRevision: string;
-    output: string;
+    output: string | null;
+    restricted: boolean;
     sources: Array<{ docId: string; revision: string }>;
   }> = [];
   for (const c of cases) {
@@ -261,12 +268,17 @@ export async function runEvalCases(input: {
       requestedAt: new Date(c.created_at),
     });
     const failures = checkExpectations(c.expected, output, c.rejected_revision, sources.length);
+    const readable = await canReadAllSources(
+      input.userId,
+      sources.map((s) => s.docId),
+    );
     results.push({
       caseId: c.id,
       passed: failures.length === 0,
       failures,
       outputRevision: revisionOf(output),
-      output,
+      output: readable ? output : null,
+      restricted: !readable,
       sources: sources.map((s) => ({ docId: s.docId, revision: s.revision })),
     });
   }

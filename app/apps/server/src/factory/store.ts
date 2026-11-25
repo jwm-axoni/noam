@@ -339,8 +339,9 @@ function sameInputs(a: Record<string, string>, b: Record<string, string>): boole
 /**
  * Enqueue a request. With an `idempotencyKey`, a retried submit returns the
  * request the first one created (`created: false`) and enqueues nothing; the
- * unique index on (factory_id, idempotency_key) makes that hold under a race
- * too. Reusing a key with DIFFERENT inputs is refused (409), never silently
+ * unique index on (factory_id, submitted_by, idempotency_key) makes that hold
+ * under a race too. The key is per SUBMITTER: another member using the same key
+ * gets a request of their own, never a view of someone else's. Reusing a key with DIFFERENT inputs is refused (409), never silently
  * answered with a request for something else.
  *
  * A paused factory still accepts requests: they wait in the queue.
@@ -364,14 +365,14 @@ export async function submitRequest(input: {
     `INSERT INTO factory_requests
        (id, factory_id, submitted_by, submitted_via, inputs, idempotency_key, max_attempts)
      VALUES ($1, $2, $3, $4, $5, $6, $7)
-     ON CONFLICT (factory_id, idempotency_key) DO NOTHING
+     ON CONFLICT (factory_id, submitted_by, idempotency_key) DO NOTHING
      RETURNING *`,
     [randomUUID(), input.factory.id, input.userId, input.via, JSON.stringify(inputs), key, config.factoryMaxAttempts],
   );
   if (rows[0]) return { request: rows[0], created: true };
   const { rows: existing } = await pool.query<RequestRow>(
-    "SELECT * FROM factory_requests WHERE factory_id = $1 AND idempotency_key = $2",
-    [input.factory.id, key],
+    "SELECT * FROM factory_requests WHERE factory_id = $1 AND submitted_by = $2 AND idempotency_key = $3",
+    [input.factory.id, input.userId, key],
   );
   const prior = existing[0];
   if (!prior) throw new Error("idempotent submit: conflicting row vanished");
@@ -548,6 +549,12 @@ interface SourceRow {
  * `docPermission` is the VIEWER's access: a source they cannot read keeps its
  * id, revision and approval status (that is the trace) but not its title or
  * path, and is marked `restricted`.
+ *
+ * The DRAFT is gated the same way, as a whole: it was built from the owner's
+ * reads, so its content is returned only to a viewer who can read EVERY source
+ * behind it. Anyone else gets the draft's revision and metadata with
+ * `content: null, restricted: true` (approving is refused for them as well,
+ * see review.ts).
  */
 export async function requestTrace(
   request: RequestRow,
@@ -618,6 +625,15 @@ export async function requestTrace(
   const draftAttempt = draft ? attempts.find((a) => a.id === draft.attempt_id) : undefined;
   const lastAttempt = attempts.at(-1);
   const traced = draftAttempt ?? lastAttempt;
+  let draftReadable = true;
+  if (draft) {
+    for (const s of sourceRows) {
+      if (s.attempt_id === draft.attempt_id && !(await visible(s.doc_id))) {
+        draftReadable = false;
+        break;
+      }
+    }
+  }
 
   return {
     request: requestView(request),
@@ -630,7 +646,8 @@ export async function requestTrace(
           recipeVersion: draft.recipe_version,
           generator: draft.generator,
           revision: draft.revision,
-          content: draft.content,
+          content: draftReadable ? draft.content : null,
+          restricted: !draftReadable,
           createdAt: iso(draft.created_at),
         }
       : null,
@@ -657,6 +674,21 @@ export async function requestTrace(
         }
       : null,
   };
+}
+
+/**
+ * Can `userId` read every one of `docIds`? The gate for anything derived from
+ * a factory's reads (a draft, an eval output) and for approving a draft.
+ */
+export async function canReadAllSources(
+  userId: string,
+  docIds: Iterable<string>,
+  docPermission: (docId: string) => Promise<Permission> = (d) => effectivePermission(userId, d),
+): Promise<boolean> {
+  for (const id of new Set(docIds)) {
+    if ((await docPermission(id)) === "none") return false;
+  }
+  return true;
 }
 
 /** Viewer access for the trace over HTTP (a session: the user's own permission). */

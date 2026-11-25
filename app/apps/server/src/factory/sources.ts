@@ -53,40 +53,19 @@ export async function readFactorySources(params: {
   if (!owner) throw new SourceReadError("This factory has no owner, so it cannot read anything");
   const cap = Math.min(params.selector.maxSources ?? MAX_FACTORY_SOURCES, MAX_FACTORY_SOURCES);
 
-  const ordered: string[] = [];
-  const seen = new Set<string>();
-  const queried = new Set<string>();
-  for (const id of params.selector.docIds ?? []) {
-    if (!seen.has(id)) {
-      seen.add(id);
-      ordered.push(id);
-    }
-  }
-  if (params.selector.query) {
-    const run = createKnowledgeQuery({ actorId: owner, vaultId: params.vaultId });
-    let cursor: string | undefined;
-    do {
-      const remaining = cap - ordered.length;
-      if (remaining <= 0) break;
-      const page = await run({
-        ...params.selector.query,
-        page: { limit: Math.min(50, Math.max(remaining, 1)), ...(cursor ? { cursor } : {}) },
-      });
-      for (const item of page.items) {
-        if (seen.has(item.docId)) continue;
-        seen.add(item.docId);
-        ordered.push(item.docId);
-        queried.add(item.docId);
-      }
-      cursor = page.nextCursor ?? undefined;
-    } while (cursor);
-  }
-
   const outputPrefix = params.outputFolderPath ? `${params.outputFolderPath.toLowerCase()}/` : null;
   const sources: FactorySourceDoc[] = [];
+  const seen = new Set<string>();
   let skipped = 0;
-  for (const docId of ordered) {
-    if (sources.length >= cap) break;
+
+  /**
+   * Read one candidate if it is eligible. The cap counts SOURCES READ, never
+   * candidates: an excluded or unreadable candidate does not use up a slot, so
+   * the caller keeps going until the cap is filled or the candidates run out.
+   */
+  async function consider(docId: string, fromQuery: boolean): Promise<void> {
+    if (seen.has(docId)) return;
+    seen.add(docId);
     const { rows } = await pool.query<NoteRow>(
       `SELECT id, rel_path, title FROM notes
         WHERE id = $1 AND vault_id = $2 AND deleted_at IS NULL`,
@@ -95,14 +74,14 @@ export async function readFactorySources(params: {
     const note = rows[0];
     if (!note) {
       skipped++;
-      continue;
+      return;
     }
-    if (queried.has(docId) && outputPrefix && note.rel_path.toLowerCase().startsWith(outputPrefix)) {
-      continue; // the factory's own past output is not a source for its next run
+    if (fromQuery && outputPrefix && note.rel_path.toLowerCase().startsWith(outputPrefix)) {
+      return; // the factory's own past output is not a source for its next run
     }
-    if ((await effectivePermission(owner, docId)) === "none") {
+    if ((await effectivePermission(owner!, docId)) === "none") {
       skipped++;
-      continue;
+      return;
     }
     const live = await params.docWriter.readContent(params.vaultId, docId);
     const revision = revisionOf(live);
@@ -118,5 +97,29 @@ export async function readFactorySources(params: {
       text: approval ? approval.content : live,
     });
   }
+
+  for (const id of params.selector.docIds ?? []) {
+    if (sources.length >= cap) break;
+    await consider(id, false);
+  }
+  if (params.selector.query && sources.length < cap) {
+    const run = createKnowledgeQuery({ actorId: owner, vaultId: params.vaultId });
+    let cursor: string | undefined;
+    // Page until the cap is filled with ELIGIBLE sources or the query is
+    // exhausted: prior outputs under the output folder are dropped here, so
+    // capping the candidate list first would let them crowd out real sources.
+    do {
+      const page = await run({
+        ...params.selector.query,
+        page: { limit: 50, ...(cursor ? { cursor } : {}) },
+      });
+      for (const item of page.items) {
+        if (sources.length >= cap) break;
+        await consider(item.docId, true);
+      }
+      cursor = page.nextCursor ?? undefined;
+    } while (cursor && sources.length < cap);
+  }
+
   return { sources, skipped };
 }
