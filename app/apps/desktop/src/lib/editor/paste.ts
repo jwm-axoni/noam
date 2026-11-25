@@ -22,6 +22,47 @@ import { htmlClipboardToMarkdown } from "./htmlToMarkdown";
 /** Persist image bytes and return the markdown `src` to embed (e.g. `/attachments/ab12.png`). */
 export type SaveAttachment = (bytes: Uint8Array, ext: string) => Promise<string>;
 
+/**
+ * Store a web image (by its http(s) URL) in the vault and return the markdown
+ * `src` to embed instead. Rejects when it cannot (private address, not an
+ * image, too large, offline); the pasted remote link then stays as it is.
+ */
+export type ImportImage = (url: string) => Promise<string>;
+
+/** At most this many distinct web images are stored per paste. */
+export const MAX_IMPORTED_IMAGES_PER_PASTE = 10;
+
+const MD_REMOTE_IMAGE_RE = /!\[[^\]\n]*\]\((https?:\/\/[^\s)]+)\)/g;
+
+/** The distinct http(s) image URLs a pasted Markdown string embeds, in order. */
+export function remoteImageUrls(md: string): string[] {
+  const out: string[] = [];
+  for (const m of md.matchAll(MD_REMOTE_IMAGE_RE)) {
+    if (!out.includes(m[1])) out.push(m[1]);
+  }
+  return out;
+}
+
+/**
+ * The edits that point every `![…](url)` inside `text` (which starts at doc
+ * offset `base`) at `src` instead. Only image embeds are touched: a plain
+ * `[link](url)` to the same address stays a link to the page.
+ */
+export function imageSrcChanges(
+  text: string,
+  base: number,
+  url: string,
+  src: string,
+): Array<{ from: number; to: number; insert: string }> {
+  const changes: Array<{ from: number; to: number; insert: string }> = [];
+  for (const m of text.matchAll(MD_REMOTE_IMAGE_RE)) {
+    if (m[1] !== url || m.index === undefined) continue;
+    const at = base + m.index + m[0].length - 1 - url.length;
+    changes.push({ from: at, to: at + url.length, insert: src });
+  }
+  return changes;
+}
+
 const URL_RE = /^(https?:\/\/|mailto:)\S+$/i;
 
 /**
@@ -200,10 +241,19 @@ class PasteLifetime {
   /** After the fallback inserted, a late browser paste for the same keypress
    *  is dropped until this time. */
   swallowUntil = 0;
+  /** Pasted ranges whose web images are still being stored, kept mapped
+   *  through every later edit so the swap lands on the pasted text only. */
+  importing = new Set<{ from: number; to: number }>();
 
   update(update: ViewUpdate) {
     if (update.startState.readOnly !== update.state.readOnly) {
       this.editabilityEpoch++;
+    }
+    if (update.docChanged) {
+      for (const r of this.importing) {
+        r.from = update.changes.mapPos(r.from, 1);
+        r.to = Math.max(r.from, update.changes.mapPos(r.to, -1));
+      }
     }
   }
 
@@ -211,6 +261,45 @@ class PasteLifetime {
     this.alive = false;
     if (this.plainFallback) clearTimeout(this.plainFallback);
   }
+}
+
+/**
+ * Store the web images a converted paste embeds (at most
+ * {@link MAX_IMPORTED_IMAGES_PER_PASTE}) and point each embed at the stored
+ * copy. Each one lands on its own when it is ready; one that fails keeps its
+ * remote link. Like {@link embedImage}, nothing lands once the view is gone or
+ * has crossed a read-only boundary since the paste.
+ */
+function importPastedImages(
+  view: EditorView,
+  range: { from: number; to: number },
+  urls: string[],
+  importImage: ImportImage,
+  lifetimePlugin: ViewPlugin<PasteLifetime>,
+  lifetime: PasteLifetime,
+) {
+  const epoch = lifetime.editabilityEpoch;
+  lifetime.importing.add(range);
+  const jobs = urls.slice(0, MAX_IMPORTED_IMAGES_PER_PASTE).map(async (url) => {
+    let src: string;
+    try {
+      src = await importImage(url);
+    } catch {
+      return; // keep the remote link
+    }
+    if (
+      !lifetime.alive ||
+      view.plugin(lifetimePlugin) !== lifetime ||
+      lifetime.editabilityEpoch !== epoch ||
+      view.state.readOnly ||
+      !src
+    ) {
+      return;
+    }
+    const changes = imageSrcChanges(view.state.sliceDoc(range.from, range.to), range.from, url, src);
+    if (changes.length) view.dispatch({ changes, userEvent: "input.paste" });
+  });
+  void Promise.allSettled(jobs).then(() => lifetime.importing.delete(range));
 }
 
 /** Save an image File and insert its embed at the current selection. */
@@ -272,7 +361,7 @@ const PLAIN_PASTE_WINDOW_MS = 400;
  *  webview), read the clipboard ourselves after this long. */
 const PLAIN_PASTE_FALLBACK_MS = 80;
 
-export function smartPaste(save: SaveAttachment | undefined) {
+export function smartPaste(save: SaveAttachment | undefined, importImage?: ImportImage) {
   const lifetimePlugin = ViewPlugin.fromClass(PasteLifetime);
   const handlers = EditorView.domEventHandlers({
     keydown(event, view) {
@@ -421,9 +510,15 @@ export function smartPaste(save: SaveAttachment | undefined) {
         const md = htmlClipboardToMarkdown(html);
         if (md && md !== text) {
           event.preventDefault();
+          const from = view.state.selection.main.from;
           view.dispatch(view.state.replaceSelection(md), {
             userEvent: "input.paste",
           });
+          // Web images in the paste → stored in the vault, not hotlinked.
+          const urls = importImage ? remoteImageUrls(md) : [];
+          if (urls.length && lifetime) {
+            importPastedImages(view, { from, to: from + md.length }, urls, importImage!, lifetimePlugin, lifetime);
+          }
           return true;
         }
       }

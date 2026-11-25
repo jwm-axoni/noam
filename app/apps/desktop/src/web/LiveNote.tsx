@@ -18,7 +18,7 @@ import type { DocSync } from "../lib/sync/syncManager";
 import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
 import { refreshRelatedRecords, type RelatedQuery } from "../lib/editor/relatedRecords";
-import { uploadWebAttachment, WebAssetIndex } from "./blobAssets";
+import { importWebImage, uploadWebAttachment, WebAssetIndex } from "./blobAssets";
 import { DocCacheBinding, docCacheKey, type DocCacheBackend } from "./docCache";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
 import {
@@ -300,6 +300,8 @@ export function LiveNote({
           // Paste / drop an image: the desktop's paste path, uploading to the
           // vault's blob store instead of writing to disk.
           saveAttachment: (bytes, ext) => uploadWebAttachment(api, vaultId, bytes, ext),
+          // Web images in a pasted page: stored in the vault, not hotlinked.
+          importImage: (url) => importWebImage(api, vaultId, url),
           viewMode: { mode: "live", compartment: presentation },
           extraExtensions: [
             yCollab(text, awareness, { undoManager: undo }),

@@ -2209,6 +2209,32 @@ export class ApiClient {
   }
 
   /** Upload raw bytes as a vault attachment; server dedupes by sha256. */
+  /**
+   * Have the server fetch a web image (`POST /api/vaults/:id/blobs/import-url`)
+   * and store it like an upload. The server refuses private addresses,
+   * non-images and anything over its cap; errors carry the server's `code`.
+   */
+  async importBlobFromUrl(input: { vaultId: string; url: string }): Promise<BlobMeta> {
+    const headers = this.baseHeaders();
+    headers["Content-Type"] = "application/json";
+    const res = await this.fetchImpl(
+      `${this.baseUrl}/api/vaults/${encodeURIComponent(input.vaultId)}/blobs/import-url`,
+      { method: "POST", headers, body: JSON.stringify({ url: input.url }) },
+    );
+    const text = await res.text();
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = (text ? JSON.parse(text) : {}) as Record<string, unknown>;
+    } catch {
+      /* a non-JSON error page: fall back to the status */
+    }
+    if (!res.ok) {
+      const msg = typeof parsed.error === "string" ? parsed.error : `HTTP ${res.status}`;
+      throw new ApiError(res.status, msg, parsed);
+    }
+    return parsed as unknown as BlobMeta;
+  }
+
   async uploadBlob(input: {
     vaultId: string;
     relPath: string;

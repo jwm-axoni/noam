@@ -16,6 +16,7 @@ import {
   indexBlobs,
   resolveWebAsset,
   uploadWebAttachment,
+  importWebImage,
 } from "../blobAssets";
 
 vi.mock("../../lib/ipc", () => ({ writeBinaryFile: vi.fn() }));
@@ -240,5 +241,34 @@ describe("paste upload on the web", () => {
       new Response(JSON.stringify({ error: "This vault is read-only for you" }), { status: 403 })) as unknown as typeof fetch;
     const api = new ApiClient({ baseUrl: "https://notes.example.com", cookieSession: true, fetchImpl });
     await expect(uploadWebAttachment(api, "v", Uint8Array.of(9), "png")).rejects.toMatchObject({ status: 403 });
+  });
+});
+
+describe("pasted web images on the web", () => {
+  it("asks the server to import the URL and embeds the stored path", async () => {
+    const calls: Array<{ url: string; init: RequestInit }> = [];
+    const fetchImpl = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify(meta("img-1", "attachments/0123456789abcdef.png")), { status: 201 });
+    }) as unknown as typeof fetch;
+    const api = new ApiClient({ baseUrl: "https://notes.example.com", cookieSession: true, fetchImpl });
+    expect(await importWebImage(api, "vault-1", "https://cdn.example/a.png")).toBe("/attachments/0123456789abcdef.png");
+    expect(calls[0].url).toBe("https://notes.example.com/api/vaults/vault-1/blobs/import-url");
+    expect(calls[0].init.method).toBe("POST");
+    expect(JSON.parse(String(calls[0].init.body))).toEqual({ url: "https://cdn.example/a.png" });
+  });
+
+  it("throws on a refusal, so the paste keeps its remote link", async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify({ error: "private", code: "private_address" }), { status: 400 })) as unknown as typeof fetch;
+    const api = new ApiClient({ baseUrl: "https://notes.example.com", cookieSession: true, fetchImpl });
+    await expect(importWebImage(api, "v", "http://10.0.0.1/a.png")).rejects.toMatchObject({ status: 400 });
+  });
+
+  it("refuses a stored path outside attachments/", async () => {
+    const fetchImpl = (async () =>
+      new Response(JSON.stringify(meta("x", "../etc/passwd")), { status: 201 })) as unknown as typeof fetch;
+    const api = new ApiClient({ baseUrl: "https://notes.example.com", cookieSession: true, fetchImpl });
+    await expect(importWebImage(api, "v", "https://cdn.example/a.png")).rejects.toThrow();
   });
 });
