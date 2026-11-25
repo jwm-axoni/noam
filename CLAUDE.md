@@ -525,9 +525,12 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `mcp/service.ts`: the named `folderId`/`parentId` and every existing folder along the requested path),
   so path resolution never echoes a managed path or says which managed subfolders exist; approval,
   read and `managed_taint` refusals are all bare `{ error, reason }` (ids go to the audit row only). **Run taint** (`egress_taint`): any MCP credential that reads, searches,
-  queries, lists (`list_notes`, `list_folders`, a resolved `list_blocks` embed) or writes managed
-  content taints its run key (the token id; `service:<identity id>` for every
-  `svc_` token of one identity; `user:<id>` for OAuth) for `EGRESS_RUN_WINDOW_MINUTES` after the last
+  queries or writes managed content taints its run key; managed METADATA a call returns (`list_notes`,
+  `list_folders`, a resolved `list_blocks` embed, a `create_folder` adoption) taints `svc_` tokens
+  only (`mcpRecordListed`/`mcpRecordReturnedFolders`), so a person's assistant can list then write.
+  A taint survives deletion of its managed folder (`liveTaint` keeps rows whose folder is gone, and
+  they allow no write anywhere), and `planFolderMove` refuses a `name` that is not one segment. Run keys (the token id; `service:<identity id>` for every
+  `svc_` token of one identity; `user:<id>` for OAuth) stay tainted for `EGRESS_RUN_WINDOW_MINUTES` after the last
   touch; meanwhile every MCP write must land inside EVERY tainted space (`managed_taint`), and that
   includes every `move_note`/`move_folder`, a rename or retitle in place too (destination = the
   resulting location; a folder renamed in place is judged at itself). `GET /api/orgs/:orgId/activity` (owner/admin)

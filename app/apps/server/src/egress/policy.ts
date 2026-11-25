@@ -541,12 +541,21 @@ async function touchTaint(auth: McpAuth, roots: string[], db: Queryable): Promis
   }
 }
 
-/** The managed spaces this credential's current run has touched (still managed). */
+/**
+ * The managed spaces this credential's current run has touched: those still
+ * managed, AND those whose folder no longer exists. Deleting a managed folder
+ * cascades its `managed_folders` row away, but what was read from it is still
+ * in the run: such a taint stays live for its window, and since no write can
+ * land inside a folder that is gone, it allows no write outside it at all.
+ * (Unmarking a folder that still exists does drop its taint.)
+ */
 export async function liveTaint(auth: McpAuth, db: Queryable = defaultPool): Promise<string[]> {
   const { rows } = await db.query<{ managed_folder_id: string }>(
     `SELECT t.managed_folder_id FROM egress_taint t
-       JOIN managed_folders m ON m.folder_id = t.managed_folder_id
-      WHERE t.run_key = $1 AND t.last_at > now() - make_interval(mins => $2)`,
+       LEFT JOIN managed_folders m ON m.folder_id = t.managed_folder_id
+       LEFT JOIN folders f ON f.id = t.managed_folder_id
+      WHERE t.run_key = $1 AND t.last_at > now() - make_interval(mins => $2)
+        AND (m.folder_id IS NOT NULL OR f.id IS NULL)`,
     [runKey(auth), config.egressRunWindowMinutes],
   );
   return rows.map((r) => r.managed_folder_id);
@@ -887,9 +896,29 @@ export async function mcpRecordReturned(
 }
 
 /**
- * {@link mcpRecordReturned} for FOLDERS a listing returned (`list_folders`):
- * a managed folder's name and path are managed content, so returning one (or
- * a folder inside one) is an allowed egress that taints the run.
+ * Record managed METADATA a listing returned (`list_notes`, a resolved
+ * `list_blocks` embed): ids, titles and paths, not text. It taints a SERVICE
+ * token's run only. A user or agent `mcp_` token (and OAuth) acts for a person
+ * who already sees those names in the sidebar, and tainting them on a listing
+ * locked an ordinary assistant out of every write after one vault-wide list
+ * (with two managed spaces, out of all writes). Reads, search and query still
+ * taint every kind ({@link mcpRecordReturned}).
+ */
+export async function mcpRecordListed(
+  auth: McpAuth,
+  docIds: string[],
+  tool: string,
+  db: Queryable = defaultPool,
+): Promise<void> {
+  if (auth.kind !== "service") return;
+  await mcpRecordReturned(auth, docIds, tool, db);
+}
+
+/**
+ * {@link mcpRecordListed} for FOLDERS a call returned (`list_folders`, a
+ * `create_folder` that adopted an existing folder): a managed folder's name
+ * and path are managed metadata, so returning one (or a folder inside one) to
+ * a SERVICE token is an allowed egress that taints its run. Other kinds pass.
  */
 export async function mcpRecordReturnedFolders(
   auth: McpAuth,
@@ -898,6 +927,7 @@ export async function mcpRecordReturnedFolders(
   tool: string,
   db: Queryable = defaultPool,
 ): Promise<void> {
+  if (auth.kind !== "service") return;
   if (folderIds.length === 0) return;
   const rootsOf = await managedRootsOfFolders(vaultId, folderIds, db);
   if (rootsOf.size === 0) return;

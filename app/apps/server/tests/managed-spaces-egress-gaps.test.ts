@@ -764,3 +764,111 @@ describe("S3c fix round 3", () => {
     expect(t.data).toEqual(bare("tool_not_approved"));
   });
 });
+
+describe("S3c fix round 4", () => {
+  beforeEach(async () => {
+    await resetDb();
+    rec.reset();
+  });
+
+  const bare = (reason = "model_not_approved") => ({ error: "egress_blocked", reason });
+
+  it("listings taint service tokens only: a user token lists two managed spaces, then writes in Sales", async () => {
+    const f = await base();
+    await manageHr(f);
+    // A second managed space the HR member can also edit, and Sales too.
+    const legal = await seedFolder(f.vault, null, "Legal", "Legal");
+    await seedGroupShare(f.org, "folder", legal, f.hr, "edit");
+    await seedGroupShare(f.org, "folder", f.salesFolder, f.hr, "edit");
+    const contract = await seedNote(f.vault, legal, "Legal/Contract.md");
+    await persistBody(contract, "# Contract\n");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${legal}`, {})).status).toBe(200);
+    await persistBody(f.salesNote, "# Pipeline\n\n![[HR/Policy]]\n");
+
+    const user = (await createMcpToken({ userId: f.hrMember.userId, organizationId: f.org }, "assistant")).token;
+    const listed = await mcp(user, "list_notes", { vaultId: f.vault });
+    expect(listed.data.results.map((n: any) => n.docId)).toEqual(expect.arrayContaining([f.hrNote, contract]));
+    expect(JSON.stringify((await mcp(user, "list_folders", { vaultId: f.vault })).data)).toContain(legal);
+    expect(JSON.stringify((await mcp(user, "list_blocks", { docId: f.salesNote })).data)).toContain(f.hrNote);
+    const created = await mcp(user, "create_note", { vaultId: f.vault, relPath: "Sales/standup.md" });
+    expect(created.isError, created.text).toBe(false);
+    const appended = await mcp(user, "append_note", { docId: f.salesNote, text: "\nmore\n" });
+    expect(appended.isError, appended.text).toBe(false);
+
+    // A service token is still tainted by the same listing.
+    const bot = await hrBot(f);
+    expect((await mcp(bot.token, "list_notes", { vaultId: f.vault })).isError).toBe(false);
+    const w = await mcp(bot.token, "create_note", { vaultId: f.vault, relPath: "Sales/x.md" });
+    expect(w.data).toEqual(bare("managed_taint"));
+  });
+
+  it("a non-ASCII managed folder: an existing and a missing subpath answer identically", async () => {
+    const f = await base();
+    await manageHr(f);
+    const ik = await seedFolder(f.vault, null, "İK", "İK");
+    await seedFolder(f.vault, ik, "Comp", "İK/Comp");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${ik}`, {})).status).toBe(200);
+    const bot = await hrBot(f, "unapproved-model");
+    const pairs: [string, Record<string, unknown>, Record<string, unknown>][] = [
+      ["create_note", { vaultId: f.vault, relPath: "İK/Comp/x.md" }, { vaultId: f.vault, relPath: "İK/Nope/x.md" }],
+      ["create_folder", { vaultId: f.vault, name: "x", path: "İK/Comp/x" }, { vaultId: f.vault, name: "x", path: "İK/Nope/x" }],
+      ["move_note", { docId: f.salesNote, relPath: "İK/Comp/x.md" }, { docId: f.salesNote, relPath: "İK/Nope/x.md" }],
+    ];
+    for (const [tool, a, b] of pairs) {
+      const hit = await mcp(bot.token, tool, a);
+      const miss = await mcp(bot.token, tool, b);
+      expect(hit.data, `${tool} existing`).toEqual(bare());
+      expect(miss.text, `${tool}: existing vs missing`).toBe(hit.text);
+      expect(JSON.stringify(miss.data)).toBe(JSON.stringify(hit.data));
+    }
+  });
+
+  it("a folder name with a slash, or empty, '.' or '..', is refused over HTTP and MCP", async () => {
+    const f = await base();
+    const user = (await createMcpToken({ userId: f.salesMember.userId, organizationId: f.org }, "sales run")).token;
+    for (const name of ["HR/Nope 2027", "HR\\Nope", "", ".", ".."]) {
+      const http = await req(f.salesMember, "PATCH", `/api/folders/${f.salesFolder}`, { name });
+      expect(http.status, `HTTP ${JSON.stringify(name)}`).toBe(400);
+      const r = await mcp(user, "move_folder", { folderId: f.salesFolder, name });
+      expect(r.isError, `MCP ${JSON.stringify(name)}`).toBe(true);
+      expect(r.text).toContain("one path segment");
+    }
+    const { rows } = await pool.query("SELECT path, name, parent_id FROM folders WHERE id = $1", [f.salesFolder]);
+    expect(rows[0]).toEqual({ path: "Sales", name: "Sales", parent_id: null });
+    const { rows: notes } = await pool.query("SELECT rel_path FROM notes WHERE id = $1", [f.salesNote]);
+    expect(notes[0].rel_path).toBe("Sales/Pipeline.md");
+    // Control: a plain rename still works.
+    const ok = await mcp(user, "move_folder", { folderId: f.salesFolder, name: "Sales 2" });
+    expect(ok.isError, ok.text).toBe(false);
+  });
+
+  it("deleting the managed folder it read does not lift the taint", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f);
+    expect((await mcp(bot.token, "read_note", { docId: f.hrNote })).isError).toBe(false);
+    const del = await mcp(bot.token, "delete_folder", { folderId: f.hrFolder, recursive: true });
+    expect(del.isError, del.text).toBe(false);
+    const { rows } = await pool.query("SELECT 1 FROM managed_folders WHERE folder_id = $1", [f.hrFolder]);
+    expect(rows).toHaveLength(0);
+    const w = await mcp(bot.token, "create_note", { vaultId: f.vault, relPath: "Sales/x.md" });
+    expect(w.isError).toBe(true);
+    expect(w.data).toEqual(bare("managed_taint"));
+  });
+
+  it("an approved token that adopts an existing managed folder is tainted by it", async () => {
+    const f = await base();
+    await manageHr(f);
+    const deals = await seedFolder(f.vault, f.salesFolder, "Deals", "Sales/Deals");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${deals}`, {})).status).toBe(200);
+    const bot = await hrBot(f);
+    const adopted = await mcp(bot.token, "create_folder", { vaultId: f.vault, name: "deals", path: "Sales/deals" });
+    expect(adopted.isError, adopted.text).toBe(false);
+    expect(adopted.data).toMatchObject({ folderId: deals, path: "Sales/Deals", adopted: true });
+    const w = await mcp(bot.token, "create_note", { vaultId: f.vault, relPath: "Sales/x.md" });
+    expect(w.data).toEqual(bare("managed_taint"));
+    // Control: a write inside the adopted space is still allowed.
+    const inside = await mcp(bot.token, "create_note", { vaultId: f.vault, relPath: "Sales/Deals/y.md" });
+    expect(inside.isError, inside.text).toBe(false);
+  });
+});

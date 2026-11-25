@@ -56,6 +56,7 @@ import {
   mcpReadEgress,
   mcpServiceApprovalCheck,
   mcpRecordReturned,
+  mcpRecordListed,
   mcpRecordReturnedFolders,
   mcpWithheldDocs,
   mcpWriteCheck,
@@ -187,10 +188,14 @@ async function servicePlacementCheck(
   }
   if (typeof target.path === "string") {
     const prefixes: string[] = [];
-    for (let dir = dirname(target.path); dir !== ""; dir = dirname(dir)) prefixes.push(dir.toLowerCase());
+    // Sent as typed and lowercased by Postgres on BOTH sides, like
+    // `findFolderByPath`: JS and Postgres disagree on "İ" and a final sigma,
+    // and a mismatch here would skip the check and let path resolution answer.
+    for (let dir = dirname(target.path); dir !== ""; dir = dirname(dir)) prefixes.push(dir);
     if (prefixes.length > 0) {
       const { rows } = await pool.query<{ id: string }>(
-        "SELECT id FROM folders WHERE vault_id = $1 AND lower(path) = ANY($2::text[])",
+        `SELECT id FROM folders
+          WHERE vault_id = $1 AND lower(path) = ANY(SELECT lower(x) FROM unnest($2::text[]) AS x)`,
         [vaultId, prefixes],
       );
       for (const r of rows) folderIds.push(r.id);
@@ -328,8 +333,8 @@ export async function listFolders(ctx: McpContext, vaultId: string) {
     "list_folders",
   );
   const out = rows.filter((r) => allowed.has(r.id));
-  // A managed folder's name and path went out: that taints the run, like a
-  // search hit (`mcpRecordReturned`).
+  // A managed folder's name and path went out: that taints a service token's
+  // run (`mcpRecordReturnedFolders`; listings taint service tokens only).
   await mcpRecordReturnedFolders(ctx.auth, vaultId, out.map((r) => r.id), "list_folders");
   return out.map((r) => ({
     folderId: r.id,
@@ -411,6 +416,9 @@ export async function createFolder(
     // The adopted folder's id and stored spelling are an answer too: a
     // service token unapproved for a managed folder at this path learns none.
     await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { folderIds: [row.id] }, "create_folder"));
+    // And an approved one has now been handed a managed folder's stored name
+    // and path, like a listing: that taints its run.
+    await mcpRecordReturnedFolders(ctx.auth, input.vaultId, [row.id], "create_folder");
     return { folderId: row.id, parentId, name: row.name, path: row.path, adopted: true };
   }
   // After the adopt path: freezing the root must not break re-registering a
@@ -442,6 +450,7 @@ export async function createFolder(
       const w = winner.rows[0];
       if (w) {
         await egressGate(() => mcpServiceApprovalCheck(ctx.auth, { folderIds: [w.id] }, "create_folder"));
+        await mcpRecordReturnedFolders(ctx.auth, input.vaultId, [w.id], "create_folder");
         return { folderId: w.id, parentId, name: w.name, path: w.path, adopted: true };
       }
     }
@@ -745,8 +754,9 @@ export async function listNotes(
     "list_notes",
   );
   const listed = out.filter((n) => allowed.has(n.docId));
-  // Managed titles and paths went out: that taints the run (`mcpRecordReturned`).
-  await mcpRecordReturned(ctx.auth, listed.map((n) => n.docId), "list_notes");
+  // Managed titles and paths went out: that taints a service token's run
+  // (`mcpRecordListed`; listings taint service tokens only).
+  await mcpRecordListed(ctx.auth, listed.map((n) => n.docId), "list_notes");
   return listed;
 }
 
@@ -1469,8 +1479,8 @@ export async function listBlocks(ctx: McpContext, docId: string) {
     });
   }
   // A resolved embed returns the target's id, title and path: a managed one
-  // taints the run, like a search hit.
-  await mcpRecordReturned(ctx.auth, embeddedNotes, "list_blocks");
+  // taints a service token's run, like a listing (`mcpRecordListed`).
+  await mcpRecordListed(ctx.auth, embeddedNotes, "list_blocks");
   return {
     docId,
     vaultId: note.vault_id,
