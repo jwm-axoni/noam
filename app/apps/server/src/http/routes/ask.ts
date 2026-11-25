@@ -1,0 +1,81 @@
+import { Hono, type Context } from "hono";
+import type { DocWriter } from "../../mcp/doc-writer.js";
+import { orgRole } from "../../permissions/lookup.js";
+import type { AskProvider } from "../../ask/provider.js";
+import {
+  AskError,
+  defaultAskLimits,
+  orgAllowsModel,
+  parseAskInput,
+  runAsk,
+  type AskLimits,
+} from "../../ask/service.js";
+import { getSession } from "../session.js";
+
+/**
+ * The web Ask (src/ask/). Session auth, members only.
+ *
+ *   GET  /api/orgs/:orgId/ask/status   { configured, model, allowed }
+ *   POST /api/orgs/:orgId/ask          { question, vaultId, docId?, selection?, history? }
+ *        → { answer, model, citations: [{ docId, title, revision, approved }], suggestions? }
+ *
+ * Refusals: 401 (no session), 403 `not_a_member`, 503 `ask_not_configured`
+ * (no `ASK_ANTHROPIC_API_KEY`), 400 (input), 429 `rate_limited`, 403
+ * `egress_blocked` + `reason`, `no_access`, `stale_hidden`, 404, 502
+ * `ask_provider_error` / `ask_refused`. No route returns the provider key or
+ * anything the provider said about a failure.
+ */
+
+export interface AskRouteDeps {
+  docWriter: DocWriter;
+  /** null = Ask is off on this server. */
+  provider: AskProvider | null;
+  limits?: Partial<AskLimits>;
+}
+
+export function createAskRoutes(deps: AskRouteDeps): Hono {
+  const routes = new Hono();
+
+  async function memberGate(c: Context): Promise<{ userId: string; orgId: string } | Response> {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: "Authentication required" }, 401);
+    const orgId = c.req.param("orgId") ?? "";
+    if (!(await orgRole(orgId, session.userId))) return c.json({ error: "not_a_member" }, 403);
+    return { userId: session.userId, orgId };
+  }
+
+  routes.get("/orgs/:orgId/ask/status", async (c) => {
+    const gate = await memberGate(c);
+    if (gate instanceof Response) return gate;
+    if (!deps.provider) return c.json({ configured: false, model: null, allowed: false });
+    return c.json({
+      configured: true,
+      model: deps.provider.model,
+      // False when this org's egress allowlist names models but not this one.
+      allowed: await orgAllowsModel(gate.orgId, deps.provider.model),
+    });
+  });
+
+  routes.post("/orgs/:orgId/ask", async (c) => {
+    const gate = await memberGate(c);
+    if (gate instanceof Response) return gate;
+    if (!deps.provider) return c.json({ error: "ask_not_configured" }, 503);
+    const limits = { ...defaultAskLimits(), ...deps.limits };
+    try {
+      const input = parseAskInput(await c.req.json().catch(() => undefined), limits);
+      const result = await runAsk(
+        { provider: deps.provider, docWriter: deps.docWriter, limits },
+        { userId: gate.userId, orgId: gate.orgId },
+        input,
+      );
+      return c.json(result);
+    } catch (err) {
+      if (err instanceof AskError) {
+        return c.json({ error: err.code, ...err.extra }, err.status as 400 | 403 | 404 | 429 | 502);
+      }
+      throw err;
+    }
+  });
+
+  return routes;
+}

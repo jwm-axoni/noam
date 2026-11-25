@@ -97,6 +97,15 @@ export interface McpAuth {
   model?: string | null;
   /** The tool a service token declared at mint, if any. */
   tool?: string | null;
+  /**
+   * `"ask"` when this is no MCP credential at all but the web Ask
+   * (`src/ask/`): a signed-in session whose reads go through this same layer
+   * so it sees exactly what MCP sees. `kind` is then `"user"` (the person's own
+   * grants), `tokenId` is absent, and `model` is the configured Ask model,
+   * which the egress checks treat like a service token's declared model
+   * (`egress/policy.ts sendsToModel`). Never set from a request.
+   */
+  channel?: "ask";
 }
 
 /** A mint/rotate/renew/migrate refusal the route turns into a 4xx. */

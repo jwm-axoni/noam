@@ -3,6 +3,7 @@ import { ApiError } from "../../lib/api";
 import {
   decideEntry,
   decideLanding,
+  settingsHref,
   findVault,
   joinErrorText,
   joinedVaultHref,
@@ -129,6 +130,22 @@ describe("decideLanding", () => {
       action: "redirect",
       to: "/sign-in?next=%2Fv%2Fa%2Freview",
     });
+  });
+
+  it("opens a vault's settings (Features is the only tab yet)", () => {
+    expect(parseRoute("/v/team-handbook/settings")).toEqual({ kind: "settings", vault: "team-handbook", tab: "features" });
+    expect(parseRoute("/v/team-handbook/settings/features")).toEqual({ kind: "settings", vault: "team-handbook", tab: "features" });
+    expect(parseRoute("/v/team-handbook/settings/billing")).toEqual({ kind: "unknown" });
+    expect(decideLanding(parseRoute("/v/team-handbook/settings/features"), vaults, null)).toEqual({
+      action: "settings",
+      vault: handbook,
+      tab: "features",
+    });
+    expect(decideEntry(parseRoute("/v/a/settings/features"), false, "/v/a/settings/features")).toEqual({
+      action: "redirect",
+      to: "/sign-in?next=%2Fv%2Fa%2Fsettings%2Ffeatures",
+    });
+    expect(settingsHref("team handbook")).toBe("/v/team%20handbook/settings/features");
   });
 
   it("reports an account with no vaults", () => {

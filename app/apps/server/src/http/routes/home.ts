@@ -75,7 +75,12 @@ export function createHomeRoutes(deps: HomeRouteDeps): Hono {
         await checkNoteLinks(gate.orgId, input);
         await writeHomeSettings(gate.orgId, input, gate.userId);
       } catch (err) {
-        if (err instanceof HomeValidationError) return c.json({ error: err.message, code: err.code }, 400);
+        if (err instanceof HomeValidationError) {
+          return c.json(
+            { error: err.message, code: err.code, ...(err.docIds ? { docIds: err.docIds } : {}) },
+            400,
+          );
+        }
         throw err;
       }
       return c.json({ ...(await readHomeSettings(gate.orgId, gate.userId)), canEdit: true });
