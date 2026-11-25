@@ -19,7 +19,7 @@ import {
   parseSidebarPrefs,
   putSidebarPrefs,
 } from "../../features/sidebar.js";
-import { ensurePersonalSpace } from "../../registry/personal-space.js";
+import { ensurePersonalSpace, findPersonalSpace } from "../../registry/personal-space.js";
 import { getSession } from "../session.js";
 import { ORIGIN_HEADER } from "./registry.js";
 
@@ -38,6 +38,7 @@ import { ORIGIN_HEADER } from "./registry.js";
  *  GET  /api/orgs/:orgId/features/preview?userId=   owner/admin: what that member sees
  *  GET  /api/orgs/:orgId/sidebar-prefs        the caller's own layout
  *  PUT  /api/orgs/:orgId/sidebar-prefs        the caller's own layout
+ *  GET  /api/vaults/:vaultId/personal-space   the caller's private folder, or 404 (never creates)
  *  POST /api/vaults/:vaultId/personal-space   the caller's private folder (idempotent)
  */
 export interface FeatureRouteDeps {
@@ -183,6 +184,20 @@ export function createFeatureRoutes(deps: FeatureRouteDeps = {}): Hono {
     await putSidebarPrefs(orgId, session.userId, prefs);
     const saved = await getSidebarPrefs(orgId, session.userId);
     return c.json({ sections: SIDEBAR_SECTIONS, ...saved.prefs, updatedAt: saved.updatedAt });
+  });
+
+  // Read-only twin of the POST below: finds the space, never makes it (and so
+  // never re-asserts its privacy rows either; only the POST writes).
+  app.get("/vaults/:vaultId/personal-space", async (c) => {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: "Authentication required" }, 401);
+    const vaultId = c.req.param("vaultId");
+    const org = await vaultOrg(vaultId);
+    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!(await orgRole(org, session.userId))) return c.json({ error: "Not a member of this vault" }, 403);
+    const space = await findPersonalSpace(vaultId, session.userId);
+    if (!space) return c.json({ error: "No personal space in this vault", code: "no_personal_space" }, 404);
+    return c.json(space);
   });
 
   // Not gated on the `personal_space` feature: features never authorize. A

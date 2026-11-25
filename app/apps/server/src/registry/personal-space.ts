@@ -57,6 +57,23 @@ export function personalFolderName(displayName: string | null): string {
   return `My notes - ${short || "member"}`;
 }
 
+/**
+ * The caller's existing personal space in this vault, or null. Read-only: the
+ * same `personal_spaces JOIN folders` lookup {@link ensurePersonalSpace} starts
+ * with, without its lock, its privacy re-assert or its create.
+ */
+export async function findPersonalSpace(
+  vaultId: string,
+  userId: string,
+): Promise<{ folderId: string; path: string } | null> {
+  const { rows } = await pool.query<{ id: string; path: string }>(
+    `SELECT f.id, f.path FROM personal_spaces p JOIN folders f ON f.id = p.folder_id
+      WHERE p.vault_id = $1 AND p.user_id = $2`,
+    [vaultId, userId],
+  );
+  return rows[0] ? { folderId: rows[0].id, path: rows[0].path } : null;
+}
+
 export async function ensurePersonalSpace(
   vaultId: string,
   organizationId: string,

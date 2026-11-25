@@ -500,6 +500,15 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,
   `locked` when every such grant is `view`, never a member list; counted per group in SQL). A group
   grant reaches nothing under an item set Private, as in the resolver.
+  `http/routes/search.ts` — `GET /api/vaults/:vaultId/search?q=&cursor=&limit=` (member; default 20, max 50;
+  q ≤ 200, blank 400 `query_required`): full-text over the readable set minus hidden kinds and deleted notes, on
+  `note_index.search_tsv` (migration 042, a stored `to_tsvector('simple', title || left(body, 100k))`) via
+  `websearch_to_tsquery`, plus a title/path substring match and a body substring fallback for word-less queries;
+  ranked, keyset-paged, exact `total`; `{ items: [{ docId, relPath, snippet: { text, matches }, approval,
+  freshness }], nextCursor, total }`, snippets plain text (no frontmatter) with UTF-16 offsets. A `?k=` call with
+  no `limit`/`cursor` still reaches the old semantic search in `graph.ts`. `GET /api/vaults/:vaultId/personal-space`
+  returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
+  `tests/search-api.test.ts`.
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
   `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts

@@ -9,7 +9,9 @@ import { searchNoteIndex } from "../../index/indexer.js";
  * Read-only views over the note index (spec: links + vectors).
  *
  *  - GET /api/vaults/:vaultId/graph  → nodes + wikilink edges for a graph view.
- *  - GET /api/vaults/:vaultId/search → semantic + keyword search over notes.
+ *  - GET /api/vaults/:vaultId/search?k= → semantic + keyword search over notes.
+ *    The path now belongs to the full-text search (`search.ts`), mounted first;
+ *    it hands on only requests that send `k` and neither `limit` nor `cursor`.
  *
  * Both are gated like GET /vaults/:vaultId/locks: any member of the vault
  * may read.
