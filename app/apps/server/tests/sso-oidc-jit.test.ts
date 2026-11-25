@@ -65,6 +65,57 @@ describe("OIDC JIT on", () => {
     expect(((await session.json()) as { user: { id: string } }).user.id).toBe(rows[0].id);
   });
 
+  it("cleans a JIT user's name of control characters and drops a picture that carries one", async () => {
+    idp.user = {
+      sub: "idp-new",
+      email: "sam@example.com",
+      email_verified: true,
+      name: "Sam\u0000 Sam\u0007ple",
+      picture: "https://example.com/a\u0000.png",
+    };
+    const run = await runSso(app, ORIGIN, `/api/auth/sso/oidc/start`, new CookieJar());
+    expect(run.callback!.status).toBe(302);
+    const { rows } = await pool.query(`SELECT name, image FROM "user" WHERE email = 'sam@example.com'`);
+    expect(rows).toEqual([{ name: "Sam Sample", image: null }]);
+  });
+
+  it("keeps a clean picture", async () => {
+    idp.user = { sub: "idp-new", email: "sam@example.com", email_verified: true, name: "Sam", picture: "https://example.com/sam.png" };
+    await runSso(app, ORIGIN, `/api/auth/sso/oidc/start`, new CookieJar());
+    const { rows } = await pool.query(`SELECT image FROM "user" WHERE email = 'sam@example.com'`);
+    expect(rows).toEqual([{ image: "https://example.com/sam.png" }]);
+  });
+
+  it("two racing first sign-ins for the same new person both land on ONE account, no 500 or 409", async () => {
+    // The interleaving is timing-dependent, so race several fresh people.
+    for (let round = 0; round < 8; round++) {
+      const email = `racer${round}@example.com`;
+      idp.user = { sub: `idp-race-${round}`, email, email_verified: true, name: "Race Sample" };
+      // Two browsers each get as far as the IdP's answer; then both callbacks fire at once.
+      const pending: Array<{ jar: CookieJar; path: string }> = [];
+      for (let i = 0; i < 2; i++) {
+        const jar = new CookieJar();
+        const begin = await app.fetch(new Request(`${ORIGIN}/api/auth/sso/oidc/start`));
+        jar.absorb(begin);
+        const back = new URL((await fetch(begin.headers.get("location")!, { redirect: "manual" })).headers.get("location")!);
+        pending.push({ jar, path: back.pathname + back.search });
+      }
+      const results = await Promise.all(
+        pending.map(({ jar, path }) => app.fetch(new Request(`${ORIGIN}${path}`, { headers: { cookie: jar.header() } }))),
+      );
+      for (const r of results) {
+        expect(r.status, `round ${round}: ${r.headers.get("x-noam-error") ?? ""}`).toBe(302);
+        expect(setsSession(r)).toBe(true);
+      }
+      const { rows } = await pool.query(`SELECT count(*)::int n FROM "user" WHERE email = $1`, [email]);
+      expect(rows[0].n).toBe(1);
+      const { rows: acc } = await pool.query(`SELECT count(*)::int n FROM account WHERE "accountId" = $1`, [
+        `${idp.issuer}#idp-race-${round}`,
+      ]);
+      expect(acc[0].n).toBe(1);
+    }
+  });
+
   it("still refuses to create an account for an unverified email", async () => {
     idp.user = { sub: "idp-new", email: "sam@example.com", email_verified: false, name: "Sam Sample" };
     const run = await runSso(app, ORIGIN, `/api/auth/sso/oidc/start`, new CookieJar());

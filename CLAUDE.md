@@ -319,9 +319,20 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   row + signed Lax cookie, single use) and nonce; `/callback` verifies the ID token against discovery's
   JWKS (asymmetric algs only; iss, aud/azp, exp, nonce), then: linked `account` (`providerId 'oidc'`,
   `accountId` = `<issuer>#<sub>`, so a new `OIDC_ISSUER` never inherits an old subject) → that user;
-  else same-email user → linked only if `email_verified`, and if that user's email was NOT verified
-  locally the same transaction verifies it, deletes all their sessions and their `credential`
-  (password) account (pre-account takeover); else created only under `OIDC_JIT`. A `sub`/email with
+  else same-email user → linked only if `email_verified`; else created only under `OIDC_JIT`. When
+  that same-email user's email was NOT verified locally, nothing tells the owner from someone who
+  registered the address first, and `OIDC_LINK_UNVERIFIED` decides: `reclaim` (default) links and,
+  in the SAME transaction, marks it verified and deletes every credential the earlier registrant
+  could hold — all sessions, the `credential` (password) account, `mcp_tokens` (user and agent),
+  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`; `refuse` does not link (409
+  `sso_link_unverified`, an admin sorts it out). On a server without a mailer every password
+  account is unverified, so under `reclaim` an existing password user's first SSO sign-in ends
+  their other sessions and removes their password — and the desktop has no SSO path yet, so they
+  then need a password reset (or `set-password`) to sign in there. Known gap: an already-minted
+  per-doc sync / vault JWT and a socket opened with one outlive the reclaim by up to
+  `SYNC_TOKEN_TTL_SECONDS` (10 min); there is no per-user socket kick on this branch. Migration 032
+  makes (`providerId`, `accountId`) unique for `oidc` rows, so two racing first sign-ins land on one
+  account (the loser follows the winner's row instead of a 500). A `sub`/email with
   a control character is refused (`sso_invalid_claims`), `next`/`target_link_uri` never yield `//`
   or `\`. Refusals are a server-rendered page with `x-noam-error: sso_*` and no
   session. Success sets the session cookie and redirects to `/app/after-sign-in` — the ONE landing
@@ -483,7 +494,8 @@ change in prod) · `BETTER_AUTH_URL` · `PORT` (3010) · `HOCUSPOCUS_PORT` (3011
 `EMAIL_FROM` + `SMTP_URL` | `RESEND_API_KEY` (optional; turns on password reset, sign-up verification
 and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Google OAuth) ·
 `OIDC_ISSUER` + `OIDC_CLIENT_ID` + `OIDC_CLIENT_SECRET` (optional, all or none; workforce SSO) with
-`OIDC_DISPLAY_NAME`, `OIDC_SCOPES` (default `openid email profile`) and `OIDC_JIT` (default false).
+`OIDC_DISPLAY_NAME`, `OIDC_SCOPES` (default `openid email profile`), `OIDC_JIT` (default false) and
+`OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`).
 
 ## Conventions & gotchas
 

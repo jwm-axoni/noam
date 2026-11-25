@@ -166,6 +166,10 @@ export const config = {
   /** `true` ⇒ a first SSO sign-in with no matching account CREATES one. Off by
    *  default: SCIM provisions workforce users, so an unknown email is refused. */
   oidcJit: optional("OIDC_JIT"),
+  /** What a first SSO sign-in does when the same-email local user never
+   *  verified their address: `reclaim` (default) links and strips every
+   *  credential the earlier registrant could hold; `refuse` does not link. */
+  oidcLinkUnverified: optional("OIDC_LINK_UNVERIFIED"),
   /**
    * The built browser app (`app/apps/desktop/dist-web`, from
    * `pnpm --filter desktop build:web`). Set ⇒ the HTTP server also serves it

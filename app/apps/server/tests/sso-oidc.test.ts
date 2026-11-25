@@ -119,6 +119,53 @@ describe("SP-initiated sign-in", () => {
     );
     expect(((await before.json()) as { user?: { id: string } } | null)?.user?.id).toBe(attacker.userId);
 
+    // The squatter also arms every other credential this server issues: an
+    // `mcp_` user token, an agent-kind token row, and an MCP OAuth connector
+    // (application, consent, access token, vault binding).
+    const { createOrg } = await import("./helpers/auth.js");
+    const { createMcpToken, createAgentToken, verifyMcpToken } = await import("../src/mcp/tokens.js");
+    const { createAgentParticipant } = await import("../src/registry/participants.js");
+    const { resolveOAuthMcpAuth } = await import("../src/mcp/oauth.js");
+    const org = await createOrg(attacker, "Squat", `squat-${Date.now()}`);
+    const { token: mcpToken } = await createMcpToken({ userId: attacker.userId, organizationId: org.id }, "squat");
+    const agent = await createAgentParticipant({
+      organizationId: org.id,
+      displayName: "Squat agent",
+      harness: "custom",
+      createdBy: attacker.userId,
+    });
+    const { token: agentToken } = await createAgentToken({
+      organizationId: org.id,
+      mintedBy: attacker.userId,
+      participantId: agent.id,
+      name: "squat agent",
+      scopes: [],
+    });
+    const clientId = `squat-client-${Date.now()}`;
+    const accessToken = `squat-at-${Date.now()}`;
+    await pool.query(
+      `INSERT INTO "oauthApplication" (id, name, "clientId", "redirectUrls", type) VALUES ($1, 'Squat connector', $1, 'http://127.0.0.1/cb', 'public')`,
+      [clientId],
+    );
+    await pool.query(
+      `INSERT INTO "oauthConsent" (id, "clientId", "userId", scopes, "consentGiven") VALUES ($1, $1, $2, 'openid', true)`,
+      [clientId, attacker.userId],
+    );
+    await pool.query(
+      `INSERT INTO "oauthAccessToken" (id, "accessToken", "refreshToken", "accessTokenExpiresAt", "refreshTokenExpiresAt", "clientId", "userId", scopes)
+       VALUES ($1, $1, $1 || '-r', now() + interval '1 hour', now() + interval '30 days', $2, $3, 'openid')`,
+      [accessToken, clientId, attacker.userId],
+    );
+    await pool.query(`INSERT INTO mcp_oauth_vault (client_id, user_id, organization_id) VALUES ($1, $2, $3)`, [
+      clientId,
+      attacker.userId,
+      org.id,
+    ]);
+    const oauthHeaders = () => new Headers({ authorization: `Bearer ${accessToken}` });
+    expect(await verifyMcpToken(mcpToken)).not.toBeNull();
+    expect(await verifyMcpToken(agentToken)).not.toBeNull();
+    expect(await resolveOAuthMcpAuth(oauthHeaders())).not.toBeNull();
+
     // The real Alex signs in through the IdP, which verified the address.
     const jar = new CookieJar();
     const run = await runSso(app, ORIGIN, `/api/auth/sso/oidc/start`, jar);
@@ -135,6 +182,25 @@ describe("SP-initiated sign-in", () => {
     expect(await count(`SELECT count(*) n FROM "user" WHERE id = $1 AND "emailVerified" = true`, [attacker.userId])).toBe(1);
     // Exactly one session survives: the one SSO just made.
     expect(await count(`SELECT count(*) n FROM session WHERE "userId" = $1`, [attacker.userId])).toBe(1);
+
+    // Every MCP credential the squatter held is refused, at the verifier and over HTTP.
+    expect(await verifyMcpToken(mcpToken)).toBeNull();
+    expect(await verifyMcpToken(agentToken)).toBeNull();
+    expect(await resolveOAuthMcpAuth(oauthHeaders())).toBeNull();
+    const tools = { jsonrpc: "2.0", id: 1, method: "tools/list" };
+    for (const bearer of [mcpToken, agentToken, accessToken]) {
+      const res = await app.fetch(
+        new Request(`${ORIGIN}/api/mcp`, {
+          method: "POST",
+          headers: { authorization: `Bearer ${bearer}`, "content-type": "application/json", accept: "application/json, text/event-stream" },
+          body: JSON.stringify(tools),
+        }),
+      );
+      expect(res.status, bearer.slice(0, 10)).toBe(401);
+    }
+    expect(await count(`SELECT count(*) n FROM mcp_tokens WHERE user_id = $1`, [attacker.userId])).toBe(0);
+    expect(await count(`SELECT count(*) n FROM "oauthConsent" WHERE "userId" = $1`, [attacker.userId])).toBe(0);
+    expect(await count(`SELECT count(*) n FROM mcp_oauth_vault WHERE user_id = $1`, [attacker.userId])).toBe(0);
   });
 
   it("carries a same-origin ?next through to the landing step", async () => {

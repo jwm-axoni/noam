@@ -43,6 +43,15 @@ export interface OidcConfig {
   scopes: string[];
   /** Create an account for an unknown (verified) email on first sign-in. */
   jit: boolean;
+  /**
+   * Same verified email at the IdP, but the local user's `emailVerified` is
+   * false. Nothing tells the real owner apart from someone who registered their
+   * address first (a pre-account squatter), so:
+   *  - `reclaim`: link, mark verified, and in the same transaction remove every
+   *    credential the earlier registrant could hold (see `linkExistingUser`);
+   *  - `refuse`: don't link; 409 `sso_link_unverified`, an admin sorts it out.
+   */
+  linkUnverified: "reclaim" | "refuse";
   /** Public base URL of this server (BETTER_AUTH_URL). */
   appBaseUrl: string;
 }
@@ -54,6 +63,7 @@ export interface OidcEnv {
   oidcDisplayName?: string;
   oidcScopes?: string;
   oidcJit?: string;
+  oidcLinkUnverified?: string;
   betterAuthUrl: string;
 }
 
@@ -102,6 +112,10 @@ export function resolveOidcConfig(env: OidcEnv): OidcConfig | null {
   if (jitRaw !== "" && !["true", "false", "1", "0"].includes(jitRaw)) {
     throw new Error(`OIDC_JIT must be true or false (got "${env.oidcJit}")`);
   }
+  const linkRaw = (env.oidcLinkUnverified ?? "").trim().toLowerCase();
+  if (linkRaw !== "" && linkRaw !== "reclaim" && linkRaw !== "refuse") {
+    throw new Error(`OIDC_LINK_UNVERIFIED must be reclaim or refuse (got "${env.oidcLinkUnverified}")`);
+  }
   return {
     issuer: env.oidcIssuer!,
     clientId: env.oidcClientId!,
@@ -109,6 +123,7 @@ export function resolveOidcConfig(env: OidcEnv): OidcConfig | null {
     displayName: env.oidcDisplayName?.trim() || "Single sign-on",
     scopes,
     jit: jitRaw === "true" || jitRaw === "1",
+    linkUnverified: linkRaw === "refuse" ? "refuse" : "reclaim",
     appBaseUrl: env.betterAuthUrl.replace(/\/+$/, ""),
   };
 }
@@ -257,20 +272,32 @@ function emailVerified(claims: JWTPayload): boolean {
 // ── Plugin ───────────────────────────────────────────────────────────────────
 
 /**
- * Link `accountId` to an existing user in ONE transaction. When the local
- * user's email was never verified, the IdP's verification is the first proof
- * of who owns the address, so whoever created the row before (possibly a
- * squatter who registered the victim's address by password) must lose it:
- * mark the email verified, end every session and delete the password
- * (`credential`) account. A locally verified user keeps both.
- * Returns "conflict" when this user already has an identity at THIS issuer.
+ * Link `accountId` to an existing user in ONE transaction.
+ *
+ * When the local user's email was never verified, the IdP's verification is
+ * the first proof of who owns the address, and nothing distinguishes the real
+ * owner from someone who registered it first (a pre-account squatter). Under
+ * `reclaim` the same transaction marks the email verified and removes EVERY
+ * credential the earlier registrant could hold:
+ *   - Better Auth sessions (cookie and bearer alike),
+ *   - the `credential` (password) account,
+ *   - MCP tokens of both kinds (`mcp_tokens`: `user` and `agent`),
+ *   - MCP OAuth access/refresh tokens (`oauthAccessToken`), consents
+ *     (`oauthConsent`) and the vault each OAuth client was bound to
+ *     (`mcp_oauth_vault`).
+ * Not covered (a documented gap): an already-minted per-doc sync / vault JWT
+ * (HS256, `SYNC_TOKEN_TTL_SECONDS`, default 10 min) and a doc or vault socket
+ * opened with one stay usable until that TTL; this branch has no per-user
+ * socket kick, and the plugin is built before the sync server exists.
+ * Under `refuse` nothing is written. A locally verified user just gets the link.
  */
 async function linkExistingUser(
   db: pg.Pool,
   userId: string,
   issuer: string,
   accountId: string,
-): Promise<"linked" | "conflict"> {
+  linkUnverified: "reclaim" | "refuse",
+): Promise<"linked" | "conflict" | "unverified_refused" | "raced"> {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
@@ -278,24 +305,45 @@ async function linkExistingUser(
       `SELECT "emailVerified" FROM "user" WHERE id = $1 FOR UPDATE`,
       [userId],
     );
-    const { rows: same } = await client.query(
-      `SELECT 1 FROM account WHERE "userId" = $1 AND "providerId" = $2 AND starts_with("accountId", $3) LIMIT 1`,
+    const { rows: same } = await client.query<{ accountId: string }>(
+      `SELECT "accountId" FROM account WHERE "userId" = $1 AND "providerId" = $2 AND starts_with("accountId", $3)`,
       [userId, OIDC_PROVIDER_ID, `${issuer}#`],
     );
     if (same.length > 0) {
       await client.query("ROLLBACK");
-      return "conflict";
+      // Exactly this identity, linked by a concurrent first sign-in that won
+      // the race (this user row is locked FOR UPDATE, so it committed first).
+      return same.some((r) => r.accountId === accountId) ? "linked" : "conflict";
     }
     if (rows[0] && !rows[0].emailVerified) {
+      if (linkUnverified === "refuse") {
+        await client.query("ROLLBACK");
+        return "unverified_refused";
+      }
       await client.query(`UPDATE "user" SET "emailVerified" = true, "updatedAt" = now() WHERE id = $1`, [userId]);
       await client.query(`DELETE FROM session WHERE "userId" = $1`, [userId]);
       await client.query(`DELETE FROM account WHERE "userId" = $1 AND "providerId" = 'credential'`, [userId]);
+      await client.query(`DELETE FROM mcp_tokens WHERE user_id = $1`, [userId]);
+      await client.query(`DELETE FROM "oauthAccessToken" WHERE "userId" = $1`, [userId]);
+      await client.query(`DELETE FROM "oauthConsent" WHERE "userId" = $1`, [userId]);
+      await client.query(`DELETE FROM mcp_oauth_vault WHERE user_id = $1`, [userId]);
     }
-    await client.query(
-      `INSERT INTO account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
-       VALUES ($1, $2, $3, $4, now(), now())`,
-      [randomUUID(), accountId, OIDC_PROVIDER_ID, userId],
-    );
+    try {
+      await client.query(
+        `INSERT INTO account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+         VALUES ($1, $2, $3, $4, now(), now())`,
+        [randomUUID(), accountId, OIDC_PROVIDER_ID, userId],
+      );
+    } catch (e) {
+      // account_oidc_identity_uidx (migration 032): a concurrent first sign-in
+      // of this same identity got its row in first. Undo everything here
+      // (including any reclaim) and let the caller follow that row.
+      if ((e as { code?: string }).code === "23505") {
+        await client.query("ROLLBACK");
+        return "raced";
+      }
+      throw e;
+    }
     await client.query("COMMIT");
     return "linked";
   } catch (e) {
@@ -304,6 +352,23 @@ async function linkExistingUser(
   } finally {
     client.release();
   }
+}
+
+/** The user `accountId` is linked to, polled briefly (a racing creator may be
+ *  between its user insert and its account insert). */
+async function waitForLinkedUser(
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  adapter: any,
+  accountId: string,
+  tries = 20,
+  delayMs = 25,
+): Promise<string | null> {
+  for (let i = 0; i < tries; i++) {
+    const found = await adapter.findAccountByProviderId(accountId, OIDC_PROVIDER_ID);
+    if (found) return found.userId as string;
+    await new Promise((r) => setTimeout(r, delayMs));
+  }
+  return null;
 }
 
 export function workforceOidc(cfg: OidcConfig, db: pg.Pool): BetterAuthPlugin {
@@ -475,18 +540,37 @@ export function workforceOidc(cfg: OidcConfig, db: pg.Pool): BetterAuthPlugin {
             }
             const existing = await adapter.findUserByEmail(email);
             if (existing) {
-              if ((await linkExistingUser(db, existing.user.id, cfg.issuer, accountId)) === "conflict") {
+              const outcome = await linkExistingUser(db, existing.user.id, cfg.issuer, accountId, cfg.linkUnverified);
+              if (outcome === "conflict") {
                 return refuse(409, "sso_account_conflict", "This account is already linked to a different identity at your provider. Ask your administrator.");
               }
-              userId = existing.user.id;
+              if (outcome === "raced") {
+                userId = await waitForLinkedUser(adapter, accountId);
+                if (!userId) throw new Error("OIDC identity raced but no linked account appeared");
+              } else if (outcome === "unverified_refused") {
+                return refuse(409, "sso_link_unverified", `A ${BRAND_NAME} account for ${email} already exists but its email address was never confirmed here, so single sign-on can't take it over automatically. Ask your administrator to link it.`);
+              } else {
+                userId = existing.user.id;
+              }
             } else if (cfg.jit) {
-              const named = cleanClaim(typeof claims.name === "string" ? claims.name.trim() : undefined, 200);
+              // A display name is kept, minus any control character; a picture
+              // URL that carries one is dropped.
+              const named =
+                typeof claims.name === "string" ? claims.name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 200) : "";
               const picture = cleanClaim(claims.picture, 2048);
-              const created = await adapter.createOAuthUser(
-                { email, name: named ?? email.split("@")[0], emailVerified: true, image: picture },
-                { providerId: OIDC_PROVIDER_ID, accountId },
-              );
-              userId = created.user.id;
+              try {
+                const created = await adapter.createOAuthUser(
+                  { email, name: named || email.split("@")[0], emailVerified: true, image: picture },
+                  { providerId: OIDC_PROVIDER_ID, accountId },
+                );
+                userId = created.user.id;
+              } catch (e) {
+                // Two first sign-ins of the same new person can race: the loser
+                // trips the email unique index. The winner's account row lands
+                // moments later, so look it up instead of failing.
+                userId = await waitForLinkedUser(adapter, accountId);
+                if (!userId) throw e;
+              }
             } else {
               return refuse(403, "sso_no_account", `There's no ${BRAND_NAME} account for ${email} yet. Ask your administrator to add you.`);
             }

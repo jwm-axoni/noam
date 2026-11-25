@@ -11,16 +11,21 @@ import { fetchDiscovery } from "../src/auth/oidc.js";
  * Also: the discovery checks, as units.
  */
 
-const OIDC_KEYS = ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_DISPLAY_NAME", "OIDC_JIT"];
+const OIDC_KEYS = ["OIDC_ISSUER", "OIDC_CLIENT_ID", "OIDC_CLIENT_SECRET", "OIDC_DISPLAY_NAME", "OIDC_JIT", "OIDC_LINK_UNVERIFIED"];
 const opened: TestIdp[] = [];
 const pools: Array<{ end(): Promise<void> }> = [];
 
-async function buildServer(idp: TestIdp): Promise<{ app: Hono; origin: string }> {
+async function buildServer(
+  idp: TestIdp,
+  env: Record<string, string> = {},
+): Promise<{ app: Hono; origin: string }> {
   vi.resetModules();
   process.env.OIDC_ISSUER = idp.issuer;
   process.env.OIDC_CLIENT_ID = idp.clientId;
   process.env.OIDC_CLIENT_SECRET = idp.clientSecret;
   delete process.env.OIDC_JIT;
+  delete process.env.OIDC_LINK_UNVERIFIED;
+  Object.assign(process.env, env);
   const { config } = await import("../src/config.js");
   const { createApp } = await import("../src/http/app.js");
   const { testAppDeps } = await import("./helpers/app.js");
@@ -69,6 +74,64 @@ describe("issuer-bound identities", () => {
       alex.userId,
     ]);
     expect(rows.map((r) => r.accountId)).toEqual([`${first.issuer}#123`]);
+
+    // The 409 conflict is scoped to ONE issuer: the real Alex arriving from
+    // issuer B (verified email, a fresh subject) gains a second identity
+    // instead of being refused because issuer A already holds one.
+    second.user = { sub: "999", email: "alex@example.com", email_verified: true, name: "Alex Sample" };
+    const c = await runSso(server.app, server.origin, "/api/auth/sso/oidc/start", new CookieJar());
+    expect(c.callback!.status, c.callback!.headers.get("x-noam-error") ?? "").toBe(302);
+    const { rows: both } = await pool.query(
+      `SELECT "accountId" FROM account WHERE "userId" = $1 AND "providerId" = 'oidc' ORDER BY "accountId"`,
+      [alex.userId],
+    );
+    expect(both.map((r) => r.accountId).sort()).toEqual([`${first.issuer}#123`, `${second.issuer}#999`].sort());
+
+    // …while a second subject at the SAME issuer is still a conflict.
+    second.user = { sub: "998", email: "alex@example.com", email_verified: true, name: "Alex Sample" };
+    const d = await runSso(server.app, server.origin, "/api/auth/sso/oidc/start", new CookieJar());
+    expect(d.callback!.status).toBe(409);
+    expect(d.callback!.headers.get("x-noam-error")).toBe("sso_account_conflict");
+  });
+});
+
+describe("OIDC_LINK_UNVERIFIED=refuse", () => {
+  let idp: TestIdp;
+  beforeAll(async () => {
+    idp = await startTestIdp({ path: "refuse-idp" });
+    opened.push(idp);
+  });
+
+  it("does not link a locally unverified user: 409 sso_link_unverified, password and sessions untouched", async () => {
+    const server = await buildServer(idp, { OIDC_LINK_UNVERIFIED: "refuse" });
+    const { resetDb, pool } = await import("./helpers/db.js");
+    const { signUp, signIn } = await import("./helpers/auth.js");
+    await resetDb();
+    const alex = await signUp("alex@example.com");
+    idp.user = { sub: "idp-alex", email: "alex@example.com", email_verified: true, name: "Alex Sample" };
+    const run = await runSso(server.app, server.origin, "/api/auth/sso/oidc/start", new CookieJar());
+    expect(run.callback!.status).toBe(409);
+    expect(run.callback!.headers.get("x-noam-error")).toBe("sso_link_unverified");
+    expect(setsSession(run.callback!)).toBe(false);
+    const n = async (sql: string) => Number((await pool.query(sql, [alex.userId])).rows[0].n);
+    expect(await n(`SELECT count(*) n FROM account WHERE "userId" = $1 AND "providerId" = 'oidc'`)).toBe(0);
+    expect(await n(`SELECT count(*) n FROM account WHERE "userId" = $1 AND "providerId" = 'credential'`)).toBe(1);
+    expect(await n(`SELECT count(*) n FROM session WHERE "userId" = $1`)).toBe(1);
+    expect(await n(`SELECT count(*) n FROM "user" WHERE id = $1 AND "emailVerified" = false`)).toBe(1);
+    expect((await signIn("alex@example.com")).token).toBeTruthy();
+  });
+
+  it("still links a locally VERIFIED user", async () => {
+    const server = await buildServer(idp, { OIDC_LINK_UNVERIFIED: "refuse" });
+    const { resetDb, pool } = await import("./helpers/db.js");
+    const { signUp } = await import("./helpers/auth.js");
+    await resetDb();
+    const alex = await signUp("alex@example.com");
+    await pool.query(`UPDATE "user" SET "emailVerified" = true WHERE id = $1`, [alex.userId]);
+    idp.user = { sub: "idp-alex", email: "alex@example.com", email_verified: true, name: "Alex Sample" };
+    const run = await runSso(server.app, server.origin, "/api/auth/sso/oidc/start", new CookieJar());
+    expect(run.callback!.status).toBe(302);
+    expect(setsSession(run.callback!)).toBe(true);
   });
 });
 

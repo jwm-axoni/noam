@@ -64,5 +64,9 @@ describe("resolveOidcConfig", () => {
     expect(resolveOidcConfig({ ...full, oidcScopes: "email groups" })!.scopes).toEqual(["openid", "email", "groups"]);
     expect(resolveOidcConfig({ ...full, oidcJit: "true" })!.jit).toBe(true);
     expect(() => resolveOidcConfig({ ...full, oidcJit: "yes please" })).toThrow(/OIDC_JIT/);
+    expect(resolveOidcConfig(full)!.linkUnverified).toBe("reclaim");
+    expect(resolveOidcConfig({ ...full, oidcLinkUnverified: "reclaim" })!.linkUnverified).toBe("reclaim");
+    expect(resolveOidcConfig({ ...full, oidcLinkUnverified: "Refuse" })!.linkUnverified).toBe("refuse");
+    expect(() => resolveOidcConfig({ ...full, oidcLinkUnverified: "maybe" })).toThrow(/OIDC_LINK_UNVERIFIED/);
   });
 });

@@ -18,6 +18,7 @@ export interface IdpUser {
   email?: string;
   email_verified?: boolean | string;
   name?: string;
+  picture?: string;
 }
 
 export interface Tamper {
