@@ -191,9 +191,9 @@ function dayMatches(s: CronSchedule, d: Date): boolean {
   if (!s.months.has(d.getUTCMonth() + 1)) return false;
   const dom = s.days.has(d.getUTCDate());
   const dow = s.weekdays.has(d.getUTCDay());
-  if (s.daysStar && s.weekdaysStar) return true;
-  if (s.daysStar) return dow;
-  if (s.weekdaysStar) return dom;
+  // Vixie cron: when either day field starts with `*` (including a step like
+  // `*/2`), BOTH parsed predicates must hold; only two restricted fields OR.
+  if (s.daysStar || s.weekdaysStar) return dom && dow;
   return dom || dow;
 }
 

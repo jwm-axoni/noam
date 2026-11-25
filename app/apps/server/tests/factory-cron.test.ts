@@ -97,6 +97,12 @@ describe("factory cron, follow-ups", () => {
     expect(next("15,30 2 * * *", "Australia/Lord_Howe", "2026-10-03T15:30:00Z")).toBe("2026-10-03T15:45:00.000Z");
   });
 
+  it("a stepped day field keeps its step (both predicates must hold)", () => {
+    expect(next("0 0 */2 * *", "UTC", "2026-12-01T00:00:00Z")).toBe("2026-12-03T00:00:00.000Z");
+    // */2 matches odd days; 2026-12-04 is a Friday (even), 2026-12-11 is a Friday (odd).
+    expect(next("0 0 */2 * 5", "UTC", "2026-12-01T00:00:00Z")).toBe("2026-12-11T00:00:00.000Z");
+  });
+
   it("*/1 in day-of-month or weekday counts as unrestricted", () => {
     expect(parseCron("0 0 */1 * 5").daysStar).toBe(true);
     // Fridays only (dom unrestricted), not every day.
