@@ -190,8 +190,11 @@ export function LiveNote({
     const host = hostRef.current;
     if (!host || !session || !assets || shape === "none") return;
     const { text, sync, undo } = session;
+    // A fresh resolver per redraw: the HTML-embed widget compares resolvers
+    // (its `<img>` srcs are resolved when drawn), so a new one makes it redraw.
+    const resolver = () => (src: string) => assets.resolve(context.current.path, src);
     const links = {
-      resolveAsset: (src: string) => assets.resolve(context.current.path, src),
+      resolveAsset: resolver(),
       getTitles: () => noteTitles(context.current.notes),
       onNavigate: (target: string) => {
         const hit = resolveWikilink(context.current.notes, target);
@@ -210,7 +213,9 @@ export function LiveNote({
     redrawEmbeds.current = () => {
       if (!current) return;
       const mode = shape === "bound" ? "live" : "reading";
-      current.dispatch({ effects: presentation.reconfigure(presentationExtensions(mode, links)) });
+      current.dispatch({
+        effects: presentation.reconfigure(presentationExtensions(mode, { ...links, resolveAsset: resolver() })),
+      });
     };
 
     if (shape === "bound") {

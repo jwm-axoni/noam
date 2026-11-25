@@ -558,6 +558,31 @@ try {
     seededSrc,
   );
   check("a note's seeded image attachment renders on web (decoded 240x120)", naturalSize === "240x120", naturalSize);
+  // The same attachment as an HTML embed: its widget compares the resolver, so
+  // the blob list arriving redraws it from data:, to the blob route too.
+  // Reload with the blob LIST held back 2.5 s, so the editor mounts first and
+  // the ids arrive afterwards — the order that left HTML embeds on data:, (on a
+  // warm load the list often wins the race and hides the bug).
+  const slowList = async (route) => {
+    if (route.request().method() === "GET") await new Promise((r) => setTimeout(r, 2500));
+    await route.continue();
+  };
+  await pageA.route("**/api/vaults/*/blobs", slowList);
+  await pageA.goto(imageUrl, { waitUntil: "load" });
+  await waitIn(pageA, "Notes from the planning session.");
+  const htmlImg = await pageA
+    .waitForFunction(
+      (s) => {
+        const img = [...document.querySelectorAll(".web-note .cm-md-html img")].find((i) => i.getAttribute("src") === s);
+        return img && img.complete && img.naturalWidth > 0 ? `${img.naturalWidth}x${img.naturalHeight}` : false;
+      },
+      seededSrc,
+      { timeout: 15000 },
+    )
+    .then((h) => h.jsonValue())
+    .catch(() => null);
+  check("…and the same attachment as an HTML <img> embed renders too, even when the blob list lands after the editor (decoded 240x120)", htmlImg === "240x120", String(htmlImg));
+  await pageA.unroute("**/api/vaults/*/blobs", slowList);
   const seededHit = aBlobs.find((r) => r.path === seededSrc);
   check("…fetched through GET /api/blobs/:id with the cookie session (200 image/png)", seededHit?.status === 200 && seededHit.type.startsWith("image/png"), JSON.stringify(seededHit));
   await contentOf(pageA).click();

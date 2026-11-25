@@ -20,6 +20,36 @@ function likeEscape(s: string): string {
   return s.replace(/[\\%_]/g, (ch) => `\\${ch}`);
 }
 
+/** The URL-encoded spelling of an attachment path (`attachments/My%20Pic.png`
+ *  for `attachments/My Pic.png`) — a markdown or HTML embed may write either. */
+function encodedPath(path: string): string {
+  try {
+    return encodeURI(path);
+  } catch {
+    return path; // a lone surrogate cannot be encoded; the raw form still matches
+  }
+}
+
+/** The two LIKE needles for each path, raw and URL-encoded, both escaped. */
+function referenceNeedles(paths: string[]): [string[], string[]] {
+  return [paths.map(likeEscape), paths.map((p) => likeEscape(encodedPath(p)))];
+}
+
+/**
+ * "Does note-index row `alias` embed the path whose needles are `raw`/`enc`?"
+ *
+ * Case-insensitive (ILIKE) and spelling-insensitive (raw OR URL-encoded): a
+ * reference written `Attachments/BOARD.png` or `attachments/My%20Pic.png` is
+ * still a reference, so a note withheld from someone cannot slip its image past
+ * the check by changing case or encoding. Every embeds check below uses this one
+ * predicate, so the grant side (a readable note) and the withhold side agree.
+ * Still a substring test: a prose mention counts as an embed (known, by design).
+ */
+function embedsSql(alias: string, raw: string, enc: string): string {
+  return `(${alias}.content ILIKE '%' || ${raw} || '%' ESCAPE '\\'
+          OR ${alias}.content ILIKE '%' || ${enc} || '%' ESCAPE '\\')`;
+}
+
 /**
  * Authorization gates for the session-authenticated HTTP registry/blob routes.
  *
@@ -108,6 +138,25 @@ export async function canEditFolder(
 }
 
 /**
+ * Does any note of vault `vaultId` (readable to anyone or not) embed `relPath`?
+ * The same predicate as the read gates, so "referenced" means one thing.
+ */
+export async function isEmbeddedInVault(
+  vaultId: string,
+  relPath: string,
+  db: Queryable = defaultPool,
+): Promise<boolean> {
+  const [[raw], [enc]] = referenceNeedles([relPath]);
+  const { rows } = await db.query(
+    `SELECT 1 FROM note_index ni
+      WHERE ni.vault_id = $1 AND ${embedsSql("ni", "$2", "$3")}
+      LIMIT 1`,
+    [vaultId, raw, enc],
+  );
+  return rows.length > 0;
+}
+
+/**
  * May `userId` read attachment blob `relPath` in vault `vaultId`?
  *
  * Attachments have no per-blob ACL row, so their access derives from the notes
@@ -146,11 +195,11 @@ export async function canReadAttachment(
   const readable = await listReadableDocsInVault(userId, vaultId, db);
   if (readable.size === 0) return false;
   const { rows } = await db.query<{ ok: number }>(
-    `SELECT 1 AS ok FROM note_index
-      WHERE vault_id = $1 AND doc_id = ANY($2::text[])
-        AND content LIKE '%' || $3 || '%' ESCAPE '\\'
+    `SELECT 1 AS ok FROM note_index ni
+      WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
+        AND ${embedsSql("ni", "$3", "$4")}
       LIMIT 1`,
-    [vaultId, [...readable], likeEscape(relPath)],
+    [vaultId, [...readable], ...referenceNeedles([relPath]).map((n) => n[0])],
   );
   return rows.length > 0;
 }
@@ -186,18 +235,18 @@ async function withheldFromVaultWide(
   if (hidden.length === 0) return new Set();
   const { rows } = await db.query<{ rel_path: string }>(
     `SELECT p.rel_path
-       FROM unnest($4::text[], $5::text[]) AS p(rel_path, needle)
+       FROM unnest($4::text[], $5::text[], $6::text[]) AS p(rel_path, needle, enc)
       WHERE EXISTS (
         SELECT 1 FROM note_index ni
          WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-           AND ni.content LIKE '%' || p.needle || '%' ESCAPE '\\'
+           AND ${embedsSql("ni", "p.needle", "p.enc")}
       )
         AND NOT EXISTS (
         SELECT 1 FROM note_index ni
          WHERE ni.vault_id = $1 AND ni.doc_id = ANY($3::text[])
-           AND ni.content LIKE '%' || p.needle || '%' ESCAPE '\\'
+           AND ${embedsSql("ni", "p.needle", "p.enc")}
       )`,
-    [vaultId, hidden, [...readable], paths, paths.map(likeEscape)],
+    [vaultId, hidden, [...readable], paths, ...referenceNeedles(paths)],
   );
   return new Set(rows.map((r) => r.rel_path));
 }
@@ -235,17 +284,17 @@ export async function filterReadableBlobs<T extends { rel_path: string | null }>
   const paths = [...new Set(blobs.map((b) => b.rel_path).filter((p): p is string => !!p))];
   if (paths.length === 0) return [];
 
-  // Two parallel arrays, not one: the escaped form is what LIKE matches, the raw
-  // form is what maps the answer back onto the blob rows.
+  // Parallel arrays, not one: the escaped forms (raw + URL-encoded) are what
+  // ILIKE matches, the raw path is what maps the answer back onto the blob rows.
   const { rows } = await db.query<{ rel_path: string }>(
     `SELECT p.rel_path
-       FROM unnest($3::text[], $4::text[]) AS p(rel_path, needle)
+       FROM unnest($3::text[], $4::text[], $5::text[]) AS p(rel_path, needle, enc)
       WHERE EXISTS (
         SELECT 1 FROM note_index ni
          WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-           AND ni.content LIKE '%' || p.needle || '%' ESCAPE '\\'
+           AND ${embedsSql("ni", "p.needle", "p.enc")}
       )`,
-    [vaultId, [...readable], paths, paths.map(likeEscape)],
+    [vaultId, [...readable], paths, ...referenceNeedles(paths)],
   );
   const referenced = new Set(rows.map((r) => r.rel_path));
   return blobs.filter((b) => !!b.rel_path && referenced.has(b.rel_path));

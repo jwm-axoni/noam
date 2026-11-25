@@ -7,7 +7,9 @@ import {
   canReadAttachment,
   canWriteAttachment,
   filterReadableBlobs,
+  isEmbeddedInVault,
 } from "../../permissions/http-gates.js";
+import { relAssetPath } from "../../render/note-html.js";
 import { getSession } from "../session.js";
 
 /**
@@ -246,7 +248,8 @@ blobRoutes.post(
         [vaultId, sha256],
       );
       if (existing.rows[0]) {
-        return c.json({ ...toMeta(existing.rows[0]), deduped: true }, 200);
+        const row = await adoptAttachmentPath(vaultId, existing.rows[0], relPath, filename);
+        return c.json({ ...toMeta(row), deduped: true }, 200);
       }
 
       const id = randomUUID();
@@ -278,6 +281,43 @@ blobRoutes.post(
     }
   },
 );
+
+/** A vault-relative `attachments/…` path an embed can name (no traversal). */
+function isAttachmentPath(p: string | null | undefined): p is string {
+  return !!p && p.startsWith("attachments/") && relAssetPath(p) === p;
+}
+
+/**
+ * A dedupe hit hands back the stored row, and the uploader embeds its path. A
+ * row with no path, or one outside `attachments/` (a legacy upload), would
+ * leave the embed naming a path the server does not have, so the row takes the
+ * uploaded `attachments/…` path instead — the sha256 index allows one row per
+ * content, so there is no second row to add. Only when that is safe: the old
+ * path is embedded by no note (moving it would break theirs), and no other blob
+ * of the vault already holds the new path (paths stay unique). Otherwise the
+ * row is returned as it is.
+ */
+async function adoptAttachmentPath(
+  vaultId: string,
+  row: BlobRow,
+  relPath: string | null,
+  filename: string | null,
+): Promise<BlobRow> {
+  if (isAttachmentPath(row.rel_path) || !isAttachmentPath(relPath)) return row;
+  if (row.rel_path && (await isEmbeddedInVault(vaultId, row.rel_path))) return row;
+  const { rows } = await pool.query<BlobRow>(
+    `UPDATE blobs SET rel_path = $3, filename = COALESCE($4, filename)
+      WHERE id = $1 AND vault_id = $2
+        AND rel_path IS NOT DISTINCT FROM $5
+        AND NOT EXISTS (
+          SELECT 1 FROM blobs o
+           WHERE o.vault_id = $2 AND o.id <> $1 AND lower(o.rel_path) = lower($3)
+        )
+      RETURNING id, sha256, size, mime, rel_path, filename`,
+    [row.id, vaultId, relPath, filename, row.rel_path],
+  );
+  return rows[0] ?? row;
+}
 
 // ── list ──────────────────────────────────────────────────────────────────
 blobRoutes.get("/vaults/:vaultId/blobs", async (c) => {

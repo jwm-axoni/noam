@@ -38,7 +38,7 @@ const GUEST_EMAIL = "guest@example.com";
 
 const IMAGE_NOTE = {
   relPath: "Whiteboard.md",
-  body: "Notes from the planning session.\n\n![Planning board](/attachments/planning-board.png)\n\nAdd anything we missed below.\n",
+  body: "Notes from the planning session.\n\n![Planning board](/attachments/planning-board.png)\n\n<img src=\"/attachments/planning-board.png\" alt=\"Board thumbnail\" width=\"120\">\n\nAdd anything we missed below.\n",
 };
 const IMAGE_REL_PATH = "attachments/planning-board.png";
 

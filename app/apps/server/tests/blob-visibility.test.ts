@@ -195,6 +195,39 @@ describe("filterReadableBlobs (attachment visibility)", () => {
     expect(await canReadAttachment(member, vault, "attachments/private.png")).toBe(false);
   });
 
+  it("withholds a hidden note's URL-encoded embed from a vault-wide reader", async () => {
+    // Markdown has to write a space in a link target as %20, so the stored path
+    // `attachments/My Pic.png` appears in the note as `attachments/My%20Pic.png`.
+    await seedVaultGrant(org, "edit");
+    const hidden = await seedNote(vault, null, "Hidden.md", owner);
+    await seedDeny(org, "file", hidden, member);
+    await seedIndex(vault, hidden, "![](/attachments/My%20Pic.png)");
+    expect(await filterReadableBlobs(member, vault, [blob("attachments/My Pic.png")])).toEqual([]);
+    expect(await canReadAttachment(member, vault, "attachments/My Pic.png")).toBe(false);
+    expect(await canReadAttachment(owner, vault, "attachments/My Pic.png")).toBe(true);
+  });
+
+  it("withholds a hidden note's embed written in a different case from a vault-wide reader", async () => {
+    await seedVaultGrant(org, "edit");
+    const hidden = await seedNote(vault, null, "Hidden.md", owner);
+    await seedDeny(org, "file", hidden, member);
+    await seedIndex(vault, hidden, "<img src=\"/Attachments/BOARD.PNG\">");
+    expect(await filterReadableBlobs(member, vault, [blob("attachments/board.png")])).toEqual([]);
+    expect(await canReadAttachment(member, vault, "attachments/board.png")).toBe(false);
+  });
+
+  it("grants a scoped member a blob their readable note embeds URL-encoded or in another case", async () => {
+    // The grant side uses the same predicate, so the two sides cannot disagree.
+    await seedIndex(vault, memberNote, "![](attachments/My%20Pic.png) ![](ATTACHMENTS/Other.png)");
+    const out = await filterReadableBlobs(member, vault, [
+      blob("attachments/My Pic.png"),
+      blob("attachments/other.png"),
+      blob("attachments/unrelated.png"),
+    ]);
+    expect(out.map((b) => b.rel_path)).toEqual(["attachments/My Pic.png", "attachments/other.png"]);
+    expect(await canReadAttachment(member, vault, "attachments/My Pic.png")).toBe(true);
+  });
+
   it("gives a non-member nothing", async () => {
     const outsider = await seedUser("outsider@blobvis.test");
     await seedIndex(vault, memberNote, "![](attachments/pic.png)");
