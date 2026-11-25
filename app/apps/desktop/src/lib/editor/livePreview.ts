@@ -372,7 +372,8 @@ function buildBlockDecorations(
     enter: (node) => {
       // Nothing decorates inside the frontmatter region (see frontmatter.ts).
       if (inFrontmatter(node.from, node.to)) return false;
-      if (inColumns(node.from, node.to)) return false;
+      // The root contains every fence; skipping it would skip the whole note.
+      if (node.name !== "Document" && inColumns(node.from, node.to)) return false;
       // Record the selection-dependent candidates for the memo before the
       // branches decide anything, so the bookkeeping stays out of the rendering
       // logic. Over-recording (a non-html fence) only costs a rebuild.

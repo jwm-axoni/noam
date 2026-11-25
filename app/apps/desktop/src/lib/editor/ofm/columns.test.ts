@@ -142,6 +142,18 @@ function expectNoOverlap(view: EditorView) {
   return ranges;
 }
 
+describe("blocks outside a drawn fence", () => {
+  it("still draw when the note also has columns", () => {
+    const doc = "| a | b |\n| --- | --- |\n| 1 | 2 |\n\n::: columns\nA\n+++\nB\n:::\n\n<div>hi</div>\n";
+    const view = mount(doc, doc.length);
+    expect(view.dom.querySelector(".cm-columns")).not.toBeNull();
+    const ranges = expectNoOverlap(view);
+    // The columns widget plus the table and the HTML block outside it.
+    expect(ranges.length).toBeGreaterThanOrEqual(3);
+    view.destroy();
+  });
+});
+
 describe("links inside a drawn column", () => {
   for (const mode of ["live", "reading"] as const) {
     it(`follows a [[wikilink]] and a [link](dest) in ${mode} mode`, () => {
