@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useReducer, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactElement } from "react";
 import { ApiClient, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
@@ -345,11 +345,22 @@ function WebWorkspace({
     : null;
 
   // A note that isn't in this vault's tree (a stale last note, a removed one):
+  // re-read the tree once first, since a teammate may have created it after
+  // this tree loaded (Home's feed lists it); only if it is still missing,
   // land on the vault's Home instead.
+  const refreshedFor = useRef<string | null>(null);
   useEffect(() => {
     if (!open || open.vault.id !== openVaultId) return;
     if (!wantedDocId || note) return;
-    navigate(vaultHref(vaultKey(open.vault)), true);
+    const home = vaultHref(vaultKey(open.vault));
+    if (refreshedFor.current !== wantedDocId) {
+      refreshedFor.current = wantedDocId;
+      reloadTree(open.vault).catch(() => navigate(home, true));
+      return;
+    }
+    navigate(home, true);
+    // reloadTree is a fresh closure each render; the inputs above decide.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, openVaultId, wantedDocId, note, navigate]);
 
   // The inbox URL names the vault the way links do (its slug when known).
@@ -564,6 +575,7 @@ function WebWorkspace({
               />
             ) : showHome ? (
               <HomePage
+                key={vault.organizationId}
                 api={api}
                 vault={vault}
                 vaults={vaults ?? [vault]}

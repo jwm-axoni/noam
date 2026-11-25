@@ -203,26 +203,25 @@ export function HomePage({
           </div>
           {feed.status === "loading" && <p className="web-home-quiet">Loading…</p>}
           {feed.status === "error" && <p className="web-home-quiet">Couldn't load what's new: {feed.message}</p>}
-          {feed.status === "ready" && rows.length === 0 && (
-            hasNotes ? (
-              <p className="web-home-quiet">
-                {filter === "approved" ? "Nothing has been approved lately." : "Nothing new yet."}
-              </p>
-            ) : (
-              <div className="web-home-empty">
-                <h3>No notes yet</h3>
-                <p>Write the first one, or paste Markdown in.</p>
-                <div className="web-empty-actions">
-                  <button type="button" className="web-btn primary-dark" disabled={creating} onClick={onNewNote}>
-                    {ICON.plus}
-                    New note
-                  </button>
-                  <button type="button" className="web-btn" onClick={onInvite}>
-                    Invite people
-                  </button>
-                </div>
+          {!hasNotes && (
+            <div className="web-home-empty">
+              <h3>No notes yet</h3>
+              <p>Write the first one, or paste Markdown in.</p>
+              <div className="web-empty-actions">
+                <button type="button" className="web-btn primary-dark" disabled={creating} onClick={onNewNote}>
+                  {ICON.plus}
+                  New note
+                </button>
+                <button type="button" className="web-btn" onClick={onInvite}>
+                  Invite people
+                </button>
               </div>
-            )
+            </div>
+          )}
+          {feed.status === "ready" && rows.length === 0 && hasNotes && (
+            <p className="web-home-quiet">
+              {filter === "approved" ? "Nothing has been approved lately." : "Nothing new yet."}
+            </p>
           )}
           {rows.length > 0 && (
             <ul className="web-home-list">

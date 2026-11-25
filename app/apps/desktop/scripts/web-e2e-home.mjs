@@ -219,6 +219,28 @@ try {
   await page.goBack();
   await page.locator(".web-home-banner").waitFor({ timeout: 15000 });
 
+  // A note a teammate creates after this tab loaded its tree: Home's feed lists
+  // it, and clicking it opens it (the tree is re-read once) instead of
+  // bouncing back to Home.
+  const lateId = crypto.randomUUID();
+  await db.query(
+    `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by) VALUES ($1, $2, NULL, $3, $3, $1, NULL)`,
+    [lateId, seed.vaultId, "Q4 plan.md"],
+  );
+  await page.locator(".web-side-nav-row", { hasText: "Needs review" }).click();
+  await page.waitForURL(`${ORIGIN}/v/sample-org/review`, { timeout: 15000 });
+  await page.locator(".web-side-nav-row", { hasText: "Home" }).click();
+  await page.locator(".web-home-item-title a", { hasText: "Q4 plan" }).click({ timeout: 15000 });
+  await page.waitForURL(`${ORIGIN}/v/sample-org/n/${lateId}`, { timeout: 15000 });
+  await page.waitForTimeout(1500);
+  check("a note created after the tree loaded opens from the feed", new URL(page.url()).pathname === `/v/sample-org/n/${lateId}`, new URL(page.url()).pathname);
+  check("…and now shows in the tree", (await page.locator(".web-tree .tree-row", { hasText: "Q4 plan" }).count()) === 1);
+  // A note that does not exist still falls back to Home.
+  await page.goto(`${ORIGIN}/v/sample-org/n/${crypto.randomUUID()}`, { waitUntil: "load" });
+  await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
+  check("a missing note lands on Home", true);
+  await page.locator(".web-home-banner").waitFor({ timeout: 15000 });
+
   // Dark mode.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await page.waitForTimeout(200);
