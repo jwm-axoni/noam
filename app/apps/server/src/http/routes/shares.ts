@@ -15,7 +15,7 @@ import {
 import { getSession } from "../session.js";
 import { stewardCapFor } from "../../groups/store.js";
 import { userGroupIdsSql } from "../../permissions/groups.js";
-import { egressBody, egressCheck } from "../../egress/policy.js";
+import { egressBody, egressCheck, managedFoldersForResource } from "../../egress/policy.js";
 
 /**
  * Share management API (session-authenticated) — spec 04 §3/§4.
@@ -447,7 +447,11 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     // whole org) on managed content is a share out of the space unless it
     // names the space's owning department; only an owner/admin may make it.
     // Judged over every doc the grant would reach (a folder's whole subtree),
-    // so sharing a parent cannot carry a managed child along. Audited.
+    // so sharing a parent cannot carry a managed child along, AND over every
+    // managed folder it would reach even with no doc in it yet (the folder's
+    // own chain and subtree; for the vault resource, every managed folder of
+    // the org), so an EMPTY managed folder cannot be shared out ahead of the
+    // drafts that will land in it. Audited.
     if ((permission === "view" || permission === "edit") && principalType !== "user") {
       const role = await orgRole(gate.organizationId!, session.userId);
       const reach = await docsForResource(resourceType, resourceId);
@@ -455,7 +459,10 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         { kind: "user", userId: session.userId, organizationId: gate.organizationId! },
         reach.map((d) => d.docId),
         { type: "share", principalType, principalId },
-        { isAdmin: role === "owner" || role === "admin" },
+        {
+          isAdmin: role === "owner" || role === "admin",
+          managedFolderIds: await managedFoldersForResource(resourceType, resourceId),
+        },
       );
       if (!egress.allowed) return c.json(egressBody(egress.reason), 403);
     }

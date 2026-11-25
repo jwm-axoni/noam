@@ -8,6 +8,7 @@
 -- participant rows the identities acted as are left (deactivated or not).
 BEGIN;
 
+-- Dropping the table drops its triggers (no_update_delete, no_truncate).
 DROP TABLE IF EXISTS egress_audit;
 DROP FUNCTION IF EXISTS egress_audit_append_only();
 DROP TABLE IF EXISTS egress_taint;

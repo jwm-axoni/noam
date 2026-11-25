@@ -50,9 +50,11 @@ import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./d
 import {
   EgressBlockedError,
   managedMoveCheck,
+  mcpFilterFolders,
   mcpFilterReadable,
   mcpReadEgress,
   mcpRecordReturned,
+  mcpWithheldDocs,
   mcpWriteCheck,
 } from "../egress/policy.js";
 
@@ -276,8 +278,16 @@ export async function listFolders(ctx: McpContext, vaultId: string) {
   // The caller's visible folders, and for an agent token only those its
   // scopes reach as well (none without scopes).
   const visible = await mcpVisibleFolders(ctx.auth, vaultId);
+  // A service token whose model/tool may not receive a managed space's
+  // content does not see that space's folders either (names are content).
+  const allowed = await mcpFilterFolders(
+    ctx.auth,
+    vaultId,
+    new Set(rows.filter((r) => visible.has(r.id)).map((r) => r.id)),
+    "list_folders",
+  );
   return rows
-    .filter((r) => visible.has(r.id))
+    .filter((r) => allowed.has(r.id))
     .map((r) => ({
       folderId: r.id,
       parentId: r.parent_id,
@@ -472,7 +482,9 @@ export async function moveFolderTool(
     });
   }
   // Managed spaces (S3c): a folder that is, contains or sits in a managed
-  // space may not be carried out of it, and the run's taint applies.
+  // space may not be carried out of it. The run's taint applies to EVERY move
+  // and rename, a rename in place included: a new name is a write too, and
+  // one carrying managed text is as much a leak as a note body.
   if (plan.parentId !== folder.parent_id) {
     const decision = await managedMoveCheck(
       { kind: "mcp", auth: ctx.auth },
@@ -488,8 +500,18 @@ export async function moveFolderTool(
     if (!decision.allowed) {
       await egressGate(() => Promise.reject(new EgressBlockedError(decision.reason)));
     }
-    await egressGate(() => mcpWriteCheck(ctx.auth, plan.parentId, [], "move_folder"));
   }
+  // The resulting location: the folder's new parent for a re-parent; for a
+  // rename in place the folder itself (its chain does not change), so a
+  // managed folder may still be renamed by a run tainted with that space.
+  await egressGate(() =>
+    mcpWriteCheck(
+      ctx.auth,
+      plan.parentId !== folder.parent_id ? plan.parentId : input.folderId,
+      [],
+      "move_folder",
+    ),
+  );
   // Moving a folder OUT to the root is a root creation by another name — the
   // same latch the HTTP registry honours (a rename in place at root is fine).
   if (plan.parentId === null && folder.parent_id !== null) {
@@ -536,7 +558,8 @@ export async function moveNoteTool(
     });
   }
   // Managed spaces (S3c): out of a managed space only by an admin acting as
-  // themselves; and never outside what this run has touched.
+  // themselves; and never outside what this run has touched, which is judged
+  // on EVERY move, rename or retitle (a new name or title is a write too).
   if (plan.folderId !== note.folder_id) {
     const decision = await managedMoveCheck(
       { kind: "mcp", auth: ctx.auth },
@@ -554,8 +577,8 @@ export async function moveNoteTool(
         Promise.reject(new EgressBlockedError(decision.reason, { docIds: [input.docId] })),
       );
     }
-    await egressGate(() => mcpWriteCheck(ctx.auth, plan.folderId, [input.docId], "move_note"));
   }
+  await egressGate(() => mcpWriteCheck(ctx.auth, plan.folderId, [input.docId], "move_note"));
   // Same root-freeze latch as HTTP's PATCH /api/notes/:id: dragging a note out
   // to a frozen root is refused; a rename in place at root is allowed.
   if (plan.folderId === null && note.folder_id !== null) {
@@ -1280,7 +1303,11 @@ async function resolveEmbed(
       LIMIT 20`,
     [vaultId, target, likeEscape(target)],
   );
+  // A service token whose model/tool may not receive a managed note does not
+  // learn its id, title or path through an embed either (as in list_notes).
+  const withheld = await mcpWithheldDocs(auth, rows.map((r) => r.id), "list_blocks");
   for (const r of rows) {
+    if (withheld.has(r.id)) continue;
     if ((await mcpDocPermission(auth, r.id)) !== "none") {
       return {
         kind: "note",

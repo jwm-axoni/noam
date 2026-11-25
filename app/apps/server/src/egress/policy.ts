@@ -216,6 +216,41 @@ async function managedInSubtree(db: Queryable, folderId: string): Promise<string
   return rows.map((r) => r.folder_id);
 }
 
+/**
+ * Every managed folder a grant on this resource would reach, whether or not
+ * any doc sits in it yet: a folder's own chain (it is, or sits in, a space)
+ * plus its subtree (it contains one); a file's folder chain; for the vault
+ * resource, every managed folder of the org. A share judged only by the docs
+ * it reaches today would let an empty managed folder be shared out, and every
+ * later draft in it would follow.
+ */
+export async function managedFoldersForResource(
+  resourceType: "folder" | "file" | "vault",
+  resourceId: string,
+  db: Queryable = defaultPool,
+): Promise<string[]> {
+  if (resourceType === "vault") {
+    const { rows } = await db.query<{ folder_id: string }>(
+      `SELECT m.folder_id FROM managed_folders m
+         JOIN folders f ON f.id = m.folder_id
+         JOIN vaults v ON v.id = f.vault_id
+        WHERE v.organization_id = $1`,
+      [resourceId],
+    );
+    return rows.map((r) => r.folder_id);
+  }
+  if (resourceType === "file") {
+    const { rows } = await db.query<{ folder_id: string | null }>(
+      "SELECT folder_id FROM files WHERE id = $1",
+      [resourceId],
+    );
+    return managedRootsOfFolder(rows[0]?.folder_id ?? null, db);
+  }
+  const out = new Set(await managedRootsOfFolder(resourceId, db));
+  for (const m of await managedInSubtree(db, resourceId)) out.add(m);
+  return [...out];
+}
+
 // ── allowlist ───────────────────────────────────────────────────────────────
 
 export interface Allowlist {
@@ -349,13 +384,28 @@ export async function egressCheck(
   principal: EgressPrincipal,
   docIds: string[],
   destination: EgressDestination,
-  opts: { isAdmin?: boolean; action?: EgressAction; tool?: string | null; db?: Queryable } = {},
+  opts: {
+    isAdmin?: boolean;
+    action?: EgressAction;
+    tool?: string | null;
+    /**
+     * Managed folders the destination reaches even with no doc in them yet
+     * (a share of an EMPTY managed folder still lets every later draft out).
+     * See {@link managedFoldersForResource}.
+     */
+    managedFolderIds?: string[];
+    db?: Queryable;
+  } = {},
 ): Promise<EgressDecision> {
   const db = opts.db ?? defaultPool;
   const managed = await managedRootsOfDocs([...new Set(docIds)], db);
   const managedDocIds = [...managed.keys()];
-  const managedFolderIds = [...new Set([...managed.values()].flat())];
-  if (managedDocIds.length === 0) return { allowed: true, managedDocIds, managedFolderIds };
+  const managedFolderIds = [
+    ...new Set([...[...managed.values()].flat(), ...(opts.managedFolderIds ?? [])]),
+  ];
+  if (managedDocIds.length === 0 && managedFolderIds.length === 0) {
+    return { allowed: true, managedDocIds, managedFolderIds };
+  }
 
   const org = principalOrg(principal);
   let reason: string | null = null;
@@ -461,8 +511,9 @@ export async function managedMoveCheck(
 
 /**
  * THE RUN WINDOW. An MCP credential has no explicit "run": a client makes
- * independent HTTP calls. So a run is defined per credential (the token id,
- * or `user:<id>` for OAuth) as every call within `EGRESS_RUN_WINDOW_MINUTES`
+ * independent HTTP calls. So a run is defined per credential (the token id;
+ * `service:<identity id>` for every token of one service identity; or
+ * `user:<id>` for OAuth) as every call within `EGRESS_RUN_WINDOW_MINUTES`
  * (default 30) of its last touch of a managed space: reading or writing a
  * managed doc upserts `egress_taint (run_key, managed_folder_id, last_at)`,
  * and a taint row is live while `last_at` is inside the window. While any row
@@ -473,6 +524,9 @@ export async function managedMoveCheck(
  * after the window. Waiting out the window is the honest limit.
  */
 function runKey(auth: McpAuth): string {
+  // A service identity is ONE run whichever of its tokens made the call: a
+  // second token of the same identity must not start clean.
+  if (auth.kind === "service") return `service:${auth.serviceIdentityId ?? auth.userId}`;
   return auth.tokenId ?? `user:${auth.userId}`;
 }
 
@@ -564,14 +618,88 @@ export async function mcpFilterReadable(
 ): Promise<Set<string>> {
   if (auth.kind !== "service") return readable;
   const managed = await managedDocsInVault(vaultId, db);
-  const inSet = [...managed.keys()].filter((id) => readable.has(id));
-  if (inSet.length === 0) return readable;
-  // Group by root set so each distinct override is judged once.
-  const withheld: string[] = [];
+  const inSet = new Map([...managed].filter(([id]) => readable.has(id)));
+  const withheld = await withholdForModel(auth, inSet, tool, db);
+  if (withheld.size === 0) return readable;
+  const out = new Set(readable);
+  for (const id of withheld) out.delete(id);
+  return out;
+}
+
+/**
+ * The same filter for a handful of named docs (a `list_blocks` embed target):
+ * the ids a service token's model/tool may not receive. Empty for anyone else.
+ */
+export async function mcpWithheldDocs(
+  auth: McpAuth,
+  docIds: string[],
+  tool: string,
+  db: Queryable = defaultPool,
+): Promise<Set<string>> {
+  if (auth.kind !== "service" || docIds.length === 0) return new Set();
+  return withholdForModel(auth, await managedRootsOfDocs([...new Set(docIds)], db), tool, db);
+}
+
+/**
+ * The same filter for FOLDERS (`list_folders`): a managed folder and every
+ * folder inside one drop out for a service token whose model/tool may not
+ * receive that space's content (a folder's name and path are content too).
+ */
+export async function mcpFilterFolders(
+  auth: McpAuth,
+  vaultId: string,
+  folderIds: Set<string>,
+  tool: string,
+  db: Queryable = defaultPool,
+): Promise<Set<string>> {
+  if (auth.kind !== "service" || folderIds.size === 0) return folderIds;
+  const { rows: marked } = await db.query<{ folder_id: string }>(
+    `SELECT m.folder_id FROM managed_folders m JOIN folders f ON f.id = m.folder_id
+      WHERE f.vault_id = $1`,
+    [vaultId],
+  );
+  if (marked.length === 0) return folderIds;
+  const markedSet = new Set(marked.map((m) => m.folder_id));
+  const { rows: folders } = await db.query<{ id: string; parent_id: string | null }>(
+    "SELECT id, parent_id FROM folders WHERE vault_id = $1",
+    [vaultId],
+  );
+  const parent = new Map(folders.map((f) => [f.id, f.parent_id]));
+  const rootsOf = new Map<string, string[]>();
+  for (const id of folderIds) {
+    const acc: string[] = [];
+    const seen = new Set<string>();
+    let cur: string | null = id;
+    while (cur && !seen.has(cur)) {
+      seen.add(cur);
+      if (markedSet.has(cur)) acc.push(cur);
+      cur = parent.get(cur) ?? null;
+    }
+    if (acc.length > 0) rootsOf.set(id, acc);
+  }
+  const withheld = await withholdForModel(auth, rootsOf, tool, db, "folders");
+  if (withheld.size === 0) return folderIds;
+  return new Set([...folderIds].filter((id) => !withheld.has(id)));
+}
+
+/**
+ * Of `managed` (id → its managed roots), the ids a service token may not send
+ * to its model (or declared tool). One `refused` audit row names them; for
+ * folders the ids go in `managed_folder_ids` only.
+ */
+async function withholdForModel(
+  auth: McpAuth,
+  managed: Map<string, string[]>,
+  tool: string,
+  db: Queryable,
+  idsAre: "docs" | "folders" = "docs",
+): Promise<Set<string>> {
+  const withheld = new Set<string>();
+  if (managed.size === 0) return withheld;
   const folders = new Set<string>();
+  // Group by root set so each distinct override is judged once.
   const verdict = new Map<string, boolean>();
-  for (const id of inSet) {
-    const roots = managed.get(id)!;
+  for (const [id, roots] of managed) {
     const key = [...roots].sort().join(",");
     let ok = verdict.get(key);
     if (ok === undefined) {
@@ -580,27 +708,25 @@ export async function mcpFilterReadable(
       verdict.set(key, ok);
     }
     if (!ok) {
-      withheld.push(id);
+      withheld.add(id);
       roots.forEach((r) => folders.add(r));
     }
   }
-  if (withheld.length === 0) return readable;
+  if (withheld.size === 0) return withheld;
   await recordEgress(
     {
       principal: { kind: "mcp", auth },
       action: "read",
       destination: destinationString(readDestination(auth)),
-      docIds: withheld,
-      managedFolderIds: [...folders],
+      docIds: idsAre === "docs" ? [...withheld] : [],
+      managedFolderIds: idsAre === "docs" ? [...folders] : [...new Set([...folders, ...withheld])],
       outcome: "refused",
       reason: "model_not_approved",
       tool,
     },
     db,
   );
-  const out = new Set(readable);
-  for (const id of withheld) out.delete(id);
-  return out;
+  return withheld;
 }
 
 /**

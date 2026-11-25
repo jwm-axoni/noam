@@ -144,3 +144,11 @@ $$;
 CREATE TRIGGER egress_audit_no_update_delete
   BEFORE UPDATE OR DELETE ON egress_audit
   FOR EACH ROW EXECUTE FUNCTION egress_audit_append_only();
+
+-- A row trigger never sees TRUNCATE, which would empty the table in one
+-- statement. Refused too. (The table's OWNER can still disable a trigger or
+-- drop the table: append-only here is a guard against the application and
+-- its queries, not against the database owner.)
+CREATE TRIGGER egress_audit_no_truncate
+  BEFORE TRUNCATE ON egress_audit
+  FOR EACH STATEMENT EXECUTE FUNCTION egress_audit_append_only();

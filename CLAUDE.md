@@ -486,13 +486,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   A row in `managed_folders` marks a folder's subtree as content that must not leave company control
   (optional `owner_group_id` department and per-space `allowed_models`/`allowed_tools` that only NARROW
   the org list). It is an **egress** marker: `resolver.ts` and `vault-docs.ts` never read it, so who can
-  read is unchanged. `egress/policy.ts egressCheck(principal, docIds, destination)` is the one decision
-  and the only writer of `egress_audit` (append-only, a trigger refuses UPDATE/DELETE; one row per
-  refusal and per allowed egress of managed content). Rules: `public_link` refused for everyone, and
+  read is unchanged. `egress/policy.ts` is the one place that decides and the only writer of
+  `egress_audit` (append-only: triggers refuse UPDATE, DELETE and TRUNCATE; one row per refusal and
+  per allowed egress of managed content; `tests/helpers/db.ts resetDb` disables the TRUNCATE trigger
+  only inside its own transaction). `egressCheck(principal, docIds, destination)` handles
+  `public_link`, `share`, `export`, `model` and `tool`; `managedMoveCheck` and `mcpWriteCheck` handle
+  moves and taint. Rules: `public_link` refused for everyone, and
   `/p/:token` (page and `/a/*` assets) stops serving a note that is managed NOW, plus any attachment
-  living in a managed folder or embedded by a managed note; `share` (a group/org grant whose reach —
-  `docsForResource`, a folder's whole subtree — includes managed docs) only to the owning department
-  unless owner/admin; `export` owner/admin only (no whole-note download route exists yet); `model:` /
+  living in a managed folder or embedded by a managed note; `share` (a group/org grant whose reach
+  includes managed docs, by `docsForResource`, OR any managed folder even an empty one, by
+  `managedFoldersForResource`: the folder's chain and subtree, a file's chain, every managed folder of
+  the org for the vault resource) only to the owning department unless owner/admin; `export` owner/admin only (no whole-note download route exists yet); `model:` /
   `tool:` must be on `egress_allowlist` (default-deny) and every applicable space list. Moves
   (`managedMoveCheck`, HTTP `PATCH /notes/:id` + `/folders/:id` and MCP `move_note`/`move_folder`): a
   non-admin cannot move a note out of a managed space, nor move a folder that is, contains or sits in
@@ -507,10 +511,14 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   re-read every call (`mcp-access.ts` routes service auth there; point and set forms pinned equal).
   Writes carry `{userId: null, participantId}`, creates have `created_by` NULL. MCP reads of managed
   docs by a service token whose model/tool is not approved are refused (`model_not_approved` /
-  `tool_not_approved`); search/list/query drop those docs (one refused audit row). **Run taint**
-  (`egress_taint`): any MCP credential that reads or writes managed content taints its run key (token
-  id, or `user:<id>`) for `EGRESS_RUN_WINDOW_MINUTES` after the last touch; meanwhile every MCP write
-  must land inside EVERY tainted space (`managed_taint`). `GET /api/orgs/:orgId/activity` (owner/admin)
+  `tool_not_approved`); search/list/query drop those docs, `list_folders` drops managed folders and
+  their subfolders, and `list_blocks` returns a managed embed target as `{kind:"embed", restricted:true}`
+  (one refused audit row each). **Run taint** (`egress_taint`): any MCP credential that reads, searches,
+  queries or writes managed content taints its run key (the token id; `service:<identity id>` for every
+  `svc_` token of one identity; `user:<id>` for OAuth) for `EGRESS_RUN_WINDOW_MINUTES` after the last
+  touch; meanwhile every MCP write must land inside EVERY tainted space (`managed_taint`), and that
+  includes every `move_note`/`move_folder`, a rename or retitle in place too (destination = the
+  resulting location; a folder renamed in place is judged at itself). `GET /api/orgs/:orgId/activity` (owner/admin)
   returns three separate lists and counts: signed-in sessions (members with an unexpired `session`),
   live collaborators (doc sockets on THIS process via `hocuspocus.ts listLiveConnections`, AppDeps
   `liveConnections`), active agent runs (`mcp_audit` rows in `ACTIVITY_AGENT_WINDOW_MINUTES`, last tool
@@ -518,7 +526,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `managed-folders[/:folderId]` (GET/PUT/DELETE), `egress-allowlist` (GET/PUT replaces), `egress-audit`,
   `service-identities[/:id]` (GET/POST/PATCH/DELETE = revoke identity + tokens + participant),
   `service-identities/:id/tokens[/:tokenId]` (GET/POST/DELETE). Proofs:
-  `tests/managed-spaces-egress.test.ts`, `tests/service-identities.test.ts`.
+  `tests/managed-spaces-egress.test.ts`, `tests/service-identities.test.ts`,
+  `tests/managed-spaces-egress-gaps.test.ts`.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,
   `kind IN ('human','agent')`. Human rows are created by a Postgres **trigger on `member` inserts** (all

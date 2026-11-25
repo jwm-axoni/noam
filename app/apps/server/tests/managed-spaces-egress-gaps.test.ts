@@ -1,0 +1,384 @@
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import * as Y from "yjs";
+import { createApp } from "../src/http/app.js";
+import { appendUpdate } from "../src/yjs/persistence.js";
+import { indexDoc } from "../src/index/indexer.js";
+import { pool } from "../src/db/pool.js";
+import { resetDb } from "./helpers/db.js";
+import { recordingAppDeps } from "./helpers/app.js";
+import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
+import {
+  sealVault,
+  seedFolder,
+  seedGroup,
+  seedGroupMember,
+  seedGroupShare,
+  seedMember,
+  seedNote,
+  seedOrg,
+  seedVault,
+} from "./helpers/seed.js";
+
+/**
+ * Fix round 1 of S3c: the ways out a verifier found on the first cut.
+ *
+ *  - a team share of an EMPTY managed folder (or one inside it, or the vault
+ *    while any managed folder exists) was judged by the docs it reached
+ *    today, so it went through and every later draft followed it;
+ *  - a rename in place (note or folder, a title change too) skipped the run
+ *    taint, so a tainted identity could write managed text into a name;
+ *  - `list_blocks` resolved a managed embed target's id, title and path for a
+ *    service token whose model may not receive it; `list_folders` listed
+ *    managed folders to it;
+ *  - the taint was per TOKEN, so a second token of the same identity started
+ *    clean;
+ *  - `TRUNCATE egress_audit` emptied the append-only table.
+ *
+ * Plus tests for two taint paths nothing pinned: a search/query result
+ * taints the run (`mcpRecordReturned`), and `create_folder` honours it; and
+ * service-token taint on `edit_note` / `edit_block`.
+ */
+
+const rec = recordingAppDeps();
+const app = createApp(rec.deps);
+
+afterAll(async () => {
+  await pool.end();
+});
+
+function req(user: TestUser, method: string, path: string, body?: unknown) {
+  return app.fetch(
+    new Request(`http://local${path}`, {
+      method,
+      headers: authHeaders(user),
+      body: body === undefined ? undefined : JSON.stringify(body),
+    }),
+  );
+}
+
+let rpcId = 0;
+async function mcp(token: string, name: string, args: Record<string, unknown>) {
+  const res = await app.fetch(
+    new Request("http://local/api/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
+    }),
+  );
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as any;
+  return {
+    isError: (body.result?.isError ?? false) as boolean,
+    data: body.result?.structuredContent as any,
+    text: body.result?.content?.[0]?.text as string,
+  };
+}
+
+/** Persist a body to the CRDT log and the search index, like a synced edit. */
+async function persistBody(docId: string, text: string): Promise<void> {
+  const doc = new Y.Doc();
+  doc.getText("content").insert(0, text);
+  await appendUpdate(docId, Y.encodeStateAsUpdate(doc));
+  doc.destroy();
+  rec.docWriter.store.set(docId, text);
+  await indexDoc(docId);
+}
+
+async function refusals(orgId: string) {
+  const { rows } = await pool.query<{ action: string; reason: string | null; tool: string | null; destination: string }>(
+    `SELECT action, reason, tool, destination FROM egress_audit
+      WHERE org_id = $1 AND outcome = 'refused' ORDER BY id`,
+    [orgId],
+  );
+  return rows;
+}
+
+async function base() {
+  const owner = await signUp("owner@example.com");
+  const hrMember = await signUp("hr.member@example.com");
+  const salesMember = await signUp("sales.member@example.com");
+  const org = await seedOrg("Sample Co", "sample-co-gaps");
+  await seedMember(org, owner.userId, "owner");
+  await seedMember(org, hrMember.userId, "member");
+  await seedMember(org, salesMember.userId, "member");
+  const vault = await seedVault(org);
+  await sealVault(org);
+  const hr = await seedGroup(org, "HR", "department");
+  const sales = await seedGroup(org, "Sales", "department");
+  await seedGroupMember(hr, hrMember.userId);
+  await seedGroupMember(sales, salesMember.userId);
+  const hrFolder = await seedFolder(vault, null, "HR", "HR");
+  const salesFolder = await seedFolder(vault, null, "Sales", "Sales");
+  await seedGroupShare(org, "folder", hrFolder, hr, "edit");
+  await seedGroupShare(org, "folder", salesFolder, sales, "edit");
+  const hrNote = await seedNote(vault, hrFolder, "HR/Policy.md");
+  const salesNote = await seedNote(vault, salesFolder, "Sales/Pipeline.md");
+  await persistBody(hrNote, "# Policy\n\nSalary bands are confidential.\n");
+  await persistBody(salesNote, "# Pipeline\n\nQ3 pipeline. ^p1\n");
+  return { owner, hrMember, salesMember, org, vault, hr, sales, hrFolder, salesFolder, hrNote, salesNote };
+}
+type Base = Awaited<ReturnType<typeof base>>;
+
+/** Mark HR managed (owned by the HR department) and approve one model. */
+async function manageHr(f: Base) {
+  expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${f.hrFolder}`, { ownerGroupId: f.hr })).status).toBe(200);
+  expect(
+    (await req(f.owner, "PUT", `/api/orgs/${f.org}/egress-allowlist`, { models: ["approved-model"], tools: [] })).status,
+  ).toBe(200);
+}
+
+/** An HR service identity that can also edit Sales, so refusals are egress refusals, not ACL ones. */
+async function hrBot(f: Base, model = "approved-model", name = "HR bot") {
+  const created = await req(f.owner, "POST", `/api/orgs/${f.org}/service-identities`, {
+    name,
+    maxPermission: "edit",
+    groupId: f.hr,
+    folderIds: [f.salesFolder],
+  });
+  expect(created.status).toBe(201);
+  const row = (await created.json()) as { id: string };
+  return { id: row.id, token: await mintToken(f, row.id, model) };
+}
+
+async function mintToken(f: Base, identityId: string, model: string): Promise<string> {
+  const minted = await req(f.owner, "POST", `/api/orgs/${f.org}/service-identities/${identityId}/tokens`, { model });
+  expect(minted.status).toBe(201);
+  return ((await minted.json()) as { token: string }).token;
+}
+
+describe("S3c fix round 1", () => {
+  beforeEach(async () => {
+    await resetDb();
+    rec.reset();
+  });
+
+  it("a team share of an EMPTY managed folder, a folder inside one, or the vault is refused for a non-admin", async () => {
+    const f = await base();
+    await manageHr(f);
+    // An HR steward (a delegate, not an admin) with an empty folder inside HR.
+    expect(
+      (await req(f.owner, "PUT", `/api/orgs/${f.org}/groups/${f.hr}/stewards`, { userIds: [f.hrMember.userId] })).status,
+    ).toBe(200);
+    const drafts = await seedFolder(f.vault, f.hrFolder, "Drafts", "HR/Drafts", f.hrMember.userId);
+    const share = (resourceType: string, resourceId: string, principalType: string, principalId?: string) =>
+      req(f.hrMember, "POST", "/api/shares", { resourceType, resourceId, principalType, principalId, permission: "view" });
+
+    const toSales = await share("folder", drafts, "group", f.sales);
+    expect(toSales.status).toBe(403);
+    expect(await toSales.json()).toEqual({ error: "egress_blocked", reason: "share_outside_department" });
+    expect((await share("folder", drafts, "org")).status).toBe(403);
+    const { rows: none } = await pool.query("SELECT 1 FROM shares WHERE resource_id = $1", [drafts]);
+    expect(none).toHaveLength(0);
+    // The owning department may still be granted it.
+    expect((await share("folder", drafts, "group", f.hr)).status).toBe(201);
+
+    // An empty managed space itself (a second one, nothing in it yet).
+    const legal = await seedFolder(f.vault, null, "Legal", "Legal");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${legal}`, {})).status).toBe(200);
+    // A parent of an empty managed folder: its subtree contains one.
+    const outer = await seedFolder(f.vault, null, "Outer", "Outer");
+    const inner = await seedFolder(f.vault, outer, "Inner", "Outer/Inner");
+    expect((await req(f.owner, "PUT", `/api/orgs/${f.org}/managed-folders/${inner}`, {})).status).toBe(200);
+    // A member who can manage those (made their creator via an admin's user edit grant).
+    await seedGroupShare(f.org, "folder", legal, f.hr, "edit");
+    await seedGroupShare(f.org, "folder", outer, f.hr, "edit");
+    expect((await share("folder", legal, "group", f.sales)).status).toBe(403);
+    expect((await share("folder", outer, "group", f.sales)).status).toBe(403);
+
+    // The vault resource: refused for a team grant while any managed folder
+    // exists, unless the grantee owns every one (here Legal has no owner).
+    const vaultShare = await req(f.owner, "POST", "/api/shares", {
+      resourceType: "vault",
+      resourceId: f.org,
+      principalType: "group",
+      principalId: f.hr,
+      permission: "view",
+    });
+    // The owner is an admin: allowed, and audited as an allowed share.
+    expect(vaultShare.status).toBe(201);
+
+    const rows = await refusals(f.org);
+    expect(rows.filter((r) => r.action === "share" && r.reason === "share_outside_department").length).toBeGreaterThanOrEqual(4);
+    const { rows: allowed } = await pool.query(
+      `SELECT 1 FROM egress_audit WHERE org_id = $1 AND action = 'share' AND outcome = 'allowed'
+          AND destination = $2`,
+      [f.org, `share:group:${f.hr}`],
+    );
+    expect(allowed.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("a vault-resource team share by a non-admin manager is refused when the org has a managed folder", async () => {
+    const f = await base();
+    await manageHr(f);
+    // Make the HR member an admin-less manager of the vault resource is not
+    // possible (vault management is owner/admin), so judge the policy directly.
+    const { egressCheck, managedFoldersForResource } = await import("../src/egress/policy.js");
+    const managed = await managedFoldersForResource("vault", f.org);
+    expect(managed).toEqual([f.hrFolder]);
+    const principal = { kind: "user" as const, userId: f.hrMember.userId, organizationId: f.org };
+    const toSales = await egressCheck(principal, [], { type: "share", principalType: "group", principalId: f.sales }, {
+      managedFolderIds: managed,
+    });
+    expect(toSales).toMatchObject({ allowed: false, reason: "share_outside_department" });
+    const toHr = await egressCheck(principal, [], { type: "share", principalType: "group", principalId: f.hr }, {
+      managedFolderIds: managed,
+    });
+    expect(toHr.allowed).toBe(true);
+    const toOrg = await egressCheck(principal, [], { type: "share", principalType: "org", principalId: f.org }, {
+      managedFolderIds: managed,
+    });
+    expect(toOrg).toMatchObject({ allowed: false, reason: "share_outside_department" });
+  });
+
+  it("a tainted identity cannot rename a Sales note or folder in place, nor retitle it; renames inside HR still work", async () => {
+    const f = await base();
+    await manageHr(f);
+    const sub = await seedFolder(f.vault, f.salesFolder, "Sub", "Sales/Sub");
+    const bot = await hrBot(f);
+    expect((await mcp(bot.token, "read_note", { docId: f.hrNote })).isError).toBe(false);
+
+    const renamed = await mcp(bot.token, "move_note", { docId: f.salesNote, relPath: "Sales/Salary bands leaked.md" });
+    expect(renamed.isError).toBe(true);
+    expect(renamed.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    const retitled = await mcp(bot.token, "move_note", { docId: f.salesNote, title: "Salary bands leaked" });
+    expect(retitled.data).toMatchObject({ reason: "managed_taint" });
+    const { rows: note } = await pool.query("SELECT rel_path, title FROM notes WHERE id = $1", [f.salesNote]);
+    expect(note[0].rel_path).toBe("Sales/Pipeline.md");
+    expect(note[0].title).not.toBe("Salary bands leaked");
+
+    const folderRename = await mcp(bot.token, "move_folder", { folderId: sub, path: "Sales/Salary bands leaked" });
+    expect(folderRename.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    const { rows: folder } = await pool.query("SELECT path FROM folders WHERE id = $1", [sub]);
+    expect(folder[0].path).toBe("Sales/Sub");
+
+    // Inside the tainted space a rename is still fine, the managed folder itself included.
+    expect((await mcp(bot.token, "move_note", { docId: f.hrNote, relPath: "HR/Policy 2026.md" })).isError).toBe(false);
+    const hrRename = await mcp(bot.token, "move_folder", { folderId: f.hrFolder, path: "People" });
+    // The bot cannot rename at the root for ACL reasons or can; either way it is never a taint refusal.
+    expect(hrRename.data?.reason).not.toBe("managed_taint");
+
+    const rows = await refusals(f.org);
+    expect(rows.filter((r) => r.reason === "managed_taint" && r.tool === "move_note")).toHaveLength(2);
+    expect(rows.filter((r) => r.reason === "managed_taint" && r.tool === "move_folder")).toHaveLength(1);
+  });
+
+  it("list_blocks does not resolve a managed embed for an unapproved model; list_folders hides managed folders", async () => {
+    const f = await base();
+    await manageHr(f);
+    const reviews = await seedFolder(f.vault, f.hrFolder, "Reviews", "HR/Reviews");
+    const bot = await hrBot(f, "unapproved-model");
+    await persistBody(f.salesNote, "# Pipeline\n\n![[HR/Policy]]\n");
+
+    const lb = await mcp(bot.token, "list_blocks", { docId: f.salesNote });
+    expect(lb.isError, lb.text).toBe(false);
+    const embeds = lb.data.blocks.flatMap((b: any) => b.embeds ?? []);
+    expect(embeds).toEqual([{ kind: "embed", restricted: true }]);
+    expect(JSON.stringify(lb.data)).not.toContain(f.hrNote);
+    expect(JSON.stringify(lb.data)).not.toContain("HR/Policy.md");
+
+    // The approved model still resolves it.
+    const ok = await mintToken(f, bot.id, "approved-model");
+    const lb2 = await mcp(ok, "list_blocks", { docId: f.salesNote });
+    expect(JSON.stringify(lb2.data)).toContain(f.hrNote);
+
+    const folders = await mcp(bot.token, "list_folders", { vaultId: f.vault });
+    expect(folders.isError, folders.text).toBe(false);
+    const ids = JSON.stringify(folders.data);
+    expect(ids).not.toContain(f.hrFolder);
+    expect(ids).not.toContain(reviews);
+    expect(ids).toContain(f.salesFolder);
+    const folders2 = JSON.stringify((await mcp(ok, "list_folders", { vaultId: f.vault })).data);
+    expect(folders2).toContain(f.hrFolder);
+    expect(folders2).toContain(reviews);
+
+    const rows = await refusals(f.org);
+    expect(rows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ reason: "model_not_approved", tool: "list_blocks" }),
+        expect.objectContaining({ reason: "model_not_approved", tool: "list_folders" }),
+      ]),
+    );
+  });
+
+  it("taint follows the service identity: a second token of the same identity is tainted too", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f);
+    const second = await mintToken(f, bot.id, "approved-model");
+    const r = await mcp(bot.token, "read_note", { docId: f.hrNote });
+    expect(r.isError).toBe(false);
+    const w = await mcp(second, "update_note", { docId: f.salesNote, content: r.data.content });
+    expect(w.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    expect(rec.docWriter.store.get(f.salesNote)).toBe("# Pipeline\n\nQ3 pipeline. ^p1\n");
+  });
+
+  it("egress_audit refuses TRUNCATE (and UPDATE and DELETE)", async () => {
+    const f = await base();
+    await pool.query(
+      `INSERT INTO egress_audit (org_id, actor_kind, actor_id, action, destination, outcome)
+       VALUES ($1, 'user', 'u', 'read', 'x', 'allowed')`,
+      [f.org],
+    );
+    await expect(pool.query("TRUNCATE egress_audit")).rejects.toThrow(/append-only/);
+    await expect(pool.query("DELETE FROM egress_audit")).rejects.toThrow(/append-only/);
+    await expect(pool.query("UPDATE egress_audit SET reason = 'x'")).rejects.toThrow(/append-only/);
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM egress_audit");
+    expect(rows[0].n).toBe(1);
+    // The trigger is back on after a test reset (resetDb disables it only inside its own transaction).
+    await resetDb();
+    await expect(pool.query("TRUNCATE egress_audit")).rejects.toThrow(/append-only/);
+  });
+
+  it("search_notes and query_knowledge results taint the run", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f);
+    const search = await mcp(bot.token, "search_notes", { vaultId: f.vault, query: "salary bands" });
+    expect(JSON.stringify(search.data)).toContain(f.hrNote);
+    const w = await mcp(bot.token, "append_note", { docId: f.salesNote, text: "\nnote\n" });
+    expect(w.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+
+    const bot2 = await hrBot(f, "approved-model", "HR bot 2");
+    const q = await mcp(bot2.token, "query_knowledge", { vaultId: f.vault, text: "salary" });
+    expect(q.isError, q.text).toBe(false);
+    expect(JSON.stringify(q.data)).toContain(f.hrNote);
+    const w2 = await mcp(bot2.token, "append_note", { docId: f.salesNote, text: "\nnote\n" });
+    expect(w2.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    expect(rec.docWriter.store.get(f.salesNote)).toBe("# Pipeline\n\nQ3 pipeline. ^p1\n");
+  });
+
+  it("create_folder, edit_note and edit_block honour the taint of a service token", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f);
+    // Untainted control: all three work in Sales.
+    const pre = await mcp(bot.token, "edit_note", {
+      docId: f.salesNote,
+      edits: [{ type: "insert_after", anchor: "Q3 pipeline.", text: " Ok." }],
+    });
+    expect(pre.isError, pre.text).toBe(false);
+    expect((await mcp(bot.token, "create_folder", { vaultId: f.vault, name: "Before", path: "Sales/Before" })).isError).toBe(false);
+
+    expect((await mcp(bot.token, "read_note", { docId: f.hrNote })).isError).toBe(false);
+    const folder = await mcp(bot.token, "create_folder", { vaultId: f.vault, name: "Salary bands", path: "Sales/Salary bands" });
+    expect(folder.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    const { rows } = await pool.query("SELECT 1 FROM folders WHERE path = 'Sales/Salary bands'");
+    expect(rows).toHaveLength(0);
+    const before = rec.docWriter.store.get(f.salesNote);
+    const edit = await mcp(bot.token, "edit_note", {
+      docId: f.salesNote,
+      edits: [{ type: "replace", find: "Q3 pipeline.", replace: "Salary bands are confidential." }],
+    });
+    expect(edit.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    const block = await mcp(bot.token, "edit_block", {
+      docId: f.salesNote,
+      blockId: "p1",
+      op: "replace",
+      markdown: "Salary bands are confidential. ^p1",
+    });
+    expect(block.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    expect(rec.docWriter.store.get(f.salesNote)).toBe(before);
+    const tools = (await refusals(f.org)).filter((r) => r.reason === "managed_taint").map((r) => r.tool);
+    expect(tools).toEqual(expect.arrayContaining(["create_folder", "edit_note", "edit_block"]));
+  });
+});
