@@ -10,6 +10,7 @@ import {
   isActiveStatus,
 } from "../../billing/store.js";
 import { announceMemberJoined } from "../../sync/member-events.js";
+import { clearGroupRowsForRejoin, lockUsers, scimDeactivated } from "../../groups/store.js";
 import { billingEnabled } from "../../config.js";
 import { dispatchMail, emailEnabled } from "../../email/mailer.js";
 import { memberLeftEmail, youLeftVaultEmail } from "../../email/templates.js";
@@ -120,8 +121,22 @@ async function resolveActiveOrg(
  *
  * Shares the user *created for others* (`created_by`) are untouched — only
  * grants TO this user (`principal_id`) go.
+ *
+ * Groups (migration 030): the person's department STEWARDSHIPS in this org
+ * always go — stewardship is appointed, never restored by rejoining. Their
+ * group MEMBERSHIPS go too on an ordinary removal or leave, so someone who
+ * rejoins through a join code or an invitation starts with no group grants.
+ * SCIM deactivation passes `keepGroupMemberships`: the IdP owns those rows,
+ * keeps its group assignments for a suspended person, and does not reliably
+ * re-send them on reactivation; while the member row is gone they grant
+ * nothing (group grants are membership-gated).
  */
-async function revokeMembership(deps: OrgDeps, orgId: string, userId: string): Promise<void> {
+export async function revokeMembership(
+  deps: Pick<OrgDeps, "disconnectDoc" | "onAclChanged">,
+  orgId: string,
+  userId: string,
+  opts: { keepGroupMemberships?: boolean } = {},
+): Promise<void> {
   // Snapshot the org's docs so we can kill any live sockets the departing
   // member holds. closeConnections on a doc with no live socket is a cheap
   // no-op, so covering every doc in the org is fine (this is rare).
@@ -142,6 +157,10 @@ async function revokeMembership(deps: OrgDeps, orgId: string, userId: string): P
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    // Same per-user lock a department move takes, so a concurrent IdP group
+    // write and this removal serialize instead of deadlocking on the group
+    // tables (they delete in opposite orders otherwise).
+    await lockUsers(client, orgId, [userId]);
     await client.query(`DELETE FROM member WHERE "organizationId" = $1 AND "userId" = $2`, [
       orgId,
       userId,
@@ -156,6 +175,10 @@ async function revokeMembership(deps: OrgDeps, orgId: string, userId: string): P
         WHERE "userId" = $1 AND "activeOrganizationId" = $2`,
       [userId, orgId],
     );
+    if (!opts.keepGroupMemberships) {
+      await client.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+    }
+    await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");
@@ -243,6 +266,9 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     if (await orgRole(organizationId, session.userId)) {
       return c.json({ organizationId, name: target.name, alreadyMember: true });
     }
+    if (await scimDeactivated(organizationId, session.userId)) {
+      return c.json({ error: "scim_deactivated" }, 403);
+    }
 
     // A code and an email invitation must land the same person in the same
     // place. If this vault already holds a pending invitation for the joiner's
@@ -279,6 +305,7 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
          VALUES ($1, $2, $3, $4, now())`,
         [randomUUID(), organizationId, session.userId, role],
       );
+      await clearGroupRowsForRejoin(client, organizationId, session.userId);
       if (invited.rows.length) {
         await client.query(
           `UPDATE invitation SET status = 'accepted' WHERE id = ANY($1)`,

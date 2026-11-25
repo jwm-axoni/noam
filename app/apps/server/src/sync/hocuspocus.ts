@@ -365,6 +365,32 @@ export function disconnectDoc(
 }
 
 /**
+ * Close ONE user's live sockets on a doc, leaving everyone else connected.
+ * Used when a group/department change narrows that user's access
+ * (`groups/store.ts withAccessChange`): the teammates who keep their access
+ * have nothing to re-mint. Matches on the connection context's `userId`, set
+ * from the sync token at `onAuthenticate`. Returns how many were closed.
+ */
+export function disconnectUserDoc(
+  server: Server<SyncContext>,
+  vaultId: string,
+  docId: string,
+  userId: string,
+): number {
+  const doc = server.hocuspocus.documents.get(formatDocName(vaultId, docId));
+  if (!doc) return 0;
+  let closed = 0;
+  for (const conn of doc.connections.keys()) {
+    const ctx = conn.context as Partial<SyncContext> | undefined;
+    if (ctx?.userId === userId) {
+      conn.close();
+      closed++;
+    }
+  }
+  return closed;
+}
+
+/**
  * Close every doc socket whose connection context carries `participantId`
  * (ADR 0003 item 5). Fired on agent-token revocation: an agent holds no doc
  * socket today (MCP is stateless HTTP), so this is the guarantee for the day

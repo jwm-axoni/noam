@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
+import { userGroupIdsSql } from "./groups.js";
 
 /**
  * Effective-permission resolver (spec 04 §3, plus locks).
@@ -152,8 +153,17 @@ async function sharePermission(
   // `orgGrantsApply` is how an item set to Private overrides a vault that is
   // Shared: the org branch drops out for that resource, so the vault-wide grant
   // stops reaching it while explicit personal grants still do.
+  //
+  // Group grants (`principal_type 'group'`, see ./groups.ts) ride on the SAME
+  // gate: they are a team grant scoped to part of the team, so membership
+  // switches them on and an item set Private switches them off.
   const orgGrantClause = isMember && orgGrantsApply
     ? `OR (principal_type = 'org' AND principal_id = $4 AND (
+            ($2::text IS NOT NULL AND resource_type = 'file' AND resource_id = $2)
+            OR (resource_type = 'folder' AND resource_id = ANY($3::text[]))
+            OR (resource_type = 'vault' AND resource_id = $4)
+          ))
+          OR (principal_type = 'group' AND principal_id IN ${userGroupIdsSql("$1", "$4")} AND (
             ($2::text IS NOT NULL AND resource_type = 'file' AND resource_id = $2)
             OR (resource_type = 'folder' AND resource_id = ANY($3::text[]))
             OR (resource_type = 'vault' AND resource_id = $4)

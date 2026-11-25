@@ -241,3 +241,45 @@ export async function seedAgentParticipant(
   );
   return id;
 }
+
+/** An org-scoped group or department (migration 030). */
+export async function seedGroup(
+  organizationId: string,
+  name: string,
+  kind: "group" | "department" = "group",
+): Promise<string> {
+  const id = randomUUID();
+  await pool.query("INSERT INTO groups (id, org_id, name, kind) VALUES ($1, $2, $3, $4)", [
+    id,
+    organizationId,
+    name,
+    kind,
+  ]);
+  return id;
+}
+
+export async function seedGroupMember(groupId: string, userId: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO group_members (group_id, org_id, kind, user_id)
+     SELECT id, org_id, kind, $2 FROM groups WHERE id = $1`,
+    [groupId, userId],
+  );
+}
+
+/** A view/edit grant to a group on a folder, file or (resource_id = org) the vault. */
+export async function seedGroupShare(
+  organizationId: string,
+  resourceType: "folder" | "file" | "vault",
+  resourceId: string,
+  groupId: string,
+  permission: "view" | "edit",
+): Promise<string> {
+  const id = randomUUID();
+  await pool.query(
+    `INSERT INTO shares
+       (id, org_id, resource_type, resource_id, principal_type, principal_id, permission)
+     VALUES ($1, $2, $3, $4, 'group', $5, $6)`,
+    [id, organizationId, resourceType, resourceId, groupId, permission],
+  );
+  return id;
+}

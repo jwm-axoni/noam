@@ -31,6 +31,7 @@ import type { BillingProvider } from "../billing/provider.js";
 import type { DocWriter } from "../mcp/doc-writer.js";
 import { createMcpAudit, type McpAudit } from "../audit/mcp-audit.js";
 import { createWebAppRoutes } from "./web-app.js";
+import { createGroupAdminRoutes, createScimRoutes } from "./routes/scim.js";
 
 export interface AppDeps extends ShareDeps {
   /** Server-side note writer for the MCP tools (backed by the sync server). */
@@ -80,6 +81,12 @@ export interface AppDeps extends ShareDeps {
    * tests can omit them; `src/index.ts` always wires both.
    */
   disconnectParticipant?: (participantId: string) => void;
+  /**
+   * Close ONE user's live sockets on a doc (`sync/hocuspocus.ts
+   * disconnectUserDoc`). Used by group/department changes, which narrow one
+   * person's access; optional, falling back to `disconnectDoc`.
+   */
+  disconnectUserDoc?: (vaultId: string, docId: string, userId: string) => void;
   onParticipantGone?: (organizationId: string, participantId: string) => void;
   /**
    * The MCP audit sink + read budget (ADR 0003 items 4 and 6). Defaults to the
@@ -253,6 +260,17 @@ export function createApp(deps: AppDeps): Hono {
   );
   app.route("/api", createRepairRoutes({ evictDoc: deps.evictDoc }));
   app.route("/api", createShareRoutes(deps));
+  // Groups/departments + SCIM provisioning (migration 030). The SCIM surface
+  // has its own bearer-token auth and SCIM error shape.
+  app.route("/api", createGroupAdminRoutes());
+  app.route(
+    "/scim/v2",
+    createScimRoutes({
+      disconnectDoc: deps.disconnectDoc,
+      disconnectUserDoc: deps.disconnectUserDoc,
+      onAclChanged: deps.onAclChanged,
+    }),
+  );
   app.route("/api", publicLinkApiRoutes);
   const billingProvider = deps.billingProvider ?? new PolarBillingProvider();
   app.route(
