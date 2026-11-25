@@ -200,6 +200,21 @@ describe("Home settings", () => {
     const byNote = await put({ kind: "note", docId: foreign, vaultId: f.vault });
     expect(byNote.status).toBe(400);
     expect(byNote.body.code).toBe("unknown_note");
+    expect(byNote.body.docIds).toEqual([foreign]);
+  });
+
+  it("names every missing note link on unknown_note", async () => {
+    const f = await fixture();
+    const live = await seedNote(f.vault, null, "Live.md");
+    const goneA = randomUUID();
+    const goneB = randomUUID();
+    const link = (docId: string) => ({ ...urlLink(), label: "L", target: { kind: "note", docId, vaultId: f.vault } });
+    const res = await req(f.admin, "PUT", `/orgs/${f.org}/home`, home({
+      linkGroups: [{ title: "A", links: [link(goneA), link(live)] }, { title: "B", links: [link(goneB), link(goneA)] }],
+    }));
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("unknown_note");
+    expect([...res.body.docIds].sort()).toEqual([goneA, goneB].sort());
   });
 
   it("resolves note links per reader and redacts what they cannot read", async () => {

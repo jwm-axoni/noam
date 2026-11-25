@@ -94,6 +94,8 @@ export class HomeValidationError extends Error {
   constructor(
     message: string,
     readonly code: string,
+    /** For `unknown_note`: every linked doc id that is not a live note in its vault. */
+    readonly docIds?: string[],
   ) {
     super(message);
   }
@@ -272,8 +274,14 @@ export async function checkNoteLinks(
     [links.map((l) => l.docId), vaultIds],
   );
   const found = new Set(rows.map((r) => `${r.vault_id}\u0000${r.id}`));
-  const missing = links.find((l) => !found.has(`${l.vaultId}\u0000${l.docId}`));
-  if (missing) throw new HomeValidationError(`Linked note ${missing.docId} is not a note in that vault`, "unknown_note");
+  const missing = links.filter((l) => !found.has(`${l.vaultId}\u0000${l.docId}`));
+  if (missing.length > 0) {
+    throw new HomeValidationError(
+      `Linked note ${missing[0].docId} is not a note in that vault`,
+      "unknown_note",
+      [...new Set(missing.map((l) => l.docId))],
+    );
+  }
 }
 
 function noteLinks(groups: LinkGroup[]): { docId: string; vaultId: string }[] {
