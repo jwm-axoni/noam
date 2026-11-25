@@ -286,6 +286,8 @@ describe("round 1 review cases", () => {
   it("inCodeBlock: column 0 of the closing fence is inside; a ~~~ line does not close a backtick fence", () => {
     const view = mount("```js\ncode\n```", 0);
     expect(inCodeBlock(view.state, 11)).toBe(true);
+    const four = mount("````md\na\n```", 0);
+    expect(inCodeBlock(four.state, four.state.doc.length)).toBe(true);
     const open = mount("```js\na\n~~~", 0);
     expect(inCodeBlock(open.state, open.state.doc.length)).toBe(true);
   });
@@ -339,5 +341,81 @@ describe("round 3 review cases", () => {
     view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true, cancelable: true }));
     paste(view, { "text/plain": "next", "text/html": "<h1>next</h1>" });
     expect(view.state.doc.toString()).toBe("PLAIN# next");
+  });
+});
+
+describe("follow-up edge cases", () => {
+  it("bold/italic wrapping whole paragraphs keeps the emphasis on each", () => {
+    expect(htmlClipboardToMarkdown("<b><p>Bold first</p><p>Bold <b>second</b></p></b>")).toBe("**Bold first**\n\n**Bold second**");
+    expect(htmlClipboardToMarkdown("<i><p>One</p><p>Two</p></i>")).toBe("*One*\n\n*Two*");
+    // The Google Docs wrapper is font-weight:normal: no bold added.
+    expect(htmlClipboardToMarkdown('<b style="font-weight:normal"><p>Plain</p></b>')).toBe("Plain");
+  });
+
+  it("never merges or drops literal asterisks and tildes at a run's edge", () => {
+    expect(htmlClipboardToMarkdown("<p><span>2*</span><span>*3</span></p>")).toBe("2**3");
+    expect(htmlClipboardToMarkdown("<p><span>f(**</span><span>**kw)</span></p>")).toBe("f(****kw)");
+    expect(htmlClipboardToMarkdown("<p><b>a</b><span>**kwargs</span></p>")).toBe("**a****kwargs");
+    expect(htmlClipboardToMarkdown("<p><span>x*</span><i>y</i></p>")).toBe("x**y*");
+    expect(htmlClipboardToMarkdown("<p><s>a</s><span>~~b</span></p>")).toBe("~~a~~~~b");
+    expect(htmlClipboardToMarkdown("<p>x <b>wo</b><b>rd</b> y</p>")).toBe("x **word** y");
+    expect(htmlClipboardToMarkdown("<ul><li><b>a</b><b>b</b></li></ul>")).toBe("- **ab**");
+    expect(htmlClipboardToMarkdown("<p><b>a</b> <b>b</b></p>")).toBe("**a** **b**");
+  });
+
+  it("puts a list item's block children on their own lines", () => {
+    expect(htmlClipboardToMarkdown("<b><ul><li><p>one</p><p>two</p></li></ul></b>")).toBe("- **one**\n  **two**");
+    expect(htmlClipboardToMarkdown("<b><ul><li>a<p>b</p>c</li></ul></b>")).toBe("- **a**\n  **b**\n  **c**");
+    expect(htmlClipboardToMarkdown("<ul><li><p>one</p><p>two</p></li></ul>")).toBe("- one\n  two");
+  });
+
+  it("merges same-marked neighbours on the HTML, nested marks included", () => {
+    const md = htmlClipboardToMarkdown;
+    expect(md("<p><b><i>a</i></b><b><i>b</i></b></p>")).toBe("***ab***");
+    expect(md("<div><b><i>a</i></b><b><i>b</i></b></div>")).toBe("***ab***");
+    expect(md("<p><b>x<i>a</i></b><b>y</b></p>")).toBe("**x*a*y**");
+    expect(md("<p><b>x<s>a</s></b><b>y</b></p>")).toBe("**x~~a~~y**");
+    expect(md("<p><b><i>a</i>x</b><b>y</b></p>")).toBe("***a*xy**");
+    expect(md('<p><b><span style="color:red"><i>a</i></span></b><b><span style="color:blue"><i>b</i></span></b></p>')).toBe("***ab***");
+    expect(md("<p><b><s>a</s></b><b><s>b</s></b></p>")).toBe("**~~ab~~**");
+    expect(md("<p><s><b>a</b></s><s><b>b</b></s></p>")).toBe("~~**ab**~~");
+    expect(md("<p><b>a</b><b>b</b><b>c</b></p>")).toBe("**abc**");
+    expect(md("<p><b>a</b><a href=\"https://x.y\">l</a></p>")).toBe("**a**[l](https://x.y)");
+  });
+
+  it("an ordered item's continuation lines stay inside the list", () => {
+    expect(htmlClipboardToMarkdown("<ol><li><p>a</p><blockquote>q</blockquote></li><li>b</li></ol>")).toBe("1. a\n   > q\n2. b");
+  });
+
+  it("keeps $ sequences in list items and merges runs loose in a container", () => {
+    expect(htmlClipboardToMarkdown("<ul><li>math $$x^2$$ and $& and $' x</li></ul>")).toBe("- math $$x^2$$ and $& and $' x");
+    expect(htmlClipboardToMarkdown("<b><ul><li>cost $$5</li></ul></b>")).toBe("- **cost $$5**");
+    expect(htmlClipboardToMarkdown("<div><b>wo</b><b>rd</b><p>x</p></div>")).toBe("**word**\n\nx");
+  });
+
+  it("a wrapper around a list, table or heading keeps the marks inside it", () => {
+    expect(htmlClipboardToMarkdown("<b><ul><li><b>Bold item</b></li></ul></b>")).toBe("- **Bold item**");
+    expect(htmlClipboardToMarkdown("<b><ul><li>plain item</li></ul></b>")).toBe("- **plain item**");
+    expect(htmlClipboardToMarkdown("<i><ul><li><i>x</i> y</li></ul></i>")).toBe("- *x y*");
+    expect(htmlClipboardToMarkdown("<b><ul><li><p>two</p></li></ul></b>")).toBe("- **two**");
+    expect(htmlClipboardToMarkdown("<b><table><tr><th>H</th></tr><tr><td><b>c</b></td></tr></table></b>")).toBe("| H |\n| --- |\n| **c** |");
+    expect(htmlClipboardToMarkdown("<i><h2><i>Heading</i></h2></i>")).toBe("## *Heading*");
+    expect(htmlClipboardToMarkdown("<b><h2>Heading</h2></b>")).toBe("## Heading");
+  });
+
+  it("formatting that changes mid-word keeps the word whole; same-mark runs merge", () => {
+    expect(htmlClipboardToMarkdown("<p><b>Hel</b><i>lo</i> world</p>")).toBe("**Hel***lo* world");
+    expect(htmlClipboardToMarkdown("<p><b>wo</b><b>rd</b></p>")).toBe("**word**");
+    expect(htmlClipboardToMarkdown('<p><span style="font-weight:700">wo</span><span style="font-weight:700;color:red">rd</span></p>')).toBe("**word**");
+    expect(htmlClipboardToMarkdown("<p><s>wo</s><s>rd</s></p>")).toBe("~~word~~");
+    expect(htmlClipboardToMarkdown("<p>2*<b>3</b></p>")).toBe("2***3**");
+    expect(htmlClipboardToMarkdown("<table><tr><th>A</th></tr><tr><td><b>x</b><i>y</i></td></tr></table>")).toBe("| A |\n| --- |\n| **x***y* |");
+    expect(htmlClipboardToMarkdown("<p>Hello <b>world</b>!</p>")).toBe("Hello **world**!");
+  });
+
+  it("Word lists sharing a definition but not an instance stay separate", () => {
+    const item = (lfo: string, marker: string, text: string) =>
+      `<p class=MsoListParagraph style='mso-list:l0 level1 ${lfo}'><span style='mso-list:Ignore'>${marker}<span>&nbsp; </span></span>${text}</p>`;
+    expect(htmlClipboardToMarkdown(`<body>${item("lfo1", "1.", "A")}${item("lfo1", "2.", "B")}${item("lfo2", "1.", "C")}</body>`)).toBe("1. A\n2. B\n\n1. C");
   });
 });
