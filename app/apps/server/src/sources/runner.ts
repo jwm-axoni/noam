@@ -502,6 +502,8 @@ async function execute(
   await mapLimit(placements, WRITE_CONCURRENCY, async (p) => {
     const it = p.item;
     if (p.refused) return;
+    // Set once a NEW note row is committed, so a later failure still names it.
+    let createdDocId: string | undefined;
     try {
       if (p.existing && !p.livePath) {
         counts.skipped++;
@@ -625,6 +627,7 @@ async function execute(
         client.release();
       }
       structural = true;
+      createdDocId = docId;
       let res: { revision: string };
       try {
         res = await deps.docWriter.editContent(
@@ -657,7 +660,7 @@ async function execute(
         externalId: it.externalId,
         // Record the note this failure touched, so the run report can still be
         // redacted by note after the source_items mapping is gone.
-        ...(p.existing?.doc_id ? { docId: p.existing.doc_id } : {}),
+        ...((p.existing?.doc_id ?? createdDocId) ? { docId: p.existing?.doc_id ?? createdDocId } : {}),
         title: it.title,
         reason: err instanceof SourceError ? err.code : "write_failed",
       });
