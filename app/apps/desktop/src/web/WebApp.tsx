@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useState, type ReactElement } from "react";
 import { ApiClient, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
@@ -20,6 +20,9 @@ import {
   browserStorage,
   decideEntry,
   decideLanding,
+  joinErrorText,
+  joinedVaultHref,
+  normalizeJoinCode,
   noteHref,
   parseRoute,
   readLastLocation,
@@ -332,10 +335,24 @@ function WebWorkspace({
   const toggles = (hasNote: boolean) => (
     <NoteDrawerToggles open={drawer} hasNote={hasNote} onToggle={(tab) => dispatchDrawer({ type: "toggle", tab })} />
   );
-  const message = (text: string) => <WorkspaceMessage text={text} user={user} onSignOut={onSignOut} />;
+  const message = (text: string, onJoin?: (code: string) => Promise<void>) => (
+    <WorkspaceMessage text={text} user={user} onSignOut={onSignOut} onJoin={onJoin} />
+  );
+  // A join code from the no-vault screen: join, re-read the vault list, and
+  // open the joined vault in place (no page load). A refusal throws to the form.
+  const joinWithCode = async (code: string) => {
+    const joined = await api.joinVault(code);
+    const fresh = await loadVaults(api);
+    const href = joinedVaultHref(fresh, joined.organizationId);
+    if (!href) throw new Error(`You joined ${joined.name ?? "the vault"}, but it isn't available yet. Try again in a moment.`);
+    setVaults(fresh);
+    navigate(href);
+  };
   if (vaultsError) return message(`Couldn't load your vaults: ${vaultsError}`);
   if (landing.status === "loading") return <div className="booting">Loading…</div>;
-  if (landing.status === "no-vaults") return message("You're not a member of any vault yet. Ask a teammate to invite you.");
+  if (landing.status === "no-vaults") {
+    return message("You're not a member of any vault yet. Ask a teammate to invite you.", joinWithCode);
+  }
   if (landing.status === "not-found") return message("That vault isn't one of yours.");
   if (landing.status === "error") return message(`Couldn't load this vault: ${landing.message}`);
 
@@ -417,26 +434,92 @@ function WebWorkspace({
 
 /**
  * A screen with no vault to open. It has no note area for the drawer, so the
- * drawer footer's account row (with Sign out) sits under the message.
+ * drawer footer's account row (with Sign out) sits under the message. With
+ * `onJoin` (a person in no vault at all) a join-code form sits between them.
  */
 function WorkspaceMessage({
   text,
   user,
   onSignOut,
+  onJoin,
 }: {
   text: string;
   user: { name: string; email: string };
   onSignOut: () => Promise<void>;
+  onJoin?: (code: string) => Promise<void>;
 }) {
   return (
     <div className="web-message">
       <div className="web-message-card">
         <p role="status">{text}</p>
+        {onJoin && <JoinCodeForm onJoin={onJoin} />}
         <div className="web-drawer-foot web-message-account">
           <DrawerAccountRow user={user} onSignOut={onSignOut} />
         </div>
       </div>
     </div>
+  );
+}
+
+/** "Have a join code?": the desktop's Join with a code step, inline. */
+function JoinCodeForm({ onJoin }: { onJoin: (code: string) => Promise<void> }) {
+  const id = useId();
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const trimmed = code.trim();
+  const submit = async () => {
+    if (!trimmed || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await onJoin(trimmed);
+    } catch (e) {
+      setError(joinErrorText(e));
+      setBusy(false);
+    }
+  };
+  return (
+    <form
+      className="web-join"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void submit();
+      }}
+    >
+      <label className="web-join-title" htmlFor={`${id}-code`}>
+        Have a join code?
+      </label>
+      <div className="web-join-row">
+        <input
+          id={`${id}-code`}
+          className="web-join-input"
+          placeholder="K7MPX2RA"
+          value={code}
+          spellCheck={false}
+          autoCapitalize="characters"
+          autoCorrect="off"
+          autoComplete="off"
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? `${id}-error ${id}-hint` : `${id}-hint`}
+          onChange={(e) => {
+            setCode(normalizeJoinCode(e.target.value));
+            if (error) setError(null);
+          }}
+        />
+        <button type="submit" className="primary web-join-submit" disabled={busy || !trimmed}>
+          {busy ? "Joining…" : "Join vault"}
+        </button>
+      </div>
+      {error && (
+        <p className="web-join-error" id={`${id}-error`} role="alert">
+          {error}
+        </p>
+      )}
+      <p className="web-join-hint" id={`${id}-hint`}>
+        Vault owners and admins find the code in Vault settings, Members.
+      </p>
+    </form>
   );
 }
 

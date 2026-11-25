@@ -87,6 +87,38 @@ export function findVault(vaults: readonly WebVault[], key: string): WebVault | 
   return vaults.find((v) => v.id === key) ?? vaults.find((v) => v.slug === key) ?? null;
 }
 
+export function vaultHref(vaultKey: string): string {
+  return `/v/${encodeURIComponent(vaultKey)}`;
+}
+
+/**
+ * Where a join code lands: the joined organization's vault, once the vault
+ * list has been re-read after `POST /api/orgs/join`. `null` while the list
+ * does not have it yet.
+ */
+export function joinedVaultHref(vaults: readonly WebVault[], organizationId: string): string | null {
+  const vault = vaults.find((v) => v.organizationId === organizationId);
+  return vault ? vaultHref(vaultKey(vault)) : null;
+}
+
+/** The join-code field's own text: typed codes read upper-case, as on desktop. */
+export function normalizeJoinCode(raw: string): string {
+  return raw.toUpperCase();
+}
+
+/**
+ * What the join form says when `POST /api/orgs/join` refuses: the server's own
+ * message ("Unknown join code"), except for the seat cap, whose `error` is a
+ * machine code.
+ */
+export function joinErrorText(error: unknown): string {
+  const body = (error as { body?: unknown } | null)?.body;
+  if (body && typeof body === "object" && (body as { error?: unknown }).error === "member_limit_reached") {
+    return "This vault has no free seat left. Ask its owner to make room.";
+  }
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** The note a person last had open, kept per user in localStorage. */
 export interface LastLocation {
   vaultId: string;
