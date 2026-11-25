@@ -186,10 +186,23 @@ export function HomePage({
 
   return (
     <div className="web-home">
-      {!banner && canEdit && (
-        <section className="web-home-banner is-placeholder" aria-label="Welcome">
-          <p>Greet everyone who opens {vault.name}: a title, a short message, the links people need and an announcement.</p>
+      {!banner && settings && !settings.updatedAt && (
+        // A Home nobody has saved yet: everyone still gets a welcome, and
+        // owners/admins the way to make it theirs. A saved Home whose banner was
+        // cleared on purpose shows none.
+        <section className="web-home-banner" aria-label="Welcome">
           {editButton("banner", "Set up Home")}
+          <h1>
+            <span className="web-home-mono" aria-hidden="true">
+              {bannerMonogram(vault.name)}
+            </span>
+            Welcome to {vault.name}
+          </h1>
+          <p>
+            {canEdit
+              ? "Greet everyone who opens this vault: a title, a short message, the links people need and an announcement."
+              : "Everything you need to do your job, in one place. Search any page with the box at the top of the sidebar."}
+          </p>
         </section>
       )}
       {banner && (

@@ -323,6 +323,8 @@ back `restricted` and is not drawn. Owners/admins (`canEdit`) edit it in the **E
 vault or an https URL, and a loaded note link is sent back verbatim while its text is untouched, so a
 link to another vault or to a note this admin cannot open survives a save. The panel is portalled to
 `<body>` (the page column clips fixed children).
+A Home nobody has set up still shows a welcome banner (with "Set up Home" for owners/admins), and the
+demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`.
 Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
 **Vault settings → Features** (`/v/:vault/settings/features`, picked option B: preset cards, an editable
 preset table, Preview as, plus option A's per-feature table under Advanced) is reached from a Settings row in
