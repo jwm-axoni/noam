@@ -44,23 +44,23 @@ export interface FeedItem {
   relPath: string;
   team: string | null;
   /**
-   * Who the event is by. A person: `id` = their user id, `kind: "human"`. An
-   * AGENT (an edit or create made through an agent token or a service
-   * identity, migration 041): `id` = the agent's participant id, `kind:
-   * "agent"`, name and color from the registry — never the human who minted
-   * its token. `participantId` / `color` are the registry row when known.
+   * The accountable HUMAN behind the event, unchanged from before migration
+   * 041: `id` = their user id (an agent token's minter for an agent's edit;
+   * null for a service identity, which has no user). Always `kind: "human"`;
+   * `participantId` / `color` are their registry row when the event recorded
+   * it. The agent itself is only ever in `agent`.
    */
   actor: {
     id: string;
     name: string | null;
-    kind: "human" | "agent";
+    kind: "human";
     participantId: string | null;
     color: string | null;
   } | null;
   /**
-   * The agent behind the event, when there is one: the actor itself for an
-   * agent's edit or create, and the factory's run-as agent for a
-   * `factory_output` (whose actor stays the human reviewer who approved it).
+   * The agent behind the event, when there is one: the agent that made the
+   * create or edit (agent token or service identity), or the factory's run-as
+   * agent for a `factory_output`. Null for a purely human event.
    */
   agent: { participantId: string; name: string; color: string } | null;
   at: string;
@@ -177,21 +177,13 @@ interface Row {
 }
 
 /**
- * The event's actor. An agent's own edit or create is the AGENT; a factory
- * output stays its human reviewer (the agent rides on `agent`); anything else
- * is the user, with their registry row when the event recorded one.
+ * The event's actor: always the accountable HUMAN, exactly as before migration
+ * 041 — the user the event row records (for an agent token that is its
+ * minter; a service identity records no user, so its events have no actor).
+ * The agent, if any, rides only on `agent`. `participantId` / `color` name the
+ * human's own registry row when the event recorded that row.
  */
 function actorOf(r: Row): FeedItem["actor"] {
-  const agentIsActor = r.part_id && r.part_kind === "agent" && r.kind !== "factory_output";
-  if (agentIsActor) {
-    return {
-      id: r.part_id!,
-      name: r.part_name,
-      kind: "agent",
-      participantId: r.part_id,
-      color: r.part_color,
-    };
-  }
   if (!r.actor_id || !r.actor_exists) return null;
   const human = r.part_id && r.part_kind === "human";
   return {

@@ -86,8 +86,8 @@ and `note_versions.author_participant` carry it; the desktop's "edited by" line
 and history panel show the participant's registry name. `last_edited_by` keeps
 naming the minting human for readers that predate migration 028. Since migration 041 a note an
 agent creates records it in `notes.created_participant`, the Home page's
-"What's new" names the agent (not the minter) as the actor of its creates and
-edits. With `AGENT_PRESENCE_ENABLED=on` (default off, until the agent
+"What's new" carries the agent in each item's `agent` field for its creates and
+edits, while `actor` stays the accountable human (the minter). With `AGENT_PRESENCE_ENABLED=on` (default off, until the agent
 presence UI is picked) each agent write also publishes a presence frame stamped
 from the registry, so the agent's chip shows on the note it is editing.
 

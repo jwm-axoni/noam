@@ -642,9 +642,11 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   clearing it would widen the factory to the owner's whole reach. The PATCH and `DELETE …/service-identities/:id` then call
   `disconnectParticipant` + `onParticipantGone`. **Attribution**: `notes.created_participant` (MCP
   `create_note` stamps `auth.participantId`; factory publication stamps the draft's run-as agent);
-  What's new `actor` gains `kind: human|agent`, `participantId`, `color` — an agent's own create/update
-  is the AGENT (`id` = participant id), a `factory_output` stays its human reviewer — and every item has
-  `agent: { participantId, name, color } | null`. **Presence** (behind `AGENT_PRESENCE_ENABLED`,
+  What's new `actor` stays the accountable HUMAN exactly as before (an agent token's minter; none for a
+  service identity, which has no user; a `factory_output`'s reviewer) and only gains `kind: "human"`,
+  `participantId`, `color` for that human's own row; the agent is ONLY in the new
+  `agent: { participantId, name, color } | null` (the creating/editing agent, or a factory's run-as
+  agent), so the existing web Home (`actor.name`) shows nothing new. **Presence** (behind `AGENT_PRESENCE_ENABLED`,
   default OFF, and it stays off until the agent presence UI is picked: with it on, the desktop's
   People panel would list agents and count them in "Online now" / "In this note"; off, no agent
   frame is sent at all, while the revoke/deactivate `gone` frame still is and is harmless):

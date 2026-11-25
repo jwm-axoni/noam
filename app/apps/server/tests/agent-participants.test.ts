@@ -422,6 +422,15 @@ describe("agent participants (migration 041)", () => {
     // The memory writer records the stamped actor the server resolved.
     expect(mem.writes.at(-1)?.actor).toMatchObject({ participantId: f.agent });
 
+    // A human edit, stamped with the member's own registry row.
+    const { rows: hp } = await pool.query<{ id: string }>(
+      "SELECT id FROM participants WHERE organization_id = $1 AND user_id = $2",
+      [f.org, f.member.userId],
+    );
+    await pool.query(
+      "UPDATE notes SET last_edited_by = $2, last_edited_participant = $3, last_edited_at = now() + interval '1 second' WHERE id = $1",
+      [f.nested, f.member.userId, hp[0].id],
+    );
     // Simulate the version-capture stamp the doc writer's hook makes in production.
     await pool.query(
       "UPDATE notes SET last_edited_by = $2, last_edited_participant = $3, last_edited_at = now() + interval '1 second' WHERE id = $1",
@@ -431,12 +440,25 @@ describe("agent participants (migration 041)", () => {
     const feed = await http(f.member, "GET", `/orgs/${f.org}/whats-new`);
     expect(feed.status).toBe(200);
     const byDoc = new Map<string, any>(feed.body.items.map((i: any) => [i.docId, i]));
+    // `actor` stays the accountable human (the minter), as before migration
+    // 041; the agent is only in `agent`.
+    const ownerName = f.owner.email.split("@")[0];
     expect(byDoc.get(created.data.docId)).toMatchObject({
       kind: "created",
-      actor: { id: f.agent, kind: "agent", participantId: f.agent, name: "Drafting agent" },
+      actor: { id: f.owner.userId, kind: "human", name: ownerName, participantId: null },
       agent: { participantId: f.agent, name: "Drafting agent" },
     });
-    expect(byDoc.get(f.plan)).toMatchObject({ kind: "updated", actor: { id: f.agent, kind: "agent" } });
+    expect(byDoc.get(f.plan)).toMatchObject({
+      kind: "updated",
+      actor: { id: f.owner.userId, kind: "human", name: ownerName },
+      agent: { participantId: f.agent, name: "Drafting agent" },
+    });
+    for (const item of feed.body.items) expect(item.actor?.name).not.toBe("Drafting agent");
+    expect(byDoc.get(f.nested)).toMatchObject({
+      kind: "updated",
+      actor: { id: f.member.userId, kind: "human", participantId: hp[0].id },
+      agent: null,
+    });
     // A human's own create keeps a human actor.
     expect(byDoc.get(f.root)).toMatchObject({ kind: "created", actor: { id: f.owner.userId, kind: "human" }, agent: null });
 
