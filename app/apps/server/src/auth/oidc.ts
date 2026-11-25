@@ -1,4 +1,5 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import type pg from "pg";
 import type { BetterAuthPlugin } from "better-auth";
 import { createAuthEndpoint } from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
@@ -60,6 +61,17 @@ export interface OidcEnv {
 export const OIDC_PROVIDER_ID = "oidc";
 
 /**
+ * `account."accountId"` for an IdP identity: `<issuer>#<sub>`. A subject is
+ * only unique WITHIN its issuer, so after `OIDC_ISSUER` moves to another IdP,
+ * subject "123" there must not inherit the old IdP's "123". `#` cannot occur in
+ * a configured issuer (`resolveOidcConfig` refuses it), so the prefix
+ * `<issuer>#` is unambiguous whatever the sub contains.
+ */
+export function oidcAccountId(issuer: string, sub: string): string {
+  return `${issuer}#${sub}`;
+}
+
+/**
  * Off (null) unless issuer + client id + client secret are all set. A partial
  * set throws at startup, like a half-configured mailer: an admin who set two of
  * three would otherwise see SSO silently missing and no reason why.
@@ -81,7 +93,9 @@ export function resolveOidcConfig(env: OidcEnv): OidcConfig | null {
   } catch {
     throw new Error(`OIDC_ISSUER must be a URL (got "${env.oidcIssuer}")`);
   }
-  if (issuerUrl.search || issuerUrl.hash) throw new Error("OIDC_ISSUER must not carry a query or fragment");
+  if (issuerUrl.search || env.oidcIssuer!.includes("#")) {
+    throw new Error("OIDC_ISSUER must not carry a query or fragment");
+  }
   const scopes = (env.oidcScopes ?? "openid email profile").split(/\s+/).filter(Boolean);
   if (!scopes.includes("openid")) scopes.unshift("openid");
   const jitRaw = (env.oidcJit ?? "").trim().toLowerCase();
@@ -120,7 +134,7 @@ const FETCH_TIMEOUT_MS = 10_000;
  *  refused, which also rules out any alg-confusion with a published key. */
 const ASYMMETRIC = /^(RS|PS|ES)(256|384|512)$|^EdDSA$/;
 
-async function fetchDiscovery(issuer: string): Promise<Discovery> {
+export async function fetchDiscovery(issuer: string): Promise<Discovery> {
   const url = `${issuer.replace(/\/+$/, "")}/.well-known/openid-configuration`;
   const res = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: "application/json" } });
   if (!res.ok) throw new Error(`discovery ${res.status}`);
@@ -177,13 +191,30 @@ interface FlowState {
   next: string;
 }
 
+/** Backslashes and control characters: what browser URL-normalisation tricks
+ *  (`/\host` read as `//host`) are built from, and never part of an app path. */
+const UNSAFE_PATH_CHARS = /[\\\u0000-\u001f\u007f]/;
+
+/**
+ * A path this flow may carry to `/app/after-sign-in`: rooted, not
+ * protocol-relative, no backslash or control character. Anything else is
+ * dropped to `/`. (`safeAppPath` there re-checks; this is the first wall, so
+ * the stored flow state itself never holds an off-origin target.)
+ */
+export function flowPath(raw: string | null | undefined): string {
+  if (typeof raw !== "string" || !raw.startsWith("/") || raw.startsWith("//")) return "/";
+  if (UNSAFE_PATH_CHARS.test(raw)) return "/";
+  return raw;
+}
+
 /**
  * The app path `target_link_uri` points at, or null when it is not on this
  * server's origin (ignored, per the brief: an IdP tile cannot send people off
- * the server). `/app/after-sign-in` re-checks it with `safeAppPath`.
+ * the server) or would only resolve to a protocol-relative / backslash path
+ * (`/v/../../\evil` resolves to `//evil`).
  */
 export function sameOriginPath(raw: string | null | undefined, appBaseUrl: string): string | null {
-  if (!raw) return null;
+  if (!raw || UNSAFE_PATH_CHARS.test(raw)) return null;
   let url: URL;
   try {
     url = new URL(raw, appBaseUrl);
@@ -191,7 +222,15 @@ export function sameOriginPath(raw: string | null | undefined, appBaseUrl: strin
     return null;
   }
   if (url.origin !== new URL(appBaseUrl).origin) return null;
-  return url.pathname + url.search + url.hash;
+  const path = url.pathname + url.search + url.hash;
+  return flowPath(path) === path ? path : null;
+}
+
+/** An IdP claim we store or look up by: a non-empty string of at most `max`
+ *  chars with no control character (Postgres refuses NUL in text outright). */
+function cleanClaim(v: unknown, max: number): string | null {
+  if (typeof v !== "string" || v.length === 0 || v.length > max) return null;
+  return /[\u0000-\u001f\u007f]/.test(v) ? null : v;
 }
 
 /** A plain branded error page: the browser is mid-redirect, so JSON would just
@@ -217,7 +256,57 @@ function emailVerified(claims: JWTPayload): boolean {
 
 // ── Plugin ───────────────────────────────────────────────────────────────────
 
-export function workforceOidc(cfg: OidcConfig): BetterAuthPlugin {
+/**
+ * Link `accountId` to an existing user in ONE transaction. When the local
+ * user's email was never verified, the IdP's verification is the first proof
+ * of who owns the address, so whoever created the row before (possibly a
+ * squatter who registered the victim's address by password) must lose it:
+ * mark the email verified, end every session and delete the password
+ * (`credential`) account. A locally verified user keeps both.
+ * Returns "conflict" when this user already has an identity at THIS issuer.
+ */
+async function linkExistingUser(
+  db: pg.Pool,
+  userId: string,
+  issuer: string,
+  accountId: string,
+): Promise<"linked" | "conflict"> {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{ emailVerified: boolean }>(
+      `SELECT "emailVerified" FROM "user" WHERE id = $1 FOR UPDATE`,
+      [userId],
+    );
+    const { rows: same } = await client.query(
+      `SELECT 1 FROM account WHERE "userId" = $1 AND "providerId" = $2 AND starts_with("accountId", $3) LIMIT 1`,
+      [userId, OIDC_PROVIDER_ID, `${issuer}#`],
+    );
+    if (same.length > 0) {
+      await client.query("ROLLBACK");
+      return "conflict";
+    }
+    if (rows[0] && !rows[0].emailVerified) {
+      await client.query(`UPDATE "user" SET "emailVerified" = true, "updatedAt" = now() WHERE id = $1`, [userId]);
+      await client.query(`DELETE FROM session WHERE "userId" = $1`, [userId]);
+      await client.query(`DELETE FROM account WHERE "userId" = $1 AND "providerId" = 'credential'`, [userId]);
+    }
+    await client.query(
+      `INSERT INTO account (id, "accountId", "providerId", "userId", "createdAt", "updatedAt")
+       VALUES ($1, $2, $3, $4, now(), now())`,
+      [randomUUID(), accountId, OIDC_PROVIDER_ID, userId],
+    );
+    await client.query("COMMIT");
+    return "linked";
+  } catch (e) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw e;
+  } finally {
+    client.release();
+  }
+}
+
+export function workforceOidc(cfg: OidcConfig, db: pg.Pool): BetterAuthPlugin {
   const discover = discoveryCache(cfg.issuer);
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -264,8 +353,7 @@ export function workforceOidc(cfg: OidcConfig): BetterAuthPlugin {
     id: "workforce-oidc",
     endpoints: {
       oidcSsoStart: createAuthEndpoint("/sso/oidc/start", { method: "GET" }, async (ctx: Ctx) => {
-        const next = query(ctx).get("next");
-        return beginFlow(ctx, next && next.startsWith("/") && !next.startsWith("//") ? next : "/", null);
+        return beginFlow(ctx, flowPath(query(ctx).get("next")), null);
       }),
 
       oidcSsoInitiate: createAuthEndpoint("/sso/oidc/initiate", { method: "GET" }, async (ctx: Ctx) => {
@@ -364,38 +452,48 @@ export function workforceOidc(cfg: OidcConfig): BetterAuthPlugin {
         }
 
         // ── Find, link or create the user ──
-        const sub = String(claims.sub);
+        const sub = cleanClaim(claims.sub, 255);
+        const rawEmail = claims.email === undefined ? "" : cleanClaim(claims.email, 320);
+        if (sub === null || rawEmail === null) {
+          return refuse(400, "sso_invalid_claims", "The identity provider sent an account id or email this server can't accept.");
+        }
+        const accountId = oidcAccountId(cfg.issuer, sub);
         const adapter = ctx.context.internalAdapter;
         let userId: string | null = null;
-        const linked = await adapter.findAccountByProviderId(sub, OIDC_PROVIDER_ID);
-        if (linked) {
-          userId = linked.userId; // the IdP subject is the identity once linked
-        } else {
-          const email = typeof claims.email === "string" ? claims.email.trim().toLowerCase() : "";
-          if (!email) return refuse(400, "sso_email_missing", "The identity provider didn't share an email address.");
-          // Linking by email hands an existing account to whoever the IdP says
-          // owns the address, so it needs the IdP to have VERIFIED it. The same
-          // rule guards JIT creation (an unverified address could be squatted).
-          if (!emailVerified(claims)) {
-            return refuse(403, "sso_email_unverified", "Your identity provider hasn't verified your email address, so it can't be used to sign in here. Ask your administrator.");
-          }
-          const existing = await adapter.findUserByEmail(email, { includeAccounts: true });
-          if (existing) {
-            if (existing.accounts.some((a: { providerId: string }) => a.providerId === OIDC_PROVIDER_ID)) {
-              return refuse(409, "sso_account_conflict", "This account is already linked to a different identity at your provider. Ask your administrator.");
-            }
-            await adapter.linkAccount({ userId: existing.user.id, providerId: OIDC_PROVIDER_ID, accountId: sub });
-            userId = existing.user.id;
-          } else if (cfg.jit) {
-            const name = typeof claims.name === "string" && claims.name.trim() ? claims.name.trim() : email.split("@")[0];
-            const created = await adapter.createOAuthUser(
-              { email, name, emailVerified: true, image: typeof claims.picture === "string" ? claims.picture : null },
-              { providerId: OIDC_PROVIDER_ID, accountId: sub },
-            );
-            userId = created.user.id;
+        try {
+          const linked = await adapter.findAccountByProviderId(accountId, OIDC_PROVIDER_ID);
+          if (linked) {
+            userId = linked.userId; // (issuer, sub) is the identity once linked
           } else {
-            return refuse(403, "sso_no_account", `There's no ${BRAND_NAME} account for ${email} yet. Ask your administrator to add you.`);
+            const email = rawEmail.trim().toLowerCase();
+            if (!email) return refuse(400, "sso_email_missing", "The identity provider didn't share an email address.");
+            // Linking by email hands an existing account to whoever the IdP says
+            // owns the address, so it needs the IdP to have VERIFIED it. The same
+            // rule guards JIT creation (an unverified address could be squatted).
+            if (!emailVerified(claims)) {
+              return refuse(403, "sso_email_unverified", "Your identity provider hasn't verified your email address, so it can't be used to sign in here. Ask your administrator.");
+            }
+            const existing = await adapter.findUserByEmail(email);
+            if (existing) {
+              if ((await linkExistingUser(db, existing.user.id, cfg.issuer, accountId)) === "conflict") {
+                return refuse(409, "sso_account_conflict", "This account is already linked to a different identity at your provider. Ask your administrator.");
+              }
+              userId = existing.user.id;
+            } else if (cfg.jit) {
+              const named = cleanClaim(typeof claims.name === "string" ? claims.name.trim() : undefined, 200);
+              const picture = cleanClaim(claims.picture, 2048);
+              const created = await adapter.createOAuthUser(
+                { email, name: named ?? email.split("@")[0], emailVerified: true, image: picture },
+                { providerId: OIDC_PROVIDER_ID, accountId },
+              );
+              userId = created.user.id;
+            } else {
+              return refuse(403, "sso_no_account", `There's no ${BRAND_NAME} account for ${email} yet. Ask your administrator to add you.`);
+            }
           }
+        } catch (e) {
+          ctx.context.logger.error("OIDC account resolution failed", e);
+          return refuse(500, "sso_failed", "Something went wrong signing you in. Try again, or ask your administrator.");
         }
 
         const user = await adapter.findUserById(userId);

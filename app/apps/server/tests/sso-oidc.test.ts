@@ -103,8 +103,38 @@ describe("SP-initiated sign-in", () => {
 
     expect(await sessionUser(jar)).toMatchObject({ id: existing.userId, email: "alex@example.com" });
     expect(
-      await count(`SELECT count(*) n FROM account WHERE "userId" = $1 AND "providerId" = 'oidc' AND "accountId" = 'idp-user-1'`, [existing.userId]),
+      await count(`SELECT count(*) n FROM account WHERE "userId" = $1 AND "providerId" = 'oidc' AND "accountId" = $2`, [
+        existing.userId,
+        `${idp.issuer}#idp-user-1`,
+      ]),
     ).toBe(1);
+  });
+
+  it("linking to a locally UNVERIFIED user verifies it and drops its password and sessions (pre-account takeover)", async () => {
+    // An attacker registers the victim's address by password before the victim
+    // ever signs in; nothing verified it locally.
+    const attacker = await signUp("alex@example.com", "attacker-pass-123");
+    const before = await app.fetch(
+      new Request(`${ORIGIN}/api/auth/get-session`, { headers: { authorization: `Bearer ${attacker.token}` } }),
+    );
+    expect(((await before.json()) as { user?: { id: string } } | null)?.user?.id).toBe(attacker.userId);
+
+    // The real Alex signs in through the IdP, which verified the address.
+    const jar = new CookieJar();
+    const run = await runSso(app, ORIGIN, `/api/auth/sso/oidc/start`, jar);
+    expect(run.callback!.status).toBe(302);
+    expect((await sessionUser(jar))?.id).toBe(attacker.userId);
+
+    // The attacker's bearer session is dead, and so is their password.
+    const after = await app.fetch(
+      new Request(`${ORIGIN}/api/auth/get-session`, { headers: { authorization: `Bearer ${attacker.token}` } }),
+    );
+    expect(((await after.json()) as { user?: unknown } | null)?.user ?? null).toBeNull();
+    await expect(signIn("alex@example.com", "attacker-pass-123")).rejects.toThrow();
+    expect(await count(`SELECT count(*) n FROM account WHERE "userId" = $1 AND "providerId" = 'credential'`, [attacker.userId])).toBe(0);
+    expect(await count(`SELECT count(*) n FROM "user" WHERE id = $1 AND "emailVerified" = true`, [attacker.userId])).toBe(1);
+    // Exactly one session survives: the one SSO just made.
+    expect(await count(`SELECT count(*) n FROM session WHERE "userId" = $1`, [attacker.userId])).toBe(1);
   });
 
   it("carries a same-origin ?next through to the landing step", async () => {
@@ -128,11 +158,26 @@ describe("SP-initiated sign-in", () => {
     expect((await sessionUser(jar))?.id).toBe(existing.userId);
   });
 
-  it("leaves password sign-in working for the same user", async () => {
-    await signUp("alex@example.com");
+  it("links a locally VERIFIED user as-is: password and existing sessions keep working", async () => {
+    const user = await signUp("alex@example.com");
+    await pool.query(`UPDATE "user" SET "emailVerified" = true WHERE id = $1`, [user.userId]);
     await runSso(app, ORIGIN, `/api/auth/sso/oidc/start`, new CookieJar());
+    const still = await app.fetch(
+      new Request(`${ORIGIN}/api/auth/get-session`, { headers: { authorization: `Bearer ${user.token}` } }),
+    );
+    expect(((await still.json()) as { user?: { id: string } } | null)?.user?.id).toBe(user.userId);
     const again = await signIn("alex@example.com");
     expect(again.token).toBeTruthy();
+  });
+});
+
+describe("SP-initiated ?next hygiene", () => {
+  it("drops a protocol-relative or backslash ?next on /start", async () => {
+    await signUp("alex@example.com");
+    for (const next of ["/\\evil.example", "//evil.example", "/v/x\\y", "/v/\u0000x"]) {
+      const run = await runSso(app, ORIGIN, `/api/auth/sso/oidc/start?next=${encodeURIComponent(next)}`, new CookieJar());
+      expect(run.callback!.headers.get("location"), JSON.stringify(next)).toBe(`${ORIGIN}/app/after-sign-in?next=%2F`);
+    }
   });
 });
 
@@ -179,6 +224,19 @@ describe("IdP-initiated login (/sso/oidc/initiate)", () => {
     }
   });
 
+  it("never turns target_link_uri into a protocol-relative or backslash path", async () => {
+    await signUp("alex@example.com");
+    for (const target of ["/v/../../\\evil.example", `${ORIGIN}/v/../..//evil.example`, "/\\evil.example/v"]) {
+      const run = await runSso(
+        app,
+        ORIGIN,
+        `/api/auth/sso/oidc/initiate?iss=${encodeURIComponent(idp.issuer)}&target_link_uri=${encodeURIComponent(target)}`,
+        new CookieJar(),
+      );
+      expect(run.callback!.headers.get("location"), target).toBe(`${ORIGIN}/app/after-sign-in?next=%2F`);
+    }
+  });
+
   it("accepts no ID token on the initiate URI (unsolicited tokens have no way in)", async () => {
     // An unsigned `alg: none` JWT, built at runtime so secret scanners don't flag a literal token.
     const unsigned = `${Buffer.from(JSON.stringify({ alg: "none" })).toString("base64url")}.e30.`;
@@ -199,6 +257,9 @@ describe("ID token and state verification", () => {
     ["expired", () => (idp.tamper = { claims: { exp: Math.floor(Date.now() / 1000) - 3600, iat: Math.floor(Date.now() / 1000) - 7200 } })],
     ["nonce mismatch", () => (idp.tamper = { claims: { nonce: "not-the-nonce" } })],
     ["wrong iss", () => (idp.tamper = { claims: { iss: "http://127.0.0.1:1/idp" } })],
+    ["HS256 signed with the client secret", () => (idp.tamper = { hs256WithClientSecret: true })],
+    ["several audiences without azp", () => (idp.tamper = { claims: { aud: [idp.clientId, "another-client"] } })],
+    ["several audiences with someone else's azp", () => (idp.tamper = { claims: { aud: [idp.clientId, "another-client"], azp: "another-client" } })],
   ];
   for (const [label, arm] of cases) {
     it(`refuses ${label} with no session`, async () => {
@@ -257,6 +318,24 @@ describe("ID token and state verification", () => {
     expect(errorCode(replay)).toBe("sso_state_mismatch");
     expect(setsSession(replay)).toBe(false);
   });
+});
+
+describe("hostile claim values", () => {
+  for (const [label, user] of [
+    ["NUL in email", { sub: "idp-user-1", email: "alex\u0000@example.com", email_verified: true }],
+    ["control char in email", { sub: "idp-user-1", email: "alex\u0007@example.com", email_verified: true }],
+    ["NUL in sub", { sub: "idp\u0000user", email: "alex@example.com", email_verified: true }],
+    ["control char in sub", { sub: "idp\nuser", email: "alex@example.com", email_verified: true }],
+  ] as const) {
+    it(`refuses ${label} with a branded sso_* page, not a 500`, async () => {
+      await signUp("alex@example.com");
+      idp.user = { ...user, name: "Alex Sample" };
+      const run = await runSso(app, ORIGIN, `/api/auth/sso/oidc/start`, new CookieJar());
+      expect(run.callback!.status).toBe(400);
+      expect(errorCode(run.callback)).toBe("sso_invalid_claims");
+      expect(setsSession(run.callback!)).toBe(false);
+    });
+  }
 });
 
 describe("account linking and JIT (off)", () => {

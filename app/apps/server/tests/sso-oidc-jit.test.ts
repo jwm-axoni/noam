@@ -6,7 +6,9 @@ import { CookieJar, runSso, setsSession } from "./helpers/sso-flow.js";
 /**
  * Workforce SSO with OIDC_JIT=true: a verified, unknown email gets an account
  * on first sign-in; an unverified one still does not. (JIT is read at import,
- * so this lives in its own file; sso-oidc.test.ts covers JIT off.)
+ * so this lives in its own file; sso-oidc.test.ts covers JIT off.) This IdP
+ * also accepts ONLY client_secret_post at its token endpoint, which pins the
+ * relying party's choice of client authentication from discovery.
  */
 
 let idp: TestIdp;
@@ -16,7 +18,7 @@ let pool: typeof import("../src/db/pool.js").pool;
 let resetDb: () => Promise<void>;
 
 beforeAll(async () => {
-  idp = await startTestIdp();
+  idp = await startTestIdp({ tokenAuth: "post" });
   process.env.OIDC_ISSUER = idp.issuer;
   process.env.OIDC_CLIENT_ID = idp.clientId;
   process.env.OIDC_CLIENT_SECRET = idp.clientSecret;
@@ -50,13 +52,14 @@ describe("OIDC JIT on", () => {
     expect(run.callback!.status).toBe(302);
     expect(setsSession(run.callback!)).toBe(true);
     expect(run.callback!.headers.get("location")).toBe(`${ORIGIN}/app/after-sign-in?next=%2F`);
+    expect(idp.lastTokenAuth).toBe("post");
 
     const { rows } = await pool.query(
       `SELECT u.id, u.email, u.name, u."emailVerified", a."accountId"
          FROM "user" u JOIN account a ON a."userId" = u.id AND a."providerId" = 'oidc'`,
     );
     expect(rows).toEqual([
-      expect.objectContaining({ email: "sam@example.com", name: "Sam Sample", emailVerified: true, accountId: "idp-new" }),
+      expect.objectContaining({ email: "sam@example.com", name: "Sam Sample", emailVerified: true, accountId: `${idp.issuer}#idp-new` }),
     ]);
     const session = await app.fetch(new Request(`${ORIGIN}/api/auth/get-session`, { headers: { cookie: jar.header() } }));
     expect(((await session.json()) as { user: { id: string } }).user.id).toBe(rows[0].id);

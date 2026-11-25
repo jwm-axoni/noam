@@ -189,7 +189,7 @@ export const auth = betterAuth({
   },
   plugins: [
     bearer(),
-    ...(oidcConfig ? [workforceOidc(oidcConfig)] : []),
+    ...(oidcConfig ? [workforceOidc(oidcConfig, authPool)] : []),
     organization({
       creatorRole: "owner",
       invitationExpiresIn: config.invitationExpiresInSeconds, // 48h

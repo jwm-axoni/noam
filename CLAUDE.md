@@ -318,8 +318,12 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   off-origin target ignored, never accepts a token) begin a code + PKCE flow with state (verification
   row + signed Lax cookie, single use) and nonce; `/callback` verifies the ID token against discovery's
   JWKS (asymmetric algs only; iss, aud/azp, exp, nonce), then: linked `account` (`providerId 'oidc'`,
-  `accountId` = `sub`) → that user; else same-email user → linked only if `email_verified`; else
-  created only under `OIDC_JIT`. Refusals are a server-rendered page with `x-noam-error: sso_*` and no
+  `accountId` = `<issuer>#<sub>`, so a new `OIDC_ISSUER` never inherits an old subject) → that user;
+  else same-email user → linked only if `email_verified`, and if that user's email was NOT verified
+  locally the same transaction verifies it, deletes all their sessions and their `credential`
+  (password) account (pre-account takeover); else created only under `OIDC_JIT`. A `sub`/email with
+  a control character is refused (`sso_invalid_claims`), `next`/`target_link_uri` never yield `//`
+  or `\`. Refusals are a server-rendered page with `x-noam-error: sso_*` and no
   session. Success sets the session cookie and redirects to `/app/after-sign-in` — the ONE landing
   step the password form and Google already share. `/api/auth-methods` adds `oidc: { id, name,
   startUrl }` only when on; no sign-in button renders it yet.

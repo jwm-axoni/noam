@@ -50,6 +50,8 @@ describe("resolveOidcConfig", () => {
       /OIDC_CLIENT_ID, OIDC_CLIENT_SECRET/,
     );
     expect(() => resolveOidcConfig({ ...full, oidcIssuer: "not a url" })).toThrow(/OIDC_ISSUER/);
+    // `#` would make the `<issuer>#<sub>` account id ambiguous.
+    expect(() => resolveOidcConfig({ ...full, oidcIssuer: "http://127.0.0.1:9/idp#" })).toThrow(/fragment/);
   });
 
   it("defaults the display name, scopes and JIT, and always asks for openid", () => {
