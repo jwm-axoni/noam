@@ -1,5 +1,5 @@
 import { marked, type Token, type Tokens } from "marked";
-import { relAssetPath, stripFrontmatter } from "../render/note-html.js";
+import { stripFrontmatter } from "../render/note-html.js";
 
 /**
  * The page's markdown, parsed once into a small format-neutral block model
@@ -88,12 +88,37 @@ function wikilinkText(s: string): string {
   });
 }
 
-function safeDecode(s: string): string {
-  try {
-    return decodeURI(s);
-  } catch {
-    return s;
+/**
+ * A Markdown image destination as the vault path it names, from the page at
+ * `notePath`, exactly as the editor resolves it (desktop and web share
+ * `lib/fileTypes/assetResolver.ts resolveVaultReference`): `/x` is from the
+ * vault root, anything else from the page's own folder, each segment
+ * percent-decoded once, `..` allowed until it would leave the vault. A
+ * scheme, `//host`, a backslash or NUL is not a vault path.
+ */
+export function resolveImagePath(src: string, notePath: string): string | null {
+  const source = src.trim();
+  if (!source || source.startsWith("//") || /^[a-z][a-z0-9+.-]*:/i.test(source)) return null;
+  const cut = [source.indexOf("?"), source.indexOf("#")].filter((i) => i >= 0);
+  const path = source.slice(0, cut.length ? Math.min(...cut) : source.length);
+  if (!path) return null;
+  const slash = notePath.lastIndexOf("/");
+  const segments = path.startsWith("/") || slash < 0 ? [] : notePath.slice(0, slash).split("/");
+  for (const raw of path.split("/")) {
+    let part = raw;
+    try {
+      part = decodeURIComponent(raw);
+    } catch {
+      /* a malformed escape is a literal filename character */
+    }
+    if (/[\\/\u0000]/.test(part)) return null;
+    if (!part || part === ".") continue;
+    if (part === "..") {
+      if (segments.length === 0) return null;
+      segments.pop();
+    } else segments.push(part);
   }
+  return segments.length > 0 ? segments.join("/") : null;
 }
 
 /** The few entities `marked` leaves in text tokens. */
@@ -139,7 +164,8 @@ function inline(tokens: Token[] | undefined, marks: Marks, out: Run[], images: B
       }
       case "image": {
         const img = t as Tokens.Image;
-        if (images) images.push({ kind: "image", relPath: relAssetPath(safeDecode(img.href)), alt: img.text });
+        // The raw destination; `parsePage` resolves it against the page's path.
+        if (images) images.push({ kind: "image", relPath: img.href, alt: img.text });
         else out.push({ ...marks, text: img.text ? `[${img.text}]` : "[image]" });
         break;
       }
@@ -255,10 +281,22 @@ function blocks(tokens: Token[]): Block[] {
   return out;
 }
 
-/** Parse a page's markdown (frontmatter and comments dropped) into blocks. */
-export function parsePage(md: string): Block[] {
+/**
+ * Parse a page's markdown (frontmatter and comments dropped) into blocks.
+ * Image paths are resolved from `notePath`, the page's vault path.
+ */
+export function parsePage(md: string, notePath = ""): Block[] {
   const body = stripComments(stripFrontmatter(md.replace(/\r\n?/g, "\n")));
-  return blocks(marked.lexer(body, { gfm: true }));
+  const out = blocks(marked.lexer(body, { gfm: true }));
+  const walk = (list: Block[]) => {
+    for (const b of list) {
+      if (b.kind === "image") b.relPath = b.relPath === null ? null : resolveImagePath(b.relPath, notePath);
+      else if (b.kind === "quote") walk(b.blocks);
+      else if (b.kind === "list") for (const it of b.items) walk(it.children);
+    }
+  };
+  walk(out);
+  return out;
 }
 
 /** Every vault-relative image path the blocks embed, in order, deduplicated. */

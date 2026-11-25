@@ -164,7 +164,7 @@ async function renderPage(
   job: Job,
 ): Promise<{ data: Buffer; images: Map<string, Buffer> }> {
   const { opts } = job;
-  const parsed = await job.host.parse(page.text);
+  const parsed = await job.host.parse(page.text, page.relPath);
   const images = opts.images
     ? await loadImages(opts.exporter.userId, page.vaultId, parsed.images, job.budget, job.db)
     : new Map<string, Buffer>();
@@ -186,6 +186,7 @@ async function renderPage(
     format: opts.format,
     title: pageTitle(page.relPath),
     text: page.text,
+    relPath: page.relPath,
     blocks: parsed.blocks,
     stamp,
     images: opts.format === "md" ? [] : [...images],

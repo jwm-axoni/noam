@@ -82,8 +82,8 @@ export class RenderHost {
     });
   }
 
-  async parse(text: string): Promise<{ blocks: Block[]; images: string[] }> {
-    const r = await this.call({ op: "parse", text });
+  async parse(text: string, relPath: string): Promise<{ blocks: Block[]; images: string[] }> {
+    const r = await this.call({ op: "parse", text, relPath });
     if (!("blocks" in r)) throw new ExportRenderError("export_failed", "Unexpected renderer reply");
     return { blocks: r.blocks, images: r.images };
   }

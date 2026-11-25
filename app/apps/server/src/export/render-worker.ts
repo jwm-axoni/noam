@@ -14,13 +14,14 @@ import type { ExportStamp } from "./stamp.js";
  */
 
 export type RenderRequest =
-  | { id: number; op: "parse"; text: string }
+  | { id: number; op: "parse"; text: string; relPath: string }
   | {
       id: number;
       op: "render";
       format: "md" | "docx" | "pdf";
       title: string;
       text: string;
+      relPath: string;
       blocks: Block[];
       stamp: ExportStamp | null;
       /** Vault-relative path -> image bytes (Word/PDF). */
@@ -37,14 +38,14 @@ export type RenderReply =
 
 async function handle(msg: RenderRequest): Promise<RenderReply> {
   if (msg.op === "parse") {
-    const blocks = parsePage(msg.text);
+    const blocks = parsePage(msg.text, msg.relPath);
     return { id: msg.id, ok: true, blocks, images: imagePaths(blocks) };
   }
   const images = new Map(msg.images.map(([k, v]) => [k, Buffer.from(v.buffer, v.byteOffset, v.byteLength)]));
   let data: Buffer;
   switch (msg.format) {
     case "md":
-      data = Buffer.from(stampMarkdown(relinkImages(msg.text, msg.archivePath, new Map(msg.links)), msg.stamp), "utf8");
+      data = Buffer.from(stampMarkdown(relinkImages(msg.text, msg.relPath, msg.archivePath, new Map(msg.links)), msg.stamp), "utf8");
       break;
     case "docx":
       data = await renderDocx({ title: msg.title, blocks: msg.blocks, stamp: msg.stamp, images });

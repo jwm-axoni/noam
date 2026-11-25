@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { imagePaths, parsePage, stripComments } from "../src/export/model.js";
+import { imagePaths, resolveImagePath, parsePage, stripComments } from "../src/export/model.js";
 import { relinkImages, stampMarkdown } from "../src/export/markdown.js";
 import { toWinAnsi } from "../src/export/pdf.js";
 import { fitWithin, sniffImage } from "../src/export/images.js";
@@ -48,6 +48,17 @@ describe("export model", () => {
     });
   });
 
+  it("resolves image paths from the page's folder, as the editor does", () => {
+    expect(resolveImagePath("attachments/x.png", "HR/p.md")).toBe("HR/attachments/x.png");
+    expect(resolveImagePath("../attachments/x.png", "HR/p.md")).toBe("attachments/x.png");
+    expect(resolveImagePath("/attachments/a%20b.png?v=1#f", "HR/p.md")).toBe("attachments/a b.png");
+    expect(resolveImagePath("../../x.png", "HR/p.md")).toBeNull();
+    expect(resolveImagePath("//evil/x.png", "p.md")).toBeNull();
+    expect(resolveImagePath("a%2Fb.png", "p.md")).toBeNull();
+    const [img] = parsePage("![c](../c.png)", "HR/Sub/p.md");
+    expect(img).toEqual({ kind: "image", relPath: "HR/c.png", alt: "c" });
+  });
+
   it("lifts images out of paragraphs and only offers vault paths", () => {
     const blocks = parsePage("text ![a](attachments/a%20b.png) ![c](https://evil/x.png) ![d](../up.png)");
     expect(blocks.filter((b) => b.kind === "image")).toEqual([
@@ -85,11 +96,11 @@ describe("markdown export", () => {
   });
 
   it("relinks included images relative to the page, never inside code fences", () => {
-    const md = "![a](attachments/x.png)\n![b](/attachments/x.png \"t\")\n```\n![c](attachments/x.png)\n```\n![d](other.png)";
-    expect(relinkImages(md, "HR/Policies/p.md", new Map([["attachments/x.png", "attachments/x.png"]]))).toBe(
-      "![a](<../../attachments/x.png>)\n![b](<../../attachments/x.png> \"t\")\n```\n![c](attachments/x.png)\n```\n![d](other.png)",
+    const md = "![a](../../attachments/x.png)\n![b](/attachments/x.png \"t\")\n```\n![c](/attachments/x.png)\n```\n![d](other.png)";
+    expect(relinkImages(md, "HR/Policies/p.md", "HR/Policies/p.md", new Map([["attachments/x.png", "attachments/x.png"]]))).toBe(
+      "![a](<../../attachments/x.png>)\n![b](<../../attachments/x.png> \"t\")\n```\n![c](/attachments/x.png)\n```\n![d](other.png)",
     );
-    expect(relinkImages("![a](attachments/x.png)", "p.md", new Map([["attachments/x.png", "attachments/x.png"]]))).toBe(
+    expect(relinkImages("![a](attachments/x.png)", "p.md", "p.md", new Map([["attachments/x.png", "attachments/x.png"]]))).toBe(
       "![a](<attachments/x.png>)",
     );
   });
@@ -97,7 +108,7 @@ describe("markdown export", () => {
   it("relinks reference-style images and follows a renamed archive entry", () => {
     const links = new Map([["attachments/chart:2026.png", "attachments/chart-2026.png"]]);
     const md = "![Chart][c]\n\n[c]: attachments/chart:2026.png \"t\"\n[other]: https://example.com";
-    expect(relinkImages(md, "HR/p.md", links)).toBe(
+    expect(relinkImages(md, "p.md", "HR/p.md", links)).toBe(
       "![Chart][c]\n\n[c]: <../attachments/chart-2026.png> \"t\"\n[other]: https://example.com",
     );
   });

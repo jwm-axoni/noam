@@ -3763,6 +3763,8 @@ a.web-home-tile:focus-visible,
   .web-export-seg button + button {
     border-left: 0;
     border-top: 1px solid var(--border-strong);
+  }
+}
 
 /* ---- Factory review (picked option B: the draft as a document) ------------ */
 .web-factory-nav {

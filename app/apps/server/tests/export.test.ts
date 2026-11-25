@@ -117,7 +117,7 @@ const BODY = [
   "|---|--:|",
   "| Meals | $50 |",
   "",
-  "![receipt](attachments/receipt.png)",
+  "![receipt](/attachments/receipt.png)",
   "",
   "```",
   "<script>alert(1)</script>",
@@ -166,7 +166,7 @@ describe("page export", () => {
     expect(text.startsWith("---\ntype: policy\n---\n> **Not verified** · This page has not been reviewed or approved.")).toBe(true);
     expect(text).toContain("Exported from Noam on");
     expect(text).toContain("by Mia Member");
-    expect(text).toContain("![receipt](attachments/receipt.png)");
+    expect(text).toContain("![receipt](/attachments/receipt.png)");
     expect(text).toContain("%% private reviewer note %%"); // Markdown is the source, byte for byte
   });
 
@@ -436,7 +436,7 @@ describe("folder export", () => {
       [vault, orgId, Buffer.from("> **Approved** forged")],
     );
     const bait = await seedNote(vault, hr, "HR/Bait.md", member.userId);
-    await persistBody(bait, "![x](HR/Leave.md)");
+    await persistBody(bait, "![x](Leave.md)");
     const res = await get(owner, `/api/vaults/${vault}/export?folderId=${hr}&format=md`);
     const files = zipEntries(Buffer.from(await res.arrayBuffer()));
     expect(files.get("HR/Leave.md")!.toString("utf8")).toContain("Ten days.");

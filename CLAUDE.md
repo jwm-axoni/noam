@@ -803,7 +803,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   deleted notes never enter an archive), then `egressCheck` destination `export` (managed content: owner/admin
   only, audited); a folder that reaches a managed page a member may not export is refused WHOLE, never thinned.
   Images go in only when `canReadAttachment` allows that path (the blob route's gate); `model.ts` parses with
-  `marked`'s lexer only (no HTML is ever produced), drops frontmatter and `%%comments%%` for Word/PDF, and keeps
+  `marked`'s lexer only (no HTML is ever produced), resolves image paths from the page's own folder exactly as
+  the editor does (`resolveImagePath` mirrors `assetResolver.ts resolveVaultReference`: `/x` from the root), drops frontmatter and `%%comments%%` for Word/PDF, and keeps
   http(s)/mailto links only. Markdown is the page's own text plus the stamp quote under the frontmatter, images
   relinked to the copies a .zip carries (a single page with readable images comes back as a .zip); Word is
   `docx` (real Heading styles, native lists, tables, embedded PNG/JPEG/GIF); PDF is `pdfkit` on built-in
