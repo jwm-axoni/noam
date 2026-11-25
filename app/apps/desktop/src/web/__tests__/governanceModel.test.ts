@@ -3,6 +3,13 @@ import type { GovernancePolicy } from "../../lib/governanceTypes";
 import {
   addableFolders,
   addFolderRule,
+  addableTypes,
+  addTypeRule,
+  parseTypeName,
+  removeTypeRule,
+  setTypeRule,
+  typeRows,
+  typeVerifierOptions,
   governanceErrorText,
   intervalRows,
   parseDays,
@@ -105,5 +112,77 @@ describe("status and errors", () => {
     expect(governanceErrorText({ status: 400, body: { code: "unknown_group" } })).toMatch(/Pick another reviewer/);
     expect(governanceErrorText(new Error("boom"))).toBe("boom");
     expect(governanceErrorText(null)).toBe("Couldn't save. Try again.");
+  });
+});
+
+describe("by note type", () => {
+  const groups = [{ id: "g-legal", name: "Legal stewards", kind: "group" as const, members: [] }];
+  const typed = (): GovernancePolicy => ({
+    ...policy(),
+    types: [
+      { type: "runbooks", mode: "recurring", reviewIntervalDays: 90, verifiers: [] },
+      { type: "policies", mode: "approval", reviewIntervalDays: 360, verifiers: [{ kind: "group", id: "g-legal" }] },
+      { type: "meetings", mode: "off", reviewIntervalDays: null, verifiers: [] },
+    ],
+  });
+
+  it("draws one row per type, by name, in the vault's spelling", () => {
+    const rows = typeRows(typed(), groups, ["Policies", "Runbooks"]);
+    expect(rows.map((r) => [r.label, r.modeLabel, r.every, r.verifiedByLabel])).toEqual([
+      ["Meetings", "Off", "–", "–"],
+      ["Policies", "Approval steps", "12 months", "Legal stewards"],
+      ["Runbooks", "Recurring check", "90 days", "Note owner"],
+    ]);
+  });
+
+  it("keeps a stored list that is not one group as it is", () => {
+    const p = typed();
+    p.types![0].verifiers = [{ kind: "user", id: "u1" }, { kind: "group", id: "g-legal" }];
+    const row = typeRows(p, groups).find((r) => r.type === "runbooks")!;
+    expect(row.verifiedBy).toBe("custom");
+    expect(typeVerifierOptions(groups, row).map((o) => o.label)).toEqual(["Note owner", "Legal stewards", "2 verifiers"]);
+    const untouched = setTypeRule(p, "runbooks", { verifiedBy: "custom" });
+    expect(untouched.types![0].verifiers).toHaveLength(2);
+  });
+
+  it("adds a type as a 90-day check, once", () => {
+    const next = addTypeRule(typed(), "faqs");
+    expect(next.types![next.types!.length - 1]).toEqual({ type: "faqs", mode: "recurring", reviewIntervalDays: 90, verifiers: [] });
+    expect(addTypeRule(next, "faqs")).toBe(next);
+  });
+
+  it("switching mode keeps the rule valid for the server", () => {
+    const off = setTypeRule(typed(), "policies", { mode: "off" });
+    expect(off.types!.find((t) => t.type === "policies")).toEqual({ type: "policies", mode: "off", reviewIntervalDays: null, verifiers: [] });
+    const back = setTypeRule(off, "policies", { mode: "recurring" });
+    expect(back.types!.find((t) => t.type === "policies")!.reviewIntervalDays).toBe(90);
+    const approval = setTypeRule(typed(), "runbooks", { mode: "approval", reviewIntervalDays: null });
+    expect(approval.types!.find((t) => t.type === "runbooks")!.reviewIntervalDays).toBeNull();
+    const byGroup = setTypeRule(typed(), "runbooks", { verifiedBy: "group:g-legal" });
+    expect(byGroup.types!.find((t) => t.type === "runbooks")!.verifiers).toEqual([{ kind: "group", id: "g-legal" }]);
+  });
+
+  it("removes a type, and leaves the others and the folders alone", () => {
+    const next = removeTypeRule(typed(), "meetings");
+    expect(next.types!.map((t) => t.type)).toEqual(["runbooks", "policies"]);
+    expect(next.folders).toEqual(typed().folders);
+  });
+
+  it("every other edit carries the stored types, so the full PUT keeps them", () => {
+    expect(setDefault(typed(), { reviewIntervalDays: 30 }).types).toEqual(typed().types);
+    expect("types" in setDefault(policy(), { reviewIntervalDays: 30 })).toBe(false);
+  });
+
+  it("offers the vault's unruled types and checks a typed name", () => {
+    expect(addableTypes(typed(), ["Policies", "FAQs", "faqs ", "How-to", ""])).toEqual(["FAQs", "How-to"]);
+    expect(parseTypeName("  FAQs ", typed())).toEqual({ ok: true, type: "faqs" });
+    expect(parseTypeName("Policies", typed())).toEqual({ ok: false, message: "That type already has a rule." });
+    expect(parseTypeName(" ", typed()).ok).toBe(false);
+    expect(parseTypeName("x".repeat(101), typed()).ok).toBe(false);
+  });
+
+  it("counts in-review notes in the status line", () => {
+    const counts = { fresh: 1, due: 0, overdue: 0, stale: 0, unapproved: 0, in_review: 2 };
+    expect(sweepLine({ evaluated: 3, counts })).toBe("Saved · 2 notes need review (2 in review)");
   });
 });

@@ -1,0 +1,66 @@
+// Verification rules (server `governance/verification.ts`, migration 043): how
+// a page stays accurate, set per note type (in the governance policy) or per
+// page (`GET/PUT /api/notes/:docId/verification`).
+
+export type VerificationMode = "recurring" | "approval" | "off";
+export type Verifier = { kind: "user"; id: string } | { kind: "group"; id: string };
+/** A verifier as the server names it back: a person's name/email, a group's name and size. */
+export type NamedVerifier = Verifier & { name: string | null; detail: string | null };
+
+export interface VerificationRule {
+  mode: VerificationMode;
+  reviewIntervalDays: number | null;
+  verifiers: Verifier[];
+}
+
+/** One "By note type" row; `type` is stored trimmed and lowercased. */
+export interface TypeRule extends VerificationRule {
+  type: string;
+}
+
+export type RuleSource = "page" | "type" | "folder" | "vault";
+
+export interface NoteLifecycle {
+  state: "in_review" | "obsolete";
+  revision: string | null;
+  message: string | null;
+  setBy: string | null;
+  setAt: string;
+}
+
+/** `GET /api/notes/:docId/verification` (and the answer of its PUT and of a lifecycle POST). */
+export interface NoteVerification {
+  /** The org has a governance policy; without one no rule applies and nothing can be set. */
+  governed: boolean;
+  /** The sweep's verdict for this note; null before the first sweep. */
+  effective: {
+    source: RuleSource | null;
+    mode: VerificationMode | null;
+    reviewIntervalDays: number | null;
+    verifiers: NamedVerifier[];
+    reviewer: { kind: string | null; groupId?: string | null };
+    state: string;
+    reasons: string[];
+    lastReviewedAt: string | null;
+    reviewDueAt: string | null;
+  } | null;
+  pageRule:
+    | (Omit<VerificationRule, "verifiers"> & {
+        verifiers: NamedVerifier[];
+        adminSet: boolean;
+        updatedBy: string | null;
+        updatedAt: string;
+      })
+    | null;
+  /** The type rule the page follows without its own rule (for "Use type default"). */
+  typeRule: (Omit<TypeRule, "verifiers"> & { verifiers: NamedVerifier[] }) | null;
+  lifecycle: NoteLifecycle | null;
+  canEditRule: boolean;
+  /** Owners/admins only; they are also the only ones who may name a page's verifiers. */
+  canTurnOff: boolean;
+  canVerify: boolean;
+  canApprove: boolean;
+  canRetire: boolean;
+}
+
+export type LifecycleAction = "request_review" | "withdraw" | "obsolete" | "restore";

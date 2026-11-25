@@ -1,0 +1,383 @@
+// The note's Verification window and badge (picked option A: a shield opens
+// one setup window; the byline shows "Verified · <date>"). Every decision is
+// here, pure: what the badge says, what the window starts with, what Verify
+// sends, and how a refusal reads. The server (`GET/PUT /api/notes/:id/
+// verification`, `POST …/review`, `POST …/approvals`, `POST …/lifecycle`)
+// stays the authority; this only decides what to ask it.
+
+import type { NoteApprovalStatus } from "../lib/approval/approvalCard";
+import type {
+  LifecycleAction,
+  NamedVerifier,
+  NoteVerification,
+  RuleSource,
+  VerificationMode,
+  VerificationRule,
+  Verifier,
+} from "../lib/verificationTypes";
+import { shortDate } from "./reviewModel";
+
+export const MAX_DAYS = 3650;
+export const MONTH_DAYS = 30;
+const DAY = 86_400_000;
+
+export const MODE_LABEL: Record<VerificationMode, string> = {
+  recurring: "Recurring check",
+  approval: "Approval steps",
+  off: "Off",
+};
+
+export const MODE_HINT: Record<Exclude<VerificationMode, "off">, string> = {
+  recurring: "Verifiers re-confirm on a schedule. Best for runbooks, FAQs, how-tos.",
+  approval: "Draft → In review → Approved → Obsolete. Best for policies and SOPs.",
+};
+
+export const SOURCE_LABEL: Record<RuleSource, string> = {
+  page: "Page rule",
+  type: "Type rule",
+  folder: "Folder rule",
+  vault: "Vault default",
+};
+
+// ---- Intervals ---------------------------------------------------------------
+
+export type IntervalUnit = "days" | "months";
+
+/** Whole months read as months from half a year up; 90 stays "90 days". */
+export function unitFor(days: number | null): IntervalUnit {
+  return days !== null && days >= 180 && days % MONTH_DAYS === 0 ? "months" : "days";
+}
+
+export function intervalText(days: number | null): { amount: string; unit: IntervalUnit } {
+  if (days === null) return { amount: "", unit: "days" };
+  const unit = unitFor(days);
+  return { amount: String(unit === "months" ? days / MONTH_DAYS : days), unit };
+}
+
+/** "" → null; a whole number of the unit, 1 to 3650 days in all → days; else a plain message. */
+export function parseInterval(
+  amount: string,
+  unit: IntervalUnit,
+): { ok: true; days: number | null } | { ok: false; message: string } {
+  const t = amount.trim();
+  if (t === "") return { ok: true, days: null };
+  if (!/^\d+$/.test(t)) return { ok: false, message: "Use a whole number." };
+  const days = Number(t) * (unit === "months" ? MONTH_DAYS : 1);
+  if (days < 1 || days > MAX_DAYS) {
+    return { ok: false, message: unit === "months" ? "Use 1 to 121 months." : `Use 1 to ${MAX_DAYS} days.` };
+  }
+  return { ok: true, days };
+}
+
+/** "90 days", "12 months", "1 day", or "–" for no interval. */
+export function everyLabel(days: number | null): string {
+  if (days === null) return "–";
+  const { amount, unit } = intervalText(days);
+  const n = Number(amount);
+  return unit === "months" ? `${n} ${n === 1 ? "month" : "months"}` : `${n} ${n === 1 ? "day" : "days"}`;
+}
+
+// ---- Names --------------------------------------------------------------------
+
+/** "policies" shown as the vault writes it ("Policies"), else with a capital first letter. */
+export function typeLabel(type: string, known: readonly string[] = []): string {
+  const hit = known.find((k) => k.trim().toLowerCase() === type);
+  if (hit) return hit.trim();
+  return type.length > 0 ? type[0].toUpperCase() + type.slice(1) : type;
+}
+
+export const verifierKey = (v: Verifier) => `${v.kind}:${v.id}`;
+
+export function verifierName(v: NamedVerifier): string {
+  return v.name ?? (v.kind === "group" ? "A deleted group" : "A former member");
+}
+
+/** "LS" for "Legal stewards", "DR" for "Dana Ruiz". */
+export function initials(name: string): string {
+  const words = name.trim().split(/[\s@._-]+/).filter(Boolean);
+  if (words.length === 0) return "?";
+  return (words[0][0] + (words[1]?.[0] ?? "")).toUpperCase();
+}
+
+/** "Legal stewards, Dana Ruiz", "Note owner" for none, "Legal stewards and 2 more" past two. */
+export function verifiersLine(verifiers: readonly NamedVerifier[], emptyLabel = "Note owner"): string {
+  if (verifiers.length === 0) return emptyLabel;
+  const names = verifiers.map(verifierName);
+  if (names.length <= 2) return names.join(", ");
+  return `${names[0]} and ${names.length - 1} more`;
+}
+
+// ---- The badge ------------------------------------------------------------------
+
+export type BadgeTone = "verified" | "in_review" | "overdue" | "stale" | "unapproved" | "due" | "obsolete";
+
+export interface Badge {
+  tone: BadgeTone;
+  label: string;
+}
+
+const latest = (...isos: (string | null | undefined)[]) =>
+  isos.filter((x): x is string => !!x && !Number.isNaN(Date.parse(x))).sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null;
+
+/**
+ * What the byline says. Nothing for a vault without governance or a page no
+ * rule covers; "Verified · Mar 8" when it is fresh and someone confirmed or
+ * approved it; otherwise the state, plainly.
+ */
+export function badgeFor(view: NoteVerification | null, approval: NoteApprovalStatus | null, now: number): Badge | null {
+  if (!view || !view.governed) return null;
+  if (view.lifecycle?.state === "obsolete") return { tone: "obsolete", label: "Obsolete" };
+  const e = view.effective;
+  if (!e || e.mode === "off" || e.mode === null) return null;
+  switch (e.state) {
+    case "in_review":
+      return { tone: "in_review", label: "In review" };
+    case "overdue": {
+      const due = shortDate(e.reviewDueAt, now);
+      return { tone: "overdue", label: due ? `Overdue since ${due}` : "Overdue" };
+    }
+    case "stale":
+      return { tone: "stale", label: "Needs a check" };
+    case "unapproved":
+      return { tone: "unapproved", label: "Not approved" };
+    case "due": {
+      const due = shortDate(e.reviewDueAt, now);
+      return { tone: "due", label: due ? `Check due ${due}` : "Check due soon" };
+    }
+  }
+  const approvedAt = approval && approval.status === "approved" ? approval.approvedAt : null;
+  const when = latest(e.lastReviewedAt, approvedAt);
+  if (!when) return null;
+  return { tone: "verified", label: `Verified · ${shortDate(when, now)}` };
+}
+
+// ---- The window's draft -----------------------------------------------------------
+
+export interface Draft {
+  mode: Exclude<VerificationMode, "off">;
+  verifiers: NamedVerifier[];
+  amount: string;
+  unit: IntervalUnit;
+  reviewed: boolean;
+}
+
+/** The rule in force without the page's own: its type rule, else what the sweep reports. */
+export function inheritedRule(view: NoteVerification): { mode: VerificationMode | null; reviewIntervalDays: number | null; verifiers: NamedVerifier[] } {
+  if (view.typeRule) return view.typeRule;
+  const e = view.effective;
+  if (!e || e.source === "page") return { mode: null, reviewIntervalDays: null, verifiers: [] };
+  return { mode: e.mode, reviewIntervalDays: e.reviewIntervalDays, verifiers: e.verifiers };
+}
+
+/** The window opens on the page's own rule, else what it inherits, else a 90-day check. */
+export function initialDraft(view: NoteVerification): Draft {
+  const page = view.pageRule && view.pageRule.mode !== "off" ? view.pageRule : null;
+  const from = page ?? inheritedRule(view);
+  const mode = from.mode === "approval" ? "approval" : "recurring";
+  const days = from.mode === "off" || from.mode === null ? 90 : (from.reviewIntervalDays ?? (mode === "recurring" ? 90 : null));
+  const { amount, unit } = intervalText(days);
+  return { mode, verifiers: page ? [...page.verifiers] : [], amount, unit, reviewed: false };
+}
+
+export function draftRule(d: Draft): { ok: true; rule: VerificationRule } | { ok: false; message: string } {
+  const r = parseInterval(d.amount, d.unit);
+  if (!r.ok) return r;
+  if (d.mode === "recurring" && r.days === null) return { ok: false, message: "A recurring check needs an interval." };
+  return {
+    ok: true,
+    rule: { mode: d.mode, reviewIntervalDays: r.days, verifiers: d.verifiers.map((v) => ({ kind: v.kind, id: v.id })) },
+  };
+}
+
+function sameRule(a: VerificationRule, b: { mode: VerificationMode | null; reviewIntervalDays: number | null; verifiers: readonly Verifier[] }) {
+  if (a.mode !== b.mode || a.reviewIntervalDays !== b.reviewIntervalDays) return false;
+  const ka = a.verifiers.map(verifierKey).sort();
+  const kb = b.verifiers.map(verifierKey).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i]);
+}
+
+export type Confirm = "approve" | "still_accurate" | null;
+
+export interface SavePlan {
+  /** The page rule to PUT; undefined = leave the rule as it is. */
+  rule: VerificationRule | undefined;
+  confirm: Confirm;
+}
+
+/** How the "I've reviewed" box confirms: approval steps approve (when allowed), else "Still accurate". */
+export function confirmKind(view: NoteVerification, mode: Draft["mode"]): Confirm {
+  if (mode === "approval" && view.canApprove) return "approve";
+  return view.canVerify ? "still_accurate" : null;
+}
+
+/**
+ * What Verify sends. A rule goes up only when it differs from what applies
+ * now (the page's own rule, or what the page inherits), so opening the window
+ * and confirming never pins an inherited rule onto the page.
+ */
+export function planSave(view: NoteVerification, d: Draft): { ok: true; plan: SavePlan } | { ok: false; message: string } {
+  const r = draftRule(d);
+  if (!r.ok) return r;
+  const naming = canNameVerifiers(view);
+  const page = view.pageRule;
+  // Someone who may not name verifiers sends none: the server keeps an admin's list on its own.
+  const compareTo = page
+    ? naming
+      ? page
+      : { ...page, verifiers: [] }
+    : { ...inheritedRule(view), verifiers: [] };
+  const mine = naming ? r.rule : { ...r.rule, verifiers: [] };
+  const changed = !sameRule(mine, compareTo);
+  const rule = changed && view.canEditRule ? mine : undefined;
+  const confirm = d.reviewed ? confirmKind(view, d.mode) : null;
+  if (rule === undefined && confirm === null) {
+    return { ok: false, message: changed ? "You can't change how this page is verified." : "Nothing to save." };
+  }
+  return { ok: true, plan: { rule, confirm } };
+}
+
+export function primaryLabel(d: Draft): string {
+  return d.reviewed ? "Verify" : "Save";
+}
+
+/** The checkbox's words: approving when approval steps approve, confirming otherwise. */
+export function reviewedLabel(view: NoteVerification, mode: Draft["mode"]): string {
+  return confirmKind(view, mode) === "approve"
+    ? "I've reviewed this page and approve this version"
+    : "I've reviewed this page and it's accurate";
+}
+
+// ---- The banner, permissions, and the due line ---------------------------------------
+
+export interface Banner {
+  text: string;
+  /** "Use type default" (or the folder's) clears the page rule. */
+  action: string | null;
+}
+
+export function bannerFor(view: NoteVerification, knownTypes: readonly string[] = []): Banner {
+  const t = view.typeRule;
+  const inherited = t
+    ? `The ${typeLabel(t.type, knownTypes)} default is ${t.mode === "off" ? "off" : MODE_LABEL[t.mode].toLowerCase()}${
+        t.reviewIntervalDays !== null ? `, every ${everyLabel(t.reviewIntervalDays)}` : ""
+      }.`
+    : null;
+  if (view.pageRule) {
+    return {
+      text: inherited ? `Custom for this page. ${inherited}` : "Custom for this page. Without it, the page follows its folder or the vault default.",
+      action: view.canEditRule && !(view.pageRule.adminSet && !view.canTurnOff) ? (t ? "Use type default" : "Use the default") : null,
+    };
+  }
+  const e = view.effective;
+  if (t) return { text: `This page follows its type. ${inherited}`, action: null };
+  if (!e || e.mode === null) return { text: "No rule covers this page yet. Choose one below.", action: null };
+  if (e.mode === "off") return { text: "This page's folder is exempt from checks.", action: null };
+  const from = e.source === "folder" ? "its folder's rule" : "the vault default";
+  return {
+    text: `This page follows ${from}: ${MODE_LABEL[e.mode].toLowerCase()}${e.reviewIntervalDays !== null ? `, every ${everyLabel(e.reviewIntervalDays)}` : ""}.`,
+    action: null,
+  };
+}
+
+/** Only owners and admins name a page's verifiers; the server refuses anyone else. */
+export function canNameVerifiers(view: NoteVerification): boolean {
+  return view.canEditRule && view.canTurnOff;
+}
+
+/** Why the rule controls are locked, in plain words, or null when they are not. */
+export function ruleLockReason(view: NoteVerification): string | null {
+  if (!view.governed) return "Governance isn't on for this vault. An owner or admin can turn it on in Settings → Governance.";
+  if (!view.canEditRule) return "Only a vault owner or admin, or the page's author, can change how it is verified.";
+  return null;
+}
+
+export function verifierLockReason(view: NoteVerification): string | null {
+  if (canNameVerifiers(view)) return null;
+  if (!view.canEditRule) return null;
+  return "Only a vault owner or admin can name verifiers. You can make the check stricter.";
+}
+
+/** "Next due Mar 8." from today when confirming now, else from the last check. */
+export function nextDueText(view: NoteVerification, d: Draft, now: number): string | null {
+  const r = parseInterval(d.amount, d.unit);
+  if (!r.ok || r.days === null) return d.mode === "approval" ? "No scheduled re-check. Each edit waits for approval." : null;
+  const base = d.reviewed ? now : view.effective?.lastReviewedAt ? Date.parse(view.effective.lastReviewedAt) : null;
+  if (base === null || Number.isNaN(base)) return `Due ${everyLabel(r.days)} after its first check.`;
+  return `Next due ${shortDate(new Date(base + r.days * DAY).toISOString(), now)}. It shows in the verifiers' Needs review inbox.`;
+}
+
+/** The lifecycle buttons this person can use now. */
+export function lifecycleActions(view: NoteVerification, canEdit: boolean): { action: LifecycleAction; label: string }[] {
+  if (!view.governed) return [];
+  const out: { action: LifecycleAction; label: string }[] = [];
+  const state = view.lifecycle?.state ?? null;
+  if (state === "obsolete") {
+    if (view.canRetire) out.push({ action: "restore", label: "Restore" });
+    return out;
+  }
+  if (state === "in_review") out.push({ action: "withdraw", label: "Withdraw review request" });
+  else if (canEdit && view.effective?.mode === "approval") out.push({ action: "request_review", label: "Ask for a review" });
+  if (view.canRetire) out.push({ action: "obsolete", label: "Mark obsolete" });
+  return out;
+}
+
+// ---- The picker ------------------------------------------------------------------------
+
+export interface PickOption {
+  verifier: NamedVerifier;
+  label: string;
+  detail: string;
+}
+
+/**
+ * People and groups that can still be added, matching `query` (name or
+ * email), groups first. A person's detail is their department when they are
+ * in one, else their email.
+ */
+export function pickOptions(
+  members: readonly { userId: string; name: string; email: string }[],
+  groups: readonly { id: string; name: string; kind: "group" | "department"; members: string[] }[],
+  chosen: readonly Verifier[],
+  query: string,
+): PickOption[] {
+  const taken = new Set(chosen.map(verifierKey));
+  const q = query.trim().toLowerCase();
+  const hit = (...s: string[]) => q === "" || s.some((x) => x.toLowerCase().includes(q));
+  const dept = new Map<string, string>();
+  for (const g of groups) if (g.kind === "department") for (const m of g.members) dept.set(m, g.name);
+  const out: PickOption[] = [];
+  for (const g of [...groups].sort((a, b) => a.name.localeCompare(b.name))) {
+    if (taken.has(`group:${g.id}`) || !hit(g.name)) continue;
+    const detail = `${g.kind === "department" ? "Department" : "Group"} · ${g.members.length} ${g.members.length === 1 ? "person" : "people"}`;
+    out.push({ verifier: { kind: "group", id: g.id, name: g.name, detail }, label: g.name, detail });
+  }
+  for (const m of [...members].sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email))) {
+    if (taken.has(`user:${m.userId}`) || !hit(m.name, m.email)) continue;
+    const detail = dept.get(m.userId) ?? m.email;
+    out.push({ verifier: { kind: "user", id: m.userId, name: m.name || m.email, detail }, label: m.name || m.email, detail });
+  }
+  return out;
+}
+
+// ---- Errors ---------------------------------------------------------------------------
+
+/** The server's own words for a refusal (they are written for people), else a plain fallback. */
+export function verificationErrorText(e: unknown): string {
+  const status = typeof e === "object" && e !== null && "status" in e ? (e as { status: unknown }).status : null;
+  const body = typeof e === "object" && e !== null && "body" in e ? (e as { body: unknown }).body : null;
+  const code = typeof body === "object" && body !== null && "code" in body ? String((body as { code: unknown }).code) : null;
+  const said = typeof body === "object" && body !== null && "error" in body ? (body as { error: unknown }).error : null;
+  switch (code) {
+    case "revision_conflict":
+      return "The page changed while you were reading it. Look over the new text, then approve again.";
+    case "content_not_on_server":
+      return "This page hasn't finished saving to the server yet. Try again in a moment.";
+    case "governance_off":
+      return "Governance isn't on for this vault yet.";
+  }
+  if (typeof said === "string" && said.trim() !== "" && (status === 400 || status === 403 || status === 409)) {
+    return said.endsWith(".") ? said : `${said}.`;
+  }
+  if (status === 404) return "This page is gone.";
+  return "Couldn't save. Try again.";
+}

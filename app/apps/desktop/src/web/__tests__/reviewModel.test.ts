@@ -29,7 +29,7 @@ const item = (over: Partial<NeedsReviewItem> = {}): NeedsReviewItem => ({
   ...over,
 });
 
-const counts = { overdue: 2, stale: 2, unapproved: 1, due: 2, total: 7 };
+const counts = { in_review: 0, overdue: 2, stale: 2, unapproved: 1, due: 2, total: 7 };
 
 describe("dates and pills", () => {
   it("short dates add the year only outside this one", () => {
@@ -134,5 +134,27 @@ describe("itemLabel", () => {
     const { itemLabel } = await import("../reviewModel");
     expect(itemLabel(item({ title: "Engineering/Runbooks/On-call rota.md" }))).toBe("On-call rota");
     expect(itemLabel(item({ relPath: "", title: "Fallback" }))).toBe("Fallback");
+  });
+});
+
+describe("verification states", () => {
+  it("draws an in-review pill and reason", async () => {
+    const { REVIEW_CHIPS } = await import("../reviewModel");
+    expect(statePill(item({ state: "in_review" }), NOW)).toEqual({ label: "In review", tone: "in_review" });
+    expect(reasonLines(item({ reasons: ["in_review"] }), NOW)[0].text).toBe("Someone asked for this version to be approved.");
+    expect(REVIEW_CHIPS.map((c) => c.filter)).toContain("in_review");
+    expect(chipCount({ in_review: 3, overdue: 0, stale: 0, unapproved: 0, due: 0, total: 3 }, "in_review")).toBe(3);
+    const { visibleChips } = await import("../reviewModel");
+    expect(visibleChips(counts, "all").map((c) => c.filter)).not.toContain("in_review");
+    expect(visibleChips({ ...counts, in_review: 1 }, "all").map((c) => c.filter)).toContain("in_review");
+    expect(visibleChips(counts, "in_review").map((c) => c.filter)).toContain("in_review");
+  });
+  it("names the rule: team then mode, else mode then where it comes from", async () => {
+    const { ruleLine } = await import("../reviewModel");
+    expect(ruleLine(item({ mode: "approval", ruleSource: "type" }))).toBe("Engineering · Approval steps");
+    expect(ruleLine(item({ relPath: "Welcome.md", mode: "recurring", ruleSource: "page" }))).toBe("Recurring check · its own rule");
+    expect(ruleLine(item({ relPath: "Welcome.md", mode: "recurring" }))).toBe("Recurring check");
+    expect(ruleLine(item({ mode: "off" }))).toBeNull();
+    expect(ruleLine(item())).toBeNull();
   });
 });

@@ -13,8 +13,9 @@ import {
   previewMeta,
   reasonLines,
   reviewErrorText,
-  REVIEW_CHIPS,
+  visibleChips,
   SNOOZE_DAYS,
+  ruleLine,
   statePill,
   withoutItem,
   type ReviewFilter,
@@ -44,7 +45,7 @@ const REASON_ICON = {
   shield: stroke(<path d="M12 3.5 18.5 6v5.5c0 4-2.8 7-6.5 8.5-3.7-1.5-6.5-4.5-6.5-8.5V6z" />),
 };
 
-const EMPTY_COUNTS: NeedsReviewCounts = { overdue: 0, stale: 0, unapproved: 0, due: 0, total: 0 };
+const EMPTY_COUNTS: NeedsReviewCounts = { in_review: 0, overdue: 0, stale: 0, unapproved: 0, due: 0, total: 0 };
 
 export type ReviewFeedState =
   | { status: "loading" }
@@ -198,7 +199,7 @@ export function ReviewPage({
           Needs review <span className="web-review-count">{counts.total}</span>
         </h1>
         <div className="web-review-chips" role="group" aria-label="Show">
-          {REVIEW_CHIPS.map((c) => (
+          {visibleChips(counts, filter).map((c) => (
             <button
               key={c.filter}
               type="button"
@@ -218,7 +219,7 @@ export function ReviewPage({
           <ul className="web-review-items">
             {shown.map((item) => {
               const pill = statePill(item, now);
-              const team = itemTeam(item);
+              const team = ruleLine(item) ?? itemTeam(item);
               const on = current?.docId === item.docId;
               return (
                 <li key={item.docId}>
@@ -254,6 +255,7 @@ export function ReviewPage({
             <div className="web-review-crumb">{folderCrumb(current.relPath).join(" / ")}</div>
           )}
           <h2>{itemLabel(current)}</h2>
+          {ruleLine(current) && <div className="web-review-rule">{ruleLine(current)}</div>}
           <div className="web-review-status">
             <span className={`web-review-pill is-${statePill(current, now).tone}`}>{statePill(current, now).label}</span>
             <span>{previewMeta(current, currentApproval, now)}</span>

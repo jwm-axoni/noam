@@ -18,6 +18,7 @@ import {
   type DrawerTab,
 } from "./drawer";
 import { ICON } from "./WebChrome";
+import { SHIELD_CHECK } from "./Verification";
 
 /** The Access panel's own shield (`AccessPanel` ICON.shield), at tab size. */
 const SHIELD = (
@@ -61,10 +62,15 @@ export function NoteRail({
   open,
   onToggle,
   hasNote = true,
+  onVerify,
+  verifyOpen = false,
 }: {
   open: DrawerTab | null;
   onToggle: (tab: DrawerTab) => void;
   hasNote?: boolean;
+  /** The shield that opens the note's Verification window (not a drawer tool). */
+  onVerify?: () => void;
+  verifyOpen?: boolean;
 }) {
   return (
     <div
@@ -90,6 +96,19 @@ export function NoteRail({
           {DRAWER_TAB_ICON[tab]}
         </button>
       ))}
+      {onVerify && (
+        <button
+          type="button"
+          className={`web-rail-btn${verifyOpen ? " active" : ""}`}
+          aria-haspopup="dialog"
+          aria-label="Verification"
+          title="Verification"
+          data-verify-toggle=""
+          onClick={onVerify}
+        >
+          {SHIELD_CHECK}
+        </button>
+      )}
     </div>
   );
 }

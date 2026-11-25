@@ -5,6 +5,7 @@ import type { NoteApprovalStatus } from "./approval/approvalCard";
 import type { RelatedRecord } from "./editor/relatedRecords";
 import type { Participant } from "./presence/participants";
 import type { NeedsReviewFeed, ReviewAction } from "./reviewTypes";
+import type { LifecycleAction, NoteVerification, VerificationRule } from "./verificationTypes";
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
@@ -1352,6 +1353,7 @@ export class ApiClient {
     return {
       items: Array.isArray(data?.items) ? data.items : [],
       counts: {
+        in_review: c?.in_review ?? 0,
         overdue: c?.overdue ?? 0,
         stale: c?.stale ?? 0,
         unapproved: c?.unapproved ?? 0,
@@ -1368,6 +1370,31 @@ export class ApiClient {
    */
   async reviewNote(docId: string, action: ReviewAction): Promise<void> {
     await this.request("POST", `/api/notes/${encodeURIComponent(docId)}/review`, { body: action });
+  }
+
+  /** How this note stays accurate: its effective rule, its own rule, the lifecycle and what the caller may do. */
+  async getNoteVerification(docId: string): Promise<NoteVerification> {
+    const { data } = await this.request<NoteVerification>("GET", `/api/notes/${encodeURIComponent(docId)}/verification`);
+    return data;
+  }
+
+  /**
+   * Set (or with `null`, clear) the page's own rule. Owner/admin, or the
+   * note's author who may only make it stricter (403 with the reason).
+   */
+  async putNoteVerification(docId: string, rule: VerificationRule | null): Promise<NoteVerification> {
+    const { data } = await this.request<NoteVerification>("PUT", `/api/notes/${encodeURIComponent(docId)}/verification`, {
+      body: { rule },
+    });
+    return data;
+  }
+
+  /** Ask for a review, withdraw the request, retire the note or restore it. */
+  async noteLifecycle(docId: string, action: LifecycleAction, message?: string): Promise<NoteVerification> {
+    const { data } = await this.request<NoteVerification>("POST", `/api/notes/${encodeURIComponent(docId)}/lifecycle`, {
+      body: message ? { action, message } : { action },
+    });
+    return data;
   }
 
   /** Register an agent participant (owner/admin). 409 `duplicate_agent_name` on a taken name. */
