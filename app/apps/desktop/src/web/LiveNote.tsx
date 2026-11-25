@@ -30,7 +30,7 @@ import {
   liveLoadState,
   nextGrant,
   type WebGrant,
-} from "./liveNote";
+} from "./liveNoteModel";
 import type { NoteLoadState } from "./noteLoad";
 import type { WebTreeNote } from "./tree";
 

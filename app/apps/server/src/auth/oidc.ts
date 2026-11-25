@@ -330,6 +330,15 @@ async function linkExistingUser(
       // A public link is an unauthenticated capability the earlier registrant
       // may have minted; it would keep rendering the reclaimed owner's writes.
       await client.query(`DELETE FROM public_links WHERE created_by = $1`, [userId]);
+      // So is a service-identity token they minted: it authenticates on its
+      // own, with no session, and would outlive the reclaim.
+      await client.query(
+        `UPDATE service_tokens SET revoked_at = now() WHERE created_by = $1 AND revoked_at IS NULL`,
+        [userId],
+      );
+      // A SCIM token they minted as an org admin authenticates on its hash
+      // alone and can provision users and members; revoke = delete the row.
+      await client.query(`DELETE FROM scim_tokens WHERE created_by = $1`, [userId]);
     }
     try {
       await client.query(

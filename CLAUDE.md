@@ -330,7 +330,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   registered the address first, and `OIDC_LINK_UNVERIFIED` decides: `reclaim` (default) links and,
   in the SAME transaction, marks it verified and deletes every credential the earlier registrant
   could hold — all sessions, the `credential` (password) account, `mcp_tokens` (user and agent),
-  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`, and every `public_links` row they minted; `refuse` does not link (409
+  `oauthAccessToken`, `oauthConsent`, `mcp_oauth_vault`, and every `public_links` row they minted, revokes every `service_tokens` row and deletes every `scim_tokens` row they minted; `refuse` does not link (409
   `sso_link_unverified`, an admin sorts it out). On a server without a mailer every password
   account is unverified, so under `reclaim` an existing password user's first SSO sign-in ends
   their other sessions and removes their password — and the desktop has no SSO path yet, so they
@@ -561,7 +561,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   A taint survives deletion of its managed folder (`liveTaint` keeps rows whose folder is gone, and
   they allow no write anywhere), and `planFolderMove` refuses a `name` that is not one segment. Run keys (the token id; `service:<identity id>` for every
   `svc_` token of one identity; `user:<id>` for OAuth) stay tainted for `EGRESS_RUN_WINDOW_MINUTES` after the last
-  touch; meanwhile every MCP write must land inside EVERY tainted space (`managed_taint`), and that
+  touch (MCP `get_factory_request` returning a readable draft counts as a read of its sources, and
+  `submit_factory_request` is a write into the factory's output folder); meanwhile every MCP write must land inside EVERY tainted space (`managed_taint`), and that
   includes every `move_note`/`move_folder`, a rename or retitle in place too (destination = the
   resulting location; a folder renamed in place is judged at itself). `GET /api/orgs/:orgId/activity` (owner/admin)
   returns three separate lists and counts: signed-in sessions (members with an unexpired `session`),
@@ -745,6 +746,33 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `personal_spaces` folders). Known gaps: an owner/admin can still MANAGE shares on it (grant themselves
   in), a per-user vault-scoped grant survives item-Private, and `listVisibleFolders` hides an org-denied
   folder from its owner's tree until a note in it is listed.
+- `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
+  (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer
+  `owner | group | admins`; org stale criteria `stale_after_no_edit_days`, `approval_drift_days`,
+  `review_due_counts`, `flag_unapproved_in_managed_after_days`, each NULL = off; `feed_recipients` ⊆
+  `note_owner, admins` — `stewards` is refused 400 `unsupported_recipient`, folders have no owning
+  department yet; `ai_stale_mode` `normal | approved_text_flag | hidden`; `updated_by/at`) and
+  `governance_folder_rules` (per folder; the CLOSEST rule up `parent_id` wins; a NULL interval there
+  EXEMPTS the subtree from every criterion, while a NULL vault default only means no periodic review).
+  `GET/PUT /api/orgs/:orgId/governance` (owner/admin, PUT replaces in full, validates folder/group ids
+  against the org, then sweeps) and `POST …/governance/sweep`. **Sweep** (`sweep.ts sweepOrg`): ONE
+  set-based statement per org under a per-org `pg_advisory_xact_lock`, upserting `note_freshness`
+  (`state` fresh|due|overdue|stale|unapproved, `reasons[]`, `since`, `last_reviewed_at`,
+  `review_due_at`, effective reviewer). Every clock starts no earlier than `last_reviewed` = newest of
+  the current approval and the newest "Still accurate", so both reset it; drift compares the approval
+  with `note_knowledge_state.source_revision`, and its start is persisted in `note_freshness.drift_since` so version pruning never restarts it; precedence stale > overdue > unapproved > due. The
+  interval (`FRESHNESS_SWEEP_MINUTES`, 0 = off) runs `runSweepTick`, which takes a session
+  `pg_try_advisory_lock` so one instance sweeps per tick. The approvals route and the review action
+  re-sweep their note. **Feed** `GET /api/orgs/:orgId/needs-review` (any member) is computed over
+  `listReadableDocsInVault` FIRST, then recipients (effective reviewer ∪ `feed_recipients`; an owner-less
+  note falls to admins, a dead group to admins), minus the caller's live snoozes; overdue first, counts
+  per state, capped at 500. `POST /api/notes/:docId/review { action: still_accurate | snooze, days? }`:
+  still_accurate needs `edit` (403 `no_write_access`), snooze any reader, 1–90 days, per user; both
+  append to `note_reviews`. **AI** (`governance/ai.ts`, only when the org has a policy): MCP `read_note`,
+  `search_notes`, `query_knowledge` add `freshness: { state, reasons }`; `approved_text_flag` serves a
+  stale note's approved text (`servedText: "approved"`, `revision` = the served text's, `liveRevision`);
+  `hidden` drops stale notes from the search/query readable set and `read_note` refuses `stale_hidden`.
+  Proofs: `tests/governance-freshness.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -759,7 +787,8 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `created_account`, `deactivated_role`, `orgs_at_deactivation`), `managed_folders`, `egress_allowlist`,
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), the `factory_*` tables (migration 034, see
-`factory/` above), and `feature_presets` / `feature_settings` / `feature_group_presets` /
+`factory/` above), `governance_policies` / `governance_folder_rules` / `note_freshness` /
+`note_reviews` (migration 035; `note_reviews` is append-only), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
 `sidebar_prefs` / `personal_spaces` (migration 037).
 
@@ -775,7 +804,7 @@ and invitation emails — `src/email/mailer.ts`; unset ⇒ none offered, like Go
 `OIDC_LINK_UNVERIFIED` (`reclaim` default | `refuse`) ·
 `FACTORY_WORKER` (`on`|`off`, default on; keep it on for at least one instance, or nothing runs requests
 or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POLL_MS` (2000) ·
-`FACTORY_MAX_ATTEMPTS` (3).
+`FACTORY_MAX_ATTEMPTS` (3) · `FRESHNESS_SWEEP_MINUTES` (60; 0 = off).
 
 ## Conventions & gotchas
 
