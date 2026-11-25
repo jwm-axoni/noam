@@ -159,6 +159,9 @@ function termRegex(term: string, whole: boolean): RegExp {
  * spaces where possible, with "…" where text was cut, and every occurrence of
  * every term inside it as sorted, merged [start, end) offsets.
  */
+const isHighSurrogate = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLowSurrogate = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
 export function buildSnippet(plain: string, q: string, max: number = SNIPPET_CHARS): Snippet {
   if (plain.length === 0) return { text: "", matches: [] };
   const { terms, whole } = highlightTerms(q);
@@ -177,11 +180,14 @@ export function buildSnippet(plain: string, q: string, max: number = SNIPPET_CHA
       if (space !== -1 && space < first) start = space + 1;
     }
   }
+  // Never cut through a surrogate pair (emoji, rare CJK): a lone half is not text.
+  if (start > 0 && isLowSurrogate(plain.charCodeAt(start))) start++;
   let end = Math.min(plain.length, start + max);
   if (end < plain.length) {
     const space = plain.lastIndexOf(" ", end);
     if (space > start && space > first) end = space;
   }
+  if (end < plain.length && end > start && isHighSurrogate(plain.charCodeAt(end - 1))) end--;
   const body = plain.slice(start, end).trim();
   const lead = start > 0 ? "…" : "";
   const text = `${lead}${body}${end < plain.length ? "…" : ""}`;

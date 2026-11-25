@@ -14,7 +14,10 @@
 --   left(…, 100000)  a tsvector is capped at 1 MB and to_tsvector RAISES past
 --                    it, which here would fail the indexer's insert. 100k
 --                    characters stays far below the cap for any script, and
---                    snippets are cut from the same window.
+--                    snippets are cut from the same window. The title is cut
+--                    to 1000 characters for the same reason: notes.title has no
+--                    length limit, and an over-long one would otherwise fail
+--                    the indexer's insert (and this migration on existing rows).
 --
 -- No GIN index: the route intersects with the caller's readable set and ORs
 -- the tsquery with title/path substring matches, so the planner would not use
@@ -25,5 +28,5 @@
 ALTER TABLE note_index
   ADD COLUMN search_tsv tsvector
   GENERATED ALWAYS AS (
-    to_tsvector('simple'::regconfig, coalesce(title, '') || ' ' || left(content, 100000))
+    to_tsvector('simple'::regconfig, left(coalesce(title, ''), 1000) || ' ' || left(content, 100000))
   ) STORED;

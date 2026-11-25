@@ -163,6 +163,33 @@ describe("search API", () => {
       expect(text.slice(matches[0][0], matches[0][1])).toBe("++");
     });
 
+    it("treats LIKE wildcards in q as literal characters", async () => {
+      const pct = await seedNote(f.vault, null, "pct.md", f.alice.userId);
+      await body(pct, "Growth was 50% this year.");
+      const und = await seedNote(f.vault, null, "und.md", f.alice.userId);
+      await body(und, "Call snake_case helpers.");
+      const bs = await seedNote(f.vault, null, "bs.md", f.alice.userId);
+      await body(bs, "Path C:\\temp here.");
+      const ids = async (q: string) =>
+        (await search(f.alice, f.vault, `q=${encodeURIComponent(q)}`)).body.items.map((i: any) => i.docId);
+      expect(await ids("%")).toEqual([pct]);
+      expect(await ids("_")).toEqual([und]);
+      expect(await ids("\\")).toEqual([bs]);
+      const inj = await search(f.alice, f.vault, `q=${encodeURIComponent("x' OR '1'='1")}`);
+      expect(inj.status).toBe(200);
+      expect(inj.body.total).toBe(0);
+    });
+
+    it("indexes and finds a note with an over-long title", async () => {
+      const id = await seedNote(f.vault, null, "long.md", f.alice.userId);
+      const title = Array.from({ length: 200000 }, (_, i) => `w${i}`).join(" ");
+      await pool.query("UPDATE notes SET title = $2 WHERE id = $1", [id, title]);
+      await body(id, "A body about a narwhal.");
+      const rows = await pool.query("SELECT 1 FROM note_index WHERE doc_id = $1", [id]);
+      expect(rows.rowCount).toBe(1);
+      expect((await search(f.alice, f.vault, "q=narwhal")).body.items.map((i: any) => i.docId)).toEqual([id]);
+    });
+
     it("ranks a title hit first and reports approval and freshness like notes-list", async () => {
       const titled = await seedNote(f.vault, null, "Roadmap.md", f.alice.userId);
       await body(titled, "Plans.");
@@ -268,6 +295,11 @@ describe("search API", () => {
     it("drops negated terms and the or operator", () => {
       expect(highlightTerms('alpha -beta or "gamma delta"')).toEqual({ terms: ["alpha", "gamma", "delta"], whole: true });
       expect(highlightTerms("#")).toEqual({ terms: ["#"], whole: false });
+    });
+    it("never cuts a surrogate pair at either end", () => {
+      const s = buildSnippet("😀".repeat(200) + "、needle、" + "😀".repeat(200), "needle");
+      expect(s.text).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/);
+      expect(s.text.slice(s.matches[0][0], s.matches[0][1])).toBe("needle");
     });
     it("highlights whole words only, case-insensitively", () => {
       const s = buildSnippet("Specs and spec and SPEC.", "spec");
