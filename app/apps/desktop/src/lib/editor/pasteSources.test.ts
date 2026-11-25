@@ -352,6 +352,16 @@ describe("follow-up edge cases", () => {
     expect(htmlClipboardToMarkdown('<b style="font-weight:normal"><p>Plain</p></b>')).toBe("Plain");
   });
 
+  it("a wrapper around a list, table or heading keeps the marks inside it", () => {
+    expect(htmlClipboardToMarkdown("<b><ul><li><b>Bold item</b></li></ul></b>")).toBe("- **Bold item**");
+    expect(htmlClipboardToMarkdown("<b><ul><li>plain item</li></ul></b>")).toBe("- **plain item**");
+    expect(htmlClipboardToMarkdown("<i><ul><li><i>x</i> y</li></ul></i>")).toBe("- *x y*");
+    expect(htmlClipboardToMarkdown("<b><ul><li><p>two</p></li></ul></b>")).toBe("- **two**");
+    expect(htmlClipboardToMarkdown("<b><table><tr><th>H</th></tr><tr><td><b>c</b></td></tr></table></b>")).toBe("| H |\n| --- |\n| **c** |");
+    expect(htmlClipboardToMarkdown("<i><h2><i>Heading</i></h2></i>")).toBe("## *Heading*");
+    expect(htmlClipboardToMarkdown("<b><h2>Heading</h2></b>")).toBe("## Heading");
+  });
+
   it("formatting that changes mid-word keeps the word whole; same-mark runs merge", () => {
     expect(htmlClipboardToMarkdown("<p><b>Hel</b><i>lo</i> world</p>")).toBe("**Hel***lo* world");
     expect(htmlClipboardToMarkdown("<p><b>wo</b><b>rd</b></p>")).toBe("**word**");

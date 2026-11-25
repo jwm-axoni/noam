@@ -226,15 +226,28 @@ function renderList(list: Element, depth: number): string {
     // item's own content.
     const nested: string[] = [];
     const ownParts: string[] = [];
+    // The item's loose inline text, which gets the marks of a wrapper around
+    // the whole list (`<b><ul><li>…</li></ul></b>`); its block children
+    // (an `<li><p>`) get them through their own renderer.
+    let run = "";
+    const flushRun = () => {
+      const t = run.trim();
+      if (t) ownParts.push(run.replace(t, applyBlockMarks(t)));
+      else if (run) ownParts.push(run);
+      run = "";
+    };
     Array.from(li.childNodes).forEach((c) => {
       if (isElement(c) && (c.tagName === "UL" || c.tagName === "OL")) {
+        flushRun();
         nested.push(renderList(c, depth + 1));
       } else if (isElement(c) && BLOCK_TAGS.has(c.tagName)) {
+        flushRun();
         ownParts.push(...renderBlock(c, depth));
       } else {
-        ownParts.push(inline(c));
+        run += inline(c);
       }
     });
+    flushRun();
 
     const own = ownParts.join("").replace(/\n{2,}/g, "\n").trim();
     const pad = "  ".repeat(depth + 1);
@@ -266,6 +279,9 @@ function renderTable(table: Element): string {
           },
           { text: "", prevElement: false },
         ).text
+        .trim()
+        // A wrapper around the whole table marks every cell.
+        .replace(/^.+$/s, (t) => applyBlockMarks(t))
         .replace(/\|/g, "\\|")
         .replace(/\s*\n\s*/g, " ")
         .replace(/ {2,}/g, " ")
@@ -299,7 +315,8 @@ function renderBlock(el: Element, depth: number): string[] {
     case "H5":
     case "H6": {
       const level = Number(tag[1]);
-      const text = unwrapWholeBold(childrenInline(el).trim());
+      const raw = childrenInline(el).trim();
+      const text = raw ? unwrapWholeBold(applyBlockMarks(raw)) : "";
       return text ? [`${"#".repeat(level)} ${text}`] : [];
     }
     case "HR":
