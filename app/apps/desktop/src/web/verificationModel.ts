@@ -215,6 +215,13 @@ export function confirmKind(view: NoteVerification, mode: Draft["mode"]): Confir
  * now (the page's own rule, or what the page inherits), so opening the window
  * and confirming never pins an inherited rule onto the page.
  */
+function sameDraft(a: Draft, b: Draft): boolean {
+  if (a.mode !== b.mode || a.amount.trim() !== b.amount.trim() || a.unit !== b.unit) return false;
+  const ka = a.verifiers.map(verifierKey).sort();
+  const kb = b.verifiers.map(verifierKey).sort();
+  return ka.length === kb.length && ka.every((k, i) => k === kb[i]);
+}
+
 export function planSave(view: NoteVerification, d: Draft): { ok: true; plan: SavePlan } | { ok: false; message: string } {
   const r = draftRule(d);
   if (!r.ok) return r;
@@ -227,7 +234,11 @@ export function planSave(view: NoteVerification, d: Draft): { ok: true; plan: Sa
       : { ...page, verifiers: [] }
     : { ...inheritedRule(view), verifiers: [] };
   const mine = naming ? r.rule : { ...r.rule, verifiers: [] };
-  const changed = !sameRule(mine, compareTo);
+  // An exempt page (Off, or no rule at all) opens on a suggested recurring check. That
+  // suggestion is not a choice: only a mode, interval or verifier the person changed adds a rule,
+  // so ticking "I've reviewed" never puts an exempt page on a schedule.
+  const exempt = compareTo.mode === "off" || compareTo.mode === null;
+  const changed = exempt ? !sameDraft(d, initialDraft(view)) : !sameRule(mine, compareTo);
   const rule = changed && view.canEditRule ? mine : undefined;
   const confirm = d.reviewed ? confirmKind(view, d.mode) : null;
   if (rule === undefined && confirm === null) {
@@ -362,6 +373,9 @@ export function pickOptions(
 // ---- Errors ---------------------------------------------------------------------------
 
 /** The server's own words for a refusal (they are written for people), else a plain fallback. */
+/** Thrown before an approval when no loaded view of the note exists (nothing the person has seen). */
+export const PAGE_NOT_LOADED = Object.freeze({ body: { code: "page_not_loaded" } });
+
 export function verificationErrorText(e: unknown): string {
   const status = typeof e === "object" && e !== null && "status" in e ? (e as { status: unknown }).status : null;
   const body = typeof e === "object" && e !== null && "body" in e ? (e as { body: unknown }).body : null;
@@ -374,6 +388,8 @@ export function verificationErrorText(e: unknown): string {
       return "This page hasn't finished saving to the server yet. Try again in a moment.";
     case "governance_off":
       return "Governance isn't on for this vault yet.";
+    case "page_not_loaded":
+      return "Wait for the page to finish loading, then approve again.";
   }
   if (typeof said === "string" && said.trim() !== "" && (status === 400 || status === 403 || status === 409)) {
     return said.endsWith(".") ? said : `${said}.`;

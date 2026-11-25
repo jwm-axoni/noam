@@ -20,6 +20,7 @@ import {
   typeLabel,
   unitFor,
   verificationErrorText,
+  PAGE_NOT_LOADED,
   verifierLockReason,
   verifiersLine,
 } from "../verificationModel";
@@ -170,6 +171,19 @@ describe("planSave", () => {
     const tighter = planSave(author, { ...d, amount: "30" });
     expect(tighter).toEqual({ ok: true, plan: { rule: { mode: "recurring", reviewIntervalDays: 30, verifiers: [] }, confirm: null } });
   });
+  it("a confirm on an exempt page (type Off, or no rule) adds no rule; a changed mode does", () => {
+    const offType = view({
+      typeRule: { type: "meetings", mode: "off", reviewIntervalDays: null, verifiers: [] },
+      effective: { ...view().effective!, source: "type", mode: "off", reviewIntervalDays: null, verifiers: [] },
+    });
+    const noRule = withEffective({ source: "vault", mode: null, reviewIntervalDays: null, verifiers: [] }, { typeRule: null });
+    for (const v of [offType, noRule]) {
+      const d = initialDraft(v);
+      expect(planSave(v, { ...d, reviewed: true })).toEqual({ ok: true, plan: { rule: undefined, confirm: "still_accurate" } });
+      const picked = planSave(v, { ...d, amount: "30", reviewed: true });
+      expect(picked.ok && picked.plan.rule).toEqual({ mode: "recurring", reviewIntervalDays: 30, verifiers: [] });
+    }
+  });
   it("a reader who can neither change the rule nor confirm gets a plain refusal", () => {
     const reader = view({ canEditRule: false, canVerify: false, canApprove: false, canTurnOff: false });
     expect(planSave(reader, { ...initialDraft(reader), mode: "recurring" })).toEqual({ ok: false, message: "You can't change how this page is verified." });
@@ -270,6 +284,10 @@ describe("pickOptions", () => {
 });
 
 describe("verificationErrorText", () => {
+  it("asks to wait when no loaded view of the page exists to approve", () => {
+    expect(verificationErrorText(PAGE_NOT_LOADED)).toBe("Wait for the page to finish loading, then approve again.");
+  });
+
   it("passes the server's own words through for a refusal", () => {
     const e = { status: 403, body: { error: "Only a vault owner or admin can turn verification off", code: "not_allowed" } };
     expect(verificationErrorText(e)).toBe("Only a vault owner or admin can turn verification off.");

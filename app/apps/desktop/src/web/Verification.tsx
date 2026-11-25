@@ -29,6 +29,7 @@ import {
   reviewedLabel,
   ruleLockReason,
   verificationErrorText,
+  PAGE_NOT_LOADED,
   verifierKey,
   verifierLockReason,
   verifierName,
@@ -269,11 +270,11 @@ export function VerificationDialog({
     try {
       if (r.plan.rule !== undefined) onView(await api.putNoteVerification(docId, r.plan.rule));
       if (r.plan.confirm === "approve") {
+        // Approve exactly the text on screen. With no loaded view of this note there is nothing the
+        // person has seen, so refuse rather than approve whatever the server holds now.
         const h = editHandle.current;
-        const revision =
-          h && h.docId === docId ? await sha256Text(h.text()) : (await api.getNoteApproval(docId)).liveRevision;
-        if (!revision) throw Object.assign(new Error(""), { status: 409, body: { code: "content_not_on_server" } });
-        await api.approveNote(docId, revision);
+        if (!h || h.docId !== docId) throw PAGE_NOT_LOADED;
+        await api.approveNote(docId, await sha256Text(h.text()));
       } else if (r.plan.confirm === "still_accurate") {
         await api.reviewNote(docId, { action: "still_accurate" });
       }

@@ -408,6 +408,17 @@ export function LiveNote({
       }),
       parent: host,
     });
+    // A read-only handle: the text on screen is what a reader approves (Verification), and
+    // `editable()` false keeps every writer (the Ask's Apply) off it.
+    const handle: LiveEditHandle = {
+      docId,
+      text: () => view.state.doc.toString(),
+      editable: () => false,
+      apply: () => {
+        throw new Error("read-only view");
+      },
+    };
+    if (editHandleRef.current) editHandleRef.current.current = handle;
     const outline = publishOutline(view);
     current = view;
     currentView.current = view;
@@ -429,6 +440,7 @@ export function LiveNote({
       redrawEmbeds.current = () => {};
       refreshTitles.current = () => {};
       text.unobserve(render);
+      if (editHandleRef.current?.current === handle) editHandleRef.current.current = null;
       unpublishOutline(outline);
       view.destroy();
     };
