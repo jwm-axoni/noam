@@ -213,6 +213,12 @@ describe("caps", () => {
     );
   });
 
+  it("quotes CRLF code without splitting the line ending", () => {
+    const md = htmlToMarkdown("<blockquote><pre>a = 1\r\nb = 2</pre></blockquote>", ctx());
+    expect(md).not.toContain("\r>");
+    expect(md).toContain("> b = 2");
+  });
+
   it("quotes and callouts stop adding a level past MAX_VISUAL_NESTING", () => {
     const deepest = (md: string) => md.split("\n").find((l) => l.includes("leaf"))!;
     const quotes = deepest(htmlToMarkdown("<blockquote>".repeat(40) + "leaf", ctx()));

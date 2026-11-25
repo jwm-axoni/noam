@@ -342,7 +342,9 @@ function quote(lines: string, prefix = "> "): string {
   // level over everything below it, and a per-line array at every level was
   // most of the cost (and the garbage) of a deeply nested page.
   const bare = prefix.trimEnd();
-  return lines.replace(/^(?=([^\n]?))/gm, (_m, next: string) => (next ? prefix : bare));
+  // Only the start and LF boundaries: a multiline `^` would also match after
+  // a lone CR and split a CRLF line inside imported code.
+  return lines.replace(/(^|\n)(?=([^\n]?))/g, (_m, lead: string, next: string) => lead + (next ? prefix : bare));
 }
 
 function renderBlock(e: HtmlElement, ctx: ConvertContext): string[] {
