@@ -24,6 +24,7 @@ function mount(
   mode: PropertiesMode = "visible",
   readOnly = false,
   identity = { vaultId: "vault-a", docId: "doc-1", path: "Notes/My Note.md" },
+  extra: { title?: boolean; propertiesLayout?: "table" | "row" } = {},
 ) {
   const parent = document.createElement("div");
   document.body.appendChild(parent);
@@ -39,6 +40,7 @@ function mount(
         modeCompartment,
         renameTo: async () => null,
         noteExists: async () => false,
+        ...extra,
       },
       extraExtensions: readOnly
         ? [EditorState.readOnly.of(true), EditorView.editable.of(false)]
@@ -287,6 +289,44 @@ describe("the Properties panel", () => {
     // onChange off the click event.
     view.dom.querySelector<HTMLInputElement>(".prop-checkbox")!.click();
     expect(view.state.doc.toString()).toBe(src.replace("done: false", "done: true"));
+    view.destroy();
+  });
+});
+
+describe("the row layout (the browser shell)", () => {
+  const ROW = { title: false, propertiesLayout: "row" as const };
+  const id = { vaultId: "vault-a", docId: "doc-1", path: "Notes/My Note.md" };
+
+  it("draws no title widget and one headerless row of the same properties", () => {
+    const view = mount(DOC, "visible", false, id, ROW);
+    expect(view.dom.querySelector(".cm-note-title")).toBeNull();
+    expect(view.dom.querySelector(".prop-panel.is-row")).not.toBeNull();
+    expect(view.dom.querySelector(".prop-panel-header")).toBeNull();
+    expect(view.dom.querySelector(".prop-type-trigger")).toBeNull();
+    expect(names(view)).toEqual(["status", "tags", "done"]);
+    view.destroy();
+  });
+
+  it("edits through the same span replacement", () => {
+    const view = mount(DOC, "visible", false, id, ROW);
+    view.dom.querySelector<HTMLInputElement>(".prop-checkbox")!.click();
+    expect(view.state.doc.toString()).toBe(DOC.replace("done: false", "done: true"));
+    view.destroy();
+  });
+
+  it("Source mode shows the YAML instead, with no panel over it", () => {
+    const view = mount(DOC, "source", false, id, ROW);
+    expect(panel(view)).toBeNull();
+    expect(lineTexts(view)).toContain("status: draft");
+    view.dispatch({ effects: modeCompartments.get(view)!.reconfigure(propertiesMode.of("visible")) });
+    expect(panel(view)).not.toBeNull();
+    view.destroy();
+  });
+
+  it("a note without frontmatter gets nothing above the body", () => {
+    const view = mount("Just body.", "visible", false, id, ROW);
+    expect(view.dom.querySelector(".cm-note-title")).toBeNull();
+    expect(panel(view)).toBeNull();
     view.destroy();
   });
 });

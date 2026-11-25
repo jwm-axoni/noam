@@ -5,7 +5,6 @@ import {
   drawerTabNeedsNote,
   enabledDrawerTabs,
   escClosesDrawer,
-  nextDrawerTab,
   nextRovingIndex,
   trapTabTarget,
   type DrawerState,
@@ -40,22 +39,6 @@ describe("drawerReducer", () => {
   });
 });
 
-describe("nextDrawerTab (tab strip keyboard)", () => {
-  it("moves with the arrows and wraps at both ends", () => {
-    expect(nextDrawerTab("history", "ArrowRight")).toBe("access");
-    expect(nextDrawerTab("access", "ArrowRight")).toBe("people");
-    expect(nextDrawerTab("people", "ArrowRight")).toBe("history");
-    expect(nextDrawerTab("history", "ArrowLeft")).toBe("people");
-  });
-
-  it("Home / End jump to the ends; any other key does nothing", () => {
-    expect(nextDrawerTab("people", "Home")).toBe("history");
-    expect(nextDrawerTab("history", "End")).toBe("people");
-    expect(nextDrawerTab("access", "Enter")).toBeNull();
-    expect(nextDrawerTab("access", "a")).toBeNull();
-  });
-});
-
 describe("tabs without a note (empty vault, note not available)", () => {
   it("only History needs a note; People and Access stay usable", () => {
     expect(drawerTabNeedsNote("history")).toBe(true);
@@ -65,16 +48,9 @@ describe("tabs without a note (empty vault, note not available)", () => {
     expect(enabledDrawerTabs(false)).toEqual(["access", "people"]);
   });
 
-  it("arrow keys skip the disabled History tab", () => {
-    const enabled = enabledDrawerTabs(false);
-    expect(nextDrawerTab("access", "ArrowRight", enabled)).toBe("people");
-    expect(nextDrawerTab("people", "ArrowRight", enabled)).toBe("access");
-    expect(nextDrawerTab("access", "ArrowLeft", enabled)).toBe("people");
-    expect(nextDrawerTab("people", "Home", enabled)).toBe("access");
-  });
 });
 
-describe("nextRovingIndex (the note-tools toolbar)", () => {
+describe("nextRovingIndex (the note-tools rail)", () => {
   it("moves and wraps with the arrows, jumps with Home/End, ignores other keys", () => {
     expect(nextRovingIndex(0, 3, "ArrowRight")).toBe(1);
     expect(nextRovingIndex(2, 3, "ArrowRight")).toBe(0);
@@ -83,6 +59,12 @@ describe("nextRovingIndex (the note-tools toolbar)", () => {
     expect(nextRovingIndex(1, 3, "End")).toBe(2);
     expect(nextRovingIndex(1, 3, "Tab")).toBeNull();
     expect(nextRovingIndex(0, 0, "ArrowRight")).toBeNull();
+  });
+
+  it("the vertical rail moves with Up / Down the same way", () => {
+    expect(nextRovingIndex(0, 3, "ArrowDown")).toBe(1);
+    expect(nextRovingIndex(2, 3, "ArrowDown")).toBe(0);
+    expect(nextRovingIndex(0, 3, "ArrowUp")).toBe(2);
   });
 });
 

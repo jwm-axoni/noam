@@ -1,9 +1,52 @@
 /* ============================================================
    Browser build shell (src/web/): the full-page sign-in and the
-   sidebar + note layout. Everything visual comes from the shared tokens and
-   the existing auth / sidebar / tree / editor classes; this file only lays
-   them out for a page instead of a modal or the docked desktop workspace.
+   sidebar + note layout. Content first: a flat warm-grey sidebar (vault
+   switcher, Search, the tree), a white note under one slim bar, and the note
+   tools collapsed to an icon rail on the right that opens one slim panel.
+   Colours come from the shared tokens; the calm palette below only re-tunes
+   them for this shell, on the default palette.
    ============================================================ */
+
+/* ---- Calm tokens (the default palette only; other palettes keep theirs) ---- */
+:root[data-shell="web"][data-theme-preset="graphite"][data-theme="light"] {
+  --bg-app: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f7f7f5;
+  --bg-hover: #f1f0ee;
+  --bg-active: #ecebe8;
+  --text-primary: #2b2a27;
+  --text-secondary: #6f6d68;
+  --text-tertiary: #a3a19c;
+  --text-faint: #c4c2bd;
+  --border: #ecebe8;
+  --border-strong: #dedcd8;
+  --link: #3a6ea5;
+  --accent: #3a6ea5;
+  --web-hairline: #f0efec;
+}
+:root[data-shell="web"][data-theme-preset="graphite"][data-theme="dark"] {
+  --bg-app: #1e1d1b;
+  --bg-surface: #1e1d1b;
+  --bg-subtle: #242321;
+  --bg-hover: #2b2a27;
+  --bg-active: #33322e;
+  --text-primary: #e7e5e0;
+  --text-secondary: #a8a69f;
+  --text-tertiary: #7a7872;
+  --text-faint: #5c5a55;
+  --border: #302f2b;
+  --border-strong: #3e3d39;
+  --link: #8db4dc;
+  --accent: #8db4dc;
+  --web-hairline: #2a2926;
+}
+:root[data-shell="web"] {
+  --web-hairline: var(--border);
+  --web-rail-width: 44px;
+  --web-panel-width: 336px;
+  --web-bar-height: 44px;
+}
+
 
 /* ---- Sign-in (mockup A: one centred card on the app canvas) ---- */
 .web-sign-in {
@@ -26,48 +69,219 @@
   font-size: var(--fs-xl, 22px);
 }
 
-/* ---- Signed in: sidebar tree + one read-only note ---- */
+/* ---- Signed in: the sidebar and the note ---- */
 .web-workspace {
   display: grid;
-  grid-template-columns: minmax(200px, 272px) minmax(0, 1fr);
+  grid-template-columns: 236px minmax(0, 1fr);
   height: 100%;
+  background: var(--bg-surface);
 }
-.web-sidebar {
+.web-sidebar.sidebar {
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
+  margin: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg-subtle);
+  font-size: 13px;
 }
-.web-sidebar .sidebar-header {
-  padding-top: var(--sp-4);
+.web-side-top {
+  display: grid;
+  gap: 2px;
+  padding: 12px 0 6px;
+}
+.web-side-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.web-side-switch-row .web-menu-wrap {
+  flex: 1;
+  min-width: 0;
+}
+.web-vault-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.web-vault-switch:hover,
+.web-vault-switch[aria-expanded="true"] {
+  background: var(--bg-hover);
+}
+.web-vault-mono {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  font-size: 11px;
+  font-weight: 700;
+}
+.web-vault-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-vault-caret {
+  display: inline-flex;
+  color: var(--text-tertiary);
+}
+.web-vault-caret svg {
+  width: 13px;
+  height: 13px;
+}
+.web-side-icon.icon-btn {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+.web-side-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.web-sheet-close {
+  display: none;
+}
+.web-side-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-side-search:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.web-side-search svg {
+  width: 15px;
+  height: 15px;
+}
+.web-side-search kbd {
+  margin-left: auto;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-tertiary);
+}
+.web-side-label {
+  padding: 14px 6px 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-tertiary);
 }
 .web-tree {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding-bottom: var(--sp-4);
+  padding: 2px 0 var(--sp-4);
 }
 .web-tree .tree-row {
-  min-height: 30px;
+  min-height: 27px;
+  gap: 4px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: color-mix(in srgb, var(--text-primary) 78%, var(--bg-subtle));
 }
+.web-tree .tree-row.is-dir {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.web-tree .tree-row:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.web-tree .tree-row.selected,
+.web-tree .tree-row.selected:hover {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+.web-tree .tree-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.web-tree-chevron.tree-glyph {
+  width: 14px;
+  color: var(--text-tertiary);
+  transition: transform 120ms ease;
+}
+.web-tree-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+.tree-row[aria-expanded="true"] .web-tree-chevron {
+  transform: rotate(90deg);
+}
+
+/* ---- The note column ---- */
 .web-main {
+  position: relative;
   min-height: 0;
+  overflow: hidden;
+  background: var(--bg-surface);
+}
+:root[data-theme-preset] .web-main.main {
+  border-radius: 0;
+  box-shadow: none;
+}
+.web-main .editor-wrap {
+  height: 100%;
+  margin-right: var(--web-rail-width);
 }
 .web-note {
   height: 100%;
   overflow-y: auto;
-  padding-top: var(--sp-8);
+  padding-top: 64px;
+  --type-heading-1-size: 22px;
+  --type-heading-2-size: 17.5px;
+  --type-heading-3-size: 15.5px;
 }
 /* Same inset as the CodeMirror lines below it: `.cm-line` pads by
    `--editor-pad-x`, a `ch`-based length, so the padding lives on a wrapper at
-   the document's font size (the title's own 2em would shrink every `ch`). */
+   the document's font size (the title's own size would shrink every `ch`). */
 .web-note-head {
   padding: 0 var(--editor-pad-x);
   font-size: var(--type-document-size);
 }
 .web-note-title {
   margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
   font-family: var(--font-display);
-  font-size: 2em;
+  font-size: 30px;
   font-weight: 700;
-  letter-spacing: -0.01em;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
   color: var(--text-primary);
 }
 .web-note-message,
@@ -83,64 +297,668 @@
   background: var(--bg-app);
 }
 
-/* ---- The note drawer (W5b, Option B) ----
-   The toggles sit beside the title (or alone above the message when there is
-   no note); the drawer is pinned to the right of the note area with the
-   desktop dock's own tab strip. Above phone width the note reflows into the
-   space it leaves (`.has-drawer` below); at phone width it covers the note,
-   full width, and traps Tab (NoteDrawer). */
-.web-note-head {
+/* ---- Properties as one quiet row under the title (the shared panel's row
+   layout; Source mode shows the YAML instead) ---- */
+.web-note .cm-content {
+  padding-top: 14px;
+}
+.web-note .cm-note-properties {
+  padding-top: 0;
+  padding-bottom: 22px;
+  border-bottom: 0;
+}
+.prop-panel.is-row .prop-panel-body {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: var(--sp-4);
+  gap: 2px 18px;
 }
-.web-note-head .web-note-title {
-  min-width: 0;
-  overflow-wrap: anywhere;
-}
-.web-note-tools {
+.prop-panel.is-row .prop-row {
   display: inline-flex;
-  flex: none;
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
-  font-size: var(--fs-md, 14px);
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  grid-template-columns: none;
 }
-.web-note-tools .icon-btn.active,
-.web-note-tools .icon-btn[aria-pressed="true"] {
-  background: var(--bg-active);
+.prop-panel.is-row .prop-name,
+.prop-panel.is-row .prop-input {
+  field-sizing: content;
+  width: auto;
+  min-width: 1ch;
+  max-width: 28ch;
+  padding: 1px 2px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  font: inherit;
+  font-size: 13px;
+}
+.prop-panel.is-row .prop-name {
+  flex: none;
+  color: var(--text-tertiary);
+  font-weight: 500;
+}
+.prop-panel.is-row .prop-value {
+  flex: none;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.prop-panel.is-row .prop-input {
   color: var(--text-primary);
 }
-/* History with no note to describe. */
-.web-note-tools .icon-btn:disabled,
-.web-drawer .workspace-dock-tab:disabled {
-  opacity: 0.4;
+.prop-panel.is-row .prop-name:hover:not(:disabled),
+.prop-panel.is-row .prop-input:hover:not(:disabled),
+.prop-panel.is-row .prop-name:focus,
+.prop-panel.is-row .prop-input:focus {
+  background: var(--bg-hover);
+  outline: none;
+}
+.prop-panel.is-row .prop-row {
+  position: relative;
+}
+/* Remove sits in the gap after the value, so the row never reflows. */
+.prop-panel.is-row .prop-remove {
+  position: absolute;
+  right: -17px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  opacity: 0;
+}
+.prop-panel.is-row .prop-row:hover .prop-remove,
+.prop-panel.is-row .prop-row:focus-within .prop-remove {
+  opacity: 1;
+}
+.prop-panel.is-row .prop-add {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  color: var(--text-tertiary);
+  opacity: 0;
+}
+.prop-panel.is-row:hover .prop-add,
+.prop-panel.is-row .prop-add:focus-visible {
+  opacity: 1;
+}
+
+/* ---- The slim bar over the note ---- */
+.web-topbar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: var(--web-rail-width);
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--web-bar-height);
+  padding: 0 12px 0 18px;
+  background: var(--bg-surface);
+  font-size: 13px;
+  color: var(--text-tertiary);
+}
+.web-topbar-space {
+  flex: 1;
+}
+.web-topbar-icon.icon-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+.web-topbar-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.web-sheet-open {
+  display: none;
+}
+.web-crumb {
+  min-width: 0;
+  overflow: hidden;
+}
+.web-crumb ol {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  white-space: nowrap;
+}
+.web-crumb li {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.web-crumb li + li::before {
+  content: "/";
+  margin: 0 6px;
+  color: var(--text-faint);
+}
+.web-crumb li[aria-current="page"] {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+
+/* ---- Menus (the vault switcher, ⋯) ---- */
+.web-menu-wrap {
+  position: relative;
+}
+.web-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  z-index: 50;
+  min-width: 220px;
+  max-width: 280px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-md, 0 6px 20px rgba(0, 0, 0, 0.1));
+  font-size: 13px;
+}
+.web-menu.align-end {
+  right: 0;
+}
+.web-menu.align-start {
+  left: 0;
+}
+.web-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.web-menu-item:hover:not(:disabled),
+.web-menu-item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+.web-menu-item:disabled {
+  color: var(--text-faint);
   cursor: default;
-  pointer-events: none;
 }
-.web-note-tools .icon-btn:focus-visible,
-.web-drawer .workspace-panel-close:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+.web-menu-check {
+  display: inline-flex;
+  width: 16px;
+  color: var(--text-secondary);
 }
-/* No note to show: the same icon group, top right, above the message. */
+.web-menu-check svg {
+  width: 14px;
+  height: 14px;
+}
+.web-menu-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-menu-hint {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.web-menu-sep {
+  height: 1px;
+  margin: 4px 0;
+  background: var(--border);
+}
+.web-menu-account {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 6px 8px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+}
+.web-menu-account .avatar {
+  width: 24px;
+  height: 24px;
+  flex: none;
+}
+.web-menu-account-text {
+  display: grid;
+  min-width: 0;
+  font-size: 12.5px;
+}
+.web-menu-account-text strong {
+  font-weight: 600;
+}
+.web-menu-account-text strong,
+.web-menu-account-text span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-menu-account-text span {
+  color: var(--text-tertiary);
+}
+
+/* ---- Search (jump to a note) ---- */
+.web-quick-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 12vh 16px 16px;
+  background: color-mix(in srgb, var(--text-primary) 18%, transparent);
+}
+.web-quick {
+  width: min(520px, 100%);
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+.web-quick-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-tertiary);
+}
+.web-quick-field svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.web-quick-field input {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  /* 16px or iOS zooms the page when the field takes focus. */
+  font: inherit;
+  font-size: 16px;
+  outline: none;
+}
+.web-quick-list {
+  max-height: 50vh;
+  overflow-y: auto;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+}
+.web-quick-list li {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  font-size: 13.5px;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.web-quick-list li.active {
+  background: var(--bg-hover);
+}
+.web-quick-path {
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.web-quick-list .web-quick-empty {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+
+/* ---- Empty states ---- */
 .web-empty-note {
   display: flex;
   flex-direction: column;
   height: 100%;
-  padding-top: var(--sp-8);
   background: var(--bg-surface);
-}
-.web-empty-note .web-note-head {
-  justify-content: flex-end;
 }
 .web-empty-note .editor-empty {
   flex: 1;
   height: auto;
 }
-/* A screen with no vault: the drawer footer's account row under the message. */
+.web-empty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  padding: var(--sp-6) 16px;
+  text-align: center;
+}
+.web-empty h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.web-empty p {
+  margin: 6px 0 16px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.web-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.web-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.web-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.web-btn.primary-dark {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--bg-surface);
+}
+.web-btn.primary-dark:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 88%, var(--bg-surface));
+}
+.web-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.web-btn svg {
+  width: 14px;
+  height: 14px;
+}
+.web-btn:focus-visible,
+.web-side-search:focus-visible,
+.web-vault-switch:focus-visible,
+.web-rail-btn:focus-visible,
+.web-topbar-icon:focus-visible,
+.web-side-icon:focus-visible,
+.web-drawer-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* ---- The rail and its panel ---- */
+.web-rail {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  width: var(--web-rail-width);
+  padding-top: 8px;
+  border-left: 1px solid var(--web-hairline);
+  background: var(--bg-surface);
+}
+.web-rail-btn {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.web-rail-btn svg {
+  width: 17px;
+  height: 17px;
+}
+.web-rail-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.web-rail-btn.active {
+  background: var(--bg-active);
+  color: var(--text-primary);
+}
+.web-rail-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.web-drawer {
+  position: absolute;
+  top: 0;
+  right: var(--web-rail-width);
+  bottom: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: var(--web-panel-width);
+  border-left: 1px solid var(--web-hairline);
+  background: var(--bg-surface);
+}
+/* Above phone width the note reflows into the space the panel leaves, so no
+   line (and no version-preview pill) runs underneath it. */
+@media (min-width: 701px) {
+  .web-main.has-drawer .editor-wrap {
+    margin-right: calc(var(--web-rail-width) + var(--web-panel-width));
+  }
+  .web-main.has-drawer .web-topbar {
+    right: calc(var(--web-rail-width) + var(--web-panel-width));
+  }
+}
+.web-drawer-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--web-bar-height);
+  padding: 0 10px 0 18px;
+}
+.web-drawer-title {
+  margin: 0;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.web-drawer-title:focus {
+  outline: none;
+}
+.web-drawer-close.icon-btn {
+  width: 26px;
+  height: 26px;
+  color: var(--text-tertiary);
+}
+.web-drawer-close svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.web-drawer-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 18px 18px;
+  font-size: 13px;
+}
+.web-drawer-members {
+  margin-top: var(--sp-4);
+}
+
+/* Access, note first: one quiet segmented control, one line of help, people
+   with plain-text levels, and the vault-wide control behind the footer. */
+.access-panel.is-note-first {
+  gap: 0;
+}
+.is-note-first .access-detail {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+}
+.is-note-first .access-seclabel {
+  margin: 14px 0 6px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-tertiary);
+}
+.is-note-first .access-detail > .access-seclabel:first-of-type {
+  margin-top: 4px;
+}
+.is-note-first .access-seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--bg-hover);
+}
+.is-note-first .access-segbtn {
+  flex: 1;
+  min-height: 0;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  box-shadow: none;
+}
+.is-note-first .access-segbtn.active {
+  background: var(--bg-surface);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.06), 0 0 0 1px var(--border);
+}
+.is-note-first .access-st-top {
+  justify-content: center;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.is-note-first .access-segbtn.active .access-st-top {
+  color: var(--text-primary);
+}
+.is-note-first .access-st-top svg {
+  display: none;
+}
+.access-help {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.is-note-first .access-people {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.is-note-first .access-prow {
+  min-height: 0;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
+}
+.is-note-first .access-prole,
+.is-note-first .access-tag {
+  display: none;
+}
+.is-note-first .access-pname {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.is-note-first .access-you {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.is-note-first .access-av-wrap,
+.is-note-first .access-av-wrap .avatar {
+  width: 24px;
+  height: 24px;
+}
+.is-note-first .access-lv,
+.is-note-first .access-choice-trigger {
+  padding: 0 2px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 400;
+}
+.is-note-first .access-choice-trigger:hover {
+  color: var(--text-primary);
+}
+.access-vault-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 18px;
+  padding-top: 12px;
+  border-top: 1px solid var(--web-hairline);
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.access-vault-foot .link-btn {
+  color: var(--link);
+  font-size: 12.5px;
+}
+.access-vault {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-4);
+  margin-top: var(--sp-4);
+}
+
+/* People: roles read as plain text; Remove shows on the row's hover/focus. */
+.web-drawer .member-role,
+.web-drawer .member-list .role-trigger {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 400;
+  text-transform: capitalize;
+}
+@media (hover: hover) {
+  .web-drawer .member-list li .link-btn.danger {
+    opacity: 0;
+  }
+  .web-drawer .member-list li:hover .link-btn.danger,
+  .web-drawer .member-list li:focus-within .link-btn.danger {
+    opacity: 1;
+  }
+}
+
+/* A screen with no vault: the account row (with Sign out) under the message. */
 .web-message-card {
   display: grid;
   gap: var(--sp-4);
@@ -209,48 +1027,6 @@
   font-size: 12px;
   line-height: 1.35;
 }
-.web-main {
-  position: relative;
-  overflow: hidden;
-}
-.web-drawer {
-  position: absolute;
-  top: 0;
-  right: 0;
-  bottom: 0;
-  z-index: 20;
-  width: min(440px, 100%);
-  display: flex;
-  flex-direction: column;
-  background: var(--bg-surface);
-  border-left: 1px solid var(--border);
-  box-shadow: var(--shadow-lg);
-}
-/* Above phone width the note reflows into the space the drawer leaves, so no
-   line (and no version-preview pill) runs underneath it. */
-@media (min-width: 701px) {
-  .web-main.has-drawer .editor-wrap {
-    margin-right: min(440px, 100%);
-  }
-}
-.web-drawer-head {
-  flex: none;
-  cursor: default;
-}
-.web-drawer-head:active {
-  cursor: default;
-}
-.web-drawer-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 4px 16px 16px;
-}
-.web-drawer-members {
-  margin-top: var(--sp-4);
-  padding-top: var(--sp-3);
-  border-top: 1px solid var(--border);
-}
 .web-drawer-foot {
   flex: none;
   display: flex;
@@ -279,19 +1055,165 @@
   white-space: nowrap;
 }
 
+
 @media (max-width: 700px) {
-  /* Phone width: the drawer covers the note, full width (no phone shell). */
+  /* Phone width: the sidebar is a sheet behind the ☰ button, the note has the
+     screen under a 48px bar, and the rail's tools live in the ⋯ menu, each
+     opening its panel full screen (it traps Tab, NoteDrawer). */
+  .web-workspace {
+    grid-template-columns: 1fr;
+  }
+  .web-sidebar.sidebar {
+    display: none;
+  }
+  .web-sidebar.sidebar.is-sheet-open {
+    position: fixed;
+    inset: 0;
+    z-index: 60;
+    display: flex;
+    width: 100%;
+    padding: 0 10px;
+  }
+  .web-sheet-close,
+  .web-sheet-open {
+    display: inline-flex;
+  }
+  .is-sheet-open .web-side-top {
+    padding-top: 10px;
+  }
+  .is-sheet-open .web-vault-switch {
+    height: 44px;
+    font-size: 16px;
+  }
+  .is-sheet-open .web-side-search {
+    height: 40px;
+    font-size: 15px;
+    background: var(--bg-active);
+  }
+  .is-sheet-open .web-side-search kbd {
+    display: none;
+  }
+  .is-sheet-open .web-tree .tree-row {
+    min-height: 40px;
+    font-size: 15px;
+  }
+  .web-rail {
+    display: none;
+  }
+  .web-main .editor-wrap {
+    margin-right: 0;
+  }
+  .web-topbar {
+    right: 0;
+    height: 48px;
+    padding: 0 8px;
+    border-bottom: 1px solid var(--web-hairline);
+  }
+  .web-note {
+    padding-top: 64px;
+    --editor-gutter: 20px;
+  }
   .web-drawer {
     position: fixed;
     inset: 0;
+    z-index: 70;
     width: 100%;
     border-left: none;
   }
-  .web-workspace {
-    grid-template-columns: 1fr;
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .web-sidebar {
-    max-height: 40vh;
-  }
+}
+
+/* People in the slim panel: the join code on two lines, the invite row fits. */
+.web-drawer .presence-panel.is-quiet .presence-empty {
+  margin: 4px 0 0;
+  padding: 0;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.web-drawer .join-code-row {
+  display: grid;
+  grid-template-columns: auto auto 1fr;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.web-drawer .join-code-meta {
+  grid-column: 1 / -1;
+  display: grid;
+  gap: 2px;
+  padding: 0;
+}
+.web-drawer .join-code-meta .muted {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+.web-drawer .join-code {
+  padding: 3px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  letter-spacing: 0.12em;
+}
+.web-drawer .join-code-row .link-btn {
+  justify-self: start;
+}
+.web-drawer .subhead {
+  margin-top: 18px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-tertiary);
+}
+.web-drawer .invite-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: 6px;
+  margin-top: 14px;
+}
+.web-drawer .invite-bar input {
+  width: 100%;
+  min-width: 0;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  font-size: 13px;
+}
+.web-drawer .invite-bar > button.primary {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  font-size: 12.5px;
+}
+.web-drawer .member-list li {
+  padding: 5px 0;
+  font-size: 13px;
+}
+.web-drawer .member-list .avatar {
+  width: 24px;
+  height: 24px;
+}
+.web-drawer .member-list .member-name {
+  flex: 1;
+  min-width: 0;
+}
+.web-drawer .invite-bar .role-field-trigger {
+  height: 30px;
+  padding: 0 8px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: transparent;
+  font-size: 12.5px;
+}
+.is-note-first .access-seg {
+  margin-bottom: 0;
+}
+.is-note-first .access-ws .access-st-sub {
+  display: none;
 }

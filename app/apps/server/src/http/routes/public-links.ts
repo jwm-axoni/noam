@@ -15,6 +15,12 @@ import {
   renderPresentation,
 } from "../../render/presentation.js";
 import type { DocWriter } from "../../mcp/doc-writer.js";
+import {
+  egressBody,
+  egressCheck,
+  isBlobWithheldFromPublic,
+  isDocManaged,
+} from "../../egress/policy.js";
 
 /**
  * Public note links — the "anyone with the link can view" sibling of the
@@ -134,6 +140,15 @@ publicLinkApiRoutes.post("/notes/:docId/public-link", async (c) => {
   const docId = c.req.param("docId");
   const g = await gate(session.userId, docId);
   if (!g.ok) return c.json({ error: g.error }, g.status);
+
+  // Managed spaces (S3c): the open web is outside company control, so a
+  // managed note is never published — owners and admins included. Audited.
+  const egress = await egressCheck(
+    { kind: "user", userId: session.userId, organizationId: g.note.organizationId },
+    [docId],
+    { type: "public_link" },
+  );
+  if (!egress.allowed) return c.json(egressBody(egress.reason), 403);
 
   // Create-or-get: repeated copies must return the SAME url. The unique
   // doc_id key makes the race harmless — the loser's insert is a no-op and
@@ -381,6 +396,10 @@ export function createPublicPageRoutes(deps: PublicPageDeps): Hono {
     const token = c.req.param("token");
     const row = await noteForToken(token);
     if (!row) return miss(c);
+    // A note that is managed NOW is not served, whenever its link was minted:
+    // marking a folder managed (or moving a note into one) turns its links
+    // off without touching the rows, and unmarking turns them back on.
+    if (await isDocManaged(row.doc_id)) return miss(c);
 
     // null = content never reached this server; render as empty, not a miss —
     // the link is real and the note exists.
@@ -417,6 +436,7 @@ export function createPublicPageRoutes(deps: PublicPageDeps): Hono {
     const token = c.req.param("token");
     const row = await noteForToken(token);
     if (!row) return miss(c);
+    if (await isDocManaged(row.doc_id)) return miss(c);
 
     const prefix = `/p/${token}/a/`;
     let relPath: string;
@@ -435,6 +455,9 @@ export function createPublicPageRoutes(deps: PublicPageDeps): Hono {
 
     const md = await deps.docWriter.peekContent(row.vault_id, row.doc_id);
     if (!md || !publicNoteReferencesAsset(md, relPath)) return miss(c);
+    // An attachment that lives in a managed folder, or that a managed note
+    // embeds, does not leave through an unmanaged note's link either.
+    if (await isBlobWithheldFromPublic(row.vault_id, relPath)) return miss(c);
 
     const { rows } = await pool.query<{ id: string; mime: string | null }>(
       "SELECT id, mime FROM blobs WHERE vault_id = $1 AND rel_path = $2",

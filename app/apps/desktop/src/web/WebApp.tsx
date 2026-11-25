@@ -9,8 +9,13 @@ import { Toasts } from "../components/Toasts";
 import { agoFromIso } from "../components/versionFormat";
 import { presenceUser, type ParticipantIdentity } from "../lib/presence/color";
 import { useStore } from "../store";
-import { canManageVault, drawerReducer, drawerTabNeedsNote, escClosesDrawer } from "./drawer";
-import { DrawerAccountRow, NoteDrawer, NoteDrawerToggles } from "./NoteDrawer";
+import { canManageVault, DRAWER_TABS, drawerReducer, drawerTabNeedsNote, escClosesDrawer, type DrawerTab } from "./drawer";
+import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./NoteDrawer";
+import { NoteTopBar, QuickOpen, SidebarTop, ICON, type MenuItem } from "./WebChrome";
+import { isSearchShortcut, createUntitledNote } from "./shell";
+import { readPropertiesMode, writePropertiesMode } from "../lib/prefs";
+import type { PropertiesMode } from "../lib/editor/frontmatter";
+import { toast } from "../lib/toast";
 import { webPanelApi } from "./panelApi";
 import { bindWebPanelStore, setWebPanelNote, setWebPresence, unbindWebPanelStore } from "./panelStore";
 import { startWebVaultPresence, type WebVaultPresence } from "./vaultPresence";
@@ -26,6 +31,7 @@ import {
   noteHref,
   parseRoute,
   readLastLocation,
+  vaultHref,
   vaultKey,
   writeLastLocation,
   type WebRoute,
@@ -80,6 +86,11 @@ export function WebApp() {
     return () => window.removeEventListener("popstate", onPop);
   }, []);
 
+  // The browser shell's calm palette (web.css) keys off this attribute.
+  useEffect(() => {
+    document.documentElement.setAttribute("data-shell", "web");
+  }, []);
+
   // The offline copy of opened notes (IndexedDB, one per browser profile).
   const cache = useMemo(() => indexedDbBackend(), []);
 
@@ -117,7 +128,7 @@ export function WebApp() {
 
   if (!entry || entry.action === "redirect") return <div className="booting">Loading…</div>;
   if (entry.action === "sign-in") return <WebSignIn api={api} next={entry.next} />;
-  // Sign-out (the drawer's footer): end the Better Auth session, then load the
+  // Sign-out (the vault menu, or the no-vault message): end the Better Auth session, then load the
   // sign-in card afresh. A full load, not a re-render: the open note's cache
   // binding flushes on the way out, and the new page's session check (null,
   // confirmed) is what clears the offline cache, AFTER that flush, exactly as
@@ -197,6 +208,13 @@ function WebWorkspace({
   }, [api, openVaultId, decision?.action]);
 
   const open = landing.status === "open" ? landing : null;
+
+  // Re-read the tree in place (after New note), keeping the vault open.
+  const reloadTree = async (vault: WebVault) => {
+    const tree = await loadTree(api, vault.id);
+    setLanding((prev) => (prev.status === "open" && prev.vault.id === vault.id ? { status: "open", vault, tree } : prev));
+    return tree;
+  };
 
   // The vault's participant registry, for registry names/colours on carets
   // (as the desktop store's `participants` + `selfParticipantId`).
@@ -332,9 +350,35 @@ function WebWorkspace({
   }, [open, note, route, navigate]);
 
   const user = { name: session.user.name, email: session.user.email };
-  const toggles = (hasNote: boolean) => (
-    <NoteDrawerToggles open={drawer} hasNote={hasNote} onToggle={(tab) => dispatchDrawer({ type: "toggle", tab })} />
-  );
+
+  // ---- The sidebar sheet (phone width), Search, New note, Properties ------
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [propsMode, setPropsMode] = useState<PropertiesMode>(() => readPropertiesMode());
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isSearchShortcut(e)) return;
+      e.preventDefault();
+      setSheetOpen(false);
+      setSearchOpen(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !e.defaultPrevented) setSheetOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [sheetOpen]);
+  const toggleTool = (tab: DrawerTab) => dispatchDrawer({ type: "toggle", tab });
+  const openTool = (tab: DrawerTab) => {
+    if (drawer !== tab) dispatchDrawer({ type: "toggle", tab });
+  };
+
   const message = (text: string, onJoin?: (code: string) => Promise<void>) => (
     <WorkspaceMessage text={text} user={user} onSignOut={onSignOut} onJoin={onJoin} />
   );
@@ -358,24 +402,85 @@ function WebWorkspace({
 
   const { vault, tree } = landing;
   const notes = flattenNotes(tree);
+  const openNote = (docId: string) => {
+    setSheetOpen(false);
+    navigate(noteHref(vaultKey(vault), docId));
+  };
+  // A new, empty note at the vault root, then open it. The server decides
+  // whether this person may create there; a refusal is reported, not hidden.
+  const newNote = async () => {
+    if (creating) return;
+    setCreating(true);
+    try {
+      const docId = await createUntitledNote(
+        (relPath, id) => api.createNote({ vaultId: vault.id, relPath, folderId: null, docId: id }),
+        notes.map((n) => n.path),
+        () => crypto.randomUUID(),
+      );
+      await reloadTree(vault);
+      openNote(docId);
+    } catch (e) {
+      toast(`Couldn't create a note: ${e instanceof Error ? e.message : String(e)}`, "error");
+    } finally {
+      setCreating(false);
+    }
+  };
+  // The ⋯ menu: the tools the rail holds (the rail is hidden at phone width),
+  // then how properties are shown.
+  const menuItems: (MenuItem | "separator")[] = [
+    ...DRAWER_TABS.map((tab) => ({
+      key: tab,
+      label: DRAWER_TAB_TITLE[tab],
+      checked: drawer === tab,
+      disabled: !note && drawerTabNeedsNote(tab),
+      onSelect: () => toggleTool(tab),
+    })),
+    "separator",
+    {
+      key: "properties-source",
+      label: "Show properties as YAML",
+      checked: propsMode === "source",
+      onSelect: () => {
+        const next: PropertiesMode = propsMode === "source" ? "visible" : "source";
+        writePropertiesMode(next);
+        setPropsMode(next);
+      },
+    },
+  ];
+  const sidebarTop = (
+    <SidebarTop
+      vault={vault}
+      vaults={vaults ?? [vault]}
+      user={user}
+      onSwitchVault={(v) => {
+        setSheetOpen(false);
+        navigate(vaultHref(vaultKey(v)));
+      }}
+      onSignOut={() => void onSignOut()}
+      onNewNote={() => void newNote()}
+      newNoteBusy={creating}
+      onSearch={() => {
+        setSheetOpen(false);
+        setSearchOpen(true);
+      }}
+      onCloseSheet={() => setSheetOpen(false)}
+    />
+  );
   return (
-    <div className="app-shell">
+    <div className="app-shell web-shell">
       <div className="app web-workspace">
-        <aside className="sidebar web-sidebar" aria-label="Notes">
-          <div className="sidebar-header">
-            <div className="sidebar-header-main">
-              <span className="vault-name" title={vault.name}>
-                {vault.name}
-              </span>
-            </div>
-          </div>
-          <WebTree
-            nodes={tree}
-            selectedDocId={note?.docId ?? null}
-            onOpen={(docId) => navigate(noteHref(vaultKey(vault), docId))}
-          />
+        <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
+          {sidebarTop}
+          {notes.length > 0 && <div className="web-side-label">Notes</div>}
+          <WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />
         </aside>
+        {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
         <main className={`main web-main${drawer ? " has-drawer" : ""}`}>
+          <NoteTopBar
+            note={note ? { path: note.path, label: note.label } : null}
+            onOpenSidebar={() => setSheetOpen(true)}
+            menuItems={menuItems}
+          />
           <div className="editor-wrap">
             {note ? (
               <LiveNote
@@ -391,26 +496,39 @@ function WebWorkspace({
                 title={note.label}
                 path={note.path}
                 notes={notes}
-                onOpenNote={(docId) => navigate(noteHref(vaultKey(vault), docId))}
-                headerTools={toggles(true)}
+                onOpenNote={openNote}
+                propertiesMode={propsMode}
                 versionPreview={drawer === "history" ? preview : null}
               />
-            ) : wantedDocId && firstNote(tree) ? null : (
-              // The same icons as beside a note's title, so the drawer (People,
-              // Access, and Sign out in its footer) is reachable with no note.
+            ) : wantedDocId && firstNote(tree) ? null : wantedDocId ? (
               <div className="web-empty-note">
-                <div className="web-note-head">{toggles(false)}</div>
                 <div className="editor-empty">
-                  <p>{wantedDocId ? "This note isn't available." : "This vault has no notes yet."}</p>
+                  <p>This note isn't available.</p>
+                </div>
+              </div>
+            ) : (
+              <div className="web-empty-note">
+                <div className="web-empty">
+                  <h2>No notes yet</h2>
+                  <p>Write the first one, or paste Markdown in.</p>
+                  <div className="web-empty-actions">
+                    <button type="button" className="web-btn primary-dark" disabled={creating} onClick={() => void newNote()}>
+                      {ICON.plus}
+                      New note
+                    </button>
+                    <button type="button" className="web-btn" onClick={() => openTool("people")}>
+                      Invite people
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
           </div>
+          <NoteRail open={drawer} hasNote={!!note} onToggle={toggleTool} />
           {drawer && (
             <NoteDrawer
               ready={panelsReady}
               tab={drawer}
-              onSelect={(tab) => dispatchDrawer({ type: "select", tab })}
               onClose={() => {
                 const was = drawer;
                 dispatchDrawer({ type: "close" });
@@ -421,20 +539,19 @@ function WebWorkspace({
               vaultId={vault.id}
               canManage={canManage}
               accessEntries={accessEntries}
-              user={user}
-              onSignOut={onSignOut}
             />
           )}
         </main>
       </div>
+      {searchOpen && <QuickOpen notes={notes} onOpen={openNote} onClose={() => setSearchOpen(false)} />}
       <Toasts />
     </div>
   );
 }
 
 /**
- * A screen with no vault to open. It has no note area for the drawer, so the
- * drawer footer's account row (with Sign out) sits under the message. With
+ * A screen with no vault to open. It has no sidebar or vault menu, so the
+ * account row (with Sign out) sits under the message. With
  * `onJoin` (a person in no vault at all) a join-code form sits between them.
  */
 function WorkspaceMessage({
@@ -523,18 +640,6 @@ function JoinCodeForm({ onJoin }: { onJoin: (code: string) => Promise<void> }) {
   );
 }
 
-const ICON_NOTE = (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-    <path d="M14 3v5h5" />
-  </svg>
-);
-const ICON_FOLDER = (
-  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-  </svg>
-);
-
 function WebTree({
   nodes,
   selectedDocId,
@@ -565,7 +670,9 @@ function WebTree({
   const rows: ReactElement[] = [];
   const walk = (list: WebTreeNode[], depth: number) => {
     for (const node of list) {
-      const indent = { paddingLeft: 12 + depth * 16 };
+      // No row icons: a folder starts with its chevron, and a note lines up
+      // with its parent folder's name (a root note with the folders' chevrons).
+      const indent = { paddingLeft: 6 + depth * 18 };
       if (node.kind === "folder") {
         const isOpen = !collapsed.has(node.path);
         rows.push(
@@ -585,8 +692,8 @@ function WebTree({
               })
             }
           >
-            <span className="tree-glyph" aria-hidden="true">
-              {ICON_FOLDER}
+            <span className="tree-glyph web-tree-chevron" aria-hidden="true">
+              {ICON.chevron}
             </span>
             <span className="tree-label">{node.label}</span>
           </div>,
@@ -598,7 +705,7 @@ function WebTree({
           <div
             key={`n:${node.docId}`}
             className={`tree-row${selected ? " selected" : ""}`}
-            style={indent}
+            style={{ paddingLeft: depth === 0 ? 8 : 6 + depth * 18 }}
             role="treeitem"
             aria-selected={selected}
             data-doc-id={node.docId}
@@ -612,9 +719,6 @@ function WebTree({
               }
             }}
           >
-            <span className="tree-glyph" aria-hidden="true">
-              {ICON_NOTE}
-            </span>
             <span className="tree-label">{node.label}</span>
           </div>,
         );

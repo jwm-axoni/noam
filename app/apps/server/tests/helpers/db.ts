@@ -16,6 +16,7 @@ const TABLES = [
   "billing_events",
   "subscriptions",
   "mcp_audit",
+  "egress_audit",
   "mcp_tokens",
   "shares",
   "notes",
@@ -35,9 +36,30 @@ const TABLES = [
   '"user"',
 ];
 
+/**
+ * `egress_audit` refuses TRUNCATE (migration 033). The reset turns that one
+ * trigger off INSIDE its own transaction and back on before COMMIT: ALTER
+ * TABLE takes an ACCESS EXCLUSIVE lock and is transactional, so no other
+ * session ever sees the table without the trigger, and a failed reset rolls
+ * the trigger back on. Only the table owner can do this, which is the limit
+ * the trigger has in production too (it guards against the app, not the
+ * owner). Production code never truncates it.
+ */
 export async function resetDb(): Promise<void> {
   await ensureMigrated();
-  await pool.query(`TRUNCATE ${TABLES.join(", ")} RESTART IDENTITY CASCADE`);
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("ALTER TABLE egress_audit DISABLE TRIGGER egress_audit_no_truncate");
+    await client.query(`TRUNCATE ${TABLES.join(", ")} RESTART IDENTITY CASCADE`);
+    await client.query("ALTER TABLE egress_audit ENABLE TRIGGER egress_audit_no_truncate");
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
 }
 
 export { pool };

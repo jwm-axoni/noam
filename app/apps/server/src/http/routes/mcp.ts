@@ -23,6 +23,12 @@ import {
   type McpTokenRow,
 } from "../../mcp/tokens.js";
 import { TOOLS } from "../../mcp/tools.js";
+import {
+  bumpServiceTokenUsage,
+  isServiceToken,
+  isServiceTokenLive,
+  verifyServiceToken,
+} from "../../mcp/service-tokens.js";
 import type { McpAudit } from "../../audit/mcp-audit.js";
 import {
   SCOPE_PRESETS,
@@ -205,7 +211,12 @@ export function createMcpRoutes(deps: McpDeps): Hono {
   app.post("/mcp", async (c) => {
     const token = extractToken(c);
     const client = c.req.header("user-agent") ?? c.req.header("User-Agent") ?? null;
-    let auth = token ? await verifyMcpToken(token, undefined, { client }) : null;
+    // `svc_…` is a service-identity token (S3c); `mcp_…` a user/agent token.
+    let auth = token
+      ? isServiceToken(token)
+        ? await verifyServiceToken(token)
+        : await verifyMcpToken(token, undefined, { client })
+      : null;
     if (!auth) auth = await resolveOAuthMcpAuth(c.req.raw.headers);
     if (!auth) {
       c.header("WWW-Authenticate", WWW_AUTHENTICATE);
@@ -251,7 +262,13 @@ export function createMcpRoutes(deps: McpDeps): Hono {
         // place a revoke can land between two calls. Re-checking before every
         // call after the first bounds the write-stop window to ONE in-flight
         // tool call (ADR 0003 item 5). Token-auth only: OAuth has no row.
-        if (toolCalls > 0 && auth.tokenId && !(await isMcpTokenLive(auth.tokenId))) {
+        if (
+          toolCalls > 0 &&
+          auth.tokenId &&
+          !(auth.kind === "service"
+            ? await isServiceTokenLive(auth.tokenId)
+            : await isMcpTokenLive(auth.tokenId))
+        ) {
           // Still one audit row per attempted call (ADR 0003 item 4): the
           // refusal is the record of what the revoked credential tried next.
           await auditRefusedCall(ctx, m as JsonRpcRequest, "revoked");
@@ -269,7 +286,10 @@ export function createMcpRoutes(deps: McpDeps): Hono {
     }
 
     // Attribute real tool work to the connection (token-auth only; OAuth has no row).
-    if (auth.tokenId) bumpMcpTokenUsage(auth.tokenId, toolCalls);
+    if (auth.tokenId) {
+      if (auth.kind === "service") bumpServiceTokenUsage(auth.tokenId, toolCalls);
+      else bumpMcpTokenUsage(auth.tokenId, toolCalls);
+    }
 
     if (responses.length === 0) return c.body(null, 202); // notifications only
     return c.json(Array.isArray(body) ? responses : responses[0]);

@@ -1,6 +1,6 @@
-// The browser build's note drawer (W5b, Option B): one right-side drawer,
-// opened from the icons beside the note title, with three tabs. Pure state so
-// the open/close rules are testable without a DOM.
+// The browser build's note drawer: an icon rail on the right edge (History,
+// Access, People) and one slim panel beside it for the tool that is open.
+// Pure state so the open/close rules are testable without a DOM.
 
 export type DrawerTab = "history" | "access" | "people";
 
@@ -16,9 +16,9 @@ export const DRAWER_TAB_LABEL: Record<DrawerTab, string> = {
 export type DrawerState = DrawerTab | null;
 
 export type DrawerAction =
-  /** A header icon: opens the drawer on that tab, or closes it if that tab is already showing. */
+  /** A rail icon (or the phone's ⋯ menu): opens that tool, or closes it if it is already showing. */
   | { type: "toggle"; tab: DrawerTab }
-  /** A tab inside the open drawer. */
+  /** Switch the open panel to another tool; never opens a closed one. */
   | { type: "select"; tab: DrawerTab }
   /** The close button, Esc, or a note/vault change that leaves no note to describe. */
   | { type: "close" };
@@ -45,15 +45,18 @@ export function enabledDrawerTabs(hasNote: boolean): readonly DrawerTab[] {
 }
 
 /**
- * Arrow keys / Home / End across a row of `count` items (the WAI-ARIA tabs and
- * toolbar patterns), wrapping at both ends. `null` for any other key.
+ * Arrow keys / Home / End across a row or column of `count` items (the WAI-ARIA
+ * toolbar pattern; the rail is vertical, so Up/Down move too), wrapping at both
+ * ends. `null` for any other key.
  */
 export function nextRovingIndex(current: number, count: number, key: string): number | null {
   if (count <= 0) return null;
   switch (key) {
     case "ArrowRight":
+    case "ArrowDown":
       return (current + 1) % count;
     case "ArrowLeft":
+    case "ArrowUp":
       return (current - 1 + count) % count;
     case "Home":
       return 0;
@@ -62,20 +65,6 @@ export function nextRovingIndex(current: number, count: number, key: string): nu
     default:
       return null;
   }
-}
-
-/**
- * The drawer's tab strip: arrow keys / Home / End over the enabled tabs only
- * (a disabled tab is skipped, as it can't take focus). `null` for any other key.
- */
-export function nextDrawerTab(
-  current: DrawerTab,
-  key: string,
-  enabled: readonly DrawerTab[] = DRAWER_TABS,
-): DrawerTab | null {
-  const i = enabled.indexOf(current);
-  const next = nextRovingIndex(i < 0 ? 0 : i, enabled.length, key);
-  return next === null ? null : enabled[next];
 }
 
 /**

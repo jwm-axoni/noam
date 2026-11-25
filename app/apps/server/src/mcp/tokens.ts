@@ -76,14 +76,27 @@ export interface McpAuth {
    * OAuth-authenticated requests (no token row exists for those).
    */
   tokenId?: string;
-  /** `agent` for an agent token; `user` for a user token AND for OAuth. */
-  kind: McpTokenKind;
+  /** `agent` for an agent token; `user` for a user token AND for OAuth;
+   *  `service` for a service-identity token. */
+  kind: McpTokenKind | "service";
   /**
    * Who the call is attributed to, server-resolved: the agent's participant
    * row for an `agent` token, the user's own live human row otherwise (null
    * when they have none). Never taken from the request.
    */
   participantId: string | null;
+  /**
+   * Set only for a SERVICE-IDENTITY token (`svc_…`, `mcp/service-tokens.ts`):
+   * the identity it acts as. `kind` is then `"service"` and `userId` is the
+   * synthetic `svc:<identityId>`, which is no user's id: every user-keyed
+   * check (`effectivePermission`, `orgRole`, `canEditFolder`) answers "no" for
+   * it, and `permissions/mcp-access.ts` routes it to the service resolver.
+   */
+  serviceIdentityId?: string;
+  /** The model a service token declared at mint (the egress destination). */
+  model?: string | null;
+  /** The tool a service token declared at mint, if any. */
+  tool?: string | null;
 }
 
 /** A mint/rotate/renew/migrate refusal the route turns into a 4xx. */

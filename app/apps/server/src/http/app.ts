@@ -33,6 +33,8 @@ import type { DocWriter } from "../mcp/doc-writer.js";
 import { createMcpAudit, type McpAudit } from "../audit/mcp-audit.js";
 import { createWebAppRoutes } from "./web-app.js";
 import { createGroupAdminRoutes, createScimRoutes } from "./routes/scim.js";
+import { createEgressRoutes } from "./routes/egress.js";
+import type { LiveConnection } from "../sync/hocuspocus.js";
 
 export interface AppDeps extends ShareDeps {
   /** Server-side note writer for the MCP tools (backed by the sync server). */
@@ -95,6 +97,12 @@ export interface AppDeps extends ShareDeps {
    */
   mcpAudit?: McpAudit;
   /**
+   * Live doc sockets on this process, for `GET /api/orgs/:orgId/activity`'s
+   * live-collaborator list (`sync/hocuspocus.ts listLiveConnections`).
+   * Optional: without it the list is empty.
+   */
+  liveConnections?: () => LiveConnection[];
+  /**
    * Directory of the built browser app to serve on this origin. Defaults to
    * `WEB_APP_DIR` (`config.webAppDir`); `null` turns it off. Tests pass a temp dir.
    */
@@ -146,6 +154,8 @@ function allowedOrigins(): string[] {
  *  - /forgot-password, /reset-password, /email-verified, /invite/:id → account pages
  *  - /api/vaults/:id/graph, /api/vaults/:id/search → note index (links+vectors)
  *  - /api/mcp → Model Context Protocol endpoint (AI clients); /api/mcp/tokens → token mgmt
+ *  - /api/orgs/:orgId/{managed-folders,egress-allowlist,egress-audit,service-identities,activity}
+ *    → managed spaces, egress checks, service identities, activity (owner/admin; S3c)
  *  - /app/after-sign-in → the shared "session exists, go into the app" landing step
  *  - /, /sign-in, /v/* + static files → the browser app (WEB_APP_DIR), mounted LAST
  */
@@ -266,6 +276,7 @@ export function createApp(deps: AppDeps): Hono {
   // Groups/departments + SCIM provisioning (migration 030). The SCIM surface
   // has its own bearer-token auth and SCIM error shape.
   app.route("/api", createGroupAdminRoutes());
+  app.route("/api", createEgressRoutes({ liveConnections: deps.liveConnections }));
   app.route(
     "/scim/v2",
     createScimRoutes({

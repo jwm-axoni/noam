@@ -17,6 +17,7 @@ import {
   type AccessChangeDeps,
   type GroupKind,
   type GroupRow,
+  lockUsers,
 } from "../groups/store.js";
 
 /** The SCIM Users collection path; kept as one constant so routes, `location` and `$ref` agree. */
@@ -395,6 +396,9 @@ async function reactivate(deps: ScimDeps, orgId: string, userId: string): Promis
         WHERE org_id = $1 AND user_id = $2 FOR UPDATE`,
       [orgId, userId],
     );
+    // A concurrent DELETE removed this person's SCIM record while we waited
+    // for its lock: there is nothing left to reactivate.
+    if (!rows[0]) throw new ScimError(404, "User not found");
     const { rows: mine } = await client.query(
       `SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
       [orgId, userId],
@@ -527,10 +531,38 @@ export async function patchUser(deps: ScimDeps, orgId: string, userId: string, b
 export async function deleteUser(deps: ScimDeps, orgId: string, userId: string): Promise<void> {
   const row = await readUser(orgId, userId);
   if (!row) throw new ScimError(404, "User not found");
-  await setActive(deps, orgId, userId, false);
-  await pool.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
-  await pool.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
-  await pool.query("DELETE FROM scim_users WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+  // Deactivate, then forget the record under its row lock, which is the lock
+  // `reactivate` holds while it re-adds the member. If an `active: true`
+  // landed in between, the member row is back: deactivate again rather than
+  // leave a member the IdP can no longer reach.
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await setActive(deps, orgId, userId, false);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await client.query("SELECT 1 FROM scim_users WHERE org_id = $1 AND user_id = $2 FOR UPDATE", [orgId, userId]);
+      const { rows: back } = await client.query(
+        `SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
+        [orgId, userId],
+      );
+      if (back[0]) {
+        await client.query("ROLLBACK");
+        continue;
+      }
+      await lockUsers(client, orgId, [userId]);
+      await client.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+      await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+      await client.query("DELETE FROM scim_users WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+      await client.query("COMMIT");
+      return;
+    } catch (err) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+  throw new ScimError(409, "User was reactivated during deletion; retry", "uniqueness");
 }
 
 // ── groups ────────────────────────────────────────────────────────────────────

@@ -325,6 +325,10 @@ export interface MoveFolderInput {
   parentId?: string | null;
 }
 
+function isFolderSegment(name: string): boolean {
+  return name !== "" && name !== "." && name !== ".." && !/[/\\]/.test(name);
+}
+
 /**
  * Where a folder ends up after `input`, with `path` and `parentId` agreeing:
  *  - `path` given → it is authoritative; a `parentId`, when also given, must be
@@ -338,6 +342,12 @@ export async function planFolderMove(
   folder: FolderRow,
   input: MoveFolderInput,
 ): Promise<{ path: string; parentId: string | null }> {
+  // A `name` is ONE path segment. "HR/Comp" would build a path under another
+  // folder while `parent_id` stays put, breaking the rel_path/folder_id
+  // invariant (and skipping every check that judges the destination folder).
+  if (input.name !== undefined && !isFolderSegment(input.name)) {
+    throw new TreeOpError("A folder name must be one path segment (no '/' or '\\', not empty, '.' or '..')");
+  }
   if (input.path !== undefined) {
     // `relPath` from the resolver, not `input.path`: it carries the parent's own
     // spelling, so the subtree keeps one consistent prefix.

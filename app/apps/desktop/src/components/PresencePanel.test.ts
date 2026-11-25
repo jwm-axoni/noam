@@ -120,6 +120,21 @@ describe("PresencePanel", () => {
     expect(useLayoutStore.getState().layout.panels[instanceId].state.collapsed).toEqual({ online: true });
   });
 
+  it("quiet: the same rows, no agents placeholder or roadmap link", () => {
+    act(() => root.render(createElement(PresencePanel, { instanceId, quiet: true } as unknown as PanelBodyProps)));
+    expect(names("online")).toEqual(["Ida", "Maya", "Sam", "Lee"]);
+    expect(names("note")).toEqual(["Maya", "Lee"]);
+    expect(container.querySelector('[data-section="agents"]')).toBeNull();
+    expect(container.textContent).not.toContain("What's coming");
+  });
+
+  it("quiet: empty sections are left out, with one line when nobody else is here", () => {
+    useStore.setState({ vaultPresence: [] });
+    act(() => root.render(createElement(PresencePanel, { instanceId, quiet: true } as unknown as PanelBodyProps)));
+    expect(container.querySelectorAll(".presence-section")).toHaveLength(0);
+    expect(container.textContent).toBe("Nobody else is here right now.");
+  });
+
   it("renders nothing below 700 px", () => {
     fakeMatchMedia(true);
     render();

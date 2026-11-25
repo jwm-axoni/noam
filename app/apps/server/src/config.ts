@@ -259,6 +259,15 @@ export const config = {
    *  rolling minute and result bytes per rolling hour (ADR 0003 item 6). */
   mcpReadCallsPerMinute: int("MCP_READ_CALLS_PER_MINUTE", 120),
   mcpReadBytesPerHour: int("MCP_READ_BYTES_PER_HOUR", 50 * 1024 * 1024),
+  // ---- Managed spaces and egress checks (S3c) ----
+  /** How long a managed space an MCP credential read or wrote keeps "tainting"
+   *  that credential's run, in minutes after its last touch: while live, the
+   *  credential's writes outside that space are refused (`egress/policy.ts`). */
+  egressRunWindowMinutes: int("EGRESS_RUN_WINDOW_MINUTES", 30),
+  /** `GET /api/orgs/:orgId/activity` lists agent credentials with a tool call
+   *  in the last this-many minutes as active runs. */
+  activityAgentWindowMinutes: int("ACTIVITY_AGENT_WINDOW_MINUTES", 15),
+
   /**
    * Factories (src/factory/): the in-process worker that drains the request
    * queue. `on` (the default, dev and self-host alike) or `off` — run it on one
