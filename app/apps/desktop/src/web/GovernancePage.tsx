@@ -1,18 +1,7 @@
-import {
-  createContext,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import type { OrgGroup } from "../lib/featureTypes";
-import type {
-  GovernancePolicy,
-  ManagedFolder,
-  StoredGovernance,
-} from "../lib/governanceTypes";
+import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "../lib/governanceTypes";
 import type { NeedsReviewItem } from "../lib/reviewTypes";
 import { ICON } from "./WebChrome";
 import type { ReviewFeedState } from "./ReviewPage";
@@ -77,10 +66,7 @@ function DaysField({
   const [text, setText] = useState(value === null ? "" : String(value));
   const [error, setError] = useState<string | null>(null);
   const revision = useContext(SavedRevision);
-  useEffect(
-    () => setText(value === null ? "" : String(value)),
-    [value, revision],
-  );
+  useEffect(() => setText(value === null ? "" : String(value)), [value, revision]);
   const commit = () => {
     const r = parseDays(text, min);
     if (!r.ok || (r.value === null && !allowEmpty)) {
@@ -169,9 +155,7 @@ export function GovernancePage({
           folders: folderLists.flat().map((f) => ({ id: f.id, path: f.path })),
           managed,
         }),
-      (e) =>
-        !cancelled &&
-        setLoad({ status: "error", message: governanceErrorText(e) }),
+      (e) => !cancelled && setLoad({ status: "error", message: governanceErrorText(e) }),
     );
     return () => {
       cancelled = true;
@@ -180,11 +164,7 @@ export function GovernancePage({
 
   const ready = load.status === "ready" ? load : null;
   const policy = ready?.stored.policy ?? null;
-  const rows = useMemo(
-    () =>
-      ready && policy ? intervalRows(policy, ready.folders, ready.managed) : [],
-    [ready, policy],
-  );
+  const rows = useMemo(() => (ready && policy ? intervalRows(policy, ready.folders, ready.managed) : []), [ready, policy]);
 
   const [revision, setRevision] = useState(0);
   const save = async (next: GovernancePolicy) => {
@@ -207,47 +187,26 @@ export function GovernancePage({
     }
   };
 
-  if (load.status === "loading")
-    return <div className="web-features web-review-quiet">Loading…</div>;
-  if (load.status === "error")
-    return <div className="web-features web-review-quiet">{load.message}</div>;
+  if (load.status === "loading") return <div className="web-features web-review-quiet">Loading…</div>;
+  if (load.status === "error") return <div className="web-features web-review-quiet">{load.message}</div>;
   if (!ready || !policy) return null;
   const busy = status.kind === "saving";
   const addable = addableFolders(policy, ready.folders, ready.managed);
   const items = feed.status === "ready" ? feed.items : [];
   const now = Date.now();
 
-  const intervalCells = (
-    days: number | null,
-    label: string,
-    neverLabel: string,
-    onDays: (d: number | null) => void,
-  ) => (
+  const intervalCells = (days: number | null, label: string, neverLabel: string, onDays: (d: number | null) => void) => (
     <span className="web-gov-interval">
       <select
         aria-label={`${label}: how often`}
         value={days === null ? "never" : "every"}
         disabled={busy}
-        onChange={(e) =>
-          onDays(
-            e.target.value === "never"
-              ? null
-              : (policy.default.reviewIntervalDays ?? 90),
-          )
-        }
+        onChange={(e) => onDays(e.target.value === "never" ? null : (policy.default.reviewIntervalDays ?? 90))}
       >
         <option value="every">Every</option>
         <option value="never">{neverLabel}</option>
       </select>
-      {days !== null && (
-        <DaysField
-          value={days}
-          min={1}
-          label={`${label}: re-review every`}
-          disabled={busy}
-          onCommit={(d) => onDays(d)}
-        />
-      )}
+      {days !== null && <DaysField value={days} min={1} label={`${label}: re-review every`} disabled={busy} onCommit={(d) => onDays(d)} />}
     </span>
   );
 
@@ -261,35 +220,24 @@ export function GovernancePage({
               <span aria-hidden="true">/</span>
               <span aria-current="page">Governance</span>
             </nav>
-            <span
-              className={`web-features-status is-${status.kind}`}
-              role="status"
-            >
+            <span className={`web-features-status is-${status.kind}`} role="status">
               {status.text}
             </span>
             {!showPreview && (
-              <button
-                type="button"
-                className="web-btn"
-                onClick={() => setShowPreview(true)}
-              >
+              <button type="button" className="web-btn" onClick={() => setShowPreview(true)}>
                 Show preview
               </button>
             )}
           </div>
           <h1>Governance</h1>
           <p className="web-features-lede">
-            Keep knowledge from rotting. Notes that break these rules show up in
-            the Needs review feed until someone re-approves, edits or confirms
-            them.
+            Keep knowledge from rotting. Notes that break these rules show up in the Needs review feed until someone re-approves, edits or
+            confirms them.
           </p>
 
           <section className="web-gov-section" aria-labelledby="gov-interval">
             <h2 id="gov-interval">Review interval</h2>
-            <p className="web-features-muted">
-              How often a note must be re-reviewed. The closest folder rule
-              wins.
-            </p>
+            <p className="web-features-muted">How often a note must be re-reviewed. The closest folder rule wins.</p>
             <table className="web-features-table web-gov-table">
               <thead>
                 <tr>
@@ -311,10 +259,7 @@ export function GovernancePage({
                       policy.default.reviewIntervalDays,
                       "Whole vault",
                       "No periodic review",
-                      (d) =>
-                        void save(
-                          setDefault(policy, { reviewIntervalDays: d }),
-                        ),
+                      (d) => void save(setDefault(policy, { reviewIntervalDays: d })),
                     )}
                   </td>
                   <td>
@@ -330,10 +275,7 @@ export function GovernancePage({
                         )
                       }
                     >
-                      {reviewerOptions(
-                        ready.groups,
-                        policy.default.reviewer,
-                      ).map((o) => (
+                      {reviewerOptions(ready.groups, policy.default.reviewer).map((o) => (
                         <option key={o.value} value={o.value}>
                           {o.label}
                         </option>
@@ -346,9 +288,7 @@ export function GovernancePage({
                   <tr key={r.folderId}>
                     <th scope="row">
                       {r.label}
-                      {r.managed && (
-                        <span className="web-gov-badge">Managed</span>
-                      )}
+                      {r.managed && <span className="web-gov-badge">Managed</span>}
                     </th>
                     <td>
                       {intervalCells(
@@ -379,13 +319,11 @@ export function GovernancePage({
                             )
                           }
                         >
-                          {reviewerOptions(ready.groups, r.reviewer).map(
-                            (o) => (
-                              <option key={o.value} value={o.value}>
-                                {o.label}
-                              </option>
-                            ),
-                          )}
+                          {reviewerOptions(ready.groups, r.reviewer).map((o) => (
+                            <option key={o.value} value={o.value}>
+                              {o.label}
+                            </option>
+                          ))}
                         </select>
                       )}
                     </td>
@@ -395,9 +333,7 @@ export function GovernancePage({
                         className="web-icon-btn"
                         aria-label={`Remove the rule for ${r.label}`}
                         disabled={busy}
-                        onClick={() =>
-                          void save(removeFolderRule(policy, r.folderId))
-                        }
+                        onClick={() => void save(removeFolderRule(policy, r.folderId))}
                       >
                         {ICON.close}
                       </button>
@@ -466,9 +402,7 @@ export function GovernancePage({
                   min={1}
                   label="Stale after no edit for"
                   disabled={busy}
-                  onCommit={(d) =>
-                    void save(setStale(policy, { afterNoEditDays: d }))
-                  }
+                  onCommit={(d) => void save(setStale(policy, { afterNoEditDays: d }))}
                 />
               )}
             </div>
@@ -486,23 +420,17 @@ export function GovernancePage({
                   )
                 }
               />
-              <label htmlFor="gov-drift">
-                Its approval is older than the live text for more than
-              </label>
+              <label htmlFor="gov-drift">Its approval is older than the live text for more than</label>
               {policy.stale.approvalDriftDays !== null && (
                 <DaysField
                   value={policy.stale.approvalDriftDays}
                   min={0}
                   label="Stale after edited since approval for"
                   disabled={busy}
-                  onCommit={(d) =>
-                    void save(setStale(policy, { approvalDriftDays: d }))
-                  }
+                  onCommit={(d) => void save(setStale(policy, { approvalDriftDays: d }))}
                 />
               )}
-              <span className="web-features-muted">
-                (edited since approval)
-              </span>
+              <span className="web-features-muted">(edited since approval)</span>
             </div>
             <div className="web-gov-check">
               <input
@@ -510,11 +438,7 @@ export function GovernancePage({
                 type="checkbox"
                 checked={policy.stale.reviewDueCounts}
                 disabled={busy}
-                onChange={(e) =>
-                  void save(
-                    setStale(policy, { reviewDueCounts: e.target.checked }),
-                  )
-                }
+                onChange={(e) => void save(setStale(policy, { reviewDueCounts: e.target.checked }))}
               />
               <label htmlFor="gov-due">Its review date above has passed</label>
             </div>
@@ -524,27 +448,15 @@ export function GovernancePage({
             <h2 id="gov-feed">Feed and enforcement</h2>
             <div className="web-gov-row">
               <span>Needs review feed goes to</span>
-              <span
-                className="web-gov-recipients"
-                role="group"
-                aria-label="Needs review feed goes to"
-              >
-                <span className="web-features-chip">
-                  Each folder's reviewer
-                </span>
-                {(
-                  Object.keys(
-                    RECIPIENT_LABEL,
-                  ) as (keyof typeof RECIPIENT_LABEL)[]
-                ).map((r) => (
+              <span className="web-gov-recipients" role="group" aria-label="Needs review feed goes to">
+                <span className="web-features-chip">Each folder's reviewer</span>
+                {(Object.keys(RECIPIENT_LABEL) as (keyof typeof RECIPIENT_LABEL)[]).map((r) => (
                   <label key={r} className="web-features-chip">
                     <input
                       type="checkbox"
                       checked={policy.feedRecipients.includes(r)}
                       disabled={busy}
-                      onChange={(e) =>
-                        void save(toggleRecipient(policy, r, e.target.checked))
-                      }
+                      onChange={(e) => void save(toggleRecipient(policy, r, e.target.checked))}
                     />
                     {RECIPIENT_LABEL[r]}
                   </label>
@@ -554,10 +466,7 @@ export function GovernancePage({
             <div className="web-gov-row">
               <span>
                 Flag notes under a review rule that were never approved
-                <span className="web-features-muted">
-                  {" "}
-                  A note with no approval after this many days enters the feed.
-                </span>
+                <span className="web-features-muted"> A note with no approval after this many days enters the feed.</span>
               </span>
               <span className="web-gov-inline">
                 {policy.stale.flagUnapprovedInManagedAfterDays !== null && (
@@ -578,19 +487,14 @@ export function GovernancePage({
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={
-                    policy.stale.flagUnapprovedInManagedAfterDays !== null
-                  }
+                  aria-checked={policy.stale.flagUnapprovedInManagedAfterDays !== null}
                   aria-label="Flag never-approved notes"
                   className="web-switch"
                   disabled={busy}
                   onClick={() =>
                     void save(
                       setStale(policy, {
-                        flagUnapprovedInManagedAfterDays:
-                          policy.stale.flagUnapprovedInManagedAfterDays === null
-                            ? 3
-                            : null,
+                        flagUnapprovedInManagedAfterDays: policy.stale.flagUnapprovedInManagedAfterDays === null ? 3 : null,
                       }),
                     )
                   }
@@ -600,23 +504,13 @@ export function GovernancePage({
             <div className="web-gov-row">
               <span>
                 Stale notes and AI / MCP reads
-                <span className="web-features-muted">
-                  {" "}
-                  Also applies to factory sources.
-                </span>
+                <span className="web-features-muted"> Also applies to factory sources.</span>
               </span>
               <select
                 aria-label="Stale notes and AI reads"
                 value={policy.aiStaleMode}
                 disabled={busy}
-                onChange={(e) =>
-                  void save(
-                    setAiMode(
-                      policy,
-                      e.target.value as GovernancePolicy["aiStaleMode"],
-                    ),
-                  )
-                }
+                onChange={(e) => void save(setAiMode(policy, e.target.value as GovernancePolicy["aiStaleMode"]))}
               >
                 {AI_MODES.map((m) => (
                   <option key={m.value} value={m.value}>
@@ -629,37 +523,21 @@ export function GovernancePage({
         </div>
 
         {showPreview && (
-          <aside
-            className="web-features-preview"
-            aria-label="Needs review preview"
-          >
+          <aside className="web-features-preview" aria-label="Needs review preview">
             <div className="web-features-preview-head">
               <h2>Needs review</h2>
               <span className="web-features-pill">Preview</span>
-              <button
-                type="button"
-                className="web-icon-btn"
-                aria-label="Close preview"
-                onClick={() => setShowPreview(false)}
-              >
+              <button type="button" className="web-icon-btn" aria-label="Close preview" onClick={() => setShowPreview(false)}>
                 {ICON.close}
               </button>
             </div>
             {feed.status !== "ready" ? (
-              <p className="web-review-quiet">
-                {feed.status === "error" ? feed.message : "Loading…"}
-              </p>
+              <p className="web-review-quiet">{feed.status === "error" ? feed.message : "Loading…"}</p>
             ) : (
               <>
                 <p className="web-features-note web-gov-preview-sum">
-                  What you see with these rules.{" "}
-                  {feed.counts.total === 1
-                    ? "1 note"
-                    : `${feed.counts.total} notes`}
-                  {feed.counts.overdue > 0
-                    ? `, ${feed.counts.overdue} overdue`
-                    : ""}
-                  .
+                  What you see with these rules. {feed.counts.total === 1 ? "1 note" : `${feed.counts.total} notes`}
+                  {feed.counts.overdue > 0 ? `, ${feed.counts.overdue} overdue` : ""}.
                 </p>
                 {items.length === 0 ? (
                   <p className="web-features-muted">Nothing needs a check.</p>
@@ -671,20 +549,10 @@ export function GovernancePage({
                         <li key={item.docId}>
                           <strong>{itemLabel(item)}</strong>
                           {folderCrumb(item.relPath).length > 0 && (
-                            <span className="web-features-muted">
-                              {folderCrumb(item.relPath).join(" / ")}
-                            </span>
+                            <span className="web-features-muted">{folderCrumb(item.relPath).join(" / ")}</span>
                           )}
-                          {reason && (
-                            <span className={`web-gov-reason is-${item.state}`}>
-                              {reason.text}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            className="web-btn"
-                            onClick={() => onOpenNote(item)}
-                          >
+                          {reason && <span className={`web-gov-reason is-${item.state}`}>{reason.text}</span>}
+                          <button type="button" className="web-btn" onClick={() => onOpenNote(item)}>
                             Open
                           </button>
                         </li>
