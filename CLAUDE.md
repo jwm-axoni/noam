@@ -303,6 +303,17 @@ waits for the real GET) — falling back to Private flashed the opposite of the 
 a shared vault. `lib/accessMode.ts` `effectiveTeamMode` is the single authority for both the row
 badges and the detail pane's tri-state, mirroring `permissions/resolver.ts` at the org level.
 
+### Web client pages (`src/web/`)
+The browser shell's non-note pages share the sidebar's page links (`.web-side-nav`) and a top bar
+that names the page instead of a note (`NoteTopBar page`, no ⋯ menu, no note rail). **Needs review**
+(`/v/:vault/review`, picked option B: list + preview) reads `GET /api/orgs/:orgId/needs-review` once per
+org (`useNeedsReview`, also the sidebar badge) and acts through `POST /api/notes/:docId/review`; every
+on-screen decision (pills, reasons in plain words, chip counts, next selection) is in the pure
+`reviewModel.ts`. Titles show the filename stem (`noteLabel`), never the server's `title`. Browser proof:
+`scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (the script starts the
+server with `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold). The feed is re-read each time the
+inbox opens, and only the newest request may land.
+
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
 Hocuspocus instance is also served on the HTTP port at `/sync` (`sync/http-upgrade.ts`) so the whole
@@ -817,6 +828,33 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   the doc ids SENT, model, outcome `ok|refused|rate_limited|error` + reason, sizes and tokens — never the
   question, selection, history or answer. Known gaps: `history` is client-supplied and ungated (it is
   the caller's own earlier answers); no streaming (JSON only). Proofs: `tests/ask.test.ts`.
+- `portal/` + `http/routes/home.ts` — **the Home portal page** (migration 039, server only).
+  `GET /api/orgs/:orgId/home` (any member; non-member 403) / `PUT` (owner/admin, 403 `not_admin`;
+  replaces in full) over one `org_home` row per org: `banner { title, body }` (body ≤ 1000 chars),
+  `linkGroups` (≤ 8 groups, ≤ 12 links each; a link is `{ label, icon, color 0–7, target }`, icon one
+  of `HOME_ICONS`, target `{kind:"note", docId, vaultId}` or `{kind:"url", href}` https only, no credentials)
+  and `announcement { title, body }`; every refusal is 400 with a `code`, and a note link must name a
+  vault of THIS org (`unknown_vault`) and a live note in that vault (`unknown_note`). The server stamps `banner.updatedBy/At` and
+  `announcement.pinnedBy/At`, and moves a stamp only when that block's text changed. Note links store
+  only the doc id and are resolved PER READER on every GET: readable → `{ restricted:false, vaultId,
+  title, relPath }`, anything else (`effectivePermission` none, another org, deleted) →
+  `{ restricted:true, vaultId }` with no title. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
+  my-teams&cursor=&limit=` (default 20, max 50; keyset cursor over `(event time in µs, doc_id)`) is
+  ONE item per note — its newest event of `approved | factory_output | updated | created` — over
+  `listReadableDocsInVault` for every vault of the org, computed FIRST; deleted notes never appear.
+  `approval` compares the live text's sha256 with the current approval; an `approved` item's excerpt
+  is always cut from the APPROVED text. Governance: under `ai_stale_mode: hidden` a stale note loses its
+  excerpt (`stale: true`), under `approved_text_flag` it is excerpted from approved text only.
+  `my-teams` = notes under a folder (or the note itself) on which a group/department the caller is in
+  holds a view/edit grant, intersected with the readable set. The governance `needs-review` items also
+  carry `excerpt` (≤ 280 chars, frontmatter stripped, cut from an 8000-char prefix of `note_index`, which
+  can lag the newest edit by the indexer's debounce; a note with no index row is loaded through
+  `peekContent`, at most `NEEDS_REVIEW_PEEK_CAP` (20) per response, else null; null too when the content
+  never reached the server), `team` and `lastEditedAt`. Both feeds share `portal/excerpt.ts`
+  (`excerptOf`, `mapLimit` at `EXCERPT_CONCURRENCY` 8 doc loads); What's new fetches approved texts in
+  one query by the approval row id its feed query selected. Home PUT bodies are capped at 64 KB (413
+  `body_too_large`), and bidi controls (and, in one-line fields, zero-width characters) are 400
+  `invalid_characters`. Proofs: `tests/home.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -832,7 +870,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), and the `factory_*` tables (migration 034, see
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), and `governance_policies` / `governance_folder_rules` / `note_freshness` /
-`note_reviews` (migration 035; `note_reviews` is append-only), and `ask_audit` (migration 038, append-only).
+`note_reviews` (migration 035; `note_reviews` is append-only), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

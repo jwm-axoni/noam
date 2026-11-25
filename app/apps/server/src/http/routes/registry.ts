@@ -27,6 +27,9 @@ import {
 import { getSession } from "../session.js";
 import { egressBody, managedMoveCheck } from "../../egress/policy.js";
 
+/** Client-supplied doc ids are UUIDs in practice; anything longer is refused (keys and logs embed them). */
+export const MAX_CLIENT_DOC_ID = 128;
+
 /** Most doc ids one `POST /vaults/:id/access-check` may ask about. The desktop
  *  imports the same contract and chunks requests to avoid a 400. */
 export { ACCESS_CHECK_MAX };
@@ -628,6 +631,9 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     }
 
     // Client may supply a stable doc_id (generated locally); else we mint one.
+    if (typeof body.docId === "string" && body.docId.length > MAX_CLIENT_DOC_ID) {
+      return c.json({ error: `docId must be at most ${MAX_CLIENT_DOC_ID} characters`, code: "invalid_doc_id" }, 400);
+    }
     const id = typeof body.docId === "string" && body.docId ? body.docId : randomUUID();
 
     // A live note already at this path IS this note — return it so the caller
@@ -988,6 +994,9 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (!org) return c.json({ error: "Unknown vault" }, 404);
     if (!(await orgRole(org, session.userId))) {
       return c.json({ error: "Not a member of this vault" }, 403);
+    }
+    if (typeof body.docId === "string" && body.docId.length > MAX_CLIENT_DOC_ID) {
+      return c.json({ error: `docId must be at most ${MAX_CLIENT_DOC_ID} characters`, code: "invalid_doc_id" }, 400);
     }
     const id = typeof body.docId === "string" && body.docId ? body.docId : randomUUID();
     let resolvedFolder: string | null;

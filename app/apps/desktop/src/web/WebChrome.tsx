@@ -283,10 +283,13 @@ export function SidebarTop({
  */
 export function NoteTopBar({
   note,
+  page = null,
   onOpenSidebar,
   menuItems,
 }: {
   note: { path: string; label: string } | null;
+  /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
+  page?: { label: string; icon: ReactNode } | null;
   onOpenSidebar: () => void;
   menuItems: readonly (MenuItem | "separator")[];
 }) {
@@ -302,6 +305,12 @@ export function NoteTopBar({
       >
         {ICON.menu}
       </button>
+      {page && (
+        <span className="web-crumb web-crumb-page">
+          {page.icon}
+          <span>{page.label}</span>
+        </span>
+      )}
       {crumb && (
         <nav className="web-crumb" aria-label="Breadcrumb">
           <ol>
@@ -313,7 +322,7 @@ export function NoteTopBar({
         </nav>
       )}
       <span className="web-topbar-space" />
-      <MenuButton label="More" className="icon-btn web-topbar-icon" content={ICON.more} items={menuItems} />
+      {!page && <MenuButton label="More" className="icon-btn web-topbar-icon" content={ICON.more} items={menuItems} />}
     </div>
   );
 }
