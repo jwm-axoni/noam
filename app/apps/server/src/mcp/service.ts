@@ -1471,6 +1471,19 @@ export async function listBlocks(ctx: McpContext, docId: string) {
     throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   }
   await egressGate(() => mcpReadEgress(ctx.auth, [docId], "list_blocks"));
+  // Same freshness policy as `read_note`: blocks are the LIVE text with live
+  // offsets, so a stale note under `hidden` refuses, and under
+  // `approved_text_flag` refuses too (its approved text is `read_note`'s to serve).
+  const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
+  if (gov && gov.mode !== "normal" && gov.isStale(docId)) {
+    const code = gov.mode === "hidden" ? "stale_hidden" : "stale_approved_only";
+    throw new McpToolError(
+      code === "stale_hidden"
+        ? "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed"
+        : "stale_approved_only: this note is stale and this vault's policy serves only its approved text; use read_note",
+      { code: "forbidden", data: { code, freshness: gov.freshness(docId) } },
+    );
+  }
   const content = await ctx.docWriter.readContent(note.vault_id, docId);
   const parsed = parseBlocks(content);
   const blocks = [];
