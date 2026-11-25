@@ -31,12 +31,30 @@ export function stampMarkdown(md: string, stamp: ExportStamp | null): string {
 /** One-line form for callers that want the stamp without the quote. */
 export { stampLine };
 
+/** The archive entry a link destination points at, or null to leave it alone. */
+function target(src: string, dir: string, links: Map<string, string>): string | null {
+  const raw = src.startsWith("<") ? src.slice(1, -1) : src;
+  let decoded = raw;
+  try {
+    decoded = decodeURI(raw);
+  } catch {
+    /* keep raw */
+  }
+  const rel = relAssetPath(decoded);
+  const entry = rel ? links.get(rel) : undefined;
+  if (!entry) return null;
+  return posix.relative(dir === "." ? "" : dir, entry) || entry;
+}
+
 /**
- * Rewrite `![alt](src)` whose src is a vault path in `included` to a path
- * relative to `notePath` (both vault-relative), outside fenced code.
+ * Point image links at the archive's copies, outside fenced code: inline
+ * `![alt](src)` and reference definitions `[id]: src` (which `![alt][id]`
+ * uses). `links` maps a vault path to its entry name in the archive, and
+ * `archivePath` is where the page itself sits there, so a name the archive had
+ * to change (a folded character, a clash with a page) is still found.
  */
-export function relinkImages(md: string, notePath: string, included: Set<string>): string {
-  const dir = posix.dirname(notePath);
+export function relinkImages(md: string, archivePath: string, links: Map<string, string>): string {
+  const dir = posix.dirname(archivePath);
   let fence: string | null = null;
   return md
     .split("\n")
@@ -48,18 +66,14 @@ export function relinkImages(md: string, notePath: string, included: Set<string>
         return line;
       }
       if (fence !== null) return line;
+      const def = /^( {0,3}\[[^\]\n]+\]:[ \t]*)(<[^>\n]+>|\S+)(.*)$/.exec(line);
+      if (def) {
+        const t = target(def[2], dir, links);
+        return t ? `${def[1]}<${t}>${def[3]}` : line;
+      }
       return line.replace(/(!\[[^\]\n]*\]\()(<[^>\n]+>|[^)\s]+)((?:\s+"[^"\n]*")?\))/g, (m, open: string, src: string, close: string) => {
-        const raw = src.startsWith("<") ? src.slice(1, -1) : src;
-        let decoded = raw;
-        try {
-          decoded = decodeURI(raw);
-        } catch {
-          /* keep raw */
-        }
-        const rel = relAssetPath(decoded);
-        if (!rel || !included.has(rel)) return m;
-        const target = posix.relative(dir === "." ? "" : dir, rel) || rel;
-        return `${open}<${target}>${close}`;
+        const t = target(src, dir, links);
+        return t ? `${open}<${t}>${close}` : m;
       });
     })
     .join("\n");

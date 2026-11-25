@@ -70,6 +70,8 @@ describe("export window model", () => {
     expect(exportError(err(403, { error: "egress_blocked", reason: "managed_space_no_export" }))).toMatch(/managed space/);
     expect(exportError(err(413, { code: "export_too_large" }))).toMatch(/500 pages/);
     expect(exportError(err(409, { code: "content_not_on_server" }))).toMatch(/syncing/);
+    expect(exportError(err(422, { code: "export_too_complex" }))).toMatch(/too large or complex/);
+    expect(exportError(err(422, { code: "export_failed" }))).toMatch(/Try Markdown/);
     expect(exportError(err(403, { error: "nope" }))).toMatch(/don't have access/);
     expect(exportError(new Error("boom"))).toBe("Export failed. Try again.");
   });

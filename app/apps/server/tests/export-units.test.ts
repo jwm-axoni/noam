@@ -86,10 +86,20 @@ describe("markdown export", () => {
 
   it("relinks included images relative to the page, never inside code fences", () => {
     const md = "![a](attachments/x.png)\n![b](/attachments/x.png \"t\")\n```\n![c](attachments/x.png)\n```\n![d](other.png)";
-    expect(relinkImages(md, "HR/Policies/p.md", new Set(["attachments/x.png"]))).toBe(
+    expect(relinkImages(md, "HR/Policies/p.md", new Map([["attachments/x.png", "attachments/x.png"]]))).toBe(
       "![a](<../../attachments/x.png>)\n![b](<../../attachments/x.png> \"t\")\n```\n![c](attachments/x.png)\n```\n![d](other.png)",
     );
-    expect(relinkImages("![a](attachments/x.png)", "p.md", new Set(["attachments/x.png"]))).toBe("![a](<attachments/x.png>)");
+    expect(relinkImages("![a](attachments/x.png)", "p.md", new Map([["attachments/x.png", "attachments/x.png"]]))).toBe(
+      "![a](<attachments/x.png>)",
+    );
+  });
+
+  it("relinks reference-style images and follows a renamed archive entry", () => {
+    const links = new Map([["attachments/chart:2026.png", "attachments/chart-2026.png"]]);
+    const md = "![Chart][c]\n\n[c]: attachments/chart:2026.png \"t\"\n[other]: https://example.com";
+    expect(relinkImages(md, "HR/p.md", links)).toBe(
+      "![Chart][c]\n\n[c]: <../attachments/chart-2026.png> \"t\"\n[other]: https://example.com",
+    );
   });
 });
 

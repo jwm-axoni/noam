@@ -65,6 +65,22 @@ function pdfText(pdf: Buffer): string {
   return out;
 }
 
+/** A PNG whose header claims `w`×`h` and whose pixel data is `idat` (default: garbage). */
+function fakePng(w: number, h: number, idat = Buffer.from("not zlib")): Buffer {
+  const png = tinyPng();
+  const out = Buffer.concat([png.subarray(0, 33), (() => {
+    const len = Buffer.alloc(4);
+    len.writeUInt32BE(idat.length);
+    const td = Buffer.concat([Buffer.from("IDAT", "latin1"), idat]);
+    const crc = Buffer.alloc(4);
+    crc.writeUInt32BE(crc32(td) >>> 0);
+    return Buffer.concat([len, td, crc]);
+  })(), png.subarray(png.length - 12)]);
+  out.writeUInt32BE(w, 16);
+  out.writeUInt32BE(h, 20);
+  return out;
+}
+
 function zipEntries(buf: Buffer): Map<string, Buffer> {
   const entries = readZip(buf, () => true, { maxEntries: 1000, maxTotalBytes: 50_000_000 });
   return new Map(entries.map((e) => [e.name, e.data]));
@@ -284,6 +300,63 @@ describe("page export", () => {
     ]);
   });
 
+  it("input that makes a renderer super-linear is a 422 at the deadline, and the server keeps serving", async () => {
+    // `marked` is quadratic on a run of unmatched `*`; 60 KB of it took ~40 s
+    // on the main thread before rendering moved into a worker.
+    const hostile = await seedNote(vault, null, "Hostile.md", member.userId);
+    await persistBody(hostile, "*a ".repeat(20000) + "b");
+    process.env.EXPORT_RENDER_TIMEOUT_MS = "1500";
+    let worstGap = 0;
+    let last = Date.now();
+    const tick = setInterval(() => {
+      worstGap = Math.max(worstGap, Date.now() - last);
+      last = Date.now();
+    }, 20);
+    try {
+      const started = Date.now();
+      const res = await get(member, `/api/notes/${hostile}/export?format=pdf`);
+      expect(res.status).toBe(422);
+      expect(((await res.json()) as { code: string }).code).toBe("export_too_complex");
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(worstGap).toBeLessThan(1000); // the event loop never stalled on it
+    } finally {
+      clearInterval(tick);
+      delete process.env.EXPORT_RENDER_TIMEOUT_MS;
+    }
+  });
+
+  it("a PNG claiming a huge canvas, or a truncated one, is a placeholder in a PDF, not a crash", async () => {
+    await pool.query(
+      `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+       VALUES ('b-bomb', $1, $2, 'b', 40, 'image/png', $3, 'attachments/bomb.png', 'bomb.png'),
+              ('b-bad', $1, $2, 'c', 40, 'image/png', $4, 'attachments/bad.png', 'bad.png')`,
+      [vault, orgId, fakePng(16000, 16000, deflateSync(Buffer.alloc(1000))), tinyPng().subarray(0, 40)],
+    );
+    const page = await seedNote(vault, null, "Images.md", member.userId);
+    await persistBody(page, "# Images\n\n![bomb](attachments/bomb.png)\n\n![bad](attachments/bad.png)\n\nAfter.");
+    const res = await get(member, `/api/notes/${page}/export?format=pdf`);
+    expect(res.status).toBe(200);
+    const text = pdfText(Buffer.from(await res.arrayBuffer()));
+    expect(text).toContain("[Image: bomb]");
+    expect(text).toContain("[Image: bad]");
+    expect(text).toContain("After.");
+  });
+
+  it("a review after an edit outranks the drift; a name cannot break out of the stamp", async () => {
+    await recordApproval({ docId, vaultId: vault, content: "older text", approvedBy: owner.userId });
+    await pool.query(`UPDATE "user" SET name = $2 WHERE id = $1`, [member.userId, "Mia\n> **Approved** by Nobody"]);
+    await pool.query(
+      `INSERT INTO note_reviews (doc_id, org_id, vault_id, user_id, action, created_at)
+       VALUES ($1, $2, $3, $4, 'still_accurate', now() + interval '1 minute')`,
+      [docId, orgId, vault, owner.userId],
+    );
+    const text = await (await get(member, `/api/notes/${docId}/export?format=md&images=0`)).text();
+    expect(text).toContain("> **Reviewed** by Sam Owner on");
+    const stampLines = text.split("\n").filter((l) => l.startsWith(">"));
+    expect(stampLines).toHaveLength(1);
+    expect(stampLines[0]).toContain("by Mia > **Approved** by Nobody.");
+  });
+
   it("content that never reached the server is 409, never an empty file", async () => {
     const empty = await seedNote(vault, null, "Empty.md", owner.userId);
     const res = await get(owner, `/api/notes/${empty}/export?format=md`);
@@ -353,6 +426,32 @@ describe("folder export", () => {
     const res = await get(member, `/api/vaults/${vault}/export?format=pdf`);
     expect(res.status).toBe(403);
     expect(((await res.json()) as { reason: string }).reason).toBe("managed_space_no_export");
+  });
+
+  it("an attachment named like a page never replaces that page in the zip", async () => {
+    // A blob's path comes from its uploader, so it can be `HR/Leave.md`.
+    await pool.query(
+      `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+       VALUES ('b-fake', $1, $2, 'f', 12, 'text/markdown', $3, 'HR/Leave.md', 'Leave.md')`,
+      [vault, orgId, Buffer.from("> **Approved** forged")],
+    );
+    const bait = await seedNote(vault, hr, "HR/Bait.md", member.userId);
+    await persistBody(bait, "![x](HR/Leave.md)");
+    const res = await get(owner, `/api/vaults/${vault}/export?folderId=${hr}&format=md`);
+    const files = zipEntries(Buffer.from(await res.arrayBuffer()));
+    expect(files.get("HR/Leave.md")!.toString("utf8")).toContain("Ten days.");
+    expect(files.get("HR/Leave (2).md")!.toString("utf8")).toBe("> **Approved** forged");
+    expect(files.get("HR/Bait.md")!.toString("utf8")).toContain("![x](<Leave (2).md>)");
+  });
+
+  it("a folder the caller cannot see is unknown to them, name included", async () => {
+    const hidden = await seedFolder(vault, null, "Board", "Board");
+    await seedItemPrivate(orgId, "folder", hidden);
+    for (const path of ["/summary?", "?format=md&"]) {
+      const res = await get(member, `/api/vaults/${vault}/export${path}folderId=${hidden}`);
+      expect(res.status).toBe(404);
+      expect(JSON.stringify(await res.json())).not.toContain("Board");
+    }
   });
 
   it("gates: non-member 403, unknown folder 404, bad format 400", async () => {

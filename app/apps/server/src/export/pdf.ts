@@ -13,6 +13,9 @@ import { stampLine, stampParts, type ExportStamp } from "./stamp.js";
  * or Markdown export until a Unicode font is bundled.
  */
 
+/** Largest image (in pixels) a PDF export decodes: 4096 x 4096. */
+export const PDF_MAX_IMAGE_PIXELS = 4096 * 4096;
+
 export interface PdfInput {
   title: string;
   blocks: Block[];
@@ -143,14 +146,23 @@ function blocks(doc: Doc, list: Block[], images: Map<string, Buffer>, indent: nu
       case "image": {
         const data = b.relPath ? images.get(b.relPath) : undefined;
         const info = data ? sniffImage(data) : null;
-        if (data && info && info.kind !== "gif") {
+        // pdfkit inflates a PNG to raw pixels, so a small file can claim a
+        // huge canvas (a decompression bomb): past the cap it is a placeholder.
+        let drawn = false;
+        if (data && info && info.kind !== "gif" && info.width * info.height <= PDF_MAX_IMAGE_PIXELS) {
           // 72 pt per inch vs 96 px: draw at the image's natural CSS size, capped to the column.
           const size = fitWithin(info.width * 0.75, info.height * 0.75, width, 520);
           ensureRoom(doc, size.height + 8);
-          doc.image(data, left, doc.y, { width: size.width, height: size.height });
-          doc.y += size.height + 8;
-          doc.x = doc.page.margins.left;
-        } else {
+          try {
+            doc.image(data, left, doc.y, { width: size.width, height: size.height });
+            doc.y += size.height + 8;
+            doc.x = doc.page.margins.left;
+            drawn = true;
+          } catch {
+            /* a corrupt image falls back to its placeholder */
+          }
+        }
+        if (!drawn) {
           runs(doc, [{ text: `[Image: ${b.alt || b.relPath || "not available"}]`, italic: true }], { size: BODY - 1, x: left, width, color: FAINT });
           doc.moveDown(0.4);
         }

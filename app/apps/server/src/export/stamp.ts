@@ -79,7 +79,16 @@ export async function stampFor(
   const lastReview = review.rows[0] ?? null;
   const approvedLive = approval !== null && approval.revision === revisionOf(liveText);
 
-  const by = (name: string | null | undefined) => (name ? ` by ${name}` : "");
+  // A name is one line of plain text here: a newline in it must not end the
+  // Markdown stamp quote and start a forged one.
+  const by = (name: string | null | undefined) => {
+    const clean = (name ?? "").replace(/[\u0000-\u001f\u007f\u2028\u2029\s]+/g, " ").trim();
+    return clean ? ` by ${clean}` : "";
+  };
+  // "Still accurate" after the last approval outranks that approval's drift:
+  // a reviewer looked at the edited text and kept it.
+  const reviewedSince =
+    lastReview !== null && (approval === null || new Date(lastReview.created_at) > new Date(approval.approvedAt));
   let status: StampStatus;
   let detail: string;
   if (approvedLive && approval) {
@@ -93,12 +102,12 @@ export async function stampFor(
       : approval
         ? `Edited since it was approved on ${formatDay(approval.approvedAt, tz)}`
         : "Never reviewed";
+  } else if (reviewedSince && lastReview) {
+    status = "reviewed";
+    detail = `Reviewed${by(lastReview.name)} on ${formatDay(lastReview.created_at, tz)}`;
   } else if (approval) {
     status = "draft";
     detail = `Edited since it was approved on ${formatDay(approval.approvedAt, tz)}`;
-  } else if (lastReview) {
-    status = "reviewed";
-    detail = `Reviewed${by(lastReview.name)} on ${formatDay(lastReview.created_at, tz)}`;
   } else {
     status = "unverified";
     detail = "This page has not been reviewed or approved";

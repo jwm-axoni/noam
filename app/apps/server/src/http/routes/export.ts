@@ -3,7 +3,7 @@ import type { Context } from "hono";
 import { pool } from "../../db/pool.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
-import { listReadableDocsInVault, vaultAccess } from "../../permissions/vault-docs.js";
+import { listReadableDocsInVault, listVisibleFolders, vaultAccess } from "../../permissions/vault-docs.js";
 import { egressBody, egressCheck } from "../../egress/policy.js";
 import type { DocWriter } from "../../mcp/doc-writer.js";
 import { getSession } from "../session.js";
@@ -18,6 +18,7 @@ import {
   type ExportPage,
 } from "../../export/service.js";
 import { safeTimeZone } from "../../export/stamp.js";
+import { ExportRenderError } from "../../export/renderHost.js";
 
 /**
  * Page and folder export (Markdown, Word, PDF).
@@ -54,7 +55,7 @@ function parseFormat(v: string | undefined): ExportFormat | null {
 /** RFC 6266: an ASCII fallback plus the exact UTF-8 name. */
 export function contentDisposition(filename: string): string {
   const ascii = filename.replace(/[^\x20-\x7e]/g, "_").replace(/["\\]/g, "_");
-  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+  return `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename).replace(/['()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`)}`;
 }
 
 function send(c: Context, file: ExportFile): Response {
@@ -65,6 +66,22 @@ function send(c: Context, file: ExportFile): Response {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
   });
+}
+
+/** Build and send; a renderer that ran out of time or broke is a 422, not a 500. */
+async function build(c: Context, make: () => Promise<ExportFile>): Promise<Response> {
+  try {
+    return send(c, await make());
+  } catch (err) {
+    if (err instanceof ExportRenderError) {
+      const error =
+        err.code === "export_too_complex"
+          ? "This export is too large or complex to build. Try Markdown, or export fewer pages."
+          : "This export could not be built. Try Markdown instead.";
+      return c.json({ error, code: err.code }, 422);
+    }
+    throw err;
+  }
 }
 
 async function userName(userId: string): Promise<string | null> {
@@ -147,7 +164,7 @@ export function createExportRoutes(deps: ExportRouteDeps): Hono {
       exporter: { userId: session.userId, name: await userName(session.userId) },
     };
     const page: ExportPage = { docId, vaultId: note.vault_id, relPath: note.rel_path, text };
-    return send(c, await exportPage(page, opts));
+    return build(c, () => exportPage(page, opts));
   });
 
   /** Resolve the vault, membership, optional folder and the readable pages under it. */
@@ -160,6 +177,9 @@ export function createExportRoutes(deps: ExportRouteDeps): Hono {
     let folder: FolderRow | null = null;
     if (folderId) {
       folder = await folderInVault(vaultId, folderId);
+      // A folder the caller may not see in the tree is unknown to them: its
+      // name must not come back through the summary (same set as /api/folders).
+      if (folder && !(await listVisibleFolders(userId, vaultId)).some((f) => f.id === folder!.id)) folder = null;
       if (!folder) return { error: c.json({ error: "Unknown folder", code: "folder_not_found" }, 404) } as const;
     }
     const readable = await listReadableDocsInVault(userId, vaultId);
@@ -219,7 +239,7 @@ export function createExportRoutes(deps: ExportRouteDeps): Hono {
       timeZone: safeTimeZone(c.req.query("tz")),
       exporter: { userId: session.userId, name: await userName(session.userId) },
     };
-    return send(c, await exportFolder(pages, scope.name, opts));
+    return build(c, () => exportFolder(pages, scope.name, opts));
   });
 
   return routes;

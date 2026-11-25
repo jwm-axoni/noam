@@ -1,10 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { canReadAttachment } from "../permissions/http-gates.js";
-import { imagePaths, parsePage } from "./model.js";
-import { renderDocx } from "./docx.js";
-import { renderPdf } from "./pdf.js";
-import { relinkImages, stampMarkdown } from "./markdown.js";
+import { RenderHost } from "./renderHost.js";
 import { stampFor, type ExportStamp } from "./stamp.js";
 import { writeZip, type ZipFile } from "./zip.js";
 
@@ -30,6 +27,8 @@ export const EXPORT_MAX_PAGES = 500;
 export const EXPORT_MAX_IMAGE_BYTES = 200 * 1024 * 1024;
 /** Images a single page may embed. */
 export const EXPORT_MAX_IMAGES_PER_PAGE = 200;
+/** Attachment lookups (each a permission check) one export may make. */
+export const EXPORT_MAX_IMAGE_LOOKUPS = 2000;
 
 export interface ExportOptions {
   format: ExportFormat;
@@ -83,9 +82,33 @@ function withExt(relPath: string, ext: string): string {
   return parts.join("/");
 }
 
+function safePath(relPath: string): string {
+  return relPath.split("/").map(safeSegment).join("/");
+}
+
+/**
+ * Every entry name in one archive, case-insensitively unique. Pages claim
+ * theirs first, so an attachment can never take a page's name (an uploaded
+ * blob whose path is `Policies/Travel.md` must not replace the real page).
+ */
+class ArchiveNames {
+  private taken = new Set<string>();
+  claim(name: string): string {
+    let out = name;
+    for (let n = 2; this.taken.has(out.toLowerCase()); n++) {
+      const slash = name.lastIndexOf("/");
+      const dot = name.lastIndexOf(".");
+      out = dot > slash + 1 ? `${name.slice(0, dot)} (${n})${name.slice(dot)}` : `${name} (${n})`;
+    }
+    this.taken.add(out.toLowerCase());
+    return out;
+  }
+}
+
 /** Image budget shared by every page of one export. */
 class ImageBudget {
   used = 0;
+  lookups = 0;
   take(n: number): boolean {
     if (this.used + n > EXPORT_MAX_IMAGE_BYTES) return false;
     this.used += n;
@@ -102,44 +125,82 @@ async function loadImages(
 ): Promise<Map<string, Buffer>> {
   const out = new Map<string, Buffer>();
   for (const rel of relPaths.slice(0, EXPORT_MAX_IMAGES_PER_PAGE)) {
-    if (!(await canReadAttachment(userId, vaultId, rel, db))) continue;
-    const { rows } = await db.query<{ data: Buffer | null; size: string | null }>(
-      `SELECT data, size FROM blobs
+    if (budget.lookups >= EXPORT_MAX_IMAGE_LOOKUPS) break;
+    budget.lookups++;
+    // The cheap question first: a reference to nothing costs one indexed
+    // lookup, not a resolve of the caller's whole readable set.
+    const { rows } = await db.query<{ data: Buffer | null }>(
+      `SELECT data FROM blobs
         WHERE vault_id = $1 AND rel_path = $2 AND data IS NOT NULL
         ORDER BY created_at DESC LIMIT 1`,
       [vaultId, rel],
     );
     const data = rows[0]?.data;
-    if (!data || !budget.take(data.length)) continue;
+    if (!data) continue;
+    if (!(await canReadAttachment(userId, vaultId, rel, db))) continue;
+    if (!budget.take(data.length)) continue;
     out.set(rel, data);
   }
   return out;
 }
 
-/** Render one page; `zipped` says whether its attachments travel beside it. */
+interface Job {
+  opts: ExportOptions;
+  budget: ImageBudget;
+  host: RenderHost;
+  names: ArchiveNames;
+  /** Vault path of an attachment -> its entry name in the archive (Markdown). */
+  imageNames: Map<string, string>;
+  db: Queryable;
+}
+
+/**
+ * Render one page. For Markdown, `archivePath` is where the page sits in the
+ * archive; image links are rewritten to the entry names the attachments get.
+ */
 async function renderPage(
   page: ExportPage,
-  opts: ExportOptions,
-  budget: ImageBudget,
-  db: Queryable,
+  archivePath: string,
+  job: Job,
 ): Promise<{ data: Buffer; images: Map<string, Buffer> }> {
-  const blocks = parsePage(page.text);
+  const { opts } = job;
+  const parsed = await job.host.parse(page.text);
   const images = opts.images
-    ? await loadImages(opts.exporter.userId, page.vaultId, imagePaths(blocks), budget, db)
+    ? await loadImages(opts.exporter.userId, page.vaultId, parsed.images, job.budget, job.db)
     : new Map<string, Buffer>();
   const stamp: ExportStamp | null = opts.stamp
-    ? await stampFor(page.docId, page.text, opts.exporter, { timeZone: opts.timeZone, now: opts.now, db })
+    ? await stampFor(page.docId, page.text, opts.exporter, { timeZone: opts.timeZone, now: opts.now, db: job.db })
     : null;
-  const title = pageTitle(page.relPath);
-  switch (opts.format) {
-    case "md": {
-      const relinked = relinkImages(page.text, page.relPath, new Set(images.keys()));
-      return { data: Buffer.from(stampMarkdown(relinked, stamp), "utf8"), images };
+  const links: [string, string][] = [];
+  if (opts.format === "md") {
+    for (const rel of images.keys()) {
+      let name = job.imageNames.get(rel);
+      if (!name) {
+        name = job.names.claim(safePath(rel));
+        job.imageNames.set(rel, name);
+      }
+      links.push([rel, name]);
     }
-    case "docx":
-      return { data: await renderDocx({ title, blocks, stamp, images }), images };
-    case "pdf":
-      return { data: await renderPdf({ title, blocks, stamp, images }), images };
+  }
+  const data = await job.host.render({
+    format: opts.format,
+    title: pageTitle(page.relPath),
+    text: page.text,
+    blocks: parsed.blocks,
+    stamp,
+    images: opts.format === "md" ? [] : [...images],
+    archivePath,
+    links,
+  });
+  return { data, images };
+}
+
+async function withJob<T>(opts: ExportOptions, db: Queryable, run: (job: Job) => Promise<T>): Promise<T> {
+  const host = new RenderHost();
+  try {
+    return await run({ opts, budget: new ImageBudget(), host, names: new ArchiveNames(), imageNames: new Map(), db });
+  } finally {
+    host.close();
   }
 }
 
@@ -149,23 +210,25 @@ async function renderPage(
  * case is the single file.
  */
 export async function exportPage(page: ExportPage, opts: ExportOptions, db: Queryable = defaultPool): Promise<ExportFile> {
-  const budget = new ImageBudget();
-  const { data, images } = await renderPage(page, opts, budget, db);
-  const title = safeSegment(pageTitle(page.relPath));
-  if (opts.format === "md" && images.size > 0) {
-    // Inside the archive the page sits at its own vault path, so the image
-    // links `relinkImages` wrote resolve against the copies next to it.
-    const files: ZipFile[] = [{ name: withExt(page.relPath, "md"), data }];
-    for (const [rel, bytes] of images) files.push({ name: rel.split("/").map(safeSegment).join("/"), data: bytes });
-    return { filename: `${title}.zip`, contentType: ZIP_MIME, data: writeZip(files, opts.now) };
-  }
-  return { filename: `${title}.${opts.format}`, contentType: MIME[opts.format], data };
+  return withJob(opts, db, async (job) => {
+    const pagePath = job.names.claim(withExt(page.relPath, "md"));
+    const { data, images } = await renderPage(page, pagePath, job);
+    const title = safeSegment(pageTitle(page.relPath));
+    if (opts.format === "md" && images.size > 0) {
+      // Inside the archive the page sits at its own vault path, so the image
+      // links written for it resolve against the copies next to it.
+      const files: ZipFile[] = [{ name: pagePath, data }];
+      for (const [rel, bytes] of images) files.push({ name: job.imageNames.get(rel)!, data: bytes });
+      return { filename: `${title}.zip`, contentType: ZIP_MIME, data: writeZip(files, opts.now) };
+    }
+    return { filename: `${title}.${opts.format}`, contentType: MIME[opts.format], data };
+  });
 }
 
 /**
  * Several pages (a folder or a whole vault) as one .zip that keeps the
- * pages' vault paths. Markdown
- * images are copied once each, at their vault paths.
+ * pages' vault paths. Markdown images are copied once each, at their vault
+ * paths, under names no page holds.
  */
 export async function exportFolder(
   pages: ExportPage[],
@@ -173,32 +236,31 @@ export async function exportFolder(
   opts: ExportOptions,
   db: Queryable = defaultPool,
 ): Promise<ExportFile> {
-  const budget = new ImageBudget();
-  // Every file keeps its full vault path inside the archive, images
-  // included, so the relative image links written per page still resolve
-  // (an image under a root `attachments/` folder sits outside the exported
-  // folder, and stripping a prefix from one side only would break them).
-  const files: ZipFile[] = [];
-  const copied = new Set<string>();
-  const taken = new Set<string>();
-  for (const page of [...pages].sort((a, b) => a.relPath.localeCompare(b.relPath))) {
-    const { data, images } = await renderPage(page, opts, budget, db);
-    let name = withExt(page.relPath, opts.format);
+  return withJob(opts, db, async (job) => {
+    // Every file keeps its full vault path inside the archive, images
+    // included, so the relative image links written per page still resolve
+    // (an image under a root `attachments/` folder sits outside the exported
+    // folder, and stripping a prefix from one side only would break them).
+    const sorted = [...pages].sort((a, b) => a.relPath.localeCompare(b.relPath));
     // Two notes can differ only by case or by characters safeSegment folds.
-    for (let n = 2; taken.has(name.toLowerCase()); n++) name = name.replace(/(\.[a-z]+)$/i, ` (${n})$1`);
-    taken.add(name.toLowerCase());
-    files.push({ name, data });
-    if (opts.format === "md") {
-      for (const [rel, bytes] of images) {
-        if (copied.has(rel)) continue;
-        copied.add(rel);
-        files.push({ name: rel.split("/").map(safeSegment).join("/"), data: bytes });
+    const pageNames = sorted.map((p) => job.names.claim(withExt(p.relPath, opts.format)));
+    const files: ZipFile[] = [];
+    const copied = new Set<string>();
+    for (let i = 0; i < sorted.length; i++) {
+      const { data, images } = await renderPage(sorted[i], pageNames[i], job);
+      files.push({ name: pageNames[i], data });
+      if (opts.format === "md") {
+        for (const [rel, bytes] of images) {
+          if (copied.has(rel)) continue;
+          copied.add(rel);
+          files.push({ name: job.imageNames.get(rel)!, data: bytes });
+        }
       }
     }
-  }
-  return {
-    filename: `${safeSegment(archiveName)}.zip`,
-    contentType: ZIP_MIME,
-    data: writeZip(files, opts.now),
-  };
+    return {
+      filename: `${safeSegment(archiveName)}.zip`,
+      contentType: ZIP_MIME,
+      data: writeZip(files, opts.now),
+    };
+  });
 }

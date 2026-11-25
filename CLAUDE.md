@@ -797,7 +797,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
 - `export/` + `http/routes/export.ts` — **page and folder export** (server only; the web Export window
   is its client). `GET /api/notes/:docId/export?format=md|docx|pdf&images=1&stamp=1&tz=`,
   `GET /api/vaults/:vaultId/export?format=…&folderId=` (no folderId = the whole vault) and
-  `GET …/export/summary?folderId=` (`{ name, folderId, pages, maxPages }`). Who may export is who may read:
+  `GET …/export/summary?folderId=` (`{ name, folderId, pages, maxPages }`; a folder outside the caller's
+  `listVisibleFolders` is 404 like an unknown one, name included). Who may export is who may read:
   `effectivePermission` for a page, `listReadableDocsInVault` for a folder (personal spaces, item-Private and
   deleted notes never enter an archive), then `egressCheck` destination `export` (managed content: owner/admin
   only, audited); a folder that reaches a managed page a member may not export is refused WHOLE, never thinned.
@@ -808,10 +809,19 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `docx` (real Heading styles, native lists, tables, embedded PNG/JPEG/GIF); PDF is `pdfkit` on built-in
   Helvetica, so text is folded to Windows-1252 (`toWinAnsi`; known gap: non-Latin scripts need Word or
   Markdown). Every file carries the **stamp** (`stamp.ts`: Approved when the live text is the approved text,
-  Needs review when the sweep says overdue/stale/unapproved, Draft when edited since an approval, Reviewed after
-  a "Still accurate", else Not verified, plus "Exported from Noam on <date> by <name>") at the top and in every
-  Word/PDF footer with page numbers. Folder zips keep full vault paths (`zip.ts`, a dependency-free writer).
-  Caps: 500 pages, 200 MB of images per export, 200 images per page. Content that never reached the server is
+  Needs review when the sweep says overdue/stale/unapproved, Reviewed when a "Still accurate" is newer than any
+  approval, Draft when edited since an approval, else Not verified; names are folded to one line, plus "Exported from Noam on <date> by <name>") at the top and in every
+  Word/PDF footer with page numbers. Folder zips keep full vault paths (`zip.ts`, a dependency-free writer);
+  pages claim their entry names FIRST and attachments get the next free name (`ArchiveNames`), so a blob whose
+  uploader-chosen path is `HR/Leave.md` lands as `HR/Leave (2).md`, never over the page, and Markdown links
+  (inline and reference-style) follow the entry name actually written. **All parsing and rendering runs in a
+  worker thread** (`renderHost.ts` + `render-worker.ts`, one per export, 768 MB heap) under ONE deadline,
+  `EXPORT_RENDER_TIMEOUT_MS` (60 s), because `marked` and pdfkit are super-linear on some inputs (60 KB of
+  unmatched `*` took ~40 s): past it, or if the worker dies, the worker is terminated and the route answers 422
+  `export_too_complex` / `export_failed`, so the event loop never waits on it. PDF draws no image over
+  `PDF_MAX_IMAGE_PIXELS` (4096²; pdfkit inflates PNGs) and a corrupt one becomes its placeholder.
+  Caps: 500 pages, 200 MB of images per export, 200 images per page, 2000 attachment lookups per export (the
+  blob row is looked up before the permission check). Content that never reached the server is
   409 `content_not_on_server` for a page and skipped in a folder. Proofs: `tests/export.test.ts`,
   `tests/export-units.test.ts`.
 - `factory/` + `http/routes/factories.ts` — **factories** (migration 034): a repeatable server-side job
@@ -1184,7 +1194,7 @@ or sweeps pending publications) · `FACTORY_LEASE_SECONDS` (120) · `FACTORY_POL
 agent presence UI is picked) ·
 `FRESHNESS_SWEEP_MINUTES` (60; 0 = off) ·
 `ASK_ANTHROPIC_API_KEY` (optional; unset ⇒ the web Ask is off, 503) · `ASK_MODEL` (`claude-sonnet-5-5`) ·
-`ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
+`ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000) · `EXPORT_RENDER_TIMEOUT_MS` (60000) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
 `SOURCES_ALLOW_PRIVATE_NETWORKS` (off) · `SOURCES_UPLOAD_MAX_MB` (50) · `SOURCES_MAX_ITEMS` (5000) ·
 `SOURCES_SECRET_KEY` (optional; else `JWT_SECRET`) · `SOURCES_EXPORT_MAX_UNZIPPED_MB` (100) ·
 `SOURCES_EXPORT_MAX_ENTRIES` (20000).

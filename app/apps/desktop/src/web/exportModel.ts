@@ -105,6 +105,8 @@ export function exportError(error: unknown): string {
     if (body.error === "egress_blocked") return "This is in a managed space. Only an owner or admin can export it.";
     if (body.code === "export_too_large") return "That folder is too big to export in one go (500 pages at most).";
     if (body.code === "nothing_to_export") return "There's nothing in that folder you can export.";
+    if (body.code === "export_too_complex") return "This is too large or complex to export in one go. Try Markdown, or export fewer pages.";
+    if (body.code === "export_failed") return "This couldn't be built as that format. Try Markdown instead.";
     if (body.code === "content_not_on_server") return "This page hasn't finished syncing yet. Try again in a moment.";
     if (error.status === 403) return "You don't have access to export this.";
     if (error.status === 404) return "This page or folder no longer exists.";
