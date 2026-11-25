@@ -437,6 +437,9 @@ function yamlString(raw: string): string | null {
   return parsed && typeof parsed.value === "string" ? parsed.value : null;
 }
 
+/** An unquoted list item that YAML reads as a mapping: a `key:` followed by a space or the end. */
+const YAML_MAPPING_ITEM = /^[^"'[{][^:]*?\s*:(?:\s|$)/;
+
 /**
  * The raw frontmatter `tags` key read like the desktop's Rust
  * `frontmatter_tags`: each string member of a list, or one string split on
@@ -454,6 +457,7 @@ export function frontmatterTags(markdown: string): string[] {
     if (tag !== "") out.add(tag);
   };
   for (const raw of entry.values) {
+    if (entry.list && YAML_MAPPING_ITEM.test(stripComment(raw).trim())) continue;
     const text = yamlString(raw);
     if (text === null) continue;
     if (entry.list) push(text);

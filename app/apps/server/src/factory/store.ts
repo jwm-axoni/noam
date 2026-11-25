@@ -34,7 +34,7 @@ export type RequestStatus =
   | "rejected"
   | "failed"
   | "cancelled";
-export type SubmitVia = "ui" | "mcp" | "api";
+export type SubmitVia = "ui" | "mcp" | "api" | "trigger";
 
 export interface FactoryRow extends FactoryAccessRow {
   name: string;
@@ -63,6 +63,10 @@ export interface RequestRow {
   submitted_via: SubmitVia;
   inputs: Record<string, string>;
   idempotency_key: string | null;
+  /** The trigger that submitted it (submitted_via = 'trigger'), else null. */
+  trigger_id: string | null;
+  /** The note a note trigger fired for (a read GATE, see requestView), else null. */
+  trigger_doc_id: string | null;
   status: RequestStatus;
   recipe_version: number | null;
   attempt_count: number;
@@ -352,6 +356,10 @@ export async function submitRequest(input: {
   via: SubmitVia;
   inputs: unknown;
   idempotencyKey?: string | null;
+  /** Set only by src/factory/triggers.ts (with via = 'trigger'). */
+  triggerId?: string | null;
+  /** The note a note trigger fired for (with via = 'trigger'). */
+  triggerDocId?: string | null;
 }): Promise<{ request: RequestRow; created: boolean }> {
   const inputs = normalizeInputs(input.inputs);
   const key = input.idempotencyKey ?? null;
@@ -363,11 +371,22 @@ export async function submitRequest(input: {
   }
   const { rows } = await pool.query<RequestRow>(
     `INSERT INTO factory_requests
-       (id, factory_id, submitted_by, submitted_via, inputs, idempotency_key, max_attempts)
-     VALUES ($1, $2, $3, $4, $5, $6, $7)
+       (id, factory_id, submitted_by, submitted_via, inputs, idempotency_key, max_attempts, trigger_id,
+        trigger_doc_id)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT (factory_id, submitted_by, idempotency_key) DO NOTHING
      RETURNING *`,
-    [randomUUID(), input.factory.id, input.userId, input.via, JSON.stringify(inputs), key, config.factoryMaxAttempts],
+    [
+      randomUUID(),
+      input.factory.id,
+      input.userId,
+      input.via,
+      JSON.stringify(inputs),
+      key,
+      config.factoryMaxAttempts,
+      input.triggerId ?? null,
+      input.triggerDocId ?? null,
+    ],
   );
   if (rows[0]) return { request: rows[0], created: true };
   const { rows: existing } = await pool.query<RequestRow>(
@@ -463,15 +482,34 @@ export function recipeView(r: RecipeRow) {
   };
 }
 
-export function requestView(r: RequestRow) {
+/** The inputs a note trigger fills in from the note (reserved: fixed inputs may not use them). */
+export const EVENT_INPUT_KEYS = ["docId", "title", "reasons"] as const;
+
+/**
+ * A request as a viewer sees it. A request a NOTE trigger made carries the
+ * note's id, title and freshness reasons in its inputs (and the id in its
+ * idempotency key); those are shown only when the caller has checked that
+ * the viewer can read that note (`triggerDocVisible`). Otherwise — the
+ * default, so a forgotten check fails closed — the event-derived inputs and
+ * the key are withheld and `inputsRedacted` is true.
+ */
+export function requestView(r: RequestRow, opts: { triggerDocVisible?: boolean } = {}) {
+  const redact = r.trigger_doc_id != null && opts.triggerDocVisible !== true;
+  let inputs = r.inputs;
+  if (redact) {
+    inputs = { ...r.inputs };
+    for (const k of EVENT_INPUT_KEYS) delete inputs[k];
+  }
   return {
     id: r.id,
     factoryId: r.factory_id,
     status: r.status,
     submittedBy: r.submitted_by,
     submittedVia: r.submitted_via,
-    inputs: r.inputs,
-    idempotencyKey: r.idempotency_key,
+    inputs,
+    inputsRedacted: redact,
+    idempotencyKey: redact ? null : r.idempotency_key,
+    triggerId: r.trigger_id ?? null,
     recipeVersion: r.recipe_version,
     attemptCount: r.attempt_count,
     maxAttempts: r.max_attempts,
@@ -513,7 +551,19 @@ function attemptView(a: AttemptRow) {
   };
 }
 
-export async function listRequests(factoryId: string, limit = 50) {
+/** Can the viewer read the note a note trigger fired for? (true when there is none) */
+export async function triggerDocVisible(
+  r: Pick<RequestRow, "trigger_doc_id">,
+  docPermission: (docId: string) => Promise<Permission>,
+): Promise<boolean> {
+  return r.trigger_doc_id == null || (await docPermission(r.trigger_doc_id)) !== "none";
+}
+
+export async function listRequests(
+  factoryId: string,
+  limit: number,
+  docPermission: (docId: string) => Promise<Permission>,
+) {
   const { rows } = await pool.query<RequestRow>(
     "SELECT * FROM factory_requests WHERE factory_id = $1 ORDER BY created_at DESC, id DESC LIMIT $2",
     [factoryId, Math.min(Math.max(limit, 1), 200)],
@@ -523,10 +573,14 @@ export async function listRequests(factoryId: string, limit = 50) {
     "SELECT * FROM factory_attempts WHERE request_id = ANY($1::text[]) ORDER BY attempt_number ASC",
     [rows.map((r) => r.id)],
   );
-  return rows.map((r) => ({
-    ...requestView(r),
-    attempts: attempts.filter((a) => a.request_id === r.id).map(attemptView),
-  }));
+  const out = [];
+  for (const r of rows) {
+    out.push({
+      ...requestView(r, { triggerDocVisible: await triggerDocVisible(r, docPermission) }),
+      attempts: attempts.filter((a) => a.request_id === r.id).map(attemptView),
+    });
+  }
+  return out;
 }
 
 interface SourceRow {
@@ -601,7 +655,8 @@ export async function requestTrace(
       sourceRows.filter((s) => s.attempt_id === draft.attempt_id).map((s) => s.doc_id),
     );
     draftReadable = ids !== null;
-    for (const id of ids ?? []) {
+    // A note trigger's note is behind the draft too (its title can be in it).
+    for (const id of ids === null ? [] : withTriggerDoc(ids, request.trigger_doc_id)) {
       if (!(await visible(id))) {
         draftReadable = false;
         break;
@@ -610,7 +665,9 @@ export async function requestTrace(
   }
 
   return {
-    request: requestView(request),
+    request: requestView(request, {
+      triggerDocVisible: request.trigger_doc_id == null || (await visible(request.trigger_doc_id)),
+    }),
     attempts: attempts.map((a) => ({ ...attemptView(a), sources: bySource.get(a.id) ?? [] })),
     sources: traced ? bySource.get(traced.id) ?? [] : [],
     draft: draft
@@ -719,6 +776,11 @@ async function readTraceSnapshot(requestId: string) {
  * visible than it recorded. `null` means "treat what was built from them as
  * restricted". Zero ids is only returned when the attempt RECORDED zero.
  */
+/** `ids` plus the note a note trigger fired for: the every-source gates cover it too. */
+export function withTriggerDoc(ids: string[], triggerDocId: string | null | undefined): string[] {
+  return triggerDocId ? [...ids, triggerDocId] : ids;
+}
+
 export function sourceIdsIfComplete(sourceCount: number | null, ids: string[]): string[] | null {
   if (sourceCount === null || sourceCount !== ids.length) return null;
   return ids;
@@ -738,9 +800,11 @@ export async function attemptSources(
 }> {
   const { rows } = await db.query<{
     source_count: number | null;
+    trigger_doc_id: string | null;
     sources: Array<{ doc_id: string; revision: string; approval_status: string }>;
   }>(
     `SELECT a.source_count,
+            (SELECT r.trigger_doc_id FROM factory_requests r WHERE r.id = a.request_id) AS trigger_doc_id,
             COALESCE(
               (SELECT json_agg(json_build_object('doc_id', s.doc_id, 'revision', s.revision,
                                                  'approval_status', s.approval_status)
@@ -752,7 +816,10 @@ export async function attemptSources(
   );
   const r = rows[0];
   if (!r) return { ids: null, rows: [] };
-  return { ids: sourceIdsIfComplete(r.source_count, r.sources.map((s) => s.doc_id)), rows: r.sources };
+  const ids = sourceIdsIfComplete(r.source_count, r.sources.map((s) => s.doc_id));
+  // `ids` is what every-source gates check, so a note trigger's note joins it;
+  // `rows` stays the attempt's own reads (the receipt's frozen trace).
+  return { ids: ids === null ? null : withTriggerDoc(ids, r.trigger_doc_id), rows: r.sources };
 }
 
 /**

@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
+import { fireNoteStaleTriggersForOrg } from "../factory/triggers.js";
 
 /**
  * The freshness sweep: evaluates every live note of an org against its
@@ -37,6 +38,13 @@ type Queryable = Pick<pg.Pool, "query">;
 export interface SweepOptions {
   /** Evaluate as of this instant (default: the database's now()). */
   now?: Date;
+  /**
+   * After the sweep commits, fire the org's `note_stale` factory triggers and
+   * wait for them (default false). Only the interval tick sets it: the HTTP
+   * paths that sweep (approvals, reviews, governance PUT/sweep) never run
+   * triggers inline, and the trigger tick picks their results up.
+   */
+  fireTriggers?: boolean;
   /** Only these notes (e.g. right after a review). Default: every live note. */
   docIds?: string[];
 }
@@ -210,11 +218,33 @@ SELECT state, count(*)::int AS n FROM upserted GROUP BY state
 /** Lock-key namespace for per-org sweeps (two-int4 advisory keys). */
 const ORG_LOCK_CLASS = 0x6e6f6631; // "nof1"
 
-/** Sweep one org. Serialised per org with a transaction-scoped advisory lock. */
+/**
+ * Sweep one org. Serialised per org with a transaction-scoped advisory lock.
+ * With `fireTriggers` (the interval tick), after the sweep COMMITS and its
+ * connection is released, the org's `note_stale` factory triggers fire
+ * (src/factory/triggers.ts); a trigger failure is logged and never fails the
+ * sweep.
+ */
 export async function sweepOrg(
   orgId: string,
   opts: SweepOptions = {},
   db: pg.Pool = defaultPool,
+): Promise<SweepSummary> {
+  const summary = await sweepOrgCommitted(orgId, opts, db);
+  if (opts.fireTriggers) {
+    try {
+      await fireNoteStaleTriggersForOrg(orgId);
+    } catch (err) {
+      console.error(`[freshness] note_stale triggers for org ${orgId} failed:`, err);
+    }
+  }
+  return summary;
+}
+
+async function sweepOrgCommitted(
+  orgId: string,
+  opts: SweepOptions,
+  db: pg.Pool,
 ): Promise<SweepSummary> {
   const client = await db.connect();
   try {
@@ -292,7 +322,7 @@ export async function runSweepTick(db: pg.Pool = defaultPool, opts: { now?: Date
     const out: SweepSummary[] = [];
     for (const o of orgs) {
       try {
-        out.push(await sweepOrg(o.org_id, { now: opts.now }, db));
+        out.push(await sweepOrg(o.org_id, { now: opts.now, fireTriggers: true }, db));
       } catch (err) {
         console.error(`[freshness] sweep of org ${o.org_id} failed:`, err);
       }

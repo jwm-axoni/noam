@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseKnowledgeCatalog, parseKnowledgeMarkdown } from "../src/knowledge/markdown.js";
+import { frontmatterTags, parseKnowledgeCatalog, parseKnowledgeMarkdown } from "../src/knowledge/markdown.js";
 
 const catalogNote = `---
 noam_kind: knowledge-schema
@@ -154,5 +154,18 @@ noam_relationships:
     expect(projection.relationships).toEqual([
       { relationshipId: "owner", targetDocumentId: "target-ok", order: 3 },
     ]);
+  });
+});
+
+describe("frontmatterTags list items", () => {
+  it.each([
+    ["tags:\n- name: alpha\n- beta", ["beta"]],
+    ["tags:\n  - name: alpha\n  - beta", ["beta"]],
+    ['tags:\n- "name: alpha"', ["name: alpha"]],
+    ["tags:\n- a:b", ["a:b"]],
+    ["tags:\n- alpha\n- beta", ["alpha", "beta"]],
+    ["tags:\n- 1\n- true\n- null\n- x", ["x"]],
+  ])("%j", (body, expected) => {
+    expect(frontmatterTags(`---\n${body}\n---\n`)).toEqual(expected);
   });
 });
