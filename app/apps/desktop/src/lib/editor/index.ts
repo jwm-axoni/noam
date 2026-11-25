@@ -27,7 +27,9 @@ import { formattingKeymap } from "./formatting";
 import { frontmatterDecorations } from "./frontmatter";
 import { indentGuides } from "./indentGuides";
 import { listKeymap } from "./lists";
-import { livePreview } from "./livePreview";
+import { livePreview, type AssetInfo } from "./livePreview";
+import { blockMoveKeymap, pageEditorPresentation, pageHost } from "./pageEditor";
+import type { RelatedSource } from "./relatedRecords";
 import { noteHeader, type NoteHeaderOptions } from "./noteHeader";
 import { ofmDecorations, ofmMarkdown, tagCompletions, type TagSuggestion } from "./ofm";
 import { smartPaste, type SaveAttachment } from "./paste";
@@ -67,6 +69,13 @@ export interface CreateEditorOptions {
    * `src` to embed. Omitted → image paste/drop falls back to default handling.
    */
   saveAttachment?: SaveAttachment;
+  /**
+   * Resolve a `noam-related` view's rows for THIS viewer (S2b). Omitted → the
+   * view renders a neutral "open in Noam" line.
+   */
+  related?: RelatedSource;
+  /** What the host knows about an attachment (a file card's size). */
+  assetInfo?: AssetInfo;
   /**
    * When true, a Yjs `y-codemirror.next` binding (passed via extraExtensions)
    * owns change propagation and undo history, so we drop CM6's local
@@ -145,7 +154,7 @@ export function presentationExtensions(
   mode: ViewMode,
   opts: Pick<
     CreateEditorOptions,
-    "getTitles" | "onNavigate" | "onOpenLink" | "resolveAsset"
+    "getTitles" | "onNavigate" | "onOpenLink" | "resolveAsset" | "related" | "assetInfo"
   >,
 ): Extension[] {
   const live = mode !== "source";
@@ -163,7 +172,12 @@ export function presentationExtensions(
             resolveAsset: opts.resolveAsset,
             onNavigate: opts.onNavigate,
             onOpenLink: opts.onOpenLink,
+            related: opts.related,
+            assetInfo: opts.assetInfo,
           }),
+          // S2b page editor: hidden `^id` anchors + gutter handles. Live only:
+          // Source shows the anchors, Reading has nothing to move.
+          pageEditorPresentation,
           tableAtomicRanges,
           checkboxes,
           codeFenceFlair,
@@ -215,6 +229,8 @@ export function baseExtensions(opts: CreateEditorOptions): Extension[] {
     //   Mod-l          task toggle        Tab/Shift-Tab list indent
     // (Enter is lang-markdown's, at `Prec.high` — see lists.ts.)
     formattingKeymap(),
+    // Mod-Shift-Alt-↑/↓  move the caret's block (a heading: its section).
+    blockMoveKeymap,
     listKeymap(),
     taskKeymap(),
     keymap.of(keys),
@@ -272,6 +288,8 @@ export function baseExtensions(opts: CreateEditorOptions): Extension[] {
       : presentationExtensions(mode, opts)),
     // Paste a URL over a selection → link; paste/drop an image → attachment.
     smartPaste(opts.saveAttachment),
+    // The insert menu's Image / File reuse the same attachment save.
+    pageHost.of({ saveAttachment: opts.saveAttachment }),
     editorTheme,
     ...(opts.lineNumbers
       ? [opts.lineNumbers.compartment.of(lineNumberExtension(opts.lineNumbers.on))]

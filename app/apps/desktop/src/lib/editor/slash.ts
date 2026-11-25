@@ -18,6 +18,8 @@ import type {
 } from "@codemirror/autocomplete";
 import { EditorSelection } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
+import { INSERT_ITEMS } from "./insertMenu";
+import { applyInsert } from "./pageEditor";
 
 /** Build an `apply` that replaces the trigger with `insert`, caret at `caret`
  *  (offset from the insert start) or selecting [selFrom, selTo). */
@@ -146,10 +148,24 @@ function applyWorkflow(
   };
 }
 
+/** The page editor's six block kinds (S2b), first, under "Insert block". */
+const INSERT_SECTION = { name: "Insert block", rank: 0 };
+const MORE_SECTION = { name: "More", rank: 1 };
+
+const INSERT_COMPLETIONS: Completion[] = INSERT_ITEMS.map((item) => ({
+  label: `/${item.label}`,
+  displayLabel: item.label,
+  detail: item.hint || undefined,
+  type: `noam-insert-${item.kind}`,
+  section: INSERT_SECTION,
+  apply: (view: EditorView, _c: Completion, from: number, to: number) => applyInsert(view, item.kind, from, to),
+}));
+
 const COMPLETIONS: Completion[] = BLOCKS.map((b) => ({
   label: `/${b.label}`,
   detail: b.detail,
   type: "keyword",
+  section: MORE_SECTION,
   apply: applyBlock(b.insert, b.caret, b.selTo),
 }));
 
@@ -167,13 +183,19 @@ export function slashCompletions(context: CompletionContext): CompletionResult |
   if (before.from === before.to && !context.explicit) return null;
 
   const typed = before.text.slice(1).toLowerCase();
-  const options = COMPLETIONS.filter((_, i) => {
+  const inserts = INSERT_COMPLETIONS.filter((_, i) => {
+    if (!typed) return true;
+    const item = INSERT_ITEMS[i];
+    return item.label.toLowerCase().includes(typed) || item.keywords.includes(typed);
+  });
+  const blocks = COMPLETIONS.filter((_, i) => {
     if (!typed) return true;
     const b = BLOCKS[i];
     return (
       b.label.toLowerCase().includes(typed) || b.keywords.includes(typed)
     );
   });
+  const options = [...inserts, ...blocks];
 
   // Workflows are built per call: the registry re-scans whenever a `.md`
   // changes, so a cached list would offer a command the vault no longer has.
@@ -184,6 +206,7 @@ export function slashCompletions(context: CompletionContext): CompletionResult |
       label: `/${item.name}`,
       detail: item.description ?? "Workflow",
       type: "function",
+      section: MORE_SECTION,
       apply: applyWorkflow(item),
     });
   }

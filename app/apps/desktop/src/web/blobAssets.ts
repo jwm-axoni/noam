@@ -109,6 +109,8 @@ export const BLOB_RELIST_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as con
  */
 export class WebAssetIndex {
   private index: Map<string, string> | null = null;
+  /** Byte size per readable blob path (a file card's "19 KB"). */
+  private sizes = new Map<string, number>();
   private readonly misses = new Set<string>();
   /** Misses the current backoff run is waiting on; a new one restarts it. */
   private readonly retrying = new Set<string>();
@@ -139,6 +141,18 @@ export class WebAssetIndex {
     return assetSrc(resolution);
   }
 
+  /**
+   * What a file card may say about an embed: its size, only for a blob this
+   * person may read (the same list `resolve` uses), else null.
+   */
+  info(documentPath: string, source: string): { size: number } | null {
+    const resolution = resolveWebAsset({ index: this.index, documentPath, source });
+    if (resolution.kind !== "url") return null;
+    const reference = resolveVaultReference({ documentPath, source });
+    const size = reference ? this.sizes.get(reference.path) : undefined;
+    return size === undefined ? null : { size };
+  }
+
   /** Fetch the list (again). Resolves once it has answered or failed. */
   load(): Promise<void> {
     if (this.destroyed) return Promise.resolve();
@@ -149,6 +163,12 @@ export class WebAssetIndex {
           if (this.destroyed) return;
           const firstLoad = this.index === null;
           const next = indexBlobs(blobs);
+          this.sizes = new Map(
+            blobs.flatMap((b) => {
+              const p = b.relPath?.replace(/^\/+/, "");
+              return p && next.get(p) === b.id ? [[p, b.size] as const] : [];
+            }),
+          );
           const found = [...this.misses].some((p) => next.has(p));
           this.index = next;
           for (const p of [...this.misses]) if (next.has(p)) this.misses.delete(p);

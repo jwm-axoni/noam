@@ -272,6 +272,29 @@ Numbered separately from the build phases above. Spec: `docs/specs/07-participan
   user-token sunset with a migrate action. Vault Settings → MCP mints, migrates, rotates and renews.
 - [ ] Local stdio MCP server and setup wizard (ADR 0002); the two-agent live negative control.
 
+### Page editor (S2b) ✔
+- [x] **Hidden block anchors**: live preview hides each block's `^id` at LINE scope (shown while the caret is
+  on that line; Source mode shows all). A list item's `^t-…` is the item's and is never touched.
+- [x] **Block handles**: hovering a block shows a grip and "+". Dragging the grip reorders whole blocks (a
+  heading carries its section) as ONE editor transaction, so it is one Yjs undo step, merges with a
+  teammate's concurrent edit and keeps every `^id` byte for byte (`lib/editor/pageBlocks.ts`). Clicking the
+  grip selects the block; Esc cancels a drag. Keyboard: **Ctrl/Cmd+Shift+Alt+ArrowUp / ArrowDown** moves the
+  caret's block up / down one (a heading swaps with its sibling section).
+- [x] **Insert menu**: "/" at the start of a line or the "+" opens Insert block — Text, Heading, List, Image,
+  File, Related records view — each writing plain Markdown; Image and File upload through the same attachment
+  path a paste uses.
+- [x] **File cards**: a line that is only a link to an attachment (`[Name](/attachments/x.pdf)`) renders as a
+  card (name, type, size when known, Open) — only when the viewer can load that blob; otherwise it stays the
+  link text. A `![[note]]` embed the viewer cannot read shows "Embedded note unavailable".
+- [x] **Related records view**: a ```` ```noam-related ```` fence (`relation: governs`, optional `columns:`)
+  renders the notes this note points at through that typed relationship (title, up to two properties, last
+  update, approval status), resolved per viewer and never written back. Web: `GET
+  /api/vaults/:vaultId/notes/:docId/related` (an unreadable target is absent: no row, no count). Desktop: the
+  local index plus the approval API. The rows refetch when the note's own relationships change, when the note list
+  changes, and on window focus.
+- [x] **Phone** (< 700 px): no hover gutter; a tap shows the block's handle and outline, and "+" opens an
+  Insert below sheet.
+
 ### Phase 4: Polish / upgrades _(deferred)_ ⬜
 - [ ] Structural rich-text CRDT (y-prosemirror / `Y.XmlFragment`) for full WYSIWYG.
 - [ ] Vector / hybrid search (Orama) for semantic + AI retrieval.
