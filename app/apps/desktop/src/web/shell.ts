@@ -36,6 +36,32 @@ export function untitledPath(existing: readonly string[]): string {
 }
 
 /**
+ * Create a new, empty note at the vault root under a free `Untitled` name.
+ * `POST /api/notes` deliberately ADOPTS a live note already at the path (it
+ * returns that note's id), so a name another client took after this tab
+ * loaded its tree would hand back someone else's note. We send our own doc id
+ * and treat any other id in the response as "that name is taken": add it to
+ * the taken set and try the next name. Gives up after `attempts` collisions.
+ */
+export async function createUntitledNote(
+  create: (relPath: string, docId: string) => Promise<{ docId?: string; doc_id?: string; id?: string }>,
+  existing: readonly string[],
+  newId: () => string,
+  attempts = 5,
+): Promise<string> {
+  const taken = [...existing];
+  for (let i = 0; i < attempts; i++) {
+    const relPath = untitledPath(taken);
+    const docId = newId();
+    const created = await create(relPath, docId);
+    const returned = created.docId ?? created.doc_id ?? created.id;
+    if (returned === docId) return docId;
+    taken.push(relPath);
+  }
+  throw new Error("every Untitled name was taken; try again");
+}
+
+/**
  * Jump-to-note matches over the loaded tree: every word of the query must
  * appear in the note's name or path. A name that starts with the query ranks
  * first, then a name that contains it, then a path match; ties keep the

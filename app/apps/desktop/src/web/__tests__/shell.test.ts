@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   breadcrumbFor,
+  createUntitledNote,
   isSearchShortcut,
   matchNotes,
   searchShortcutLabel,
@@ -79,5 +80,41 @@ describe("search shortcut", () => {
     expect(isSearchShortcut({ ...base, ctrlKey: false, metaKey: true, key: "K" })).toBe(true);
     expect(isSearchShortcut({ ...base, shiftKey: true })).toBe(false);
     expect(isSearchShortcut({ ...base, ctrlKey: false })).toBe(false);
+  });
+});
+
+describe("createUntitledNote", () => {
+  it("keeps the first name when the server creates our id", async () => {
+    const calls: string[] = [];
+    let n = 0;
+    const id = await createUntitledNote(
+      async (relPath, docId) => (calls.push(relPath), { docId }),
+      [],
+      () => `id-${++n}`,
+    );
+    expect(id).toBe("id-1");
+    expect(calls).toEqual(["Untitled.md"]);
+  });
+
+  it("moves on to the next name when the server adopts someone else's note at that path", async () => {
+    const calls: string[] = [];
+    let n = 0;
+    const id = await createUntitledNote(
+      async (relPath, docId) => {
+        calls.push(relPath);
+        // Another client created Untitled.md after this tab loaded its tree.
+        return relPath === "Untitled.md" ? { docId: "someone-elses-note" } : { docId };
+      },
+      [],
+      () => `id-${++n}`,
+    );
+    expect(id).toBe("id-2");
+    expect(calls).toEqual(["Untitled.md", "Untitled 2.md"]);
+  });
+
+  it("gives up instead of opening an adopted note", async () => {
+    await expect(
+      createUntitledNote(async () => ({ docId: "taken" }), [], () => "mine", 3),
+    ).rejects.toThrow(/taken/);
   });
 });

@@ -12,7 +12,7 @@ import { useStore } from "../store";
 import { canManageVault, DRAWER_TABS, drawerReducer, drawerTabNeedsNote, escClosesDrawer, type DrawerTab } from "./drawer";
 import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./NoteDrawer";
 import { NoteTopBar, QuickOpen, SidebarTop, ICON, type MenuItem } from "./WebChrome";
-import { isSearchShortcut, untitledPath } from "./shell";
+import { isSearchShortcut, createUntitledNote } from "./shell";
 import { readPropertiesMode, writePropertiesMode } from "../lib/prefs";
 import type { PropertiesMode } from "../lib/editor/frontmatter";
 import { toast } from "../lib/toast";
@@ -412,8 +412,11 @@ function WebWorkspace({
     if (creating) return;
     setCreating(true);
     try {
-      const created = await api.createNote({ vaultId: vault.id, relPath: untitledPath(notes.map((n) => n.path)), folderId: null });
-      const docId = created.docId ?? created.doc_id ?? created.id;
+      const docId = await createUntitledNote(
+        (relPath, id) => api.createNote({ vaultId: vault.id, relPath, folderId: null, docId: id }),
+        notes.map((n) => n.path),
+        () => crypto.randomUUID(),
+      );
       await reloadTree(vault);
       openNote(docId);
     } catch (e) {
