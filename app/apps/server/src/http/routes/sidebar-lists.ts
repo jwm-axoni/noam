@@ -290,6 +290,17 @@ function optionalParam(c: Context, name: string): string | undefined | null {
   return v.length > MAX_PARAM || v.includes("\u0000") ? null : v;
 }
 
+export type ListApproval = "approved" | "draft" | "none";
+
+/**
+ * A list item's approval: none without an approval row, approved when the live
+ * revision equals the approved one, else draft (an unknown live revision is a
+ * draft). Shared with `/search`, so both lists say the same thing.
+ */
+export function approvalState(approvalRevision: string | null, liveRevision: string | null): ListApproval {
+  return approvalRevision === null ? "none" : liveRevision === approvalRevision ? "approved" : "draft";
+}
+
 export interface SidebarListDeps {
   docWriter: Pick<DocWriter, "peekContent">;
 }
@@ -454,8 +465,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
       // The live revision is the indexer's (`note_knowledge_state`, what the
       // freshness sweep compares too), else the peeked text's. Unknown = draft.
       const liveRevision = r.live_revision ?? (peek === null ? null : revisionOf(peek));
-      const approval: "approved" | "draft" | "none" =
-        r.approval_revision === null ? "none" : liveRevision === r.approval_revision ? "approved" : "draft";
+      const approval = approvalState(r.approval_revision, liveRevision);
       return {
         docId: r.id,
         relPath: r.rel_path,

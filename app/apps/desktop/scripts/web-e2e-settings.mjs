@@ -142,6 +142,34 @@ try {
   await page.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 10000 });
   check("the name is saved on the server", (await page.getByLabel("Name", { exact: true }).inputValue()) === "Sample Renamed");
 
+  // Overlapping saves: hold each update-user response for 800 ms.
+  {
+    const sent = [];
+    await page.route("**/api/auth/update-user", async (route) => {
+      sent.push(JSON.parse(route.request().postData() ?? "{}").name);
+      await new Promise((r) => setTimeout(r, 800));
+      await route.continue();
+    });
+    const field = page.getByLabel("Name", { exact: true });
+    await field.fill("Sample First");
+    await field.press("Enter");
+    await field.fill("Sample Second");
+    await field.press("Enter");
+    await field.blur();
+    await page.waitForTimeout(2500);
+    check("a name typed while a save is in flight is saved after it, once", sent.join("|") === "Sample First|Sample Second", sent.join("|"));
+    await field.fill("Sample Renamed");
+    await field.press("Enter");
+    await field.blur();
+    await page.getByText("Saved.").waitFor({ timeout: 10000 });
+    await page.waitForTimeout(1200);
+    check("Enter then blur sends one request and keeps Saved.", sent.length === 3 && (await page.getByText("Saved.").isVisible()), `${sent.length} requests`);
+    await page.unroute("**/api/auth/update-user");
+    await page.reload();
+    await page.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 10000 });
+    check("the last name typed is the one saved", (await page.getByLabel("Name", { exact: true }).inputValue()) === "Sample Renamed");
+  }
+
   // ── Appearance ────────────────────────────────────────────────────────────
   check("Match my system is the default", (await page.getByRole("radio", { name: "Match my system" }).getAttribute("aria-checked")) === "true");
   await page.getByRole("radio", { name: "Dark" }).click();
@@ -154,6 +182,26 @@ try {
   check("Light repaints the page", (await theme(page)) === "light");
   await page.getByRole("radio", { name: "Match my system" }).click();
   check("Match my system follows the browser (light here)", (await theme(page)) === "light");
+
+  // ── Colour themes: every palette paints the page and Home in both modes ─
+  const palettes = await page.locator(".web-me-palette").allInnerTexts();
+  check("every colour theme is offered", palettes.length === 8, palettes.join(", "));
+  for (const label of palettes) {
+    await page.getByRole("radio", { name: label, exact: true }).click();
+    for (const m of ["Light", "Dark"]) {
+      await page.getByRole("radio", { name: m, exact: true }).click();
+      const slug = `${label.toLowerCase().replace(/[^a-z]+/g, "-")}-${m.toLowerCase()}`;
+      await page.screenshot({ path: join(SHOTS, `theme-${slug}.png`) });
+    }
+  }
+  check("the chosen colour theme survives a reload", await (async () => {
+    await page.getByRole("radio", { name: "Sea", exact: true }).click();
+    await page.reload({ waitUntil: "load" });
+    await page.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 10000 });
+    return (await page.evaluate(() => document.documentElement.getAttribute("data-theme-preset"))) === "sea";
+  })());
+  await page.getByRole("radio", { name: "Graphite", exact: true }).click();
+  await page.getByRole("radio", { name: "Match my system" }).click();
 
   // ── My notes ──────────────────────────────────────────────────────────────
   const space = await page.evaluate(async (vaultId) => {

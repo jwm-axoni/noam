@@ -20,8 +20,15 @@ export class SourceError extends Error {
   }
 }
 
-/** Largest item body (HTML / storage XML) converted; a bigger one is skipped as `page_too_large`. */
-export const MAX_ITEM_BYTES = 8 * 1024 * 1024;
+/**
+ * Largest item body (HTML / storage XML) converted; a bigger one is skipped as
+ * `page_too_large`. Conversion is synchronous, so this bounds how long one page
+ * can hold the event loop: a worst-case 2 MB page (deeply nested quotes, callouts
+ * and lists of `x<br>`) converts in well under 3 s (pinned by
+ * `sources-convert.test.ts`); at the old 8 MB it took 11-14 s and up to 1 GB of heap.
+ * The runner also yields to the event loop between items.
+ */
+export const MAX_ITEM_BYTES = 2 * 1024 * 1024;
 
 /** One upstream item (a page). `body` is provider-native (HTML, storage XML…). */
 export interface SourceItem {

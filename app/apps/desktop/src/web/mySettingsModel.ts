@@ -71,8 +71,11 @@ export function movedPath(notePath: string, folderPath: string): string {
 
 /** A taken name in the target folder reads as a refusal, not a silent rename. */
 export function moveError(error: unknown): string {
-  const e = error as { status?: number; body?: { code?: string } } | null;
-  if (e?.status === 409) return "A note with that name is already there. Rename it first.";
+  const e = error as { status?: number; body?: { code?: string; error?: string } } | null;
+  // The note PATCH answers a taken path with 400 `path_folder_mismatch` and the
+  // message "A note already exists at that path", not 409.
+  const taken = e?.status === 409 || (e?.status === 400 && /already exists/i.test(e.body?.error ?? ""));
+  if (taken) return "A note with that name is already there. Rename it first.";
   if (e?.status === 403 || e?.body?.code === "no_write_access") return "You can't add notes to that folder.";
   if (e?.body?.code === "egress_blocked") return "That folder is a managed space this note can't move into.";
   return "Couldn't move the note. Try again.";
