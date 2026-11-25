@@ -276,7 +276,15 @@ export function smartPaste(save: SaveAttachment | undefined) {
   const lifetimePlugin = ViewPlugin.fromClass(PasteLifetime);
   const handlers = EditorView.domEventHandlers({
     keydown(event, view) {
-      if (!(event.metaKey || event.ctrlKey) || !event.shiftKey || event.altKey) return false;
+      if (!(event.metaKey || event.ctrlKey) || event.altKey) return false;
+      if (!event.shiftKey) {
+        // A deliberate Mod-V is never the late echo of a plain paste.
+        if (event.key.toLowerCase() === "v") {
+          const lt = view.plugin(lifetimePlugin);
+          if (lt) lt.swallowUntil = 0;
+        }
+        return false;
+      }
       if (event.key.toLowerCase() !== "v" || view.state.readOnly) return false;
       const lifetime = view.plugin(lifetimePlugin);
       if (!lifetime) return false;

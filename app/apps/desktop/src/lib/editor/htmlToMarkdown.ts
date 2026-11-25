@@ -37,20 +37,6 @@ function collapse(s: string): string {
 function emphasize(inner: string, marker: string): string {
   const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(inner);
   if (!m || !m[2]) return inner;
-  // Already wrapped in this marker (<b><span style="font-weight:700">): once.
-  // Bold or strike inside bold/strike: drop the inner markers and wrap the
-  // whole run once (`<b><b>a</b> and b</b>` → `**a and b**`).
-  if (marker !== "*" && m[2].includes(marker)) {
-    return `${m[1]}${marker}${m[2].split(marker).join("")}${marker}${m[3]}`;
-  }
-  // Exact delimiter only: `**x**` is not "already italic" for marker `*`.
-  const t = m[2];
-  const c = marker[0];
-  const exact =
-    t.length > marker.length * 2 &&
-    t.startsWith(marker) && t[marker.length] !== c &&
-    t.endsWith(marker) && t[t.length - marker.length - 1] !== c;
-  if (exact) return inner;
   return `${m[1]}${marker}${m[2]}${marker}${m[3]}`;
 }
 
@@ -91,28 +77,54 @@ function unwrapWholeBold(text: string): string {
   return m ? m[1] : text;
 }
 
+/** Marks currently open on the ancestors of the node being rendered. */
+const openMarks = { bold: 0, italic: 0, strike: 0 };
+
 /** Render the inline (character-level) content of a node to Markdown. */
 function inline(node: Node): string {
   if (isText(node)) return collapse(node.data);
   if (!isElement(node)) return "";
 
   const tag = node.tagName;
-  const kids = childrenInline(node);
   const style = styleOf(node);
+  // Which marks this element opens. A mark already open on an ancestor is not
+  // opened again (`<b><span style="font-weight:700">x</span></b>` → `**x**`),
+  // which is tracked as depth rather than by inspecting the rendered text, so
+  // a literal `**kwargs` inside bold is never touched.
+  const isB = tag === "STRONG" || tag === "B";
+  const isI = tag === "EM" || tag === "I";
+  const isS = tag === "S" || tag === "DEL" || tag === "STRIKE";
+  const bold = (isB ? !style.notBold : style.bold) && openMarks.bold === 0;
+  const italic = (isI || style.italic) && openMarks.italic === 0;
+  const strike = (isS || style.strike) && openMarks.strike === 0;
+  if (bold) openMarks.bold++;
+  if (italic) openMarks.italic++;
+  if (strike) openMarks.strike++;
+  let kids: string;
+  try {
+    kids = childrenInline(node);
+  } finally {
+    if (bold) openMarks.bold--;
+    if (italic) openMarks.italic--;
+    if (strike) openMarks.strike--;
+  }
+  const marked = (text: string) => {
+    let out = text;
+    if (strike) out = emphasize(out, "~~");
+    if (italic) out = emphasize(out, "*");
+    if (bold) out = emphasize(out, "**");
+    return out;
+  };
 
   switch (tag) {
     case "STRONG":
     case "B":
-      // Google Docs wraps a whole copied selection in
-      // `<b style="font-weight:normal">`; that wrapper is not bold.
-      return style.notBold ? kids : emphasize(kids, "**");
     case "EM":
     case "I":
-      return emphasize(kids, "*");
     case "S":
     case "DEL":
     case "STRIKE":
-      return emphasize(kids, "~~");
+      return marked(kids);
     case "CODE":
     case "KBD":
     case "SAMP":
@@ -123,22 +135,17 @@ function inline(node: Node): string {
     case "A": {
       const href = safeUrl(node.getAttribute("href"));
       const text = kids.trim() || href || "";
-      return href ? `[${text}](${href})` : kids;
+      return marked(href ? `[${text}](${href})` : kids);
     }
     case "IMG": {
       const src = safeUrl(node.getAttribute("src"));
       const alt = (node.getAttribute("alt") ?? "").trim();
       return src ? `![${alt}](${src})` : "";
     }
-    default: {
+    default:
       // Rich editors (Google Docs, Word) carry emphasis as inline styles on
       // plain spans rather than as <b>/<i> tags.
-      let out = kids;
-      if (style.strike) out = emphasize(out, "~~");
-      if (style.italic) out = emphasize(out, "*");
-      if (style.bold) out = emphasize(out, "**");
-      return out;
-    }
+      return marked(kids);
   }
 }
 

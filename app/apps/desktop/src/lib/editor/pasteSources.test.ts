@@ -319,3 +319,25 @@ describe("round 2 review cases", () => {
     expect(htmlClipboardToMarkdown("<p><b><b>a</b> and <b>b</b></b></p>")).toBe("**a and b**");
   });
 });
+
+describe("round 3 review cases", () => {
+  it("literal ** and ~~ inside bold or strike survive", () => {
+    expect(htmlClipboardToMarkdown("<p><b>Use <code>**kwargs</code> here</b></p>")).toBe("**Use `**kwargs` here**");
+    expect(htmlClipboardToMarkdown("<p><strong>2 ** 3 = 8</strong></p>")).toBe("**2 ** 3 = 8**");
+    expect(htmlClipboardToMarkdown("<p><s>a ~~ b</s></p>")).toBe("~~a ~~ b~~");
+    expect(htmlClipboardToMarkdown("<p><b><a href='https://e.com/a**b'>x</a> y</b></p>")).toBe("**[x](https://e.com/a**b) y**");
+    expect(htmlClipboardToMarkdown("<p><b><b>a</b> and <b>b</b></b></p>")).toBe("**a and b**");
+    expect(htmlClipboardToMarkdown('<p><span style="font-weight:700">bold <a href="https://e.com">link</a></span></p>')).toBe("**bold [link](https://e.com)**");
+  });
+
+  it("a deliberate Mod-V after a plain paste is not swallowed", async () => {
+    vi.useFakeTimers();
+    Object.defineProperty(navigator, "clipboard", { value: { readText: async () => "PLAIN" }, configurable: true });
+    const view = mount("", 0);
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "V", ctrlKey: true, shiftKey: true, bubbles: true, cancelable: true }));
+    await vi.advanceTimersByTimeAsync(100);
+    view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true, cancelable: true }));
+    paste(view, { "text/plain": "next", "text/html": "<h1>next</h1>" });
+    expect(view.state.doc.toString()).toBe("PLAIN# next");
+  });
+});
