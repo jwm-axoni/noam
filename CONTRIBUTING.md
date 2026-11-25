@@ -35,7 +35,8 @@ Key invariants you must not break (details in `CLAUDE.md`):
 
 Prerequisites: Node ≥ 22, Rust/Cargo, Docker, and
 [gitleaks](https://github.com/gitleaks/gitleaks#installing) on your `PATH`
-(for example, `brew install gitleaks` on macOS). From `app/`, run
+(for example, `brew install gitleaks` on macOS, or `sh scripts/setup-cloud.sh`,
+which installs a pinned, checksummed release). From `app/`, run
 `pnpm install` once.
 
 **Server** (from `app/apps/server/`):
