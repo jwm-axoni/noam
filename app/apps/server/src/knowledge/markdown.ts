@@ -257,9 +257,27 @@ export function parseKnowledgeCatalog(markdown: string): KnowledgeCatalog | null
   return { properties, labels };
 }
 
-function entries(markdown: string): Array<{ key: string; values: string[] }> {
+/**
+ * One block-list item: `- value` indented under its key, or at the key's own
+ * column (`key:` then `- value`, which YAML allows for a sequence in a
+ * mapping). Unindented, the dash must be followed by whitespace or end the
+ * line, so a plain key such as `-1: x` is not mistaken for an item.
+ */
+function blockItem(line: string): string | null {
+  const item = /^\s+-\s*(.*)$/.exec(line) ?? /^-(?:\s+(.*))?$/.exec(line);
+  return item ? item[1] ?? "" : null;
+}
+
+interface Entry {
+  key: string;
+  values: string[];
+  /** A flow or block list, as opposed to a single scalar. */
+  list: boolean;
+}
+
+function entries(markdown: string): Entry[] {
   const lines = frontmatterLines(markdown);
-  const out: Array<{ key: string; values: string[] }> = [];
+  const out: Entry[] = [];
   const seen = new Set<string>();
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -272,21 +290,21 @@ function entries(markdown: string): Array<{ key: string; values: string[] }> {
     const tail = stripComment(match[2]!.trim());
     const flow = splitFlowList(tail);
     if (flow) {
-      out.push({ key, values: flow });
+      out.push({ key, values: flow, list: true });
       continue;
     }
     if (tail !== "") {
-      out.push({ key, values: [tail] });
+      out.push({ key, values: [tail], list: false });
       continue;
     }
     const block: string[] = [];
     while (i + 1 < lines.length) {
-      const item = /^\s+-\s*(.*)$/.exec(lines[i + 1]!);
-      if (!item) break;
-      block.push(stripComment(item[1]!).trim());
+      const item = blockItem(lines[i + 1]!);
+      if (item === null) break;
+      block.push(stripComment(item).trim());
       i++;
     }
-    out.push({ key, values: block.length > 0 ? block : [""] });
+    out.push(block.length > 0 ? { key, values: block, list: true } : { key, values: [""], list: false });
   }
   return out;
 }
@@ -399,4 +417,47 @@ export function frontmatterEntries(markdown: string): Array<{ key: string; value
       return text === "" ? [] : [text];
     }),
   }));
+}
+
+/** Unquoted scalars serde_yaml resolves to a bool or a number, not a string. */
+const YAML_BOOL = /^(?:true|True|TRUE|false|False|FALSE)$/;
+const YAML_NUMBER =
+  /^[-+]?(?:0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+
+/** A frontmatter value as the string YAML reads it, or null when YAML reads no string. */
+function yamlString(raw: string): string | null {
+  const token = stripComment(raw).trim();
+  const quoted =
+    token.length >= 2 &&
+    ((token.startsWith('"') && token.endsWith('"')) || (token.startsWith("'") && token.endsWith("'")));
+  if (!quoted && (token === "" || YAML_NULL.test(token) || YAML_BOOL.test(token) || YAML_NUMBER.test(token))) {
+    return null;
+  }
+  const parsed = scalar(raw);
+  return parsed && typeof parsed.value === "string" ? parsed.value : null;
+}
+
+/**
+ * The raw frontmatter `tags` key read like the desktop's Rust
+ * `frontmatter_tags`: each string member of a list, or one string split on
+ * commas and spaces; each part trimmed, leading `#`s dropped, empty parts
+ * skipped. A number, boolean, null or nested value gives no tag. Distinct per
+ * note, in first-seen order, as the desktop keeps one `note_tags` row per
+ * (note, tag). No knowledge-catalog mapping: only the key `tags` counts.
+ */
+export function frontmatterTags(markdown: string): string[] {
+  const entry = entries(markdown).find((candidate) => candidate.key === "tags");
+  if (!entry) return [];
+  const out = new Set<string>();
+  const push = (part: string) => {
+    const tag = part.trim().replace(/^#+/, "");
+    if (tag !== "") out.add(tag);
+  };
+  for (const raw of entry.values) {
+    const text = yamlString(raw);
+    if (text === null) continue;
+    if (entry.list) push(text);
+    else for (const part of text.split(/[, ]/)) push(part);
+  }
+  return [...out];
 }
