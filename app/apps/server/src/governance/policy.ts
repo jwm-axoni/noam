@@ -1,5 +1,6 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
+import { checkVerifierRefs, parseTypeRules, readTypeRules, writeTypeRules, type TypeRule } from "./verification.js";
 
 /**
  * Freshness governance policy (migration 035): one row per org in
@@ -46,6 +47,11 @@ export interface GovernancePolicy {
   };
   feedRecipients: FeedRecipient[];
   aiStaleMode: AiStaleMode;
+  /**
+   * Per note type verification rules (migration 043, `verification.ts`). On a
+   * PUT, leaving it out keeps the stored type rules; a read always fills it.
+   */
+  types?: TypeRule[];
 }
 
 export const MAX_FOLDER_RULES = 1000;
@@ -169,7 +175,15 @@ export function parsePolicy(body: unknown): GovernancePolicy {
   if (!AI_MODES.includes(mode as AiStaleMode)) {
     throw new PolicyValidationError("aiStaleMode must be normal, approved_text_flag or hidden");
   }
-  return { default: def, folders, stale, feedRecipients, aiStaleMode: mode as AiStaleMode };
+  const types = parseTypeRules(body.types);
+  return {
+    default: def,
+    folders,
+    stale,
+    feedRecipients,
+    aiStaleMode: mode as AiStaleMode,
+    ...(types !== undefined ? { types } : {}),
+  };
 }
 
 /** Every folder must be in one of the org's vaults, every group live in the org. */
@@ -201,6 +215,7 @@ export async function checkReferences(orgId: string, p: GovernancePolicy, db: Qu
       throw new PolicyValidationError(`Unknown group(s) in this vault: ${missing.join(", ")}`, "unknown_group");
     }
   }
+  if (p.types) await checkVerifierRefs(orgId, p.types.flatMap((t) => t.verifiers), db);
 }
 
 function groupOf(r: Reviewer): string | null {
@@ -270,6 +285,7 @@ export async function writePolicy(
         ],
       );
     }
+    if (p.types !== undefined) await writeTypeRules(orgId, p.types, client);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -301,7 +317,7 @@ export async function readPolicy(orgId: string, db: Queryable = defaultPool): Pr
     updated_at: Date;
   }>("SELECT * FROM governance_policies WHERE org_id = $1", [orgId]);
   const r = rows[0];
-  if (!r) return { configured: false, policy: emptyPolicy(), updatedBy: null, updatedAt: null };
+  if (!r) return { configured: false, policy: { ...emptyPolicy(), types: [] }, updatedBy: null, updatedAt: null };
   const { rows: folderRows } = await db.query<{
     folder_id: string;
     review_interval_days: number | null;
@@ -332,6 +348,7 @@ export async function readPolicy(orgId: string, db: Queryable = defaultPool): Pr
       },
       feedRecipients: r.feed_recipients as FeedRecipient[],
       aiStaleMode: r.ai_stale_mode,
+      types: await readTypeRules(orgId, db),
     },
     updatedBy: r.updated_by,
     updatedAt: new Date(r.updated_at).toISOString(),

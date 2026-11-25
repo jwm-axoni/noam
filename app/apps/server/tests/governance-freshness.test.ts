@@ -190,7 +190,7 @@ describe("freshness governance", () => {
       aiStaleMode: "approved_text_flag",
     });
     const put = await setPolicy(f.admin, f.org, p);
-    expect(put.policy).toEqual(p);
+    expect(put.policy).toEqual({ ...p, types: [] });
     expect(put.updatedBy).toBe(f.admin.userId);
     const got = await req(f.owner, "GET", `/orgs/${f.org}/governance`);
     expect(got.body).toMatchObject({ configured: true, policy: p, updatedBy: f.admin.userId });
@@ -401,7 +401,7 @@ describe("freshness governance", () => {
     expect(mine.status).toBe(200);
     expect(mine.body.items.map((i: any) => i.docId)).toEqual([overdue, stale]);
     expect(mine.body.items[0]).toMatchObject({ state: "overdue", reasons: ["review_overdue"], title: "overdue.md" });
-    expect(mine.body.counts).toEqual({ overdue: 1, stale: 1, unapproved: 0, due: 0, total: 2 });
+    expect(mine.body.counts).toEqual({ in_review: 0, overdue: 1, stale: 1, unapproved: 0, due: 0, total: 2 });
     // Admins are recipients of everything here.
     const adminFeed = await req(f.admin, "GET", `/orgs/${f.org}/needs-review`);
     expect(new Set(adminFeed.body.items.map((i: any) => i.docId))).toEqual(new Set([overdue, stale, others]));

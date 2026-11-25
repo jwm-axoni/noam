@@ -1046,6 +1046,26 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   stale note's approved text (`servedText: "approved"`, `revision` = the served text's, `liveRevision`);
   `hidden` drops stale notes from the search/query readable set and `read_note` refuses `stale_hidden`.
   Proofs: `tests/governance-freshness.test.ts`.
+  **Verification rules** (migration 043, `governance/verification.ts`; server only, the page's shield
+  window and Governance's "By note type" table are the picked UI, not built yet). A rule has a `mode`
+  (`recurring`: verifiers re-confirm every N days, interval required; `approval`: edits are approved,
+  interval optional, and an unapproved note counts as managed for the never-approved flag; `off`:
+  exempt) and `verifiers` (people and groups of the org; empty = the note's owner). Rules exist per
+  note TYPE (`governance_type_rules`, keyed by the lowercased frontmatter `type`, sent as the optional
+  `types` of the governance PUT — leaving it out keeps the stored ones) and per PAGE
+  (`page_verification`). Precedence: page > type > closest folder > vault default; the sweep finds a
+  note's type with `noteTypesForSweep` (`scanHeads` over `note_index`, only when the org has type
+  rules) and stores `rule_source`, `mode`, `review_interval_days` and `verifiers` on `note_freshness`
+  (reviewer_kind `verifiers` when the list is non-empty). `note_lifecycle` adds `in_review` (state
+  `in_review` tops the feed; an approval clears it) and `obsolete` (exempt; dropped from MCP search
+  and query, so the Ask too, in every AI mode of a governed org; `read_note` still answers with
+  `freshness.lifecycle`). A NAMED verifier of the note's effective rule may approve it (on top of
+  owner/admin), confirm it "Still accurate" without edit access, retire/restore it and withdraw a
+  request, always only while they can read it. Routes: `GET/PUT /api/notes/:docId/verification`
+  (`{ rule | null }`; owner/admin, or the note's creator with edit; only owner/admin may choose `off`;
+  409 `governance_off` without a policy) and `POST /api/notes/:docId/lifecycle { action:
+  request_review | withdraw | obsolete | restore, message? }` (request needs edit). Proofs:
+  `tests/verification.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
   → `{ answer, model, citations: [{ docId, title, revision, approved }], suggestions?, suggestionsWithheld? }` and
@@ -1202,7 +1222,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `service_identities` / `service_identity_folders` / `service_tokens` (sha256 only), `egress_taint`,
 `egress_audit` (append-only; migration 033), the `factory_*` tables (migration 034, see
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
-`note_reviews` (migration 035; `note_reviews` is append-only), and `feature_presets` / `feature_settings` / `feature_group_presets` /
+`note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
 `sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
