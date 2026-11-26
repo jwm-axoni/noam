@@ -99,6 +99,8 @@ export function defaultAskLimits(): AskLimits {
 export interface AskCitation {
   docId: string;
   title: string;
+  /** The note's vault path: the web names a source card by its filename stem, never by `title`. */
+  relPath: string;
   /** The revision of the text the model was given (the approval's, when approved text was used). */
   revision: string;
   /** True when the text given to the model is the note's current approved text. */
@@ -217,6 +219,7 @@ interface Source {
   key: string;
   docId: string;
   title: string;
+  relPath: string;
   revision: string;
   approved: boolean;
   stale: boolean;
@@ -555,6 +558,7 @@ export async function runAsk(
         key: "S1",
         docId: read.docId,
         title: read.title,
+        relPath: read.relPath,
         revision: answerRevision,
         approved,
         stale: staleOf(read as { freshness?: { state: string } | null }),
@@ -616,6 +620,7 @@ export async function runAsk(
         key: `S${sources.length + 1}`,
         docId: read.docId,
         title: read.title,
+        relPath: read.relPath,
         revision,
         approved,
         stale: staleOf(read as { freshness?: { state: string } | null }),
@@ -662,7 +667,7 @@ export async function runAsk(
     const citations: AskCitation[] = [];
     for (const key of new Set(parsed.cited)) {
       const s = byKey.get(key);
-      if (s) citations.push({ docId: s.docId, title: s.title, revision: s.revision, approved: s.approved });
+      if (s) citations.push({ docId: s.docId, title: s.title, relPath: s.relPath, revision: s.revision, approved: s.approved });
     }
 
     // 6. Suggestions: open note only, re-planned TOGETHER in the returned

@@ -10,6 +10,7 @@ import {
   canSend,
   homeAskAvailability,
   homeAskPlaceholder,
+  latestAnswerId,
   latestCitations,
   showSuggestions,
   sourceCards,
@@ -23,7 +24,7 @@ const notes = [
   { docId: "d-root", path: "Welcome.md" },
 ];
 const ready = { kind: "ready" } as const;
-const reply = (citations: { docId: string; title: string; approved: boolean }[], answer = "ok") => ({
+const reply = (citations: { docId: string; title: string; approved: boolean; relPath?: string }[], answer = "ok") => ({
   answer,
   model: "m",
   citations: citations.map((c) => ({ ...c, revision: "r" })),
@@ -102,16 +103,22 @@ describe("source cards", () => {
     expect(cards[0].badge.tone).toBe("approved");
     expect(cards[2].badge.tone).toBe("live");
   });
-  it("falls back to the server's title for a note not in the tree, and drops duplicates", () => {
+  it("names a note not in the tree by its path's filename stem, never the server's title, and drops duplicates", () => {
     const cards = sourceCards(
       reply([
-        { docId: "d-x", title: "Elsewhere", approved: true },
-        { docId: "d-x", title: "Elsewhere", approved: true },
+        { docId: "d-x", title: "Server title", relPath: "Ops/On call.md", approved: true },
+        { docId: "d-x", title: "Server title", relPath: "Ops/On call.md", approved: true },
+        { docId: "d-y", title: "Server title", approved: false },
       ]).citations,
       notes,
     );
-    expect(cards).toHaveLength(1);
-    expect(cards[0]).toMatchObject({ n: 1, title: "Elsewhere", place: null });
+    expect(cards).toHaveLength(2);
+    expect(cards[0]).toMatchObject({ n: 1, title: "On call", place: "Ops" });
+    // An older server sends no path: a neutral name, still not its title.
+    expect(cards[1]).toMatchObject({ n: 2, title: "A note", place: null });
+    // In the tree, the tree's path wins over the citation's.
+    const inTree = sourceCards(reply([{ docId: "d-exp", title: "Server title", relPath: "Old/Name.md", approved: true }]).citations, notes);
+    expect(inTree[0]).toMatchObject({ title: "Expenses", place: "Finance" });
   });
   it("says Approved text used once an approved note's live text has moved on", () => {
     const cites = reply([
@@ -126,16 +133,22 @@ describe("source cards", () => {
       ["Not approved", "live"],
     ]);
   });
-  it("looks up only approved cards not yet known, capped", () => {
+  it("looks up only approved cards not yet asked about for this answer, capped per answer", () => {
     const many = reply(
       Array.from({ length: 12 }, (_, i) => ({ docId: `d${i}`, title: `T${i}`, approved: i !== 1 })),
     ).citations;
     const cards = sourceCards(many, []);
-    const ids = approvalLookups(cards, { d0: "approved" });
-    expect(ids).not.toContain("d0");
-    expect(ids).not.toContain("d1");
-    expect(ids).toHaveLength(APPROVAL_LOOKUP_CAP);
-    expect(ids[0]).toBe("d2");
+    const first = approvalLookups(cards, new Set());
+    expect(first).not.toContain("d1");
+    expect(first).toHaveLength(APPROVAL_LOOKUP_CAP);
+    expect(first[0]).toBe("d0");
+    // A second pass over the same answer finds no room left: the cap is per answer, not per batch.
+    expect(approvalLookups(cards, new Set(first))).toEqual([]);
+    // With some already asked, only the remaining room is used.
+    const some = approvalLookups(cards, new Set(["d0", "d2"]));
+    expect(some).toHaveLength(APPROVAL_LOOKUP_CAP - 2);
+    expect(some).not.toContain("d0");
+    expect(some[0]).toBe("d3");
   });
   it("heads the list with a count, singular for one", () => {
     expect(sourcesHeading(3)).toBe("From 3 notes · approved text first");
@@ -178,5 +191,8 @@ describe("latest citations", () => {
     ];
     expect(latestCitations(turns).map((c) => c.docId)).toEqual(["d-remote"]);
     expect(latestCitations([])).toEqual([]);
+    // The answer whose sources show, which is what approval look-ups are scoped to.
+    expect(latestAnswerId(turns)).toBe(2);
+    expect(latestAnswerId([])).toBeNull();
   });
 });

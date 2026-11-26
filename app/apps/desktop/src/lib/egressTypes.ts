@@ -73,6 +73,8 @@ export interface AgentGrantInfo {
   resourceType: "folder" | "file" | "vault";
   resourceId: string;
   permission: "view" | "edit";
-  /** A folder or note's vault path, the vault's name; null when the target is gone. */
+  /** A folder or note's vault path, the vault's name; null when the target is gone or private. */
   name: string | null;
+  /** Set when the target sits inside another person's My notes: the server withholds its name. */
+  private?: true;
 }

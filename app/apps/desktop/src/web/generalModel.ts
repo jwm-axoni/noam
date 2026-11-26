@@ -70,7 +70,27 @@ function countOf(rows: readonly TeamAccessOverride[]): number {
 export type ModeChange =
   | { kind: "none" }
   | { kind: "apply"; mode: TeamAccessMode; clearGroupGrants: boolean }
-  | { kind: "confirm"; mode: TeamAccessMode; clearGroupGrants: boolean; title: string; body: string; action: string };
+  | {
+      kind: "confirm";
+      mode: TeamAccessMode;
+      clearGroupGrants: boolean;
+      title: string;
+      body: string;
+      action: string;
+      /** Exactly what the confirm is about to clear, sorted: one key per team row and per group grant. */
+      clears: readonly string[];
+    };
+
+/** The rows a change would clear, as sorted keys, so two plans compare by WHAT goes, not by their wording. */
+function clearKeys(access: TeamAccess): string[] {
+  const own = access.overrides
+    .filter((r) => r.resourceType === "folder" || r.resourceType === "file")
+    .map((r) => `team:${r.id}:${r.resourceType}:${r.resourceId}`);
+  const groups = (access.groupOverrides ?? []).map((g) => `group:${g.id}:${g.groupId}:${g.resourceType}:${g.resourceId}`);
+  return [...own, ...groups].sort();
+}
+
+const sameKeys = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((k, i) => k === b[i]);
 
 /**
  * What picking a mode does. The server ENFORCES the mode: it clears every
@@ -96,6 +116,7 @@ export function planModeChange(access: TeamAccess, next: TeamAccessMode): ModeCh
     title: next === access.mode ? `Apply ${accessLabel(next)} to the entire vault again?` : `Make the entire vault ${accessLabel(next)}?`,
     body: lines.join(" "),
     action: `Make it ${accessLabel(next)}`,
+    clears: clearKeys(access),
   };
 }
 
@@ -107,17 +128,19 @@ export type Recheck =
 /**
  * Right before saving, the page re-reads `team-access` and plans the same
  * mode again. Saving goes ahead only when nothing would now be cleared that
- * the person did not see: unchanged counts, or nothing to clear at all.
- * Otherwise the fresh confirm is shown instead, with the new counts.
+ * the person did not see: the very same rows (not merely the same counts, or
+ * the same sentence: one folder swapped for another reads identically), or
+ * nothing to clear at all. Otherwise the fresh confirm is shown instead.
  */
 export function recheckChange(previous: Exclude<ModeChange, { kind: "none" }>, fresh: TeamAccess): Recheck {
   const next = planModeChange(fresh, previous.mode);
   if (next.kind === "none") return { kind: "none" };
   if (next.kind === "apply") return { kind: "go", change: next };
-  if (previous.kind === "confirm" && previous.body === next.body && previous.clearGroupGrants === next.clearGroupGrants) {
+  if (previous.kind === "confirm" && sameKeys(previous.clears, next.clears) && previous.clearGroupGrants === next.clearGroupGrants) {
     return { kind: "go", change: next };
   }
-  return { kind: "reconfirm", change: { ...next, title: `The counts changed. ${next.title}` } };
+  const countsMoved = previous.kind !== "confirm" || previous.body !== next.body;
+  return { kind: "reconfirm", change: { ...next, title: `${countsMoved ? "The counts changed." : "What would be cleared changed."} ${next.title}` } };
 }
 
 export function modeSavedText(mode: TeamAccessMode, cleared: number): string {

@@ -17,8 +17,8 @@ export interface EgressContext {
   audit: EgressAuditEntry[];
   identities: ServiceIdentity[];
   tokens: Map<string, ServiceToken[]>;
-  /** Each live identity's agent Access grants (what "Can reach" adds to its group and folders). */
-  grants: Map<string, AgentGrantInfo[]>;
+  /** Each live identity's agent Access grants (what "Can reach" adds to its group and folders); `null` when that read failed. */
+  grants: Map<string, AgentGrantInfo[] | null>;
   ask: AskStatus | null;
   members: Member[];
   participants: Participant[];
@@ -47,12 +47,12 @@ export async function loadEgressContext(api: ApiClient, orgId: string, vaultIds:
     ),
   ]);
   const tokens = new Map<string, ServiceToken[]>();
-  const grants = new Map<string, AgentGrantInfo[]>();
+  const grants = new Map<string, AgentGrantInfo[] | null>();
   await Promise.all(
     identities
       .filter((i) => !i.revokedAt)
       .map(async (i) => {
-        const [t, g] = await Promise.all([api.listServiceTokens(orgId, i.id).catch(() => [] as ServiceToken[]), api.listServiceIdentityGrants(orgId, i.id)]);
+        const [t, g] = await Promise.all([api.listServiceTokens(orgId, i.id).catch(() => [] as ServiceToken[]), api.listServiceIdentityGrants(orgId, i.id).catch(() => null)]);
         tokens.set(i.id, t);
         grants.set(i.id, g);
       }),

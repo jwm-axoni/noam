@@ -12,6 +12,11 @@ import { chainAllowed, displayPath, type UsedBy, type UsedByLabel } from "./mana
 
 export type EgressTab = "models" | "tools" | "log";
 
+/** The tab "Add model or tool" opens its form on: the Log has none, so it goes to Models. */
+export function addFormTab(tab: EgressTab): EgressTab {
+  return tab === "log" ? "models" : tab;
+}
+
 export function parseEgressTab(search: string): EgressTab {
   const t = new URLSearchParams(search).get("tab");
   return t === "tools" || t === "log" ? t : "models";

@@ -17,7 +17,10 @@ export interface AskSuggestion {
 
 export interface AskCitation {
   docId: string;
+  /** The server's title. Never shown on a card: the UI names a note by its filename stem. */
   title: string;
+  /** The note's vault path (newer servers), for the filename stem when the note is not in this tree. */
+  relPath?: string;
   revision: string;
   approved: boolean;
 }

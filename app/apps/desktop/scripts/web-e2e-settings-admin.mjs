@@ -434,6 +434,11 @@ try {
   await page.getByRole("tab", { name: /Log/ }).click();
   check("the Log tab lists the refusal", await page.getByRole("table", { name: "Egress log" }).getByText("Refused").isVisible());
   await page.screenshot({ path: join(SHOTS, "egress-log-1280.png"), fullPage: true });
+  // "Add model or tool" from the Log moves to Models with the form still open.
+  await page.getByRole("button", { name: "Add model or tool" }).click();
+  check("Add from the Log opens Models", (await page.getByRole("tab", { name: /Models/ }).getAttribute("aria-selected")) === "true");
+  check("and keeps the add form open", await page.getByLabel("Model name").isVisible());
+  await page.getByRole("button", { name: "Cancel" }).click();
 
   // ── Service identities ──────────────────────────────────────────────────
   await page.locator(".web-settings-nav").getByRole("link", { name: "Service identities" }).click();

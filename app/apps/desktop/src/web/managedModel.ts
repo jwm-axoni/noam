@@ -148,12 +148,16 @@ export function noneText(kind: "models" | "tools"): string {
 }
 
 /** The drawer's owner choices: departments first, then groups, by name. */
-export function ownerOptions(groups: readonly OrgGroup[]): { value: string; label: string }[] {
+export function ownerOptions(groups: readonly OrgGroup[], current = ""): { value: string; label: string }[] {
   const byName = (a: OrgGroup, b: OrgGroup) => a.name.localeCompare(b.name);
+  // Departments only: the picker is "Owning department". A plain group that
+  // already owns this space (set before, or over the API) stays listed so the
+  // select shows the truth and saving does not silently drop it.
+  const kept = groups.find((g) => g.id === current && g.kind !== "department");
   return [
     { value: "", label: "No owning department" },
     ...groups.filter((g) => g.kind === "department").sort(byName).map((g) => ({ value: g.id, label: g.name })),
-    ...groups.filter((g) => g.kind === "group").sort(byName).map((g) => ({ value: g.id, label: `${g.name} (group)` })),
+    ...(kept ? [{ value: kept.id, label: `${kept.name} (group)` }] : []),
   ];
 }
 

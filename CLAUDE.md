@@ -816,7 +816,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `managed-folders[/:folderId]` (GET/PUT/DELETE), `egress-allowlist` (GET/PUT replaces), `egress-audit`,
   `service-identities[/:id]` (GET/POST/PATCH/DELETE = revoke identity + tokens + participant),
   `service-identities/:id/tokens[/:tokenId]` (GET/POST/DELETE), `service-identities/:id/grants` (GET: its
-  agent's Access grants over `loadAgentGrants`, each named only inside this org; `[]` once revoked). Proofs:
+  agent's Access grants over `loadAgentGrants`, each named only inside this org, and a note, file or subfolder inside another person's My notes as `name: null, private: true` for everyone but that space's owner; `[]` once revoked). Proofs:
   `tests/managed-spaces-egress.test.ts`, `tests/service-identities.test.ts`, `tests/service-identity-grants.test.ts`,
   `tests/managed-spaces-egress-gaps.test.ts`.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
@@ -1190,7 +1190,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `tests/verification.test.ts`, `tests/verification-races.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
-  → `{ answer, model, citations: [{ docId, title, revision, approved }], suggestions?, suggestionsWithheld? }` and
+  → `{ answer, model, citations: [{ docId, title, relPath, revision, approved }], suggestions?, suggestionsWithheld? }` and
   `GET …/ask/status` → `{ configured, model, allowed }` (both session, any member; 403 `not_a_member`).
   "Three ways in give the same approved answers": `ask/service.ts` reads NOTHING itself. It builds an
   `McpAuth` for the caller (`kind: "user"`, their own grants, `channel: "ask"`, `model` = the configured

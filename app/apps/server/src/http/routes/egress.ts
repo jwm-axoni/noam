@@ -253,6 +253,10 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
   // grants (migration 041), on top of its group and scope folders. Each grant
   // is named for the admin: a folder or note by its vault path, the vault by
   // the org's name; a target that is gone (or outside this org) has no name.
+  // A note, file or subfolder inside someone's personal space ("My notes") is
+  // named only for that space's owner: anyone else gets `name: null` with
+  // `private: true`, so a grant never shows another admin a private filename.
+  // (The space folder itself is not hidden: `access-tree` lists it to them.)
   app.get("/orgs/:orgId/service-identities/:id/grants", async (c) => {
     const gate = await adminGate(c);
     if (gate instanceof Response) return gate;
@@ -260,7 +264,7 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     if (!identity) return c.json({ error: "not_found" }, 404);
     const grants = identity.revokedAt ? [] : await loadAgentGrants(identity.participantId);
     const ids = (t: string) => grants.filter((g) => g.resourceType === t).map((g) => g.resourceId);
-    const [folders, notes, files, org] = await Promise.all([
+    const [folders, notes, files, org, spaceOwners] = await Promise.all([
       pool.query<{ id: string; path: string }>(
         `SELECT f.id, f.path FROM folders f JOIN vaults v ON v.id = f.vault_id
           WHERE v.organization_id = $1 AND f.id = ANY($2::text[])`,
@@ -277,14 +281,19 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
         [gate.orgId, ids("file")],
       ),
       pool.query<{ name: string }>(`SELECT name FROM organization WHERE id = $1`, [gate.orgId]),
+      personalOwners(ids("folder"), ids("file")),
     ]);
     const names = new Map<string, string>();
     for (const r of [...folders.rows, ...files.rows, ...notes.rows]) names.set(r.id, r.path);
     return c.json({
-      grants: grants.map((g) => ({
-        ...g,
-        name: g.resourceType === "vault" ? (g.resourceId === gate.orgId ? (org.rows[0]?.name ?? null) : null) : (names.get(g.resourceId) ?? null),
-      })),
+      grants: grants.map((g) => {
+        const owner = g.resourceType === "vault" ? undefined : spaceOwners.get(g.resourceId);
+        if (owner !== undefined && owner !== gate.userId) return { ...g, name: null, private: true };
+        return {
+          ...g,
+          name: g.resourceType === "vault" ? (g.resourceId === gate.orgId ? (org.rows[0]?.name ?? null) : null) : (names.get(g.resourceId) ?? null),
+        };
+      }),
     });
   });
 
@@ -421,4 +430,28 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
   });
 
   return app;
+}
+
+/**
+ * Resource id -> the user whose personal space holds it, for folders strictly
+ * inside a space and for notes/files anywhere in one (walking `parent_id` up).
+ */
+async function personalOwners(folderIds: string[], fileIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  if (folderIds.length === 0 && fileIds.length === 0) return out;
+  const { rows } = await pool.query<{ rid: string; user_id: string }>(
+    `WITH RECURSIVE start AS (
+        SELECT id AS rid, parent_id AS fid FROM folders WHERE id = ANY($1::text[])
+        UNION ALL SELECT id, folder_id FROM notes WHERE id = ANY($2::text[])
+        UNION ALL SELECT id, folder_id FROM files WHERE id = ANY($2::text[])
+     ), up AS (
+        SELECT rid, fid AS id FROM start WHERE fid IS NOT NULL
+        UNION ALL
+        SELECT u.rid, f.parent_id FROM up u JOIN folders f ON f.id = u.id WHERE f.parent_id IS NOT NULL
+     )
+     SELECT DISTINCT up.rid, p.user_id FROM up JOIN personal_spaces p ON p.folder_id = up.id`,
+    [folderIds, fileIds],
+  );
+  for (const r of rows) out.set(r.rid, r.user_id);
+  return out;
 }

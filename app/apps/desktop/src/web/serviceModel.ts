@@ -27,6 +27,7 @@ export function grantChip(g: AgentGrantInfo): ReachChip {
   const access = `Given in Access · ${g.permission === "edit" ? "Edit" : "View"}`;
   const key = `a:${g.resourceType}:${g.resourceId}`;
   if (g.resourceType === "vault") return { key, kind: "vault", label: "Whole vault", access };
+  if (g.private) return { key, kind: g.resourceType === "folder" ? "folder" : "note", label: g.resourceType === "folder" ? "A private folder" : "A private note", access };
   if (g.resourceType === "folder") return { key, kind: "folder", label: g.name ? displayPath(g.name) : "A removed folder", access };
   const stem = g.name ? (g.name.split("/").pop() ?? g.name).replace(/\.md$/i, "") : "A removed note";
   return { key, kind: "note", label: stem, access };
@@ -40,6 +41,8 @@ export interface IdentityRow {
   models: string[];
   tools: string[];
   reach: ReachChip[];
+  /** The Access grants could not be loaded, so `reach` holds only its group and folders. */
+  reachIncomplete: boolean;
   atMost: "View" | "Edit";
   tokens: number;
   lastUsed: string;
@@ -54,7 +57,8 @@ export function identityRows(
   groups: readonly OrgGroup[],
   folderPaths: ReadonlyMap<string, string>,
   now: number,
-  grants: ReadonlyMap<string, readonly AgentGrantInfo[]> = new Map(),
+  /** Per identity; `null` when its grants failed to load (the row says so instead of under-reporting). */
+  grants: ReadonlyMap<string, readonly AgentGrantInfo[] | null> = new Map(),
 ): IdentityRow[] {
   const groupName = new Map(groups.map((g) => [g.id, g.name]));
   return live(identities)
@@ -68,7 +72,8 @@ export function identityRows(
         const p = folderPaths.get(f);
         if (p) reach.push({ key: `f:${f}`, kind: "folder", label: displayPath(p) });
       }
-      for (const g of grants.get(id.id) ?? []) reach.push(grantChip(g));
+      const given = grants.get(id.id);
+      for (const g of given ?? []) reach.push(grantChip(g));
       return {
         id: id.id,
         participantId: id.participantId,
@@ -77,6 +82,7 @@ export function identityRows(
         models: [...new Set(ts.map((t) => t.model))].sort(),
         tools: [...new Set(ts.map((t) => t.tool).filter((t): t is string => !!t))].sort(),
         reach,
+        reachIncomplete: given === null,
         atMost: id.maxPermission === "edit" ? "Edit" : "View",
         tokens: ts.length,
         lastUsed: used === undefined ? "Never" : capital(agoText(used, now)),
