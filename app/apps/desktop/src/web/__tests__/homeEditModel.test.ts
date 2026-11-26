@@ -172,6 +172,7 @@ describe("refusals and changes", () => {
     expect(saveErrorText({ status: 400, body: { code: "unknown_group" } }).tab).toBe("news");
     expect(saveErrorText({ status: 409, body: { code: "home_changed" } }).message).toMatch(/Someone changed Home/);
     expect(saveErrorText({ status: 400, body: { code: "unknown_post" } }).message).toMatch(/Someone changed Home/);
+    expect(saveErrorText({ status: 400, body: { code: "home_too_large" } }).message).toMatch(/too much to save/);
     expect(saveErrorText({ status: 413 }).message).toMatch(/too much/);
     expect(saveErrorText(new Error("boom")).message).toBe("boom");
   });

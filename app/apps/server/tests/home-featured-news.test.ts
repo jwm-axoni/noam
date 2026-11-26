@@ -314,14 +314,22 @@ describe("Home writes after review", () => {
       if (res.isError) refused = res;
     }
     expect(refused?.text).toContain("home_too_large");
-    // A Home already past the line (filled by the panel) can still be trimmed over MCP,
-    // but not grown.
-    // Fill it through the panel to between the MCP line and the PUT limit.
-    const news: any[] = Array.from({ length: 31 }, (_, i) => ({ id: null, title: `Panel ${i}`, body: "\u00e9".repeat(1000), groupId: null, target: null }));
-    const put = () => ({ banner: null, linkGroups: [], featured: [], news });
-    while (Buffer.byteLength(JSON.stringify(put())) > 64_500) news[0].body = news[0].body.slice(0, -10);
-    const filled = await req(f.admin, "PUT", `/orgs/${f.org}/home`, put());
+    // The panel cannot push Home past what it can save back either: each new post is
+    // counted with the id it is about to get (50 posts of 615 é fit one PUT, not the next).
+    const many = Array.from({ length: 50 }, (_, i) => ({ id: null, title: `P${i}`, body: "\u00e9".repeat(615), groupId: null, target: null }));
+    const tooMany = { banner: null, linkGroups: [], featured: [], news: many };
+    expect(Buffer.byteLength(JSON.stringify(tooMany))).toBeLessThan(65_536);
+    const refusedPut = await req(f.admin, "PUT", `/orgs/${f.org}/home`, tooMany);
+    expect(refusedPut.status).toBe(400);
+    expect(refusedPut.body.code).toBe("home_too_large");
+    // A Home already past the line (stored before this guard) can still be trimmed, but not grown.
+    const news: any[] = Array.from({ length: 31 }, (_, i) => ({ id: null, title: `Panel ${i}`, body: "short", groupId: null, target: null }));
+    const filled = await req(f.admin, "PUT", `/orgs/${f.org}/home`, { banner: null, linkGroups: [], featured: [], news });
     expect(filled.status, JSON.stringify(filled.body)).toBe(200);
+    await pool.query(
+      `UPDATE org_home SET news = (SELECT jsonb_agg(jsonb_set(n, '{body}', to_jsonb(repeat('\u00e9', 1000)))) FROM jsonb_array_elements(news) n) WHERE org_id = $1`,
+      [f.org],
+    );
     expect((await call(token, "post_news", { title: "One more" })).text).toContain("home_too_large");
     const first = (await call(token, "read_home")).data.news[0].id;
     expect((await call(token, "edit_news", { id: first, title: "Panel X" })).isError).toBe(false);
@@ -329,7 +337,7 @@ describe("Home writes after review", () => {
     expect((await call(token, "remove_news", { id: first })).isError).toBe(false);
     const got = await req(f.admin, "GET", `/orgs/${f.org}/home`);
     const back = await req(f.admin, "PUT", `/orgs/${f.org}/home`, {
-      banner: { title: "Hello", body: "" },
+      banner: null,
       linkGroups: got.body.linkGroups,
       featured: [],
       news: got.body.news.map((n: any) => ({ id: n.id, title: n.title, body: n.body, groupId: n.groupId, target: n.target })),

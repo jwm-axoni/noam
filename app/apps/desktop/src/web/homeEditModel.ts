@@ -424,7 +424,7 @@ export function saveErrorText(e: unknown): { tab: EditTab | null; message: strin
       message: "Someone changed Home while you were editing (maybe an agent posting news). Close this panel to see their change, then make yours again.",
     };
   }
-  if (status === 413 || code === "body_too_large") return { tab: null, message: "That's too much to save at once. Trim some links or text." };
+  if (status === 413 || code === "body_too_large" || code === "home_too_large") return { tab: null, message: "That's too much to save at once. Trim some links or text." };
   switch (code) {
     case "invalid_characters":
       return { tab: null, message: "Some text has hidden formatting characters (often from a paste). Retype it and save again." };

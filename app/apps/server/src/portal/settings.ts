@@ -443,6 +443,12 @@ async function readRow(orgId: string, db: Queryable): Promise<HomeRow | null> {
 }
 
 /** Everything stored on Home, as the input shape a PUT or an MCP edit replaces. */
+/** The size of `input` as the panel would PUT it back: every new post carries its assigned id. */
+function roundTripBytes(input: HomeSettingsInput): number {
+  const news = input.news.map(({ assignId: _assignId, ...n }) => ({ ...n, id: n.id ?? "00000000-0000-0000-0000-000000000000" }));
+  return Buffer.byteLength(JSON.stringify({ ...input, news, ifUpdatedAt: "0000-00-00T00:00:00.000Z" }));
+}
+
 export function storedAsInput(row: HomeRow | null): HomeSettingsInput {
   return {
     banner: row?.banner ? { title: row.banner.title, body: row.banner.body } : null,
@@ -483,17 +489,16 @@ export async function updateHome<T>(
     const prev = await readRow(orgId, client);
     const next = await fn(prev);
     if (next) {
-      // An MCP edit must leave a Home the panel can still save: its full PUT is
-      // capped at MAX_HOME_BODY_BYTES, so keep room for the panel's own keys.
-      // An edit that makes Home smaller always goes through, so a full Home can be trimmed.
-      if (opts.checkOnlyNew) {
-        const size = Buffer.byteLength(JSON.stringify(next.input));
-        if (size > MAX_HOME_BODY_BYTES - 2048 && size > Buffer.byteLength(JSON.stringify(storedAsInput(prev)))) {
-          throw new HomeValidationError(
-            "Home is full: remove or shorten some news posts, or ask an admin to trim its links, first",
-            "home_too_large",
-          );
-        }
+      // Every write must leave a Home the panel can still save back: its full PUT
+      // is capped at MAX_HOME_BODY_BYTES, so keep room for the panel's own keys,
+      // and count each new post with the id the server is about to give it.
+      // A write that makes Home smaller always goes through, so a full Home can be trimmed.
+      const size = roundTripBytes(next.input);
+      if (size > MAX_HOME_BODY_BYTES - 2048 && size > roundTripBytes(storedAsInput(prev))) {
+        throw new HomeValidationError(
+          "Home is full: remove or shorten some news posts, or trim its links, first",
+          "home_too_large",
+        );
       }
       await checkNoteLinks(orgId, next.input, client, opts.checkOnlyNew ? storedAsInput(prev) : null);
       await writeRow(orgId, prev, next.input, userId, client);

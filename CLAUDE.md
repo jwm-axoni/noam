@@ -1511,7 +1511,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   pass `mcpReadEgress`; `post_news`/`edit_news` run `mcpWriteCheck` at the root, so a run tainted by a
   managed read cannot put that text on Home (`managed_taint`). MCP edits check only the pages and teams they
   ADD (`updateHome` `checkOnlyNew`), so a stored team or page deleted since never blocks them; the PUT checks
-  everything. Each save stamps `updated_at` strictly after the last one, and an MCP edit that would make Home bigger than the panel can PUT back (`MAX_HOME_BODY_BYTES` less 2 KB) is refused (`home_too_large`). `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
+  everything. Each save stamps `updated_at` strictly after the last one, and any write (the panel's PUT or an MCP edit) that would make Home bigger than the panel can PUT back (`MAX_HOME_BODY_BYTES` less 2 KB, each new post counted with its assigned id) is refused (`home_too_large`), unless it makes Home smaller. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
   my-teams&cursor=&limit=` (default 20, max 50; keyset cursor over `(event time in µs, doc_id)`) is
   ONE item per note — its newest event of `approved | factory_output | updated | created` — over
   `listReadableDocsInVault` for every vault of the org, computed FIRST; deleted notes never appear.
