@@ -231,6 +231,22 @@ export function listInSpace(space: Space, list: ListSelection | null): ListSelec
   return list.kind === "type" ? list : { kind: "all" };
 }
 
+/**
+ * A team list opened in the company space: one saved from the old Teams
+ * section, which spaces replaced. If it is one of the person's team spaces,
+ * that space opens with its All notes; otherwise the list closes. `null`
+ * means nothing to change.
+ */
+export function upgradeTeamList(
+  spaces: readonly Space[],
+  current: Space,
+  list: ListSelection | null,
+): { spaceKey: string | null; list: ListSelection | null } | null {
+  if (!list || list.kind !== "team" || current.kind !== "company") return null;
+  const team = spaces.find((s) => s.kind === "team" && s.key === `team:${list.groupId}`);
+  return team ? { spaceKey: team.key, list: { kind: "all" } } : { spaceKey: null, list: null };
+}
+
 /** The middle list's second line: "HR · 5 pages". */
 export function listSubtitle(space: Space, total: string): string {
   return space.kind === "company" ? total : `${space.name} · ${total}`;
