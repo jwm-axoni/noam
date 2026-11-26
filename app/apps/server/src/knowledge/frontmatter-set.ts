@@ -1,0 +1,228 @@
+/**
+ * Set or clear ONE flat frontmatter property as one minimal span edit — the
+ * write behind a board card moved to another lane and a table cell edit.
+ *
+ * Only a plain `key: scalar` line is ever touched. A key whose value is a
+ * list, a block scalar (`|`, `>`), a mapping, an anchor/alias, or a key that
+ * appears twice is REFUSED, never rewritten, like the desktop's Properties
+ * panel (`lib/frontmatter/parse.ts`): refusal is the safe direction, because it
+ * leaves the file exactly as it was. Every other byte of the note (the other
+ * keys, comments, the key's own trailing comment, line endings) is kept.
+ *
+ * The frontmatter block is found exactly as `markdown.ts frontmatterLines`
+ * finds it (optional BOM, a first line of `---`, closed by `---` or `...`), so
+ * what this writes is what the readers (`/types`, `/notes-list`, the sweep's
+ * type lookup) see.
+ */
+
+import type { TextOp } from "../mcp/doc-writer.js";
+
+export type SetPropertyErrorCode =
+  | "invalid_key"
+  | "invalid_value"
+  | "unsupported_frontmatter"
+  | "unsupported_value"
+  | "duplicate_key";
+
+export class SetPropertyError extends Error {
+  constructor(
+    readonly code: SetPropertyErrorCode,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+/** Keys a board or table may write: a plain identifier-ish name, no YAML syntax. */
+export const PROPERTY_KEY = /^[A-Za-z0-9_][A-Za-z0-9_ -]{0,62}[A-Za-z0-9_]$|^[A-Za-z0-9_]$/;
+export const PROPERTY_VALUE_MAX = 500;
+/** Keys a view never writes: identity/kind markers the server and sync rely on. */
+const RESERVED = /^noam_/;
+
+const YAML_RESERVED_PLAIN =
+  /^(?:~|null|Null|NULL|true|True|TRUE|false|False|FALSE|yes|Yes|YES|no|No|NO|on|On|ON|off|Off|OFF)$/;
+const YAML_NUMBERISH =
+  /^[-+]?(?:0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+/** Safe to write unquoted: starts with a letter/digit, no `: ` or ` #`, no YAML indicators. */
+const PLAIN_SAFE = /^[A-Za-z0-9][A-Za-z0-9 ._/()+&'-]*$/;
+
+/**
+ * The YAML text for a value. Plain when YAML reads it back as the same
+ * string (or, for `YYYY-MM-DD`, as the date the desktop writes unquoted), else
+ * a JSON string, which is a valid YAML double-quoted scalar.
+ */
+export function serializePropertyValue(value: string): string {
+  if (DATE.test(value)) return value;
+  const plain =
+    PLAIN_SAFE.test(value) &&
+    !/\s$/.test(value) &&
+    !YAML_RESERVED_PLAIN.test(value) &&
+    !YAML_NUMBERISH.test(value);
+  return plain ? value : JSON.stringify(value);
+}
+
+function validate(key: string, value: string | null): void {
+  if (!PROPERTY_KEY.test(key) || RESERVED.test(key)) {
+    throw new SetPropertyError("invalid_key", "property names are letters, digits, spaces, - and _ (not noam_*)");
+  }
+  if (value === null) return;
+  if (value.length > PROPERTY_VALUE_MAX) {
+    throw new SetPropertyError("invalid_value", `a value is at most ${PROPERTY_VALUE_MAX} characters`);
+  }
+  // No line breaks, no C0/C1 controls, no bidi or zero-width characters.
+  if (/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩﻿]/.test(value)) {
+    throw new SetPropertyError("invalid_value", "a value is one line of plain text");
+  }
+  if (value.trim() !== value || value === "") {
+    throw new SetPropertyError("invalid_value", "a value has no leading or trailing spaces; send null to clear it");
+  }
+}
+
+interface Line {
+  /** Absolute offset of the line's first character. */
+  start: number;
+  /** Absolute offset just past the line's text (before its line break). */
+  end: number;
+  text: string;
+}
+
+function splitLines(markdown: string, from: number): Line[] {
+  const out: Line[] = [];
+  let at = from;
+  while (at <= markdown.length) {
+    const nl = markdown.indexOf("\n", at);
+    const stop = nl < 0 ? markdown.length : nl;
+    const end = stop > at && markdown[stop - 1] === "\r" ? stop - 1 : stop;
+    out.push({ start: at, end, text: markdown.slice(at, end) });
+    if (nl < 0) break;
+    at = nl + 1;
+  }
+  return out;
+}
+
+/** The `key:` prefix of a top-level line, unquoted, plus where its value starts. */
+function keyOf(line: string): { key: string; valueAt: number } | null {
+  if (line.trim() === "" || /^\s/.test(line) || line.startsWith("#")) return null;
+  const match = /^("(?:\\.|[^"])*"|'(?:''|[^'])*'|[^:]+):(?=\s|$)/.exec(line);
+  if (!match) return null;
+  let key = match[1]!.trim();
+  if (key.startsWith('"') && key.endsWith('"') && key.length >= 2) {
+    try {
+      key = JSON.parse(key) as string;
+    } catch {
+      return null;
+    }
+  } else if (key.startsWith("'") && key.endsWith("'") && key.length >= 2) {
+    key = key.slice(1, -1).replace(/''/g, "'");
+  }
+  return { key, valueAt: match[0].length };
+}
+
+/** End (exclusive, relative to `tail`) of the scalar token at the start of `tail`, or null if unsupported. */
+function scalarEnd(tail: string): number | null {
+  if (tail.startsWith('"')) {
+    for (let i = 1; i < tail.length; i++) {
+      if (tail[i] === "\\") {
+        i++;
+        continue;
+      }
+      if (tail[i] === '"') return i + 1;
+    }
+    return null;
+  }
+  if (tail.startsWith("'")) {
+    for (let i = 1; i < tail.length; i++) {
+      if (tail[i] === "'") {
+        if (tail[i + 1] === "'") {
+          i++;
+          continue;
+        }
+        return i + 1;
+      }
+    }
+    return null;
+  }
+  // Plain scalar: flow collections, block scalars, anchors, aliases, tags and
+  // directives are not a single flat value.
+  if (/^[\[{|>&*!%@`]/.test(tail)) return null;
+  const comment = /\s#/.exec(tail);
+  return (comment ? tail.slice(0, comment.index) : tail).trimEnd().length;
+}
+
+function unquoted(token: string): string {
+  if (token.length >= 2 && token.startsWith('"') && token.endsWith('"')) {
+    try {
+      return JSON.parse(token) as string;
+    } catch {
+      return token;
+    }
+  }
+  if (token.length >= 2 && token.startsWith("'") && token.endsWith("'")) return token.slice(1, -1).replace(/''/g, "'");
+  return token;
+}
+
+/**
+ * The ops that set `key` to `value` (null clears it: the key's line goes).
+ * `[]` when nothing would change. Throws {@link SetPropertyError}.
+ */
+export function planSetProperty(markdown: string, key: string, value: string | null): TextOp[] {
+  validate(key, value);
+  const bom = markdown.startsWith("﻿") ? 1 : 0;
+  const lines = splitLines(markdown, bom);
+  const eol = /\r\n/.test(markdown) ? "\r\n" : "\n";
+  const serialized = value === null ? null : serializePropertyValue(value);
+  const yamlKey = PROPERTY_KEY.test(key) && !/[: #]/.test(key) ? key : JSON.stringify(key);
+
+  if (lines[0]?.text.trim() !== "---") {
+    if (serialized === null) return [];
+    return [{ index: bom, deleteLength: 0, insert: `---${eol}${yamlKey}: ${serialized}${eol}---${eol}` }];
+  }
+  const close = lines.findIndex((line, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(line.text));
+  if (close < 0) {
+    throw new SetPropertyError("unsupported_frontmatter", "the frontmatter block is not closed");
+  }
+
+  let found: { index: number; valueAt: number } | null = null;
+  for (let i = 1; i < close; i++) {
+    const k = keyOf(lines[i]!.text);
+    if (!k || k.key !== key) continue;
+    if (found) throw new SetPropertyError("duplicate_key", `"${key}" appears more than once`);
+    found = { index: i, valueAt: k.valueAt };
+  }
+
+  if (!found) {
+    if (serialized === null) return [];
+    const at = lines[close]!.start;
+    return [{ index: at, deleteLength: 0, insert: `${yamlKey}: ${serialized}${eol}` }];
+  }
+
+  const line = lines[found.index]!;
+  const next = lines[found.index + 1];
+  // A continuation line (an indented line, or a `- item` at the key's column)
+  // means the value is a block list or a multi-line scalar.
+  if (next && found.index + 1 < close && next.text.trim() !== "" && (/^\s/.test(next.text) || /^-(?:\s|$)/.test(next.text))) {
+    throw new SetPropertyError("unsupported_value", `"${key}" holds a list or a multi-line value`);
+  }
+  const rest = line.text.slice(found.valueAt);
+  const lead = rest.length - rest.trimStart().length;
+  const tail = rest.slice(lead);
+
+  if (serialized === null) {
+    const after = lines[found.index + 1]!;
+    return [{ index: line.start, deleteLength: after.start - line.start, insert: "" }];
+  }
+  if (tail === "" || tail.startsWith("#")) {
+    // `key:` or `key: # note` — an empty value; keep any comment after it.
+    const at = line.start + found.valueAt;
+    return [{ index: at, deleteLength: lead, insert: ` ${serialized}${tail === "" ? "" : " "}` }];
+  }
+  const end = scalarEnd(tail);
+  if (end === null || end === 0) {
+    throw new SetPropertyError("unsupported_value", `"${key}" holds a list, a mapping or a multi-line value`);
+  }
+  const from = line.start + found.valueAt + lead;
+  const current = tail.slice(0, end);
+  if (current === serialized || unquoted(current) === value) return [];
+  return [{ index: from, deleteLength: end, insert: serialized }];
+}

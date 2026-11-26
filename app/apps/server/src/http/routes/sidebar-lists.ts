@@ -4,6 +4,7 @@ import { pool } from "../../db/pool.js";
 import { frontmatterEntries } from "../../knowledge/markdown.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
+import { effectivePermission } from "../../permissions/resolver.js";
 import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { EXCERPT_CONCURRENCY, excerptOf, mapLimit } from "../../portal/excerpt.js";
 import { getSession } from "../session.js";
@@ -290,6 +291,27 @@ function optionalParam(c: Context, name: string): string | undefined | null {
   return v.length > MAX_PARAM || v.includes("\u0000") ? null : v;
 }
 
+/** Per-note caps on what `?properties=1` returns, so one odd note cannot bloat a page. */
+export const LIST_PROPERTY_KEYS_MAX = 30;
+export const LIST_PROPERTY_VALUES_MAX = 20;
+export const LIST_PROPERTY_VALUE_CHARS = 200;
+
+/**
+ * A note's flat frontmatter for the table/board views, read exactly like
+ * `/properties/:key/values` (`frontmatterEntries`), minus `noam_*` markers,
+ * capped per {@link LIST_PROPERTY_KEYS_MAX} and friends.
+ */
+export function listProperties(text: string): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  let keys = 0;
+  for (const { key, values } of frontmatterEntries(text)) {
+    if (key.startsWith("noam_") || Object.hasOwn(out, key)) continue;
+    if (++keys > LIST_PROPERTY_KEYS_MAX) break;
+    out[key] = values.slice(0, LIST_PROPERTY_VALUES_MAX).map((v) => v.slice(0, LIST_PROPERTY_VALUE_CHARS));
+  }
+  return out;
+}
+
 export type ListApproval = "approved" | "draft" | "none";
 
 /**
@@ -347,6 +369,11 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     for (const [name, v] of [["type", type], ["folderId", folderId], ["teamGroupId", teamGroupId]] as const) {
       if (v === null) return badRequest(c, "invalid_param", `${name} is too long or contains a NUL character`);
     }
+    const propsRaw = c.req.query("properties");
+    if (propsRaw !== undefined && propsRaw !== "" && propsRaw !== "1" && propsRaw !== "0") {
+      return badRequest(c, "invalid_param", "properties must be 1 or 0");
+    }
+    const withProperties = propsRaw === "1";
     const sort = (c.req.query("sort") || "updated") as NotesListSort;
     if (sort !== "updated" && sort !== "title") {
       return badRequest(c, "invalid_sort", "sort must be updated or title");
@@ -459,6 +486,18 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
       page.map((r) => r.id),
     );
 
+    // Table/board views (`?properties=1`): the page's flat frontmatter and
+    // whether THIS caller may change it (the property write's own gate).
+    const editable = withProperties
+      ? new Set(
+          (
+            await mapLimit(page, EXCERPT_CONCURRENCY, async (r) =>
+              (await effectivePermission(g.userId, r.id)) === "edit" ? r.id : null,
+            )
+          ).filter((id): id is string => id !== null),
+        )
+      : null;
+
     const items = page.map((r) => {
       const peek = peeked.get(r.id) ?? null;
       const text = r.head ?? peek;
@@ -475,6 +514,9 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
         team: teams.get(r.id) ?? null,
         updatedAt: new Date(r.at).toISOString(),
         ownerName: r.owner_name,
+        ...(editable
+          ? { properties: text === null ? null : listProperties(text), canEdit: editable.has(r.id) }
+          : {}),
       };
     });
     const last = page.at(-1);

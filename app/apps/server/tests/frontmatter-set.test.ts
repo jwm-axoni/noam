@@ -1,0 +1,135 @@
+import { describe, expect, it } from "vitest";
+import type { TextOp } from "../src/mcp/doc-writer.js";
+import { frontmatterEntries } from "../src/knowledge/markdown.js";
+import {
+  planSetProperty,
+  serializePropertyValue,
+  SetPropertyError,
+} from "../src/knowledge/frontmatter-set.js";
+
+/**
+ * The one-property frontmatter write behind board drags and table edits
+ * (pure, no DB): a minimal span, every other byte kept, unsupported shapes
+ * refused rather than rewritten, and the result read back by the same reader
+ * `/notes-list` uses.
+ */
+
+function apply(text: string, ops: TextOp[]): string {
+  let out = text;
+  for (const op of [...ops].sort((a, b) => b.index - a.index)) {
+    out = out.slice(0, op.index) + op.insert + out.slice(op.index + op.deleteLength);
+  }
+  return out;
+}
+
+function set(text: string, key: string, value: string | null): string {
+  return apply(text, planSetProperty(text, key, value));
+}
+
+function read(text: string, key: string): string[] | undefined {
+  return frontmatterEntries(text).find((e) => e.key === key)?.values;
+}
+
+function code(fn: () => unknown): string | null {
+  try {
+    fn();
+    return null;
+  } catch (err) {
+    return err instanceof SetPropertyError ? err.code : "other";
+  }
+}
+
+const NOTE = "---\ntype: project\nstatus: Planned # set by the team\nowner: Priya Nair\n---\n# Office move\n\nBody text.\n";
+
+describe("planSetProperty", () => {
+  it("replaces only the value token and keeps the comment, other keys and the body", () => {
+    const out = set(NOTE, "status", "In progress");
+    expect(out).toBe(NOTE.replace("status: Planned #", "status: In progress #"));
+    expect(read(out, "status")).toEqual(["In progress"]);
+    expect(planSetProperty(NOTE, "status", "In progress")).toHaveLength(1);
+  });
+
+  it("writes nothing when the value is already there, quoted or not", () => {
+    expect(planSetProperty(NOTE, "status", "Planned")).toEqual([]);
+    expect(planSetProperty('---\nstatus: "Done"\n---\n', "status", "Done")).toEqual([]);
+    expect(planSetProperty(NOTE, "missing", null)).toEqual([]);
+    expect(planSetProperty("no frontmatter\n", "status", null)).toEqual([]);
+  });
+
+  it("adds a missing key just before the closing line", () => {
+    const out = set(NOTE, "due", "2026-12-12");
+    expect(out).toContain("owner: Priya Nair\ndue: 2026-12-12\n---\n");
+    expect(read(out, "due")).toEqual(["2026-12-12"]);
+  });
+
+  it("creates a frontmatter block when the note has none, after a BOM", () => {
+    expect(set("# Title\n", "status", "Done")).toBe("---\nstatus: Done\n---\n# Title\n");
+    expect(set("﻿# Title\n", "status", "Done")).toBe("﻿---\nstatus: Done\n---\n# Title\n");
+    expect(set("", "status", "Done")).toBe("---\nstatus: Done\n---\n");
+  });
+
+  it("clears a key by removing its line", () => {
+    expect(set(NOTE, "owner", null)).toBe(NOTE.replace("owner: Priya Nair\n", ""));
+  });
+
+  it("fills an empty value and keeps a comment after it", () => {
+    expect(set("---\nstatus:\n---\n", "status", "Done")).toBe("---\nstatus: Done\n---\n");
+    expect(set("---\nstatus: # pick one\n---\n", "status", "Done")).toBe("---\nstatus: Done # pick one\n---\n");
+  });
+
+  it("keeps CRLF line endings", () => {
+    const crlf = "---\r\nstatus: Planned\r\n---\r\nBody\r\n";
+    expect(set(crlf, "status", "Done")).toBe("---\r\nstatus: Done\r\n---\r\nBody\r\n");
+    expect(set(crlf, "owner", "Sam")).toBe("---\r\nstatus: Planned\r\nowner: Sam\r\n---\r\nBody\r\n");
+  });
+
+  it("replaces quoted values whole, including escapes and doubled quotes", () => {
+    expect(set('---\nstatus: "a \\" b" # c\n---\n', "status", "Done")).toBe("---\nstatus: Done # c\n---\n");
+    expect(set("---\nstatus: 'it''s'\n---\n", "status", "Done")).toBe("---\nstatus: Done\n---\n");
+  });
+
+  it("refuses lists, block scalars, mappings, anchors and duplicates instead of rewriting them", () => {
+    expect(code(() => planSetProperty("---\nstatus: [a, b]\n---\n", "status", "x"))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus:\n  - a\n---\n", "status", "x"))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus:\n- a\n---\n", "status", "x"))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus: |\n  a\n---\n", "status", "x"))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus: {a: 1}\n---\n", "status", "x"))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus: &x a\n---\n", "status", "x"))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus: a\nstatus: b\n---\n", "status", "x"))).toBe("duplicate_key");
+    expect(code(() => planSetProperty("---\nstatus: a\n", "status", "x"))).toBe("unsupported_frontmatter");
+  });
+
+  it("refuses bad keys and values", () => {
+    expect(code(() => planSetProperty(NOTE, "noam_kind", "x"))).toBe("invalid_key");
+    expect(code(() => planSetProperty(NOTE, "a:b", "x"))).toBe("invalid_key");
+    expect(code(() => planSetProperty(NOTE, "", "x"))).toBe("invalid_key");
+    expect(code(() => planSetProperty(NOTE, "status", "a\nb: c"))).toBe("invalid_value");
+    expect(code(() => planSetProperty(NOTE, "status", " padded"))).toBe("invalid_value");
+    expect(code(() => planSetProperty(NOTE, "status", ""))).toBe("invalid_value");
+    expect(code(() => planSetProperty(NOTE, "status", "x".repeat(501)))).toBe("invalid_value");
+    expect(code(() => planSetProperty(NOTE, "status", "a‮b"))).toBe("invalid_value");
+  });
+
+  it("does not mistake a body line or a nested key for the frontmatter key", () => {
+    const text = "---\nmeta:\n  status: nested\n---\nstatus: body\n";
+    expect(code(() => planSetProperty(text, "meta", "x"))).toBe("unsupported_value");
+    expect(set(text, "status", "Done")).toBe("---\nmeta:\n  status: nested\nstatus: Done\n---\nstatus: body\n");
+  });
+});
+
+describe("serializePropertyValue", () => {
+  it("reads back as the same string", () => {
+    for (const value of ["In progress", "true", "no", "3", "1e3", "a: b", "x #y", "#tag", "- item", "[x]", "Zoë", 'say "hi"', "trailing.", "2026-12-12"]) {
+      const text = `---\nk: ${serializePropertyValue(value)}\n---\n`;
+      expect(read(text, "k"), value).toEqual([value]);
+    }
+  });
+
+  it("quotes only what YAML would not read as plain text", () => {
+    expect(serializePropertyValue("In progress")).toBe("In progress");
+    expect(serializePropertyValue("2026-12-12")).toBe("2026-12-12");
+    expect(serializePropertyValue("true")).toBe('"true"');
+    expect(serializePropertyValue("42")).toBe('"42"');
+    expect(serializePropertyValue("a: b")).toBe('"a: b"');
+  });
+});
