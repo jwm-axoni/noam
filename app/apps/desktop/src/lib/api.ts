@@ -662,6 +662,61 @@ export interface NoteApprovalReceipt {
   approvedBy: string;
 }
 
+/** A person a knowledge base answer names (`GET /api/notes/:docId/kb`). */
+export interface KbPerson {
+  id: string;
+  name: string | null;
+}
+
+/** One run of the published text against the draft, credited to who changed it. */
+export type KbChangeOp =
+  | { t: "="; text: string }
+  | { t: "+" | "-"; text: string; by: KbPerson | null; at: string | null };
+
+export type KbStatus = "draft" | "in_review" | "verified";
+
+/** `GET /api/notes/:docId/kb`: a page as this caller reads it. */
+export interface NoteKnowledgeBase {
+  knowledgeBase: { folderId: string; groupId: string | null } | null;
+  vaultId: string;
+  /** Where the page sits (for a reader, whose sidebar tree is the only other place that names it). */
+  relPath: string;
+  /** live = the draft (people who write drafts here, and the page's reviewers); published = the published text only. */
+  access: "live" | "published";
+  status: KbStatus;
+  author: KbPerson | null;
+  liveRevision?: string | null;
+  published: { revision: string; publishedAt: string; publishedBy: KbPerson | null; content: string } | null;
+  inReview: { requestedBy: KbPerson | null; requestedAt: string; revision: string | null } | null;
+  changes: { count: number; contributors: KbPerson[]; ops: KbChangeOp[] } | null;
+  canSubmit: boolean;
+  canPublish: boolean;
+  canSendBack: boolean;
+}
+
+/** `GET /api/orgs/:orgId/knowledge-bases`. */
+export interface KnowledgeBaseRow {
+  folderId: string;
+  vaultId: string;
+  groupId: string | null;
+  path: string;
+  writes: boolean;
+}
+
+/** `GET /api/vaults/:vaultId/knowledge-base/:folderId/tree`. */
+export interface KnowledgeBaseTree {
+  knowledgeBase: KnowledgeBaseRow;
+  folders: { id: string; parentId: string | null; name: string; path: string; sort?: number | null }[];
+  pages: {
+    docId: string;
+    relPath: string;
+    folderId: string | null;
+    access: "live" | "published";
+    status: KbStatus;
+    publishedAt: string | null;
+  }[];
+}
+
 /** One note linking to another: `GET /api/vaults/:id/notes/:docId/backlinks`. */
 export interface NoteBacklink {
   id: string;
@@ -2494,6 +2549,44 @@ export class ApiClient {
       "GET",
       `/api/notes/${encodeURIComponent(docId)}/approval`,
       { query: { content: opts.content ? "1" : undefined } },
+    );
+    return data;
+  }
+
+  /** The org's knowledge bases this caller can see, with whether they write drafts in each. */
+  async listKnowledgeBases(orgId: string): Promise<KnowledgeBaseRow[]> {
+    const { data } = await this.request<{ knowledgeBases: KnowledgeBaseRow[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(orgId)}/knowledge-bases`,
+    );
+    return data.knowledgeBases;
+  }
+
+  /** A knowledge base's folders and pages as this caller reads them (a reader gets published pages only). */
+  async knowledgeBaseTree(vaultId: string, folderId: string): Promise<KnowledgeBaseTree> {
+    const { data } = await this.request<KnowledgeBaseTree>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/knowledge-base/${encodeURIComponent(folderId)}/tree`,
+    );
+    return data;
+  }
+
+  /** A page's knowledge base state: published text, draft status, review request and what changed. */
+  async noteKnowledgeBase(docId: string): Promise<NoteKnowledgeBase> {
+    const { data } = await this.request<NoteKnowledgeBase>("GET", `/api/notes/${encodeURIComponent(docId)}/kb`);
+    return data;
+  }
+
+  /** Submit the draft for review, or send it back to Draft (the requester or a reviewer). */
+  async knowledgeBaseReview(
+    docId: string,
+    action: "submit" | "send_back",
+    message?: string,
+  ): Promise<{ state: "in_review" | "draft"; revision: string | null }> {
+    const { data } = await this.request<{ state: "in_review" | "draft"; revision: string | null }>(
+      "POST",
+      `/api/notes/${encodeURIComponent(docId)}/kb/review`,
+      { body: message ? { action, message } : { action } },
     );
     return data;
   }

@@ -11,6 +11,8 @@ export interface OutlineHeading {
 export interface EditorOutlineHandle {
   getHeadings: () => readonly OutlineHeading[];
   navigate: (offset: number) => void;
+  /** Where the line holding `offset` sits now, in px from the viewport's top (an outline that follows the scroll). */
+  topOf?: (offset: number) => number | null;
 }
 
 const HEADING = /^(?:ATXHeading|SetextHeading)([1-6])$/;
