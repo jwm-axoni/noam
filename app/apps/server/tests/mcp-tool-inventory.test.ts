@@ -69,8 +69,12 @@ describe("MCP tool inventory", () => {
       // team's place. Neither moves access (a team space is a filter).
       list_teams: "read",
       set_team_placement: "write",
+      // Knowledge base settings (migration 047): the same read and write as
+      // the web's Space settings, gated on managing the knowledge base.
+      get_knowledge_base_settings: "read",
+      update_knowledge_base_settings: "write",
     });
-    expect(TOOLS).toHaveLength(30);
+    expect(TOOLS).toHaveLength(32);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],

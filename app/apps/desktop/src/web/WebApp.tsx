@@ -47,6 +47,7 @@ import {
   reviewHref,
   factoryHref,
   settingsHref,
+  spaceSettingsHref,
   VAULT_SETTINGS_ROWS,
   vaultHref,
   vaultKey,
@@ -94,6 +95,9 @@ import { isAdminRole } from "./featuresModel";
 import { FactoryReviewPage, FactorySidebar, useFactoryData } from "./FactoryReview";
 import { defaultRequest } from "./factoryReviewModel";
 import { MySettingsPage } from "./MySettingsPage";
+import { KnowledgeBaseSettingsPage } from "./KnowledgeBaseSettingsPage";
+import { spaceSettingsTarget } from "./kbSettingsModel";
+import type { KnowledgeBaseListItem } from "../lib/knowledgeBaseTypes";
 import { HelperPrefsProvider } from "./HelperPrefs";
 import { HelperSettingsPage, HelperWindow } from "./HelperEditor";
 import { GeneralPage } from "./GeneralPage";
@@ -112,6 +116,7 @@ import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
 import { noteLabel } from "../lib/notePath";
 import {
   KbActions,
+  PublishToKbDialog,
   KbByline,
   KbChangesDialog,
   KbOutline,
@@ -127,7 +132,7 @@ import {
   useNoteKb,
   type OutlineSource,
 } from "./KnowledgeBase";
-import { actionsFor, kbCrumbs, kbForSpace, linkableNotes, sideFor, type KbSide } from "./kbModel";
+import { actionsFor, kbCrumbs, kbForSpace, linkableNotes, publishTargets, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
 
 function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
@@ -301,7 +306,8 @@ function WebWorkspace({
     decision?.action === "review" ||
     decision?.action === "home" ||
     decision?.action === "settings" ||
-    decision?.action === "factory";
+    decision?.action === "factory" ||
+    decision?.action === "space-settings";
   const openVaultId = vaultOpen ? decision.vault.id : null;
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
   const showReview = decision?.action === "review";
@@ -309,8 +315,10 @@ function WebWorkspace({
   const showSettings = decision?.action === "settings";
   const factoryRoute = decision?.action === "factory" ? decision : null;
   const showFactory = factoryRoute !== null;
+  const spaceSettingsFolder = decision?.action === "space-settings" ? decision.folderId : null;
+  const showSpaceSettings = spaceSettingsFolder !== null;
   /** A page that isn't a note: no note rail, no ⋯ note tools. */
-  const isPage = showReview || showHome || showSettings || showFactory;
+  const isPage = showReview || showHome || showSettings || showFactory || showSpaceSettings;
   const landingKind = decision ? (vaultOpen ? "vault" : decision.action) : null;
 
   // Load the tree whenever the vault changes (not on every note click).
@@ -321,7 +329,8 @@ function WebWorkspace({
       decision.action !== "review" &&
       decision.action !== "home" &&
       decision.action !== "settings" &&
-      decision.action !== "factory"
+      decision.action !== "factory" &&
+      decision.action !== "space-settings"
     ) {
       setLanding({ status: decision.action });
       return;
@@ -415,6 +424,7 @@ function WebWorkspace({
   // A name saved on Your settings shows everywhere at once, before the next session read.
   const [savedName, setSavedName] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
+  const [publishingToKb, setPublishingToKb] = useState(false);
   const [exporting, setExporting] = useState(false);
   const sidebarData = useSidebarData(api, orgId, openVaultId, isVaultAdmin);
   const factoryData = useFactoryData(api, openVaultId, orgId, factoryRoute?.factoryId ?? null);
@@ -466,7 +476,7 @@ function WebWorkspace({
     }
   };
   // Review and settings have their own list; everywhere else the column sits beside the page.
-  const showList = rawList !== null && !showSettings && !showReview && !showFactory;
+  const showList = rawList !== null && !showSettings && !showReview && !showFactory && !showSpaceSettings;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -509,6 +519,23 @@ function WebWorkspace({
   }, [open, sidebarData.teams, sidebarData.teamSpaces, sidebarData.teamSpacesSettled, myNotesOn, mySpace]);
   const currentSpace = spaces
     ? resolveSpace(spaces, spacePick && spacePick.vaultId === openVaultId ? spacePick.key : null)
+    : null;
+  // Knowledge bases, for the space menu's "Space settings" (only the ones this person manages).
+  const [kbList, setKbList] = useState<{ orgId: string; items: KnowledgeBaseListItem[] } | null>(null);
+  useEffect(() => {
+    if (!orgId) return;
+    let cancelled = false;
+    api.listKnowledgeBases(orgId).then(
+      (items) => !cancelled && setKbList({ orgId, items }),
+      // An older server has no list: the menu just leaves the item out.
+      () => !cancelled && setKbList({ orgId, items: [] }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId]);
+  const spaceSettingsFor = openVaultId
+    ? spaceSettingsTarget(kbList && kbList.orgId === orgId ? kbList.items : null, currentSpace, openVaultId)
     : null;
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null);
   // A team space from the tree opens to its linked home.
@@ -980,7 +1007,7 @@ function WebWorkspace({
   const pickList = (next: ListSelection | null) => {
     setSheetOpen(false);
     chooseList(next);
-    if (next && (showReview || showSettings)) {
+    if (next && (showReview || showSettings || showSpaceSettings)) {
       keepListUp.current = true;
       navigate(vaultHref(vaultKey(vault)));
     }
@@ -1039,6 +1066,11 @@ function WebWorkspace({
     return path ? path.split("/").join(" / ") : "its output folder";
   })();
   const noteInMySpace = !!(note && mySpace && inSpace(note.path, mySpace.path));
+  // A page outside every knowledge base can be published into one this person writes drafts in.
+  const kbPublishTargets =
+    note && !isPage && kbLoad.status === "none" && kbLoad.canEdit && knowledgeBases && openVaultId
+      ? publishTargets(knowledgeBases, openVaultId, spaceKb)
+      : [];
   // A new, empty note in the picked space (the vault root for the company), then open it. The server decides
   // whether this person may create there; a refusal is reported, not hidden.
   const newNote = async () => {
@@ -1114,6 +1146,9 @@ function WebWorkspace({
     ...(noteInMySpace
       ? (["separator", { key: "move-to-team", label: "Move to a team…", onSelect: () => setMoving(true) }] as const)
       : []),
+    ...(kbPublishTargets.length > 0
+      ? ([{ key: "publish-to-kb", label: "Publish to knowledge base…", onSelect: () => setPublishingToKb(true) }] as const)
+      : []),
     ...(note ? (["separator", { key: "export", label: "Export…", onSelect: () => setExporting(true) }] as const) : []),
   ];
   const sidebarTop = (
@@ -1141,6 +1176,17 @@ function WebWorkspace({
         navigate(vaultHref(vaultKey(v)));
       }}
       onSignOut={() => void onSignOut()}
+      spaceSettings={
+        spaceSettingsFor
+          ? {
+              label: "Space settings",
+              onSelect: () => {
+                setSheetOpen(false);
+                navigate(spaceSettingsHref(vaultKey(vault), spaceSettingsFor));
+              },
+            }
+          : null
+      }
       settings={{
         label: notAdmin ? "Your settings" : "Settings",
         onSelect: () => {
@@ -1371,6 +1417,8 @@ function WebWorkspace({
                         })),
                       }
                     : { label: "Home", icon: ICON.home }
+                  : showSpaceSettings
+                    ? { label: "Space settings", icon: ICON.gear }
                   : showFactory
                     ? { label: factoryData.factory.status === "ready" ? factoryData.factory.value.name : "Automation", icon: ICON.sparkle }
                     : showSettings
@@ -1429,6 +1477,8 @@ function WebWorkspace({
                 onOpenNote={openNote}
                 onPublished={() => void reloadTree(vault)}
               />
+            ) : showSpaceSettings ? (
+              <KnowledgeBaseSettingsPage api={api} folderId={spaceSettingsFolder} onOpenNote={openNote} />
             ) : showSettings && settingsTab === "helper" ? (
               <HelperSettingsPage notes={shownNotes} />
             ) : showSettings && settingsTab === "me" ? (
@@ -1627,7 +1677,7 @@ function WebWorkspace({
               </>
             ) : null}
           </div>
-          {showPageAsk && note && !showReview && !showSettings && !showFactory && (
+          {showPageAsk && note && !showReview && !showSettings && !showFactory && !showSpaceSettings && (
             <PageAsk
               open={askCardOpen}
               onOpenChange={setAskCardOpen}
@@ -1683,7 +1733,7 @@ function WebWorkspace({
               commentCount={commentThreads ? threadCounts(commentThreads).open : 0}
             />
           )}
-          {drawer && !showReview && !showSettings && !showFactory && (
+          {drawer && !showReview && !showSettings && !showFactory && !showSpaceSettings && (
             <NoteDrawer
               ready={panelsReady}
               tab={drawer}
@@ -1809,6 +1859,22 @@ function WebWorkspace({
           onDone={(name) => {
             setExporting(false);
             toast(`Exported ${name}`);
+          }}
+        />
+      )}
+      {publishingToKb && note && orgId && kbPublishTargets.length > 0 && (
+        <PublishToKbDialog
+          api={api}
+          orgId={orgId}
+          note={{ docId: note.docId, path: note.path, label: note.label }}
+          targets={kbPublishTargets}
+          onClose={() => setPublishingToKb(false)}
+          onDone={(refused) => {
+            setPublishingToKb(false);
+            if (refused === null) toast(`"${note.label}" is in the knowledge base and waiting for review.`);
+            else toast(`Moved "${note.label}" into the knowledge base as a Draft. It wasn't submitted: ${refused}`, "error");
+            void reloadTree(vault);
+            reloadKb();
           }}
         />
       )}

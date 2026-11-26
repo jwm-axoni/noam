@@ -421,6 +421,7 @@ export function SidebarTop({
   onSwitchVault,
   onSignOut,
   settings = null,
+  spaceSettings = null,
   onNewNote,
   newNoteBusy,
   onSearch,
@@ -434,6 +435,8 @@ export function SidebarTop({
   onSignOut: () => void;
   /** Settings live here and behind the name at the foot, never as a sidebar row. */
   settings?: { label: string; onSelect: () => void } | null;
+  /** The space in view's own settings (its knowledge base), for those who manage it. */
+  spaceSettings?: { label: string; onSelect: () => void } | null;
   onNewNote: () => void;
   newNoteBusy: boolean;
   onSearch: () => void;
@@ -514,6 +517,7 @@ export function SidebarTop({
             ]
           : []),
         "separator",
+        ...(spaceSettings ? [{ key: "space-settings", label: spaceSettings.label, onSelect: spaceSettings.onSelect }] : []),
         ...(settings ? [{ key: "settings", label: settings.label, onSelect: settings.onSelect }] : []),
         { key: "sign-out", label: "Sign out", onSelect: onSignOut },
       ]

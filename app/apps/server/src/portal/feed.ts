@@ -300,7 +300,7 @@ export async function whatsNew(
       : "none";
     const stale = gov?.isStale(r.id) ?? false;
     let source: Plan["source"];
-    if (stale && gov?.mode === "hidden") source = "none";
+    if (gov?.isHidden(r.id)) source = "none";
     else if (stale && gov?.mode === "approved_text_flag") source = r.approval_id ? "approved" : "none";
     else if (r.kind === "approved" || approval === "approved") source = "approved";
     else source = live === null ? "none" : "live";

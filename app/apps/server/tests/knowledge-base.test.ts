@@ -10,6 +10,7 @@ import { pool, resetDb } from "./helpers/db.js";
 import {
   seedAgentParticipant,
   seedFolder,
+  seedGroupMember,
   seedMember,
   seedNote,
   seedOrg,
@@ -126,7 +127,7 @@ describe("setting up a knowledge base", () => {
 
     const list = await http(f.reader, "GET", `/api/orgs/${f.org}/knowledge-bases`);
     expect(list.body.knowledgeBases).toEqual([
-      { folderId: made.body.folderId, vaultId: f.vault, groupId: null, path: "Knowledge base", writes: false },
+      { folderId: made.body.folderId, vaultId: f.vault, groupId: null, path: "Knowledge base", writes: false, canManage: false },
     ]);
   });
 
@@ -202,7 +203,7 @@ describe("readers get the published version only", () => {
     const { page, kbFolder } = await makeKb(f);
 
     const before = await http(f.editor, "GET", `/api/notes/${page}/kb`);
-    expect(before.body).toMatchObject({ access: "live", status: "draft", canSubmit: true, canPublish: false });
+    expect(before.body).toMatchObject({ access: "live", status: "draft", canEdit: true, canSubmit: true, canPublish: false });
     expect(before.body.author).toEqual({ id: f.editor.userId, name: "Dana Ruiz" });
 
     // A reader can't submit; the editor can.
@@ -222,7 +223,7 @@ describe("readers get the published version only", () => {
 
     const read = await http(f.reader, "GET", `/api/notes/${page}/kb`);
     expect(read.status).toBe(200);
-    expect(read.body).toMatchObject({ access: "published", status: "verified", canSubmit: false, canPublish: false });
+    expect(read.body).toMatchObject({ access: "published", status: "verified", canEdit: false, canSubmit: false, canPublish: false });
     expect(read.body.published.content).toBe(PUBLISHED);
     expect(read.body.published.publishedBy.id).toBe(f.owner.userId);
     expect(read.body.liveRevision).toBeUndefined();
@@ -344,6 +345,9 @@ describe("links and moves never reopen the draft", () => {
        VALUES ($1, $2, 'folder', $3, 'group', $4, 'edit')`,
       [crypto.randomUUID(), f.org, teamFolder, team],
     );
+    // On the team: its knowledge base's drafts are written by the team by
+    // default (knowledge base settings, "Who can write drafts").
+    await seedGroupMember(team, f.reader.userId);
     const teamKb = await http(f.owner, "POST", `/api/vaults/${f.vault}/knowledge-base`, { groupId: team });
     expect(teamKb.status).toBe(201);
     const teamPage = await seedNote(f.vault, teamKb.body.folderId, "Deal desk/Knowledge base/Desk.md", f.editor.userId);

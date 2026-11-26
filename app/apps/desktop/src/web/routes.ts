@@ -15,6 +15,7 @@
 //   /v/:vault/settings/billing   vault settings: Billing
 //   /v/:vault/settings/governance  vault settings: Governance (review rules)
 //   /v/:vault/settings/features  vault settings: Features
+//   /v/:vault/kb/:folderId/settings  Space settings › Knowledge base (workspace owners/admins, the team's leads)
 //   /v/:vault/factories/:id[/r/:requestId]  a factory's requests, one draft as a document (factory review)
 //   /v/:vault           a vault's Home page (banner, What's new, Find your way)
 //   /                   the last vault + note this person had open, else the first vault's Home
@@ -30,6 +31,7 @@ export type WebRoute =
   | { kind: "review"; vault: string }
   | { kind: "settings"; vault: string; tab: SettingsTab; groupId?: string | null }
   | { kind: "factory"; vault: string; factoryId: string; requestId: string | null }
+  | { kind: "space-settings"; vault: string; folderId: string }
   | { kind: "unknown" };
 
 export type SettingsTab =
@@ -114,6 +116,10 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
     const requestId = parts.length === 6 ? decodeSegment(parts[5]) : null;
     if (factoryId && (parts.length === 4 || requestId)) return { kind: "factory", vault, factoryId, requestId };
   }
+  if (parts.length === 5 && parts[2] === "kb" && parts[4] === "settings") {
+    const folderId = decodeSegment(parts[3]);
+    if (folderId) return { kind: "space-settings", vault, folderId };
+  }
   if (parts.length === 4 && parts[2] === "n") {
     const docId = decodeSegment(parts[3]);
     if (docId) return { kind: "note", vault, docId };
@@ -178,6 +184,11 @@ export function factoryHref(vaultKey: string, factoryId: string, requestId?: str
   return requestId ? `${base}/r/${encodeURIComponent(requestId)}` : base;
 }
 
+/** Space settings › Knowledge base, keyed by the knowledge base's folder. */
+export function spaceSettingsHref(vaultKey: string, folderId: string): string {
+  return `/v/${encodeURIComponent(vaultKey)}/kb/${encodeURIComponent(folderId)}/settings`;
+}
+
 export function settingsHref(vaultKey: string, tab: SettingsTab = "general", groupId?: string | null): string {
   if (tab === "helper") return `/v/${encodeURIComponent(vaultKey)}/settings/me/helper`;
   const base = `/v/${encodeURIComponent(vaultKey)}/settings/${tab}`;
@@ -227,7 +238,7 @@ export type EntryDecision =
 export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string): EntryDecision {
   if (!signedIn) {
     if (route.kind === "sign-in") return { action: "sign-in", next: route.next };
-    if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings" || route.kind === "factory") {
+    if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings" || route.kind === "factory" || route.kind === "space-settings") {
       return { action: "redirect", to: signInHref(pathname) };
     }
     return { action: "redirect", to: "/sign-in" };
@@ -244,6 +255,7 @@ export type LandingDecision =
   | { action: "review"; vault: WebVault }
   | { action: "settings"; vault: WebVault; tab: SettingsTab; groupId: string | null }
   | { action: "factory"; vault: WebVault; factoryId: string; requestId: string | null }
+  | { action: "space-settings"; vault: WebVault; folderId: string }
   | { action: "home"; vault: WebVault }
   | { action: "no-vaults" }
   | { action: "not-found" };
@@ -254,12 +266,20 @@ export function decideLanding(
   last: LastLocation | null,
 ): LandingDecision {
   if (vaults.length === 0) return { action: "no-vaults" };
-  if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings" || route.kind === "factory") {
+  if (
+    route.kind === "note" ||
+    route.kind === "vault" ||
+    route.kind === "review" ||
+    route.kind === "settings" ||
+    route.kind === "factory" ||
+    route.kind === "space-settings"
+  ) {
     const vault = findVault(vaults, route.vault);
     if (!vault) return { action: "not-found" };
     if (route.kind === "review") return { action: "review", vault };
     if (route.kind === "settings") return { action: "settings", vault, tab: route.tab, groupId: route.groupId ?? null };
     if (route.kind === "factory") return { action: "factory", vault, factoryId: route.factoryId, requestId: route.requestId };
+    if (route.kind === "space-settings") return { action: "space-settings", vault, folderId: route.folderId };
     return route.kind === "note" ? { action: "open", vault, docId: route.docId } : { action: "home", vault };
   }
   // `/`: the last place, if that vault is still one of theirs, else Home.

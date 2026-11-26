@@ -19,6 +19,7 @@ import type { LifecycleAction, NoteVerification, VerificationRule } from "./veri
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
+import type { KbSettings, KbSettingsView } from "./knowledgeBaseTypes";
 import type {
   AgentGrantInfo,
   EgressAllowlist,
@@ -699,6 +700,8 @@ export interface NoteKnowledgeBase {
   published: { revision: string; publishedAt: string; publishedBy: KbPerson | null; content: string } | null;
   inReview: { requestedBy: KbPerson | null; requestedAt: string; revision: string | null } | null;
   changes: { count: number; contributors: KbPerson[]; ops: KbChangeOp[] } | null;
+  /** May edit the page itself (live access `edit`). */
+  canEdit?: boolean;
   canSubmit: boolean;
   canPublish: boolean;
   canSendBack: boolean;
@@ -711,6 +714,8 @@ export interface KnowledgeBaseRow {
   groupId: string | null;
   path: string;
   writes: boolean;
+  /** May open its Space settings (owners/admins and the team's leads). */
+  canManage?: boolean;
 }
 
 /** `GET /api/vaults/:vaultId/knowledge-base/:folderId/tree`. */
@@ -1382,6 +1387,25 @@ export class ApiClient {
     const { data } = await this.request<ResolvedFeatures>(
       "GET",
       `/api/orgs/${encodeURIComponent(organizationId)}/features/preview?userId=${encodeURIComponent(userId)}`,
+    );
+    return data;
+  }
+
+  /** A knowledge base's settings (owners/admins and the team's leads). */
+  async getKnowledgeBaseSettings(folderId: string): Promise<KbSettingsView> {
+    const { data } = await this.request<KbSettingsView>(
+      "GET",
+      `/api/knowledge-bases/${encodeURIComponent(folderId)}/settings`,
+    );
+    return data;
+  }
+
+  /** Replace a knowledge base's settings in full; the answer is the new view (plus the sweep's counts). */
+  async putKnowledgeBaseSettings(folderId: string, settings: KbSettings): Promise<KbSettingsView> {
+    const { data } = await this.request<KbSettingsView>(
+      "PUT",
+      `/api/knowledge-bases/${encodeURIComponent(folderId)}/settings`,
+      { body: settings },
     );
     return data;
   }
