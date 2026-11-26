@@ -5,6 +5,7 @@ import type { Participant } from "../lib/presence/participants";
 import { agoFromIso } from "../components/versionFormat";
 import { ICON } from "./WebChrome";
 import { INBOX_ICON } from "./ReviewPage";
+import { scopedListQuery, sectionsFor, type Space } from "./spacesModel";
 import {
   agentRows,
   COLLAPSIBLE,
@@ -63,7 +64,6 @@ export function useSidebarData(
     setData({ key, types: null, teams: null, factories: null, participants: null, sources: null, prefs: null });
     const set = <K extends keyof SidebarData>(k: K, v: SidebarData[K]) =>
       !cancelled && setData((d) => (d.key === key ? { ...d, [k]: v } : d));
-    api.listTypes(vaultId).then((v) => set("types", v), () => set("types", null));
     api.listTeams(orgId).then((v) => set("teams", v), () => set("teams", null));
     api.listFactories(vaultId).then((v) => set("factories", v), () => set("factories", null));
     api.listParticipants(orgId).then((v) => set("participants", v.participants), () => set("participants", null));
@@ -86,6 +86,34 @@ export function useSidebarData(
     };
   }, [api, orgId, vaultId, canListSources]);
   return data;
+}
+
+/**
+ * The Types section's counts, narrowed to the picked space (all of the
+ * vault for the company). Its own hook, because the space is only known
+ * once the teams have loaded. Undefined while loading, null when the server
+ * does not offer the list.
+ */
+export function useScopedTypes(
+  api: ApiClient,
+  vaultId: string | null,
+  scope: { teamGroupId?: string; folderId?: string } | null,
+): TypeCount[] | null {
+  const scopeKey = scope ? JSON.stringify(scope) : null;
+  const [state, setState] = useState<{ key: string; types: TypeCount[] | null } | null>(null);
+  useEffect(() => {
+    if (!vaultId || scopeKey === null) return;
+    let cancelled = false;
+    const key = `${vaultId}|${scopeKey}`;
+    api.listTypes(vaultId, JSON.parse(scopeKey)).then(
+      (v) => !cancelled && setState({ key, types: v }),
+      () => !cancelled && setState({ key, types: null }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, vaultId, scopeKey]);
+  return state && state.key === `${vaultId}|${scopeKey}` ? state.types : null;
 }
 
 const COLLAPSED_KEY = "noam.web.sidebar.collapsed";
@@ -189,7 +217,10 @@ export function SidebarSections({
   onFactory,
   activeFactoryId = null,
   starred = null,
+  space = null,
 }: {
+  /** The picked space (B1 + A2): the company drops Teams, a team or My notes keeps only what it can scope. */
+  space?: Space | null;
   data: SidebarData;
   enabledFeatures: readonly string[] | null;
   noteCount: number;
@@ -310,7 +341,7 @@ export function SidebarSections({
 
   return (
     <nav className="web-sections" aria-label="Sidebar">
-      {visibleSections(data.prefs, enabledFeatures).map((s) => {
+      {(space ? sectionsFor(space, visibleSections(data.prefs, enabledFeatures)) : visibleSections(data.prefs, enabledFeatures)).map((s) => {
         if (!has[s]) return null;
         if (s === "inbox") {
           return (
@@ -412,10 +443,13 @@ export function NoteListColumn({
   onClose,
   onOpenSidebar,
   refreshKey = "",
+  space = null,
 }: {
   api: ApiClient;
   vaultId: string;
   list: ListSelection;
+  /** The picked space: the list is narrowed to it, and its header names it. */
+  space?: Space | null;
   selectedDocId: string | null;
   onOpen: (docId: string) => void;
   onClose: () => void;
@@ -426,7 +460,8 @@ export function NoteListColumn({
 }) {
   const [state, setState] = useState<ListState>({ status: "loading" });
   const seq = useRef(0);
-  const query = JSON.stringify(listQuery(list));
+  const query = JSON.stringify(space ? scopedListQuery(space, list) : listQuery(list));
+  const scoped = !!space && space.kind !== "company";
 
   const lastQuery = useRef<string | null>(null);
   useEffect(() => {
@@ -465,8 +500,19 @@ export function NoteListColumn({
             {ICON.menu}
           </button>
         )}
-        <h2>{title}</h2>
-        {state.status === "ready" && <span className="web-list-count">{countLine(state.items.length, state.total)}</span>}
+        {scoped ? (
+          <div className="web-list-heading">
+            <h2>{title}</h2>
+            <span className="web-list-count">
+              {space!.name}
+              {state.status === "ready" &&
+                ` · ${countLine(state.items.length, state.total)} ${state.total === 1 ? "page" : "pages"}`}
+            </span>
+          </div>
+        ) : (
+          <h2>{title}</h2>
+        )}
+        {!scoped && state.status === "ready" && <span className="web-list-count">{countLine(state.items.length, state.total)}</span>}
         <span className="web-list-sort">Updated</span>
         <button type="button" className="web-icon-btn" aria-label={`Close ${title}`} onClick={onClose}>
           {ICON.close}

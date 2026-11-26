@@ -1292,8 +1292,11 @@ export class ApiClient {
   }
 
   /** Frontmatter `type` values with readable-note counts, most used first. */
-  async listTypes(vaultId: string): Promise<TypeCount[]> {
-    const { data } = await this.request<{ types: TypeCount[] }>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/types`);
+  async listTypes(vaultId: string, scope: { teamGroupId?: string; folderId?: string } = {}): Promise<TypeCount[]> {
+    const query: Record<string, string> = {};
+    if (scope.teamGroupId) query.teamGroupId = scope.teamGroupId;
+    if (scope.folderId) query.folderId = scope.folderId;
+    const { data } = await this.request<{ types: TypeCount[] }>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/types`, { query });
     return Array.isArray(data?.types) ? data.types : [];
   }
 

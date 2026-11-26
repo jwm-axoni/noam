@@ -15,6 +15,10 @@ export interface TeamRow {
   noteCount: number;
   locked?: boolean;
   isMember: boolean;
+  /** The caller's own teams only: how many people are in it. */
+  memberCount?: number;
+  /** The caller's own teams only: the folders it holds a grant on (its space), ordered by path. */
+  folders?: { id: string; vaultId: string }[];
 }
 
 export interface FactorySummary {

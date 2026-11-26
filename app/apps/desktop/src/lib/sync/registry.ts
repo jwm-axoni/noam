@@ -813,6 +813,16 @@ export class VaultRegistry {
         "error",
       );
     }
+    // Top-level folders are shared spaces only owners and admins add, so a
+    // member's new root folder never syncs until it moves into a team folder or
+    // My notes. Same once-per-path notice as the frozen root.
+    if (f.code === "root_folder_admin_only" && !frozenRootNotified.has(f.path)) {
+      frozenRootNotified.add(f.path);
+      toast(
+        `"${f.path}" can't sync — only owners and admins add top-level folders. Move it into a team folder or My notes to sync it.`,
+        "error",
+      );
+    }
     if (f.docId) this.sink.doc(f.docId, "error");
     console.warn(`[registry] ${f.kind} ${f.path} failed — ${f.reason}`);
   }

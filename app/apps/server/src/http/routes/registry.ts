@@ -27,6 +27,7 @@ import {
 import { getSession } from "../session.js";
 import { hiddenNotesAmong } from "../../registry/note-kinds.js";
 import { egressBody, managedMoveCheck } from "../../egress/policy.js";
+import { ROOT_FOLDER_ADMIN_ONLY_MESSAGE } from "../../mcp/service.js";
 
 /** Client-supplied doc ids are UUIDs in practice; anything longer is refused (keys and logs embed them). */
 export const MAX_CLIENT_DOC_ID = 128;
@@ -92,6 +93,23 @@ export async function isRootFrozen(vaultId: string): Promise<boolean> {
 }
 
 /** The 403 body every frozen-root refusal shares, so clients can match on a code. */
+/**
+ * The 403 body for a member adding a TOP-LEVEL folder. Top-level folders are the
+ * company's shared spaces (a team's folder, a department's), and only owners and
+ * admins add one, so a vault does not sprawl into one space per person. Members
+ * still create folders inside any folder they can edit, their My notes included
+ * (which the server makes itself, `registry/personal-space.ts`). Notes at the
+ * root are untouched: this is about spaces, not pages. Checked after the write
+ * gate and the frozen root, so a member who could not write there anyway, or
+ * hits a frozen root, is told that first.
+ */
+const isAdminRole = (role: string | null): boolean => role === "owner" || role === "admin";
+
+const ROOT_FOLDER_ADMIN_ONLY_ERROR = {
+  error: ROOT_FOLDER_ADMIN_ONLY_MESSAGE,
+  code: "root_folder_admin_only",
+} as const;
+
 const ROOT_FROZEN_ERROR = {
   error: "This vault's root is frozen — create this inside a folder instead.",
   code: "root_frozen",
@@ -453,13 +471,16 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (!(await canCreateIn(session.userId, vaultId, resolvedParent))) {
       return c.json(NO_WRITE_ACCESS_ERROR("folder"), 403);
     }
-
     // Frozen root: only NEW root folders are refused. The adopt path above
     // already returned, so an existing folder still reconciles from every
     // device after the latch goes on. Judged on the RESOLVED parent, so a nested
     // path with no parentId is not mistaken for a root creation.
     if (resolvedParent === null && (await isRootFrozen(vaultId))) {
       return c.json(ROOT_FROZEN_ERROR, 403);
+    }
+    // After the frozen root, which says more (nobody adds anything there).
+    if (resolvedParent === null && !isAdminRole(await orgRole(org, session.userId))) {
+      return c.json(ROOT_FOLDER_ADMIN_ONLY_ERROR, 403);
     }
 
     const id = randomUUID();
@@ -581,8 +602,12 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     }
 
     // Moving a folder OUT to the root is a root creation by another name.
-    if (plan.parentId === null && current.parent_id !== null && (await isRootFrozen(row.vault_id))) {
-      return c.json(ROOT_FROZEN_ERROR, 403);
+    if (plan.parentId === null && current.parent_id !== null) {
+      const org = await vaultOrg(row.vault_id);
+      if (await isRootFrozen(row.vault_id)) return c.json(ROOT_FROZEN_ERROR, 403);
+      if (!isAdminRole(org ? await orgRole(org, session.userId) : null)) {
+        return c.json(ROOT_FOLDER_ADMIN_ONLY_ERROR, 403);
+      }
     }
 
     // Color is a vault-wide fact about the folder, so it rides the same PATCH

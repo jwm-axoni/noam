@@ -232,6 +232,10 @@ async function requireVaultInScope(auth: McpAuth, vaultId: string): Promise<void
   }
 }
 
+/** Shared with the HTTP registry's 403 (`ROOT_FOLDER_ADMIN_ONLY_ERROR`). */
+export const ROOT_FOLDER_ADMIN_ONLY_MESSAGE =
+  "Only owners and admins add top-level folders. Create it inside a team folder or My notes instead.";
+
 async function isAdmin(auth: McpAuth): Promise<boolean> {
   const role = await orgRole(auth.organizationId, auth.userId);
   return role === "owner" || role === "admin";
@@ -603,6 +607,11 @@ export async function moveFolderTool(
   // same latch the HTTP registry honours (a rename in place at root is fine).
   if (plan.parentId === null && folder.parent_id !== null) {
     await requireRootScope(ctx.auth);
+    // Top-level folders are the company's shared spaces: only owners and admins
+    // add one, here exactly as `create_folder` at the root and the HTTP registry.
+    if (!(await isAdmin(ctx.auth))) {
+      throw new McpToolError(ROOT_FOLDER_ADMIN_ONLY_MESSAGE, { code: "forbidden", data: { code: "root_folder_admin_only" } });
+    }
     await assertRootNotFrozen(folder.vault_id, null, "move");
   }
   try {
