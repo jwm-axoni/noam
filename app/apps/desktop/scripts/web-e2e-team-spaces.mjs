@@ -359,6 +359,17 @@ try {
   check("the picker keeps the stored answer", (await fx.locator("#group-part-of").inputValue()) === salesTeam.id);
   const opsRow = await one(`SELECT parent_override FROM groups WHERE id = $1`, [ops.id]);
   check("nothing is stored for a refused loop", opsRow.parent_override === false, JSON.stringify(opsRow));
+  // A save that answers after the admin opened another team does not touch that team's pickers.
+  await fx.route("**/placement", async (route) => {
+    if (route.request().method() === "PUT") await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await fx.locator("#group-part-of").selectOption(desk.id);
+  await fx.locator(".web-admin-list-item", { hasText: "Sales Engineering" }).click();
+  await fx.waitForTimeout(2500);
+  check("a late answer leaves the newly opened team's pickers", (await fx.locator("#group-part-of").count()) === 1);
+  check("…and puts no error under them", (await fx.locator(".web-groups-place [role=alert]").count()) === 0);
+  await fx.unroute("**/placement");
   await fixCtx.close();
   // Phone width: the pickers stack and nothing scrolls sideways.
   const fixPhone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light" });

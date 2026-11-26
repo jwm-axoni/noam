@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient, GroupAccessOverride, Member, ScimTokenInfo } from "../lib/api";
 import type { GroupPlacement, OrgGroup, PlacementChangeBody } from "../lib/featureTypes";
 import { colorForUser } from "../lib/presence/color";
@@ -102,6 +102,11 @@ export function GroupsPage({
   const [placement, setPlacement] = useState<{ groupId: string; view: GroupPlacement } | null>(null);
   const [placing, setPlacing] = useState(false);
   const [placeError, setPlaceError] = useState<string | null>(null);
+  // What is being saved, drawn in its picker until the answer lands.
+  const [pending, setPending] = useState<{ groupId: string; field: "parent" | "lead"; value: string } | null>(null);
+  // The open team now: a save that answers after the admin opened another team is dropped.
+  const openRef = useRef(openId);
+  openRef.current = openId;
   useEffect(() => {
     setPlaceError(null);
     if (!openId) return;
@@ -115,27 +120,36 @@ export function GroupsPage({
     };
   }, [api, orgId, openId]);
   const placeView = placement && placement.groupId === openId ? placement.view : null;
-  const place = placeView && ready && detail ? placementRows(placeView, ready.groups, detail.members) : null;
+  // Lead choices are the team's members who are still in the workspace.
+  const place =
+    placeView && ready && detail ? placementRows(placeView, ready.groups, detail.members.filter((m) => people.has(m.userId))) : null;
+  const shown = (field: "parent" | "lead") =>
+    pending && pending.groupId === openId && pending.field === field ? pending.value : (place?.[field].value ?? "");
+  // The face is the saved lead's, so it steps aside while another lead is being saved.
+  const leadFace = !!place?.lead.value && !(pending && pending.groupId === openId && pending.field === "lead");
 
-  const savePlacement = async (change: PlacementChangeBody, pickedName: string | null) => {
+  const savePlacement = async (change: PlacementChangeBody, pickedName: string | null, picked?: { field: "parent" | "lead"; value: string }) => {
     if (!group || placing) return;
     const groupId = group.id;
+    const teamName = group.name;
     setPlacing(true);
     setPlaceError(null);
+    setPending(picked ? { groupId, ...picked } : null);
     try {
       const view = await api.setGroupPlacement(orgId, groupId, change);
-      setPlacement({ groupId, view });
+      if (openRef.current === groupId) setPlacement({ groupId, view });
     } catch (e) {
-      setPlaceError(placementErrorText(e, group.name, pickedName));
+      if (openRef.current === groupId) setPlaceError(placementErrorText(e, teamName, pickedName));
     } finally {
       setPlacing(false);
+      setPending(null);
     }
   };
   const pick = (field: "parent" | "lead", value: string) => {
     if (!place) return;
     const change = placementPick(field, value, place);
     if (!change) return;
-    void savePlacement(change, place[field].options.find((o) => o.value === value)?.label ?? null);
+    void savePlacement(change, place[field].options.find((o) => o.value === value)?.label ?? null, { field, value });
   };
 
   const saveStewards = async (userIds: string[]) => {
@@ -248,8 +262,9 @@ export function GroupsPage({
                         <dd>
                           <select
                             id="group-part-of"
-                            value={place.parent.value}
+                            value={shown("parent")}
                             disabled={placing}
+                            aria-describedby="group-part-of-note"
                             onChange={(e) => pick("parent", e.target.value)}
                           >
                             {place.parent.options.map((o) => (
@@ -259,6 +274,7 @@ export function GroupsPage({
                             ))}
                           </select>
                           <PlaceNote
+                            id="group-part-of-note"
                             fixed={place.parent.fixed}
                             resetLabel={place.parent.resetLabel}
                             busy={placing}
@@ -269,9 +285,17 @@ export function GroupsPage({
                           <label htmlFor="group-lead">Lead</label>
                         </dt>
                         <dd>
-                          <span className={`web-groups-lead${place.lead.value ? " has-face" : ""}`}>
-                            {place.lead.value && <Initials id={place.lead.value} name={place.lead.leadName ?? ""} size={22} />}
-                            <select id="group-lead" value={place.lead.value} disabled={placing} onChange={(e) => pick("lead", e.target.value)}>
+                          <span className={`web-groups-lead${leadFace ? " has-face" : ""}`}>
+                            {leadFace && (
+                              <Initials id={place.lead.value} name={place.lead.leadName ?? ""} size={22} />
+                            )}
+                            <select
+                              id="group-lead"
+                              value={shown("lead")}
+                              disabled={placing}
+                              aria-describedby="group-lead-note"
+                              onChange={(e) => pick("lead", e.target.value)}
+                            >
                               {place.lead.options.map((o) => (
                                 <option key={o.value || "none"} value={o.value}>
                                   {o.label}
@@ -280,6 +304,7 @@ export function GroupsPage({
                             </select>
                           </span>
                           <PlaceNote
+                            id="group-lead-note"
                             fixed={place.lead.fixed}
                             resetLabel={place.lead.resetLabel}
                             busy={placing}
@@ -408,10 +433,27 @@ export function GroupsPage({
 }
 
 /** "From your directory", or "Fixed by an admin" with the way back to what the directory says. */
-function PlaceNote({ fixed, resetLabel, busy, onReset }: { fixed: boolean; resetLabel: string | null; busy: boolean; onReset: () => void }) {
-  if (!fixed) return <span className="web-features-muted web-groups-place-note">From your directory</span>;
+function PlaceNote({
+  id,
+  fixed,
+  resetLabel,
+  busy,
+  onReset,
+}: {
+  id: string;
+  fixed: boolean;
+  resetLabel: string | null;
+  busy: boolean;
+  onReset: () => void;
+}) {
+  if (!fixed)
+    return (
+      <span id={id} className="web-features-muted web-groups-place-note">
+        From your directory
+      </span>
+    );
   return (
-    <span className="web-groups-place-note">
+    <span id={id} className="web-groups-place-note">
       <span className="web-groups-fixed">Fixed by an admin</span>
       {resetLabel && (
         <button type="button" className="web-admin-link" disabled={busy} onClick={onReset}>
