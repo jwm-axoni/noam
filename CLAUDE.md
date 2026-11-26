@@ -1519,8 +1519,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `edit_news`, `remove_news` make the panel's changes one item at a time through the same validation and
   lock. Reading is any member's token; writing is a person's own token/OAuth whose role is owner/admin or an
   agent token one minted; a service identity or the Ask is refused (`forbidden`); every page is resolved for
-  the TOKEN (`mcpDocPermission`), so an agent features or links only what it can read, and featured excerpts
-  pass `mcpReadEgress`; `post_news`/`edit_news` run `mcpWriteCheck` at the root, so a run tainted by a
+  the TOKEN (`mcpDocPermission`), so an agent features or links only what it can read, and every page `read_home`
+  returns (featured cards and News links) passes `mcpReadEgress`; `post_news`/`edit_news` run `mcpWriteCheck` at the root, so a run tainted by a
   managed read cannot put that text on Home (`managed_taint`). MCP edits check only the pages and teams they
   ADD (`updateHome` `checkOnlyNew`), so a stored team or page deleted since never blocks them; the PUT checks
   everything. Each save stamps `updated_at` strictly after the last one, and any write (the panel's PUT or an MCP edit) that would make Home bigger than the panel can PUT back (`MAX_HOME_BODY_BYTES` less 2 KB, each new post counted with its assigned id) is refused (`home_too_large`), unless it makes Home smaller. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|

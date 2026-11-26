@@ -304,6 +304,26 @@ describe("Home writes after review", () => {
     expect(web.body.news.map((n: any) => n.body)).toEqual([""]);
   });
 
+  it("a News link to a managed page taints the run that reads Home", async () => {
+    const f = await fixture();
+    const hr = await seedFolder(f.vault, null, "Pay", "Pay", f.admin.userId);
+    const bands = await seedNote(f.vault, hr, "Pay/Bands.md", f.admin.userId);
+    docWriter.store.set(bands, "# Bands\n\nConfidential salary bands.\n");
+    await pool.query("INSERT INTO managed_folders (folder_id, org_id, created_by) VALUES ($1, $2, $3)", [hr, f.org, f.owner.userId]);
+    const put = await req(f.admin, "PUT", `/orgs/${f.org}/home`, {
+      ...emptyHome,
+      news: [{ id: null, title: "Pay review", body: "", groupId: null, target: { kind: "note", docId: bands, vaultId: f.vault } }],
+    });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    const { token } = await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "admin");
+    const home = await call(token, "read_home");
+    expect(home.isError, home.text).toBe(false);
+    expect(home.data.news[0].link).toMatchObject({ docId: bands, path: "Pay/Bands.md" });
+    const res = await call(token, "post_news", { title: "Pay/Bands.md" });
+    expect(res.isError).toBe(true);
+    expect(res.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+  });
+
   it("stops agents growing Home past what the panel can save back", async () => {
     const f = await fixture();
     const { token } = await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "admin");

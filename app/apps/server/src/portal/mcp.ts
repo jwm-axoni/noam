@@ -139,7 +139,14 @@ export async function readHomeTool(ctx: McpContext) {
   person(ctx);
   const orgId = ctx.auth.organizationId;
   const home = await readHomeSettings(orgId, ctx.auth.userId, undefined, (v, d) => ctx.docWriter.peekContent(v, d), canRead(ctx));
-  const shown = home.featured.filter((f) => !f.restricted).map((f) => f.docId);
+  // Every page whose title, path or text this call returns: featured cards and News links alike, so a
+  // managed page's metadata read here taints the run like its text (and a later post_news is refused).
+  const shown = [
+    ...new Set([
+      ...home.featured.filter((f) => !f.restricted).map((f) => f.docId),
+      ...home.news.flatMap((n) => (n.target && n.target.kind === "note" && !n.target.restricted ? [n.target.docId] : [])),
+    ]),
+  ];
   if (shown.length > 0) await egressGate(() => mcpReadEgress(ctx.auth, shown, "read_home"));
   const role = await orgRole(orgId, ctx.auth.userId);
   const target = (t: (typeof home.news)[number]["target"]) =>
