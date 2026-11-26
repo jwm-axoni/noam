@@ -66,6 +66,8 @@ export interface NoteListQuery {
   type?: string;
   folderId?: string;
   teamGroupId?: string;
+  /** `1` with `teamGroupId`: the team and every team under it (a team space rolls up). */
+  subteams?: 1;
   cursor?: string;
   limit?: number;
   /** `1` adds each row's frontmatter, `canEdit` and `approvedAt` (the table and board views). */
@@ -78,4 +80,69 @@ export interface SidebarPrefs {
   pinned: { kind: string; id: string }[];
   /** Null while the person has never saved prefs: the order is then the server's default, not a choice. */
   updatedAt?: string | null;
+}
+
+/**
+ * A space in the person's switcher from the team tree (`GET /api/orgs/:orgId/team-spaces`):
+ * a team they are in (`own`), one above it (`above`), or one under a team they lead
+ * (`under`). Every one rolls up the teams inside it: `folders` is the whole subtree's.
+ */
+export interface TeamSpaceRow {
+  groupId: string;
+  name: string;
+  kind: "group" | "department";
+  relation: "own" | "above" | "under";
+  /** The caller leads this team. */
+  isLead: boolean;
+  /** The team it is part of, when that one is in the caller's list too. */
+  parentId: string | null;
+  /** The teams directly inside it that are in the caller's list. */
+  childIds: string[];
+  /** People across the team and everything under it. */
+  memberCount: number;
+  /** Teams under it, all the way down. */
+  teamCount: number;
+  /** Every folder of the team and the teams under it; `own` marks the team's own. */
+  folders: { id: string; vaultId: string; own?: boolean }[];
+}
+
+export interface TeamHomeRowBase {
+  docId: string;
+  relPath: string;
+  /** The team the page belongs to (the closest one holding its folder). */
+  team: string | null;
+  updatedAt: string;
+}
+
+export interface TeamHomeSection<T> {
+  total: number;
+  items: (TeamHomeRowBase & T)[];
+}
+
+/** A team's linked home (`GET /api/vaults/:vaultId/team-spaces/:groupId/home`). */
+export interface TeamHome {
+  team: {
+    groupId: string;
+    name: string;
+    relation: "own" | "above" | "under";
+    isLead: boolean;
+    /** It has teams under it: the home is a roll-up. */
+    rollup: boolean;
+    /** The teams it sits inside, the top first. */
+    chain: { groupId: string; name: string; isSpace: boolean }[];
+    lead: { name: string; color: string | null } | null;
+    /** The teams right under it that are the reader's own spaces. */
+    children: { groupId: string; name: string; isSpace: boolean }[];
+    /** How many teams right under it are not the reader's spaces (never named). */
+    hiddenTeams?: number;
+    teamCount: number;
+    people: { count: number; sample: { name: string; color: string | null }[] };
+  };
+  sections: {
+    knowledgeBase: TeamHomeSection<{ status: "verified" | "in_review" | "draft" }>;
+    projects: TeamHomeSection<{ owner: string | null; status: string | null }>;
+    meetings: TeamHomeSection<{ date: string; people: number | null }>;
+    working?: TeamHomeSection<{ editor: string | null }>;
+    changed?: TeamHomeSection<{ change: "published" | "new" | "draft" | "edited" }>;
+  };
 }

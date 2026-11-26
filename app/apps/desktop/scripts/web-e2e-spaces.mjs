@@ -9,11 +9,12 @@
 //    My notes. Skip the seed with WEB_E2E_SKIP_SEED=1 on a db that has it.
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium as the demo owner:
-//    - the switcher reads the vault and "Company space"; its menu shows three
-//      cards (the vault, HR, My notes) with counts, "Show 2 more teams", the
-//      admin's "Add a shared space…", Settings and Sign out; Show more reveals IT and Sales;
+//    - the switcher reads the vault and "Company space"; its menu shows the
+//      owner's teams as cards (HR, IT, Sales, from the team tree; the rows under
+//      Sales are web-e2e-team-spaces.mjs's), then the vault and My notes, with
+//      counts, the admin's "Add a shared space…", Settings and Sign out;
 //    - the company sidebar has no Teams section, and every count is a pill;
-//    - picking HR scopes it: the switcher says "Team space · Demo Vault",
+//    - picking HR scopes it and opens HR's home: the switcher says "Your team · 4 people",
 //      the sidebar keeps Home, Inbox, All notes, Types and Folders only, each
 //      count is HR's, All notes opens with "HR · N pages", and a new note
 //      lands in HR/;
@@ -172,30 +173,29 @@ try {
   await openMenu(page);
   const menu = page.locator(".web-space-menu");
   await page.waitForFunction(() => document.querySelectorAll(".web-space-card").length >= 3, null, { timeout: 15000 });
+  await page.waitForFunction(() => document.querySelectorAll(".web-space-card").length >= 5, null, { timeout: 15000 });
   const cards = await menu.locator(".web-space-card strong").allInnerTexts();
-  check("three cards: the vault, HR, My notes", JSON.stringify(cards) === JSON.stringify(["Demo Vault", "HR", "My notes"]), cards.join(" | "));
-  const subs = await menu.locator(".web-space-text span").allInnerTexts();
-  check("the company card says everyone", subs[0] === "Company · everyone", subs[0]);
-  check("the team card counts its people", /^Team · \d+ (people|person)$/.test(subs[1]), subs[1]);
-  check("the personal card is only you", subs[2] === "Personal · only you", subs[2]);
-  const hrCount = await menu.locator(".web-space-card").nth(1).locator(".web-count-pill").innerText();
+  check("cards: the owner's teams, then the vault and My notes", JSON.stringify(cards) === JSON.stringify(["HR", "IT", "Sales", "Demo Vault", "My notes"]), cards.join(" | "));
+  const subs = await menu.locator(".web-space-card .web-space-text span").allInnerTexts();
+  check("the company card says everyone", subs[3] === "Company · everyone", subs[3]);
+  check("a team card counts its people", /^Your team · \d+ (people|person)$/.test(subs[0]), subs[0]);
+  check("the personal card is only you", subs[4] === "Personal · only you", subs[4]);
+  const hrCount = await menu.locator(".web-space-card").nth(0).locator(".web-count-pill").innerText();
   check("HR's card counts HR's pages", Number(hrCount) === hrPages, `${hrCount} vs ${hrPages}`);
-  check("the company card is current", (await menu.locator(".web-space-card").nth(0).getAttribute("aria-checked")) === "true");
-  const moreItem = menu.getByRole("menuitem", { name: /^Show \d+ more teams?$/ });
-  check("Show N more teams", (await moreItem.count()) === 1, await text(moreItem));
+  check("the company card is current", (await menu.locator(".web-space-card").nth(3).getAttribute("aria-checked")) === "true");
+  check("three teams fit without Show more", (await menu.getByRole("menuitem", { name: /^Show \d+ more teams?$/ }).count()) === 0);
   check("an admin is offered Add a shared space", (await menu.getByRole("menuitem", { name: /Add a shared space/ }).count()) === 1);
   check("Settings sits in the menu above Sign out", (await menu.getByRole("menuitem", { name: "Settings", exact: true }).count()) === 1);
   await page.screenshot({ path: join(SHOTS, "spaces-B1-menu.png") });
-  await moreItem.click();
-  const all = await menu.locator(".web-space-card strong").allInnerTexts();
-  check("Show more reveals the other teams and keeps the menu open", JSON.stringify(all) === JSON.stringify(["Demo Vault", "HR", "IT", "Sales", "My notes"]), all.join(" | "));
-  await page.screenshot({ path: join(SHOTS, "spaces-B1-menu-more.png") });
 
   // ── Pick HR (A2) ──────────────────────────────────────────────────────────
   await menu.locator(".web-space-card", { hasText: "HR" }).first().click();
-  await page.locator(".web-list-col .web-list-heading").waitFor({ timeout: 15000 });
+  // A team opens to its linked home (web-e2e-team-spaces.mjs); All notes is its list.
+  await page.waitForFunction(() => document.querySelector(".web-team-title")?.textContent === "HR", null, { timeout: 15000 });
   check("the switcher names HR", (await text(page.locator(".web-vault-label"))) === "HR");
-  check("…as a team space of the vault", (await text(page.locator(".web-vault-sub"))) === "Team space · Demo Vault");
+  check("…as the person's own team", /^Your team · \d+ (people|person)$/.test(await text(page.locator(".web-vault-sub"))));
+  await page.locator(".web-sections .web-side-nav-row", { hasText: "All notes" }).click();
+  await page.locator(".web-list-col .web-list-heading").waitFor({ timeout: 15000 });
   await page.waitForFunction(() => /pages?$/.test(document.querySelector(".web-list-heading .web-list-count")?.textContent ?? ""), null, { timeout: 15000 });
   const listLine = await text(page.locator(".web-list-heading .web-list-count"));
   check("the list says HR · N pages", listLine === `HR · ${hrPages} pages`, listLine);

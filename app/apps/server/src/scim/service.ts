@@ -44,6 +44,42 @@ export const USERS = "/Users";
 
 export const SCIM_USER_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:User";
 export const SCIM_GROUP_SCHEMA = "urn:ietf:params:scim:schemas:core:2.0:Group";
+/** RFC 7643 §4.3: the enterprise User extension, whose `manager` builds the team tree. */
+export const SCIM_ENTERPRISE_USER = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User";
+/** Longest manager reference kept (an id, externalId or userName). */
+const MANAGER_REF_MAX = 256;
+
+/**
+ * A `manager` value as IdPs send it: `{ value }` (RFC 7643), a bare string
+ * (Entra's PATCH), or empty to clear. `undefined` = not stated.
+ */
+function managerRefOf(v: unknown): string | null | undefined {
+  if (v === undefined) return undefined;
+  if (v === null) return null;
+  if (Array.isArray(v) || (typeof v !== "string" && typeof v !== "object")) {
+    throw new ScimError(400, "manager must be an object with a value, or a string", "invalidValue");
+  }
+  if (typeof v === "object" && !("value" in (v as Json)) && Object.keys(v as Json).length > 0) {
+    throw new ScimError(400, "manager must carry a value", "invalidValue");
+  }
+  const raw = typeof v === "string" ? v : (v as Json).value;
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string") throw new ScimError(400, "manager.value must be a string", "invalidValue");
+  const s = raw.trim();
+  if (!s) return null;
+  if (s.length > MANAGER_REF_MAX || /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)) {
+    throw new ScimError(400, "manager.value is not a valid reference", "invalidValue");
+  }
+  return s;
+}
+
+/** The enterprise extension's manager in a full User body. */
+function managerOfBody(body: Json): string | null | undefined {
+  const ext = body[SCIM_ENTERPRISE_USER];
+  if (!ext || typeof ext !== "object") return undefined;
+  const e = ext as Json;
+  return "manager" in e ? managerRefOf(e.manager) : undefined;
+}
 export const SCIM_LIST_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:ListResponse";
 export const SCIM_PATCH_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:PatchOp";
 export const SCIM_ERROR_SCHEMA = "urn:ietf:params:scim:api:messages:2.0:Error";
@@ -101,6 +137,7 @@ interface ScimUserRow {
   active: boolean;
   name: string | null;
   email: string;
+  manager_ref: string | null;
   created_at: Date;
   updated_at: Date;
 }
@@ -111,7 +148,7 @@ interface ScimUserRow {
 const USER_SELECT = `SELECT s.user_id, s.user_name, s.external_id,
                             EXISTS (SELECT 1 FROM member m
                                      WHERE m."organizationId" = s.org_id AND m."userId" = s.user_id) AS active,
-                            u.name, u.email,
+                            u.name, u.email, s.manager_ref,
                             s.created_at, s.updated_at
                        FROM scim_users s JOIN "user" u ON u.id = s.user_id`;
 
@@ -130,7 +167,7 @@ async function userResource(orgId: string, row: ScimUserRow): Promise<Json> {
     [orgId, row.user_id],
   );
   return {
-    schemas: [SCIM_USER_SCHEMA],
+    schemas: row.manager_ref ? [SCIM_USER_SCHEMA, SCIM_ENTERPRISE_USER] : [SCIM_USER_SCHEMA],
     id: row.user_id,
     externalId: row.external_id ?? undefined,
     userName: row.user_name,
@@ -138,6 +175,7 @@ async function userResource(orgId: string, row: ScimUserRow): Promise<Json> {
     emails: [{ value: row.email, primary: true }],
     active: row.active,
     groups: groups.map((g) => ({ value: g.id, display: g.name })),
+    ...(row.manager_ref ? { [SCIM_ENTERPRISE_USER]: { manager: { value: row.manager_ref } } } : {}),
     meta: {
       resourceType: "User",
       created: new Date(row.created_at).toISOString(),
@@ -279,9 +317,9 @@ export async function createUser(deps: ScimDeps, orgId: string, body: Json): Pro
     // (it did not exist before): only then may a deactivation here sign out a
     // person who belongs to no org (see `deactivate`).
     await client.query(
-      `INSERT INTO scim_users (org_id, user_id, user_name, external_id, active, created_account)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [orgId, userId, userName, externalId, active, !existing[0]],
+      `INSERT INTO scim_users (org_id, user_id, user_name, external_id, active, created_account, manager_ref)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [orgId, userId, userName, externalId, active, !existing[0], managerOfBody(body) ?? null],
     );
     if (active) await addMemberRow(orgId, userId, client);
     await client.query("COMMIT");
@@ -434,6 +472,8 @@ interface UserPatch {
   externalId?: string | null;
   displayName?: string;
   active?: boolean;
+  /** The enterprise extension's manager reference; `null` clears it. */
+  managerRef?: string | null;
 }
 
 async function applyUserPatch(deps: ScimDeps, orgId: string, row: ScimUserRow, p: UserPatch): Promise<void> {
@@ -449,6 +489,14 @@ async function applyUserPatch(deps: ScimDeps, orgId: string, row: ScimUserRow, p
   } catch (err) {
     if (uniqueViolation(err)) throw new ScimError(409, "userName or externalId already in use", "uniqueness");
     throw err;
+  }
+  if (p.managerRef !== undefined) {
+    // Read by the team tree only (`groups/tree.ts`); it moves no access.
+    await pool.query("UPDATE scim_users SET manager_ref = $3, updated_at = now() WHERE org_id = $1 AND user_id = $2", [
+      orgId,
+      row.user_id,
+      p.managerRef,
+    ]);
   }
   if (p.displayName !== undefined) {
     // `"user".name` is global. Only an account no OTHER org has a say in is
@@ -476,6 +524,8 @@ export async function replaceUser(deps: ScimDeps, orgId: string, userId: string,
     externalId: str(body.externalId) ?? null,
     displayName: displayNameOf(body),
     active: bool(body.active) ?? true,
+    // PUT replaces the resource: no manager stated means none.
+    managerRef: managerOfBody(body) ?? null,
   });
   return getUser(orgId, userId);
 }
@@ -496,6 +546,17 @@ function readUserAttrs(target: Json, out: UserPatch, op: string): void {
     } else if (key === "displayname") {
       const s = str(v);
       if (s) out.displayName = s;
+    } else if (key === `${SCIM_ENTERPRISE_USER}:manager`.toLowerCase()) {
+      out.managerRef = op === "remove" ? null : (managerRefOf(v) ?? null);
+    } else if (key === `${SCIM_ENTERPRISE_USER}:manager.value`.toLowerCase()) {
+      out.managerRef = op === "remove" ? null : (managerRefOf(v === undefined ? null : { value: v }) ?? null);
+    } else if (key === SCIM_ENTERPRISE_USER.toLowerCase() && op === "remove" && v === undefined) {
+      // Removing the whole extension clears the manager with it.
+      out.managerRef = null;
+    } else if (key === SCIM_ENTERPRISE_USER.toLowerCase() && v && typeof v === "object") {
+      const e = v as Json;
+      const mk = Object.keys(e).find((x) => x.toLowerCase() === "manager");
+      if (mk) out.managerRef = op === "remove" ? null : (managerRefOf(e[mk]) ?? null);
     }
     // Other attributes (title, name.*, phoneNumbers, enterprise extension…)
     // are accepted and ignored: Noam stores none of them, and refusing them
