@@ -104,10 +104,14 @@ export function useSidebarData(
   // Only the newest team-spaces read lands: the first load and every refresh
   // after a saved fix share this counter, so an older answer cannot win.
   const teamSpacesGen = useRef(0);
+  // The workspace the sidebar shows now: a refresh asked for by a save in
+  // another one (it answered after the switch) is ignored before it counts.
+  const openKey = useRef("");
   useEffect(() => {
     if (!orgId || !vaultId) return;
     let cancelled = false;
     const key = `${orgId}/${vaultId}`;
+    openKey.current = key;
     const gen = ++teamSpacesGen.current;
     setData({
       key,
@@ -158,6 +162,7 @@ export function useSidebarData(
   const refreshTeamSpaces = useCallback(() => {
     if (!orgId || !vaultId) return;
     const key = `${orgId}/${vaultId}`;
+    if (openKey.current !== key) return;
     const gen = ++teamSpacesGen.current;
     // A failed refresh keeps the tree it has (the save itself succeeded), and
     // still settles the read, since it may have replaced the first load's.
