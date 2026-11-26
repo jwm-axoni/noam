@@ -35,6 +35,13 @@ const INFO = (
   </svg>
 );
 
+/** Comments: a speech bubble. */
+export const COMMENT_ICON = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4.5 5.5h15v10.5H9.5l-5 4z" />
+  </svg>
+);
+
 /** The same icons the desktop dock uses for History and People. */
 export const DRAWER_TAB_ICON: Record<DrawerTab, ReactNode> = {
   history: panelRegistry.history.icon,
@@ -42,6 +49,7 @@ export const DRAWER_TAB_ICON: Record<DrawerTab, ReactNode> = {
   people: panelRegistry.presence.icon,
   ask: ICON.sparkle,
   info: INFO,
+  comments: COMMENT_ICON,
 };
 
 export const DRAWER_PANEL_ID = "web-drawer-panel";
@@ -73,6 +81,7 @@ export function NoteRail({
   hasNote = true,
   onVerify,
   verifyOpen = false,
+  commentCount = 0,
 }: {
   open: DrawerTab | null;
   onToggle: (tab: DrawerTab) => void;
@@ -80,7 +89,30 @@ export function NoteRail({
   /** The shield that opens the note's Verification window (not a drawer tool). */
   onVerify?: () => void;
   verifyOpen?: boolean;
+  /** Open comment threads on this note: the Comments button's badge. */
+  commentCount?: number;
 }) {
+  const tabButton = (tab: DrawerTab) => (
+    <button
+      key={tab}
+      type="button"
+      disabled={!hasNote && drawerTabNeedsNote(tab)}
+      className={`web-rail-btn${open === tab ? " active" : ""}`}
+      aria-pressed={open === tab}
+      aria-controls={open ? DRAWER_PANEL_ID : undefined}
+      aria-label={tab === "comments" && commentCount > 0 ? `Comments, ${commentCount} open` : DRAWER_TAB_TITLE[tab]}
+      title={DRAWER_TAB_TITLE[tab]}
+      data-drawer-toggle={tab}
+      onClick={() => onToggle(tab)}
+    >
+      {DRAWER_TAB_ICON[tab]}
+      {tab === "comments" && commentCount > 0 && hasNote && (
+        <span className="web-rail-count" aria-hidden="true">
+          {commentCount > 99 ? "99+" : commentCount}
+        </span>
+      )}
+    </button>
+  );
   return (
     <div
       className="web-rail"
@@ -89,22 +121,7 @@ export function NoteRail({
       aria-orientation="vertical"
       onKeyDown={onRovingKey}
     >
-      {DRAWER_TABS.map((tab) => (
-        <button
-          key={tab}
-          type="button"
-          disabled={!hasNote && drawerTabNeedsNote(tab)}
-          className={`web-rail-btn${open === tab ? " active" : ""}`}
-          aria-pressed={open === tab}
-          aria-controls={open ? DRAWER_PANEL_ID : undefined}
-          aria-label={DRAWER_TAB_TITLE[tab]}
-          title={DRAWER_TAB_TITLE[tab]}
-          data-drawer-toggle={tab}
-          onClick={() => onToggle(tab)}
-        >
-          {DRAWER_TAB_ICON[tab]}
-        </button>
-      ))}
+      {DRAWER_TABS.filter((t) => t !== "comments").map(tabButton)}
       {onVerify && (
         <button
           type="button"
@@ -118,6 +135,7 @@ export function NoteRail({
           {SHIELD_CHECK}
         </button>
       )}
+      {tabButton("comments")}
     </div>
   );
 }
@@ -129,6 +147,7 @@ export const DRAWER_TAB_TITLE: Record<DrawerTab, string> = {
   people: DRAWER_TAB_LABEL.people,
   ask: DRAWER_TAB_LABEL.ask,
   info: DRAWER_TAB_LABEL.info,
+  comments: DRAWER_TAB_LABEL.comments,
 };
 
 /**
@@ -147,6 +166,7 @@ export function NoteDrawer({
   accessEntries,
   ask,
   info,
+  comments,
 }: {
   /** The store has been bound to this vault (role known); the panels wait for it. */
   ready: boolean;
@@ -163,6 +183,8 @@ export function NoteDrawer({
   ask?: ReactNode;
   /** The Page info tab's panel (no store binding either). */
   info?: ReactNode;
+  /** The Comments tab's panel (no store binding either). */
+  comments?: ReactNode;
 }) {
   const asideRef = useRef<HTMLElement>(null);
   const headingId = `web-drawer-title-${tab}`;
@@ -208,6 +230,11 @@ export function NoteDrawer({
               <span className="web-drawer-title-icon is-muted">{INFO}</span>
               {DRAWER_TAB_TITLE.info}
             </>
+          ) : tab === "comments" ? (
+            <>
+              <span className="web-drawer-title-icon">{COMMENT_ICON}</span>
+              {DRAWER_TAB_TITLE.comments}
+            </>
           ) : (
             DRAWER_TAB_TITLE[tab]
           )}
@@ -221,7 +248,8 @@ export function NoteDrawer({
       <div className="web-drawer-body" id={DRAWER_PANEL_ID} role="region" aria-labelledby={headingId}>
         {tab === "ask" && ask}
         {tab === "info" && info}
-        {!ready && tab !== "ask" && tab !== "info" && <div className="muted version-panel-empty">Loading…</div>}
+        {tab === "comments" && comments}
+        {!ready && tab !== "ask" && tab !== "info" && tab !== "comments" && <div className="muted version-panel-empty">Loading…</div>}
         {ready && tab === "history" && docId && <HistoryTab key={docId} docId={docId} onClose={onClose} />}
         {ready && tab === "access" && (
           <AccessPanel

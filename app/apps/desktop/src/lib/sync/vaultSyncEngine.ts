@@ -111,6 +111,8 @@ export interface VaultSyncEngineOptions {
    *  which note (docId null = they left / closed the note). The sink aggregates
    *  these into the sidebar roster. */
   onPresence?: (peer: PresenceFrame) => void;
+  /** A note this client can read had its inline comments change (`comments`). */
+  onComments?: (docId: string) => void;
   /**
    * One inbound push-to-talk chunk from a teammate. Fired synchronously, ahead
    * of the doc-update queue: audio is only useful while it's current, so it must
@@ -271,6 +273,7 @@ export class VaultSyncEngine {
   private readonly onRegistryChanged?: () => void;
   private readonly onMemberJoined?: (name: string) => void;
   private readonly onPresence?: (peer: PresenceFrame) => void;
+  private readonly onComments?: (docId: string) => void;
   private readonly onVoice?: (frame: VoiceFrame) => void;
   private readonly onInboundProgress?: (done: number, total: number) => void;
   private readonly onInboundIdle?: () => void;
@@ -354,6 +357,7 @@ export class VaultSyncEngine {
     this.onRegistryChanged = opts.onRegistryChanged;
     this.onMemberJoined = opts.onMemberJoined;
     this.onPresence = opts.onPresence;
+    this.onComments = opts.onComments;
     this.onVoice = opts.onVoice;
     this.onInboundProgress = opts.onInboundProgress;
     this.onInboundIdle = opts.onInboundIdle;
@@ -693,6 +697,8 @@ export class VaultSyncEngine {
           status: control.status as ActivityStatus,
           ...(control.gone ? { gone: true } : {}),
         });
+      } else if (control.t === "comments") {
+        this.onComments?.(control.docId);
       } else if (control.t === "err") {
         // Server refused us mid-session (e.g. bad token) — reconnect fresh.
         this.onDisconnect();

@@ -50,6 +50,8 @@ export interface WebVaultPresenceOptions {
   /** The decayed roster, after every change. `events` is absent on a clear. */
   onPeers: (peers: VaultPeer[], events?: RosterEvents) => void;
   onStatus?: (status: VaultSyncStatus) => void;
+  /** A note's inline comments changed (only notes this person can read). */
+  onComments?: (docId: string) => void;
   /** Tests. */
   wsFactory?: (url: string) => WebSocketLike;
   now?: () => number;
@@ -102,6 +104,7 @@ export function startWebVaultPresence(opts: WebVaultPresenceOptions): WebVaultPr
         if (status === "error" || status === "no-access" || status === "idle") clear();
         opts.onStatus?.(status);
       },
+      onComments: (docId) => opts.onComments?.(docId),
       onPresence: (frame) => {
         if (frame.userId === opts.selfUserId) return;
         const events = roster.apply(frame, now());

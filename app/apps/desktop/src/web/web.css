@@ -7389,3 +7389,539 @@ a.web-home-tile:focus-visible,
     background: rgba(0, 0, 0, 0.5);
   }
 }
+
+/* ---- Inline comments (picked option B: a Comments panel on the note rail) ---- */
+.web-shell {
+  --comment-hl: #fbe7a6;
+  --comment-hl-line: #efc54a;
+  --comment-hl-on: #f6cf5c;
+  --comment-agent: #6b5bd6;
+  --comment-agent-bg: #efedfc;
+  --comment-ok: #2f7a4b;
+}
+:root[data-theme="dark"] .web-shell {
+  --comment-hl: rgba(239, 197, 74, 0.26);
+  --comment-hl-line: #b58f22;
+  --comment-hl-on: rgba(239, 197, 74, 0.46);
+  --comment-agent: #b3a8f5;
+  --comment-agent-bg: rgba(107, 91, 214, 0.22);
+  --comment-ok: #7cc79a;
+}
+.cm-comment-hl {
+  background: var(--comment-hl, #fbe7a6);
+  border-bottom: 2px solid var(--comment-hl-line, #efc54a);
+  border-radius: 2px;
+  cursor: pointer;
+}
+.cm-comment-hl-active {
+  background: var(--comment-hl-on, #f6cf5c);
+}
+/* The selection's toolbar: Bold, Link | Comment (Copy | Comment at phone width). */
+/* The toolbar IS the tooltip element (CodeMirror adds .cm-tooltip to it). */
+.cm-editor .cm-tooltip.cm-comment-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  margin: 6px 0;
+  border: 0;
+  border-radius: 8px;
+  background: #2b2a27;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+.cm-comment-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #fff;
+  font: 500 12.5px/1 var(--font-ui, inherit);
+  cursor: pointer;
+}
+.cm-comment-tool svg {
+  width: 14px;
+  height: 14px;
+}
+.cm-comment-tool:hover,
+.cm-comment-tool:focus-visible {
+  background: rgba(255, 255, 255, 0.14);
+  outline: none;
+}
+.cm-comment-tool.is-comment {
+  background: rgba(255, 255, 255, 0.14);
+}
+.cm-comment-tool.is-comment:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+.cm-comment-tool-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: rgba(255, 255, 255, 0.2);
+}
+.cm-comment-toolbar.is-phone .cm-comment-tool {
+  height: 34px;
+  padding: 0 12px;
+  font-size: 14px;
+}
+
+/* The rail's Comments button carries the open count. */
+.web-rail-btn {
+  position: relative;
+}
+.web-rail-count {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 15px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+}
+:root[data-theme="dark"] .web-rail-count {
+  color: #1e1d1b;
+}
+.web-drawer[data-tab="comments"] .web-drawer-title-icon {
+  color: var(--text-primary);
+}
+
+.web-cmts {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-bottom: 6px;
+}
+.web-cmts-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.web-cmts-tabs {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.web-cmts-tabs button {
+  height: 26px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.web-cmts-tabs button.is-on {
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+.web-cmts-count {
+  margin-left: 2px;
+}
+.web-cmts-order {
+  height: 26px;
+  padding: 0 24px 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23a3a19c' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='M7 10l5 5 5-5'/%3E%3C/svg%3E")
+    no-repeat right 6px center / 13px;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 12px;
+  appearance: none;
+  cursor: pointer;
+}
+.web-cmts-order:hover {
+  background-color: var(--bg-hover);
+}
+.web-cmt-card {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  font-size: 13px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.web-cmt-card.is-active {
+  border-color: var(--border-strong);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.08);
+  cursor: default;
+}
+.web-cmt-card.is-resolved:not(.is-active) {
+  opacity: 0.88;
+}
+.web-cmt-card-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  margin-bottom: 8px;
+}
+.web-cmt-card-head > .web-cmt-btn {
+  margin-left: auto;
+}
+.web-cmt-meta {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.web-cmt-resolved {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--comment-ok);
+  font-size: 12px;
+  font-weight: 600;
+}
+.web-cmt-resolved svg {
+  width: 13px;
+  height: 13px;
+}
+.web-cmt-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.web-cmt-btn svg {
+  width: 13px;
+  height: 13px;
+}
+.web-cmt-btn:hover:not(:disabled) {
+  background: var(--bg-hover);
+}
+.web-cmt-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+.web-cmt-btn.is-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.web-cmt-btn.is-dark {
+  height: 28px;
+  padding: 0 12px;
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  color: var(--bg-surface);
+}
+.web-cmt-btn.is-dark:hover:not(:disabled) {
+  background: var(--text-primary);
+  opacity: 0.88;
+}
+.web-cmt-quote {
+  margin-bottom: 10px;
+  padding-left: 8px;
+  border-left: 3px solid var(--comment-hl-line);
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.web-cmt-quote.is-resolved,
+.web-cmt-quote.is-orphaned,
+.web-cmt-quote.is-page {
+  border-left-color: var(--text-faint);
+}
+.web-cmt-quote.is-orphaned {
+  text-decoration: line-through;
+  text-decoration-color: var(--text-faint);
+}
+.web-cmt-quote.is-page {
+  font-style: italic;
+}
+.web-cmt-quote.is-draft {
+  border-left-color: #7aa6d6;
+}
+.web-cmt-orphan {
+  margin: -4px 0 10px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.web-cmt {
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  gap: 9px;
+  margin-top: 10px;
+}
+.web-cmt-quote + .web-cmt,
+.web-cmt-orphan + .web-cmt {
+  margin-top: 0;
+}
+.web-cmt-av {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.web-cmt-av.is-agent {
+  border-radius: 7px;
+}
+.web-cmt-av svg {
+  width: 15px;
+  height: 15px;
+}
+.web-cmt-main {
+  min-width: 0;
+}
+.web-cmt-head {
+  position: relative;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  padding-right: 24px;
+}
+.web-cmt-who {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.web-cmt-tag {
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+.web-cmt-tag.is-agent {
+  background: var(--comment-agent-bg);
+  color: var(--comment-agent);
+}
+.web-cmt-when {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.web-cmt-head .web-menu-wrap {
+  position: absolute;
+  top: -1px;
+  right: -4px;
+}
+.web-cmt-more {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  opacity: 0;
+}
+.web-cmt-more svg {
+  width: 14px;
+  height: 14px;
+}
+.web-cmt:hover .web-cmt-more,
+.web-cmt-more:focus-visible,
+.web-cmt-more[aria-expanded="true"] {
+  opacity: 1;
+}
+.web-cmt-more:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.web-cmt-body {
+  color: var(--text-primary);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.web-cmt-mention {
+  color: var(--link);
+  font-weight: 500;
+}
+.web-cmt-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--link);
+  font: inherit;
+  cursor: pointer;
+}
+.web-cmt-link:hover {
+  text-decoration: underline;
+}
+.web-cmt-summary {
+  display: block;
+  margin: 8px 0 0 35px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.web-cmt-summary:hover {
+  color: var(--text-secondary);
+}
+.web-cmt-box-wrap {
+  position: relative;
+  margin-top: 12px;
+}
+.web-cmt .web-cmt-box-wrap {
+  margin-top: 6px;
+}
+.web-cmt-box {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 7px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+.web-cmt-box:focus-within {
+  border-color: var(--accent);
+}
+.web-cmt-box textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 20px;
+  max-height: 160px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  line-height: 1.5;
+  field-sizing: content;
+}
+.web-cmt-box.has-actions textarea {
+  min-height: 58px;
+}
+.web-cmt-box textarea::placeholder {
+  color: var(--text-tertiary);
+}
+.web-cmt-send-hint {
+  flex: none;
+  padding-top: 1px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.web-cmt-box-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.web-cmt-picker {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 5;
+  margin: 0;
+  padding: 4px;
+  list-style: none;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+}
+.web-cmt-picker button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-cmt-picker button.is-active,
+.web-cmt-picker button:hover {
+  background: var(--bg-hover);
+}
+.web-cmt-error {
+  margin: 8px 0 0;
+  color: #b3261e;
+  font-size: 12.5px;
+}
+:root[data-theme="dark"] .web-cmt-error {
+  color: #f2a39c;
+}
+.web-cmt-empty {
+  margin: 6px 0;
+  font-size: 12.5px;
+}
+.web-cmts-hint {
+  margin: 4px 0 0;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-align: center;
+}
+
+/* Phone width: the Comments panel is a bottom sheet over the page, not the full screen. */
+@media (max-width: 700px) {
+  .web-drawer[data-tab="comments"] {
+    inset: auto 0 0 0;
+    max-height: 78vh;
+    border-radius: 16px 16px 0 0;
+    box-shadow:
+      0 -10px 30px rgba(0, 0, 0, 0.16),
+      0 0 0 100vmax rgba(0, 0, 0, 0.18);
+  }
+  .web-drawer[data-tab="comments"]::before {
+    content: "";
+    display: block;
+    flex: none;
+    width: 36px;
+    height: 4px;
+    margin: 8px auto 0;
+    border-radius: 3px;
+    background: var(--border-strong);
+  }
+  .web-drawer[data-tab="comments"] .web-drawer-head {
+    height: 40px;
+  }
+  .web-drawer[data-tab="comments"] .web-cmt-box textarea {
+    font-size: 16px;
+  }
+  .web-cmt-more {
+    opacity: 1;
+  }
+}
