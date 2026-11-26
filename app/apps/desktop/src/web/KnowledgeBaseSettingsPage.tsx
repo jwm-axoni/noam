@@ -113,14 +113,22 @@ function SettingsForm({
     setDraft((d) => ({ ...d, ...patch }));
     if (state.kind !== "saving") setState({ kind: "idle" });
   };
+  // The draft as it is now, so a save that answers after someone kept editing
+  // leaves those later edits in place instead of putting back what it sent.
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
   const save = async () => {
+    const sent = draft;
     setState({ kind: "saving" });
     try {
-      const next = await api.putKnowledgeBaseSettings(view.knowledgeBase.folderId, saveBody(draft));
+      const next = await api.putKnowledgeBaseSettings(view.knowledgeBase.folderId, saveBody(sent));
       setView(next);
-      setDraft(next.settings);
-      setRevision((r) => r + 1);
-      setState({ kind: "saved" });
+      const editedSince = draftRef.current !== sent;
+      if (!editedSince) {
+        setDraft(next.settings);
+        setRevision((r) => r + 1);
+      }
+      setState({ kind: editedSince ? "idle" : "saved" });
     } catch (e) {
       setState({ kind: "error", text: saveErrorText(e) });
     }
