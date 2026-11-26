@@ -615,7 +615,7 @@ export async function saveFeatureConfig(
       );
       const members = new Set(rows.map((r) => r.userId));
       const bad = users.find((u) => !members.has(u));
-      if (bad) fail("unknown_user", `Not a member of this vault: ${bad}`);
+      if (bad) fail("unknown_user", `Not a member of this workspace: ${bad}`);
     }
     await client.query("DELETE FROM feature_user_overrides WHERE org_id = $1", [orgId]);
     for (const o of patch.userOverrides) {
@@ -688,7 +688,7 @@ export async function saveOptIns(
   const config = await loadFeatureConfig(orgId, client);
   for (const c of choices) {
     if (c.enabled === true && !canOptIn(config, c.feature)) {
-      fail("opt_in_not_allowed", `You cannot turn on ${c.feature} yourself in this vault`);
+      fail("opt_in_not_allowed", `You cannot turn on ${c.feature} yourself in this workspace`);
     }
   }
   for (const c of choices) {

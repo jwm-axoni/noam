@@ -58,5 +58,5 @@ export async function createWithUniqueSlug(
     }
   }
   // Unreachable (the loop either returns or throws), but keeps types honest.
-  throw new ApiError(409, "Could not find an available vault URL");
+  throw new ApiError(409, "Could not find an available workspace URL");
 }

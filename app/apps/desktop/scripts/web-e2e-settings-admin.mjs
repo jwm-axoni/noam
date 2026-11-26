@@ -215,7 +215,7 @@ try {
   );
 
   // ── General ─────────────────────────────────────────────────────────────
-  check("the vault name shows read-only", (await page.getByLabel("Vault name").getAttribute("readonly")) !== null);
+  check("the vault name shows read-only", (await page.getByLabel("Workspace name").getAttribute("readonly")) !== null);
   check("Shared is on", (await page.getByRole("radio", { name: /Shared/ }).getAttribute("aria-checked")) === "true");
   check("the group grant is counted in the confirm's units", await page.getByText("1 group or department grant also applies.").isVisible());
   check("email and password is on", await page.locator(".web-admin-signin tr", { hasText: "Email and password" }).getByText("On").isVisible());
@@ -295,7 +295,7 @@ try {
   }
   await page.getByRole("button", { name: "Actions for Lena Ortiz" }).click();
   await page.screenshot({ path: join(SHOTS, "members-menu-1280.png") });
-  await page.getByRole("menuitem", { name: "Remove from vault" }).click();
+  await page.getByRole("menuitem", { name: "Remove from workspace" }).click();
   await page.getByRole("menuitem", { name: "Yes, remove" }).click();
   await page.getByText("Lena Ortiz was removed from Sample Org.").waitFor({ timeout: 10000 });
   {

@@ -32,7 +32,7 @@ import "./ask.css";
 
 export const STARTERS: readonly { label: string; prompt: string; mode: AskMode }[] = [
   { label: "Tighten this section", prompt: "Tighten the writing in this note. Keep the meaning, cut the filler.", mode: "suggest" },
-  { label: "Find related notes", prompt: "Which other notes in the vault relate to this one, and how?", mode: "ask" },
+  { label: "Find related notes", prompt: "Which other notes in the workspace relate to this one, and how?", mode: "ask" },
   { label: "Summarize backlinks", prompt: "Summarize what the notes linking here say about this note.", mode: "ask" },
   { label: "Draft from outline", prompt: "Draft prose under each heading of this outline, as suggestions.", mode: "suggest" },
 ];
@@ -566,7 +566,7 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
       <div className="ask-thread" ref={threadRef} aria-live="polite">
         {turns.length === 0 ? (
           <div className="ask-start">
-            <p className="ask-muted">{noteName ? "Start from the note you're in" : "Open a note to ask about it, or ask about the vault"}</p>
+            <p className="ask-muted">{noteName ? "Start from the note you're in" : "Open a note to ask about it, or ask about the workspace"}</p>
             <div className="ask-starters">
               {STARTERS.map((s) => (
                 <button
@@ -615,17 +615,17 @@ export function AskPanel({ activeNotePath, onOpenNote, visible }: PanelBodyProps
       >
         <div className="ask-context-chip" title={activeNotePath ?? undefined}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z" /><path d="M14 3v5h5" /></svg>
-          <span>{noteName ? `${noteName} + related notes` : "Vault search"}</span>
+          <span>{noteName ? `${noteName} + related notes` : "Workspace search"}</span>
         </div>
         <label className="ask-sr" htmlFor="ask-input">
-          Ask about this note or the vault
+          Ask about this note or the workspace
         </label>
         <textarea
           id="ask-input"
           ref={inputRef}
           className="ask-input"
           rows={2}
-          placeholder="Ask about this note or the vault…"
+          placeholder="Ask about this note or the workspace…"
           value={draft}
           onChange={(e) => setDraft(e.target.value)}
           onKeyDown={onKeyDown}

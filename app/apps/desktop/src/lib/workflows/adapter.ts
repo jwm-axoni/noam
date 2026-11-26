@@ -116,11 +116,11 @@ export function frozenRootReason(path: string): string | null {
   if (!state.rootFrozen) return null;
   const folder = folderOf(path);
   if (folder === "") {
-    return `This vault's root is frozen, so "${path}" cannot be created there — put it inside a folder.`;
+    return `This workspace's root is frozen, so "${path}" cannot be created there — put it inside a folder.`;
   }
   const top = folder.split("/")[0]!;
   if (!topLevelFolderExists(state.tree, top)) {
-    return `This vault's root is frozen, so the new top-level folder "${top}" cannot be created — use a folder that is already there.`;
+    return `This workspace's root is frozen, so the new top-level folder "${top}" cannot be created — use a folder that is already there.`;
   }
   return null;
 }
@@ -166,7 +166,7 @@ export function createWorkflowHost(): WorkflowHost {
   const pinnedPath = vaultPath();
   const movedOn = (): boolean => epoch() !== pinnedEpoch || vaultPath() !== pinnedPath;
   const switchedMessage = (path: string) =>
-    `"${path}" belongs to a vault that is no longer open; the workflow was stopped.`;
+    `"${path}" belongs to a workspace that is no longer open; the workflow was stopped.`;
 
   return {
     async resolveTarget(path: string): Promise<ResolvedTarget> {

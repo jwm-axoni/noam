@@ -212,7 +212,7 @@ export function HomePage({
         {chrome.body && !banner && unsaved && (
           <p>
             {canEdit
-              ? "Greet everyone who opens this vault: a title, a short message, the links people need and an announcement."
+              ? "Greet everyone who opens this workspace: a title, a short message, the links people need and an announcement."
               : "Everything you need to do your job, in one place. Ask a question, or search any page with the box at the top of the sidebar."}
           </p>
         )}

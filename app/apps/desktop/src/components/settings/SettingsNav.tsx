@@ -105,7 +105,7 @@ export function SettingsNav({
           );
         })}
         {lockedSections.size > 0 && (
-          <p className="settings-nav-footnote">Settings with a lock need sync turned on for this vault.</p>
+          <p className="settings-nav-footnote">Settings with a lock need sync turned on for this workspace.</p>
         )}
       </nav>
     </aside>

@@ -68,24 +68,24 @@ describe("inheritedVerifiersText", () => {
   it("a type rule with no verifiers is the note's owner", () => {
     const v = view({ typeRule: { type: "policies", mode: "approval", reviewIntervalDays: 360, verifiers: [] } });
     expect(inheritedVerifiersText(withEffective({ verifiers: [], reviewer: { kind: "owner" } }, { typeRule: v.typeRule }))).toBe(
-      "The note's owner checks it, plus vault owners and admins.",
+      "The note's owner checks it, plus workspace owners and admins.",
     );
   });
   it("a folder or vault rule says who actually gets the review", () => {
-    expect(inheritedVerifiersText(folderRule({ kind: "owner" }))).toBe("The note's owner checks it, plus vault owners and admins.");
-    expect(inheritedVerifiersText(folderRule({ kind: "admins" }))).toBe("Vault owners and admins check it.");
+    expect(inheritedVerifiersText(folderRule({ kind: "owner" }))).toBe("The note's owner checks it, plus workspace owners and admins.");
+    expect(inheritedVerifiersText(folderRule({ kind: "admins" }))).toBe("Workspace owners and admins check it.");
     expect(inheritedVerifiersText(folderRule({ kind: "group", groupId: "g1", name: "Finance" }))).toBe(
-      "Finance checks it, plus vault owners and admins.",
+      "Finance checks it, plus workspace owners and admins.",
     );
     expect(inheritedVerifiersText(withEffective({ source: "vault", verifiers: [], reviewer: { kind: "admins" } }, { typeRule: null }))).toBe(
-      "Vault owners and admins check it.",
+      "Workspace owners and admins check it.",
     );
   });
   it("a group's name falls back to the loaded groups, and a gone group to admins", () => {
     const noName = folderRule({ kind: "group", groupId: "g1" });
-    expect(inheritedVerifiersText(noName, [{ id: "g1", name: "Ops" }])).toBe("Ops checks it, plus vault owners and admins.");
-    expect(inheritedVerifiersText(noName)).toBe("A group checks it, plus vault owners and admins.");
-    expect(inheritedVerifiersText(folderRule({ kind: "group", groupId: "g1", name: null }))).toBe("Vault owners and admins check it.");
+    expect(inheritedVerifiersText(noName, [{ id: "g1", name: "Ops" }])).toBe("Ops checks it, plus workspace owners and admins.");
+    expect(inheritedVerifiersText(noName)).toBe("A group checks it, plus workspace owners and admins.");
+    expect(inheritedVerifiersText(folderRule({ kind: "group", groupId: "g1", name: null }))).toBe("Workspace owners and admins check it.");
   });
   it("a page rule with no verifiers still names the folder's reviewer underneath", () => {
     const page = { mode: "recurring" as const, reviewIntervalDays: 30, verifiers: [], adminSet: false, updatedBy: null, updatedAt: "" };
@@ -93,7 +93,7 @@ describe("inheritedVerifiersText", () => {
       { source: "page", mode: "recurring", verifiers: [], reviewer: { kind: "group", groupId: "g1", name: "Legal" } },
       { typeRule: null, pageRule: page },
     );
-    expect(inheritedVerifiersText(v)).toBe("Legal checks it, plus vault owners and admins.");
+    expect(inheritedVerifiersText(v)).toBe("Legal checks it, plus workspace owners and admins.");
   });
 });
 
@@ -248,7 +248,7 @@ describe("labels and permissions", () => {
     expect(ruleLockReason(view({ governed: false }))).toMatch(/Governance isn't on/);
     expect(ruleLockReason(view({ canEditRule: false }))).toMatch(/owner or admin, or the page's author/);
     expect(verifierLockReason(view())).toBeNull();
-    expect(verifierLockReason(view({ canTurnOff: false }))).toMatch(/Only a vault owner or admin can name verifiers/);
+    expect(verifierLockReason(view({ canTurnOff: false }))).toMatch(/Only a workspace owner or admin can name verifiers/);
     expect(verifierLockReason(view({ canTurnOff: false, canEditRule: false }))).toBeNull();
   });
 });
@@ -331,8 +331,8 @@ describe("verificationErrorText", () => {
   });
 
   it("passes the server's own words through for a refusal", () => {
-    const e = { status: 403, body: { error: "Only a vault owner or admin can turn verification off", code: "not_allowed" } };
-    expect(verificationErrorText(e)).toBe("Only a vault owner or admin can turn verification off.");
+    const e = { status: 403, body: { error: "Only a workspace owner or admin can turn verification off", code: "not_allowed" } };
+    expect(verificationErrorText(e)).toBe("Only a workspace owner or admin can turn verification off.");
   });
   it("words the known codes", () => {
     expect(verificationErrorText({ status: 409, body: { code: "revision_conflict" } })).toMatch(/changed while you were reading/);

@@ -194,7 +194,7 @@ export function normalizeJoinCode(raw: string): string {
 export function joinErrorText(error: unknown): string {
   const body = (error as { body?: unknown } | null)?.body;
   if (body && typeof body === "object" && (body as { error?: unknown }).error === "member_limit_reached") {
-    return "This vault has no free seat left. Ask its owner to make room.";
+    return "This workspace has no free seat left. Ask its owner to make room.";
   }
   return error instanceof Error ? error.message : String(error);
 }

@@ -72,9 +72,9 @@ export async function gate(c: Context): Promise<VaultGate> {
   if (!session) return { ok: false, res: c.json({ error: "Authentication required" }, 401) };
   const vaultId = c.req.param("vaultId") ?? "";
   const org = await vaultOrg(vaultId);
-  if (!org) return { ok: false, res: c.json({ error: "Unknown vault" }, 404) };
+  if (!org) return { ok: false, res: c.json({ error: "Unknown workspace" }, 404) };
   if (!(await orgRole(org, session.userId))) {
-    return { ok: false, res: c.json({ error: "Not a member of this vault" }, 403) };
+    return { ok: false, res: c.json({ error: "Not a member of this workspace" }, 403) };
   }
   const readable = [...(await listReadableDocsInVault(session.userId, vaultId))];
   return { ok: true, userId: session.userId, vaultId, readable };

@@ -26,7 +26,7 @@ export interface ReachChip {
 export function grantChip(g: AgentGrantInfo): ReachChip {
   const access = `Given in Access · ${g.permission === "edit" ? "Edit" : "View"}`;
   const key = `a:${g.resourceType}:${g.resourceId}`;
-  if (g.resourceType === "vault") return { key, kind: "vault", label: "Whole vault", access };
+  if (g.resourceType === "vault") return { key, kind: "vault", label: "Whole workspace", access };
   if (g.private) return { key, kind: g.resourceType === "folder" ? "folder" : "note", label: g.resourceType === "folder" ? "A private folder" : "A private note", access };
   if (g.resourceType === "folder") return { key, kind: "folder", label: g.name ? displayPath(g.name) : "A removed folder", access };
   const stem = g.name ? (g.name.split("/").pop() ?? g.name).replace(/\.md$/i, "") : "A removed note";
@@ -169,7 +169,7 @@ export function serviceErrorText(error: unknown): string {
     invalid_max_permission: "Pick View or Edit.",
     invalid_group: "That group no longer exists.",
     invalid_folders: "One of those folders no longer exists.",
-    folder_outside_org: "One of those folders isn't in this vault.",
+    folder_outside_org: "One of those folders isn't in this workspace.",
     unknown_group: "That group no longer exists.",
     personal_space_folder: "An agent can't be given anyone's My notes.",
     model_required: "Name the model this agent sends content to.",
@@ -177,7 +177,7 @@ export function serviceErrorText(error: unknown): string {
     not_found: "That agent no longer exists.",
   };
   if (code && words[code]) return words[code];
-  if (status === 403) return "Only vault owners and admins can manage service identities.";
+  if (status === 403) return "Only workspace owners and admins can manage service identities.";
   if (code) return code;
   return error instanceof Error ? error.message : String(error);
 }

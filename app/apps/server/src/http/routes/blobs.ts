@@ -201,14 +201,14 @@ blobRoutes.post(
 
     const vaultId = c.req.param("vaultId");
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
     if (!(await orgRole(org, session.userId))) {
-      return c.json({ error: "Not a member of this vault" }, 403);
+      return c.json({ error: "Not a member of this workspace" }, 403);
     }
     // Uploading is a write. A Read-only vault has to refuse it too, or
     // "read-only" would let anyone keep adding bytes to the vault's blob store.
     if (!(await canWriteAttachment(session.userId, vaultId))) {
-      return c.json({ error: "This vault is read-only for you" }, 403);
+      return c.json({ error: "This workspace is read-only for you" }, 403);
     }
 
     // Admission control, after auth (so anonymous callers can never occupy the
@@ -282,12 +282,12 @@ blobRoutes.post("/vaults/:vaultId/blobs/import-url", bodyLimit({ maxSize: 16 * 1
 
   const vaultId = c.req.param("vaultId");
   const org = await vaultOrg(vaultId);
-  if (!org) return c.json({ error: "Unknown vault" }, 404);
+  if (!org) return c.json({ error: "Unknown workspace" }, 404);
   if (!(await orgRole(org, session.userId))) {
-    return c.json({ error: "Not a member of this vault" }, 403);
+    return c.json({ error: "Not a member of this workspace" }, 403);
   }
   if (!(await canWriteAttachment(session.userId, vaultId))) {
-    return c.json({ error: "This vault is read-only for you", code: "no_write_access" }, 403);
+    return c.json({ error: "This workspace is read-only for you", code: "no_write_access" }, 403);
   }
 
   let body: unknown;
@@ -417,9 +417,9 @@ blobRoutes.get("/vaults/:vaultId/blobs", async (c) => {
 
   const vaultId = c.req.param("vaultId");
   const org = await vaultOrg(vaultId);
-  if (!org) return c.json({ error: "Unknown vault" }, 404);
+  if (!org) return c.json({ error: "Unknown workspace" }, 404);
   if (!(await orgRole(org, session.userId))) {
-    return c.json({ error: "Not a member of this vault" }, 403);
+    return c.json({ error: "Not a member of this workspace" }, 403);
   }
 
   const { rows } = await pool.query<BlobRow>(
@@ -457,7 +457,7 @@ blobRoutes.get("/blobs/:id", async (c) => {
   // or its org_id fallback for legacy rows without vault_id).
   const org = blob.vault_id ? await vaultOrg(blob.vault_id) : blob.org_id;
   if (!org || !(await orgRole(org, session.userId))) {
-    return c.json({ error: "Not a member of this vault" }, 403);
+    return c.json({ error: "Not a member of this workspace" }, 403);
   }
   // Per-attachment ACL: a scoped member may only download a blob referenced by
   // a note they can read (owner/admin + Open vaults are allowed everything).

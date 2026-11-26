@@ -20,11 +20,11 @@ function count(n: number, one: string): string {
  * not fit a row); folders are named when known, counted when not.
  */
 export function summarizeScopes(scopes: readonly McpTokenScope[], names: ScopeNames): string {
-  if (scopes.length === 0) return "No access — lists vaults only";
+  if (scopes.length === 0) return "No access — lists workspaces only";
   const parts: string[] = [];
   for (const perm of ["view", "edit"] as const) {
     if (scopes.some((s) => s.resourceType === "vault" && s.permission === perm)) {
-      parts.push(`Whole vault · ${PERM_WORD[perm]}`);
+      parts.push(`Whole workspace · ${PERM_WORD[perm]}`);
     }
   }
   for (const perm of ["view", "edit"] as const) {

@@ -70,7 +70,7 @@ export function intervalRows(policy: GovernancePolicy, folders: readonly FolderL
   return policy.folders
     .map((f) => ({
       folderId: f.folderId,
-      label: (path.get(f.folderId) ?? "A folder in another vault").split("/").join(" / "),
+      label: (path.get(f.folderId) ?? "A folder in another workspace").split("/").join(" / "),
       managed: isManaged.has(f.folderId),
       days: f.reviewIntervalDays,
       reviewer: f.reviewer,
@@ -305,7 +305,7 @@ export function governanceErrorText(e: unknown): string {
   const status = typeof e === "object" && e !== null && "status" in e ? (e as { status: unknown }).status : null;
   const body = typeof e === "object" && e !== null && "body" in e ? (e as { body: unknown }).body : null;
   const code = typeof body === "object" && body !== null && "code" in body ? String((body as { code: unknown }).code) : null;
-  if (status === 403) return "Only vault owners and admins can change review rules.";
+  if (status === 403) return "Only workspace owners and admins can change review rules.";
   switch (code) {
     case "unknown_folder":
       return "A folder in these rules was just deleted. Reload and try again.";
@@ -314,7 +314,7 @@ export function governanceErrorText(e: unknown): string {
     case "unsupported_recipient":
       return "That feed recipient isn't supported yet.";
     case "unknown_verifier":
-      return "A verifier in these rules has left the vault. Pick someone else.";
+      return "A verifier in these rules has left the workspace. Pick someone else.";
     case "interval_required":
       return "A recurring check needs a number of days.";
     case "invalid_policy":

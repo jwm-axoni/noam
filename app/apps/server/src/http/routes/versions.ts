@@ -195,8 +195,8 @@ export function createVersionRoutes(deps: VersionRouteDeps): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const role = await vaultRole(vaultId, session.userId);
-    if (role === undefined) return c.json({ error: "Unknown vault" }, 404);
-    if (!role) return c.json({ error: "Not a member of this vault" }, 403);
+    if (role === undefined) return c.json({ error: "Unknown workspace" }, 404);
+    if (!role) return c.json({ error: "Not a member of this workspace" }, 403);
     return c.json({ checkpoints: await listCheckpoints(pool, vaultId) });
   });
 
@@ -205,9 +205,9 @@ export function createVersionRoutes(deps: VersionRouteDeps): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const role = await vaultRole(vaultId, session.userId);
-    if (role === undefined) return c.json({ error: "Unknown vault" }, 404);
+    if (role === undefined) return c.json({ error: "Unknown workspace" }, 404);
     if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only a vault owner/admin can create checkpoints" }, 403);
+      return c.json({ error: "Only a workspace owner/admin can create checkpoints" }, 403);
     }
     const body = await c.req.json().catch(() => ({}));
     const label = typeof body.label === "string" && body.label.trim() ? body.label.trim() : null;
@@ -223,7 +223,7 @@ export function createVersionRoutes(deps: VersionRouteDeps): Hono {
       }),
     );
     // Busy: another checkpoint or a revert is running on this vault right now.
-    if (!outcome.acquired) return c.json({ error: "Vault is busy, try again" }, 409);
+    if (!outcome.acquired) return c.json({ error: "Workspace is busy, try again" }, 409);
 
     const summary = await getCheckpointSummary(pool, vaultId, outcome.value.id);
     return c.json(summary ?? { id: outcome.value.id }, 201);
@@ -234,9 +234,9 @@ export function createVersionRoutes(deps: VersionRouteDeps): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const role = await vaultRole(vaultId, session.userId);
-    if (role === undefined) return c.json({ error: "Unknown vault" }, 404);
+    if (role === undefined) return c.json({ error: "Unknown workspace" }, 404);
     if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only a vault owner/admin can delete checkpoints" }, 403);
+      return c.json({ error: "Only a workspace owner/admin can delete checkpoints" }, 403);
     }
     const { rowCount } = await pool.query(
       "DELETE FROM vault_checkpoints WHERE id = $1 AND vault_id = $2",
@@ -251,14 +251,14 @@ export function createVersionRoutes(deps: VersionRouteDeps): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const role = await vaultRole(vaultId, session.userId);
-    if (role === undefined) return c.json({ error: "Unknown vault" }, 404);
+    if (role === undefined) return c.json({ error: "Unknown workspace" }, 404);
     // Owner/admin: this rewrites every note in the vault at once, so it stays
     // a privileged action — but it matches who can *create* and *delete* a
     // checkpoint. Admins already run the vault's structure and access; leaving
     // the one recovery action owner-only meant a team whose owner was away
     // could take checkpoints and not use them.
     if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only a vault owner or admin can revert a vault" }, 403);
+      return c.json({ error: "Only a workspace owner or admin can revert a workspace" }, 403);
     }
     // …and only someone the whole vault is actually readable to. This rewrites
     // every note at once, so it cannot be done from a seat that can only see
@@ -272,7 +272,7 @@ export function createVersionRoutes(deps: VersionRouteDeps): Hono {
       return c.json(
         {
           error:
-            "This vault is private, so a whole-vault revert would rewrite notes you cannot read. Revert individual notes, or set the vault to Shared first.",
+            "This workspace is private, so a whole-workspace revert would rewrite notes you cannot read. Revert individual notes, or set the workspace to Shared first.",
           code: "no_vault_wide_access",
         },
         403,
@@ -293,7 +293,7 @@ export function createVersionRoutes(deps: VersionRouteDeps): Hono {
         docWriter: deps.docWriter,
         onRegistryChanged: deps.onRegistryChanged,
       });
-      if (!outcome.acquired) return c.json({ error: "Vault is busy, try again" }, 409);
+      if (!outcome.acquired) return c.json({ error: "Workspace is busy, try again" }, 409);
       return c.json({ ok: true, ...outcome.result });
     } catch (err) {
       if (err instanceof RevertError) return c.json({ error: err.message }, 404);

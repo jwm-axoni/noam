@@ -140,7 +140,7 @@ export function approveFailureMessage(error: {
     return CONTENT_NOT_ON_SERVER_MESSAGE;
   }
   if (error.status === 409) return REVISION_CONFLICT_MESSAGE;
-  if (error.status === 403) return "Only a vault owner or admin can approve this page.";
+  if (error.status === 403) return "Only a workspace owner or admin can approve this page.";
   return error.message?.trim() || "Could not approve this page.";
 }
 

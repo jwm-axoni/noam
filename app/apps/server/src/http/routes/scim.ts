@@ -163,7 +163,7 @@ export function createGroupAdminRoutes(): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const orgId = c.req.param("orgId") as string;
     const role = await orgRole(orgId, session.userId);
-    if (!role) return c.json({ error: "Unknown vault" }, 404);
+    if (!role) return c.json({ error: "Unknown workspace" }, 404);
     if (role !== "owner" && role !== "admin") return c.json({ error: "Owner or admin only" }, 403);
     return { userId: session.userId, orgId };
   }
@@ -229,7 +229,7 @@ export function createGroupAdminRoutes(): Hono {
     );
     const members = new Set(rows.map((r) => r.userId));
     const outsiders = userIds.filter((u) => !members.has(u));
-    if (outsiders.length) return c.json({ error: "Stewards must be vault members", outsiders }, 400);
+    if (outsiders.length) return c.json({ error: "Stewards must be workspace members", outsiders }, 400);
     const client = await pool.connect();
     let notInDepartment: string[] = [];
     try {

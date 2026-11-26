@@ -348,7 +348,7 @@ export function ServicePage({ api, orgId, vaultIds }: { api: ApiClient; orgId: s
               )}
             </div>
             {confirm === `identity:${row.id}` && (
-              <p className="web-admin-body web-features-muted">Every token stops working at once and {row.name} leaves the vault. This can't be undone.</p>
+              <p className="web-admin-body web-features-muted">Every token stops working at once and {row.name} leaves the workspace. This can't be undone.</p>
             )}
             {(mint || (minted && minted.identityId === row.id)) && (
               <div className="web-admin-body">

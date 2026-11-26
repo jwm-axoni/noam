@@ -644,7 +644,7 @@ describe("personal space (My notes)", () => {
     const outsider = await signUp(`x-${++n}@example.com`);
     const refused = await create(outsider);
     expect(refused.status).toBe(403);
-    expect(await refused.json()).toEqual({ error: "Not a member of this vault" });
+    expect(await refused.json()).toEqual({ error: "Not a member of this workspace" });
     expect((await req("POST", alice, `/api/vaults/nope/personal-space`)).status).toBe(404);
     expect((await req("POST", null, `/api/vaults/${vault}/personal-space`)).status).toBe(401);
   });

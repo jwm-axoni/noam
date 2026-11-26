@@ -277,7 +277,7 @@ export async function checkNoteLinks(
   const missing = links.filter((l) => !found.has(`${l.vaultId}\u0000${l.docId}`));
   if (missing.length > 0) {
     throw new HomeValidationError(
-      `Linked note ${missing[0].docId} is not a note in that vault`,
+      `Linked note ${missing[0].docId} is not a note in that workspace`,
       "unknown_note",
       [...new Set(missing.map((l) => l.docId))],
     );

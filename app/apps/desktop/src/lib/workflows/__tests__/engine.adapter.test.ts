@@ -209,7 +209,7 @@ describe("a host pinned to its vault", () => {
   it("refuses a create after the vault changed", async () => {
     const host = createWorkflowHost();
     switchVault();
-    await expect(host.createNote("Notes/A.md", "# hi\n")).rejects.toThrow(/vault/i);
+    await expect(host.createNote("Notes/A.md", "# hi\n")).rejects.toThrow(/workspace/i);
     expect(ipcMock.writeNoteIfMissing).not.toHaveBeenCalled();
     expect(ipcMock.ensureFolder).not.toHaveBeenCalled();
   });
@@ -219,7 +219,7 @@ describe("a host pinned to its vault", () => {
     switchVault();
     const target = await host.resolveTarget("Notes/A.md");
     expect(target).toMatchObject({ permission: "none", revision: null });
-    expect(target.permissionReason).toMatch(/vault/i);
+    expect(target.permissionReason).toMatch(/workspace/i);
     expect(ipcMock.readNote).not.toHaveBeenCalled();
   });
 

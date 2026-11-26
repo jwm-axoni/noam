@@ -57,7 +57,7 @@ export function MoveToTeamDialog({
         <h2 id="web-move-title">Move "{note.label}" to a team</h2>
         <p className="web-features-muted">Everyone who can open the folder will see it. It leaves My notes.</p>
         {targets.length === 0 ? (
-          <p className="web-features-muted">There's no team folder you can see in this vault yet.</p>
+          <p className="web-features-muted">There's no team folder you can see in this workspace yet.</p>
         ) : (
           <ul className="web-move-list">
             {targets.map((t, i) => (

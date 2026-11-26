@@ -89,7 +89,7 @@ export function GraphControls(props: GraphControlsProps): React.JSX.Element {
             aria-pressed={settings.scope === "global"}
             onClick={() => onChange({ scope: "global" })}
           >
-            Vault
+            Workspace
           </button>
           <button
             type="button"

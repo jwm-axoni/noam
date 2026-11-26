@@ -304,7 +304,7 @@ export function featureErrorText(e: unknown): string {
   const body = typeof e === "object" && e !== null && "body" in e ? (e as { body: unknown }).body : null;
   const code = typeof body === "object" && body !== null && "code" in body ? String((body as { code: unknown }).code) : null;
   const error = typeof body === "object" && body !== null && "error" in body ? String((body as { error: unknown }).error) : null;
-  if (status === 403) return "Only vault owners and admins can change features.";
+  if (status === 403) return "Only workspace owners and admins can change features.";
   switch (code) {
     case "duplicate_name":
       return error ?? "Another preset already has that name.";
@@ -321,7 +321,7 @@ export function featureErrorText(e: unknown): string {
     case "unknown_user":
       return "That person isn't a member any more.";
     case "too_many":
-      return "That's more than a vault can hold. Remove some presets first.";
+      return "That's more than a workspace can hold. Remove some presets first.";
   }
   return e instanceof Error && e.message ? e.message : "Couldn't save. Try again.";
 }

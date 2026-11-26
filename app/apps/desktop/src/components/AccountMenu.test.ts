@@ -150,7 +150,7 @@ describe("rail menus", () => {
     await renderMenu(signedInState());
 
     await act(async () => {
-      action("Vault settings").click();
+      action("Workspace settings").click();
     });
     window.removeEventListener("noam:open-settings", listener);
 
@@ -164,7 +164,7 @@ describe("rail menus", () => {
   ])("renders New vault and Open folder when %s", async (_label, state) => {
     await renderMenu(state());
 
-    expect(action("New vault")).toBeTruthy();
+    expect(action("New workspace")).toBeTruthy();
     expect(action("Open folder…")).toBeTruthy();
   });
 

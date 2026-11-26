@@ -9,12 +9,12 @@ import { syncManager } from "../sync/docSession";
 import { useStore } from "../../store";
 import { ActionRefusedError, type ActionHost } from "./actions";
 
-const FROZEN = "This vault's root is frozen, so it can only go inside a folder.";
+const FROZEN = "This workspace's root is frozen, so it can only go inside a folder.";
 
 export function createActionHost(): ActionHost {
   const epoch = useStore.getState().vault?.epoch ?? undefined;
   const sameVault = () => {
-    if ((useStore.getState().vault?.epoch ?? undefined) !== epoch) throw new ActionRefusedError("A different vault is open now.");
+    if ((useStore.getState().vault?.epoch ?? undefined) !== epoch) throw new ActionRefusedError("A different workspace is open now.");
   };
   const rootGuard = (dir: string) => {
     if (dir === "" && useStore.getState().rootFrozen) throw new ActionRefusedError(FROZEN);

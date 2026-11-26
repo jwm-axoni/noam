@@ -71,7 +71,7 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const orgId = c.req.param("orgId") as string;
     const role = await orgRole(orgId, session.userId);
-    if (!role) return c.json({ error: "Unknown vault" }, 404);
+    if (!role) return c.json({ error: "Unknown workspace" }, 404);
     if (role !== "owner" && role !== "admin") return c.json({ error: "owner_or_admin_required" }, 403);
     return { userId: session.userId, orgId };
   }

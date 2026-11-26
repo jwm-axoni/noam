@@ -121,7 +121,7 @@ export async function checkVerifierRefs(orgId: string, verifiers: Verifier[], db
     const found = new Set(rows.map((r) => r.userId));
     const missing = users.filter((u) => !found.has(u));
     if (missing.length > 0) {
-      throw new PolicyValidationError(`Verifier(s) not in this vault: ${missing.join(", ")}`, "unknown_verifier");
+      throw new PolicyValidationError(`Verifier(s) not in this workspace: ${missing.join(", ")}`, "unknown_verifier");
     }
   }
   if (groups.length > 0) {
@@ -132,7 +132,7 @@ export async function checkVerifierRefs(orgId: string, verifiers: Verifier[], db
     const found = new Set(rows.map((r) => r.id));
     const missing = groups.filter((g) => !found.has(g));
     if (missing.length > 0) {
-      throw new PolicyValidationError(`Unknown group(s) in this vault: ${missing.join(", ")}`, "unknown_group");
+      throw new PolicyValidationError(`Unknown group(s) in this workspace: ${missing.join(", ")}`, "unknown_group");
     }
   }
 }
@@ -452,16 +452,16 @@ export function nonAdminRuleRefusal(
   rule: VerificationRule,
   inherited: { mode: VerificationMode | null; reviewIntervalDays: number | null },
 ): string | null {
-  if (rule.mode === "off") return "Only a vault owner or admin can turn verification off";
-  if (rule.verifiers.length > 0) return "Only a vault owner or admin can name a page's verifiers";
+  if (rule.mode === "off") return "Only a workspace owner or admin can turn verification off";
+  if (rule.verifiers.length > 0) return "Only a workspace owner or admin can name a page's verifiers";
   if (inherited.mode === "approval" && rule.mode !== "approval") {
-    return "This page needs approval steps; only a vault owner or admin can change that";
+    return "This page needs approval steps; only a workspace owner or admin can change that";
   }
   if (
     inherited.reviewIntervalDays !== null &&
     (rule.reviewIntervalDays === null || rule.reviewIntervalDays > inherited.reviewIntervalDays)
   ) {
-    return `Only a vault owner or admin can make the check less often than every ${inherited.reviewIntervalDays} days`;
+    return `Only a workspace owner or admin can make the check less often than every ${inherited.reviewIntervalDays} days`;
   }
   return null;
 }

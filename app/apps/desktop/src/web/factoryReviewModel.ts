@@ -155,7 +155,7 @@ export function timeline(t: FactoryTrace, name: (userId: string | null) => strin
 export function folderLabel(relPath: string | undefined): string {
   if (!relPath) return "";
   const parts = relPath.split("/").slice(0, -1);
-  return parts.length ? parts.join(" / ") : "Vault root";
+  return parts.length ? parts.join(" / ") : "Workspace root";
 }
 
 export function sourceTitle(s: FactorySource): string {

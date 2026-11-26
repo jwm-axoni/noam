@@ -171,8 +171,8 @@ export function createExportRoutes(deps: ExportRouteDeps): Hono {
   async function folderScope(c: Context, userId: string) {
     const vaultId = c.req.param("vaultId") ?? "";
     const access = await vaultAccess(pool, userId, vaultId);
-    if (!access) return { error: c.json({ error: "Unknown vault" }, 404) } as const;
-    if (!access.role) return { error: c.json({ error: "Not a member of this vault", code: "not_a_member" }, 403) } as const;
+    if (!access) return { error: c.json({ error: "Unknown workspace" }, 404) } as const;
+    if (!access.role) return { error: c.json({ error: "Not a member of this workspace", code: "not_a_member" }, 403) } as const;
     const folderId = c.req.query("folderId");
     let folder: FolderRow | null = null;
     if (folderId) {

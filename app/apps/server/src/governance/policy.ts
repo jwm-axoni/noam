@@ -198,7 +198,7 @@ export async function checkReferences(orgId: string, p: GovernancePolicy, db: Qu
     const found = new Set(rows.map((r) => r.id));
     const missing = folderIds.filter((id) => !found.has(id));
     if (missing.length > 0) {
-      throw new PolicyValidationError(`Unknown folder(s) in this vault: ${missing.join(", ")}`, "unknown_folder");
+      throw new PolicyValidationError(`Unknown folder(s) in this workspace: ${missing.join(", ")}`, "unknown_folder");
     }
   }
   const groupIds = [p.default, ...p.folders]
@@ -212,7 +212,7 @@ export async function checkReferences(orgId: string, p: GovernancePolicy, db: Qu
     const found = new Set(rows.map((r) => r.id));
     const missing = [...new Set(groupIds.filter((id) => !found.has(id)))];
     if (missing.length > 0) {
-      throw new PolicyValidationError(`Unknown group(s) in this vault: ${missing.join(", ")}`, "unknown_group");
+      throw new PolicyValidationError(`Unknown group(s) in this workspace: ${missing.join(", ")}`, "unknown_group");
     }
   }
   if (p.types) await checkVerifierRefs(orgId, p.types.flatMap((t) => t.verifiers), db);

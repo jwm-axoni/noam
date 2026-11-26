@@ -266,14 +266,14 @@ export async function linkRepoToOpenVault(repo: GitHubRepo, vaultPath: string): 
   // The person may have switched vaults while the clone was opening: never
   // link (and two-way sync) a repo into a vault it wasn't cloned into.
   if (useStore.getState().vault?.path !== vaultPath) {
-    throw new Error("Another vault opened before the repo was linked. Open the new vault and link it from Settings → GitHub.");
+    throw new Error("Another workspace opened before the repo was linked. Open the new workspace and link it from Settings → GitHub.");
   }
   // The vault this clone left may still be finishing a pass. Our first pass
   // would only be queued behind it, and the caller reads the outcome as soon
   // as this returns, so let it end first.
   while (running) await passDone;
   if (useStore.getState().vault?.path !== vaultPath) {
-    throw new Error("Another vault opened before the repo was linked. Open the new vault and link it from Settings → GitHub.");
+    throw new Error("Another workspace opened before the repo was linked. Open the new workspace and link it from Settings → GitHub.");
   }
   // A retry after a first download that stopped partway: the saved link's
   // base already counts the files that came down, so keep it. A fresh empty
@@ -363,7 +363,7 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
     const gh = await client();
     if (stale(vault.epoch, link)) return null;
     if (!gh) {
-      set({ status: "error", error: "Sign in to GitHub to keep this vault synced." });
+      set({ status: "error", error: "Sign in to GitHub to keep this workspace synced." });
       return null;
     }
     set({ status: "syncing", error: null });
@@ -393,8 +393,8 @@ export async function syncNow(opts: { allowBulkDelete?: boolean } = {}): Promise
       const { toast } = await import("../toast");
       toast(
         res.summary.conflicts.length === 1
-          ? `GitHub and this vault both changed ${res.summary.conflicts[0]}. Kept both versions.`
-          : `GitHub and this vault both changed ${res.summary.conflicts.length} files. Kept both versions.`,
+          ? `GitHub and this workspace both changed ${res.summary.conflicts[0]}. Kept both versions.`
+          : `GitHub and this workspace both changed ${res.summary.conflicts.length} files. Kept both versions.`,
         "error",
       );
     }

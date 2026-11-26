@@ -116,7 +116,7 @@ export function createFeatureRoutes(deps: FeatureRouteDeps = {}): Hono {
     const userId = c.req.query("userId");
     if (!userId) return c.json({ error: "userId is required", code: "invalid_body" }, 400);
     const resolved = await resolveFeatures(orgId, userId);
-    if (!resolved) return c.json({ error: "Not a member of this vault", code: "unknown_user" }, 404);
+    if (!resolved) return c.json({ error: "Not a member of this workspace", code: "unknown_user" }, 404);
     return c.json({
       catalogVersion: FEATURE_CATALOG_VERSION,
       ...resolved,
@@ -193,10 +193,10 @@ export function createFeatureRoutes(deps: FeatureRouteDeps = {}): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
-    if (!(await orgRole(org, session.userId))) return c.json({ error: "Not a member of this vault" }, 403);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
+    if (!(await orgRole(org, session.userId))) return c.json({ error: "Not a member of this workspace" }, 403);
     const space = await findPersonalSpace(vaultId, session.userId);
-    if (!space) return c.json({ error: "No personal space in this vault", code: "no_personal_space" }, 404);
+    if (!space) return c.json({ error: "No personal space in this workspace", code: "no_personal_space" }, 404);
     return c.json(space);
   });
 
@@ -207,8 +207,8 @@ export function createFeatureRoutes(deps: FeatureRouteDeps = {}): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
-    if (!(await orgRole(org, session.userId))) return c.json({ error: "Not a member of this vault" }, 403);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
+    if (!(await orgRole(org, session.userId))) return c.json({ error: "Not a member of this workspace" }, 403);
     const result = await ensurePersonalSpace(vaultId, org, session.userId);
     if (!result.ok) return c.json({ error: result.error, code: result.code }, result.status);
     if (result.created) deps.onRegistryChanged?.(vaultId, c.req.header(ORIGIN_HEADER) ?? null);

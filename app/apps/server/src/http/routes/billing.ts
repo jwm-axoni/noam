@@ -548,7 +548,7 @@ export function createBillingRoutes(deps: BillingDeps): Hono {
     const orgId = c.req.param("orgId");
     const role = await orgRole(orgId, session.userId);
     if (!role && !(await ownsTombstone(orgId, session.userId))) {
-      return c.json({ error: "Not a member of this vault" }, 403);
+      return c.json({ error: "Not a member of this workspace" }, 403);
     }
 
     return c.json(await readOrgBilling(orgId));
@@ -563,7 +563,7 @@ export function createBillingRoutes(deps: BillingDeps): Hono {
     const orgId = c.req.param("orgId");
     const role = await orgRole(orgId, session.userId);
     if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only vault owner/admin can start checkout" }, 403);
+      return c.json({ error: "Only workspace owner/admin can start checkout" }, 403);
     }
 
     // One vault, one subscription — always. `subscriptions` is keyed by
@@ -613,12 +613,12 @@ export function createBillingRoutes(deps: BillingDeps): Hono {
       role === "admin" ||
       (await ownsTombstone(orgId, session.userId));
     if (!allowed) {
-      return c.json({ error: "Only vault owner/admin can manage billing" }, 403);
+      return c.json({ error: "Only workspace owner/admin can manage billing" }, 403);
     }
 
     const ent = await getEntitlement(orgId);
     if (!ent.providerCustomerId) {
-      return c.json({ error: "No billing customer for this vault" }, 400);
+      return c.json({ error: "No billing customer for this workspace" }, 400);
     }
     try {
       const { url } = await deps.provider.getPortalUrl({
@@ -642,7 +642,7 @@ export function createBillingRoutes(deps: BillingDeps): Hono {
     const row = await findByOrg(pool, orgId);
     if (!row) return c.json({ error: "no_subscription" }, 404);
     if (!(await canManageSubscriptionRow(session.userId, row))) {
-      return c.json({ error: "Only the vault owner can cancel the subscription" }, 403);
+      return c.json({ error: "Only the workspace owner can cancel the subscription" }, 403);
     }
     if (!isActiveStatus(row.status) || !row.provider_subscription_id) {
       return c.json({ error: "no_subscription" }, 404);
@@ -688,7 +688,7 @@ export function createBillingRoutes(deps: BillingDeps): Hono {
       return c.json({ error: "no_subscription" }, 404);
     }
     if (!(await canManageSubscriptionRow(session.userId, source))) {
-      return c.json({ error: "Only the vault owner can transfer the subscription" }, 403);
+      return c.json({ error: "Only the workspace owner can transfer the subscription" }, 403);
     }
     if (!isActiveStatus(source.status)) {
       return c.json({ error: "subscription_not_active" }, 409);
@@ -707,7 +707,7 @@ export function createBillingRoutes(deps: BillingDeps): Hono {
     const targetName = targetOrgRows[0]?.name;
     if (targetName === undefined) return c.json({ error: "unknown_vault" }, 404);
     if ((await orgRole(targetOrgId, session.userId)) !== "owner") {
-      return c.json({ error: "Only the target vault's owner can receive a subscription" }, 403);
+      return c.json({ error: "Only the target workspace's owner can receive a subscription" }, 403);
     }
     const targetRow = await findByOrg(pool, targetOrgId);
     if (targetRow && isActiveStatus(targetRow.status)) {

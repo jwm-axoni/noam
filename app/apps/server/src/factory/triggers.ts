@@ -130,7 +130,7 @@ async function folderInVault(
     bad("folderId must be a folder id");
   }
   const { rows } = await db.query("SELECT 1 FROM folders WHERE id = $1 AND vault_id = $2", [folderId, vaultId]);
-  if (!rows[0]) bad("folderId must be a folder in this factory's vault", "invalid_folder");
+  if (!rows[0]) bad("folderId must be a folder in this factory's workspace", "invalid_folder");
   // Someone ELSE's personal space ("My notes", migration 037), or a folder in
   // one, is never a trigger scope: even a trigger that cannot read the notes
   // would learn when they are created or go stale. The caller's own is fine.
