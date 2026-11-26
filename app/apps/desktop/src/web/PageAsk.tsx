@@ -21,7 +21,8 @@ import {
   PAGE_ACTIONS,
   PAGE_ASK_GREETING,
   PAGE_ASK_PILL_LABEL,
-  PAGE_ASK_PILL_TITLE,
+  PAGE_ASK_BUBBLE_TEXT,
+  pageAskShortcutHint,
   PAGE_ASK_PLACEHOLDER,
   editsMeta,
   justAnswered,
@@ -122,8 +123,9 @@ export function PageAsk({
   const turns = asks.threads[key] ?? [];
   const busy = threadBusy(turns);
   const [question, setQuestion] = useState("");
-  // Hovering the pill wakes its mascot's front card.
+  // Hovering (or focusing) the mascot wakes its front card.
   const [pillWake, setPillWake] = useState(0);
+  const shortcutHint = pageAskShortcutHint(typeof navigator === "undefined" ? "" : navigator.platform || "");
 
   // The mascot cheers for a moment when an answer lands.
   const [happyUntil, setHappyUntil] = useState(0);
@@ -354,12 +356,19 @@ export function PageAsk({
         aria-haspopup="dialog"
         aria-label={PAGE_ASK_PILL_LABEL}
         aria-keyshortcuts="Control+J Meta+J"
-        title={PAGE_ASK_PILL_TITLE}
         onClick={() => onOpenChange(!open)}
         onPointerEnter={() => setPillWake((n) => n + 1)}
+        onFocus={() => setPillWake((n) => n + 1)}
       >
-        <AskMascot size={40} state={mood} wakeKey={pillWake} />
+        <AskMascot size={56} state={mood} wakeKey={pillWake} />
       </button>
+      {/* Shown by CSS on hover or keyboard focus; the button's own name already says it. */}
+      {!open && (
+        <span className="web-page-ask-bubble" aria-hidden="true">
+          {PAGE_ASK_BUBBLE_TEXT}
+          <kbd>{shortcutHint}</kbd>
+        </span>
+      )}
     </div>
   );
 }

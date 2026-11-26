@@ -5383,40 +5383,128 @@ a.web-home-tile:focus-visible,
     right: calc(var(--web-rail-width) + var(--web-panel-width) + 20px);
   }
 }
-/* The last lines of a note can scroll clear of the button. */
+/* The end of a note can scroll clear of the mascot: the text stops above it
+   (20 px from the bottom + its 60 px button + a gap; 52 px below 700 px). */
 .web-main.has-page-ask .web-note {
-  padding-bottom: 88px;
+  padding-bottom: 96px;
 }
-/* The mascot alone in a round button, at every width; its name and tooltip
-   carry "Ask about this page" and the shortcut. */
+@media (max-width: 700px) {
+  .web-main.has-page-ask .web-note {
+    padding-bottom: 84px;
+  }
+}
+/* The mascot alone, floating, at every width (like a floating head): no
+   circle, no pill, no background or border. The button is only its 52 px hit
+   area: a 56 px mascot in 60 px (48 in 52 below 700 px, large enough to see,
+   small enough to stay out of the way); its name says "Ask about this page",
+   and a speech bubble beside it says "Ask me anything" + the shortcut on
+   hover or keyboard focus. The class keeps its old name. */
 .web-page-ask-pill {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 56px;
-  height: 56px;
+  width: 60px;
+  height: 60px;
   padding: 0;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--bg-surface);
+  border: 0;
+  border-radius: 14px;
+  background: none;
   color: var(--text-primary);
   font: inherit;
-  box-shadow: var(--shadow-md);
   cursor: pointer;
-  /* A tap opens the sheet over the pill: no grey flash left on top of it. */
+  /* A tap opens the sheet over it: no grey flash left on top of it. */
   -webkit-tap-highlight-color: transparent;
 }
-.web-page-ask-pill:hover {
-  background: var(--bg-hover);
+/* A soft shadow that follows the mascot's own shape, never a disc. */
+.web-page-ask-pill .ask-mascot {
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.14)) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.1));
 }
-.web-page-ask-pill:focus-visible,
+:root[data-theme="dark"] .web-page-ask-pill .ask-mascot {
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.5)) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+.web-page-ask-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+@media (max-width: 700px) {
+  .web-page-ask-pill {
+    width: 52px;
+    height: 52px;
+  }
+  .web-page-ask-pill .ask-mascot {
+    width: 48px;
+    height: 48px;
+  }
+  .web-page-ask-bubble {
+    bottom: 12px;
+  }
+}
+.web-page-ask-bubble {
+  --page-ask-bubble-bg: #2b2a27;
+  --page-ask-bubble-ink: #ffffff;
+  position: absolute;
+  right: calc(100% + 6px);
+  bottom: 16px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--page-ask-bubble-bg);
+  color: var(--page-ask-bubble-ink);
+  font: 500 13px/1.3 var(--font-ui, inherit);
+  white-space: nowrap;
+  box-shadow: var(--shadow-md);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(4px);
+  transition: opacity 120ms ease, transform 120ms ease;
+}
+/* The tail, pointing at the mascot. */
+.web-page-ask-bubble::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -4px;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  border-radius: 1px;
+  background: var(--page-ask-bubble-bg);
+  transform: rotate(45deg);
+}
+.web-page-ask-bubble kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--page-ask-bubble-ink) 16%, transparent);
+  color: inherit;
+  font: 500 11.5px/1.3 var(--font-ui, inherit);
+}
+:root[data-theme="dark"] .web-page-ask-bubble {
+  --page-ask-bubble-bg: #e7e5e0;
+  --page-ask-bubble-ink: #1e1d1b;
+}
+@media (hover: hover) {
+  .web-page-ask-pill:hover + .web-page-ask-bubble {
+    opacity: 1;
+    transform: none;
+  }
+}
+.web-page-ask-pill:focus-visible + .web-page-ask-bubble {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .web-page-ask-bubble {
+    transform: none;
+    transition: none;
+  }
+}
 .web-page-ask-link:focus-visible,
 .web-page-ask-action:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-.web-page-ask.is-open .web-page-ask-pill {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
 }
 .web-page-ask-card {
   position: absolute;

@@ -64,6 +64,15 @@ tests in `selectionAsk.test.ts`), the toolbar button is in `src/lib/editor/comme
   of the page actions, and edits as the shared diff with Apply / Reject. Inline tracked changes are desktop
   only.
 
+## Proof
+
+- Unit: `src/web/__tests__/selectionAskModel.test.ts` and `src/lib/editor/selectionAsk.test.ts` (41 tests,
+  with `pageAskModel.test.ts` 46).
+- Browser: `scripts/web-e2e-select-ask.mjs`, 82 checks (demo seed; the browser answers the two Ask routes).
+  It covers Keep, Discard, Esc, a click outside, Try again (also after a teammate's edit inside the
+  selection, and with the selection deleted), the stale refusals, the rail's Apply on a pending change, the
+  rail and the box on a view-only note, dark mode, and the phone bar's gutter, sheet and diff.
+
 ## Screenshots
 
 | | Desktop 1280 | Phone 390 |
@@ -91,7 +100,7 @@ tests in `selectionAsk.test.ts`), the toolbar button is in `src/lib/editor/comme
 | 9 | "Used" row with "Expense reimbursement · approved" | **Changed, per the brief.** The source chips are the shared citation chips: an approved source carries the shield and the tooltip "Approved version", not the words "· approved" |
 | 10 | The page below moves down to make room | Built (the box is in the flow) |
 | 11 | Quick-edit chips and "Ask about the selection…" (step 1, described in the brief) | Built: the four the brief names plus "Explain this", which answers without edits |
-| 12 | "Ask about this page · Ctrl J" pill at the bottom right | **Changed, per the owner (PR 2).** It is the mascot alone in a 56 px round button at every width; the words and the shortcut are its name and tooltip (see `docs/design/ask-b/`) |
+| 12 | "Ask about this page · Ctrl J" pill at the bottom right | **Changed, per the owner (PR 2).** It is the mascot alone, floating with no circle, at every width; its name says the words and a speech bubble on hover or focus says "Ask me anything" + the shortcut (see `docs/design/ask-b/`) |
 | 13 | Phone: Ask beside Copy and Comment | Built |
 | 14 | Phone: opens the same sheet with the selection pinned | Built |
 | 15 | Phone: no horizontal scroll | Built (checked with the bar, the sheet and the diff) |

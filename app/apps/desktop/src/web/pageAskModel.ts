@@ -34,8 +34,13 @@ export const PAGE_ACTIONS: readonly PageAction[] = [
 export const PAGE_ASK_GREETING = "What can I help with on this page?";
 export const PAGE_ASK_PLACEHOLDER = "Ask anything…";
 export const PAGE_ASK_PILL_LABEL = "Ask about this page";
-/** The round mascot button has no visible text: its name is the label, its tooltip adds the shortcut. */
-export const PAGE_ASK_PILL_TITLE = "Ask about this page (Ctrl J / ⌘J)";
+/** The speech bubble beside the floating mascot, on hover or keyboard focus (the button has no visible text). */
+export const PAGE_ASK_BUBBLE_TEXT = "Ask me anything";
+
+/** The bubble's shortcut hint: ⌘J on Apple platforms, Ctrl J everywhere else (both work everywhere). */
+export function pageAskShortcutHint(platform: string): string {
+  return /Mac|iPhone|iPad|iPod/i.test(platform) ? "⌘J" : "Ctrl J";
+}
 
 /** The page's name as a prompt quotes it: one line, at most 120 characters. */
 function quotedName(pageName: string): string {

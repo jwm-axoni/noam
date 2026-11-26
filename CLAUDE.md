@@ -482,10 +482,15 @@ with the floating card below. Every decision is in the pure `askModel.ts`. Brows
 `scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
 no model key, with suggestions planned against the note's real live revision).
 **Ask about this page** (picked option B1, a floating pill like Notion's, mockups + parity list in
-`docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) a round 56 px button
-at the bottom right holding ONLY the mascot (40 px; no label, no visible key hint, at every width — the owner's
-call in PR 2), named "Ask about this page" (`aria-label`) with the tooltip "Ask about this page (Ctrl J / ⌘J)"
-(`PAGE_ASK_PILL_TITLE`), opens a ~350 px card above it (a bottom sheet below 700 px). Ctrl/⌘ J toggles it from anywhere on a note, the editor included (CM6
+`docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) the mascot ALONE floats
+at the bottom right, like Notion's floating head (the owner's call in PR 2): no circle, pill, background,
+border or ring, only a soft drop shadow that follows its shape; 56 px in a 60 px hit area (48 in 52 below
+700 px), at least 16 px from the edges, and the note column keeps bottom room so its last line scrolls clear.
+It is named "Ask about this page" (`aria-label`, `aria-keyshortcuts`, no `title`); on hover or keyboard focus
+a speech bubble beside it says "Ask me anything" + the shortcut (`PAGE_ASK_BUBBLE_TEXT`,
+`pageAskShortcutHint`: ⌘J on Apple platforms, else Ctrl J), gone while the card is open and not animated
+under reduced motion; a rounded focus ring shows on `:focus-visible` only. It opens a ~350 px card above it
+(a bottom sheet below 700 px). Ctrl/⌘ J toggles it from anywhere on a note, the editor included (CM6
 binds nothing to it); a dialog that owns the keyboard keeps it, and with the rail's Ask open it focuses the
 panel's box instead. The pill hides while the rail's Ask is open (one Ask on screen). The card and the rail
 are the SAME conversation (`useAskThreads`, one status read via `useAskStatus`), drawn by the shared

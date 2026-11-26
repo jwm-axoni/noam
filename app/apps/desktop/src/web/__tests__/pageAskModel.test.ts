@@ -5,7 +5,8 @@ import {
   MASCOT_HAPPY_MS,
   PAGE_ACTIONS,
   PAGE_ASK_PILL_LABEL,
-  PAGE_ASK_PILL_TITLE,
+  PAGE_ASK_BUBBLE_TEXT,
+  pageAskShortcutHint,
   editsMeta,
   isAskShortcut,
   justAnswered,
@@ -102,9 +103,18 @@ describe("visibility and the shortcut", () => {
     expect(isAskShortcut(key("j", { ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(isAskShortcut(key("j", { ctrlKey: true, altKey: true }))).toBe(false);
     expect(isAskShortcut(key("k", { ctrlKey: true }))).toBe(false);
-    // The button shows only the mascot: its name and tooltip carry the words and both shortcuts.
+    // The button shows only the mascot: its name carries the words, the bubble the invitation and the shortcut.
     expect(PAGE_ASK_PILL_LABEL).toBe("Ask about this page");
-    expect(PAGE_ASK_PILL_TITLE).toBe("Ask about this page (Ctrl J / ⌘J)");
+    expect(PAGE_ASK_BUBBLE_TEXT).toBe("Ask me anything");
+  });
+
+  it("the bubble names the shortcut for the platform", () => {
+    expect(pageAskShortcutHint("MacIntel")).toBe("⌘J");
+    expect(pageAskShortcutHint("iPhone")).toBe("⌘J");
+    expect(pageAskShortcutHint("iPad")).toBe("⌘J");
+    expect(pageAskShortcutHint("Win32")).toBe("Ctrl J");
+    expect(pageAskShortcutHint("Linux x86_64")).toBe("Ctrl J");
+    expect(pageAskShortcutHint("")).toBe("Ctrl J");
   });
 });
 
