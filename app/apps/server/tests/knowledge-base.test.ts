@@ -202,7 +202,7 @@ describe("readers get the published version only", () => {
     const { page, kbFolder } = await makeKb(f);
 
     const before = await http(f.editor, "GET", `/api/notes/${page}/kb`);
-    expect(before.body).toMatchObject({ access: "live", status: "draft", canSubmit: true, canPublish: false });
+    expect(before.body).toMatchObject({ access: "live", status: "draft", canEdit: true, canSubmit: true, canPublish: false });
     expect(before.body.author).toEqual({ id: f.editor.userId, name: "Dana Ruiz" });
 
     // A reader can't submit; the editor can.
@@ -222,7 +222,7 @@ describe("readers get the published version only", () => {
 
     const read = await http(f.reader, "GET", `/api/notes/${page}/kb`);
     expect(read.status).toBe(200);
-    expect(read.body).toMatchObject({ access: "published", status: "verified", canSubmit: false, canPublish: false });
+    expect(read.body).toMatchObject({ access: "published", status: "verified", canEdit: false, canSubmit: false, canPublish: false });
     expect(read.body.published.content).toBe(PUBLISHED);
     expect(read.body.published.publishedBy.id).toBe(f.owner.userId);
     expect(read.body.liveRevision).toBeUndefined();

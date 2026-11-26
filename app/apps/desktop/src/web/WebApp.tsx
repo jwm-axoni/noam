@@ -1009,7 +1009,7 @@ function WebWorkspace({
   const noteInMySpace = !!(note && mySpace && inSpace(note.path, mySpace.path));
   // A page outside every knowledge base can be published into one this person writes drafts in.
   const kbPublishTargets =
-    note && !isPage && kbLoad.status === "none" && knowledgeBases && openVaultId
+    note && !isPage && kbLoad.status === "none" && kbLoad.canEdit && knowledgeBases && openVaultId
       ? publishTargets(knowledgeBases, openVaultId, spaceKb)
       : [];
   // A new, empty note in the picked space (the vault root for the company), then open it. The server decides
@@ -1750,13 +1750,10 @@ function WebWorkspace({
           note={{ docId: note.docId, path: note.path, label: note.label }}
           targets={kbPublishTargets}
           onClose={() => setPublishingToKb(false)}
-          onDone={(submitted) => {
+          onDone={(refused) => {
             setPublishingToKb(false);
-            toast(
-              submitted
-                ? `"${note.label}" is in the knowledge base and waiting for review.`
-                : `Moved "${note.label}" into the knowledge base. Submit it for review from the page.`,
-            );
+            if (refused === null) toast(`"${note.label}" is in the knowledge base and waiting for review.`);
+            else toast(`Moved "${note.label}" into the knowledge base as a Draft. It wasn't submitted: ${refused}`, "error");
             void reloadTree(vault);
             reloadKb();
           }}

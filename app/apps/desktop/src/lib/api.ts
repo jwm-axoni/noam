@@ -689,6 +689,8 @@ export interface NoteKnowledgeBase {
   published: { revision: string; publishedAt: string; publishedBy: KbPerson | null; content: string } | null;
   inReview: { requestedBy: KbPerson | null; requestedAt: string; revision: string | null } | null;
   changes: { count: number; contributors: KbPerson[]; ops: KbChangeOp[] } | null;
+  /** May edit the page itself (live access `edit`). */
+  canEdit?: boolean;
   canSubmit: boolean;
   canPublish: boolean;
   canSendBack: boolean;

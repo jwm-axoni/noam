@@ -56,7 +56,7 @@ import { ICON } from "./WebChrome";
 
 // ---- Data -----------------------------------------------------------------------
 
-export type KbLoad = { status: "loading" } | { status: "none" } | { status: "ready"; value: NoteKnowledgeBase } | { status: "error"; message: string };
+export type KbLoad = { status: "loading" } | { status: "none"; canEdit: boolean } | { status: "ready"; value: NoteKnowledgeBase } | { status: "error"; message: string };
 
 /**
  * The open page's knowledge base state. `none` = not in a knowledge base (and
@@ -71,11 +71,13 @@ export function useNoteKb(api: ApiClient, docId: string | null) {
     if (!docId) return;
     const mine = ++seq.current;
     api.noteKnowledgeBase(docId).then(
-      (value) => mine === seq.current && setState({ docId, value: value.knowledgeBase ? { status: "ready", value } : { status: "none" } }),
+      (value) =>
+        mine === seq.current &&
+        setState({ docId, value: value.knowledgeBase ? { status: "ready", value } : { status: "none", canEdit: value.canEdit === true } }),
       (e: unknown) => {
         if (mine !== seq.current) return;
         const status = (e as { status?: number })?.status;
-        setState({ docId, value: status === 404 || status === 403 ? { status: "none" } : { status: "error", message: kbErrorText(e) } });
+        setState({ docId, value: status === 404 || status === 403 ? { status: "none", canEdit: false } : { status: "error", message: kbErrorText(e) } });
       },
     );
   }, [api, docId]);
@@ -706,7 +708,8 @@ export async function revisionOfText(text: string): Promise<string> {
 /**
  * Moves an ordinary page into a knowledge base and submits it for review (the shared
  * mockup's right half). It's the same page: the move keeps its doc id, so links and history
- * come along. Readers see nothing of it until a reviewer verifies it. The move is the
+ * come along. Readers see nothing of it until a reviewer verifies it, or, for a page approved
+ * before the move, that approved version meanwhile. The move is the
  * ordinary note PATCH (the server decides who may write there); if the move lands and the
  * submit is refused, the page sits in the knowledge base as a Draft and the person is told.
  */
@@ -722,18 +725,21 @@ export function PublishToKbDialog({
   orgId: string;
   note: { docId: string; path: string; label: string };
   targets: readonly KnowledgeBaseRow[];
-  onDone: (submitted: boolean) => void;
+  /** `refused`: the submit's refusal in plain words, when the move landed but the submit did not. */
+  onDone: (refused: string | null) => void;
   onClose: () => void;
 }) {
   const [target, setTarget] = useState(targets[0]?.folderId ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [members, setMembers] = useState<{ role: string }[] | null>(null);
-  // undefined while loading; null = never approved.
+  // undefined while loading or when it could not be read (the line is then left out); null = never approved.
   const [approvedAt, setApprovedAt] = useState<string | null | undefined>(undefined);
   const firstRef = useRef<HTMLSelectElement | HTMLButtonElement | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
   useEffect(() => {
     let cancelled = false;
     api.listMembers(orgId).then(
@@ -742,7 +748,7 @@ export function PublishToKbDialog({
     );
     api.getNoteApproval(note.docId).then(
       (a) => !cancelled && setApprovedAt(a.approvedAt),
-      () => !cancelled && setApprovedAt(null),
+      () => undefined,
     );
     return () => {
       cancelled = true;
@@ -752,7 +758,7 @@ export function PublishToKbDialog({
     const back = document.activeElement as HTMLElement | null;
     firstRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") closeRef.current();
+      if (e.key === "Escape" && !busyRef.current) closeRef.current();
     };
     window.addEventListener("keydown", onKey);
     return () => {
@@ -775,10 +781,10 @@ export function PublishToKbDialog({
     }
     try {
       await api.knowledgeBaseReview(note.docId, "submit");
-      onDone(true);
-    } catch {
+      onDone(null);
+    } catch (e) {
       // Moved but not submitted: it waits in the knowledge base as a Draft.
-      onDone(false);
+      onDone(kbErrorText(e));
     }
   };
 
@@ -790,9 +796,13 @@ export function PublishToKbDialog({
           The page moves from the space's pages into the knowledge base. It's the same page, so links and history come
           along.
         </p>
-        <label className="web-kb-publish-label" htmlFor="web-kb-publish-to">
-          Goes to
-        </label>
+        {targets.length > 1 ? (
+          <label className="web-kb-publish-label" htmlFor="web-kb-publish-to">
+            Goes to
+          </label>
+        ) : (
+          <span className="web-kb-publish-label">Goes to</span>
+        )}
         {targets.length > 1 ? (
           <div className="web-kb-publish-field">
             {ICON.shield}
@@ -813,7 +823,7 @@ export function PublishToKbDialog({
             </select>
           </div>
         ) : (
-          <div className="web-kb-publish-field" id="web-kb-publish-to">
+          <div className="web-kb-publish-field">
             {ICON.shield}
             <span>{chosen ? kbPlaceLabel(chosen.path) : ""}</span>
           </div>

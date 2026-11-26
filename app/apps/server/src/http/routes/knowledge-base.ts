@@ -374,6 +374,7 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
         },
         inReview: null,
         changes: null,
+        canEdit: false,
         canSubmit: false,
         canPublish: false,
         canSendBack: false,
@@ -437,6 +438,8 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
           ? { requestedBy: await personOf(lifecycle.setBy), requestedAt: lifecycle.setAt, revision: lifecycle.revision }
           : null,
       changes,
+      // Whether this person may edit the page itself (moving it into a knowledge base needs it).
+      canEdit: livePerm === "edit",
       canSubmit: livePerm === "edit" && !inReview,
       canPublish: reviewer,
       canSendBack: inReview && (reviewer || lifecycle?.setBy === session.userId),
