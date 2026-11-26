@@ -1,5 +1,6 @@
 import { mcpReadEgress, mcpWriteCheck } from "../egress/policy.js";
 import { McpToolError, egressGate, type McpContext } from "../mcp/service.js";
+import { currentApprovalRevision } from "../approvals/store.js";
 import { aiGovernance } from "../governance/ai.js";
 import { mcpDocPermission } from "../permissions/mcp-access.js";
 import { orgRole } from "../permissions/lookup.js";
@@ -35,7 +36,7 @@ import {
  *
  * Freshness governance applies as to `read_note`: under `hidden` a stale note's
  * comments are refused (`stale_hidden`), and under `approved_text_flag`, where
- * `read_note` serves a stale note's approved text, quotes (excerpts of the LIVE
+ * `read_note` serves a stale note's approved text (when it has one), quotes (excerpts of the LIVE
  * text) are withheld and `add_comment` takes no `quote` (it would answer
  * whether text is in the live note), so only whole-page comments are added.
  */
@@ -75,7 +76,10 @@ async function gate(ctx: McpContext, docId: string, tool: string, write: boolean
     );
   }
   if (write) await egressGate(() => mcpWriteCheck(ctx.auth, note.folderId, [docId], tool));
-  return { ...note, liveWithheld: gov?.mode === "approved_text_flag" && stale };
+  // As read_note: the approved text is served only when there is one.
+  const liveWithheld =
+    gov?.mode === "approved_text_flag" && stale && (await currentApprovalRevision(docId)) !== null;
+  return { ...note, liveWithheld };
 }
 
 async function threadGate(ctx: McpContext, threadId: string, tool: string): Promise<{ thread: ThreadRow; note: NoteRow }> {
@@ -175,7 +179,8 @@ export async function resolveCommentTool(ctx: McpContext, threadId: string, reso
   const perm = await mcpDocPermission(auth, note.docId);
   const own =
     (auth.participantId !== null && thread.createdParticipant === auth.participantId) ||
-    (auth.kind === "user" && thread.createdBy === auth.userId);
+    // An agent's thread is the agent's, never its token minter's.
+    (auth.kind === "user" && thread.createdBy === auth.userId && !thread.createdByAgent);
   const role = auth.kind === "user" ? await orgRole(note.orgId, auth.userId) : null;
   if (perm !== "edit" && !own && role !== "owner" && role !== "admin") {
     throw new McpToolError(

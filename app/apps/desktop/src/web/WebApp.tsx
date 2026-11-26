@@ -497,6 +497,9 @@ function WebWorkspace({
   const [presence, setPresence] = useState<WebVaultPresence | null>(null);
   useEffect(() => {
     if (!open) return;
+    // A comments frame sent while the channel was down is never replayed, so
+    // every return to `synced` after the first re-reads the open note's.
+    let syncedOnce = false;
     const p = startWebVaultPresence({
       api,
       vaultId: open.vault.id,
@@ -506,6 +509,11 @@ function WebWorkspace({
       onPeers: (peers) => setWebPresence(peers),
       onComments: (docId) => {
         if (docId === commentsDocRef.current) reloadComments.current();
+      },
+      onStatus: (status) => {
+        if (status !== "synced") return;
+        if (syncedOnce && commentsDocRef.current) reloadComments.current();
+        syncedOnce = true;
       },
     });
     setPresence(p);

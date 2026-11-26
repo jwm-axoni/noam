@@ -41,6 +41,10 @@ export type CommentsLoad =
 export function useNoteComments(api: ApiClient, docId: string | null) {
   const [load, setLoad] = useState<CommentsLoad | null>(null);
   const seq = useRef(0);
+  // The note open NOW: a write's answer can land after the reader moved on,
+  // through a callback that still closes over the earlier note.
+  const current = useRef(docId);
+  current.current = docId;
   const read = useCallback(
     (quiet: boolean) => {
       if (!docId) return;
@@ -69,11 +73,11 @@ export function useNoteComments(api: ApiClient, docId: string | null) {
   const shown = load && load.docId === docId ? load : null;
   const set = useCallback(
     (data: NoteComments) => {
-      if (!docId || data.docId !== docId) return;
+      if (!current.current || data.docId !== current.current) return;
       seq.current++;
-      setLoad({ docId, status: "ready", data });
+      setLoad({ docId: data.docId, status: "ready", data });
     },
-    [docId],
+    [],
   );
   return { load: shown, reload: () => read(true), set };
 }

@@ -338,6 +338,14 @@ describe("comments over MCP", () => {
     }
 
     await stale("approved_text_flag");
+    // No approval yet: read_note serves the live text, so quotes stay.
+    const before = await call(token, "list_comments", { docId: f.doc });
+    expect(before.data.threads[0]).toMatchObject({ quote: "$500" });
+    await pool.query(
+      `INSERT INTO note_approvals (doc_id, vault_id, revision, content, approved_by)
+       VALUES ($1, $2, 'r', 'Approved text.', $3)`,
+      [f.doc, f.vault, f.owner.userId],
+    );
     const listed = await call(token, "list_comments", { docId: f.doc });
     expect(listed.isError).toBe(false);
     // The quote is an excerpt of the live text, which read_note withholds here.
@@ -368,6 +376,9 @@ describe("comments over MCP", () => {
     expect(list.body.threads[0]).toMatchObject({ createdByAgent: true, canResolve: false });
     const refused = await req(f.viewer, "POST", `/comments/threads/${added.data.threadId}/resolve`, { resolved: true });
     expect(refused.status).toBe(403);
+    // …nor over MCP with the minter's own token.
+    const { token: minterToken } = await createMcpToken({ userId: f.viewer.userId, organizationId: f.org }, "v");
+    expect((await call(minterToken, "resolve_comment", { threadId: added.data.threadId })).isError).toBe(true);
     // The viewer's own thread is theirs to resolve.
     const own = await req(f.viewer, "POST", `/notes/${f.doc}/comments`, { anchor: anchor("$500"), body: "Mine." });
     const mine = own.body.threads.find((t: any) => t.comments[0].body === "Mine.");
