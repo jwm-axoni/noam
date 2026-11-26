@@ -637,10 +637,10 @@ stays). Nothing reaches the note or the server. Browser proof: `scripts/web-e2e-
 reader gets the approved text in a read-only view and one "Verified" mark by the author; no switch, no
 buttons. People who read the live draft land on the Draft side of a Published / Draft switch (the change
 count on it), with a Draft / In review / Verified byline, a step strip, Submit for review, and for a
-reviewer Send back and Verify and publish (the approvals POST, signed with the sha256 of the editor text).
+reviewer Send back and Verify and publish (the approvals POST, from the Draft side only, signed with the sha256 of the editor text).
 The Draft side is the live editor with inline change marks (`lib/editor/changeMarks.ts`, a CM6 field:
 added words underlined, removed ones struck, initials at each change); "View changes" opens Changes since
-published, one card per change by person. The sidebar's KNOWLEDGE BASE section is the space's tree
+published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's KNOWLEDGE BASE section is the space's tree
 (`…/knowledge-base/:folderId/tree`), and on a page opened from elsewhere it stays the page's own knowledge
 base. On this page follows the scroll on both sides. A published-only page never redirects to Home while
 its answer loads. Every decision is in the pure `kbModel.ts`. Browser proof: `scripts/web-e2e-kb.mjs` (demo

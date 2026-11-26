@@ -122,7 +122,7 @@ import {
   useNoteKb,
   type OutlineSource,
 } from "./KnowledgeBase";
-import { actionsFor, kbCrumbs, kbForSpace, sideFor, type KbSide } from "./kbModel";
+import { actionsFor, kbCrumbs, kbForSpace, linkableNotes, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
 
 function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
@@ -583,6 +583,8 @@ function WebWorkspace({
   const kbTree = useKbTree(api, sidebarKb, String(kbTick));
   const [kbPick, setKbPick] = useState<{ docId: string; side: KbSide } | null>(null);
   const kbSide: KbSide = kbNote ? sideFor(kbNote, kbPick && kbPick.docId === wantedDocId ? kbPick.side : null) : "draft";
+  // One object per answer, so the editor redraws its marks only when they change.
+  const kbMarks = useMemo(() => (kbNote ? markSpecs(kbNote) : null), [kbNote]);
   useKbChangesRefresh(kbLoad, kbSide, editHandle, reloadKbState);
   const [kbPublishedOutline, setKbPublishedOutline] = useState<OutlineSource | null>(null);
   const editorOutline = useEditorOutlineSource();
@@ -935,6 +937,8 @@ function WebWorkspace({
 
   const { vault, tree } = landing;
   const notes = flattenNotes(tree);
+  // Links on a knowledge base page also reach its published pages a reader cannot list.
+  const kbLinkNotes = linkableNotes(notes, kbTree);
   // Index pages and folder companions resolve (links, URLs) but are not counted or listed.
   const shownNotes = notes.filter((n) => !n.hidden);
   // A knowledge base page a reader may only read published is in nobody's tree but theirs to open.
@@ -1301,7 +1305,7 @@ function WebWorkspace({
               !isPage && kbNote && topNote ? (
                 <>
                   <KbSwitch kb={kbNote} side={kbSide} onSide={(side) => setKbPick({ docId: topNote.docId, side })} />
-                  <KbActions api={api} docId={topNote.docId} kb={kbNote} onDone={reloadKb} />
+                  <KbActions api={api} docId={topNote.docId} kb={kbNote} side={kbSide} editHandle={editHandle} onDone={reloadKb} />
                 </>
               ) : null
             }
@@ -1485,7 +1489,7 @@ function WebWorkspace({
                   path={topNote.path}
                   title={topNote.label}
                   content={kbNote.published.content}
-                  notes={notes}
+                  notes={kbLinkNotes}
                   onOpenNote={openNote}
                   byline={<KbByline kb={kbNote} side="published" />}
                   onOutline={setKbPublishedOutline}
@@ -1526,7 +1530,7 @@ function WebWorkspace({
                     <VerificationByline state={verification.state} onOpen={openVerify} />
                   )
                 }
-                changeMarks={kbNote && kbSide === "draft" ? markSpecs(kbNote) : null}
+                changeMarks={kbSide === "draft" ? kbMarks : null}
                 comments={
                   commentThreads
                     ? {
@@ -1686,6 +1690,8 @@ function WebWorkspace({
                 api={api}
                 docId={topNote.docId}
                 kb={kbNote}
+                side={kbSide}
+                editHandle={editHandle}
                 onDone={() => {
                   setKbChangesOpen(false);
                   reloadKb();

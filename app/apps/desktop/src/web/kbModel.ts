@@ -9,6 +9,7 @@
 import type { KbChangeOp, KbPerson, KnowledgeBaseRow, KnowledgeBaseTree, NoteKnowledgeBase } from "../lib/api";
 import { noteLabel } from "../lib/notePath";
 import { shortDate } from "./reviewModel";
+import type { WebTreeNote } from "./tree";
 
 const DAY = 86_400_000;
 
@@ -134,6 +135,10 @@ export function kbErrorText(e: unknown): string {
       return "Someone already moved this page out of review.";
     case "note_obsolete":
       return "This page was retired. Restore it before submitting it for review.";
+    case "kb_not_on_draft":
+      return "Switch to Draft to see the version you're publishing, then verify it.";
+    case "kb_draft_not_loaded":
+      return "The draft hasn't finished loading. Try again in a moment.";
   }
   if (body?.error) return body.error;
   return e instanceof Error ? e.message : "Something went wrong.";
@@ -172,35 +177,62 @@ export function joinsChanges(kept: string): boolean {
   return kept.trim().split(/\s+/).filter(Boolean).length <= 2;
 }
 
-export function changeMarks(ops: readonly KbChangeOp[]): ChangeMark[] {
-  const marks: ChangeMark[] = [];
-  let pos = 0;
-  let open: { by: KbPerson | null; end: number } | null = null;
-  const close = () => {
-    if (open) marks.push({ kind: "who", at: open.end, by: open.by });
-    open = null;
-  };
-  const blank = (s: string) => /^\s*$/.test(s);
+/**
+ * The changes, as ranges of ops: what the switch counts, what gets one avatar
+ * and one card. A change is one person's run of edits; kept text the
+ * `joinsChanges` rule allows, and edits that are only whitespace, sit inside a
+ * change without splitting it and never start one. The server's
+ * `countChanges` walks the ops the same way.
+ */
+export function changeGroups(ops: readonly KbChangeOp[]): { start: number; end: number; by: KbPerson | null }[] {
+  const groups: { start: number; end: number; by: KbPerson | null }[] = [];
+  let open: { start: number; end: number; by: KbPerson | null } | null = null;
+  let kept = "";
   for (let i = 0; i < ops.length; i++) {
     const op = ops[i];
-    if (op.t === "=") {
-      const next = ops[i + 1];
-      const joins = open && joinsChanges(op.text) && next && next.t !== "=" && (next.by?.id ?? null) === (open.by?.id ?? null);
-      if (!joins) close();
-      pos += op.text.length;
+    if (op.t === "=" || !/\S/.test(op.text)) {
+      if (open) {
+        kept += op.text;
+        if (!joinsChanges(kept)) open = null;
+      }
       continue;
     }
-    if (open && (open.by?.id ?? null) !== (op.by?.id ?? null)) close();
-    if (op.t === "+") {
-      if (!blank(op.text)) marks.push({ kind: "added", from: pos, to: pos + op.text.length });
-      pos += op.text.length;
-    } else if (!blank(op.text)) {
-      marks.push({ kind: "removed", at: pos, text: op.text });
+    kept = "";
+    if (open && (open.by?.id ?? null) === (op.by?.id ?? null)) {
+      open.end = i + 1;
+      continue;
     }
-    if (!blank(op.text)) open = { by: op.by, end: pos };
-    else if (open) open.end = pos;
+    open = { start: i, end: i + 1, by: op.by };
+    groups.push(open);
   }
-  close();
+  return groups;
+}
+
+export function changeMarks(ops: readonly KbChangeOp[]): ChangeMark[] {
+  // Where each op starts in the draft text (kept and added text advance it).
+  const posAt: number[] = [];
+  let pos = 0;
+  for (const op of ops) {
+    posAt.push(pos);
+    if (op.t !== "-") pos += op.text.length;
+  }
+  const blank = (t: string) => !/\S/.test(t);
+  const marks: ChangeMark[] = [];
+  for (const g of changeGroups(ops)) {
+    let end = posAt[g.start];
+    for (let i = g.start; i < g.end; i++) {
+      const op = ops[i];
+      if (op.t === "=" || blank(op.text)) continue;
+      if (op.t === "+") {
+        marks.push({ kind: "added", from: posAt[i], to: posAt[i] + op.text.length });
+        end = posAt[i] + op.text.length;
+      } else {
+        marks.push({ kind: "removed", at: posAt[i], text: op.text });
+        end = posAt[i];
+      }
+    }
+    marks.push({ kind: "who", at: end, by: g.by });
+  }
   return marks;
 }
 
@@ -217,39 +249,20 @@ const CONTEXT = 80;
 
 /** One card per change, with a little kept text either side so it reads as a sentence. */
 export function changeCards(ops: readonly KbChangeOp[]): ChangeCard[] {
-  const cards: ChangeCard[] = [];
-  let i = 0;
-  while (i < ops.length) {
-    if (ops[i].t === "=") {
-      i++;
-      continue;
-    }
-    const start = i;
-    const first = ops[i] as Extract<KbChangeOp, { by: unknown }>;
-    let at = first.at;
-    while (i < ops.length) {
-      const op = ops[i];
-      if (op.t === "=") {
-        const next = ops[i + 1];
-        if (joinsChanges(op.text) && next && next.t !== "=" && (next.by?.id ?? null) === (first.by?.id ?? null)) {
-          i++;
-          continue;
-        }
-        break;
-      }
-      if ((op.by?.id ?? null) !== (first.by?.id ?? null)) break;
-      if (op.at && (!at || op.at > at)) at = op.at;
-      i++;
+  return changeGroups(ops).map(({ start, end, by }) => {
+    let at: string | null = null;
+    for (let k = start; k < end; k++) {
+      const op = ops[k];
+      if (op.t !== "=" && op.at && (!at || op.at > at)) at = op.at;
     }
     const before = start > 0 && ops[start - 1].t === "=" ? tidyCells(lastSentence(ops[start - 1].text), "before") : "";
-    const after = i < ops.length && ops[i].t === "=" ? tidyCells(firstSentence(ops[i].text), "after") : "";
+    const after = end < ops.length && ops[end].t === "=" ? tidyCells(firstSentence(ops[end].text), "after") : "";
     const runs: ChangeCard["runs"] = [];
     if (before) runs.push({ t: "=", text: before });
-    for (let k = start; k < i; k++) runs.push({ t: ops[k].t, text: ops[k].text });
+    for (let k = start; k < end; k++) runs.push({ t: ops[k].t, text: ops[k].text });
     if (after) runs.push({ t: "=", text: after });
-    cards.push({ by: first.by, at, runs });
-  }
-  return cards;
+    return { by, at, runs };
+  });
 }
 
 /** A table row's pipes read as cells: "| 10% to 20% | Regional sales lead | " -> "10% to 20% · Regional sales lead · ". */
@@ -348,4 +361,19 @@ export function kbCrumbs(kbPath: string, relPath: string): string[] {
   const parts = rest.split("/").filter(Boolean);
   const last = parts.length > 0 ? noteLabel(parts[parts.length - 1]) : "";
   return ["Knowledge base", ...parts.slice(0, -1), last].filter(Boolean);
+}
+
+/**
+ * What links on a knowledge base page resolve against: the workspace's notes plus the knowledge
+ * base's own pages. A reader who sees a page's published version only never gets it in the
+ * ordinary listing, but can open it from the tree, so a link to it must open it too. The tree
+ * gives such a page by its published name.
+ */
+export function linkableNotes(notes: readonly WebTreeNote[], tree: KnowledgeBaseTree | null): WebTreeNote[] {
+  if (!tree) return [...notes];
+  const known = new Set(notes.map((n) => n.docId));
+  const extra: WebTreeNote[] = tree.pages
+    .filter((p) => !known.has(p.docId))
+    .map((p) => ({ kind: "note", docId: p.docId, path: p.relPath, label: noteLabel(p.relPath) }));
+  return [...notes, ...extra];
 }

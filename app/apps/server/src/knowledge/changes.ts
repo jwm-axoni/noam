@@ -124,23 +124,43 @@ export function attributeChanges(published: string, snapshots: readonly Snapshot
   // change: it came back as an addition (`origin: null`) while the original
   // still counts as removed. Re-anchor such words to the published word the
   // final text lines up with, when no kept word holds that place already.
-  // Reconstruction stays exact either way: an anchor out of order is drawn as
-  // the addition and removal it was.
+  // A word is only re-anchored INSIDE the gap between the kept words around it
+  // (its published place after every kept word before it and before every kept
+  // word after it), so a section cut in one save and pasted elsewhere in a
+  // later save stays the move it was and never pulls untouched words out of
+  // order.
   if (snapshots.length > 1) {
     const kept = new Set(current.map((c) => c.origin).filter((o): o is number => o !== null));
+    // Highest kept origin before each position, lowest kept origin after it.
+    const before = new Array<number>(current.length);
+    const after = new Array<number>(current.length);
+    let hi = -1;
+    for (let i = 0; i < current.length; i++) {
+      before[i] = hi;
+      const o = current[i].origin;
+      if (o !== null && o > hi) hi = o;
+    }
+    let lo = base.length;
+    for (let i = current.length - 1; i >= 0; i--) {
+      after[i] = lo;
+      const o = current[i].origin;
+      if (o !== null && o < lo) lo = o;
+    }
     const steps = diffTokens(
       base,
       current.map((c) => c.tok),
     );
+    let lastAnchored = -1;
     for (const st of steps) {
       if (st.t !== "=") continue;
       const c = current[st.b];
       // Only a real word that a save removed: whitespace lines up everywhere.
-      if (c.origin === null && !kept.has(st.a) && removedBy.has(st.a) && /\S/.test(c.tok)) {
-        current[st.b] = { tok: c.tok, origin: st.a, by: null, at: null };
-        kept.add(st.a);
-        removedBy.delete(st.a);
-      }
+      if (c.origin !== null || kept.has(st.a) || !removedBy.has(st.a) || !/\S/.test(c.tok)) continue;
+      if (st.a <= Math.max(before[st.b], lastAnchored) || st.a >= after[st.b]) continue;
+      current[st.b] = { tok: c.tok, origin: st.a, by: null, at: null };
+      kept.add(st.a);
+      removedBy.delete(st.a);
+      lastAnchored = st.a;
     }
   }
 
@@ -196,21 +216,24 @@ export function joinsChanges(kept: string): boolean {
 
 /** How many separate changes a reviewer sees: one person's edits, split by more than `joinsChanges` keeps. */
 export function countChanges(ops: readonly ChangeOp[]): number {
+  // Kept text the joinsChanges rule allows, and edits that are only
+  // whitespace, sit inside a change without splitting it and never start one.
+  // The web's kbModel.ts changeGroups walks the ops the same way.
   let n = 0;
   let open: { by: Person | null } | null = null;
   let kept = "";
   for (const op of ops) {
-    if (op.t === "=") {
+    if (op.t === "=" || !/\S/.test(op.text)) {
       if (open) {
         kept += op.text;
         if (!joinsChanges(kept)) open = null;
       }
       continue;
     }
-    if (!/\S/.test(op.text) && !open) continue;
-    if (!open || !sameBy(open.by, op.by)) n++;
-    open = { by: op.by };
     kept = "";
+    if (open && sameBy(open.by, op.by)) continue;
+    open = { by: op.by };
+    n++;
   }
   return n;
 }

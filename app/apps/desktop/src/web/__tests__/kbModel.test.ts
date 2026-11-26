@@ -7,7 +7,9 @@ import {
   draftText,
   joinsChanges,
   kbCrumbs,
+  kbErrorText,
   kbForSpace,
+  linkableNotes,
   sideFor,
 } from "../kbModel";
 
@@ -67,6 +69,17 @@ describe("one change, the same on the switch, the avatars and the cards", () => 
     expect(first).toContain("10% to 20% · Regional sales lead · ");
   });
 
+  it("an edit that is only whitespace is no change: no card, no avatar", () => {
+    const ws: KbChangeOp[] = [
+      { t: "=", text: "a b" },
+      { t: "+", text: "\n\n\n", by: lena, at: null },
+      { t: "-", text: "\n\n", by: lena, at: null },
+      { t: "=", text: "c" },
+    ];
+    expect(changeCards(ws)).toEqual([]);
+    expect(changeMarks(ws)).toEqual([]);
+  });
+
   it("the draft text the marks describe is the kept and added text", () => {
     expect(draftText(OPS)).toContain("1 working day |");
     expect(draftText(OPS)).not.toContain("Finance");
@@ -109,5 +122,28 @@ describe("where the knowledge base sits", () => {
       "Pricing",
       "Pricing approval rules",
     ]);
+  });
+});
+
+describe("publishing and links", () => {
+  it("publishing from the wrong side or before the draft loads is refused in plain words", () => {
+    expect(kbErrorText({ body: { code: "kb_not_on_draft" } })).toMatch(/Switch to Draft/);
+    expect(kbErrorText({ body: { code: "kb_draft_not_loaded" } })).toMatch(/hasn't finished loading/);
+  });
+
+  it("links reach knowledge base pages a reader can open but not list, by their published name", () => {
+    const notes = [{ kind: "note" as const, docId: "d1", path: "Sales/Other.md", label: "Other" }];
+    const tree = {
+      knowledgeBase: { folderId: "f-kb", vaultId: "v1", groupId: "g-sales", path: "Sales/Knowledge base", writes: false },
+      folders: [],
+      pages: [
+        { docId: "d1", relPath: "Sales/Other.md", folderId: null, access: "published" as const, status: "verified" as const, publishedAt: null },
+        { docId: "d2", relPath: "Sales/Knowledge base/Rules.md", folderId: "f-kb", access: "published" as const, status: "verified" as const, publishedAt: null },
+      ],
+    };
+    const out = linkableNotes(notes, tree);
+    expect(out.map((n) => n.docId)).toEqual(["d1", "d2"]);
+    expect(out[1]).toMatchObject({ path: "Sales/Knowledge base/Rules.md", label: "Rules" });
+    expect(linkableNotes(notes, null)).toEqual(notes);
   });
 });

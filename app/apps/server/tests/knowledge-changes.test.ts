@@ -92,6 +92,28 @@ describe("attributeChanges", () => {
     expect(countChanges(ops)).toBe(1);
   });
 
+  it("a section cut in one save and pasted elsewhere in a later save stays one move, every change credited", () => {
+    const pub = "## Discounts\n\nAsk the lead first.\n\n## Terms\n\nNet 30 by default.\n";
+    const v1 = "## Terms\n\nNet 30 by default.\n";
+    const live = "## Terms\n\nNet 30 by default.\n\n## Discounts\n\nAsk the lead first.\n";
+    const ops = attributeChanges(pub, [
+      { text: v1, by: dana },
+      { text: live, by: dana },
+    ]);
+    expect(before(ops)).toBe(pub);
+    expect(after(ops)).toBe(live);
+    expect(countChanges(ops)).toBe(2);
+    expect(ops.filter((o) => o.t !== "=").every((o) => (o as { by: unknown }).by !== null)).toBe(true);
+
+    const small = attributeChanges("K M1 M2 M3", [
+      { text: "K", by: dana },
+      { text: "M1 M2 M3 K", by: jordan },
+    ]);
+    expect(after(small)).toBe("M1 M2 M3 K");
+    expect(small.find((o) => o.t === "=" && o.text.includes("K"))).toBeTruthy();
+    expect(countChanges(small)).toBe(2);
+  });
+
   it("one person's removal next to another's addition stays two changes, never word salad", () => {
     const pub = "Then term length.\n\nFinance reviews anything over $250k. A request goes to the lead.\n";
     const v1 = "Then term length.\n\nA request goes to the lead.\n";

@@ -17,13 +17,14 @@ The server half is `app/apps/server/src/knowledge/` (see the root `CLAUDE.md`, "
   have been published, and only the folders that lead to one.
 - **An editor** lands on the Draft side of a "Published / Draft" switch. The Draft side carries the number
   of changes since publishing. The byline says Draft, In review or Verified, a step strip shows where the
-  page is (Draft, In review, Published), and the top bar offers Submit for review. On the Draft side every
-  change is marked in the text: added words underlined in the changer's colour, removed words struck
-  through, and the changer's initials at the start of the change. "View changes" opens Changes since
-  published, one card per change, grouped by person.
+  page is (Draft, In review, Verified), and the top bar offers Submit for review. On the Draft side every
+  change is marked in the text: added words underlined, removed words struck through, and the changer's
+  initials, in their colour, right after the change. "View changes" opens Changes since published, one
+  card per change in page order, each naming who made it.
 - **A reviewer** (an owner or admin, or a person named on the page's rule) sees the same draft with Send
   back and Verify and publish once the page is In review. Verify and publish is the existing approval,
-  signed against the exact text on screen, so the reader sees that text from then on.
+  signed with the sha256 of the draft in the editor, and only from the Draft side, so what gets published
+  is the text the reviewer is looking at (the server refuses it if the draft moved on since).
 - **On this page** (the outline on the right) follows the scroll on both sides.
 
 ## How the pieces fit
@@ -39,7 +40,8 @@ The server half is `app/apps/server/src/knowledge/` (see the root `CLAUDE.md`, "
   the person whose save first carried it). One rule decides what counts as ONE change, and the server's
   count, the inline marks and the cards all use it (`joinsChanges` in `server/src/knowledge/changes.ts`,
   mirrored in `kbModel.ts`): edits by the same person separated by at most two words on one line are one
-  change. A word someone replaced and someone later put back is not a change.
+  change, and an edit that is only whitespace never starts one. A word someone replaced and someone later
+  put back is not a change, and a section cut in one save and pasted elsewhere in a later save stays a move.
 - The demo seed's `server/scripts/demo/kbShowcase.ts` builds the Sales knowledge base the mockups draw:
   pages in folders, "Pricing approval rules" with a draft two people changed since it was published, and
   "Partner pricing", never verified, which readers don't see.
@@ -71,7 +73,7 @@ Taken from the real built web app (`pnpm --filter desktop build:web`, served by 
 
 ## Parity with the mockups
 
-**Built:** the reader view; the Published / Draft switch with the change count; the Draft / In review /
+**Built:** the reader view (links between published pages work for readers too); the Published / Draft switch with the change count; the Draft / In review /
 Verified byline; the step strip; Submit for review, Send back, Verify and publish; the nested KNOWLEDGE
 BASE tree (published pages only for readers); the outline that follows the scroll; inline change marks
 with initials; Changes since published (the left of the shared mockup); the phone layout.

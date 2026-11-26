@@ -40,7 +40,7 @@ import {
   type KbTreeNode,
 } from "./kbModel";
 import { WebAssetIndex } from "./blobAssets";
-import { noteTitles, resolveWikilink } from "./links";
+import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
 import { outlineRows } from "./pageInfoModel";
 import { shortDate } from "./reviewModel";
 import { initials } from "./verificationModel";
@@ -92,7 +92,10 @@ export function useKbChangesRefresh(
   editHandle: MutableRefObject<LiveEditHandle | null>,
   reload: () => void,
 ) {
-  const text = load.status === "ready" && load.value.changes ? draftText(load.value.changes.ops) : null;
+  // The text the answer describes: the draft its changes rebuild, or with no changes the
+  // published text itself. A page never published has nothing to re-read.
+  const text =
+    load.status !== "ready" ? null : load.value.changes ? draftText(load.value.changes.ops) : (load.value.published?.content ?? null);
   const live = load.status === "ready" && load.value.access === "live";
   useEffect(() => {
     if (!live || side !== "draft") return;
@@ -101,7 +104,7 @@ export function useKbChangesRefresh(
       const h = editHandle.current;
       if (!h) return;
       const now = h.text();
-      if (text === null ? true : now !== text) reload();
+      if (text !== null && now !== text) reload();
     }, 6000);
     return () => window.clearInterval(timer);
   }, [live, side, text, editHandle, reload]);
@@ -153,11 +156,16 @@ export function KbActions({
   api,
   docId,
   kb,
+  side,
+  editHandle,
   onDone,
 }: {
   api: ApiClient;
   docId: string;
   kb: NoteKnowledgeBase;
+  /** The side on screen: publishing is only from the draft the reviewer is looking at. */
+  side: KbSide;
+  editHandle: MutableRefObject<LiveEditHandle | null>;
   onDone: () => void;
 }) {
   const [busy, setBusy] = useState<KbAction | null>(null);
@@ -168,9 +176,12 @@ export function KbActions({
     setBusy(a);
     try {
       if (a === "publish") {
-        // What the reviewer looked at: the draft the marks describe, by its revision.
-        if (!kb.liveRevision) throw Object.assign(new Error(""), { body: { code: "content_not_on_server" } });
-        await api.approveNote(docId, kb.liveRevision);
+        // Publish exactly the draft on screen: the editor's text, hashed here. The server refuses
+        // it if the draft moved on, so an edit the reviewer never saw is never published.
+        if (side !== "draft") throw Object.assign(new Error(""), { body: { code: "kb_not_on_draft" } });
+        const h = editHandle.current;
+        if (!h || h.docId !== docId) throw Object.assign(new Error(""), { body: { code: "kb_draft_not_loaded" } });
+        await api.approveNote(docId, await sha256Text(h.text()));
         toast("Verified and published. Readers now see this version.");
       } else if (a === "submit") {
         await api.knowledgeBaseReview(docId, "submit");
@@ -354,8 +365,8 @@ export function KbPublishedDoc({
     return () => index.destroy();
   }, [api, vaultId]);
   const resolveAsset = (src: string) => (assets ? assets.resolve(path, src) : "");
-  const ctx = useRef({ notes, onOpenNote, resolveAsset, onOutline });
-  ctx.current = { notes, onOpenNote, resolveAsset, onOutline };
+  const ctx = useRef({ notes, path, onOpenNote, resolveAsset, onOutline });
+  ctx.current = { notes, path, onOpenNote, resolveAsset, onOutline };
   useEffect(() => {
     if (!host.current) return;
     const view = new EditorView({
@@ -368,6 +379,18 @@ export function KbPublishedDoc({
           if (hit) ctx.current.onOpenNote(hit.docId);
         },
         resolveAsset: (src: string) => ctx.current.resolveAsset(src),
+        // Ordinary Markdown links, as in the live editor: an attachment opens its blob, a web
+        // link a new tab, a relative link the note it names.
+        onOpenLink: (href: string) => {
+          const url = ctx.current.resolveAsset(href);
+          if (url.startsWith("/api/blobs/")) {
+            window.open(url, "_blank", "noopener,noreferrer");
+            return;
+          }
+          const action = decideMarkdownLink(ctx.current.notes, ctx.current.path, href);
+          if (action.kind === "external") window.open(action.url, "_blank", "noopener,noreferrer");
+          else if (action.kind === "note") ctx.current.onOpenNote(action.docId);
+        },
         viewMode: { mode: "reading", compartment: new Compartment() },
       }),
       parent: host.current,
