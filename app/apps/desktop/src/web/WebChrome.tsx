@@ -514,7 +514,12 @@ export function NoteTopBar({
 }: {
   note: { path: string; label: string } | null;
   /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
-  page?: { label: string; icon: ReactNode } | null;
+  page?: {
+    label: string;
+    icon: ReactNode;
+    /** The page above it ("Home › News"): a link back. */
+    parent?: { label: string; href: string; onNavigate: (to: string) => void };
+  } | null;
   onOpenSidebar: () => void;
   menuItems: readonly MenuEntry[];
   /** The star right after the path (a sidebar pin). */
@@ -537,7 +542,26 @@ export function NoteTopBar({
       >
         {ICON.menu}
       </button>
-      {page && (
+      {page?.parent && (
+        <nav className="web-crumb web-crumb-trail" aria-label="Breadcrumb">
+          <ol>
+            <li>
+              <a
+                href={page.parent.href}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  page.parent?.onNavigate(page.parent.href);
+                }}
+              >
+                {page.parent.label}
+              </a>
+            </li>
+            <li aria-current="page">{page.label}</li>
+          </ol>
+        </nav>
+      )}
+      {page && !page.parent && (
         <span className="web-crumb web-crumb-page">
           {page.icon}
           <span>{page.label}</span>

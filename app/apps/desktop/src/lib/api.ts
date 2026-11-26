@@ -1265,7 +1265,7 @@ export class ApiClient {
 
   // ---- Home (org portal) ----------------------------------------------------
 
-  /** The org's Home page settings: banner, link tiles, announcement (any member). */
+  /** The org's Home page: banner, link tiles, Featured pages and News (any member). */
   async getOrgHome(organizationId: string): Promise<OrgHome> {
     const { data } = await this.request<Partial<OrgHome> | undefined>(
       "GET",
@@ -1274,22 +1274,30 @@ export class ApiClient {
     return {
       banner: data?.banner ?? null,
       linkGroups: Array.isArray(data?.linkGroups) ? data.linkGroups : [],
-      announcement: data?.announcement ?? null,
+      featured: Array.isArray(data?.featured) ? data.featured : [],
+      news: Array.isArray(data?.news) ? data.news : [],
       updatedAt: data?.updatedAt ?? null,
       canEdit: data?.canEdit === true,
     };
   }
 
-  /** Owner/admin: replace the org's Home in full (banner, link groups, announcement). */
+  /**
+   * Owner/admin: replace the org's Home in full. With `ifUpdatedAt` the server
+   * refuses (409 `home_changed`) when Home changed since it was read, so a
+   * save never undoes a post an agent made meanwhile.
+   */
   async putOrgHome(
     organizationId: string,
     home: {
       banner: { title: string; body: string } | null;
       linkGroups: unknown[];
-      announcement: { title: string; body: string } | null;
+      featured: unknown[];
+      news: unknown[];
     },
+    ifUpdatedAt?: string | null,
   ): Promise<void> {
-    await this.request("PUT", `/api/orgs/${encodeURIComponent(organizationId)}/home`, { body: home });
+    const body = ifUpdatedAt === undefined ? home : { ...home, ifUpdatedAt };
+    await this.request("PUT", `/api/orgs/${encodeURIComponent(organizationId)}/home`, { body });
   }
 
   /** What the caller sees in this org, and why (any member). Visibility only. */

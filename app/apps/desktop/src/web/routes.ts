@@ -15,7 +15,10 @@
 //   /v/:vault/settings/governance  vault settings: Governance (review rules)
 //   /v/:vault/settings/features  vault settings: Features
 //   /v/:vault/factories/:id[/r/:requestId]  a factory's requests, one draft as a document (factory review)
-//   /v/:vault           a vault's Home page (banner, What's new, Find your way)
+//   /v/:vault/featured  every page featured on Home, as cards
+//   /v/:vault/news      every News post, newest first
+//   /v/:vault/recent    Recent changes: every page change this person can open
+//   /v/:vault           a vault's Home page (banner, Featured, News, Find your way)
 //   /                   the last vault + note this person had open, else the first vault's Home
 //
 // Signed-out access to any app route goes to /sign-in with `next` set, and the
@@ -24,12 +27,16 @@
 export type WebRoute =
   | { kind: "root" }
   | { kind: "sign-in"; next: string | null }
-  | { kind: "vault"; vault: string }
+  | { kind: "vault"; vault: string; page?: HomeSubPage }
   | { kind: "note"; vault: string; docId: string }
   | { kind: "review"; vault: string }
   | { kind: "settings"; vault: string; tab: SettingsTab; groupId?: string | null }
   | { kind: "factory"; vault: string; factoryId: string; requestId: string | null }
   | { kind: "unknown" };
+
+/** Home's own pages behind "See all", "All news" and "Recent changes". */
+export type HomeSubPage = "featured" | "news" | "recent";
+const HOME_SUB_PAGES: readonly HomeSubPage[] = ["featured", "news", "recent"];
 
 export type SettingsTab =
   | "me"
@@ -89,6 +96,9 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
   if (!vault) return { kind: "unknown" };
   if (parts.length === 2) return { kind: "vault", vault };
   if (parts.length === 3 && parts[2] === "review") return { kind: "review", vault };
+  if (parts.length === 3 && (HOME_SUB_PAGES as readonly string[]).includes(parts[2])) {
+    return { kind: "vault", vault, page: parts[2] as HomeSubPage };
+  }
   if (parts[2] === "settings" && parts.length === 3) return { kind: "settings", vault, tab: "general" };
   if (parts[2] === "settings" && parts.length === 5 && parts[3] === "groups") {
     const groupId = decodeSegment(parts[4]);
@@ -155,6 +165,11 @@ export function findVault(vaults: readonly WebVault[], key: string): WebVault | 
 
 export function vaultHref(vaultKey: string): string {
   return `/v/${encodeURIComponent(vaultKey)}`;
+}
+
+/** Home, or one of its own pages. */
+export function homeHref(vaultKey: string, page: HomeSubPage | null = null): string {
+  return page ? `${vaultHref(vaultKey)}/${page}` : vaultHref(vaultKey);
 }
 
 export function reviewHref(vaultKey: string): string {
@@ -231,7 +246,7 @@ export type LandingDecision =
   | { action: "review"; vault: WebVault }
   | { action: "settings"; vault: WebVault; tab: SettingsTab; groupId: string | null }
   | { action: "factory"; vault: WebVault; factoryId: string; requestId: string | null }
-  | { action: "home"; vault: WebVault }
+  | { action: "home"; vault: WebVault; page: HomeSubPage | null }
   | { action: "no-vaults" }
   | { action: "not-found" };
 
@@ -247,12 +262,14 @@ export function decideLanding(
     if (route.kind === "review") return { action: "review", vault };
     if (route.kind === "settings") return { action: "settings", vault, tab: route.tab, groupId: route.groupId ?? null };
     if (route.kind === "factory") return { action: "factory", vault, factoryId: route.factoryId, requestId: route.requestId };
-    return route.kind === "note" ? { action: "open", vault, docId: route.docId } : { action: "home", vault };
+    return route.kind === "note"
+      ? { action: "open", vault, docId: route.docId }
+      : { action: "home", vault, page: route.page ?? null };
   }
   // `/`: the last place, if that vault is still one of theirs, else Home.
   const lastVault = last ? vaults.find((v) => v.id === last.vaultId) : undefined;
   if (lastVault && last) return { action: "open", vault: lastVault, docId: last.docId };
-  return { action: "home", vault: vaults[0] };
+  return { action: "home", vault: vaults[0], page: null };
 }
 
 /** Minimal Storage surface, so tests can pass a fake (or a throwing one). */

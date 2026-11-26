@@ -10,7 +10,7 @@ import {
   type FeedFilter,
 } from "../../portal/feed.js";
 import {
-  checkNoteLinks,
+  HomeConflictError,
   HomeValidationError,
   MAX_HOME_BODY_BYTES,
   parseHomeSettings,
@@ -24,9 +24,10 @@ import { getSession } from "../session.js";
 /**
  * The Home portal page (migration 039, src/portal/).
  *
- *   GET /api/orgs/:orgId/home        any member: banner, link groups, announcement
- *                                    (note links resolved for the caller)
- *   PUT /api/orgs/:orgId/home        owner/admin: replace it in full
+ *   GET /api/orgs/:orgId/home        any member: banner, link groups, Featured pages and
+ *                                    News posts (every page resolved for the caller)
+ *   PUT /api/orgs/:orgId/home        owner/admin: replace it in full; with `ifUpdatedAt`
+ *                                    a Home changed since is 409 `home_changed`
  *   GET /api/orgs/:orgId/whats-new   any member: ?filter=everything|approved|my-teams
  *                                    &cursor=&limit= (default 20, max 50)
  *
@@ -50,11 +51,12 @@ export function createHomeRoutes(deps: HomeRouteDeps): Hono {
   }
 
   const isAdmin = (role: string) => role === "owner" || role === "admin";
+  const peek = (vaultId: string, docId: string) => deps.docWriter.peekContent(vaultId, docId);
 
   routes.get("/orgs/:orgId/home", async (c) => {
     const gate = await memberGate(c);
     if (gate instanceof Response) return gate;
-    return c.json({ ...(await readHomeSettings(gate.orgId, gate.userId)), canEdit: isAdmin(gate.role) });
+    return c.json({ ...(await readHomeSettings(gate.orgId, gate.userId, undefined, peek)), canEdit: isAdmin(gate.role) });
   });
 
   routes.put(
@@ -72,18 +74,32 @@ export function createHomeRoutes(deps: HomeRouteDeps): Hono {
       const body = await c.req.json().catch(() => undefined);
       try {
         const input = parseHomeSettings(body);
-        await checkNoteLinks(gate.orgId, input);
-        await writeHomeSettings(gate.orgId, input, gate.userId);
+        const raw = (body as Record<string, unknown>).ifUpdatedAt;
+        if (raw !== undefined && raw !== null && typeof raw !== "string") {
+          throw new HomeValidationError("ifUpdatedAt must be a timestamp or null", "invalid_field");
+        }
+        await writeHomeSettings(gate.orgId, input, gate.userId, raw === undefined ? {} : { ifUpdatedAt: raw });
       } catch (err) {
+        if (err instanceof HomeConflictError) {
+          return c.json(
+            { error: "Someone changed Home since you opened it", code: "home_changed", updatedAt: err.currentUpdatedAt },
+            409,
+          );
+        }
         if (err instanceof HomeValidationError) {
           return c.json(
-            { error: err.message, code: err.code, ...(err.docIds ? { docIds: err.docIds } : {}) },
+            {
+              error: err.message,
+              code: err.code,
+              ...(err.docIds ? { docIds: err.docIds } : {}),
+              ...(err.groupIds ? { groupIds: err.groupIds } : {}),
+            },
             400,
           );
         }
         throw err;
       }
-      return c.json({ ...(await readHomeSettings(gate.orgId, gate.userId)), canEdit: true });
+      return c.json({ ...(await readHomeSettings(gate.orgId, gate.userId, undefined, peek)), canEdit: true });
     },
   );
 

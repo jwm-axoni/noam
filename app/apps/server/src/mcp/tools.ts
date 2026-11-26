@@ -34,6 +34,14 @@ import {
   replyCommentTool,
   resolveCommentTool,
 } from "../comments/mcp.js";
+import {
+  editNewsTool,
+  featurePageTool,
+  postNewsTool,
+  readHomeTool,
+  removeNewsTool,
+  unfeaturePageTool,
+} from "../portal/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -775,6 +783,109 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { idempotentHint: true },
     handler: (ctx, a) => resolveCommentTool(ctx, reqStr(a, "threadId"), optBool(a, "resolved") ?? true),
+  },
+  // ── the company Home page (src/portal/) ── what everyone sees first: Featured pages and News.
+  {
+    name: "read_home",
+    description:
+      "Read the workspace's Home page as everyone sees it: the welcome banner, the Featured pages (in order; the first three show on Home) and the News posts (newest first; the latest three show on Home). Owners and admins also get the team names a post can be from.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => readHomeTool(ctx),
+  },
+  {
+    name: "feature_page",
+    description:
+      "Put a page on the Home page's Featured cards, which everyone sees, or move it if it is already there. Its card shows the page's own title, cover picture and a short excerpt. Owners/admins (and their agents) only; at most 6 featured pages.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId to feature"),
+        position: { type: "integer", minimum: 1, description: "1 = first card (default: last)" },
+      },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => featurePageTool(ctx, reqStr(a, "docId"), optNum(a, "position")),
+  },
+  {
+    name: "unfeature_page",
+    description: "Take a page off the Home page's Featured cards. The page itself is not changed. Owners/admins only.",
+    inputSchema: {
+      type: "object",
+      properties: { docId: S("Note docId to take off Home") },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    annotations: { destructiveHint: true },
+    handler: (ctx, a) => unfeaturePageTool(ctx, reqStr(a, "docId")),
+  },
+  {
+    name: "post_news",
+    description:
+      "Post a short News item on the Home page for everyone (it shows first). Give a title, a short plain-text body, optionally the team it is from (a name from read_home's teams) and optionally one link: a page (docId) or an https url. Owners/admins only. Keep it short: news is for announcements, not documents.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        title: S("One line, at most 120 characters"),
+        body: S("Plain text, at most 1000 characters (optional)"),
+        team: S("Optional: the team it is from, by name"),
+        docId: S("Optional: a page the post opens"),
+        url: S("Optional: an https:// link the post opens"),
+      },
+      required: ["title"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) =>
+      postNewsTool(ctx, {
+        title: reqStr(a, "title"),
+        body: optStr(a, "body") ?? "",
+        team: optStr(a, "team") ?? null,
+        docId: optStr(a, "docId"),
+        url: optStr(a, "url"),
+      }),
+  },
+  {
+    name: "edit_news",
+    description:
+      "Change a News post on the Home page (id from read_home or post_news). Only the fields you pass change; team \"\" clears the team, removeLink: true clears its link. It keeps its original date. Owners/admins only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: S("News post id"),
+        title: S("New title"),
+        body: S("New body"),
+        team: S("New team by name, or \"\" for none"),
+        docId: S("A page the post now opens"),
+        url: S("An https:// link the post now opens"),
+        removeLink: { type: "boolean", description: "Clear the post's link" },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) =>
+      editNewsTool(ctx, {
+        id: reqStr(a, "id"),
+        title: optStr(a, "title"),
+        body: optStr(a, "body"),
+        team: optStr(a, "team"),
+        docId: optStr(a, "docId"),
+        url: optStr(a, "url"),
+        removeLink: optBool(a, "removeLink"),
+      }),
+  },
+  {
+    name: "remove_news",
+    description: "Delete a News post from the Home page (id from read_home). Owners/admins only.",
+    inputSchema: {
+      type: "object",
+      properties: { id: S("News post id") },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: { destructiveHint: true },
+    handler: (ctx, a) => removeNewsTool(ctx, reqStr(a, "id")),
   },
 ];
 

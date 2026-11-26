@@ -1,15 +1,26 @@
-// "Edit Home": the side panel an owner/admin edits the Home page in (picked
-// option B). Banner / Links / Announcement tabs over one draft, saved in one
-// PUT (the server replaces Home in full). Decisions live in homeEditModel.ts.
+// "Edit home": the side panel an owner/admin edits the Home page in (picked
+// option B). Banner / Links / Featured / News tabs (Featured and News picked
+// option A) over one draft, saved in one PUT (the server replaces Home in
+// full, and refuses with 409 when Home changed since it was read, e.g. an
+// agent posted news meanwhile). Decisions live in homeEditModel.ts.
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ApiClient } from "../lib/api";
 import type { OrgHome } from "../lib/homeTypes";
+import { MEGAPHONE, useCoverImages } from "./HomeSections";
 import { noteLabel } from "../lib/notePath";
 import {
   COLOR_COUNT,
   EDIT_ICONS,
+  addFeatured,
+  applyPostForm,
+  emptyPostForm,
+  featuredSuggestions,
+  moveFeatured,
+  postFormEmpty,
+  postFormFor,
+  type PostForm,
   EDIT_TABS,
   LIMITS,
   draftChanged,
@@ -61,7 +72,26 @@ export function HomeEditor({
   const titleId = useId();
   const listId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
-  const changed = draftChanged(draft, loaded);
+  const [form, setForm] = useState<PostForm>(emptyPostForm);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [dragFrom, setDragFrom] = useState<number | null>(null);
+  const [teams, setTeams] = useState<{ id: string; name: string }[]>([]);
+  useEffect(() => {
+    let cancelled = false;
+    api.listOrgGroups(orgId).then(
+      (gs) => !cancelled && setTeams(gs.map((g) => ({ id: g.id, name: g.name })).sort((a, b) => a.name.localeCompare(b.name))),
+      (e) => console.warn("[home] teams unavailable", e),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId]);
+  const teamName = (id: string | null) =>
+    id ? (teams.find((t) => t.id === id)?.name ?? home?.news.find((n) => n.group?.id === id)?.group?.name ?? null) : null;
+  const thumbs = useCoverImages(api, draft.featured);
+  const suggestions = useMemo(() => featuredSuggestions(query, notes, draft), [query, notes, draft]);
+  const changed = draftChanged(draft, loaded) || !postFormEmpty(form);
   /** Every change the person makes clears the last problem shown. */
   const edit = (next: (d: HomeDraft) => HomeDraft) => {
     setError(null);
@@ -126,6 +156,11 @@ export function HomeEditor({
 
   const save = async () => {
     setError(null);
+    if (!postFormEmpty(form)) {
+      setTab("news");
+      setError(form.editing ? "Save the post you're editing, or discard it, first." : "Add the post in the box, or discard it, first.");
+      return;
+    }
     const result = draftToHome(draft, notes, vaultId);
     if (!result.ok) {
       setTab(result.tab);
@@ -134,16 +169,16 @@ export function HomeEditor({
     }
     setSaving(true);
     try {
-      await api.putOrgHome(orgId, result.home);
+      await api.putOrgHome(orgId, result.home, home?.updatedAt ?? null);
       onSaved();
       onClose();
     } catch (e) {
       const dead = markDeadLinks(draft, deadLinkIds(e));
       if (dead.names.length > 0) {
         setDraft(dead.draft);
-        setTab("links");
+        setTab(dead.tab ?? "links");
         setError(
-          `${dead.names.map((n) => `"${n}"`).join(", ")} ${dead.names.length === 1 ? "points" : "point"} at a note that was deleted. Remove it, or type another note, then save.`,
+          `${dead.names.map((n) => `"${n}"`).join(", ")} ${dead.names.length === 1 ? "points" : "point"} at a page that was deleted. Remove it, or pick another page, then save.`,
         );
         return;
       }
@@ -178,7 +213,7 @@ export function HomeEditor({
       <div className="web-home-edit-scrim" onClick={requestClose} />
       <div className="web-home-edit" role="dialog" aria-modal="true" aria-labelledby={titleId} ref={panelRef}>
         <header className="web-home-edit-head">
-          <h2 id={titleId}>Edit Home</h2>
+          <h2 id={titleId}>Edit home</h2>
           <p>Everyone in {vaultName} sees this page. Changes show as soon as you save.</p>
           <fieldset className="web-home-edit-lock" disabled={saving}>
           <div className="web-home-edit-tabs" role="tablist" aria-label="Part of Home">
@@ -216,23 +251,277 @@ export function HomeEditor({
             </>
           )}
 
-          {tab === "announcement" && (
+          {tab === "featured" && (
             <>
-              {textField(
-                "Title",
-                draft.announcement.title,
-                (v) => edit((d) => ({ ...d, announcement: { ...d.announcement, title: v } })),
-                { max: LIMITS.title, placeholder: "Office closed Friday" },
+              <p className="web-home-edit-hint">
+                Pick the pages everyone should see. The first three show on Home, <strong>See all</strong> shows every one. Each card
+                uses the page's own cover picture.
+              </p>
+              <div className="web-home-edit-search">
+                <span className="web-home-edit-search-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinecap="round">
+                    <circle cx="11" cy="11" r="6" />
+                    <path d="m16 16 4 4" />
+                  </svg>
+                </span>
+                <input
+                  aria-label="Add a page"
+                  value={query}
+                  placeholder={draft.featured.length >= LIMITS.featured ? `Home features ${LIMITS.featured} pages. Remove one to add another.` : "Add a page… type its name"}
+                  disabled={draft.featured.length >= LIMITS.featured}
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key !== "Enter" || suggestions.length === 0) return;
+                    e.preventDefault();
+                    const next = addFeatured(draft, suggestions[0], vaultId);
+                    if (next) edit(() => next);
+                    setQuery("");
+                  }}
+                />
+                {suggestions.length > 0 && (
+                  <ul className="web-home-edit-suggest" role="listbox" aria-label="Pages">
+                    {suggestions.map((n) => (
+                      <li key={n.docId}>
+                        <button
+                          type="button"
+                          role="option"
+                          aria-selected={false}
+                          onClick={() => {
+                            const next = addFeatured(draft, n, vaultId);
+                            if (next) edit(() => next);
+                            setQuery("");
+                          }}
+                        >
+                          <strong>{noteLabel(n.path)}</strong>
+                          <span>{n.path.replace(/\.md$/i, "")}</span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              <div className="web-home-edit-count">
+                On Home now · {draft.featured.length} of {LIMITS.featured}
+              </div>
+              {draft.featured.length === 0 ? (
+                <p className="web-home-edit-quiet">Nothing featured yet. Type a page's name above.</p>
+              ) : (
+                <ol className="web-home-edit-featured">
+                  {draft.featured.map((f, i) => {
+                    const name = f.title ?? "A page you can't open";
+                    const img = thumbs.get(f.docId);
+                    return (
+                      <li
+                        key={f.key}
+                        className={`web-home-edit-feat${f.dead ? " is-dead" : ""}${dragFrom === i ? " is-dragging" : ""}`}
+                        draggable
+                        onDragStart={(e) => {
+                          setDragFrom(i);
+                          e.dataTransfer.effectAllowed = "move";
+                        }}
+                        onDragEnd={() => setDragFrom(null)}
+                        onDragOver={(e) => {
+                          if (dragFrom === null) return;
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (dragFrom !== null) edit((d) => moveFeatured(d, dragFrom, i));
+                          setDragFrom(null);
+                        }}
+                      >
+                        <span className="web-home-edit-grip" aria-hidden="true">
+                          ⋮⋮
+                        </span>
+                        <span className="web-home-edit-num">{i + 1}</span>
+                        <span
+                          className="web-home-edit-thumb"
+                          style={f.cover.kind === "preset" ? { background: f.cover.background } : undefined}
+                          aria-hidden="true"
+                        >
+                          {img && <img src={img} alt="" />}
+                        </span>
+                        <span className="web-home-edit-feat-text">
+                          <strong className={f.title ? undefined : "is-muted"}>{name}</strong>
+                          <span className="web-home-edit-feat-meta">
+                            {f.dead ? (
+                              <span className="web-home-edit-dead">This page was deleted.</span>
+                            ) : (
+                              <>
+                                {f.team && <span>{f.team}</span>}
+                                {f.team && f.verified !== null && <span aria-hidden="true">·</span>}
+                                {f.verified === true && <span className="web-home-verified">Verified</span>}
+                                {f.verified === false && <span className="web-home-unverified">Not verified</span>}
+                              </>
+                            )}
+                          </span>
+                        </span>
+                        <span className="web-home-edit-feat-acts">
+                          <button
+                            type="button"
+                            className="web-home-edit-x"
+                            aria-label={`Move ${name} up`}
+                            disabled={i === 0}
+                            onClick={() => edit((d) => moveFeatured(d, i, i - 1))}
+                          >
+                            ↑
+                          </button>
+                          <button
+                            type="button"
+                            className="web-home-edit-x"
+                            aria-label={`Move ${name} down`}
+                            disabled={i === draft.featured.length - 1}
+                            onClick={() => edit((d) => moveFeatured(d, i, i + 1))}
+                          >
+                            ↓
+                          </button>
+                          <button
+                            type="button"
+                            className="web-home-edit-x"
+                            aria-label={`Take ${name} off Home`}
+                            onClick={() => edit((d) => ({ ...d, featured: d.featured.filter((_, j) => j !== i) }))}
+                          >
+                            ✕
+                          </button>
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
               )}
-              {textField(
-                "Message",
-                draft.announcement.body,
-                (v) => edit((d) => ({ ...d, announcement: { ...d.announcement, body: v } })),
-                {
+              <p className="web-home-edit-hint">
+                Drag to reorder. A page someone can't open is never shown to them. A page with no cover gets a plain colour.
+              </p>
+            </>
+          )}
+
+          {tab === "news" && (
+            <>
+              <p className="web-home-edit-hint">
+                Short posts for everyone, newest first. Home shows the latest three, <strong>All news</strong> shows every post.
+              </p>
+              <datalist id={listId}>
+                {noteNames.map((n) => (
+                  <option key={n} value={n} />
+                ))}
+              </datalist>
+              <section className="web-home-edit-post" aria-label={form.editing ? "Edit post" : "New post"}>
+                <h3>{form.editing ? "Edit post" : "New post"}</h3>
+                {textField("Title", form.title, (v) => (setFormError(null), setForm((f) => ({ ...f, title: v }))), {
+                  max: LIMITS.title,
+                  placeholder: "Office closed Friday",
+                })}
+                {textField("Short text", form.body, (v) => (setFormError(null), setForm((f) => ({ ...f, body: v }))), {
                   multiline: true,
                   max: LIMITS.body,
-                  hint: "Pinned at the top of What's new. Leave both empty to take it down.",
-                },
+                })}
+                <label className="web-home-edit-field">
+                  <span>From</span>
+                  <select
+                    value={form.groupId ?? ""}
+                    onChange={(e) => setForm((f) => ({ ...f, groupId: e.target.value === "" ? null : e.target.value }))}
+                  >
+                    <option value="">No team</option>
+                    {form.groupId && !teams.some((t) => t.id === form.groupId) && (
+                      <option value={form.groupId}>{teamName(form.groupId) ?? "A team that no longer exists"}</option>
+                    )}
+                    {teams.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label className="web-home-edit-field">
+                  <span>Opens (optional)</span>
+                  <input
+                    list={listId}
+                    value={form.target}
+                    placeholder="A page, or https://…"
+                    onChange={(e) => (setFormError(null), setForm((f) => ({ ...f, target: e.target.value })))}
+                  />
+                </label>
+                <small className="web-home-edit-post-hint">
+                  Plain text, up to 1,000 characters. "From" is a team from Settings, Groups.
+                </small>
+                {formError && (
+                  <p className="web-home-edit-error" role="alert">
+                    {formError}
+                  </p>
+                )}
+                <div className="web-home-edit-post-acts">
+                  <button
+                    type="button"
+                    className="web-btn"
+                    disabled={postFormEmpty(form) && !form.editing}
+                    onClick={() => {
+                      setForm(emptyPostForm());
+                      setFormError(null);
+                    }}
+                  >
+                    Discard
+                  </button>
+                  <button
+                    type="button"
+                    className="web-btn primary-dark"
+                    onClick={() => {
+                      const r = applyPostForm(draft, form, notes, vaultId);
+                      if (!r.ok) return setFormError(r.message);
+                      edit(() => r.draft);
+                      setForm(emptyPostForm());
+                      setFormError(null);
+                    }}
+                  >
+                    {form.editing ? "Save post" : "Add post"}
+                  </button>
+                </div>
+              </section>
+              {draft.news.length === 0 ? (
+                <p className="web-home-edit-quiet">No posts yet.</p>
+              ) : (
+                <ul className="web-home-edit-posts">
+                  {draft.news.map((n) => (
+                    <li key={n.key} className={`${n.dead ? "is-dead" : ""}${form.editing === n.key ? " is-editing" : ""}`}>
+                      <span className="web-home-edit-post-icon" aria-hidden="true">
+                        {MEGAPHONE}
+                      </span>
+                      <span className="web-home-edit-feat-text">
+                        <strong>{n.title}</strong>
+                        <span className="web-home-edit-feat-meta">
+                          {n.dead ? (
+                            <span className="web-home-edit-dead">It opens a page that was deleted.</span>
+                          ) : (
+                            [teamName(n.groupId), n.posted ?? "Not saved yet"].filter(Boolean).join(" · ")
+                          )}
+                        </span>
+                      </span>
+                      <button
+                        type="button"
+                        className="web-home-edit-link-btn"
+                        aria-label={`Edit ${n.title}`}
+                        onClick={() => {
+                          setForm(postFormFor(n));
+                          setFormError(null);
+                          panelRef.current?.querySelector<HTMLElement>(".web-home-edit-post input")?.focus();
+                        }}
+                      >
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        className="web-home-edit-x"
+                        aria-label={`Remove ${n.title}`}
+                        onClick={() => {
+                          edit((d) => ({ ...d, news: d.news.filter((x) => x.key !== n.key) }));
+                          if (form.editing === n.key) setForm(emptyPostForm());
+                        }}
+                      >
+                        ✕
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               )}
             </>
           )}

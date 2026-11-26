@@ -1,49 +1,38 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
-import type { OrgHome, WhatsNewFilter, WhatsNewItem } from "../lib/homeTypes";
+import type { OrgHome } from "../lib/homeTypes";
 import { HomeAsk } from "./HomeAsk";
 import { bannerChrome } from "./homeAskModel";
 import { HomeEditor } from "./HomeEditor";
 import type { EditTab, NoteChoice } from "./homeEditModel";
+import { FeaturedGrid, inApp, NewsList } from "./HomeSections";
 import { ICON } from "./WebChrome";
 import {
   bannerFootnote,
   bannerMonogram,
-  feedRows,
-  isFilterUnsupported,
+  featuredCards,
+  HOME_FEATURED_SHOWN,
+  HOME_NEWS_SHOWN,
+  newsRow,
   tileIcon,
   tileTarget,
   tileTint,
-  visibleFeedTabs,
-  type FeedIcon,
-  type FeedRow,
   type TileIcon,
 } from "./homeModel";
-import { noteHref, vaultKey, type WebVault } from "./routes";
+import { homeHref, noteHref, vaultKey, type WebVault } from "./routes";
 
-// The vault's Home page (Portal, picked option B): the admin's welcome
-// banner, the "What's new" feed and the "Find your way" link tiles. Every
-// word on it comes from the server (`GET /api/orgs/:orgId/home` and
-// `/whats-new`); a section with nothing to show is left out. The banner
-// carries the Ask box (picked option B, `HomeAsk`).
+// The vault's Home page (Portal, picked option B; homepage option A): the
+// admin's welcome banner with the Ask box, the pages admins feature, their
+// News posts, and the "Find your way" link tiles. Every word on it comes from
+// the server (`GET /api/orgs/:orgId/home`); a section with nothing to show is
+// left out. Page changes are not listed here: they live behind the quiet
+// "Recent changes" link, so nothing lands on Home by itself.
 
 const stroke = (d: ReactNode) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
     {d}
   </svg>
 );
-
-const FEED_ICON: Record<FeedIcon, ReactNode> = {
-  approved: stroke(
-    <>
-      <circle cx="12" cy="12" r="8" />
-      <path d="m8.5 12.2 2.4 2.4 4.6-5" />
-    </>,
-  ),
-  doc: stroke(<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20zM14 3.5v4h4M9.5 12h5M9.5 15.5h5" />),
-  digest: stroke(<path d="M5 5h11v14H6a1 1 0 0 1-1-1zM16 9h3v9a1 1 0 0 1-1 1h-2M8 9h5M8 12h5M8 15h3" />),
-  announcement: stroke(<path d="M4 10v4h3l7 4V6l-7 4zM17 9.5a3.5 3.5 0 0 1 0 5" />),
-};
 
 const TILE_ICON: Record<TileIcon, ReactNode> = {
   hand: stroke(<path d="M8 13V6.5a1.5 1.5 0 0 1 3 0V12m0-6.5V5a1.5 1.5 0 0 1 3 0v7m0-5.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-.5a5 5 0 0 1-4.2-2.3L4.6 14.4a1.5 1.5 0 0 1 2.4-1.8L8 14" />),
@@ -82,11 +71,6 @@ const TILE_ICON: Record<TileIcon, ReactNode> = {
   code: stroke(<path d="m9 8-4 4 4 4M15 8l4 4-4 4" />),
   doc: stroke(<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20zM14 3.5v4h4" />),
 };
-
-type FeedState =
-  | { status: "loading" }
-  | { status: "error"; message: string }
-  | { status: "ready"; items: WhatsNewItem[] };
 
 export function HomePage({
   api,
@@ -129,37 +113,11 @@ export function HomePage({
   }, [api, orgId, homeVersion]);
   const settings = home && home.orgId === orgId ? home.home : null;
 
-  const [filter, setFilter] = useState<WhatsNewFilter>("everything");
-  const [unsupported, setUnsupported] = useState<Set<WhatsNewFilter>>(() => new Set());
-  const [feed, setFeed] = useState<FeedState>({ status: "loading" });
-  useEffect(() => {
-    let cancelled = false;
-    setFeed({ status: "loading" });
-    api.whatsNew(orgId, filter).then(
-      (page) => !cancelled && setFeed({ status: "ready", items: page.items }),
-      (e) => {
-        if (cancelled) return;
-        if (isFilterUnsupported(e) && filter !== "everything") {
-          setUnsupported((prev) => new Set(prev).add(filter));
-          setFilter("everything");
-          return;
-        }
-        setFeed({ status: "error", message: e instanceof Error ? e.message : String(e) });
-      },
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [api, orgId, filter]);
-
-  const now = Date.now();
-  const rows = useMemo(
-    () => (feed.status === "ready" ? feedRows(feed.items, settings?.announcement ?? null, filter, now) : []),
-    // `now` changes every render; the feed only re-derives when its inputs do.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [feed, settings, filter],
+  const cards = useMemo(() => featuredCards(settings?.featured ?? []), [settings]);
+  const news = useMemo(
+    () => (settings?.news ?? []).slice(0, HOME_NEWS_SHOWN).map((p) => newsRow(p, vaults, vault)),
+    [settings, vaults, vault],
   );
-  const tabs = visibleFeedTabs(unsupported);
   const banner = settings?.banner ?? null;
   // A Home nobody has saved yet still greets everyone (and offers owners/admins
   // the way to make it theirs); a saved Home whose banner was cleared shows none.
@@ -175,12 +133,6 @@ export function HomePage({
     }))
     .filter((g) => g.links.length > 0);
 
-  const openNote = (row: FeedRow) => {
-    if (!row.open) return;
-    const v = vaults.find((x) => x.id === row.open?.vaultId) ?? vault;
-    navigate(noteHref(vaultKey(v), row.open.docId));
-  };
-
   // Not while a re-read after a save is in flight: a draft opened from the
   // previous Home would PUT it back over the save (PUT replaces in full).
   const canEdit = settings?.canEdit === true && home?.version === homeVersion;
@@ -192,6 +144,10 @@ export function HomePage({
       </button>
     );
 
+  const featuredHref = homeHref(vaultKey(vault), "featured");
+  const newsHref = homeHref(vaultKey(vault), "news");
+  const recentHref = homeHref(vaultKey(vault), "recent");
+
   return (
     <div className="web-home">
       {/* The banner always carries the Ask box (picked option B). Its title and
@@ -199,7 +155,7 @@ export function HomePage({
           up shows; a banner cleared on purpose leaves only the box. While a
           conversation is open the answer takes the message's room. */}
       <section className={`web-home-banner${askOpen ? " is-asking" : ""}`} aria-label="Welcome">
-        {chrome.edit && (banner ? editButton("banner", "Edit banner") : unsaved && editButton("banner", "Set up Home"))}
+        {chrome.edit && editButton("banner", banner || !unsaved ? "Edit home" : "Set up Home")}
         {(banner || unsaved) && (
           <h1>
             <span className="web-home-mono" aria-hidden="true">
@@ -212,7 +168,7 @@ export function HomePage({
         {chrome.body && !banner && unsaved && (
           <p>
             {canEdit
-              ? "Greet everyone who opens this workspace: a title, a short message, the links people need and an announcement."
+              ? "Greet everyone who opens this workspace: a title, a short message, the links people need, featured pages and news."
               : "Everything you need to do your job, in one place. Ask a question, or search any page with the box at the top of the sidebar."}
           </p>
         )}
@@ -228,28 +184,7 @@ export function HomePage({
         {chrome.foot && banner && <div className="web-home-banner-foot">{bannerFootnote(banner)}</div>}
       </section>
       <div className={`web-home-cols${groups.length === 0 && !canEdit ? " is-single" : ""}`}>
-        <section className="web-home-feed" aria-labelledby="web-home-feed-title">
-          <div className="web-home-head">
-            <h2 id="web-home-feed-title">What's new</h2>
-            {tabs.length > 1 && (
-              <div className="web-home-tabs" role="tablist" aria-label="Show">
-                {tabs.map((t) => (
-                  <button
-                    key={t.filter}
-                    type="button"
-                    role="tab"
-                    aria-selected={filter === t.filter}
-                    className={filter === t.filter ? "is-active" : undefined}
-                    onClick={() => setFilter(t.filter)}
-                  >
-                    {t.label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {feed.status === "loading" && <p className="web-home-quiet">Loading…</p>}
-          {feed.status === "error" && <p className="web-home-quiet">Couldn't load what's new: {feed.message}</p>}
+        <div className="web-home-main">
           {!hasNotes && (
             <div className="web-home-empty">
               <h3>No notes yet</h3>
@@ -265,50 +200,64 @@ export function HomePage({
               </div>
             </div>
           )}
-          {feed.status === "ready" && rows.length === 0 && hasNotes && (
-            <p className="web-home-quiet">
-              {filter === "approved" ? "Nothing has been approved lately." : "Nothing new yet."}
-            </p>
+          {(cards.length > 0 || canEdit) && (
+            <section className="web-home-featured" aria-labelledby="web-home-featured-title">
+              <div className="web-home-head">
+                <h2 id="web-home-featured-title">Featured</h2>
+                {cards.length > 0 ? (
+                  <a className="web-home-more" href={featuredHref} onClick={inApp(navigate, featuredHref)}>
+                    See all ›
+                  </a>
+                ) : (
+                  editButton("featured", "Feature a page")
+                )}
+              </div>
+              {cards.length === 0 ? (
+                <p className="web-home-quiet">Nothing featured yet. Pick the pages everyone should read first.</p>
+              ) : (
+                <FeaturedGrid
+                  api={api}
+                  cards={cards.slice(0, HOME_FEATURED_SHOWN)}
+                  vault={vault}
+                  vaults={vaults}
+                  navigate={navigate}
+                  className="web-home-cards"
+                />
+              )}
+            </section>
           )}
-          {rows.length > 0 && (
-            <ul className="web-home-list">
-              {rows.map((row) => (
-                <li key={row.key} className={`web-home-item tone-${row.icon}`}>
-                  <span className="web-home-item-icon">{FEED_ICON[row.icon]}</span>
-                  <div className="web-home-item-body">
-                    <div className="web-home-item-title">
-                      {row.open ? (
-                        <a
-                          href={noteHref(vaultKey(vaults.find((v) => v.id === row.open?.vaultId) ?? vault), row.open.docId)}
-                          onClick={(e) => {
-                            if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                            e.preventDefault();
-                            openNote(row);
-                          }}
-                        >
-                          <strong>{row.title}</strong>
-                        </a>
-                      ) : (
-                        <strong>{row.title}</strong>
-                      )}
-                      {row.verb && <span> {row.verb}</span>}
-                    </div>
-                    {row.excerpt && <p className="web-home-item-excerpt">{row.excerpt}</p>}
-                    <div className="web-home-item-meta">
-                      {row.badge && <span className={`web-home-badge is-${row.badge.tone}`}>{row.badge.label}</span>}
-                      <span>{row.meta}</span>
-                    </div>
-                  </div>
-                </li>
-              ))}
-            </ul>
+          {(news.length > 0 || canEdit) && (
+            <section className="web-home-newsbox" aria-labelledby="web-home-news-title">
+              <div className="web-home-head">
+                <h2 id="web-home-news-title">News</h2>
+                {news.length > 0 ? (
+                  <a className="web-home-more" href={newsHref} onClick={inApp(navigate, newsHref)}>
+                    All news ›
+                  </a>
+                ) : (
+                  editButton("news", "Post news")
+                )}
+              </div>
+              {news.length === 0 ? (
+                <p className="web-home-quiet">No news yet. Posts you add show here, newest first.</p>
+              ) : (
+                <NewsList rows={news} navigate={navigate} />
+              )}
+            </section>
           )}
-        </section>
+          <p className="web-home-recent is-wide">
+            Every page change across the company lives in{" "}
+            <a href={recentHref} onClick={inApp(navigate, recentHref)}>
+              Recent changes ›
+            </a>{" "}
+            It never shows up here on its own.
+          </p>
+        </div>
         {(groups.length > 0 || canEdit) && (
           <section className="web-home-links" aria-labelledby="web-home-links-title">
             <div className="web-home-head">
               <h2 id="web-home-links-title">Find your way</h2>
-              {editButton("links", groups.length > 0 ? "Edit links" : "Add links")}
+              {groups.length === 0 && editButton("links", "Add links")}
             </div>
             {groups.length === 0 && <p className="web-home-quiet">No links yet. Add the pages people look for most.</p>}
             {groups.map((g, gi) => (
@@ -361,6 +310,13 @@ export function HomePage({
           </section>
         )}
       </div>
+      {/* Below 700 px the link tiles come before it, so it closes the page (shared phone mockup). */}
+      <p className="web-home-recent is-narrow">
+        Every page change lives in{" "}
+        <a href={recentHref} onClick={inApp(navigate, recentHref)}>
+          Recent changes ›
+        </a>
+      </p>
       {editing && canEdit && (
         <HomeEditor
           api={api}

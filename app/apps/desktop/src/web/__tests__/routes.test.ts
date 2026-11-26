@@ -3,6 +3,7 @@ import { ApiError } from "../../lib/api";
 import {
   decideEntry,
   decideLanding,
+  homeHref,
   settingsHref,
   VAULT_SETTINGS_ROWS,
   findVault,
@@ -107,10 +108,11 @@ describe("decideLanding", () => {
   });
 
   it("falls back to the first vault's Home when there is no (valid) last location", () => {
-    expect(decideLanding(parseRoute("/"), vaults, null)).toEqual({ action: "home", vault: handbook });
+    expect(decideLanding(parseRoute("/"), vaults, null)).toEqual({ action: "home", vault: handbook, page: null });
     expect(decideLanding(parseRoute("/"), vaults, { vaultId: "gone", docId: "d" })).toEqual({
       action: "home",
       vault: handbook,
+      page: null,
     });
   });
 
@@ -120,8 +122,22 @@ describe("decideLanding", () => {
       vault: handbook,
       docId: "d1",
     });
-    expect(decideLanding(parseRoute("/v/vault-2"), vaults, null)).toEqual({ action: "home", vault: eng });
+    expect(decideLanding(parseRoute("/v/vault-2"), vaults, null)).toEqual({ action: "home", vault: eng, page: null });
     expect(decideLanding(parseRoute("/v/someone-elses/n/d1"), vaults, null)).toEqual({ action: "not-found" });
+  });
+
+  it("opens Home's own pages: See all, All news and Recent changes", () => {
+    expect(parseRoute("/v/team-handbook/news")).toEqual({ kind: "vault", vault: "team-handbook", page: "news" });
+    expect(parseRoute("/v/team-handbook/featured/")).toEqual({ kind: "vault", vault: "team-handbook", page: "featured" });
+    expect(parseRoute("/v/team-handbook/recent")).toEqual({ kind: "vault", vault: "team-handbook", page: "recent" });
+    expect(parseRoute("/v/team-handbook/recent/x")).toEqual({ kind: "unknown" });
+    expect(decideLanding(parseRoute("/v/vault-2/news"), vaults, null)).toEqual({ action: "home", vault: eng, page: "news" });
+    expect(decideEntry(parseRoute("/v/a/recent"), false, "/v/a/recent")).toEqual({
+      action: "redirect",
+      to: "/sign-in?next=%2Fv%2Fa%2Frecent",
+    });
+    expect(homeHref("team handbook", "recent")).toBe("/v/team%20handbook/recent");
+    expect(homeHref("team-handbook")).toBe("/v/team-handbook");
   });
 
   it("opens the Needs review inbox of a URL's vault", () => {

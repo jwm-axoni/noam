@@ -321,16 +321,23 @@ on-screen decision (pills, reasons in plain words, chip counts, next selection) 
 `scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (the script starts the
 server with `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold). The feed is re-read each time the
 inbox opens, and only the newest request may land.
-**Home** (`/v/:vault`, picked option B "Portal"; also where sign-in and `/` land when there is no last
-note) reads `GET /api/orgs/:orgId/home` (banner, link tiles, announcement) and `GET …/whats-new`
-(Everything / Approved / My teams); every decision (feed rows, the announcement's place, which tiles
-show, https-only web links) is in the pure `homeModel.ts`. A note link the reader cannot open comes
-back `restricted` and is not drawn. Owners/admins (`canEdit`) edit it in the **Edit Home** side panel
-(`HomeEditor.tsx`, picked option B: Banner / Links / Announcement tabs, one full `PUT /home`); the draft
-↔ PUT rules live in the pure `homeEditModel.ts`. A link's "Opens" field takes a note name from the open
-vault or an https URL, and a loaded note link is sent back verbatim while its text is untouched, so a
-link to another vault or to a note this admin cannot open survives a save. The panel is portalled to
-`<body>` (the page column clips fixed children).
+**Home** (`/v/:vault`, picked option B "Portal", then homepage option A "Featured + News", mockups +
+parity list in `docs/design/home-featured/`; also where sign-in and `/` land when there is no last note)
+reads `GET /api/orgs/:orgId/home`: the banner, the "Find your way" link tiles, admin-picked **Featured**
+cards (cover picture, title, excerpt, owner, team = top-level folder, Verified) and the newest three
+**News** posts. Nothing lands on Home by itself: the old What's new stream is the **Recent changes** page
+(`/v/:vault/recent`, Everything / Verified / My teams over `GET …/whats-new`), reached by one quiet line;
+`/v/:vault/featured` and `/v/:vault/news` list everything (`routes.ts HOME_SUB_PAGES`, `homeHref`, a
+`Home ›` trail in the top bar). Every decision (cards, news rows, feed rows, which tiles show, https-only
+web links) is in the pure `homeModel.ts`; the sections are `HomeSections.tsx`. A card or link the reader
+cannot open comes back `restricted` and is not drawn; image covers resolve through the vault's blob list.
+Owners/admins (`canEdit`) edit it in the **Edit home** side panel (`HomeEditor.tsx`, picked option A:
+Banner / Links / Featured / News tabs, one full `PUT /home` carrying `ifUpdatedAt`, so a save over an
+agent's change is a 409 put in plain words); the draft ↔ PUT rules live in the pure `homeEditModel.ts`.
+A link's or post's "Opens" field takes a note name from the open vault or an https URL, and a loaded note
+link is sent back verbatim while its text is untouched, so a link to another vault or to a note this admin
+cannot open survives a save. The panel is portalled to `<body>` (the page column clips fixed children).
+Browser proof: `scripts/web-e2e-home.mjs` (review seed).
 The banner carries the **Ask box** (picked option B, `HomeAsk.tsx`, mockups + parity list in
 `docs/design/home-ask/`): the same `GET …/ask/status` and `POST …/ask` as the rail's Ask, with NO `docId`
 (Home has no open note). Not set up or a refused model is a plain notice under a disabled box, with no
@@ -342,15 +349,15 @@ edit button step aside), `[[wikilinks]]` open notes and carry their source card'
 answer). Every decision is in the pure `homeAskModel.ts`. Browser proof: `scripts/web-e2e-home-ask.mjs`
 (review seed; the browser answers the two Ask routes itself, then the real server's "not set up").
 A Home nobody has set up still shows a welcome banner (with "Set up Home" for owners/admins), and the
-demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`. The demo
+demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home (three Featured pages, three News posts)
+through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
 five teams with folder grants (one view-only), four identity-provider departments (one steward, a SCIM token, a pending invitation, sign-ins spread over weeks), backdated edits and approvals plus a governance policy
 and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the owner's My notes, an egress allowlist of made-up model and tool
 names narrowed in the HR and Legal managed spaces, two service identities with a token each (plaintext
 thrown away) and a few refused egress-log rows, so
-every web screen has data on the preview. Bulk notes are spread over the past two months so What's
-new leads with that recent work.
-Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
+every web screen has data on the preview. Bulk notes are spread over the past two months so Recent
+changes leads with that recent work.
 **Vault settings → Features** (`/v/:vault/settings/features`, picked option B: preset cards, an editable
 preset table, Preview as, plus option A's per-feature table under Advanced) is reached from the Settings item in
 the space menu (above Sign out), which sends owners/admins to General (the role comes from `GET …/features/me`); on a settings URL the
@@ -963,7 +970,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   service identity, which has no user; a `factory_output`'s reviewer) and only gains `kind: "human"`,
   `participantId`, `color` for that human's own row; the agent is ONLY in the new
   `agent: { participantId, name, color } | null` (the creating/editing agent, or a factory's run-as
-  agent), so the existing web Home (`actor.name`) shows nothing new. **Presence** (behind `AGENT_PRESENCE_ENABLED`,
+  agent); the web's Recent changes page names that agent only on an Automation's output row. **Presence** (behind `AGENT_PRESENCE_ENABLED`,
   default OFF, and it stays off until the agent presence UI is picked: with it on, the desktop's
   People panel would list agents and count them in "Online now" / "In this note"; off, no agent
   frame is sent at all, while the revoke/deactivate `gone` frame still is and is harmless):
@@ -984,7 +991,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment` (26; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (32; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1383,17 +1390,33 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   draft). The answer carries `changes: { baseline, since, edits }`. Read texts are pruned only on the note's
   next read (known gap). Proofs:
   `tests/ask.test.ts` ("what changed since I last read it"), `tests/reads-diff.test.ts`.
-- `portal/` + `http/routes/home.ts` — **the Home portal page** (migration 039, server only).
+- `portal/` + `http/routes/home.ts` — **the Home portal page** (migrations 039 + 049; the web Home is its client).
   `GET /api/orgs/:orgId/home` (any member; non-member 403) / `PUT` (owner/admin, 403 `not_admin`;
   replaces in full) over one `org_home` row per org: `banner { title, body }` (body ≤ 1000 chars),
   `linkGroups` (≤ 8 groups, ≤ 12 links each; a link is `{ label, icon, color 0–7, target }`, icon one
-  of `HOME_ICONS`, target `{kind:"note", docId, vaultId}` or `{kind:"url", href}` https only, no credentials)
-  and `announcement { title, body }`; every refusal is 400 with a `code`, and a note link must name a
-  vault of THIS org (`unknown_vault`) and a live note in that vault (`unknown_note`, whose body lists every missing link's id in `docIds`). The server stamps `banner.updatedBy/At` and
-  `announcement.pinnedBy/At`, and moves a stamp only when that block's text changed. Note links store
-  only the doc id and are resolved PER READER on every GET: readable → `{ restricted:false, vaultId,
-  title, relPath }`, anything else (`effectivePermission` none, another org, deleted) →
-  `{ restricted:true, vaultId }` with no title. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
+  of `HOME_ICONS`, target `{kind:"note", docId, vaultId}` or `{kind:"url", href}` https only, no credentials),
+  `featured` (≤ 6 `{ docId, vaultId }`, in order, no duplicates) and `news` (≤ 50 `{ id|null, title, body ≤
+  1000, groupId|null, target|null }`; `groupId` a live group of the org, else 400 `unknown_group`; migration 049
+  turned the old pinned announcement into the first post and dropped its column); every refusal is 400 with a
+  `code`, and a note link, featured page or post target must name a vault of THIS org (`unknown_vault`) and a
+  live note in that vault (`unknown_note`, whose body lists every missing id in `docIds`). The server stamps
+  `banner.updatedBy/At` only when its text changed; a post with no id is new and stamped now, a post keeps its
+  `postedBy/At` for as long as it keeps its id, and an id that names no stored post is 400 `unknown_post`. The PUT
+  takes an optional `ifUpdatedAt` (the `updatedAt` the editor loaded, `null` for a Home never saved): a
+  mismatch is 409 `home_changed` and writes nothing; every write runs under `updateHome`'s per-org advisory
+  lock. Note links store only the doc id and are resolved PER READER on every GET: readable → `{
+  restricted:false, vaultId, title, relPath }`, anything else (`effectivePermission` none, another org,
+  deleted) → `{ restricted:true, vaultId }` with no title. A featured page resolves the same way
+  (`portal/featured.ts`); a readable one adds `team`, `owner { id, name, color }`, `excerpt` and `cover` (its
+  `noam_cover`, `render/presentation.ts noteCover`), read from the APPROVED text when it has an approval, and
+  `verified` while the live text is that approval; under `ai_stale_mode: hidden` a stale one keeps its card
+  but loses excerpt and cover. News comes back newest first with `group { id, name }`, the resolved `target`
+  and `postedBy`. **MCP** (`portal/mcp.ts`): `read_home`, `feature_page`, `unfeature_page`, `post_news`,
+  `edit_news`, `remove_news` make the panel's changes one item at a time through the same validation and
+  lock. Reading is any member's token; writing is a person's own token/OAuth whose role is owner/admin or an
+  agent token one minted; a service identity or the Ask is refused (`forbidden`); every page is resolved for
+  the TOKEN (`mcpDocPermission`), so an agent features or links only what it can read, and featured excerpts
+  pass `mcpReadEgress`. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
   my-teams&cursor=&limit=` (default 20, max 50; keyset cursor over `(event time in µs, doc_id)`) is
   ONE item per note — its newest event of `approved | factory_output | updated | created` — over
   `listReadableDocsInVault` for every vault of the org, computed FIRST; deleted notes never appear.
@@ -1409,7 +1432,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   (`excerptOf`, `mapLimit` at `EXCERPT_CONCURRENCY` 8 doc loads); What's new fetches approved texts in
   one query by the approval row id its feed query selected. Home PUT bodies are capped at 64 KB (413
   `body_too_large`), and bidi controls (and, in one-line fields, zero-width characters) are 400
-  `invalid_characters`. Proofs: `tests/home.test.ts`.
+  `invalid_characters`. Proofs: `tests/home.test.ts`, `tests/home-featured-news.test.ts`.
 - `sources/` + `http/routes/sources.ts` — **connected sources** (migration 040, server only): import
   another system's pages into a target folder and keep them updated. `types.ts` is the provider contract
   (`SourceProvider`: `validateConfig`, `pull(config, secret, cursor, env)` page by page, `toMarkdown`);
@@ -1508,7 +1531,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
