@@ -28,6 +28,7 @@ import {
   type NotePresentation,
   type PresentationIcon as PresentationIconValue,
 } from "../lib/presentation/types";
+import { coverPresetFromValue } from "@noam/contracts/covers";
 import { PresentationIcon } from "./PresentationIcon";
 import { ViewportMenu } from "./ViewportMenu";
 import "./presentation.css";
@@ -318,7 +319,7 @@ export function InlineTitle({
   return (
     <div className="inline-title-wrap">
       {presentation.cover ? (
-        <div data-cover-drop="true" className={`note-cover${presentation.cover.startsWith("preset:") ? ` cover-${presentation.cover.slice(7)}` : ""}`} style={{ height: presentation.coverHeight }} onDragOver={(event) => { if (!readOnly) event.preventDefault(); }} onDrop={(event) => void dropCover(event)}>
+        <div data-cover-drop="true" className={`note-cover${presentation.cover.startsWith("preset:") ? ` cover-${presentation.cover.slice(7)}` : ""}`} style={{ height: presentation.coverHeight, background: coverPresetFromValue(presentation.cover)?.background }} onDragOver={(event) => { if (!readOnly) event.preventDefault(); }} onDrop={(event) => void dropCover(event)}>
           {coverAsset && !coverError ? (
             <img
               src={coverAsset}

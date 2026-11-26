@@ -1,4 +1,5 @@
 import { relAssetPath, renderNoteHtml, type RenderOptions } from "./note-html.js";
+import { coverPresetFromValue } from "@noam/contracts/covers";
 import { renderLucideIcon } from "./lucide-icon.js";
 
 function escapeHtml(value: string): string {
@@ -121,9 +122,15 @@ export function renderPresentation(markdown: string, opts: RenderOptions): { ico
   const y = bounded(values.get("noam_cover_y"), 50, 0, 100);
   const height = bounded(values.get("noam_cover_height"), 220, 120, 420);
   const alt = escapeHtml((values.get("noam_cover_alt") ?? "").slice(0, 1000));
-  const preset = /^preset:(linen|graphite|moss|dusk)$/.exec(values.get("noam_cover") ?? "")?.[1];
+  // A built-in preset: its background is a constant from the shared catalog,
+  // never page text, so it is safe inside the style attribute.
+  const preset = coverPresetFromValue(values.get("noam_cover") ?? "");
   if (preset) {
-    return { iconHtml, coverHtml: `<div class="note-cover note-cover-${preset}" role="img" aria-label="${alt || `${preset} cover`}" style="height:${height}px"></div>` };
+    const label = alt || escapeHtml(`${preset.label} cover`);
+    return {
+      iconHtml,
+      coverHtml: `<div class="note-cover note-cover-${preset.id}" role="img" aria-label="${label}" style="height:${height}px;background:${escapeHtml(preset.background)}"></div>`,
+    };
   }
   const cover = asset(values.get("noam_cover"), opts);
   if (!cover) return { iconHtml, coverHtml: "" };

@@ -18,11 +18,14 @@
 //      tool names, two service identities (one token each, plaintext thrown
 //      away) and a few refused egress-log rows
 //    • the owner's private My notes space with a few notes
+//    • page covers on a few notes: built-in presets and three original
+//      drawings (assets/, made for the demo, no outside photos)
 //
 //  Generic sample data only: no real company, product or person.
 // ============================================================================
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as Y from "yjs";
 
 import { pool } from "../../src/db/pool.js";
@@ -64,7 +67,23 @@ interface Planned {
   approvedBody?: string;
   /** Backdate the note's creation and last edit (fractions of a day are fine). */
   editedDaysAgo?: number;
+  /**
+   * A page cover: a built-in `preset:<id>` or one of `COVER_IMAGES` by key,
+   * stored in the frontmatter the web, desktop and public page all read.
+   */
+  cover?: { preset: string } | { image: keyof typeof COVER_IMAGES; y?: number };
 }
+
+/**
+ * Original cover art drawn for the demo (no outside photos), uploaded as
+ * blobs named like a web cover upload (`attachments/cover-<hash>.jpg`) so the
+ * cover gallery's "Used in this vault" row finds them.
+ */
+const COVER_IMAGES = {
+  hills: "cover-dawn-hills.jpg",
+  harbor: "cover-harbor.jpg",
+  confetti: "cover-confetti.jpg",
+} as const;
 
 /** Folders the showcase owns, and which team edits (or only views) each. */
 /** `preset` is the built-in feature preset the team gets (Vault settings → Features). */
@@ -93,6 +112,7 @@ const PLAN: Planned[] = [
       "This policy explains what we reimburse and how to file a claim.\n\n- File within 30 days of the expense.\n- Meals while travelling: $60 per day.\n",
     approve: { daysAgo: 60, by: 2 },
     editedDaysAgo: 41,
+    cover: { preset: "sand" },
   },
   {
     path: "HR/Policies/Remote work.md",
@@ -102,6 +122,7 @@ const PLAN: Planned[] = [
       "Who can work remotely, core hours across time zones, the home-office stipend and how equipment is shipped.\n\n## Core hours\n\nCore hours are 11:00 to 15:00 in your own time zone. Meetings that need everyone go inside them, and recordings go to the team channel.\n\n## Home-office stipend\n\nThe home-office stipend is $600 a year for a desk, chair or monitor. Submit receipts within 30 days through the expense tool.\n\n## Equipment\n\nIT ships a laptop within five working days of your start date. Monitors and chairs are bought with the stipend.\n",
     approve: { daysAgo: 0.08, by: 2 },
     editedDaysAgo: 0.1,
+    cover: { preset: "sea" },
   },
   {
     path: "HR/Policies/Parental leave.md",
@@ -127,6 +148,7 @@ const PLAN: Planned[] = [
       "Welcome aboard. Day one is laptop setup and accounts, day two meets your team, and by Friday you ship something small.\n\nSee [[VPN setup on a new laptop]] and [[Remote work]].\n",
     approve: { daysAgo: 20, by: 2 },
     editedDaysAgo: 21,
+    cover: { image: "hills", y: 60 },
   },
   // Legal
   {
@@ -154,6 +176,7 @@ const PLAN: Planned[] = [
     approvedBody: "Annual-plan discount table.\n",
     approve: { daysAgo: 6, by: 3 },
     editedDaysAgo: 0.2,
+    cover: { preset: "dots" },
   },
   {
     path: "Sales/Playbook/Discovery call checklist.md",
@@ -170,6 +193,7 @@ const PLAN: Planned[] = [
     author: 4,
     body: "Goal: a faster, simpler marketing site by the end of the quarter. Owner: design. Status: in progress.\n",
     editedDaysAgo: 2,
+    cover: { image: "confetti" },
   },
   {
     path: "Engineering/Projects/Data warehouse migration.md",
@@ -177,6 +201,7 @@ const PLAN: Planned[] = [
     author: 6,
     body: "Move reporting to the new warehouse in three waves. Wave one is done; wave two starts next sprint.\n",
     editedDaysAgo: 5,
+    cover: { image: "harbor" },
   },
   {
     path: "Engineering/Projects/Mobile app beta.md",
@@ -247,6 +272,7 @@ const PLAN: Planned[] = [
     author: 2,
     body: "Wins, blockers and the hiring update. Next sync Monday.\n",
     editedDaysAgo: 1,
+    cover: { preset: "sunrise" },
   },
   // People
   { path: "People/Priya Nair.md", type: "person", author: 2, body: "Head of People. Owns HR policies and onboarding.\n", editedDaysAgo: 30 },
@@ -260,8 +286,36 @@ const PRIVATE_NOTES: Array<{ name: string; body: string }> = [
   { name: "Objection notes", body: "Price, timing and the incumbent. Answers for each.\n" },
 ];
 
-function frontmatter(type: string, owner: string): string {
-  return `---\ntype: ${type}\nowner: ${owner}\n---\n`;
+function frontmatter(type: string, owner: string, cover?: { value: string; y?: number }): string {
+  const lines = [`type: ${type}`, `owner: ${owner}`];
+  if (cover) {
+    // The same keys and quoting the web's cover picker writes.
+    lines.push("noam_presentation_version: 1", `noam_cover: ${JSON.stringify(cover.value)}`);
+    if (cover.y !== undefined && cover.y !== 50) lines.push(`noam_cover_y: ${cover.y}`);
+  }
+  return `---\n${lines.join("\n")}\n---\n`;
+}
+
+/** Upload the demo cover images once per vault; key → stored `attachments/…` path. */
+async function seedCoverImages(vaultId: string, orgId: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const [key, file] of Object.entries(COVER_IMAGES)) {
+    const data = readFileSync(new URL(`./assets/${file}`, import.meta.url));
+    const sha256 = createHash("sha256").update(data).digest("hex");
+    const relPath = `attachments/cover-${sha256.slice(0, 16)}.jpg`;
+    await pool.query(
+      `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+       VALUES ($1, $2, $3, $4, $5, 'image/jpeg', decode($6::text, 'base64'), $7, $8)
+       ON CONFLICT (vault_id, sha256) DO NOTHING`,
+      [randomUUID(), vaultId, orgId, sha256, data.byteLength, data.toString("base64"), relPath, file],
+    );
+    const row = await pool.query<{ rel_path: string }>(
+      "SELECT rel_path FROM blobs WHERE vault_id = $1 AND sha256 = $2",
+      [vaultId, sha256],
+    );
+    out.set(key, row.rows[0]?.rel_path ?? relPath);
+  }
+  return out;
 }
 
 async function writeBody(docId: string, body: string): Promise<void> {
@@ -390,6 +444,13 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
   // The exact text written for each showcase note (comment anchors are found in it).
   const liveByPath = new Map<string, string>();
   const now = Date.now();
+  const coverImages = await seedCoverImages(vaultId, orgId);
+  const coverOf = (n: Planned): { value: string; y?: number } | undefined => {
+    if (!n.cover) return undefined;
+    if ("preset" in n.cover) return { value: `preset:${n.cover.preset}` };
+    const path = coverImages.get(n.cover.image);
+    return path ? { value: path, y: n.cover.y } : undefined;
+  };
   for (const n of PLAN) {
     // A bulk vault (DEMO_SOURCE_VAULT) may already hold this path; keep the imported note.
     const taken = await pool.query(
@@ -408,7 +469,7 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
        VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8, $6)`,
       [docId, vaultId, fid, titleOf(n.path), n.path, who(n.author), created, edited],
     );
-    const head = frontmatter(n.type, nameOf(n.author));
+    const head = frontmatter(n.type, nameOf(n.author), coverOf(n));
     const live = head + n.body;
     await writeBody(docId, live);
     liveByPath.set(n.path, live);

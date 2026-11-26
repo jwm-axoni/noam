@@ -20,6 +20,7 @@ import type { ApiClient, BlobMeta } from "../lib/api";
 import { prepareAttachment } from "../lib/attachments";
 import { resolveVaultReference } from "../lib/fileTypes/assetResolver";
 import { isSafeAttachmentRelPath, mimeForPath } from "../lib/sync/attachments";
+import { coverUploadPath } from "./coverModel";
 
 /**
  * What an embed resolves to when there is nothing this person may load: an
@@ -266,4 +267,30 @@ export async function importWebImage(
     throw new Error("The server stored the image without an attachment path");
   }
   return `/${meta.relPath.split("/").map(encodeURIComponent).join("/")}`;
+}
+
+/**
+ * A cover image the person chose: the attachment upload above, stored as
+ * `attachments/cover-<hash>.<ext>` so the cover gallery can find it again
+ * (`coverModel.ts recentCoverImages`). Returns the rooted `src`, like
+ * `uploadWebAttachment` (the same bytes already stored under another path
+ * come back as that path).
+ */
+export async function uploadCoverImage(
+  api: Pick<ApiClient, "uploadBlob">,
+  vaultId: string,
+  bytes: Uint8Array,
+  ext: string,
+): Promise<string> {
+  const prepared = await prepareAttachment(bytes, ext);
+  const relPath = coverUploadPath(prepared.relPath);
+  const meta = await api.uploadBlob({
+    vaultId,
+    relPath,
+    bytes: prepared.bytes,
+    mime: mimeForPath(relPath),
+    fileName: relPath.slice(relPath.lastIndexOf("/") + 1),
+  });
+  const stored = meta.relPath && isSafeAttachmentRelPath(meta.relPath) ? meta.relPath : relPath;
+  return `/${stored.split("/").map(encodeURIComponent).join("/")}`;
 }
