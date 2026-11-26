@@ -3668,6 +3668,9 @@ a.web-home-tile:focus-visible,
   text-align: left;
   cursor: pointer;
 }
+.web-sections .web-side-nav-row.is-active {
+  background: var(--bg-active);
+}
 .web-sections .web-side-nav-row.is-static {
   cursor: default;
 }
@@ -7713,12 +7716,12 @@ button.web-view-th:hover {
 .web-board {
   display: flex;
   align-items: flex-start;
-  gap: 14px;
+  gap: 12px;
   min-width: min-content;
 }
 .web-lane {
   flex: none;
-  width: 260px;
+  width: 218px;
   padding: 10px;
   border: 1px solid transparent;
   border-radius: 10px;
@@ -7784,6 +7787,9 @@ button.web-view-th:hover {
   width: 13px;
   height: 13px;
 }
+.web-card-meta > .web-view-who {
+  flex: 1;
+}
 .web-card-meta {
   display: flex;
   align-items: center;
@@ -7812,7 +7818,7 @@ button.web-view-th:hover {
 }
 .web-lane-add {
   flex: none;
-  width: 170px;
+  width: 112px;
   padding: 10px 2px;
 }
 .web-lane-add input {
@@ -7840,8 +7846,11 @@ button.web-view-th:hover {
 .web-board-chips {
   display: flex;
   gap: 8px;
-  padding-bottom: 2px;
+  /* Room for the current chip's ring, which the scroller would otherwise clip. */
+  margin: -2px;
+  padding: 2px;
   overflow-x: auto;
+  scrollbar-width: none;
 }
 .web-board-chips .web-view-pill {
   flex: none;
@@ -7849,7 +7858,7 @@ button.web-view-th:hover {
 }
 .web-board-chips .web-view-pill.is-current {
   outline: 2px solid currentColor;
-  outline-offset: 0;
+  outline-offset: -2px;
 }
 .web-board-hint {
   margin: 0;

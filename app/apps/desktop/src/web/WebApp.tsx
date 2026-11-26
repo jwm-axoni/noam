@@ -888,8 +888,8 @@ function WebWorkspace({
           <nav className="web-side-nav" aria-label="Pages">
             <a
               href={vaultHref(vaultKey(vault))}
-              className={`web-side-nav-row${showHome ? " is-active" : ""}`}
-              aria-current={showHome ? "page" : undefined}
+              className={`web-side-nav-row${showHome && !listWide ? " is-active" : ""}`}
+              aria-current={showHome && !listWide ? "page" : undefined}
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                 e.preventDefault();

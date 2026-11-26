@@ -86,9 +86,11 @@ describe("columns", () => {
 });
 
 describe("dates", () => {
-  it("shows an ISO day short, with the year only outside this year", () => {
+  it("shows an ISO day short, with the year only when it is far off", () => {
     expect(displayValue("2026-12-12", NOW)).toBe("Dec 12");
-    expect(displayValue("2027-01-15", NOW)).toBe("Jan 15, 2027");
+    expect(displayValue("2027-01-15", NOW)).toBe("Jan 15");
+    expect(displayValue("2028-03-01", NOW)).toBe("Mar 1, 2028");
+    expect(displayValue("2025-06-01", NOW)).toBe("Jun 1, 2025");
     expect(displayValue("2026-13-01", NOW)).toBe("2026-13-01");
     expect(displayValue("Next week", NOW)).toBe("Next week");
     expect(dueOf(rows[0]!, NOW)).toBe("Dec 12");
@@ -229,5 +231,21 @@ describe("prefs", () => {
       groupKey: "owner",
     });
     expect(parseViewPrefs({ mode: "grid", columns: [1], groupKey: "" })).toEqual(DEFAULT_PREFS);
+  });
+});
+
+describe("kept lanes", () => {
+  it("keeps an emptied or added lane in workflow order", () => {
+    const moved = withMoved(rows, "id-Wiki migration", "status", "Done");
+    expect(lanesFor(moved, "status").map((l) => l.label)).toEqual(["In progress", "Blocked", "Done", "No status"]);
+    const kept = lanesFor(moved, "status", ["Planned", "QA", "done"]);
+    expect(kept.map((l) => [l.label, l.items.length])).toEqual([
+      ["Planned", 0],
+      ["In progress", 1],
+      ["Blocked", 1],
+      ["Done", 2],
+      ["QA", 0],
+      ["No status", 1],
+    ]);
   });
 });

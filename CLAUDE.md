@@ -513,6 +513,19 @@ source, like the ⋯ menu item) and + Add property. Which notes are expanded is 
 button with "in 10 days" (portalled month grid, Monday first, Today / +1 week / +30 days / Clear), writing
 `YYYY-MM-DD` through the panel's usual span edit; the desktop's table keeps its native date input. Dates are
 calendar days, never instants (`datePickerModel.ts`). Browser proof: `scripts/web-e2e-props.mjs` (review seed).
+**Table and board views** (picked option A, mockups + parity list in `docs/design/table-board/`): the middle
+list's header has a List · Table · Board switch (`ListViews.tsx`, `NoteListColumn` in `WebSidebar.tsx`); Table
+and Board widen the list over the note (`list-wide`, the note column hidden ≥701 px) until a note opens. Both
+read `notes-list?properties=1&sort=title&limit=200`. Table: the pages' properties as sortable columns (picked
+under Columns), plus Team, Verified and Updated. Board: lanes are the values of one single-valued property
+(Status first), in workflow order; a lane a move empties, or one made with "+ Add a status", stays for the
+visit. Dragging a card, `[`/`]` or Shift+Arrow, or the phone's long-press "Move to…" sends ONE
+`PUT /api/notes/:docId/property` (painted first, put back with the server's reason on a refusal); a card the
+caller can't edit has a padlock and never moves. "+ New page" / a lane's "+ New" create an empty note in the
+list's commonest folder and then type the list's `type` (and the lane's value) into the bound editor once it is
+empty and editable, never on the server first. Mode, columns and group-by are device-local per list
+(`noam.web.view.<vaultId>.<listKey>`). Every decision is in the pure `viewsModel.ts`. Browser proof:
+`scripts/web-e2e-views.mjs` (demo seed; the run puts an org lock on one project).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
@@ -650,7 +663,19 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `note_knowledge_state.source_revision` like the sweep, `team` = the group whose grant reaches the note
   most closely) and `GET /api/orgs/:orgId/teams` (member, 403 otherwise; `{ teams: [{ groupId, name, kind,
   noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,
-  `locked` when every such grant is `view`, never a member list; counted per group in SQL). A group
+  `locked` when every such grant is `view`, never a member list; counted per group in SQL).
+  `notes-list?properties=1` (only `1`/`0`, else 400 `invalid_param`) adds per row `properties` (flat
+  frontmatter from the index head, `noam_*` dropped, capped; `null` when the text never reached the
+  server), `canEdit` (`effectivePermission === "edit"`) and `approvedAt` (only while the live text is the
+  approved text); without it the shape is unchanged. `PUT /api/notes/:docId/property { key, value: string |
+  null, expectedRevision? }` (`http/routes/note-properties.ts`, session, `effectivePermission` edit else 403
+  `no_write_access`, none → 404) sets or clears ONE flat frontmatter key as a minimal span edit planned by
+  `knowledge/frontmatter-set.ts planSetProperty` under the doc writer's per-doc lock (`durable`): only a plain
+  `key: scalar` line is touched (comments, CRLF and everything else byte for byte), a missing block is
+  created, `noam_*` keys and multi-line/control-character values are 400, and a list, block scalar, mapping,
+  anchor or duplicate key is 409 with nothing written; 409 `content_not_on_server` / `revision_conflict` like
+  the approvals route; answers `{ revision, changed }`. Proofs: `tests/note-properties.test.ts`,
+  `tests/frontmatter-set.test.ts`. A group
   grant reaches nothing under an item set Private, as in the resolver.
   `http/routes/search.ts` — `GET /api/vaults/:vaultId/search?q=&cursor=&limit=` (member; default 20, max 50;
   q ≤ 200, blank 400 `query_required`): full-text over the readable set minus hidden kinds and deleted notes, on

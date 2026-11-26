@@ -530,10 +530,11 @@ export function NoteListColumn({
 
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [filter, setFilter] = useState("");
-  const [extraLanes, setExtraLanes] = useState<string[]>([]);
+  // Empty lanes kept on the board this visit, per group-by key.
+  const [extraLanes, setExtraLanes] = useState<Record<string, string[]>>({});
   useEffect(() => {
     setFilter("");
-    setExtraLanes([]);
+    setExtraLanes({});
     setSort(DEFAULT_SORT);
   }, [lk]);
 
@@ -580,14 +581,13 @@ export function NoteListColumn({
   if (!tableColumns.some((c) => c.kind === "team") && !columns.some((k) => k.toLowerCase() === "team")) tableColumns.push({ kind: "team" });
   tableColumns.push({ kind: "verified" }, { kind: "updated" });
 
-  const lanes = (() => {
-    if (!groupKey) return [];
-    const base = lanesFor(shown, groupKey);
-    const missing = extraLanes.filter((v) => !base.some((l) => l.value !== null && l.value.toLowerCase() === v.toLowerCase()));
-    const none = base.findIndex((l) => l.value === null);
-    const add = missing.map((v) => ({ value: v, label: v, items: [] }));
-    return none < 0 ? [...base, ...add] : [...base.slice(0, none), ...add, ...base.slice(none)];
-  })();
+  const lanes = groupKey ? lanesFor(shown, groupKey, extraLanes[groupKey] ?? []) : [];
+
+  const keepLane = (key: string, value: string) =>
+    setExtraLanes((all) => {
+      const l = all[key] ?? [];
+      return l.some((v) => v.toLowerCase() === value.toLowerCase()) ? all : { ...all, [key]: [...l, value] };
+    });
 
   const move = (item: ViewItem, to: string | null) => {
     if (!groupKey) return;
@@ -597,6 +597,9 @@ export function NoteListColumn({
       return;
     }
     if (state.status !== "ready") return;
+    // The lane it leaves stays, even if this was its last card.
+    const from = item.properties?.[groupKey]?.[0];
+    if (from) keepLane(groupKey, from);
     const before = state;
     setState({ ...before, items: withMoved(before.items, plan.docId, plan.key, plan.value) });
     const mine = seq.current;
@@ -703,7 +706,7 @@ export function NoteListColumn({
                 onOpen={onOpen}
                 onNew={newPage}
                 newBusy={newPageBusy}
-                onAddLane={(name) => setExtraLanes((l) => (l.includes(name) ? l : [...l, name]))}
+                onAddLane={(name) => keepLane(groupKey, name)}
                 now={now}
               />
             ) : (

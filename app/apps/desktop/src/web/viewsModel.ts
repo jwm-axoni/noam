@@ -70,13 +70,16 @@ export function cellText(item: ViewItem, key: string): string | null {
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
-/** `2026-12-12` → "Dec 12" (year added outside `nowMs`'s year); anything else unchanged. */
+/** Within this many days of today a date reads without its year ("Feb 4", not "Feb 4, 2027"). */
+const NEAR_DAYS = 300;
+
+/** `2026-12-12` → "Dec 12" (the year only when it is far from `nowMs`); anything else unchanged. */
 export function displayValue(text: string, nowMs: number = Date.now()): string {
   if (!ISO_DATE.test(text)) return text;
   const [y, m, d] = text.split("-").map(Number) as [number, number, number];
   if (m < 1 || m > 12 || d < 1 || d > 31) return text;
-  const thisYear = new Date(nowMs).getUTCFullYear();
-  return `${MONTHS[m - 1]} ${d}${y === thisYear ? "" : `, ${y}`}`;
+  const near = Math.abs(Date.UTC(y, m - 1, d) - nowMs) < NEAR_DAYS * 86_400_000;
+  return `${MONTHS[m - 1]} ${d}${near ? "" : `, ${y}`}`;
 }
 
 export type SortColumn = { kind: "name" } | { kind: "updated" } | { kind: "property"; key: string };
@@ -174,10 +177,11 @@ export interface Lane {
 
 /**
  * One lane per value of `key` (workflow order, then alphabetical), plus a
- * trailing "No <key>" lane when some pages have none. Each lane's cards keep
- * the order of `items`.
+ * trailing "No <key>" lane when some pages have none. `keep` adds lanes that
+ * hold no card (one the person added, or emptied by a move). Each lane's cards
+ * keep the order of `items`; a lane that has pages is labelled by their spelling.
  */
-export function lanesFor(items: ViewItem[], key: string): Lane[] {
+export function lanesFor(items: ViewItem[], key: string, keep: string[] = []): Lane[] {
   const byValue = new Map<string, ViewItem[]>();
   const none: ViewItem[] = [];
   for (const it of items) {
@@ -190,6 +194,10 @@ export function lanesFor(items: ViewItem[], key: string): Lane[] {
     const existing = [...byValue.keys()].find((k) => lower(k) === lower(v));
     const at = existing ?? v;
     byValue.set(at, [...(byValue.get(at) ?? []), it]);
+  }
+  // Lanes the person made or emptied this visit stay on the board, so a card can go back.
+  for (const v of keep) {
+    if (v && ![...byValue.keys()].some((k) => lower(k) === lower(v))) byValue.set(v, []);
   }
   const lanes: Lane[] = [...byValue.entries()]
     .sort(([a], [b]) => laneRank(a) - laneRank(b) || collator.compare(a, b))

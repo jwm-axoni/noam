@@ -171,6 +171,7 @@ const PLAN: Planned[] = [
     author: 4,
     body: "Goal: a faster, simpler marketing site by the end of the quarter. Owner: design. Status: in progress.\n",
     editedDaysAgo: 2,
+    approve: { daysAgo: 1, by: 1 },
     props: { status: "In progress", due: dueIn(24) },
   },
   {
@@ -194,7 +195,9 @@ const PLAN: Planned[] = [
     type: "project",
     author: 5,
     body: "Every internal tool signs in through the company identity provider. Twelve apps left, four of them need a vendor upgrade first.\n",
-    editedDaysAgo: 1,
+    // Approved long ago and never touched since: past the 90-day review.
+    editedDaysAgo: 120,
+    approve: { daysAgo: 118, by: 1 },
     props: { status: "In progress", due: dueIn(17) },
   },
   {
@@ -235,6 +238,7 @@ const PLAN: Planned[] = [
     author: 2,
     body: "A single page for every benefit, with the enrolment deadline at the top.\n",
     editedDaysAgo: 8,
+    approve: { daysAgo: 6, by: 2 },
     props: { status: "Done", due: dueIn(-6) },
   },
   {
