@@ -70,6 +70,14 @@ export const ICON = {
   ),
   folder: stroke(<path d="M3.5 7a1 1 0 0 1 1-1h4.2l2 2h8.8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" />),
   lock: stroke(<path d="M7 11V8a5 5 0 0 1 10 0v3M5.5 11h13v9h-13z" />),
+  agent: stroke(
+    <>
+      <path d="M6 9.5h12v9H6zM12 9.5V6.5M10 6.5h4" />
+      <circle cx="9.5" cy="14" r="1" />
+      <circle cx="14.5" cy="14" r="1" />
+    </>,
+  ),
+  source: stroke(<path d="M5 12a7 7 0 0 1 12-4.9M19 12a7 7 0 0 1-12 4.9M17 4v3.5h-3.5M7 20v-3.5h3.5" />),
 };
 
 export interface MenuItem {

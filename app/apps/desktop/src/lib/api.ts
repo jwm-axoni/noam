@@ -1,5 +1,5 @@
 import type { AskHistoryTurn, AskReply, AskStatus } from "./askTypes";
-import type { FactorySummary, NoteListPage, NoteListQuery, SidebarPrefs, TeamRow, TypeCount } from "./sidebarTypes";
+import type { FactorySummary, NoteListPage, NoteListQuery, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "./sidebarTypes";
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
 import type { RelatedRecord } from "./editor/relatedRecords";
@@ -1211,6 +1211,15 @@ export class ApiClient {
   async listFactories(vaultId: string): Promise<FactorySummary[]> {
     const { data } = await this.request<{ factories: FactorySummary[] }>("GET", `/api/factories?vaultId=${encodeURIComponent(vaultId)}`);
     return Array.isArray(data?.factories) ? data.factories : [];
+  }
+
+  /** Connected sources the caller may see. Owners/admins only: a member gets 403. */
+  async listSources(organizationId: string): Promise<SourceSummary[]> {
+    const { data } = await this.request<{ sources: SourceSummary[] }>(
+      "GET",
+      `/api/sources?orgId=${encodeURIComponent(organizationId)}`,
+    );
+    return Array.isArray(data?.sources) ? data.sources : [];
   }
 
   /** Same list, full rows (the factory review page). */

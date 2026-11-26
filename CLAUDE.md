@@ -332,7 +332,12 @@ vault or an https URL, and a loaded note link is sent back verbatim while its te
 link to another vault or to a note this admin cannot open survives a save. The panel is portalled to
 `<body>` (the page column clips fixed children).
 A Home nobody has set up still shows a welcome banner (with "Set up Home" for owners/admins), and the
-demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`.
+demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`. The demo
+seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
+five teams with folder grants (one view-only), backdated edits and approvals plus a governance policy
+and a real `sweepOrg`, two factories, two agents, two connected sources and the owner's My notes, so
+every web screen has data on the preview. Bulk notes are spread over the past two months so What's
+new leads with that recent work.
 Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
 **Vault settings → Features** (`/v/:vault/settings/features`, picked option B: preset cards, an editable
 preset table, Preview as, plus option A's per-feature table under Advanced) is reached from a Settings row in
@@ -373,11 +378,14 @@ note inside it (a PATCH to a top-level folder; never another `My notes - …`). 
 Better Auth `change-password` and keeps other sessions. Every decision is in the pure
 `mySettingsModel.ts`. Browser proof: `scripts/web-e2e-settings.mjs` (review seed).
 **The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note) replaces the old
-bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Teams, Factories, Types and Folders
-as groups that start collapsed and remember a click per device (`noam.web.sidebar.collapsed`). The
+bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Teams, Factories, Agents, Sources,
+Types and Folders as groups that start collapsed and remember a click per device
+(`noam.web.sidebar.collapsed`). Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
+Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
+leaves the section out); both rows are static for now (no page to open). The
 order and hidden sections come from `GET …/sidebar-prefs` (an order nobody saved, `updatedAt: null`,
-is the server's catalogue order, so the mockup's is drawn), Factories only while `features/me` enables
-`factories_section`, and a section whose list endpoint fails is simply not drawn. A type or a team opens
+is the server's catalogue order, so the mockup's is drawn), Factories, Agents and Sources only while `features/me` enables
+`factories_section` / `agents_section` / `sources_section`, and a section whose list endpoint fails is simply not drawn. A type or a team opens
 the middle list (`GET /api/vaults/:id/notes-list`, keyset "Load more", only the newest request lands),
 remembered per vault (`noam.web.list.<vaultId>`); a note opened from it keeps the list beside it, and
 below 700 px the list takes the screen only right after it is chosen (`list-up`) and steps behind

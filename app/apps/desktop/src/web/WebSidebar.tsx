@@ -1,10 +1,12 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
-import type { FactorySummary, NoteListItem, SidebarPrefs, TeamRow, TypeCount } from "../lib/sidebarTypes";
+import type { FactorySummary, NoteListItem, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "../lib/sidebarTypes";
+import type { Participant } from "../lib/presence/participants";
 import { agoFromIso } from "../components/versionFormat";
 import { ICON } from "./WebChrome";
 import { INBOX_ICON } from "./ReviewPage";
 import {
+  agentRows,
   COLLAPSIBLE,
   countLabel,
   countLine,
@@ -15,6 +17,8 @@ import {
   listQuery,
   listTitle,
   sameList,
+  sourceRows,
+  syncedTitle,
   teamRows,
   toggleCollapsed,
   typeRows,
@@ -34,26 +38,53 @@ export interface SidebarData {
   types: Maybe<TypeCount[]>;
   teams: Maybe<TeamRow[]>;
   factories: Maybe<FactorySummary[]>;
+  /** The org's participant registry (only its agents are drawn). */
+  participants: Maybe<Participant[]>;
+  /** Owners/admins only: anyone else gets 403 and the section is left out. */
+  sources: Maybe<SourceSummary[]>;
   prefs: Maybe<SidebarPrefs>;
 }
 
-export function useSidebarData(api: ApiClient, orgId: string | null, vaultId: string | null): SidebarData {
-  const [data, setData] = useState<SidebarData & { key: string }>({ key: "", types: null, teams: null, factories: null, prefs: null });
+/**
+ * `canListSources`: only owners/admins may list sources (the server answers
+ * anyone else 403), so the call is skipped for them instead of failing.
+ */
+export function useSidebarData(
+  api: ApiClient,
+  orgId: string | null,
+  vaultId: string | null,
+  canListSources = false,
+): SidebarData {
+  const [data, setData] = useState<SidebarData & { key: string }>({ key: "", types: null, teams: null, factories: null, participants: null, sources: null, prefs: null });
   useEffect(() => {
     if (!orgId || !vaultId) return;
     let cancelled = false;
     const key = `${orgId}/${vaultId}`;
-    setData({ key, types: null, teams: null, factories: null, prefs: null });
+    setData({ key, types: null, teams: null, factories: null, participants: null, sources: null, prefs: null });
     const set = <K extends keyof SidebarData>(k: K, v: SidebarData[K]) =>
       !cancelled && setData((d) => (d.key === key ? { ...d, [k]: v } : d));
     api.listTypes(vaultId).then((v) => set("types", v), () => set("types", null));
     api.listTeams(orgId).then((v) => set("teams", v), () => set("teams", null));
     api.listFactories(vaultId).then((v) => set("factories", v), () => set("factories", null));
+    api.listParticipants(orgId).then((v) => set("participants", v.participants), () => set("participants", null));
     api.getSidebarPrefs(orgId).then((v) => set("prefs", v), () => set("prefs", null));
     return () => {
       cancelled = true;
     };
   }, [api, orgId, vaultId]);
+  // Its own effect: the role arrives after first paint, and flipping it must
+  // not clear and refetch every other list.
+  useEffect(() => {
+    if (!orgId || !vaultId || !canListSources) return;
+    let cancelled = false;
+    const key = `${orgId}/${vaultId}`;
+    const set = (v: SourceSummary[] | null) =>
+      !cancelled && setData((d) => (d.key === key ? { ...d, sources: v } : d));
+    api.listSources(orgId).then(set, () => set(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId, vaultId, canListSources]);
   return data;
 }
 
@@ -81,6 +112,8 @@ const SECTION_LABEL: Record<DrawnSection, string> = {
   all_notes: "All notes",
   teams: "Teams",
   factories: "Factories",
+  agents: "Agents",
+  sources: "Sources",
   types: "Types",
   folders: "Folders",
 };
@@ -187,12 +220,16 @@ export function SidebarSections({
   const types = data.types ? typeRows(data.types) : null;
   const teams = data.teams ? teamRows(data.teams) : null;
   const factories = data.factories ? factoryRows(data.factories) : null;
+  const agents = data.participants ? agentRows(data.participants) : null;
+  const sources = data.sources ? sourceRows(data.sources, Date.now()) : null;
   // A group with nothing to show is left out entirely, never drawn empty.
   const has: Record<DrawnSection, boolean> = {
     inbox: true,
     all_notes: true,
     teams: !!teams && teams.length > 0,
     factories: !!factories && factories.length > 0,
+    agents: !!agents && agents.length > 0,
+    sources: !!sources && sources.length > 0,
     types: !!types && types.length > 0,
     folders: true,
   };
@@ -230,6 +267,25 @@ export function SidebarSections({
             </div>
           ),
         );
+      case "agents":
+        return agents!.map((a) => (
+          <div key={a.id} className="web-side-nav-row is-static">
+            <span className="web-sec-icon web-sec-agent" style={{ color: a.color }}>
+              {ICON.agent}
+            </span>
+            <span className="web-sec-label">{a.name}</span>
+          </div>
+        ));
+      case "sources":
+        return sources!.map((s) => (
+          <div key={s.id} className="web-side-nav-row is-static web-sec-source">
+            <span className="web-sec-icon c4">{ICON.source}</span>
+            <span className="web-sec-label">{s.name}</span>
+            <span className={`web-sec-note${s.failed ? " is-failed" : ""}`} title={syncedTitle(s.note)}>
+              {s.note}
+            </span>
+          </div>
+        ));
       case "types":
         return types!.map((t) => (
           <Row

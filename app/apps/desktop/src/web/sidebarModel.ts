@@ -1,4 +1,5 @@
-import type { FactorySummary, NoteListItem, SidebarPrefs, TeamRow, TypeCount } from "../lib/sidebarTypes";
+import type { FactorySummary, NoteListItem, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "../lib/sidebarTypes";
+import type { Participant } from "../lib/presence/participants";
 
 // Every decision the sectioned sidebar (picked option A, three columns) and
 // its middle note list make, kept pure. Sections are what a person SEES:
@@ -6,14 +7,18 @@ import type { FactorySummary, NoteListItem, SidebarPrefs, TeamRow, TypeCount } f
 // the rest, and nothing here decides what anyone can open.
 
 /** Sections this build draws, in the mockup's order. */
-export const DRAWN_SECTIONS = ["inbox", "all_notes", "teams", "factories", "types", "folders"] as const;
+export const DRAWN_SECTIONS = ["inbox", "all_notes", "teams", "factories", "agents", "sources", "types", "folders"] as const;
 export type DrawnSection = (typeof DRAWN_SECTIONS)[number];
 
 /** A section the admin can switch off, by its feature id. */
-const SECTION_FEATURE: Partial<Record<DrawnSection, string>> = { factories: "factories_section" };
+const SECTION_FEATURE: Partial<Record<DrawnSection, string>> = {
+  factories: "factories_section",
+  agents: "agents_section",
+  sources: "sources_section",
+};
 
 /** Inbox and All notes are rows, not collapsible groups. */
-export const COLLAPSIBLE: ReadonlySet<DrawnSection> = new Set(["teams", "factories", "types", "folders"]);
+export const COLLAPSIBLE: ReadonlySet<DrawnSection> = new Set(["teams", "factories", "agents", "sources", "types", "folders"]);
 
 export function visibleSections(prefs: SidebarPrefs | null, enabledFeatures: readonly string[] | null): DrawnSection[] {
   const drawn = new Set<string>(DRAWN_SECTIONS);
@@ -93,6 +98,47 @@ export function factoryRows(factories: readonly FactorySummary[]) {
   return [...factories]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map((f) => ({ id: f.id, name: f.name, note: f.status === "paused" ? "paused" : null }));
+}
+
+/** Live agent participants, by name. Humans never show here. */
+export function agentRows(participants: readonly Participant[]) {
+  return participants
+    .filter((p) => p.kind === "agent")
+    .map((p) => ({ id: p.id, name: p.displayName, color: p.color }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/**
+ * Whole minutes/hours/days since the last run. The mockup says "synced 5m ago"; the sidebar row is
+ * too narrow for that next to a name, so the row shows "5m ago" and the full phrase is its tooltip
+ * (`syncedTitle`).
+ */
+export function syncedLabel(source: Pick<SourceSummary, "lastRunAt" | "lastRunStatus" | "enabled">, now: number): string {
+  if (!source.enabled) return "paused";
+  if (source.lastRunStatus === "failed") return "failed";
+  if (source.lastRunStatus === "partial") return "incomplete";
+  const at = source.lastRunAt ? Date.parse(source.lastRunAt) : NaN;
+  if (Number.isNaN(at)) return "never synced";
+  const mins = Math.max(0, Math.floor((now - at) / 60_000));
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hours = Math.floor(mins / 60);
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+/** The row's tooltip: the note in full words. */
+export function syncedTitle(note: string): string {
+  if (note === "never synced" || note === "paused") return `Not synced: ${note === "paused" ? "paused" : "never run"}`;
+  if (note === "failed") return "The last sync failed";
+  if (note === "incomplete") return "The last sync skipped some pages";
+  return `Synced ${note}`;
+}
+
+export function sourceRows(sources: readonly SourceSummary[], now: number) {
+  return [...sources]
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((s) => ({ id: s.id, name: s.name, note: syncedLabel(s, now), failed: s.lastRunStatus === "failed" || s.lastRunStatus === "partial" }));
 }
 
 /** Compact counts: 1,284 · 12.4k. */

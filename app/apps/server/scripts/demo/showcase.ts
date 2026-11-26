@@ -1,0 +1,402 @@
+// ============================================================================
+//  DEMO SHOWCASE — the part of the demo vault that exercises the web screens.
+//
+//  The bulk seed (seed-demo-org.ts) mirrors a source vault plus synthetic
+//  journal notes, which by themselves have no note types, no teams, no
+//  approvals, no factories, agents or sources and no private notes, so the
+//  sidebar sections, the Needs review inbox and My notes all draw empty.
+//  This adds a small, generic company handbook on top of it:
+//
+//    • typed notes (policy, project, decision, meeting, person) in team folders
+//    • teams (groups) with folder grants, one of them view-only (padlocked)
+//    • approvals and backdated edits, then a real governance sweep, so the
+//      inbox shows overdue / stale / never-approved notes on its own data
+//    • two factories, two agent participants and two connected sources
+//    • the owner's private My notes space with a few notes
+//
+//  Generic sample data only: no real company, product or person.
+// ============================================================================
+
+import { randomUUID } from "node:crypto";
+import * as Y from "yjs";
+
+import { pool } from "../../src/db/pool.js";
+import { appendUpdate } from "../../src/yjs/persistence.js";
+import { recordApproval } from "../../src/approvals/store.js";
+import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
+import { seedGroup, seedGroupMember, seedGroupShare } from "../../tests/helpers/seed.js";
+
+const DAY = 86_400_000;
+
+export interface ShowcaseInput {
+  orgId: string;
+  vaultId: string;
+  ownerId: string;
+  /** Every team member's user id, owner first. */
+  userIds: string[];
+  /** Display names in the same order as `userIds`. */
+  names: string[];
+}
+
+export interface ShowcaseResult {
+  /** relPath → docId for every note this step wrote. */
+  docIdByPath: Map<string, string>;
+}
+
+interface Planned {
+  path: string;
+  type: string;
+  /** Index into the team for the author (and frontmatter `owner`). */
+  author: number;
+  body: string;
+  /** Approve this text (the note's live body, unless `approvedBody` is set). */
+  approve?: { daysAgo: number; by: number };
+  /** An older text that was approved; the live body differs from it (drift). */
+  approvedBody?: string;
+  /** Backdate the note's creation and last edit. */
+  editedDaysAgo?: number;
+}
+
+/** Folders the showcase owns, and which team edits (or only views) each. */
+const TEAM_FOLDERS: Array<{ team: string; folder: string; permission: "edit" | "view" }> = [
+  { team: "HR", folder: "HR", permission: "edit" },
+  { team: "Sales", folder: "Sales", permission: "edit" },
+  { team: "Legal", folder: "Legal", permission: "view" },
+  { team: "Engineering", folder: "Engineering", permission: "edit" },
+  { team: "IT", folder: "IT", permission: "edit" },
+];
+
+const PLAN: Planned[] = [
+  // HR policies
+  {
+    path: "HR/Policies/Expense reimbursement.md",
+    type: "policy",
+    author: 2,
+    body:
+      "This policy explains what we reimburse, how to file a claim and how fast you get paid. It applies to every employee and contractor on payroll.\n\n## What we cover\n\n| Category | Limit | Receipt needed |\n| --- | --- | --- |\n| Meals while travelling | $75 per day | Over $25 |\n| Client entertainment | $120 per guest | Always |\n| Home-office equipment | $600 per year | Always |\n\n## Filing a claim\n\n- File within **30 days** of the expense in the finance portal.\n- Claims over $1,000 need your manager's approval first, see [[Travel booking policy]].\n- Reimbursements land in the next payroll run after approval.\n",
+    approvedBody:
+      "This policy explains what we reimburse and how to file a claim.\n\n- File within 30 days of the expense.\n- Meals while travelling: $60 per day.\n",
+    approve: { daysAgo: 60, by: 2 },
+    editedDaysAgo: 41,
+  },
+  {
+    path: "HR/Policies/Remote work.md",
+    type: "policy",
+    author: 2,
+    body:
+      "Who can work remotely, core hours across time zones, the home-office stipend and how equipment is shipped.\n\nCore hours are 11:00 to 15:00 in your own time zone. The home-office stipend is $600 a year.\n",
+    approve: { daysAgo: 2, by: 2 },
+    editedDaysAgo: 3,
+  },
+  {
+    path: "HR/Policies/Parental leave.md",
+    type: "policy",
+    author: 5,
+    body:
+      "Sixteen weeks paid for every parent, a phased return, and how leave interacts with the annual review cycle.\n",
+    approve: { daysAgo: 400, by: 2 },
+    editedDaysAgo: 420,
+  },
+  {
+    path: "HR/Policies/Working hours.md",
+    type: "policy",
+    author: 5,
+    body: "Standard working hours, overtime and how to record time off.\n",
+    editedDaysAgo: 210,
+  },
+  {
+    path: "HR/Onboarding/Your first week.md",
+    type: "doc",
+    author: 2,
+    body:
+      "Welcome aboard. Day one is laptop setup and accounts, day two meets your team, and by Friday you ship something small.\n\nSee [[VPN setup on a new laptop]] and [[Remote work]].\n",
+    approve: { daysAgo: 20, by: 2 },
+    editedDaysAgo: 21,
+  },
+  // Legal
+  {
+    path: "Legal/Acceptable use of AI tools.md",
+    type: "policy",
+    author: 1,
+    body:
+      "Which assistants may read customer data, what must stay out of prompts, and the review step for anything that leaves the company.\n",
+    editedDaysAgo: 1,
+  },
+  {
+    path: "Legal/Data retention.md",
+    type: "policy",
+    author: 1,
+    body: "Retention periods per record class, legal holds, and the quarterly purge job the platform team runs.\n",
+    editedDaysAgo: 8,
+  },
+  // Sales
+  {
+    path: "Sales/Playbook/Q1 pricing guide.md",
+    type: "doc",
+    author: 3,
+    body: "New annual-plan discount table and a worked example for multi-year deals.\n",
+    editedDaysAgo: 0,
+  },
+  {
+    path: "Sales/Playbook/Discovery call checklist.md",
+    type: "doc",
+    author: 3,
+    body: "Ten questions for a first call, what to write down, and when to bring in a solutions engineer.\n",
+    approve: { daysAgo: 104, by: 1 },
+    editedDaysAgo: 105,
+  },
+  // Engineering
+  {
+    path: "Engineering/Projects/Website redesign.md",
+    type: "project",
+    author: 4,
+    body: "Goal: a faster, simpler marketing site by the end of the quarter. Owner: design. Status: in progress.\n",
+    editedDaysAgo: 2,
+  },
+  {
+    path: "Engineering/Projects/Data warehouse migration.md",
+    type: "project",
+    author: 6,
+    body: "Move reporting to the new warehouse in three waves. Wave one is done; wave two starts next sprint.\n",
+    editedDaysAgo: 5,
+  },
+  {
+    path: "Engineering/Projects/Mobile app beta.md",
+    type: "project",
+    author: 7,
+    body: "Closed beta with 200 customers. Crash rate under 0.5% before we widen it.\n",
+    editedDaysAgo: 12,
+  },
+  {
+    path: "Engineering/Decisions/Use Postgres for search.md",
+    type: "decision",
+    author: 6,
+    body: "We keep full-text search in Postgres instead of adding a search cluster. Revisit at ten million notes.\n",
+    approve: { daysAgo: 84, by: 1 },
+    editedDaysAgo: 85,
+  },
+  {
+    path: "Engineering/Decisions/Two-week on-call cycle.md",
+    type: "decision",
+    author: 4,
+    body:
+      "The on-call rota now runs on a two-week cycle. Each engineer covers one week as primary and one week as secondary.\n",
+    approvedBody: "The on-call rota runs weekly.\n",
+    approve: { daysAgo: 64, by: 1 },
+    editedDaysAgo: 23,
+  },
+  {
+    path: "Engineering/Decisions/Weekly release train.md",
+    type: "decision",
+    author: 7,
+    body: "Releases go out every Tuesday. A hotfix can skip the train with an on-call sign-off.\n",
+    editedDaysAgo: 9,
+  },
+  // IT
+  {
+    path: "IT/VPN setup on a new laptop.md",
+    type: "doc",
+    author: 8,
+    body: "Step-by-step guide with screenshots for both laptop models IT ships.\n",
+    approve: { daysAgo: 1, by: 1 },
+    editedDaysAgo: 1,
+  },
+  {
+    path: "IT/Get a laptop.md",
+    type: "doc",
+    author: 8,
+    body: "Order through the self-service portal. Standard models ship in two days.\n",
+    editedDaysAgo: 230,
+  },
+  // Meetings
+  {
+    path: "Meetings/2026-11-17 Quarterly planning.md",
+    type: "meeting",
+    author: 1,
+    body: "Attendees: leadership. Decisions: hire two engineers, pause the partner program. Actions: draft the hiring plan.\n",
+    editedDaysAgo: 8,
+  },
+  {
+    path: "Meetings/2026-11-20 Design review.md",
+    type: "meeting",
+    author: 4,
+    body: "Reviewed the new navigation. Agreed to ship the collapsed sidebar first.\n",
+    editedDaysAgo: 5,
+  },
+  {
+    path: "Meetings/2026-11-24 Weekly team sync.md",
+    type: "meeting",
+    author: 2,
+    body: "Wins, blockers and the hiring update. Next sync Monday.\n",
+    editedDaysAgo: 1,
+  },
+  // People
+  { path: "People/Priya Nair.md", type: "person", author: 2, body: "Head of People. Owns HR policies and onboarding.\n", editedDaysAgo: 30 },
+  { path: "People/Marcus Reed.md", type: "person", author: 1, body: "Legal and compliance lead.\n", editedDaysAgo: 30 },
+  { path: "People/Diego Santos.md", type: "person", author: 3, body: "Sales lead for the west region.\n", editedDaysAgo: 30 },
+];
+
+const PRIVATE_NOTES: Array<{ name: string; body: string }> = [
+  { name: "Q4 account plan", body: "Top five accounts, the renewal dates and who to call first.\n" },
+  { name: "Call prep - Halden Foods", body: "Ask about the rollout timeline and who signs off on budget.\n" },
+  { name: "Objection notes", body: "Price, timing and the incumbent. Answers for each.\n" },
+];
+
+function frontmatter(type: string, owner: string): string {
+  return `---\ntype: ${type}\nowner: ${owner}\n---\n`;
+}
+
+async function writeBody(docId: string, body: string): Promise<void> {
+  const doc = new Y.Doc();
+  doc.getText("content").insert(0, body);
+  await appendUpdate(docId, Y.encodeStateAsUpdate(doc));
+  doc.destroy();
+}
+
+function titleOf(relPath: string): string {
+  return relPath.slice(relPath.lastIndexOf("/") + 1).replace(/\.md$/, "");
+}
+
+/**
+ * Seed the showcase into an existing demo org + vault. Call it after the bulk
+ * notes are written and BEFORE the index backfill, then call `sweepShowcase`
+ * once the index exists (the sweep compares approvals with indexed revisions).
+ */
+export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult> {
+  const { orgId, vaultId, ownerId, userIds, names } = input;
+  const who = (i: number) => userIds[i % userIds.length] ?? ownerId;
+  const nameOf = (i: number) => names[i % names.length] ?? "Owner";
+
+  // --- folders (parents first), reusing any the bulk seed already made ----
+  const folderId = new Map<string, string>();
+  const ensureFolder = async (path: string): Promise<string> => {
+    const known = folderId.get(path);
+    if (known) return known;
+    const slash = path.lastIndexOf("/");
+    const parent = slash < 0 ? null : await ensureFolder(path.slice(0, slash));
+    const existing = await pool.query<{ id: string }>(
+      "SELECT id FROM folders WHERE vault_id = $1 AND lower(path) = lower($2)",
+      [vaultId, path],
+    );
+    let id = existing.rows[0]?.id;
+    if (!id) {
+      id = randomUUID();
+      await pool.query(
+        "INSERT INTO folders (id, vault_id, parent_id, name, path, created_by) VALUES ($1,$2,$3,$4,$5,$6)",
+        [id, vaultId, parent, path.slice(slash + 1), path, ownerId],
+      );
+    }
+    folderId.set(path, id);
+    return id;
+  };
+
+  // --- notes ---------------------------------------------------------------
+  const docIdByPath = new Map<string, string>();
+  const now = Date.now();
+  for (const n of PLAN) {
+    // A bulk vault (DEMO_SOURCE_VAULT) may already hold this path; keep the imported note.
+    const taken = await pool.query(
+      "SELECT 1 FROM notes WHERE vault_id = $1 AND lower(rel_path) = lower($2) AND deleted_at IS NULL",
+      [vaultId, n.path],
+    );
+    if (taken.rowCount) continue;
+    const dir = n.path.slice(0, n.path.lastIndexOf("/"));
+    const fid = await ensureFolder(dir);
+    const docId = randomUUID();
+    const edited = new Date(now - (n.editedDaysAgo ?? 0) * DAY);
+    const created = new Date(edited.getTime() - 3 * DAY);
+    await pool.query(
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_at, last_edited_at)
+       VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8)`,
+      [docId, vaultId, fid, titleOf(n.path), n.path, who(n.author), created, edited],
+    );
+    const head = frontmatter(n.type, nameOf(n.author));
+    const live = head + n.body;
+    await writeBody(docId, live);
+    if (n.approve) {
+      const content = n.approvedBody ? head + n.approvedBody : live;
+      const { id } = await recordApproval({ docId, vaultId, content, approvedBy: who(n.approve.by) });
+      await pool.query("UPDATE note_approvals SET approved_at = $2 WHERE id = $1", [
+        id,
+        new Date(now - n.approve.daysAgo * DAY),
+      ]);
+    }
+    docIdByPath.set(n.path, docId);
+  }
+
+  // --- teams: one group per area, granted on its folder ---------------------
+  for (const [i, t] of TEAM_FOLDERS.entries()) {
+    const gid = await seedGroup(orgId, t.team, "group");
+    // The owner sits in HR and Sales, so "My teams" and the member-first order show.
+    if (t.team === "HR" || t.team === "Sales") await seedGroupMember(gid, ownerId);
+    for (let k = 1; k <= 3; k++) await seedGroupMember(gid, who(i * 3 + k));
+    await seedGroupShare(orgId, "folder", await ensureFolder(t.folder), gid, t.permission);
+  }
+
+  // --- factories --------------------------------------------------------------
+  const factoryOut = await ensureFolder("Factory drafts");
+  for (const f of [
+    { name: "Policy draft", status: "active" },
+    { name: "Weekly digest", status: "active" },
+  ]) {
+    await pool.query(
+      `INSERT INTO factories (id, organization_id, vault_id, name, owner_user_id, status, output_folder_id, created_by)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $5)`,
+      [randomUUID(), orgId, vaultId, f.name, ownerId, f.status, factoryOut],
+    );
+  }
+
+  // --- agents -------------------------------------------------------------------
+  for (const a of [
+    { name: "Docs steward", color: "#2981fb", harness: "claude-code" },
+    { name: "Sales researcher", color: "#982f93", harness: "custom" },
+  ]) {
+    await pool.query(
+      `INSERT INTO participants (id, organization_id, kind, user_id, display_name, color, harness, created_by)
+       VALUES ($1, $2, 'agent', NULL, $3, $4, $5, $6)`,
+      [randomUUID(), orgId, a.name, a.color, a.harness, ownerId],
+    );
+  }
+
+  // --- connected sources (an uploaded export: nothing reaches the network) -----
+  for (const s of [
+    { name: "Help center", folder: "Sources/Help center", minutesAgo: 5 },
+    { name: "Release notes", folder: "Sources/Release notes", minutesAgo: 5 },
+  ]) {
+    await pool.query(
+      `INSERT INTO sources (id, org_id, vault_id, target_folder_id, provider, name, created_by,
+                            last_run_at, last_run_status)
+       VALUES ($1, $2, $3, $4, 'confluence_export', $5, $6, $7, 'succeeded')`,
+      [randomUUID(), orgId, vaultId, await ensureFolder(s.folder), s.name, ownerId, new Date(now - s.minutesAgo * 60_000)],
+    );
+  }
+
+  // --- the owner's private My notes ---------------------------------------------
+  const space = await ensurePersonalSpace(vaultId, orgId, ownerId);
+  if (space.ok) {
+    const spacePath = space.path;
+    for (const p of PRIVATE_NOTES) {
+      const rel = `${spacePath}/${p.name}.md`;
+      const docId = randomUUID();
+      await pool.query(
+        `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_at)
+         VALUES ($1, $2, $3, $4, $5, $1, $6, now() - interval '6 days')`,
+        [docId, vaultId, space.folderId, p.name, rel, ownerId],
+      );
+      await writeBody(docId, p.body);
+      docIdByPath.set(rel, docId);
+    }
+  }
+
+  // --- governance: rules that the backdated notes above break -------------------
+  await pool.query(
+    `INSERT INTO governance_policies
+       (org_id, review_interval_days, stale_after_no_edit_days, approval_drift_days, feed_recipients)
+     VALUES ($1, 90, 180, 14, ARRAY['note_owner', 'admins'])
+     ON CONFLICT (org_id) DO UPDATE SET review_interval_days = 90, stale_after_no_edit_days = 180,
+       approval_drift_days = 14, feed_recipients = ARRAY['note_owner', 'admins']`,
+    [orgId],
+  );
+
+  return { docIdByPath };
+}
