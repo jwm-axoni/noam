@@ -62,6 +62,7 @@ describe("syncedLabel", () => {
   it("says so when a source never ran, failed, or is paused", () => {
     expect(syncedLabel(src(null, null), now)).toBe("never synced");
     expect(syncedLabel(src("2026-11-25T11:55:00Z", "failed"), now)).toBe("failed");
+    expect(syncedLabel(src("2026-11-25T11:55:00Z", "partial"), now)).toBe("incomplete");
     expect(syncedLabel(src("2026-11-25T11:55:00Z", "succeeded", false), now)).toBe("paused");
     expect(syncedLabel(src("not a date"), now)).toBe("never synced");
   });
@@ -91,6 +92,7 @@ describe("syncedTitle", () => {
   it("spells the note out for the tooltip", () => {
     expect(syncedTitle("5m ago")).toBe("Synced 5m ago");
     expect(syncedTitle("failed")).toBe("The last sync failed");
+    expect(syncedTitle("incomplete")).toBe("The last sync skipped some pages");
     expect(syncedTitle("never synced")).toBe("Not synced: never run");
     expect(syncedTitle("paused")).toBe("Not synced: paused");
   });

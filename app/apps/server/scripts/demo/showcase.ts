@@ -294,6 +294,12 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
   const docIdByPath = new Map<string, string>();
   const now = Date.now();
   for (const n of PLAN) {
+    // A bulk vault (DEMO_SOURCE_VAULT) may already hold this path; keep the imported note.
+    const taken = await pool.query(
+      "SELECT 1 FROM notes WHERE vault_id = $1 AND lower(rel_path) = lower($2) AND deleted_at IS NULL",
+      [vaultId, n.path],
+    );
+    if (taken.rowCount) continue;
     const dir = n.path.slice(0, n.path.lastIndexOf("/"));
     const fid = await ensureFolder(dir);
     const docId = randomUUID();

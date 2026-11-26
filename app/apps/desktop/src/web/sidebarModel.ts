@@ -116,6 +116,7 @@ export function agentRows(participants: readonly Participant[]) {
 export function syncedLabel(source: Pick<SourceSummary, "lastRunAt" | "lastRunStatus" | "enabled">, now: number): string {
   if (!source.enabled) return "paused";
   if (source.lastRunStatus === "failed") return "failed";
+  if (source.lastRunStatus === "partial") return "incomplete";
   const at = source.lastRunAt ? Date.parse(source.lastRunAt) : NaN;
   if (Number.isNaN(at)) return "never synced";
   const mins = Math.max(0, Math.floor((now - at) / 60_000));
@@ -130,13 +131,14 @@ export function syncedLabel(source: Pick<SourceSummary, "lastRunAt" | "lastRunSt
 export function syncedTitle(note: string): string {
   if (note === "never synced" || note === "paused") return `Not synced: ${note === "paused" ? "paused" : "never run"}`;
   if (note === "failed") return "The last sync failed";
+  if (note === "incomplete") return "The last sync skipped some pages";
   return `Synced ${note}`;
 }
 
 export function sourceRows(sources: readonly SourceSummary[], now: number) {
   return [...sources]
     .sort((a, b) => a.name.localeCompare(b.name))
-    .map((s) => ({ id: s.id, name: s.name, note: syncedLabel(s, now), failed: s.lastRunStatus === "failed" }));
+    .map((s) => ({ id: s.id, name: s.name, note: syncedLabel(s, now), failed: s.lastRunStatus === "failed" || s.lastRunStatus === "partial" }));
 }
 
 /** Compact counts: 1,284 · 12.4k. */
