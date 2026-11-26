@@ -2126,15 +2126,16 @@
 .web-home-tile {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 48px;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
+  line-height: 1.3;
   text-decoration: none;
 }
 a.web-home-tile:hover {
@@ -2162,11 +2163,16 @@ a.web-home-tile:focus-visible,
   width: 15px;
   height: 15px;
 }
+/* A label that does not fit wraps to a second line rather than losing its end
+   ("Your first w…"); past two lines it is cut. */
 .web-home-tile-label {
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: break-word;
 }
 @media (max-width: 1100px) {
   .web-home-cols {
