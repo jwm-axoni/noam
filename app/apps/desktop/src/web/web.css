@@ -5383,22 +5383,24 @@ a.web-home-tile:focus-visible,
     right: calc(var(--web-rail-width) + var(--web-panel-width) + 20px);
   }
 }
-/* The last lines of a note can scroll clear of the pill. */
+/* The last lines of a note can scroll clear of the button. */
 .web-main.has-page-ask .web-note {
-  padding-bottom: 72px;
+  padding-bottom: 88px;
 }
+/* The mascot alone in a round button, at every width; its name and tooltip
+   carry "Ask about this page" and the shortcut. */
 .web-page-ask-pill {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  height: 38px;
-  padding: 0 8px 0 7px;
+  justify-content: center;
+  width: 56px;
+  height: 56px;
+  padding: 0;
   border: 1px solid var(--border-strong);
   border-radius: 999px;
   background: var(--bg-surface);
   color: var(--text-primary);
   font: inherit;
-  font-size: 13.5px;
   box-shadow: var(--shadow-md);
   cursor: pointer;
   /* A tap opens the sheet over the pill: no grey flash left on top of it. */
@@ -5415,15 +5417,6 @@ a.web-home-tile:focus-visible,
 }
 .web-page-ask.is-open .web-page-ask-pill {
   border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
-}
-.web-page-ask-kbd {
-  padding: 0 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  color: var(--text-tertiary);
-  font: inherit;
-  font-size: 11.5px;
-  line-height: 18px;
 }
 .web-page-ask-card {
   position: absolute;
@@ -5556,25 +5549,11 @@ a.web-home-tile:focus-visible,
   min-height: 30px;
 }
 
-/* Phone: a round mascot button, and the card as a bottom sheet. */
+/* Phone: the card as a bottom sheet. */
 @media (max-width: 700px) {
   .web-page-ask {
     right: 16px;
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  }
-  .web-page-ask-pill {
-    width: 48px;
-    height: 48px;
-    padding: 0;
-    justify-content: center;
-  }
-  .web-page-ask-pill .ask-mascot {
-    width: 30px;
-    height: 30px;
-  }
-  .web-page-ask-pill-label,
-  .web-page-ask-kbd {
-    display: none;
   }
   .web-page-ask-backdrop {
     display: block;

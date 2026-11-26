@@ -1,12 +1,13 @@
-// The floating "Ask about this page" pill and its pop-up card (picked option
-// B1: a floating Ask button on every page, like Notion). The pill sits at the
-// bottom right of the note; Ctrl/⌘ J or a click opens the card above it with
+// The floating "Ask about this page" button and its pop-up card (picked option
+// B1: a floating Ask button on every page, like Notion). The button is the
+// mascot alone in a round 56 px button at every width (its name and tooltip
+// carry "Ask about this page" and the shortcut); it sits at the bottom right
+// of the note; Ctrl/⌘ J or a click opens the card above it with
 // the mascot, the page actions and an "Ask anything…" box. Every ask goes
 // through the same server Ask as the rail (`POST …/ask` with the open docId),
 // into the same conversation the rail's panel shows (`./AskShared`), so "Open
-// in panel" continues it there. Below 700 px the pill is a round mascot button
-// and the card is a bottom sheet. Every decision is in the pure
-// `./pageAskModel` (and the shared `./askModel`).
+// in panel" continues it there. Below 700 px the card is a bottom sheet.
+// Every decision is in the pure `./pageAskModel` (and the shared `./askModel`).
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
@@ -20,8 +21,8 @@ import {
   PAGE_ACTIONS,
   PAGE_ASK_GREETING,
   PAGE_ASK_PILL_LABEL,
+  PAGE_ASK_PILL_TITLE,
   PAGE_ASK_PLACEHOLDER,
-  askShortcutLabel,
   editsMeta,
   justAnswered,
   mascotState,
@@ -63,8 +64,6 @@ const ACTION_ICON: Record<PageAction["icon"], ReactNode> = {
   checklist: icon(<path d="M10 7h10M10 12h10M10 17h10M4 7l1.2 1.2L7.5 6M4 12l1.2 1.2L7.5 11M4 17l1.2 1.2 2.3-2.2" />),
   shield: icon(<path d="M12 3.5 18.5 6v5.5c0 4-2.8 7-6.5 8.5-3.7-1.5-6.5-4.5-6.5-8.5V6z" />),
 };
-
-const PLATFORM = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent || "";
 
 
 export function PageAsk({
@@ -220,7 +219,6 @@ export function PageAsk({
     if (hit) onOpenNote(hit.docId);
   };
   const meta = editsMeta(edits);
-  const shortcut = askShortcutLabel(PLATFORM);
 
   return (
     <div className={`web-page-ask${open ? " is-open" : ""}`}>
@@ -356,13 +354,11 @@ export function PageAsk({
         aria-haspopup="dialog"
         aria-label={PAGE_ASK_PILL_LABEL}
         aria-keyshortcuts="Control+J Meta+J"
-        title={`${PAGE_ASK_PILL_LABEL} (${shortcut})`}
+        title={PAGE_ASK_PILL_TITLE}
         onClick={() => onOpenChange(!open)}
         onPointerEnter={() => setPillWake((n) => n + 1)}
       >
-        <AskMascot size={26} state={mood} wakeKey={pillWake} />
-        <span className="web-page-ask-pill-label">{PAGE_ASK_PILL_LABEL}</span>
-        <kbd className="web-page-ask-kbd">{shortcut}</kbd>
+        <AskMascot size={40} state={mood} wakeKey={pillWake} />
       </button>
     </div>
   );

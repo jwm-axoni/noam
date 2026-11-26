@@ -1,7 +1,8 @@
 # Ask option B1: the floating "Ask about this page" pill and card
 
-The owner picked **Option B1: a floating Ask button on every page, like Notion**. A small "Ask about this
-page" pill sits at the bottom right of every note. Ctrl J (⌘J on a Mac) or a click opens a pop-up card above
+The owner picked **Option B1: a floating Ask button on every page, like Notion**. A round button holding
+only the mascot sits at the bottom right of every note (it was a labelled "Ask about this page" pill until
+the owner asked, during PR 2, for just the mascot, larger; see rows 2–4). Ctrl J (⌘J on a Mac) or a click opens a pop-up card above
 it with the mascot, the page actions and an "Ask anything…" box. "Open in panel ↗" moves the chat to the
 rail's Ask panel and keeps going there. Highlight-to-Ask (B2) is PR 2 and is not built here.
 
@@ -43,7 +44,7 @@ script; this folder keeps a compressed subset. Mockups: [mockup-B1.png](mockup-B
 
 | State | 1280 px | 390 px |
 |---|---|---|
-| Pill idle | [pill-idle-1280.png](pill-idle-1280.png) | [phone-pill-390.png](phone-pill-390.png) (round mascot button) |
+| Pill idle | [pill-idle-1280.png](pill-idle-1280.png) (re-shot in PR 2: the round mascot button) | [phone-pill-390.png](phone-pill-390.png) (round mascot button) |
 | Card open, page actions with "3 edits" | [card-actions-1280.png](card-actions-1280.png) | [phone-sheet-390.png](phone-sheet-390.png) (bottom sheet) |
 | Answered with links and citation chips (Find related pages) | [card-answered-1280.png](card-answered-1280.png) | |
 | Checklist suggestions, before Apply | [card-checklist-1280.png](card-checklist-1280.png) | |
@@ -61,9 +62,9 @@ Every element of `mockup-B1.png` (and of the sheet in `mockup-phone.png`), and w
 | # | Mockup element | Status |
 |---|---|---|
 | 1 | A pill at the bottom right of the note | Built. It shows only on a note, never on Home, settings or the inbox. It moves left of the rail panel when another rail tool is open |
-| 2 | Sparkle icon in the pill | **Changed, per the brief.** The sparkle is replaced by the mascot (26 px), design 2 "Peekaboo" (see Mascot below) |
-| 3 | "Ask about this page" label | Built |
-| 4 | `Ctrl J` key hint | Built. It reads `⌘J` on Apple platforms (`askShortcutLabel`) |
+| 2 | Sparkle icon in the pill | **Changed, per the brief and the owner.** The sparkle is replaced by the mascot, design 2 "Peekaboo" (see Mascot below). Since PR 2 the button is the mascot alone: a round 56 px button with a 40 px mascot, at every width |
+| 3 | "Ask about this page" label | **Changed, per the owner (PR 2).** No visible text: it is the button's `aria-label` and the start of its tooltip |
+| 4 | `Ctrl J` key hint | **Changed, per the owner (PR 2).** No visible hint: the tooltip (`title`) reads "Ask about this page (Ctrl J / ⌘J)" (`PAGE_ASK_PILL_TITLE`) and `aria-keyshortcuts` names both chords |
 | 5 | Ctrl J opens it from anywhere | Built. Ctrl/⌘ J toggles the card from anywhere on a note page, the editor and the card's own box included, because CodeMirror binds nothing to it. A dialog that owns the keyboard (Search, Share, Verification…) keeps it. With the rail's Ask open, it focuses the panel's box instead |
 | 6 | Pop-up card above the pill, without opening the side panel | Built: a 350 px card, `role="dialog"` |
 | 7 | Card header "✦ Ask about this page" | **Changed, per the brief.** The header shows the mascot (36 px) and the greeting "What can I help with on this page?" under it. "Ask about this page" is the dialog's accessible name |
@@ -87,7 +88,7 @@ Every element of `mockup-B1.png` (and of the sheet in `mockup-phone.png`), and w
 | 20 | Sheet title "✦ Ask about this page" | **Changed, as on desktop:** mascot header plus greeting |
 | 21 | The five actions with "3 edits" | Built: 44 px rows |
 | 22 | Box "Ask about this page…" | Built, with the placeholder "Ask anything…" so it matches the desktop card |
-| 23 | Opened by "✦ in the top bar" | **Changed, per the brief.** It is opened by the pill, which below 700 px collapses to a 48 px round mascot button at the bottom right. There is no top-bar sparkle |
+| 23 | Opened by "✦ in the top bar" | **Changed, per the brief.** It is opened by the pill, which is the same 56 px round mascot button at the bottom right at every width. There is no top-bar sparkle |
 | 24 | Right screen: select text, then Ask beside Copy / Comment | **Deferred:** highlight-to-Ask is PR 2 |
 
 ### Beyond the mockup

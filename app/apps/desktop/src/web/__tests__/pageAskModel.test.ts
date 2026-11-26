@@ -4,7 +4,8 @@ import { ASK_MASCOT_DESIGN } from "../AskMascot";
 import {
   MASCOT_HAPPY_MS,
   PAGE_ACTIONS,
-  askShortcutLabel,
+  PAGE_ASK_PILL_LABEL,
+  PAGE_ASK_PILL_TITLE,
   editsMeta,
   isAskShortcut,
   justAnswered,
@@ -94,17 +95,16 @@ describe("visibility and the shortcut", () => {
     expect(pageAskVisible({ hasNote: true, isPage: true, drawer: null })).toBe(false);
   });
 
-  it("is Ctrl/⌘ J alone, labelled per platform", () => {
+  it("is Ctrl/⌘ J alone, named in the button's tooltip", () => {
     expect(isAskShortcut(key("j", { ctrlKey: true }))).toBe(true);
     expect(isAskShortcut(key("J", { metaKey: true }))).toBe(true);
     expect(isAskShortcut(key("j"))).toBe(false);
     expect(isAskShortcut(key("j", { ctrlKey: true, shiftKey: true }))).toBe(false);
     expect(isAskShortcut(key("j", { ctrlKey: true, altKey: true }))).toBe(false);
     expect(isAskShortcut(key("k", { ctrlKey: true }))).toBe(false);
-    expect(askShortcutLabel("MacIntel")).toBe("⌘J");
-    expect(askShortcutLabel("iPhone")).toBe("⌘J");
-    expect(askShortcutLabel("Win32")).toBe("Ctrl J");
-    expect(askShortcutLabel("Linux x86_64")).toBe("Ctrl J");
+    // The button shows only the mascot: its name and tooltip carry the words and both shortcuts.
+    expect(PAGE_ASK_PILL_LABEL).toBe("Ask about this page");
+    expect(PAGE_ASK_PILL_TITLE).toBe("Ask about this page (Ctrl J / ⌘J)");
   });
 });
 

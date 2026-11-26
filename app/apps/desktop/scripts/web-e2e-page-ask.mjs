@@ -11,7 +11,9 @@
 //    ask: a scripted answer, suggestions planned against the note's real live
 //    revision). The note, its sync, the read tracking and the Apply are real.
 // 3. As the demo owner on HR "Remote work":
-//    - the pill shows on a note (mascot, label, Ctrl J), not on Home;
+//    - the pill shows on a note as a round ~56 px button holding only the
+//      mascot (~40 px), named "Ask about this page" with the shortcut in its
+//      tooltip, not on Home;
 //    - the first visit records a read (POST /api/notes/:id/reads) with no
 //      count; the run then makes that read two hours old with an older text
 //      and two saved versions since, and the next visit's card says "3 edits";
@@ -25,7 +27,7 @@
 //      hides while the rail's Ask is open and Ctrl+J then focuses the panel;
 //    - dark mode; reduced motion holds the mascot still;
 //    - without the Ask routes answered, the card says Ask isn't set up;
-//    - at 390 px the pill is a round mascot button and the card a bottom
+//    - at 390 px the pill is the same round mascot button and the card a bottom
 //      sheet, with no horizontal scroll.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Fails on any uncaught page error or console error.
@@ -293,7 +295,14 @@ try {
   check("the next visit counts 3 edits since the last read", second.edits === 3 && !!second.lastReadAt, JSON.stringify(second));
   const pill = page.locator(".web-page-ask-pill");
   await pill.waitFor();
-  check("the pill: mascot, label and the shortcut", (await pill.locator("svg.ask-mascot").count()) === 1 && (await pill.innerText()).includes("Ask about this page") && (await pill.locator("kbd").innerText()) === "Ctrl J");
+  const pillShape = await pill.evaluate((el) => {
+    const b = el.getBoundingClientRect();
+    const m = el.querySelector("svg.ask-mascot").getBoundingClientRect();
+    return { w: b.width, h: b.height, mw: m.width, mh: m.height, text: el.innerText.trim(), kbd: el.querySelectorAll("kbd").length, label: el.getAttribute("aria-label"), title: el.getAttribute("title"), radius: getComputedStyle(el).borderRadius };
+  });
+  check("the pill: the mascot alone, no label text and no visible shortcut", (await pill.locator("svg.ask-mascot").count()) === 1 && pillShape.text === "" && pillShape.kbd === 0, JSON.stringify(pillShape));
+  check("the pill: a round ~56 px button with a ~40 px mascot", Math.abs(pillShape.w - 56) <= 1 && Math.abs(pillShape.h - 56) <= 1 && Math.abs(pillShape.mw - 40) <= 1 && pillShape.radius === "999px", JSON.stringify(pillShape));
+  check("the pill: named and tooltipped", pillShape.label === "Ask about this page" && pillShape.title === "Ask about this page (Ctrl J / ⌘J)", JSON.stringify(pillShape));
   check("the default mascot is Peekaboo (design 2)", (await pill.locator("svg.ask-mascot").getAttribute("data-mascot")) === "2");
   const pillBox = await pill.boundingBox();
   check("the pill sits at the bottom right of the note", pillBox.y + pillBox.height > 860 - 40 && pillBox.x + pillBox.width > 1280 - 120, JSON.stringify(pillBox));
@@ -564,7 +573,7 @@ try {
   const roundPill = p2.locator(".web-page-ask-pill");
   await roundPill.waitFor();
   const rp = await roundPill.boundingBox();
-  check("phone: the pill is a round mascot button", Math.abs(rp.width - rp.height) <= 1 && rp.width <= 52 && !(await p2.locator(".web-page-ask-pill-label").isVisible()), JSON.stringify(rp));
+  check("phone: the pill is the same round mascot button", Math.abs(rp.width - rp.height) <= 1 && Math.abs(rp.width - 56) <= 1 && (await roundPill.innerText()).trim() === "", JSON.stringify(rp));
   check("phone: …that keeps its name for screen readers", (await roundPill.getAttribute("aria-label")) === "Ask about this page");
   await p2.screenshot({ path: join(SHOTS, "phone-pill-390.png") });
   check("phone: no horizontal scroll", await noOverflow(p2));
