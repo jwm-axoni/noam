@@ -352,8 +352,8 @@ every web screen has data on the preview. Bulk notes are spread over the past tw
 new leads with that recent work.
 Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
 **Vault settings → Features** (`/v/:vault/settings/features`, picked option B: preset cards, an editable
-preset table, Preview as, plus option A's per-feature table under Advanced) is reached from a Settings row in
-the sidebar that only owners/admins get (the role comes from `GET …/features/me`); on a settings URL the
+preset table, Preview as, plus option A's per-feature table under Advanced) is reached from the Settings item in
+the space menu (above Sign out), which sends owners/admins to General (the role comes from `GET …/features/me`); on a settings URL the
 sidebar shows the settings list instead of the tree. It reads `GET /api/orgs/:orgId/features`, the groups and
 the members, and every change is one `PUT …/features` of the sections it touches, whose answer replaces the
 screen; Preview as reads `GET …/features/preview`. Features are what people SEE, never what they can open.
@@ -417,8 +417,8 @@ send none, the server keeps an admin's list); server refusals show inline in its
 an In review pill/chip and a rule line ("HR · Approval steps"). Every decision is in the pure
 `verificationModel.ts`. Browser proof: `scripts/web-e2e-verify.mjs` (review + sidebar seeds, a group, a member).
 **Your settings** (`/v/:vault/settings/me`, picked option B: one full page, for everyone) is opened by the
-person's name at the foot of the sidebar and by the Settings row (which sends owners/admins to General
-and everyone else here; a non-admin on a Vault settings URL is redirected here). Profile saves the name
+person's name (with a settings icon) at the foot of the sidebar and by the space menu's settings item ("Settings" for
+owners/admins, which goes to General; "Your settings" for everyone else, which comes here; a non-admin on a Vault settings URL is redirected here). Profile saves the name
 through Better Auth `update-user` (email read-only; the participant colour is derived server-side and
 not settable). Appearance is the device-local `lib/theme.ts` mode (Light / Dark / Match my system).
 **My notes** is the item-private personal space: while `features/me` enables `personal_space` the web
@@ -428,8 +428,10 @@ note inside it (a PATCH to a top-level folder; never another `My notes - …`). 
 Better Auth `change-password` and keeps other sessions. Every decision is in the pure
 `mySettingsModel.ts`. Browser proof: `scripts/web-e2e-settings.mjs` (review seed).
 **The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note) replaces the old
-bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Automations (factories), Agents, Sources,
-Types and Folders as groups that start collapsed and remember a click per device
+bare tree. `WebSidebar.tsx` draws Home, Inbox, All notes and My notes as one top band, then Starred,
+Automations (factories), Agents, Sources, Types and Folders each as its own band under a full-width divider
+(picked option A "divider bands", `docs/design/spaces/README.md`; Settings is never a sidebar
+row), groups that start collapsed and remember a click per device
 (`noam.web.sidebar.collapsed`). Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
 Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
 leaves the section out); both rows are static for now (no page to open). The

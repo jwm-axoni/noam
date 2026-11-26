@@ -1007,6 +1007,13 @@ function WebWorkspace({
         navigate(vaultHref(vaultKey(v)));
       }}
       onSignOut={() => void onSignOut()}
+      settings={{
+        label: notAdmin ? "Your settings" : "Settings",
+        onSelect: () => {
+          setSheetOpen(false);
+          navigate(settingsHref(vaultKey(vault), notAdmin ? "me" : "general"));
+        },
+      }}
       onNewNote={() => void newNote()}
       newNoteBusy={creating}
       onSearch={() => {
@@ -1087,41 +1094,27 @@ function WebWorkspace({
                 </a>
               ))}
             </nav>
-          ) : (
-          <nav className="web-side-nav" aria-label="Pages">
-            <a
-              href={vaultHref(vaultKey(vault))}
-              className={`web-side-nav-row${showHome && !listWide ? " is-active" : ""}`}
-              aria-current={showHome && !listWide ? "page" : undefined}
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                e.preventDefault();
-                setSheetOpen(false);
-                setListUp(false);
-                setHomeSignal((n) => n + 1);
-                navigate(vaultHref(vaultKey(vault)));
-              }}
-            >
-              {ICON.home}
-              <span>Home</span>
-            </a>
-            {!scoped && <a
-              href={settingsHref(vaultKey(vault), notAdmin ? "me" : "general")}
-              className="web-side-nav-row"
-              onClick={(e) => {
-                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-                e.preventDefault();
-                setSheetOpen(false);
-                navigate(settingsHref(vaultKey(vault), notAdmin ? "me" : "general"));
-              }}
-            >
-              {ICON.sliders}
-              <span>Settings</span>
-            </a>}
-          </nav>
-          )}
+          ) : null}
           {!showSettings && !showFactory && (
             <SidebarSections
+              top={
+              <a
+                href={vaultHref(vaultKey(vault))}
+                className={`web-side-nav-row${showHome && !listWide ? " is-active" : ""}`}
+                aria-current={showHome && !listWide ? "page" : undefined}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setSheetOpen(false);
+                  setListUp(false);
+                  setHomeSignal((n) => n + 1);
+                  navigate(vaultHref(vaultKey(vault)));
+                }}
+              >
+                {ICON.home}
+                <span>Home</span>
+              </a>
+              }
               onFactory={(id) => {
                 setSheetOpen(false);
                 navigate(factoryHref(vaultKey(vault), id));
@@ -1170,7 +1163,8 @@ function WebWorkspace({
             }}
           >
             <Avatar label={user.name || user.email} />
-            <span>{user.name || user.email}</span>
+            <span className="web-side-me-name">{user.name || user.email}</span>
+            <span className="web-side-me-gear" aria-hidden="true">{ICON.sliders}</span>
           </a>
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}

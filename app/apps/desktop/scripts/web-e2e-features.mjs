@@ -153,9 +153,9 @@ try {
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
 
   // Settings → Features.
-  const settingsLink = page.locator(".web-side-nav").getByRole("link", { name: "Settings" });
-  await settingsLink.waitFor({ timeout: 15000 });
-  await settingsLink.click();
+  // Settings lives in the space menu (and behind the name at the foot), never as a sidebar row.
+  await page.locator(".web-side-top .web-vault-switch").click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   // Settings lands on General, the first Vault settings row.
   await page.waitForURL(`${ORIGIN}/v/sample-org/settings/general`);
   await page.locator(".web-settings-nav").getByRole("link", { name: "Features" }).click();
@@ -284,8 +284,10 @@ try {
   await p3.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
   await p3.locator(".web-side-nav").getByRole("link", { name: "Home" }).waitFor({ timeout: 15000 });
   await p3.waitForTimeout(500);
-  const lenaSettings = p3.locator(".web-side-nav").getByRole("link", { name: "Settings" });
-  check("a member's Settings link opens their own settings", (await lenaSettings.getAttribute("href")) === "/v/sample-org/settings/me");
+  check("no Settings row in the sidebar", (await p3.locator(".web-sections").getByText("Settings", { exact: true }).count()) === 0);
+  await p3.locator(".web-side-top .web-vault-switch").click();
+  await p3.getByRole("menuitem", { name: "Your settings", exact: true }).click();
+  check("a member's menu says Your settings and opens their own settings", await p3.waitForURL(`${ORIGIN}/v/sample-org/settings/me`, { timeout: 15000 }).then(() => true, () => false));
   await p3.goto(`${ORIGIN}/v/sample-org/settings/features`, { waitUntil: "load" });
   await p3.waitForURL(`${ORIGIN}/v/sample-org/settings/me`, { timeout: 15000 });
   await p3.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 15000 });

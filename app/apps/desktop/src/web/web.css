@@ -3777,14 +3777,24 @@ a.web-home-tile:focus-visible,
 .web-workspace.has-list {
   grid-template-columns: 236px 340px minmax(0, 1fr);
 }
+/* Bands (after Tolaria): the page rows sit together at the top, then every group gets
+   its own band with a full-width rule above it, so a collapsed sidebar reads as a
+   short stack of separated blocks instead of a run of look-alike dropdowns. */
 .web-sections {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 1px;
   min-height: 0;
-  padding: 4px 8px 12px;
+  margin: 4px -8px 0;
+  padding: 0 0 12px;
   overflow-y: auto;
+  border-top: 1px solid var(--border);
+}
+.web-sec-top {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 8px 8px 10px;
 }
 .web-sections .web-side-nav-row {
   width: 100%;
@@ -3876,7 +3886,8 @@ a.web-home-tile:focus-visible,
   margin-left: 6px;
 }
 .web-sec {
-  margin-top: 10px;
+  padding: 6px 8px 8px;
+  border-top: 1px solid var(--border);
 }
 .web-sec-head {
   display: flex;
@@ -4281,7 +4292,19 @@ a.web-home-tile:focus-visible,
   font-size: 13px;
   text-decoration: none;
 }
-.web-side-me > span:last-child {
+.web-side-me-gear {
+  display: inline-flex;
+  margin-left: auto;
+  color: var(--text-tertiary);
+}
+.web-side-me-gear svg {
+  width: 15px;
+  height: 15px;
+}
+.web-side-me:hover .web-side-me-gear {
+  color: var(--text-secondary);
+}
+.web-side-me > .web-side-me-name {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;

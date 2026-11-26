@@ -248,7 +248,10 @@ export function SidebarSections({
   activeFactoryId = null,
   starred = null,
   space = null,
+  top = null,
 }: {
+  /** Page links drawn first in the top band (Home). */
+  top?: ReactNode;
   /** The picked space (B1 + A2): the company drops Teams, a team or My notes keeps only what it can scope. */
   space?: Space | null;
   data: SidebarData;
@@ -369,90 +372,108 @@ export function SidebarSections({
     }
   };
 
-  return (
-    <nav className="web-sections" aria-label="Sidebar">
-      {(space ? sectionsFor(space, visibleSections(data.prefs, enabledFeatures)) : visibleSections(data.prefs, enabledFeatures)).map((s) => {
-        if (!has[s]) return null;
-        if (s === "inbox") {
-          return (
+  const order = space ? sectionsFor(space, visibleSections(data.prefs, enabledFeatures)) : visibleSections(data.prefs, enabledFeatures);
+  // Tolaria's split: the page rows sit together at the top, and every group below
+  // gets its own band with a rule between them.
+  const topRows: ReactNode[] = [];
+  const bands: ReactNode[] = [];
+  for (const s of order) {
+    if (!has[s]) continue;
+    if (s === "inbox") {
+      topRows.push(
+        <Row
+          key={s}
+          href={inboxHref}
+          icon={INBOX_ICON}
+          label="Inbox"
+          count={reviewCount ? String(reviewCount) : null}
+          srCount=" to review"
+          active={inboxActive}
+          onClick={onInbox}
+        />,
+      );
+      continue;
+    }
+    if (s === "all_notes") {
+      topRows.push(
+        <Fragment key={s}>
+          <Row
+            icon={ICON.file}
+            label="All notes"
+            count={countLabel(noteCount)}
+            active={sameList(list, { kind: "all" })}
+            onClick={() => onList({ kind: "all" })}
+          />
+          {myNotes && (
             <Row
-              key={s}
-              href={inboxHref}
-              icon={INBOX_ICON}
-              label="Inbox"
-              count={reviewCount ? String(reviewCount) : null}
-              srCount=" to review"
-              active={inboxActive}
-              onClick={onInbox}
+              icon={ICON.lock}
+              label="My notes"
+              count={myNotes.count ? countLabel(myNotes.count) : null}
+              active={myNotes.active}
+              onClick={myNotes.onOpen}
             />
-          );
-        }
-        if (s === "all_notes") {
-          return (
-            <Fragment key={s}>
-              <Row
-                icon={ICON.file}
-                label="All notes"
-                count={countLabel(noteCount)}
-                active={sameList(list, { kind: "all" })}
-                onClick={() => onList({ kind: "all" })}
-              />
-              {myNotes && (
-                <Row
-                  icon={ICON.lock}
-                  label="My notes"
-                  count={myNotes.count ? countLabel(myNotes.count) : null}
-                  active={myNotes.active}
-                  onClick={myNotes.onOpen}
-                />
-              )}
-              {starred && starred.rows.length > 0 && (
-                <div className="web-sec web-sec-starred">
-                  <button
-                    type="button"
-                    className="web-sec-head"
-                    aria-expanded={!(collapsed.starred ?? false)}
-                    aria-controls="web-sec-starred"
-                    onClick={() => toggle("starred")}
-                  >
-                    <span className={`web-sec-caret${collapsed.starred ?? false ? "" : " is-open"}`}>{ICON.chevron}</span>
-                    Starred
-                  </button>
-                  {!(collapsed.starred ?? false) && (
-                    <div id="web-sec-starred" className="web-sec-body">
-                      {starred.rows.map((r) => (
-                        <Row
-                          key={r.docId}
-                          icon={<span className="web-sec-icon web-sec-star">{ICON.star}</span>}
-                          label={r.label}
-                          active={starred.activeDocId === r.docId}
-                          onClick={() => starred.onOpen(r.docId)}
-                        />
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </Fragment>
-          );
-        }
-        if (!COLLAPSIBLE.has(s)) return null;
-        const closed = isCollapsed(collapsed, s);
-        const id = `web-sec-${s}`;
-        return (
-          <div key={s} className="web-sec">
-            <button type="button" className="web-sec-head" aria-expanded={!closed} aria-controls={id} onClick={() => toggle(s)}>
+          )}
+        </Fragment>,
+      );
+      if (starred && starred.rows.length > 0) {
+        const closed = collapsed.starred ?? false;
+        bands.push(
+          <div key="starred" className="web-sec web-sec-starred">
+            <button
+              type="button"
+              className="web-sec-head"
+              aria-expanded={!closed}
+              aria-controls="web-sec-starred"
+              onClick={() => toggle("starred")}
+            >
               <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
-              {SECTION_LABEL[s]}
+              Starred
             </button>
             {!closed && (
-              <div id={id} className="web-sec-body">
-                {body(s)}
+              <div id="web-sec-starred" className="web-sec-body">
+                {starred.rows.map((r) => (
+                  <Row
+                    key={r.docId}
+                    icon={<span className="web-sec-icon web-sec-star">{ICON.star}</span>}
+                    label={r.label}
+                    active={starred.activeDocId === r.docId}
+                    onClick={() => starred.onOpen(r.docId)}
+                  />
+                ))}
               </div>
             )}
-          </div>
+          </div>,
         );
-      })}
+      }
+      continue;
+    }
+    if (!COLLAPSIBLE.has(s)) continue;
+    const closed = isCollapsed(collapsed, s);
+    const id = `web-sec-${s}`;
+    bands.push(
+      <div key={s} className="web-sec">
+        <button type="button" className="web-sec-head" aria-expanded={!closed} aria-controls={id} onClick={() => toggle(s)}>
+          <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
+          {SECTION_LABEL[s]}
+        </button>
+        {!closed && (
+          <div id={id} className="web-sec-body">
+            {body(s)}
+          </div>
+        )}
+      </div>,
+    );
+  }
+
+  return (
+    <nav className="web-sections" aria-label="Sidebar">
+      {(top || topRows.length > 0) && (
+        <div className="web-sec-top web-side-nav">
+          {top}
+          {topRows}
+        </div>
+      )}
+      {bands}
     </nav>
   );
 }

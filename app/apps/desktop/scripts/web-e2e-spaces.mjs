@@ -11,7 +11,7 @@
 // 3. Drives headless Chromium as the demo owner:
 //    - the switcher reads the vault and "Company space"; its menu shows three
 //      cards (the vault, HR, My notes) with counts, "Show 2 more teams", the
-//      admin's "Add a shared space…", and Sign out; Show more reveals IT and Sales;
+//      admin's "Add a shared space…", Settings and Sign out; Show more reveals IT and Sales;
 //    - the company sidebar has no Teams section, and every count is a pill;
 //    - picking HR scopes it: the switcher says "Team space · Demo Vault",
 //      the sidebar keeps Home, Inbox, All notes, Types and Folders only, each
@@ -184,6 +184,7 @@ try {
   const moreItem = menu.getByRole("menuitem", { name: /^Show \d+ more teams?$/ });
   check("Show N more teams", (await moreItem.count()) === 1, await text(moreItem));
   check("an admin is offered Add a shared space", (await menu.getByRole("menuitem", { name: /Add a shared space/ }).count()) === 1);
+  check("Settings sits in the menu above Sign out", (await menu.getByRole("menuitem", { name: "Settings", exact: true }).count()) === 1);
   await page.screenshot({ path: join(SHOTS, "spaces-B1-menu.png") });
   await moreItem.click();
   const all = await menu.locator(".web-space-card strong").allInnerTexts();
@@ -200,11 +201,11 @@ try {
   check("the list says HR · N pages", listLine === `HR · ${hrPages} pages`, listLine);
   const items = await page.locator(".web-list .web-list-item").count();
   check("the list holds HR's pages only", items === hrPages, String(items));
-  const rows = await page.locator(".web-sections > .web-side-nav-row .web-sec-label").allInnerTexts();
+  const rows = await page.locator(".web-sec-top > .web-side-nav-row .web-sec-label").allInnerTexts();
   check("the scoped sidebar keeps Inbox and All notes", JSON.stringify(rows) === JSON.stringify(["Inbox", "All notes"]) || JSON.stringify(rows) === JSON.stringify(["All notes"]), rows.join(" | "));
   const scopedHeads = await page.locator(".web-sections .web-sec-head").allInnerTexts();
   check("…and only Types and Folders as groups", scopedHeads.every((h) => /^(types|folders)$/i.test(h.trim())), scopedHeads.join(" | "));
-  check("no Settings row in a team space", (await page.locator(".web-side-nav").getByText("Settings", { exact: true }).count()) === 0);
+  check("no Settings row in the sidebar", (await page.locator(".web-sidebar").getByText("Settings", { exact: true }).count()) === 0);
   const allCount = await page.locator(".web-sections .web-side-nav-row.is-active .web-sec-count").innerText();
   check("All notes counts HR and is the active, filled pill", Number(allCount) === hrPages, allCount);
   // Open both groups so the shot shows them.
@@ -273,7 +274,7 @@ try {
   await page.locator(".web-sections .web-side-nav-row", { hasText: "All notes" }).click();
   await page.locator(".web-sections .web-side-nav-row.is-active", { hasText: "All notes" }).waitFor({ timeout: 15000 });
   const tones = await page.evaluate(() => {
-    const row = document.querySelector(".web-sections .web-side-nav-row.is-active");
+    const row = [...document.querySelectorAll(".web-sections .web-side-nav-row.is-active")].find((r) => r.textContent.includes("All notes"));
     const pill = row?.querySelector(".web-sec-count");
     // The accent as the browser resolves it, to compare the pill's fill against.
     const probe = document.createElement("span");

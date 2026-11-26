@@ -359,6 +359,7 @@ export function SidebarTop({
   spaces = null,
   onSwitchVault,
   onSignOut,
+  settings = null,
   onNewNote,
   newNoteBusy,
   onSearch,
@@ -370,6 +371,8 @@ export function SidebarTop({
   spaces?: SwitcherSpaces | null;
   onSwitchVault: (vault: WebVault) => void;
   onSignOut: () => void;
+  /** Settings live here and behind the name at the foot, never as a sidebar row. */
+  settings?: { label: string; onSelect: () => void } | null;
   onNewNote: () => void;
   newNoteBusy: boolean;
   onSearch: () => void;
@@ -408,6 +411,7 @@ export function SidebarTop({
             ]
           : []),
         "separator",
+        ...(settings ? [{ key: "settings", label: settings.label, onSelect: settings.onSelect }] : []),
         { key: "sign-out", label: "Sign out", onSelect: onSignOut },
       ]
     : [
@@ -420,6 +424,7 @@ export function SidebarTop({
           },
         })),
         "separator",
+        ...(settings ? [{ key: "settings", label: settings.label, onSelect: settings.onSelect }] : []),
         { key: "sign-out", label: "Sign out", onSelect: onSignOut },
       ];
   const name = current ? current.name : vault.name;
@@ -429,8 +434,8 @@ export function SidebarTop({
         <MenuButton
           label={
             current
-              ? `Space: ${name}. Switch space or sign out`
-              : `Workspace: ${vault.name}. Switch workspace or sign out`
+              ? `Space: ${name}. Switch space, settings or sign out`
+              : `Workspace: ${vault.name}. Switch workspace, settings or sign out`
           }
           className={`web-vault-switch${current ? " has-sub" : ""}`}
           align="start"
