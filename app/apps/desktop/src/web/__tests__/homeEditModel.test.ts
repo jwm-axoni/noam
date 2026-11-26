@@ -7,6 +7,7 @@ import {
   featuredSuggestions,
   moveFeatured,
   postFormEmpty,
+  postFormDirty,
   postFormFor,
   teamOfPath,
   deadLinkIds,
@@ -295,6 +296,16 @@ describe("News tab", () => {
     const c = homeToDraft(home);
     c.featured = moveFeatured(c, 0, 1).featured;
     expect(draftChanged(a, c)).toBe(true);
+  });
+  it("knows when the post box holds text the draft does not", () => {
+    const d = homeToDraft(home);
+    expect(d.news.length).toBeGreaterThan(0);
+    expect(postFormDirty(emptyPostForm(), d.news)).toBe(false);
+    expect(postFormDirty({ ...emptyPostForm(), title: "Draft" }, d.news)).toBe(true);
+    const open = postFormFor(d.news[0]);
+    expect(postFormDirty(open, d.news)).toBe(false);
+    expect(postFormDirty({ ...open, body: open.body + " more" }, d.news)).toBe(true);
+    expect(postFormDirty({ ...open, groupId: "other" }, d.news)).toBe(true);
   });
   it("marks a featured page and a post link to a deleted page, on their tabs", () => {
     const d = homeToDraft(home);

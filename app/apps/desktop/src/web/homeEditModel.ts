@@ -272,6 +272,23 @@ export function postFormEmpty(form: PostForm): boolean {
 }
 
 /**
+ * Whether the post box holds text the draft does not: a new post with anything typed, or an
+ * edited post that differs from its row. Opening another post must not throw that away.
+ */
+export function postFormDirty(form: PostForm, news: readonly NewsDraft[]): boolean {
+  if (!form.editing) return !postFormEmpty(form);
+  const row = news.find((n) => n.key === form.editing);
+  if (!row) return !postFormEmpty(form);
+  const saved = postFormFor(row);
+  return (
+    form.title !== saved.title || form.body !== saved.body || form.groupId !== saved.groupId || form.target !== saved.target
+  );
+}
+
+/** The refusal shown when Edit is pressed on another post while the box holds unsaved text. */
+export const POST_FORM_BUSY = "Add or discard the post you're writing first.";
+
+/**
  * Put the box's post into the draft: a new one goes on top (newest first),
  * an edited one stays where it is and keeps its id. Refused in plain words.
  */

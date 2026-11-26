@@ -212,6 +212,16 @@ try {
   await panel.getByLabel("Opens (optional)").fill("VPN setup on a new laptop");
   await panel.getByRole("button", { name: "Add post" }).click();
   check("Add post lists it, not saved yet", (await panel.locator(".web-home-edit-posts li", { hasText: "Office closed Friday" }).innerText()).includes("Not saved yet"));
+  // A half-written post is not thrown away by pressing Edit on another one.
+  const titleBox = panel.locator(".web-home-edit-post").getByLabel("Title", { exact: true });
+  await titleBox.fill("Half written");
+  await panel.getByRole("button", { name: "Edit Office closed Friday" }).click();
+  check(
+    "Edit on another post keeps a half-written one and says why",
+    (await titleBox.inputValue()) === "Half written" &&
+      (await panel.locator(".web-home-edit-post .web-home-edit-error").innerText()).includes("first"),
+  );
+  await panel.locator(".web-home-edit-post").getByRole("button", { name: "Discard" }).click();
   await page.waitForTimeout(150);
   await page.screenshot({ path: join(SHOTS, "home-edit-news.png") });
 

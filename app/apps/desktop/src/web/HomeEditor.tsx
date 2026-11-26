@@ -19,7 +19,9 @@ import {
   featuredSuggestions,
   moveFeatured,
   postFormEmpty,
+  postFormDirty,
   postFormFor,
+  POST_FORM_BUSY,
   type PostForm,
   EDIT_TABS,
   LIMITS,
@@ -504,8 +506,13 @@ export function HomeEditor({
                         className="web-home-edit-link-btn"
                         aria-label={`Edit ${n.title}`}
                         onClick={() => {
-                          setForm(postFormFor(n));
-                          setFormError(null);
+                          // The post already in the box keeps what was typed; another post waits
+                          // until the box is added or discarded, so nothing typed is lost.
+                          if (form.editing !== n.key) {
+                            if (postFormDirty(form, draft.news)) return setFormError(POST_FORM_BUSY);
+                            setForm(postFormFor(n));
+                            setFormError(null);
+                          }
                           panelRef.current?.querySelector<HTMLElement>(".web-home-edit-post input")?.focus();
                         }}
                       >
