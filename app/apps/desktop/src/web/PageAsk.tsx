@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
 import { AskMascot } from "./AskMascot";
-import { AskTurnView, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { AskTurnView, SelectionQuote, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
 import { threadBusy, threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
 import type { LiveEditHandle } from "./LiveNote";
@@ -28,6 +28,14 @@ import {
   pageActionRequest,
   type PageAction,
 } from "./pageAskModel";
+import {
+  SELECTION_ASK_PLACEHOLDER,
+  SELECTION_TOO_LONG_MESSAGE,
+  selectionChipRequest,
+  selectionChips,
+  selectionTooLong,
+  selectionTypedRequest,
+} from "./selectionAskModel";
 import type { WebTreeNote } from "./tree";
 
 /** Below this the card is a bottom sheet (web.css). */
@@ -58,6 +66,7 @@ const ACTION_ICON: Record<PageAction["icon"], ReactNode> = {
 
 const PLATFORM = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent || "";
 
+
 export function PageAsk({
   open,
   onOpenChange,
@@ -73,6 +82,8 @@ export function PageAsk({
   asks,
   edits,
   readsSettled,
+  quote = null,
+  onUnpin,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -96,6 +107,13 @@ export function PageAsk({
    * a visit's first open, so asking earlier would diff against an older read.
    */
   readsSettled: () => Promise<void>;
+  /**
+   * Text selected on the page (Ask in the phone's selection bar): pinned as a
+   * quote above the box, every ask from here sends it as `selection`, and the
+   * selection's quick edits stand in for the page actions.
+   */
+  quote?: string | null;
+  onUnpin?: () => void;
 }) {
   const st = status && status.orgId === orgId ? status : null;
   const blocked = st?.failed ? "Couldn't check whether Ask is set up. Reload to try again." : st?.value ? statusMessage(st.value) : null;
@@ -163,10 +181,15 @@ export function PageAsk({
     if (open) endRef.current?.scrollIntoView?.({ block: "end" });
   }, [open, turns.length, turns[turns.length - 1]?.state]);
 
+  const handle = editHandle.current;
+  const editable = !!handle && handle.docId === docId && handle.editable();
+  const pinned = quote && quote.trim() ? quote : null;
+  const pinnedTooLong = !!pinned && selectionTooLong(pinned);
   const send = (e?: FormEvent) => {
     e?.preventDefault();
-    if (!ready || busy || !question.trim()) return;
-    if (asks.send(key, { orgId, vaultId, docId, question })) setQuestion("");
+    if (!ready || busy || !question.trim() || pinnedTooLong) return;
+    const req = pinned ? { ...selectionTypedRequest(question, pinned) } : { question };
+    if (asks.send(key, { orgId, vaultId, docId, ...req }) !== null) setQuestion("");
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -241,7 +264,7 @@ export function PageAsk({
                   {blocked}
                 </p>
               )}
-              {ready && (
+              {ready && !pinned && (
                 <ul className="web-page-ask-actions" aria-label="Page actions">
                   {PAGE_ACTIONS.map((a) => (
                     <li key={a.id}>
@@ -266,17 +289,44 @@ export function PageAsk({
                   onOpenNote={onOpenNote}
                   onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
                   onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
+                  canApply={editable}
                 />
               ))}
               <div ref={endRef} />
+            </div>
+          )}
+          {pinned && (
+            <div className="web-page-ask-pinned">
+              <SelectionQuote text={pinned} onRemove={onUnpin} />
+              {pinnedTooLong && (
+                <p className="web-page-ask-note" role="status">
+                  {SELECTION_TOO_LONG_MESSAGE}
+                </p>
+              )}
+              {ready && !pinnedTooLong && (
+                <div className="sel-ask-chips" role="group" aria-label="Quick edits">
+                  {selectionChips(editable).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="sel-ask-chip"
+                      data-chip={c.id}
+                      disabled={busy}
+                      onClick={() => asks.send(key, { orgId, vaultId, docId, ...selectionChipRequest(c.id, pageName, pinned) })}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           <form className="web-ask-compose web-page-ask-compose" onSubmit={send}>
             <textarea
               ref={inputRef}
               className="web-ask-input"
-              aria-label="Ask anything about this page"
-              placeholder={PAGE_ASK_PLACEHOLDER}
+              aria-label={pinned ? "Ask about the selection" : "Ask anything about this page"}
+              placeholder={pinned ? SELECTION_ASK_PLACEHOLDER : PAGE_ASK_PLACEHOLDER}
               value={question}
               maxLength={ASK_MAX_QUESTION_CHARS}
               rows={1}

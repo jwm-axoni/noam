@@ -1,6 +1,7 @@
 // What every Ask surface on a note shares: the rail's Ask panel
 // (`AskPanel.tsx`) and the floating "Ask about this page" card
-// (`PageAsk.tsx`). One status read per org, one conversation per (vault,
+// (`PageAsk.tsx`), and the box under a selection (`SelectionAsk.tsx`). One
+// status read per org, one conversation per (vault,
 // page) held for the whole signed-in app (so the card and the panel continue
 // each other), one way to send, one way to Apply, and the same drawing of a
 // turn: the answer's text, the other pages it read as chips, and the
@@ -19,9 +20,11 @@ import {
   planAskEdits,
   suggestionDiff,
   withheldMessage,
+  type AskCitation,
   type AskStatus,
   type AskTurn,
 } from "./askModel";
+import { READ_ONLY_MESSAGE, quoteLabel } from "./selectionAskModel";
 import { askThreadsReducer, threadBusy, type AskThreads } from "./askThreads";
 import type { LiveEditHandle } from "./LiveNote";
 import { ICON } from "./WebChrome";
@@ -56,12 +59,14 @@ export interface AskSendInput {
   /** The question bubble's text instead of `question` (a page action). */
   label?: string;
   since?: "last_read";
+  /** Text from the open note the question is about (`selection`), shown as the turn's quote. */
+  selection?: string;
 }
 
 export interface AskThreadsApi {
   threads: AskThreads;
-  /** Ask in thread `key`, with its earlier answered turns as history. False when one is in flight there. */
-  send: (key: string, input: AskSendInput) => boolean;
+  /** Ask in thread `key`, with its earlier answered turns as history. The new turn's id, or null when one is in flight there. */
+  send: (key: string, input: AskSendInput) => number | null;
   patch: (key: string, id: number, patch: Partial<AskTurn>) => void;
   clear: (key: string) => void;
 }
@@ -77,15 +82,21 @@ export function useAskThreads(api: ApiClient): AskThreadsApi {
     (key: string, input: AskSendInput) => {
       const q = input.question.trim();
       const turns = latest.current[key] ?? [];
-      if (!q || threadBusy(turns)) return false;
+      if (!q || threadBusy(turns)) return null;
       const id = nextId.current++;
       const history = historyFor(turns);
-      dispatch({ type: "start", key, turn: { id, question: q, ...(input.label ? { label: input.label } : {}), state: "asking" } });
+      const selection = input.selection && input.docId ? input.selection : undefined;
+      dispatch({
+        type: "start",
+        key,
+        turn: { id, question: q, ...(input.label ? { label: input.label } : {}), ...(selection ? { quote: selection } : {}), state: "asking" },
+      });
       api
         .ask(input.orgId, {
           question: q,
           vaultId: input.vaultId,
           ...(input.docId ? { docId: input.docId } : {}),
+          ...(selection ? { selection } : {}),
           ...(history.length ? { history } : {}),
           ...(input.since && input.docId ? { since: input.since } : {}),
         })
@@ -97,7 +108,7 @@ export function useAskThreads(api: ApiClient): AskThreadsApi {
             patch(key, id, { state: "failed", error: askErrorMessage(status, body?.error, body?.reason) });
           },
         );
-      return true;
+      return id;
     },
     [api, patch],
   );
@@ -146,6 +157,7 @@ export function AskTurnView({
   onOpenNote,
   onApply,
   onReject,
+  canApply = true,
 }: {
   turn: AskTurn;
   /** The open page: chips list only the OTHER pages the answer read. */
@@ -154,12 +166,15 @@ export function AskTurnView({
   onOpenNote: (docId: string) => void;
   onApply: () => void;
   onReject: () => void;
+  /** False on a note this person can't edit: suggestions are shown, never offered to apply. */
+  canApply?: boolean;
 }) {
   const t = turn;
   const others = t.reply ? t.reply.citations.filter((c) => c.docId !== docId) : [];
   const withheld = t.reply ? withheldMessage(t.reply.suggestionsWithheld) : null;
   return (
     <div className="web-ask-turn">
+      {t.quote && <SelectionQuote text={t.quote} />}
       <p className="web-ask-question">{t.label ?? t.question}</p>
       <div className="web-ask-reply">
         <p className="web-ask-who">
@@ -175,29 +190,57 @@ export function AskTurnView({
         {t.state === "answered" && t.reply && (
           <>
             <AnswerText text={t.reply.answer} onOpen={onOpenLink} />
-            {others.length > 0 && (
-              <p className="web-ask-cited">
-                <span className="muted">Also looked at</span>
-                {others.map((c) => (
-                  <button
-                    key={c.docId}
-                    type="button"
-                    className="web-ask-chip"
-                    title={c.approved ? "Approved version" : undefined}
-                    onClick={() => onOpenNote(c.docId)}
-                  >
-                    {c.approved && ICON.shield}
-                    {c.title}
-                  </button>
-                ))}
-              </p>
-            )}
+            <CitedChips label="Also looked at" citations={others} onOpenNote={onOpenNote} />
             {withheld && <p className="muted web-ask-note">{withheld}</p>}
-            {(t.reply.suggestions?.length ?? 0) > 0 && <Changes turn={t} onApply={onApply} onReject={onReject} />}
+            {(t.reply.suggestions?.length ?? 0) > 0 && <Changes turn={t} onApply={onApply} onReject={onReject} canApply={canApply} />}
           </>
         )}
       </div>
     </div>
+  );
+}
+
+/** The selected text a turn is about, as a quote (one line, cut, the whole text on hover). */
+export function SelectionQuote({ text, onRemove }: { text: string; onRemove?: () => void }) {
+  return (
+    <div className="web-ask-quote" title={text}>
+      <span className="web-ask-quote-text">“{quoteLabel(text)}”</span>
+      {onRemove && (
+        <button type="button" className="web-ask-quote-x" aria-label="Remove the selection" onClick={onRemove}>
+          ×
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The other pages an answer read, as chips (a shield on an approved one). Nothing when there are none. */
+export function CitedChips({
+  label,
+  citations,
+  onOpenNote,
+}: {
+  label: string;
+  citations: readonly AskCitation[];
+  onOpenNote: (docId: string) => void;
+}) {
+  if (citations.length === 0) return null;
+  return (
+    <p className="web-ask-cited">
+      <span className="muted">{label}</span>
+      {citations.map((c) => (
+        <button
+          key={c.docId}
+          type="button"
+          className="web-ask-chip"
+          title={c.approved ? "Approved version" : undefined}
+          onClick={() => onOpenNote(c.docId)}
+        >
+          {c.approved && ICON.shield}
+          {c.title}
+        </button>
+      ))}
+    </p>
   );
 }
 
@@ -225,9 +268,19 @@ const CHANGES_LABEL: Record<NonNullable<AskTurn["changes"]>, string> = {
   failed: "Not applied",
 };
 
-function Changes({ turn, onApply, onReject }: { turn: AskTurn; onApply: () => void; onReject: () => void }) {
+function Changes({
+  turn,
+  onApply,
+  onReject,
+  canApply,
+}: {
+  turn: AskTurn;
+  onApply: () => void;
+  onReject: () => void;
+  canApply: boolean;
+}) {
   const list = turn.reply?.suggestions ?? [];
-  const done = turn.changes === "applied" || turn.changes === "rejected";
+  const done = turn.changes === "applied" || turn.changes === "rejected" || !canApply;
   return (
     <section className="web-ask-changes" aria-label="Suggested changes">
       <header className="web-ask-changes-head">
@@ -258,6 +311,7 @@ function Changes({ turn, onApply, onReject }: { turn: AskTurn; onApply: () => vo
           {turn.error}
         </p>
       )}
+      {!canApply && !turn.changes && <p className="muted web-ask-note web-ask-changes-note">{READ_ONLY_MESSAGE}</p>}
       {!done && (
         <div className="web-ask-change-actions">
           <button type="button" className="web-ask-apply" onClick={onApply}>
