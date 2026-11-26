@@ -174,6 +174,7 @@ describe("ApiClient against a mocked fetch", () => {
       google: true,
       passwordReset: false,
       invitationEmail: false,
+      oidc: null,
     });
   });
 
@@ -184,6 +185,7 @@ describe("ApiClient against a mocked fetch", () => {
         google: false,
         passwordReset: true,
         invitationEmail: true,
+        oidc: { id: "oidc", name: "Company sign-in", startUrl: "/api/auth/sso/oidc/start" },
       },
     }));
     const api = new ApiClient({ baseUrl: "http://localhost:3010", fetchImpl: impl });
@@ -192,6 +194,7 @@ describe("ApiClient against a mocked fetch", () => {
       google: false,
       passwordReset: true,
       invitationEmail: true,
+      oidc: { id: "oidc", name: "Company sign-in" },
     });
   });
 

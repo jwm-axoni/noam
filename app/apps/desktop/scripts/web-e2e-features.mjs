@@ -156,6 +156,9 @@ try {
   const settingsLink = page.locator(".web-side-nav").getByRole("link", { name: "Settings" });
   await settingsLink.waitFor({ timeout: 15000 });
   await settingsLink.click();
+  // Settings lands on General, the first Vault settings row.
+  await page.waitForURL(`${ORIGIN}/v/sample-org/settings/general`);
+  await page.locator(".web-settings-nav").getByRole("link", { name: "Features" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/settings/features`);
   await page.getByRole("heading", { name: "Features", level: 1 }).waitFor({ timeout: 15000 });
   await page.locator(".web-features-card").first().waitFor();

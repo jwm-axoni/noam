@@ -4,6 +4,7 @@ import {
   decideEntry,
   decideLanding,
   settingsHref,
+  VAULT_SETTINGS_ROWS,
   findVault,
   joinErrorText,
   joinedVaultHref,
@@ -133,7 +134,25 @@ describe("decideLanding", () => {
   });
 
   it("opens a vault's settings tabs", () => {
-    expect(parseRoute("/v/team-handbook/settings")).toEqual({ kind: "settings", vault: "team-handbook", tab: "features" });
+    expect(parseRoute("/v/team-handbook/settings")).toEqual({ kind: "settings", vault: "team-handbook", tab: "general" });
+    for (const tab of ["general", "members", "groups"] as const) {
+      expect(parseRoute(`/v/team-handbook/settings/${tab}`)).toEqual({ kind: "settings", vault: "team-handbook", tab });
+    }
+    expect(parseRoute("/v/team-handbook/settings/groups/g%201")).toEqual({
+      kind: "settings",
+      vault: "team-handbook",
+      tab: "groups",
+      groupId: "g 1",
+    });
+    expect(parseRoute("/v/team-handbook/settings/members/x")).toEqual({ kind: "unknown" });
+    expect(settingsHref("team-handbook", "groups", "g 1")).toBe("/v/team-handbook/settings/groups/g%201");
+    expect(settingsHref("team-handbook", "members", "g 1")).toBe("/v/team-handbook/settings/members");
+    expect(decideLanding(parseRoute("/v/team-handbook/settings/groups/g1"), vaults, null)).toEqual({
+      action: "settings",
+      vault: handbook,
+      tab: "groups",
+      groupId: "g1",
+    });
     expect(parseRoute("/v/team-handbook/settings/features")).toEqual({ kind: "settings", vault: "team-handbook", tab: "features" });
     expect(parseRoute("/v/team-handbook/settings/governance")).toEqual({ kind: "settings", vault: "team-handbook", tab: "governance" });
     expect(settingsHref("team-handbook", "governance")).toBe("/v/team-handbook/settings/governance");
@@ -142,12 +161,15 @@ describe("decideLanding", () => {
       action: "settings",
       vault: handbook,
       tab: "features",
+      groupId: null,
     });
     expect(decideEntry(parseRoute("/v/a/settings/features"), false, "/v/a/settings/features")).toEqual({
       action: "redirect",
       to: "/sign-in?next=%2Fv%2Fa%2Fsettings%2Ffeatures",
     });
-    expect(settingsHref("team handbook")).toBe("/v/team%20handbook/settings/features");
+    expect(settingsHref("team handbook")).toBe("/v/team%20handbook/settings/general");
+    // Only pages that exist get a row: the mockup's order, no dead links.
+    expect(VAULT_SETTINGS_ROWS.map((r) => r.label)).toEqual(["General", "Members", "Groups & departments", "Governance", "Features"]);
   });
 
   it("reports an account with no vaults", () => {

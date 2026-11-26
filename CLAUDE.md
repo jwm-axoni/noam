@@ -334,7 +334,7 @@ link to another vault or to a note this admin cannot open survives a save. The p
 A Home nobody has set up still shows a welcome banner (with "Set up Home" for owners/admins), and the
 demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
-five teams with folder grants (one view-only), backdated edits and approvals plus a governance policy
+five teams with folder grants (one view-only), four identity-provider departments (one steward, a SCIM token, a pending invitation, sign-ins spread over weeks), backdated edits and approvals plus a governance policy
 and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources and the owner's My notes, so
 every web screen has data on the preview. Bulk notes are spread over the past two months so What's
 new leads with that recent work.
@@ -347,6 +347,22 @@ the members, and every change is one `PUT …/features` of the sections it touch
 screen; Preview as reads `GET …/features/preview`. Features are what people SEE, never what they can open.
 Every decision is in the pure `featuresModel.ts`. Browser proof: `scripts/web-e2e-features.mjs` (review seed +
 a member in a department).
+**Vault settings, option A** (picked: one page per item, mockups + parity list in `docs/design/settings-admin/`):
+the nav is `routes.ts VAULT_SETTINGS_ROWS` in the mockup's order, and a row whose page is not built yet
+(Managed spaces, Service identities, Egress allowlist, Billing) gets NO row, never a dead link; `/settings`
+lands on General. **General** (`GeneralPage.tsx`): name and icon read-only (nothing stores them), the
+whole-vault mode through `GET/PUT …/team-access` — any change that would clear item settings or group
+grants is confirmed with exact counts first and then sent with `clearGroupGrants` — the server's sign-in
+methods read-only (`/api/auth-methods` + `…/scim-tokens`), and Delete (owner, name typed). **Members**
+(`MembersPage.tsx`): Better Auth invite/list/cancel plus `/api/invitations/:id/send` (else a copyable
+link), the join code (set-active, then `GET /api/orgs/join-code`), role and removal through
+`/api/orgs/:orgId/members/:userId` under the server's rules, department from the groups list, last active
+from `…/activity`'s sessions. **Groups & departments** (`GroupsPage.tsx`, `/settings/groups[/:id]`;
+below 700 px the list and the open group are two steps): membership read-only (it comes from SCIM),
+"Has access to" from `team-access` group rows named by `access-tree`, stewards through
+`PUT …/groups/:id/stewards`. Every decision is in the pure `generalModel.ts` / `membersModel.ts` /
+`groupsModel.ts`. Browser proof: `scripts/web-e2e-settings-admin.mjs` (review seed + members, a
+department, a group, a SCIM token).
 **Vault settings → Governance** (`/v/:vault/settings/governance`, picked option A: one full page) is the second
 settings row. It reads `GET /api/orgs/:orgId/governance`, the groups, every vault's folders and
 `GET …/managed-folders`, and every edit (interval table, stale criteria, feed recipients, the never-approved flag,
@@ -367,7 +383,7 @@ send none, the server keeps an admin's list); server refusals show inline in its
 an In review pill/chip and a rule line ("HR · Approval steps"). Every decision is in the pure
 `verificationModel.ts`. Browser proof: `scripts/web-e2e-verify.mjs` (review + sidebar seeds, a group, a member).
 **Your settings** (`/v/:vault/settings/me`, picked option B: one full page, for everyone) is opened by the
-person's name at the foot of the sidebar and by the Settings row (which sends owners/admins to Features
+person's name at the foot of the sidebar and by the Settings row (which sends owners/admins to General
 and everyone else here; a non-admin on a Vault settings URL is redirected here). Profile saves the name
 through Better Auth `update-user` (email read-only; the participant colour is derived server-side and
 not settable). Appearance is the device-local `lib/theme.ts` mode (Light / Dark / Match my system).

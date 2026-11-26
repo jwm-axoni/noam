@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactElement, type ReactNode } from "react";
 import { ApiClient, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
@@ -37,9 +37,11 @@ import {
   reviewHref,
   factoryHref,
   settingsHref,
+  VAULT_SETTINGS_ROWS,
   vaultHref,
   vaultKey,
   writeLastLocation,
+  type SettingsTab,
   type WebRoute,
   type WebVault,
 } from "./routes";
@@ -63,6 +65,9 @@ import { isAdminRole } from "./featuresModel";
 import { FactoryReviewPage, FactorySidebar, useFactoryData } from "./FactoryReview";
 import { defaultRequest } from "./factoryReviewModel";
 import { MySettingsPage } from "./MySettingsPage";
+import { GeneralPage } from "./GeneralPage";
+import { MembersPage } from "./MembersPage";
+import { GroupsPage } from "./GroupsPage";
 import { MoveToTeamDialog } from "./MoveToTeam";
 import { ExportDialog } from "./ExportDialog";
 import { parentFolder } from "./exportModel";
@@ -172,6 +177,16 @@ export function WebApp() {
 }
 
 const NO_PARTICIPANTS: Participant[] = [];
+
+/** The Vault settings rows' icons, as the picked mockup draws them. */
+const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
+  me: ICON.person,
+  general: ICON.gear,
+  members: ICON.users,
+  groups: ICON.grid,
+  governance: ICON.shield,
+  features: ICON.sliders,
+};
 
 type Landing =
   | { status: "loading" }
@@ -523,12 +538,13 @@ function WebWorkspace({
   }, [open, showReview, openVaultId, navigate]);
 
   // Settings' URL names its vault and tab the way links do.
-  const settingsTab = decision?.action === "settings" ? decision.tab : "features";
+  const settingsTab = decision?.action === "settings" ? decision.tab : "general";
+  const settingsGroupId = decision?.action === "settings" ? decision.groupId : null;
   useEffect(() => {
     if (!open || !showSettings || open.vault.id !== openVaultId) return;
-    const canonical = settingsHref(vaultKey(open.vault), settingsTab);
+    const canonical = settingsHref(vaultKey(open.vault), settingsTab, settingsGroupId);
     if (window.location.pathname !== canonical) navigate(canonical, true);
-  }, [open, showSettings, settingsTab, openVaultId, navigate]);
+  }, [open, showSettings, settingsTab, settingsGroupId, openVaultId, navigate]);
   // Vault settings are for owners and admins; anyone else on `/settings` gets their own.
   const notAdmin = myRole !== null && myRole.orgId === orgId && myRole.role !== "unknown" && !isAdminRole(myRole.role);
   useEffect(() => {
@@ -760,10 +776,7 @@ function WebWorkspace({
                 <span>Profile and appearance</span>
               </a>
               {isVaultAdmin && <div className="web-side-label">Vault settings</div>}
-              {isVaultAdmin && ([
-                ["features", "Features", ICON.sliders],
-                ["governance", "Governance", ICON.shield],
-              ] as const).map(([tab, label, icon]) => (
+              {isVaultAdmin && VAULT_SETTINGS_ROWS.map(({ tab, label }) => (
                 <a
                   key={tab}
                   href={settingsHref(vaultKey(vault), tab)}
@@ -776,7 +789,7 @@ function WebWorkspace({
                     navigate(settingsHref(vaultKey(vault), tab));
                   }}
                 >
-                  {icon}
+                  {SETTINGS_ICON[tab]}
                   <span>{label}</span>
                 </a>
               ))}
@@ -799,13 +812,13 @@ function WebWorkspace({
               <span>Home</span>
             </a>
             <a
-              href={settingsHref(vaultKey(vault), notAdmin ? "me" : "features")}
+              href={settingsHref(vaultKey(vault), notAdmin ? "me" : "general")}
               className="web-side-nav-row"
               onClick={(e) => {
                 if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                 e.preventDefault();
                 setSheetOpen(false);
-                navigate(settingsHref(vaultKey(vault), notAdmin ? "me" : "features"));
+                navigate(settingsHref(vaultKey(vault), notAdmin ? "me" : "general"));
               }}
             >
               {ICON.sliders}
@@ -882,9 +895,10 @@ function WebWorkspace({
                     : showSettings
                     ? settingsTab === "me"
                       ? { label: "Your settings", icon: ICON.person }
-                      : settingsTab === "governance"
-                        ? { label: "Governance", icon: ICON.shield }
-                        : { label: "Features", icon: ICON.sliders }
+                      : {
+                          label: VAULT_SETTINGS_ROWS.find((r) => r.tab === settingsTab)?.label ?? "Settings",
+                          icon: SETTINGS_ICON[settingsTab],
+                        }
                     : null
             }
             onOpenSidebar={() => setSheetOpen(true)}
@@ -911,7 +925,37 @@ function WebWorkspace({
               />
             ) : showSettings ? (
               isVaultAdmin ? (
-                settingsTab === "governance" ? (
+                settingsTab === "general" ? (
+                  <GeneralPage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    vaultName={vault.name}
+                    isOwner={myRole?.role === "owner"}
+                    onOpenGroups={() => navigate(settingsHref(vaultKey(vault), "groups"))}
+                    onDeleted={() => {
+                      window.location.assign("/");
+                    }}
+                  />
+                ) : settingsTab === "members" ? (
+                  <MembersPage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    vaultName={vault.name}
+                    selfId={userId}
+                    callerRole={myRole?.role ?? "member"}
+                  />
+                ) : settingsTab === "groups" ? (
+                  <GroupsPage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)}
+                    routeGroupId={settingsGroupId}
+                    onOpenGroup={(id) => navigate(settingsHref(vaultKey(vault), "groups", id))}
+                  />
+                ) : settingsTab === "governance" ? (
                   <GovernancePage
                     key={vault.organizationId}
                     api={api}

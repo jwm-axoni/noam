@@ -60,4 +60,8 @@ export interface OrgGroup {
   name: string;
   kind: "group" | "department";
   members: string[];
+  /** The SCIM `externalId` when the identity provider made it, else null. */
+  externalId?: string | null;
+  /** A department's stewards (user ids); always empty for a group. */
+  stewards?: string[];
 }
