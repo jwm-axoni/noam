@@ -120,6 +120,30 @@ export function attributeChanges(published: string, snapshots: readonly Snapshot
     current = out;
   }
 
+  // A published word someone replaced and a later save put back is not a
+  // change: it came back as an addition (`origin: null`) while the original
+  // still counts as removed. Re-anchor such words to the published word the
+  // final text lines up with, when no kept word holds that place already.
+  // Reconstruction stays exact either way: an anchor out of order is drawn as
+  // the addition and removal it was.
+  if (snapshots.length > 1) {
+    const kept = new Set(current.map((c) => c.origin).filter((o): o is number => o !== null));
+    const steps = diffTokens(
+      base,
+      current.map((c) => c.tok),
+    );
+    for (const st of steps) {
+      if (st.t !== "=") continue;
+      const c = current[st.b];
+      // Only a real word that a save removed: whitespace lines up everywhere.
+      if (c.origin === null && !kept.has(st.a) && removedBy.has(st.a) && /\S/.test(c.tok)) {
+        current[st.b] = { tok: c.tok, origin: st.a, by: null, at: null };
+        kept.add(st.a);
+        removedBy.delete(st.a);
+      }
+    }
+  }
+
   // Read the result off: published words kept are "=", those not kept are "-"
   // (credited to who removed them), everything else is "+".
   const ops: ChangeOp[] = [];
@@ -157,19 +181,36 @@ function sameBy(a: Person | null, b: Person | null): boolean {
   return (a?.id ?? null) === (b?.id ?? null);
 }
 
-/** How many separate changes a reviewer sees: runs of +/- between kept text. */
+/**
+ * Does kept text between two edits leave them ONE change? Only when it is at
+ * most two words on the same line ("2 working days" -> "1 working day" is one
+ * change, not two). A line break always splits. The web's `kbModel.ts
+ * joinsChanges` is the same rule: the switch's count, the avatars and the
+ * "Changes since published" cards must agree.
+ */
+export function joinsChanges(kept: string): boolean {
+  if (kept.length === 0) return true;
+  if (kept.includes("\n") || kept.length > 24) return false;
+  return kept.trim().split(/\s+/).filter(Boolean).length <= 2;
+}
+
+/** How many separate changes a reviewer sees: one person's edits, split by more than `joinsChanges` keeps. */
 export function countChanges(ops: readonly ChangeOp[]): number {
   let n = 0;
-  let inChange = false;
+  let open: { by: Person | null } | null = null;
+  let kept = "";
   for (const op of ops) {
     if (op.t === "=") {
-      // Whitespace alone between two edits does not split them.
-      if (inChange && /^\s*$/.test(op.text) && op.text.length > 0) continue;
-      inChange = false;
-    } else if (!inChange) {
-      n++;
-      inChange = true;
+      if (open) {
+        kept += op.text;
+        if (!joinsChanges(kept)) open = null;
+      }
+      continue;
     }
+    if (!/\S/.test(op.text) && !open) continue;
+    if (!open || !sameBy(open.by, op.by)) n++;
+    open = { by: op.by };
+    kept = "";
   }
   return n;
 }
