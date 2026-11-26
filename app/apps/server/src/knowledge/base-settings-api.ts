@@ -161,7 +161,7 @@ export async function applyKbSettings(
   // A rule for a kind of page swaps in the knowledge base's reviewers for
   // that type's (a workspace type rule may name other verifiers, who read the
   // live draft), so a change to which types have a rule counts too.
-  const ruledTypes = (s: KbSettings) => s.typeRules.map((r) => r.type).sort().join("|");
+  const ruledTypes = (s: KbSettings) => JSON.stringify(s.typeRules.map((r) => r.type).sort());
   const writersChanged =
     replaced.draftWriters !== next.draftWriters ||
     !sameReviewers(replaced.reviewers, next.reviewers) ||
