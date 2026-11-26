@@ -305,4 +305,72 @@ describe("comments over MCP", () => {
     expect(http.body.threads[0].comments[1]).toMatchObject({ via: "mcp", author: { kind: "human", userId: f.viewer.userId } });
     expect(http.body.threads[0].resolved.by.name).toBe("Editor");
   });
+
+  it("freshness governance applies as to read_note: hidden refuses, approved_text_flag withholds live quotes", async () => {
+    const f = await fixture();
+    const { body } = await req(f.editor, "POST", `/notes/${f.doc}/comments`, { anchor: anchor("$500"), body: "?" });
+    expect(body.threads).toHaveLength(1);
+    const { token } = await createMcpToken({ userId: f.editor.userId, organizationId: f.org }, "e");
+    const stale = async (mode: string) => {
+      await pool.query(
+        `INSERT INTO governance_policies (org_id, ai_stale_mode) VALUES ($1, $2)
+         ON CONFLICT (org_id) DO UPDATE SET ai_stale_mode = EXCLUDED.ai_stale_mode`,
+        [f.org, mode],
+      );
+      await pool.query(
+        `INSERT INTO note_freshness (doc_id, org_id, vault_id, state, reasons) VALUES ($1, $2, $3, 'stale', '{no_edit}')
+         ON CONFLICT (doc_id) DO NOTHING`,
+        [f.doc, f.org, f.vault],
+      );
+    };
+
+    await stale("hidden");
+    expect((await call(token, "read_note", { docId: f.doc })).text).toContain("stale_hidden");
+    for (const [tool, args] of [
+      ["list_comments", { docId: f.doc }],
+      ["add_comment", { docId: f.doc, body: "x", quote: "$500" }],
+      ["add_comment", { docId: f.doc, body: "x" }],
+      ["reply_comment", { threadId: body.threads[0].id, body: "x" }],
+    ] as const) {
+      const r = await call(token, tool, args);
+      expect(r.isError, tool).toBe(true);
+      expect(r.text, tool).toContain("stale_hidden");
+    }
+
+    await stale("approved_text_flag");
+    const listed = await call(token, "list_comments", { docId: f.doc });
+    expect(listed.isError).toBe(false);
+    // The quote is an excerpt of the live text, which read_note withholds here.
+    expect(listed.data.threads[0]).toMatchObject({ quote: null, quoteWithheld: true });
+    const quoted = await call(token, "add_comment", { docId: f.doc, body: "x", quote: "$500" });
+    expect(quoted.isError).toBe(true);
+    expect(quoted.text).toContain("quote_withheld");
+    expect((await call(token, "add_comment", { docId: f.doc, body: "Whole page." })).isError).toBe(false);
+    // The web is not an AI read: people still see the quote.
+    const http = await req(f.editor, "GET", `/notes/${f.doc}/comments`);
+    expect(http.body.threads.map((t: any) => t.anchor.quote).sort()).toEqual(["$500", null].sort());
+  });
+
+  it("an agent's thread is not its minter's to resolve on the web", async () => {
+    const f = await fixture();
+    // The viewer reads the note (view only) and mints an agent token.
+    const agent = await seedAgentParticipant(f.org, "Helper", f.viewer.userId);
+    const { token } = await createAgentToken({
+      organizationId: f.org,
+      mintedBy: f.viewer.userId,
+      participantId: agent,
+      name: "helper",
+      scopes: [{ resourceType: "file", resourceId: f.doc, permission: "view" }],
+    });
+    const added = await call(token, "add_comment", { docId: f.doc, body: "From the agent." });
+    expect(added.isError, added.text).toBe(false);
+    const list = await req(f.viewer, "GET", `/notes/${f.doc}/comments`);
+    expect(list.body.threads[0]).toMatchObject({ createdByAgent: true, canResolve: false });
+    const refused = await req(f.viewer, "POST", `/comments/threads/${added.data.threadId}/resolve`, { resolved: true });
+    expect(refused.status).toBe(403);
+    // The viewer's own thread is theirs to resolve.
+    const own = await req(f.viewer, "POST", `/notes/${f.doc}/comments`, { anchor: anchor("$500"), body: "Mine." });
+    const mine = own.body.threads.find((t: any) => t.comments[0].body === "Mine.");
+    expect(mine).toMatchObject({ createdByAgent: false, canResolve: true });
+  });
 });

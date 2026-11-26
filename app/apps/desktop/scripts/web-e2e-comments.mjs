@@ -261,6 +261,25 @@ try {
   const replied = await one(`SELECT body, mentions FROM comments WHERE thread_id = $1 ORDER BY created_at DESC LIMIT 1`, [made.id]);
   check("the reply is stored with the mention's user id", replied.body === "Calendar days. @Marcus Reed can you confirm?" && JSON.stringify(replied.mentions) === JSON.stringify([marcus.id]), JSON.stringify(replied));
 
+  // ── Editing keeps the mention ────────────────────────────────────────────
+  const myReply = panel.locator(".web-cmt-card.is-active .web-cmt", { hasText: "can you confirm?" });
+  await myReply.getByRole("button", { name: "Comment actions" }).click();
+  await page.getByRole("menuitem", { name: "Edit" }).click();
+  const editBox = myReply.locator("textarea");
+  await editBox.waitFor();
+  await editBox.press("End");
+  await page.keyboard.type(" Thanks.");
+  await myReply.getByRole("button", { name: "Save" }).click();
+  await editBox.waitFor({ state: "detached" });
+  let edited;
+  for (let i = 0; i < 50; i++) {
+    edited = await one(`SELECT body, mentions, edited_at FROM comments WHERE thread_id = $1 ORDER BY created_at DESC LIMIT 1`, [made.id]);
+    if (edited.edited_at !== null) break;
+    await page.waitForTimeout(100);
+  }
+  check("the edited text shows", (await myReply.innerText()).includes("Thanks.") || (await panel.locator(".web-cmt", { hasText: "Thanks." }).count()) > 0);
+  check("an edit keeps the stored mention", edited.body.endsWith("Thanks.") && edited.edited_at !== null && JSON.stringify(edited.mentions) === JSON.stringify([marcus.id]), JSON.stringify(edited));
+
   // ── A teammate's reply arrives live ──────────────────────────────────────
   const marcusCtx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: "light" });
   const mpage = await signIn(marcusCtx, MARCUS);

@@ -1,5 +1,6 @@
 import { mcpReadEgress, mcpWriteCheck } from "../egress/policy.js";
 import { McpToolError, egressGate, type McpContext } from "../mcp/service.js";
+import { aiGovernance } from "../governance/ai.js";
 import { mcpDocPermission } from "../permissions/mcp-access.js";
 import { orgRole } from "../permissions/lookup.js";
 import {
@@ -31,6 +32,12 @@ import {
  * folder as the destination, so service-token approval and managed-space run
  * taint apply to a comment exactly as to an edit of that note. Agents never
  * see who is mentioned or their user ids: only names.
+ *
+ * Freshness governance applies as to `read_note`: under `hidden` a stale note's
+ * comments are refused (`stale_hidden`), and under `approved_text_flag`, where
+ * `read_note` serves a stale note's approved text, quotes (excerpts of the LIVE
+ * text) are withheld and `add_comment` takes no `quote` (it would answer
+ * whether text is in the live note), so only whole-page comments are added.
  */
 
 function actorOf(ctx: McpContext): CommentActor {
@@ -47,7 +54,10 @@ function inputError(err: unknown): never {
   throw err;
 }
 
-async function gate(ctx: McpContext, docId: string, tool: string, write: boolean): Promise<NoteRow> {
+/** True when the live text of this note must not reach the caller. */
+type Gated = NoteRow & { liveWithheld: boolean };
+
+async function gate(ctx: McpContext, docId: string, tool: string, write: boolean): Promise<Gated> {
   const note = await noteForComments(docId);
   if (!note) throw new McpToolError(`Unknown note: ${docId}`, { code: "not_found" });
   if (note.orgId !== ctx.auth.organizationId) {
@@ -56,8 +66,16 @@ async function gate(ctx: McpContext, docId: string, tool: string, write: boolean
   const perm = await mcpDocPermission(ctx.auth, docId);
   if (perm === "none") throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   await egressGate(() => mcpReadEgress(ctx.auth, [docId], tool));
+  const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
+  const stale = gov?.isStale(docId) ?? false;
+  if (gov?.mode === "hidden" && stale) {
+    throw new McpToolError(
+      "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
+      { code: "forbidden", data: { code: "stale_hidden", freshness: gov.freshness(docId) } },
+    );
+  }
   if (write) await egressGate(() => mcpWriteCheck(ctx.auth, note.folderId, [docId], tool));
-  return note;
+  return { ...note, liveWithheld: gov?.mode === "approved_text_flag" && stale };
 }
 
 async function threadGate(ctx: McpContext, threadId: string, tool: string): Promise<{ thread: ThreadRow; note: NoteRow }> {
@@ -68,7 +86,7 @@ async function threadGate(ctx: McpContext, threadId: string, tool: string): Prom
 }
 
 export async function listCommentsTool(ctx: McpContext, docId: string, includeResolved: boolean) {
-  await gate(ctx, docId, "list_comments", false);
+  const note = await gate(ctx, docId, "list_comments", false);
   const { threads, truncated } = await listThreads(docId);
   const shown = includeResolved ? threads : threads.filter((t) => !t.resolved);
   return {
@@ -78,7 +96,8 @@ export async function listCommentsTool(ctx: McpContext, docId: string, includeRe
     resolved: threads.filter((t) => t.resolved).length,
     threads: shown.map((t) => ({
       threadId: t.id,
-      quote: t.anchor.quote,
+      quote: note.liveWithheld ? null : t.anchor.quote,
+      ...(note.liveWithheld && t.anchor.quote !== null ? { quoteWithheld: true } : {}),
       status: t.resolved ? "resolved" : "open",
       ...(t.resolved ? { resolvedAt: t.resolved.at, resolvedBy: t.resolved.by?.name ?? null } : {}),
       comments: t.comments.map((c) => ({
@@ -109,6 +128,12 @@ export async function addCommentTool(
   if (input.quote !== undefined) {
     if (input.quote.length === 0 || input.quote.length > 1000) {
       throw new McpToolError("quote must be 1 to 1000 characters of the note's text");
+    }
+    if (note.liveWithheld) {
+      throw new McpToolError(
+        "quote_withheld: this note is stale and its vault serves AI reads its approved text, so a comment on it can only be on the whole page (leave out quote)",
+        { code: "forbidden", data: { code: "quote_withheld" } },
+      );
     }
     const text = await ctx.docWriter.readContent(note.vaultId, note.docId);
     const hit = findQuote(text, input.quote, input.prefix ?? "", input.suffix ?? "");

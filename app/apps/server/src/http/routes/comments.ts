@@ -69,9 +69,13 @@ async function viewerFor(userId: string, note: NoteRow): Promise<Viewer> {
   return { userId, perm, admin: role === "owner" || role === "admin" };
 }
 
-export function canResolve(v: Viewer, t: { createdBy: string | null; createdParticipant?: string | null }): boolean {
+/**
+ * An agent's thread is the agent's, never its token minter's: "your own
+ * thread" counts only one a person opened themselves (as `editComment` does).
+ */
+export function canResolve(v: Viewer, t: { createdBy: string | null; createdByAgent: boolean }): boolean {
   if (v.perm === "none") return false;
-  return v.perm === "edit" || v.admin || (t.createdBy === v.userId && t.createdBy !== null);
+  return v.perm === "edit" || v.admin || (t.createdBy === v.userId && t.createdBy !== null && !t.createdByAgent);
 }
 
 async function shaped(note: NoteRow, v: Viewer) {

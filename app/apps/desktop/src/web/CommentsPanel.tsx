@@ -150,6 +150,7 @@ function Body({ c, onOpenLink }: { c: Pick<CommentView, "body" | "mentions">; on
 function CommentBox({
   placeholder,
   initial = "",
+  initialMentions = [],
   people,
   autoFocus,
   busy,
@@ -160,6 +161,8 @@ function CommentBox({
 }: {
   placeholder: string;
   initial?: string;
+  /** The mentions an edited comment already carries, so a save keeps them. */
+  initialMentions?: readonly MentionCandidate[];
   people: readonly MentionCandidate[];
   autoFocus?: boolean;
   busy: boolean;
@@ -171,7 +174,7 @@ function CommentBox({
 }) {
   const [value, setValue] = useState(initial);
   const [caret, setCaret] = useState(initial.length);
-  const [picked, setPicked] = useState<MentionCandidate[]>([]);
+  const [picked, setPicked] = useState<MentionCandidate[]>(() => [...initialMentions]);
   const [pick, setPick] = useState(0);
   const ref = useRef<HTMLTextAreaElement>(null);
   // A picked mention moves the caret; it must land before the next keystroke.
@@ -331,6 +334,7 @@ function CommentRow({
           <CommentBox
             placeholder="Edit comment…"
             initial={c.body}
+            initialMentions={c.mentions}
             people={people}
             autoFocus
             busy={busy}

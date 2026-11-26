@@ -409,9 +409,6 @@ export function encodePubsubVoice(frame: Uint8Array): Uint8Array {
   return out;
 }
 
-/** Ask every connection in the vault to re-announce its presence — sent when a
- *  client joins so it learns who's already viewing what (stateless: no instance
- *  holds the whole roster, so newcomers pull it via a re-announce round). */
 /** A note's inline comments changed; readers of `docId` re-read them. */
 export function encodePubsubComments(docId: string): Uint8Array {
   const id = enc.encode(docId);
@@ -421,6 +418,9 @@ export function encodePubsubComments(docId: string): Uint8Array {
   return out;
 }
 
+/** Ask every connection in the vault to re-announce its presence — sent when a
+ *  client joins so it learns who's already viewing what (stateless: no instance
+ *  holds the whole roster, so newcomers pull it via a re-announce round). */
 export function encodePubsubPresenceQuery(): Uint8Array {
   return new Uint8Array([PS_PRESENCE_QUERY]);
 }

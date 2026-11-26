@@ -75,6 +75,8 @@ const BUDGETED_TOOLS = new Set([
   "search_notes",
   // Returns a draft built from source excerpts.
   "get_factory_request",
+  // Quotes are excerpts of the note.
+  "list_comments",
 ]);
 
 /** How a tool refusal lands in the audit log. */

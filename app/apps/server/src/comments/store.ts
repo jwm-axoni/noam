@@ -67,6 +67,8 @@ export interface ThreadView {
   createdAt: string;
   createdBy: string | null;
   createdParticipant: string | null;
+  /** Opened by an agent (an agent token or service identity), not by a person. */
+  createdByAgent: boolean;
   resolved: { at: string; by: { name: string; kind: "human" | "agent" } | null } | null;
   comments: CommentView[];
 }
@@ -228,6 +230,7 @@ export interface ThreadRow {
   docId: string;
   createdBy: string | null;
   createdParticipant: string | null;
+  createdByAgent: boolean;
   resolvedAt: Date | null;
 }
 
@@ -237,9 +240,12 @@ export async function threadById(threadId: string, db: Queryable = pool): Promis
     doc_id: string;
     created_by: string | null;
     created_participant: string | null;
+    created_by_agent: boolean;
     resolved_at: Date | null;
   }>(
-    `SELECT t.id, t.doc_id, t.created_by, t.created_participant, t.resolved_at
+    `SELECT t.id, t.doc_id, t.created_by, t.created_participant, t.resolved_at,
+            EXISTS (SELECT 1 FROM participants p WHERE p.id = t.created_participant AND p.kind = 'agent')
+              AS created_by_agent
        FROM comment_threads t JOIN notes n ON n.id = t.doc_id
       WHERE t.id = $1 AND t.deleted_at IS NULL AND n.deleted_at IS NULL`,
     [threadId],
@@ -251,6 +257,7 @@ export async function threadById(threadId: string, db: Queryable = pool): Promis
         docId: r.doc_id,
         createdBy: r.created_by,
         createdParticipant: r.created_participant,
+        createdByAgent: r.created_by_agent,
         resolvedAt: r.resolved_at,
       }
     : null;
@@ -422,12 +429,15 @@ export async function listThreads(
     created_at: Date;
     created_by: string | null;
     created_participant: string | null;
+    created_by_agent: boolean;
     resolved_at: Date | null;
     resolver_name: string | null;
     resolver_kind: string | null;
   }>(
     `SELECT t.id, t.quote, t.prefix, t.suffix, t.anchor_rel, t.created_at, t.created_by,
             t.created_participant, t.resolved_at,
+            EXISTS (SELECT 1 FROM participants cp WHERE cp.id = t.created_participant AND cp.kind = 'agent')
+              AS created_by_agent,
             COALESCE(rp.display_name, ru.name) AS resolver_name,
             CASE WHEN rp.kind = 'agent' THEN 'agent' WHEN ru.id IS NOT NULL OR rp.id IS NOT NULL THEN 'human' END
               AS resolver_kind
@@ -510,6 +520,7 @@ export async function listThreads(
         createdAt: t.created_at.toISOString(),
         createdBy: t.created_by,
         createdParticipant: t.created_participant,
+        createdByAgent: t.created_by_agent,
         resolved: t.resolved_at
           ? {
               at: t.resolved_at.toISOString(),
