@@ -57,7 +57,7 @@ invitationRoutes.post("/invitations/:id/send", async (c) => {
   if (!inv) return c.json({ error: "Invitation not found" }, 404);
   const role = await orgRole(inv.organizationId, session.userId);
   if (role !== "owner" && role !== "admin") {
-    return c.json({ error: "Only the vault owner or an admin can send invitations" }, 403);
+    return c.json({ error: "Only the workspace owner or an admin can send invitations" }, 403);
   }
   if (!emailEnabled()) {
     return c.json(

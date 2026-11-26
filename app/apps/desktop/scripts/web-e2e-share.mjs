@@ -170,7 +170,7 @@ try {
   const share = page.locator(".web-share-btn");
   await page.waitForFunction(() => document.querySelector(".web-share-btn span")?.textContent !== "Share", null, { timeout: 15000 });
   const label = (await share.innerText()).trim();
-  check("the share button carries the access summary", label === "Everyone in the vault", label);
+  check("the share button carries the access summary", label === "Everyone in the workspace", label);
   const faces = await page.locator(".web-share-faces .web-share-face").allInnerTexts();
   check("three avatars, owner and the person shared by name first", JSON.stringify(faces) === JSON.stringify(["PN", "AO", "DO"]), faces.join(","));
   check("…then +N", (await page.locator(".web-share-more").innerText()) === "+12");
@@ -188,14 +188,14 @@ try {
   const titles = await pop.locator(".web-share-row .web-share-name").allInnerTexts();
   check(
     "rows: everyone, the group, the department, the owner, admins, the person by name",
-    JSON.stringify(titles) === JSON.stringify(["Everyone in the vault", "HR", "People", "Priya Nair", "Demo Owner (you)", "Marcus Reed", "Amara Okafor"]),
+    JSON.stringify(titles) === JSON.stringify(["Everyone in the workspace", "HR", "People", "Priya Nair", "Demo Owner (you)", "Marcus Reed", "Amara Okafor"]),
     titles.join(" | "),
   );
   const subs = await pop.locator(".web-share-row .web-share-sub").allInnerTexts();
   check("the group is from the folder", subs[1] === "Group · 4 people · from the folder HR", subs[1]);
   check("the department is from the folder", subs[2] === "Department · 3 people · from the folder HR", subs[2]);
   check("the owner row", subs[3] === "Owner of this note", subs[3]);
-  check("the vault owner row", subs[4] === "Vault owner", subs[4]);
+  check("the vault owner row", subs[4] === "Workspace owner", subs[4]);
   check("the person shared by name", subs[6] === "Shared by Priya Nair · edit via another grant", subs[6]);
   check("the vault posture is not changed from a note", (await pop.locator(".web-share-row").nth(0).locator("select").count()) === 0);
   check("an owner may change the department's row", (await pop.locator(".web-share-row").nth(2).locator("select").inputValue()) === "edit");
@@ -303,7 +303,7 @@ try {
   await share.click();
   await pop.waitFor();
   const mineTitles = await pop.locator(".web-share-row .web-share-name").allInnerTexts();
-  check("…its People tab draws no team row", !mineTitles.some((t) => t === "Everyone in the vault"), mineTitles.join(" | "));
+  check("…its People tab draws no team row", !mineTitles.some((t) => t === "Everyone in the workspace"), mineTitles.join(" | "));
   check("…and says it is Private", await pop.locator(".web-share-private").isVisible());
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(SHOTS, "share-private-1280.png") });
@@ -340,7 +340,7 @@ try {
   check("a plain member's button just says Share", (await mpage.locator(".web-share-btn").innerText()).trim() === "Share");
   check("…with no avatars", (await mpage.locator(".web-share-faces").count()) === 0);
   await mpage.locator(".web-share-btn").click();
-  check("…and the popover explains who can see access", await mpage.getByText(/Only this note's owner, vault owners and admins/).isVisible());
+  check("…and the popover explains who can see access", await mpage.getByText(/Only this note's owner, workspace owners and admins/).isVisible());
   check("…with no list of people", (await mpage.locator(".web-share-row").count()) === 0);
   const tabs = await mpage.locator(".web-share-tabs [role=tab]").allInnerTexts();
   check(

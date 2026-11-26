@@ -262,7 +262,7 @@ export async function createUser(deps: ScimDeps, orgId: string, body: Json): Pro
         throw new ScimError(409, "User already exists", "uniqueness");
       }
       if (!active && memberships.some((m) => m.organizationId === orgId && m.role === "owner")) {
-        throw new ScimError(400, "The vault owner cannot be deactivated through SCIM", "mutability");
+        throw new ScimError(400, "The workspace owner cannot be deactivated through SCIM", "mutability");
       }
     }
     if (!existing[0]) {
@@ -328,7 +328,7 @@ async function deactivate(deps: ScimDeps, orgId: string, userId: string): Promis
   );
   const role = rows[0]?.role ?? null;
   if (role === "owner") {
-    throw new ScimError(400, "The vault owner cannot be deactivated through SCIM", "mutability");
+    throw new ScimError(400, "The workspace owner cannot be deactivated through SCIM", "mutability");
   }
   if (role) {
     // Recorded BEFORE the member row goes, so a failure after this point

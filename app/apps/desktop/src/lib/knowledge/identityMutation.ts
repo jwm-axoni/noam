@@ -290,7 +290,7 @@ export async function ensureWritableDocumentIdentity(
 ): Promise<ipc.InspectDocumentIdentityResult> {
   const initial = useStore.getState();
   if (initial.vault?.epoch !== input.expectedEpoch) {
-    throw new KnowledgeError("stale_edit", "The active vault changed.");
+    throw new KnowledgeError("stale_edit", "The active workspace changed.");
   }
 
   const targetMeta = await ipc.getNoteMeta(input.path, input.expectedEpoch);

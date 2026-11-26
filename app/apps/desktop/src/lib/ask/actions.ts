@@ -49,7 +49,7 @@ export const ACTION_TOOLS: BetaToolUnion[] = [
     input_schema: obj(
       {
         title,
-        folder: { type: "string", description: "Vault-relative folder path, '' for the vault root." },
+        folder: { type: "string", description: "Workspace-relative folder path, '' for the workspace root." },
         name: { type: "string", description: "The note's file name without .md." },
         content: { type: "string", description: "The note's markdown." },
       },
@@ -60,13 +60,13 @@ export const ACTION_TOOLS: BetaToolUnion[] = [
     name: "create_folder",
     description: "Propose a new folder.",
     strict: true,
-    input_schema: obj({ title, parent: { type: "string", description: "Vault-relative parent folder, '' for the root." }, name: { type: "string" } }, ["title", "parent", "name"]),
+    input_schema: obj({ title, parent: { type: "string", description: "Workspace-relative parent folder, '' for the root." }, name: { type: "string" } }, ["title", "parent", "name"]),
   },
   {
     name: "move_path",
     description: "Propose moving or renaming a note (path ending in .md) or a folder. Links and history follow the note.",
     strict: true,
-    input_schema: obj({ title, from: { type: "string", description: "Current vault-relative path." }, to: { type: "string", description: "New vault-relative path." } }, ["title", "from", "to"]),
+    input_schema: obj({ title, from: { type: "string", description: "Current workspace-relative path." }, to: { type: "string", description: "New workspace-relative path." } }, ["title", "from", "to"]),
   },
   {
     name: "edit_note",
@@ -86,7 +86,7 @@ export const ACTION_TOOLS: BetaToolUnion[] = [
   },
 ];
 
-export const ACTION_TOOLS_PROMPT = `In this turn you can also manage the vault: create_note, create_folder, move_path (move or rename) and edit_note (edit any note, read it first). Each call is a proposal the person reviews; they may accept them all at once. Use paths exactly as the lookup tools return them, never invent a folder that doesn't exist unless you also propose creating it, and don't delete anything.`;
+export const ACTION_TOOLS_PROMPT = `In this turn you can also manage the workspace: create_note, create_folder, move_path (move or rename) and edit_note (edit any note, read it first). Each call is a proposal the person reviews; they may accept them all at once. Use paths exactly as the lookup tools return them, never invent a folder that doesn't exist unless you also propose creating it, and don't delete anything.`;
 
 const text = (v: unknown) => (typeof v === "string" ? v : null);
 /** A vault-relative path: no absolute paths, no `..`, no hidden segments. */
@@ -206,6 +206,6 @@ export async function applyAction(host: ActionHost, a: AskActionInput): Promise<
   } catch (err) {
     if (err instanceof ActionRefusedError) return err.message;
     const msg = err instanceof Error ? err.message : String(err);
-    return /exist|taken/i.test(msg) ? "Something with that name already exists." : "That couldn't be done in this vault.";
+    return /exist|taken/i.test(msg) ? "Something with that name already exists." : "That couldn't be done in this workspace.";
   }
 }

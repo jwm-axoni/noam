@@ -158,7 +158,7 @@ function subjectOf(e: EgressAuditEntry, names: AuditNames): string {
 function whoOf(e: EgressAuditEntry, names: AuditNames): string {
   if (e.actorKind === "service") return names.identities.get(e.actorId) ?? (e.participantId && names.participants.get(e.participantId)) ?? "A service identity";
   if (e.actorKind === "agent_token") return (e.participantId && names.participants.get(e.participantId)) || "An agent";
-  return names.users.get(e.actorId) ?? "Someone no longer in the vault";
+  return names.users.get(e.actorId) ?? "Someone no longer in the workspace";
 }
 
 export function auditRow(e: EgressAuditEntry, names: AuditNames, now: number): AuditRow {
@@ -206,7 +206,7 @@ export function egressErrorText(error: unknown): string {
   const status = (error as { status?: number } | null)?.status;
   const body = (error as { body?: unknown } | null)?.body as { error?: unknown } | undefined;
   if (body?.error === "invalid_allowlist") return "That list can't be saved: a name is empty or too long, or there are more than 100.";
-  if (status === 403) return "Only vault owners and admins can change the allowlist.";
+  if (status === 403) return "Only workspace owners and admins can change the allowlist.";
   if (body && typeof body.error === "string") return body.error;
   return error instanceof Error ? error.message : String(error);
 }

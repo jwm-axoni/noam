@@ -257,7 +257,7 @@ export function ManagedPage({
           )}
         </section>
         <div className="web-admin-row web-admin-foot">
-          <span className="web-features-muted">A space can only narrow the vault's allowlist, never widen it.</span>
+          <span className="web-features-muted">A space can only narrow the workspace's allowlist, never widen it.</span>
           <span className="web-admin-sp" />
           <span className="web-features-muted">{refusals ?? "No refusals this week"} ·</span>
           <button type="button" className="web-admin-link" onClick={onOpenLog}>

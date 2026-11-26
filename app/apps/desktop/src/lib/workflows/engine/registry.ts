@@ -179,7 +179,7 @@ export function createCommandService(deps: CommandServiceDeps): CommandService {
         recovery: { retryable: false },
         ...(field === undefined ? {} : { field }),
       });
-      if (!entry) return refuse(`No workflow in this vault has the id "${id}".`);
+      if (!entry) return refuse(`No workflow in this workspace has the id "${id}".`);
       if (!entry.definition) return refuse(`"${entry.path}" is not a readable workflow.`);
       if (!entry.runnable) {
         const first = entry.issues.find((i) => i.severity === "error");

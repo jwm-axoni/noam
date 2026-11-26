@@ -71,7 +71,7 @@ const SOURCE_WORDS: Record<string, string> = {
   page: "its own rule",
   type: "its type's rule",
   folder: "its folder's rule",
-  vault: "the vault default",
+  vault: "the workspace default",
 };
 
 /**

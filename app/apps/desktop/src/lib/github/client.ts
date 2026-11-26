@@ -185,7 +185,7 @@ export class GitHubClient {
     );
     if (status === 409) return null;
     if (status === 404) {
-      throw new GitHubError(`The branch "${branch}" no longer exists on GitHub. Link the vault again to pick one.`, 404);
+      throw new GitHubError(`The branch "${branch}" no longer exists on GitHub. Link the workspace again to pick one.`, 404);
     }
     return data?.object?.sha ?? null;
   }

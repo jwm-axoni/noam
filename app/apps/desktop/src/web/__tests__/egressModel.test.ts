@@ -162,7 +162,7 @@ describe("the egress log", () => {
     });
     expect(auditRow(entry({ actorId: "gone", outcome: "allowed", reason: null, docIds: [], managedFolderIds: [] }), names, NOW)).toMatchObject({
       outcome: "Allowed",
-      who: "Someone no longer in the vault",
+      who: "Someone no longer in the workspace",
       subject: "managed content",
       why: "allowed",
     });

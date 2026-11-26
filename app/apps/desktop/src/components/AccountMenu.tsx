@@ -172,7 +172,7 @@ export function AccountMenu({
               ? authPending
                 ? vault.name
                 : openFolderSynced
-                  ? `${vault.name} · Synced vault, signed out`
+                  ? `${vault.name} · Synced workspace, signed out`
                   : `${vault.name} · Local`
               : authPending
                 ? ""
@@ -432,7 +432,7 @@ function NewVaultItem({ onDone }: { onDone: () => void }) {
         <span className="menu-swatch plus" aria-hidden="true">
           +
         </span>
-        <span className="menu-item-label">New vault</span>
+        <span className="menu-item-label">New workspace</span>
       </button>
     );
   }
@@ -442,7 +442,7 @@ function NewVaultItem({ onDone }: { onDone: () => void }) {
       <div className="menu-create-org">
         <input
           autoFocus
-          placeholder="Vault name"
+          placeholder="Workspace name"
           value={name}
           onChange={(e) => setName(e.target.value)}
           onKeyDown={(e) => {
@@ -517,7 +517,7 @@ function VaultRows({
 
   return (
     <>
-      <div className="menu-label">Noam Vaults</div>
+      <div className="menu-label">Workspaces</div>
       {rows.map((row) => (
         <button
           key={row.key}
@@ -623,8 +623,8 @@ export function VaultMenu() {
         ref={triggerRef}
         type="button"
         className={`activity-button${open ? " active" : ""}`}
-        title={vault ? `Vaults · ${vault.name}` : "Vaults"}
-        aria-label="Vaults"
+        title={vault ? `Workspaces · ${vault.name}` : "Workspaces"}
+        aria-label="Workspaces"
         aria-haspopup="menu"
         aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
@@ -715,7 +715,7 @@ function VaultPopover({
                   neither, hence the plain-language defaults. */}
               <span className="invite-row-meta">
                 <span className="invite-row-title">
-                  Join {inv.organizationName ?? "a vault"}
+                  Join {inv.organizationName ?? "a workspace"}
                 </span>
                 <span className="muted">
                   {inv.inviterName ? `invited by ${inv.inviterName} · ` : ""}
@@ -808,7 +808,7 @@ function VaultPopover({
               <circle cx="12" cy="12" r="3" />
               <path d={GEAR_PATH} />
             </MenuIcon>
-            <span className="menu-item-label">Vault settings</span>
+            <span className="menu-item-label">Workspace settings</span>
             {!signedIn ? (
               <span className="menu-hint">Turn on sync</span>
             ) : activeOrgId ? (
@@ -956,7 +956,7 @@ function HomeButton({ onClose }: { onClose: () => void }) {
         <path d="M9 22V12h6v10" />
       </MenuIcon>
       <span className="menu-item-label">Home</span>
-      <span className="menu-hint">Close vault</span>
+      <span className="menu-hint">Close workspace</span>
     </button>
   );
 }

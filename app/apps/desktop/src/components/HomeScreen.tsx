@@ -167,7 +167,7 @@ export function HomeScreen({ onSearch, onRunWorkflow, onAsk }: HomeScreenProps) 
           </button>
           <button type="button" className="home-action" onClick={onAsk}>
             {touch && <TileIcon d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z" />}
-            <span>Ask about this vault</span>
+            <span>Ask about this workspace</span>
             {!touch && <kbd>{shortcutHint("J", isMac)}</kbd>}
           </button>
         </div>

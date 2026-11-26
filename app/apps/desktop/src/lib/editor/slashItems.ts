@@ -354,7 +354,7 @@ export const SLASH_ITEMS: readonly SlashItem[] = [
     group: "media",
     label: "Image",
     description: "Upload or paste a picture.",
-    previewText: "Stored with the vault's attachments, shown in the page.",
+    previewText: "Stored with the workspace's attachments, shown in the page.",
     icon: "image",
     keywords: "picture photo image upload",
     preview: "image",

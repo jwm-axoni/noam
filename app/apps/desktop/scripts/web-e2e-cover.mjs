@@ -13,7 +13,7 @@
 //      column, 220 px tall, at its stored position; the noam_* keys never show
 //      as properties;
 //    - hover shows Change cover / Reposition / Remove; the picker's Gallery
-//      has 8 colors, 6 gradients, 4 patterns and "Used in this vault";
+//      has 8 colors, 6 gradients, 4 patterns and "Used in this workspace";
 //    - choosing a preset, then an uploaded image, rewrites only the cover
 //      lines of the page's frontmatter (read back from the server's export);
 //    - Reposition: a drag then Save position writes noam_cover_y;
@@ -210,11 +210,11 @@ try {
   const picker = page.locator(".web-cover-picker");
   await picker.waitFor();
   check("the picker is portalled to <body>", await page.evaluate(() => document.querySelector(".web-cover-layer")?.parentElement === document.body));
-  await picker.getByText("Used in this vault").waitFor({ timeout: 10000 });
+  await picker.getByText("Used in this workspace").waitFor({ timeout: 10000 });
   const groups = await picker.locator(".web-cover-group").evaluateAll((els) => els.map((g) => [g.querySelector("h3").textContent, g.querySelectorAll("button").length]));
   check(
     "Gallery: 8 colors, 6 gradients, 4 patterns, then the vault's 3 covers",
-    JSON.stringify(groups) === JSON.stringify([["Colors", 8], ["Gradients", 6], ["Patterns", 4], ["Used in this vault", 3]]),
+    JSON.stringify(groups) === JSON.stringify([["Colors", 8], ["Gradients", 6], ["Patterns", 4], ["Used in this workspace", 3]]),
     JSON.stringify(groups),
   );
   check("the current cover is marked", (await picker.locator(".web-cover-group").nth(3).locator('[aria-pressed="true"]').count()) === 1);

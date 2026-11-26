@@ -353,7 +353,7 @@ export function AccessPanel({
       // expired session. Without this the three cards sit disabled and
       // aria-busy forever, looking like a load that is never coming.
       setError(
-        "Couldn't load this vault's access settings. Check your connection and reopen Access.",
+        "Couldn't load this workspace's access settings. Check your connection and reopen Access.",
       );
       return;
     }
@@ -597,7 +597,7 @@ export function AccessPanel({
   if (!syncEnabled) {
     return (
       <div className="muted perm-empty">
-        Access needs sync — sign in and connect this folder to a vault first.
+        Access needs sync — sign in and connect this folder to a workspace first.
       </div>
     );
   }
@@ -793,7 +793,7 @@ export function AccessPanel({
     const privateBody = (
       <>
         <p>
-          Nobody will be able to open anything in this vault — not the team, not the
+          Nobody will be able to open anything in this workspace — not the team, not the
           other owners and admins, and <strong>not you</strong>, including the notes you
           wrote yourself. Every note is removed from every device,{" "}
           <strong>including the local copies on disk</strong>.
@@ -801,7 +801,7 @@ export function AccessPanel({
         <p>
           Nothing is lost: the server keeps it all, switching back to Shared brings it
           back, and you can share a folder or a note by name to open up part of the
-          vault while the rest stays sealed.
+          workspace while the rest stays sealed.
         </p>
       </>
     );
@@ -809,15 +809,15 @@ export function AccessPanel({
       setConfirm({
         title:
           mode === "private"
-            ? "Make this vault private?"
-            : `Set the entire vault to ${MODE_LABEL[mode]}?`,
-        label: mode === "private" ? "Make vault private" : "Apply to whole vault",
+            ? "Make this workspace private?"
+            : `Set the entire workspace to ${MODE_LABEL[mode]}?`,
+        label: mode === "private" ? "Make workspace private" : "Apply to whole workspace",
         apply: () => applyVaultMode(mode),
         body: (
           <>
             {replaced && (
               <p>
-                Every folder and note in this vault becomes{" "}
+                Every folder and note in this workspace becomes{" "}
                 <strong>{MODE_LABEL[mode]}</strong>. This replaces the {replaced} you have
                 set — those individual choices are cleared and cannot be brought back except
                 by setting them again. People you have shared something with{" "}
@@ -842,7 +842,7 @@ export function AccessPanel({
       // is the number of settings that actually went.
       if (result.cleared > 0) {
         toast(
-          `Entire vault set to ${MODE_LABEL[result.mode]} · ${clearedCountPhrase(result.cleared)} cleared`,
+          `Entire workspace set to ${MODE_LABEL[result.mode]} · ${clearedCountPhrase(result.cleared)} cleared`,
         );
       }
     });
@@ -953,7 +953,7 @@ export function AccessPanel({
   const vaultWide = canManage && orgId ? (
     <div className="access-ws">
       <div className="access-seclabel">
-        Entire vault
+        Entire workspace
         {busy && (
           <span className="access-applying">
             <Spinner size="xs" /> Applying…
@@ -993,18 +993,18 @@ export function AccessPanel({
       </div>
       {vaultEffective?.overridden && (
         <p className="access-ws-note">
-          The vault-wide setting is{" "}
+          The workspace-wide setting is{" "}
           <strong>{MODE_LABEL[vaultEffective.postureMode]}</strong>, but every folder and
           note is set to <strong>{MODE_LABEL[vaultEffective.mode]}</strong> — so that is
           what the team gets. Choose a setting here to clear those and apply one answer to
-          the whole vault.
+          the whole workspace.
         </p>
       )}
     </div>
   ) : null;
   const master = (
     <div className="access-master">
-      <div className="access-listlabel">Your vault</div>
+      <div className="access-listlabel">Your workspace</div>
       {resources.length === 0 ? (
         <div className="muted perm-empty">Nothing synced yet.</div>
       ) : (
@@ -1169,7 +1169,7 @@ export function AccessPanel({
             <div className="access-banner">
               <span className="access-bico">{ICON.lock}</span>
               <span>
-                <strong>Read-only caps everyone</strong> — vault admins included. Only someone who
+                <strong>Read-only caps everyone</strong> — workspace admins included. Only someone who
                 manages access can lift it.
               </span>
             </div>
@@ -1230,13 +1230,13 @@ export function AccessPanel({
             <div className="access-hint">
               Nobody reaches this {selected.kind === "folder" ? "folder" : "note"}
               {vaultMode && vaultMode !== "private" && (
-                <> — the vault being <strong>{MODE_LABEL[vaultMode]}</strong> doesn't override it</>
+                <> — the workspace being <strong>{MODE_LABEL[vaultMode]}</strong> doesn't override it</>
               )}
-              . Not the team, not vault admins, and not you: add someone below by name to give
+              . Not the team, not workspace admins, and not you: add someone below by name to give
               them access, yourself included.{" "}
               <strong>Your local files are untouched</strong> — this stops the{" "}
               {selected.kind === "folder" ? "folder" : "note"} syncing and takes it out of every
-              teammate's vault, but never deletes anything off a disk.
+              teammate's workspace, but never deletes anything off a disk.
             </div>
           )}
 
@@ -1342,7 +1342,7 @@ export function AccessPanel({
           <div className="access-vault-foot">
             <span>
               {canManage
-                ? `Vault default: ${vaultMode ? MODE_LABEL[vaultMode] : "…"}`
+                ? `Workspace default: ${vaultMode ? MODE_LABEL[vaultMode] : "…"}`
                 : "Other folders and notes"}
             </span>
             <button
@@ -1369,7 +1369,7 @@ export function AccessPanel({
   return (
     <div className="access-panel">
       <p className="access-intro">
-        Choose what the team can reach. Set the <strong>entire vault</strong> at once, or pick a
+        Choose what the team can reach. Set the <strong>entire workspace</strong> at once, or pick a
         folder or note below to set just that one. Folder settings flow down to everything inside.
         Each is <strong>Shared</strong> (read &amp; write), <strong>Read-only</strong>, or{" "}
         <strong>Private</strong> (nobody until you name them — you included, and that

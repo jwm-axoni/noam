@@ -90,9 +90,9 @@ export function revealLabel(): string {
  */
 export function openVaultLabel(): string {
   const ua = typeof navigator === "undefined" ? "" : navigator.userAgent;
-  if (/Mac|iPhone|iPad/i.test(ua)) return "Open vault in Finder";
-  if (/Win/i.test(ua)) return "Open vault in Explorer";
-  return "Open vault in file manager";
+  if (/Mac|iPhone|iPad/i.test(ua)) return "Open workspace in Finder";
+  if (/Win/i.test(ua)) return "Open workspace in Explorer";
+  return "Open workspace in file manager";
 }
 
 // ---- Types (mirror the Rust structs, serialized camelCase) ---------------

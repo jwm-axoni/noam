@@ -119,7 +119,7 @@ export function PromptDialog({
     async (submitted: PromptValues) => {
       const live = getWorkflowService();
       if (!live) {
-        toast("No vault is open, so no workflow can run.", "error");
+        toast("No workspace is open, so no workflow can run.", "error");
         onClose();
         return;
       }

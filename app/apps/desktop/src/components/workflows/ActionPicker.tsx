@@ -165,7 +165,7 @@ export function ActionPicker({ onClose }: { onClose: () => void }) {
         {results.length === 0 ? (
           <p className="action-picker-empty">
             {workflows.length === 0
-              ? "This vault has no workflows yet. Open the Workflows view to install the examples."
+              ? "This workspace has no workflows yet. Open the Workflows view to install the examples."
               : "No workflow matches that."}
           </p>
         ) : (

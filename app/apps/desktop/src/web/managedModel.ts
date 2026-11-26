@@ -280,7 +280,7 @@ export function managedErrorText(error: unknown): string {
   if (body?.error === "Unknown folder") return "That folder no longer exists.";
   if (body?.error === "Not managed") return "That folder isn't managed any more.";
   if (body?.error === "personal_space_folder") return "A My notes folder can't be a managed space.";
-  if (status === 403) return "Only vault owners and admins can change managed spaces.";
+  if (status === 403) return "Only workspace owners and admins can change managed spaces.";
   if (body && typeof body.error === "string") return body.error;
   return error instanceof Error ? error.message : String(error);
 }

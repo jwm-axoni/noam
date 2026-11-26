@@ -87,7 +87,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const orgId = c.req.param("orgId") ?? "";
     const role = await orgRole(orgId, session.userId);
     if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only a vault owner or admin can manage review policy" }, 403);
+      return c.json({ error: "Only a workspace owner or admin can manage review policy" }, 403);
     }
     return { userId: session.userId, orgId };
   }
@@ -125,7 +125,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const orgId = c.req.param("orgId");
     const role = await orgRole(orgId, session.userId);
-    if (!role) return c.json({ error: "Not a member of this vault" }, 403);
+    if (!role) return c.json({ error: "Not a member of this workspace" }, 403);
     const isAdmin = role === "owner" || role === "admin";
 
     const { rows: vaults } = await pool.query<{ id: string }>(
@@ -416,11 +416,11 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const g = await noteGate(c);
     if (g instanceof Response) return g;
     if (!g.governed) {
-      return c.json({ error: "Turn on governance for this vault first", code: "governance_off" }, 409);
+      return c.json({ error: "Turn on governance for this workspace first", code: "governance_off" }, 409);
     }
     if (!canEditRule(g)) {
       return c.json(
-        { error: "Only a vault owner or admin, or the note's author, can change how it is verified", code: "not_allowed" },
+        { error: "Only a workspace owner or admin, or the note's author, can change how it is verified", code: "not_allowed" },
         403,
       );
     }
@@ -440,7 +440,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         if (!rule) {
           if (locked) {
             return c.json(
-              { error: "A vault owner or admin set this page's rule; only they can remove it", code: "not_allowed" },
+              { error: "A workspace owner or admin set this page's rule; only they can remove it", code: "not_allowed" },
               403,
             );
           }
@@ -469,7 +469,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const g = await noteGate(c);
     if (g instanceof Response) return g;
     if (!g.governed) {
-      return c.json({ error: "Turn on governance for this vault first", code: "governance_off" }, 409);
+      return c.json({ error: "Turn on governance for this workspace first", code: "governance_off" }, 409);
     }
     const body = await c.req.json().catch(() => ({}));
     const action = body?.action;

@@ -186,7 +186,7 @@ async function renderTemplateFile(
 ): Promise<Rendered> {
   const source = await ctx.host.readNote(path);
   if (source === null) {
-    return { fail: fail("missing-target", `The template "${path}" is not in this vault.`, { field, step }) };
+    return { fail: fail("missing-target", `The template "${path}" is not in this workspace.`, { field, step }) };
   }
   const result = renderTemplate(source, scope);
   const error = result.issues.find((i) => i.severity === "error");
@@ -456,7 +456,7 @@ async function runAppend(
   let target = await ctx.host.resolveTarget(path);
   if (!target.exists) {
     if (!step.createIfMissing) {
-      return fail("missing-target", `"${path}" is not in this vault.`, {
+      return fail("missing-target", `"${path}" is not in this workspace.`, {
         step: index,
         field: `${base}.target`,
         pendingContent: content,
@@ -596,7 +596,7 @@ async function runOpenNote(
   if (isFail(rendered)) return rendered.fail;
   const target = await ctx.host.resolveTarget(rendered.text);
   if (!target.exists) {
-    return fail("missing-target", `"${rendered.text}" is not in this vault.`, { step: index, field });
+    return fail("missing-target", `"${rendered.text}" is not in this workspace.`, { step: index, field });
   }
   if (target.permission === "none") {
     return fail("permission", `You do not have access to "${target.path}".`, { step: index, field });
@@ -629,7 +629,7 @@ async function runNested(
   }
   const next = ctx.registry.get(step.id);
   if (!next) {
-    return fail("validation", `No workflow in this vault has the id "${step.id}".`, { step: index, field });
+    return fail("validation", `No workflow in this workspace has the id "${step.id}".`, { step: index, field });
   }
   // A nested workflow is prompted for by the OUTER run, so it inherits only the
   // answers it actually declares; anything else it needs must have a default.

@@ -1007,7 +1007,7 @@ try {
   const noVaultText = await pageJ.locator(".web-message").innerText();
   check(
     "a signed-in user in no vault sees the message with the drawer footer's account row and Sign out under it",
-    noVaultText.includes("not a member of any vault") &&
+    noVaultText.includes("not a member of any workspace") &&
       (await pageJ.locator(".web-message .web-message-account", { hasText: "Sample Joiner" }).getByRole("button", { name: "Sign out" }).count()) === 1,
     JSON.stringify(noVaultText),
   );
@@ -1016,7 +1016,7 @@ try {
   // an unknown code shows the server's message and stays, the real one lands.
   const joinForm = pageJ.locator(".web-message .web-join");
   const joinField = joinForm.getByLabel("Have a join code?");
-  const joinButton = joinForm.getByRole("button", { name: "Join vault" });
+  const joinButton = joinForm.getByRole("button", { name: "Join workspace" });
   check("…sees a join-code field and a disabled Join vault button while it is empty", (await joinField.count()) === 1 && (await joinButton.isDisabled()));
   await pageJ.evaluate(() => {
     window.__noReload = true;

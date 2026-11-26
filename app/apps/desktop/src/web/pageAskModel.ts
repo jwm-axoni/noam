@@ -56,11 +56,11 @@ export function pageActionPrompt(id: PageActionId, pageName: string): string {
     case "changes":
       return `What changed on the page ${page} since I last read it? List the changes in plain words, most important first. If nothing changed, say so.`;
     case "related":
-      return `Find other pages in this vault related to ${page}. Name each one as a [[wikilink]] with one line on how it relates. Leave out the page itself, and say so if there are none.`;
+      return `Find other pages in this workspace related to ${page}. Name each one as a [[wikilink]] with one line on how it relates. Leave out the page itself, and say so if there are none.`;
     case "checklist":
       return `Turn the page ${page} into a checklist: suggest edits to this page that rewrite its steps, rules and requirements as Markdown task items ("- [ ] …"), keeping its headings. Say in one line what the checklist covers.`;
     case "check":
-      return `Check the page ${page} against the approved pages in this vault. List every statement on it that conflicts with an approved page, quoting both and citing the approved page as a [[wikilink]]. If nothing conflicts, say so plainly.`;
+      return `Check the page ${page} against the approved pages in this workspace. List every statement on it that conflicts with an approved page, quoting both and citing the approved page as a [[wikilink]]. If nothing conflicts, say so plainly.`;
   }
 }
 

@@ -292,7 +292,7 @@ try {
   await p3.goto(`${ORIGIN}/v/sample-org/settings/features`, { waitUntil: "load" });
   await p3.waitForURL(`${ORIGIN}/v/sample-org/settings/me`, { timeout: 15000 });
   await p3.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 15000 });
-  check("…and Vault settings sends a member to their own instead", (await p3.locator(".web-settings-nav").getByText("Vault settings").count()) === 0);
+  check("…and Vault settings sends a member to their own instead", (await p3.locator(".web-settings-nav").getByText("Workspace settings").count()) === 0);
   await lenaCtx.close();
 
   check("no page or console errors", problems.length === 0, problems.join(" | "));

@@ -88,7 +88,7 @@ oauthConnectRoutes.get("/oauth/login", async (c) => {
           // redirect:'manual' — on success the mcp plugin's after-hook tries to
           // auto-resume authorize and answers with a 3xx; we deliberately ignore
           // that (opaqueredirect) and drive the browser to authorize ourselves,
-          // with prompt=consent, so the vault picker always shows.
+          // with prompt=consent, so the workspace picker always shows.
           const res = await fetch('/api/auth/sign-in/email', {
             method:'POST', credentials:'include', redirect:'manual',
             headers:{'Content-Type':'application/json'},
@@ -156,10 +156,10 @@ oauthConnectRoutes.get("/oauth/consent", async (c) => {
   if (vaults.length === 0) {
     return c.html(
       page({
-        title: "No vault",
-        body: `<h1>No vault found</h1><p class="sub">Your account isn't a member of any ${esc(
+        title: "No workspace",
+        body: `<h1>No workspace found</h1><p class="sub">Your account isn't a member of any ${esc(
           BRAND_NAME,
-        )} vault yet. Create or join one in the app, then try again.</p>`,
+        )} workspace yet. Create or join one in the app, then try again.</p>`,
       }),
       400,
     );
@@ -186,7 +186,7 @@ oauthConnectRoutes.get("/oauth/consent", async (c) => {
     <form method="POST" action="/oauth/consent">
       <input type="hidden" name="consent_code" value="${esc(consentCode)}" />
       <input type="hidden" name="client_id" value="${esc(clientId)}" />
-      <label>Choose a vault to connect</label>
+      <label>Choose a workspace to connect</label>
       ${options}
       <div class="scopes"><ul>
         <li>Read and search notes you can access</li>
@@ -198,7 +198,7 @@ oauthConnectRoutes.get("/oauth/consent", async (c) => {
         <button type="submit" name="decision" value="allow" class="primary">Allow access</button>
       </div>
     </form>
-    <p class="foot">You can revoke this anytime in ${esc(BRAND_NAME)} vault settings.</p>`;
+    <p class="foot">You can revoke this anytime in ${esc(BRAND_NAME)} workspace settings.</p>`;
   return c.html(page({ title: "Authorize", body }));
 });
 
@@ -228,7 +228,7 @@ oauthConnectRoutes.post("/oauth/consent", async (c) => {
       return c.html(
         page({
           title: "Authorize",
-          body: `<h1>Pick a vault</h1><p class="sub">Select a vault you belong to, then try again.</p>`,
+          body: `<h1>Pick a workspace</h1><p class="sub">Select a workspace you belong to, then try again.</p>`,
         }),
         400,
       );

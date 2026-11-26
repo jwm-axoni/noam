@@ -232,7 +232,7 @@ accountPageRoutes.get("/invite/:id", async (c) => {
   const who = inv.inviterName?.trim() || "A teammate";
   const body = `
     <h1>Join ${esc(inv.organizationName)}</h1>
-    <p class="sub"><b>${esc(who)}</b> invited <b>${esc(inv.email)}</b> to this vault${
+    <p class="sub"><b>${esc(who)}</b> invited <b>${esc(inv.email)}</b> to this workspace${
       inv.role === "admin" ? " as an admin" : ""
     }.</p>
     <a class="btn primary" href="${esc(deepLink)}" style="display:block;text-decoration:none">Open in ${esc(
@@ -240,7 +240,7 @@ accountPageRoutes.get("/invite/:id", async (c) => {
     )}</a>
     <p class="sub" style="margin-top:18px">Sign in with <b>${esc(
       inv.email,
-    )}</b> — or create an account with that address — and you'll land in the vault.</p>
+    )}</b> — or create an account with that address — and you'll land in the workspace.</p>
     <p class="foot">Don't have ${esc(BRAND_NAME)} yet? <a href="https://noamapp.io" rel="noopener">Get it</a>, then open this link again.</p>
     <script>location.href = ${JSON.stringify(deepLink)};</script>`;
   return c.html(page({ title: `Join ${inv.organizationName}`, body }));

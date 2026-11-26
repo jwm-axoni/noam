@@ -117,7 +117,7 @@ export function InterfaceSettings() {
       <SettingRow
         id="workspace-layout"
         label="Workspace layout"
-        description="Panel positions and dock sizes are saved for this vault. Resetting keeps open note tabs."
+        description="Panel positions and dock sizes are saved for this workspace. Resetting keeps open note tabs."
       >
         <button type="button" className="secondary sm" onClick={resetWorkspaceLayout}>
           Reset layout
@@ -129,10 +129,10 @@ export function InterfaceSettings() {
       <div className="settings-subsection" data-setting-id="item-colors" tabIndex={-1}>
         <h3>Folder &amp; note colors</h3>
         <p>
-          Color-code the file tree. Colors are saved with this device's vault settings.
+          Color-code the file tree. Colors are saved with this device's workspace settings.
         </p>
         {items.length === 0 ? (
-          <div className="muted perm-empty">Open a vault to color its folders and notes.</div>
+          <div className="muted perm-empty">Open a workspace to color its folders and notes.</div>
         ) : (
           <>
             <ul className="appearance-list">

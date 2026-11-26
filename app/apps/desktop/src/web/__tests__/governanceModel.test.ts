@@ -77,7 +77,7 @@ describe("interval rows", () => {
     ]);
     expect(addableFolders(policy(), folders, managed).map((f) => f.label)).toEqual(["HR / Policies", "Sales / Playbook"]);
     const other = { ...policy(), folders: [{ folderId: "f-x", reviewIntervalDays: 30, reviewer: { kind: "owner" as const } }] };
-    expect(intervalRows(other, folders, [])[0].label).toBe("A folder in another vault");
+    expect(intervalRows(other, folders, [])[0].label).toBe("A folder in another workspace");
   });
 });
 

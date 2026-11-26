@@ -127,7 +127,7 @@ import {
 
 /** Tooltip on every root-create affordance while the vault's root is frozen. */
 const ROOT_FROZEN_HINT =
-  "This vault's root is frozen — new notes and folders go inside a folder.";
+  "This workspace's root is frozen — new notes and folders go inside a folder.";
 
 interface Dimensions {
   width: number;
@@ -1208,7 +1208,7 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
     // Reordering things already at the root is fine — the shape doesn't change.
     if (destDir === "" && rootFrozen && dragIds.some((p) => p.includes("/"))) {
       toast(
-        "This vault's root is frozen — drop this inside a folder.",
+        "This workspace's root is frozen — drop this inside a folder.",
         "error",
       );
       return;
@@ -1616,7 +1616,7 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
   function rootBlocked(dir: string): boolean {
     if (dir !== "" || !rootFrozen) return false;
     toast(
-      "This vault's root is frozen — create this inside a folder instead.",
+      "This workspace's root is frozen — create this inside a folder instead.",
       "error",
     );
     return true;
@@ -2547,10 +2547,10 @@ export function FileTree({ visible = true }: { visible?: boolean }) {
               <li
                 className="disabled"
                 aria-disabled="true"
-                title="The vault is read-only — change it in Access"
+                title="The workspace is read-only — change it in Access"
                 onClick={(e) => e.stopPropagation()}
               >
-                Locked by the vault
+                Locked by the workspace
               </li>
             ) : (
               <li

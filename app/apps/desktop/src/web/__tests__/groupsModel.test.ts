@@ -102,7 +102,7 @@ describe("the open group", () => {
     ];
     const chips = accessChips("d-hr", rows, names);
     expect(chips.map((c) => [c.kind, c.label])).toEqual([
-      ["vault", "Entire vault"],
+      ["vault", "Entire workspace"],
       ["folder", "HR"],
       ["folder", "Policies"],
       ["note", "Onboarding"],
