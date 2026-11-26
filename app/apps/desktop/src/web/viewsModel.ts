@@ -127,35 +127,45 @@ export function nextSort(current: SortState, column: SortColumn): SortState {
   return { column, dir: column.kind === "updated" ? "desc" : "asc" };
 }
 
+/** The server cuts a property value at this length; a cut value is no lane to write back. */
+export const LIST_VALUE_CHARS = 200;
+
+function groupable(items: ViewItem[], key: string, minCarried: number): boolean {
+  // A board whose cards could never move is no board.
+  if (!isWritableKey(key)) return false;
+  const seen = new Set<string>();
+  let carried = 0;
+  for (const it of items) {
+    const values = it.properties?.[key];
+    if (!values || values.length === 0) continue;
+    if (values.length > 1) return false;
+    const v = values[0]!;
+    if (ISO_DATE.test(v) || v.length >= LIST_VALUE_CHARS) return false;
+    carried++;
+    seen.add(v);
+    if (seen.size > MAX_LANES) return false;
+  }
+  return carried >= minCarried;
+}
+
 /**
  * Keys a board can group by: single values only (a list can't sit in one
  * lane), at most {@link MAX_LANES} distinct values, carried by at least two
- * pages, and not a date. `status` first when it qualifies.
+ * pages, not a date and not cut short by the server. `status` first when it
+ * qualifies.
  */
 export function groupKeys(items: ViewItem[]): string[] {
-  return propertyKeys(items).filter((key) => {
-    // A board whose cards could never move is no board.
-    if (!isWritableKey(key)) return false;
-    const seen = new Set<string>();
-    let carried = 0;
-    for (const it of items) {
-      const values = it.properties?.[key];
-      if (!values || values.length === 0) continue;
-      if (values.length > 1) return false;
-      if (ISO_DATE.test(values[0]!)) return false;
-      carried++;
-      seen.add(values[0]!);
-      if (seen.size > MAX_LANES) return false;
-    }
-    return carried >= 2;
-  });
+  return propertyKeys(items).filter((key) => groupable(items, key, 2));
 }
 
-/** The group-by key to use: the person's choice when it still qualifies, else the first candidate. */
+/**
+ * The group-by key to use: the person's choice (or the board's current key)
+ * while one page still carries it, so moving cards into the "No" lane never
+ * swaps the board out from under them; else the first candidate.
+ */
 export function chooseGroupKey(items: ViewItem[], wanted: string | null): string | null {
-  const keys = groupKeys(items);
-  if (wanted && keys.includes(wanted)) return wanted;
-  return keys[0] ?? null;
+  if (wanted && propertyKeys(items).includes(wanted) && groupable(items, wanted, 1)) return wanted;
+  return groupKeys(items)[0] ?? null;
 }
 
 /** Workflow-ish values in the order a board reads left to right. Matched case-insensitively. */

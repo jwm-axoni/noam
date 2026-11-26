@@ -133,6 +133,17 @@ describe("grouping and lanes", () => {
     expect(newPageProps({ type: "project", groupKey: "État", lane: "x" })).toEqual({ type: "project" });
   });
 
+  it("keeps the board's key while one page still carries it, and skips cut-off values", () => {
+    const two = [item("a", { status: ["Planned"] }), item("b", { status: ["Done"] }), item("c", {})];
+    expect(chooseGroupKey(two, null)).toBe("status");
+    const moved = withMoved(two, "id-a", "status", null);
+    expect(groupKeys(moved)).toEqual([]);
+    expect(chooseGroupKey(moved, "status")).toBe("status");
+    expect(chooseGroupKey(withMoved(moved, "id-b", "status", null), "status")).toBeNull();
+    const long = [item("a", { note: ["x".repeat(200)] }), item("b", { note: ["y"] })];
+    expect(groupKeys(long)).toEqual([]);
+  });
+
   it("refuses a key with too many values for a board", () => {
     const many = Array.from({ length: MAX_LANES + 1 }, (_, i) => item(`p${i}`, { code: [`v${i}`] }));
     expect(groupKeys(many)).toEqual([]);

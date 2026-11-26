@@ -60,5 +60,7 @@ Other built states: [built-table-390.png](built-table-390.png) (the table scroll
 | Phone: status chips, one lane, long-press → Move to… | Built; the hint reads "Long-press a card to move it." (there is no swipe between lanes) |
 | The selected list highlighted in the sidebar | Built (Home is no longer highlighted while a table or board covers it) |
 | A close × in the wide header | Extra, not in the mockup: closes the list like the narrow list's × |
+| Group by keeps its key while cards move, even when only one page still carries it | Built |
+| Known limits | A frontmatter block over 32 KB reads as no properties; past 20 un-indexed notes on one page (a fresh import) cards wait for the index; a property value of 200+ characters is never a lane |
 | A folder as a list (the mockup's "a folder gets the switch") | Deferred: the sidebar has no folder list yet, only type, team, All notes and My notes |
 | Projects across several teams (the mockup's Ops / IT / Sales tags) | Data only: the demo's projects all live in Engineering |

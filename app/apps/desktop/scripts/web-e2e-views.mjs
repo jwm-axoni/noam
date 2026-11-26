@@ -272,6 +272,11 @@ try {
   check("a table hides the open page", !(await page.locator(".web-main").isVisible()));
   await page.locator(".web-view-table tbody tr.is-selected .web-view-open").click();
   check("clicking the open page's own row shows it", await page.locator(".web-main").waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false));
+  // Closed with × beside the open page, then chosen again: it comes back as the table it was.
+  await page.locator(".web-list-col").getByRole("button", { name: "Close Projects" }).click();
+  await page.locator(".web-list-col").waitFor({ state: "detached", timeout: 5000 });
+  await row(page, "Projects").click();
+  check("a list chosen again opens wide in its remembered view", await page.locator(".web-view-table").waitFor({ timeout: 10000 }).then(() => true, () => false));
 
   // ── Phone ─────────────────────────────────────────────────────────────────
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", storageState: await context.storageState() });

@@ -424,6 +424,9 @@ export function SidebarSections({
 
 // ---- The middle column -----------------------------------------------------------
 
+/** The last list-open signal a list column saw, across remounts (one per tab). */
+let seenOpenSignal = 0;
+
 interface PendingMove {
   key: string;
   value: string | null;
@@ -523,8 +526,15 @@ export function NoteListColumn({
   const phone = usePhone();
   // Wide = Table/Board filling the screen. It opens when the person picks the
   // list or the mode, and folds back to the narrow list once a page opens.
-  const [wideOpen, setWideOpen] = useState(() => mode !== "list" && selectedDocId === null);
+  // A list the person just chose opens wide even beside an open note (it may be
+  // remounting after its ×); one restored on load beside a note stays narrow.
+  const [wideOpen, setWideOpen] = useState(
+    () => mode !== "list" && (selectedDocId === null || openSignal !== seenOpenSignal),
+  );
   const lastSignal = useRef(openSignal);
+  useEffect(() => {
+    seenOpenSignal = openSignal;
+  }, [openSignal]);
   useEffect(() => {
     if (lastSignal.current === openSignal) return;
     lastSignal.current = openSignal;
@@ -618,7 +628,11 @@ export function NoteListColumn({
     (rows, [docId, p]) => withMoved(rows, docId, p.key, p.value),
     state.status === "ready" ? state.items : [],
   );
-  const groupKey = chooseGroupKey(items, prefs.groupKey);
+  // The key the board is on now sticks while the person moves cards, even when
+  // they never picked one (so emptying a lane can't swap the board).
+  const activeGroup = useRef<string | null>(null);
+  const groupKey = chooseGroupKey(items, prefs.groupKey ?? activeGroup.current);
+  activeGroup.current = groupKey;
   const columns = shownColumns(items, prefs.columns);
   const shown = sortItems(filterItems(items, filter), sort);
   const tableColumns: TableColumn[] = [];
