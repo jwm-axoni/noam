@@ -424,6 +424,20 @@ export function SidebarSections({
 
 // ---- The middle column -----------------------------------------------------------
 
+interface PendingMove {
+  key: string;
+  value: string | null;
+  /** Which move this is; a reply only touches the entry its own move made. */
+  token: number;
+  /** Not yet answered: a fetched row can't settle it. */
+  inFlight: boolean;
+  /** When the server answered; past {@link PENDING_TRUST_MS} the fetched rows win either way. */
+  settledAt?: number;
+}
+
+/** Longer than the server index's debounce: a row fetched this long after a write shows it, or someone changed it since. */
+const PENDING_TRUST_MS = 10_000;
+
 type ListState =
   | { status: "loading" }
   | { status: "error"; message: string }
@@ -532,11 +546,40 @@ export function NoteListColumn({
   const [filter, setFilter] = useState("");
   // Empty lanes kept on the board this visit, per group-by key.
   const [extraLanes, setExtraLanes] = useState<Record<string, string[]>>({});
+  // Board moves the fetched rows don't show yet (sent, or written while the
+  // server's index catches up), drawn over whatever the list holds; each card's
+  // writes go out one after another, in the order they were made.
+  const [pending, setPending] = useState<Record<string, PendingMove>>({});
+  const chains = useRef(new Map<string, Promise<unknown>>());
+  const confirmed = useRef(new Map<string, { key: string; value: string | null }>());
+  const moveSeq = useRef(0);
   useEffect(() => {
     setFilter("");
     setExtraLanes({});
     setSort(DEFAULT_SORT);
+    setPending({});
+    confirmed.current.clear();
   }, [lk]);
+  // A pending move the server's rows now show is done.
+  useEffect(() => {
+    if (state.status !== "ready") return;
+    setPending((all) => {
+      let changed = false;
+      const next = { ...all };
+      for (const [docId, p] of Object.entries(all)) {
+        const row = state.items.find((it) => it.docId === docId);
+        if (!row?.properties || p.inFlight) continue;
+        const now = row.properties[p.key]?.[0] ?? null;
+        const old = p.settledAt !== undefined && Date.now() - p.settledAt > PENDING_TRUST_MS;
+        if (old || (now ?? "").toLowerCase() === (p.value ?? "").toLowerCase()) {
+          delete next[docId];
+          confirmed.current.delete(docId);
+          changed = true;
+        }
+      }
+      return changed ? next : all;
+    });
+  }, [state]);
 
   const withProps = mode !== "list";
   const query = JSON.stringify({ ...listQuery(list), ...(withProps ? { properties: 1, sort: "title" } : {}) });
@@ -554,7 +597,9 @@ export function NoteListColumn({
         mine === seq.current &&
         setState({ status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these notes." }),
     );
-  }, [api, vaultId, query, refreshKey, pageSize]);
+    // Re-read each time the table or board opens: a page made from it (whose
+    // properties are typed in after it is created) or edited meanwhile shows.
+  }, [api, vaultId, query, refreshKey, pageSize, wide]);
 
   const loadMore = useCallback(() => {
     if (state.status !== "ready" || !state.nextCursor || state.more) return;
@@ -569,7 +614,10 @@ export function NoteListColumn({
     );
   }, [api, vaultId, query, state, pageSize]);
 
-  const items = state.status === "ready" ? state.items : [];
+  const items = Object.entries(pending).reduce(
+    (rows, [docId, p]) => withMoved(rows, docId, p.key, p.value),
+    state.status === "ready" ? state.items : [],
+  );
   const groupKey = chooseGroupKey(items, prefs.groupKey);
   const columns = shownColumns(items, prefs.columns);
   const shown = sortItems(filterItems(items, filter), sort);
@@ -600,16 +648,33 @@ export function NoteListColumn({
     // The lane it leaves stays, even if this was its last card.
     const from = item.properties?.[groupKey]?.[0];
     if (from) keepLane(groupKey, from);
-    const before = state;
-    setState({ ...before, items: withMoved(before.items, plan.docId, plan.key, plan.value) });
-    const mine = seq.current;
-    api.setNoteProperty(plan.docId, plan.key, plan.value).catch((e: unknown) => {
-      if (mine === seq.current) {
-        setState((s) => (s.status === "ready" ? { ...s, items: withMoved(s.items, plan.docId, plan.key, item.properties?.[plan.key]?.[0] ?? null) } : s));
-      }
-      const code = e instanceof ApiError ? (e.body as { code?: string } | undefined)?.code : undefined;
-      onError?.(moveErrorText(code));
-    });
+    const token = ++moveSeq.current;
+    setPending((all) => ({ ...all, [plan.docId]: { key: plan.key, value: plan.value, token, inFlight: true } }));
+    const run = (chains.current.get(plan.docId) ?? Promise.resolve())
+      .catch(() => undefined)
+      .then(() => api.setNoteProperty(plan.docId, plan.key, plan.value));
+    chains.current.set(plan.docId, run);
+    run.then(
+      () => {
+        confirmed.current.set(plan.docId, { key: plan.key, value: plan.value });
+        setPending((all) =>
+          all[plan.docId]?.token === token ? { ...all, [plan.docId]: { ...all[plan.docId]!, inFlight: false, settledAt: Date.now() } } : all,
+        );
+      },
+      (e: unknown) => {
+        // Back to the last value the server took, unless a later move is already on its way.
+        setPending((all) => {
+          if (all[plan.docId]?.token !== token) return all;
+          const next = { ...all };
+          const ok = confirmed.current.get(plan.docId);
+          if (ok && ok.key === plan.key) next[plan.docId] = { ...ok, token, inFlight: false, settledAt: Date.now() };
+          else delete next[plan.docId];
+          return next;
+        });
+        const code = e instanceof ApiError ? (e.body as { code?: string } | undefined)?.code : undefined;
+        onError?.(moveErrorText(code));
+      },
+    );
   };
 
   const typeValue = list.kind === "type" ? list.value : null;
@@ -617,6 +682,12 @@ export function NoteListColumn({
     ? (lane: string | null = null) =>
         onNewPage(commonFolder(items), newPageProps({ type: typeValue, groupKey: mode === "board" ? groupKey : null, lane }))
     : null;
+
+  // Opening a page from the table or board shows it, even the one already selected.
+  const openFromView = (docId: string) => {
+    setWideOpen(false);
+    onOpen(docId);
+  };
 
   const now = Date.now();
   const title = listTitle(list);
@@ -692,7 +763,7 @@ export function NoteListColumn({
                 sort={sort}
                 onSort={(c) => setSort(nextSort(sort, c))}
                 selectedDocId={selectedDocId}
-                onOpen={onOpen}
+                onOpen={openFromView}
                 onNew={newPage ? () => newPage() : null}
                 newBusy={newPageBusy}
                 now={now}
@@ -703,7 +774,7 @@ export function NoteListColumn({
                 groupKey={groupKey}
                 phone={phone}
                 onMove={move}
-                onOpen={onOpen}
+                onOpen={openFromView}
                 onNew={newPage}
                 newBusy={newPageBusy}
                 onAddLane={(name) => keepLane(groupKey, name)}

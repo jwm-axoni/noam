@@ -99,6 +99,27 @@ describe("planSetProperty", () => {
     expect(code(() => planSetProperty("---\nstatus: a\n", "status", "x"))).toBe("unsupported_frontmatter");
   });
 
+  it("refuses a clear it can't make safely, leaving the note as it was", () => {
+    // Deleting the line would leave an alias dangling, an orphaned block or half a flow list.
+    expect(code(() => planSetProperty("---\nbase: &x val\nother: *x\n---\n", "base", null))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\na: b\ndesc: |\n\n  text\n---\n", "desc", null))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus: [a,\nb]\n---\n", "status", null))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus: [Planned]\n---\n", "status", null))).toBe("unsupported_value");
+    expect(set("---\nstatus: Planned # note\nb: 1\n---\n", "status", null)).toBe("---\nb: 1\n---\n");
+  });
+
+  it("sees a block list past blank and comment lines", () => {
+    expect(code(() => planSetProperty("---\ntags:\n\n  - a\n  - b\n---\n", "tags", "x"))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\ntags:\n\n  - a\n---\n", "tags", null))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus:\n# why\n- a\n---\n", "status", "x"))).toBe("unsupported_value");
+    expect(set("---\nstatus:\n\nb: 1\n---\n", "status", "x")).toBe("---\nstatus: x\n\nb: 1\n---\n");
+  });
+
+  it("refuses a key the reader sees but YAML doesn't, and a quoted value over several lines", () => {
+    expect(code(() => planSetProperty("---\nstatus:done\n---\n", "status", "x"))).toBe("unsupported_frontmatter");
+    expect(code(() => planSetProperty('---\ntitle: "foo\nstatus: x"\n---\n', "status", "y"))).toBe("unsupported_frontmatter");
+  });
+
   it("refuses bad keys and values", () => {
     expect(code(() => planSetProperty(NOTE, "noam_kind", "x"))).toBe("invalid_key");
     expect(code(() => planSetProperty(NOTE, "a:b", "x"))).toBe("invalid_key");
@@ -131,5 +152,6 @@ describe("serializePropertyValue", () => {
     expect(serializePropertyValue("true")).toBe('"true"');
     expect(serializePropertyValue("42")).toBe('"42"');
     expect(serializePropertyValue("a: b")).toBe('"a: b"');
+    expect(serializePropertyValue("2026-13-45")).toBe('"2026-13-45"');
   });
 });

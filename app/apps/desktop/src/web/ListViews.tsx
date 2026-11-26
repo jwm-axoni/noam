@@ -337,11 +337,19 @@ export function BoardView({
     if (press.current !== null) window.clearTimeout(press.current);
     press.current = null;
   };
-  const refocus = useRef<string | null>(null);
+  // A card moved by keyboard keeps focus when it lands in its new lane, and
+  // again if the write is refused and it goes back (both remount it).
+  const refocus = useRef<{ docId: string; until: number } | null>(null);
   useEffect(() => {
-    if (!refocus.current) return;
-    cardRefs.current.get(refocus.current)?.focus();
-    refocus.current = null;
+    const r = refocus.current;
+    if (!r) return;
+    if (Date.now() > r.until) {
+      refocus.current = null;
+      return;
+    }
+    const active = document.activeElement;
+    if (active && active !== document.body && active.isConnected) return;
+    cardRefs.current.get(r.docId)?.focus();
   });
   useEffect(() => {
     if (phoneLane >= lanes.length) setPhoneLane(Math.max(0, lanes.length - 1));
@@ -358,7 +366,7 @@ export function BoardView({
     e.preventDefault();
     const to = laneStep(lanes, laneOf(item.docId), delta);
     if (to === null) return;
-    refocus.current = item.docId;
+    refocus.current = { docId: item.docId, until: Date.now() + 15_000 };
     onMove(item, lanes[to]!.value);
   };
 
@@ -396,7 +404,7 @@ export function BoardView({
           setDragging(null);
           setOver(null);
         }}
-        onKeyDown={(e) => !locked && onKey(e, item)}
+        onKeyDown={(e) => onKey(e, item)}
         onPointerDown={() => {
           if (!phone || locked) return;
           cancelPress();

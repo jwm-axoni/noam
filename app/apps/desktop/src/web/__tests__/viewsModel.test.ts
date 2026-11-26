@@ -127,6 +127,12 @@ describe("grouping and lanes", () => {
     expect(chooseGroupKey([rows[4]!], null)).toBeNull();
   });
 
+  it("never offers a key the property write would refuse", () => {
+    const odd = [item("a", { "État": ["x"], "noam_kind": ["y"] }), item("b", { "État": ["z"], "noam_kind": ["y"] })];
+    expect(groupKeys(odd)).toEqual([]);
+    expect(newPageProps({ type: "project", groupKey: "État", lane: "x" })).toEqual({ type: "project" });
+  });
+
   it("refuses a key with too many values for a board", () => {
     const many = Array.from({ length: MAX_LANES + 1 }, (_, i) => item(`p${i}`, { code: [`v${i}`] }));
     expect(groupKeys(many)).toEqual([]);

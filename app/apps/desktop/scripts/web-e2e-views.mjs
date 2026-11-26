@@ -18,8 +18,11 @@
 //      line of the page's Markdown on the server, and a lane a move empties
 //      stays on the board; the locked card has a padlock, is not draggable and
 //      does not move;
+//    - a re-read right after a move (List and back) still shows the card where
+//      it was dropped while the server's index catches up;
 //    - "+ New" in the emptied lane makes a page that opens with `type` and that lane's
-//      status in its frontmatter;
+//      status in its frontmatter; back in the table that page's own row opens it
+//      again;
 //    - at 390 px the board is lane chips + one lane, a long-press (here the
 //      context menu) opens "Move to…", and the move reaches the server; the
 //      table scrolls inside itself, never the page.
@@ -231,6 +234,12 @@ try {
 
   await card(page, "New hire laptop kit").dragTo(lane(page, "In progress"));
   check("a dragged card lands in its new lane", (await laneTitles(page, "In progress")).some((t) => t.includes("New hire laptop kit")));
+  // Straight to List and back (two re-reads), before the server's index has caught up: the move still shows.
+  await page.locator(".web-list-col .web-view-switch").getByRole("button", { name: "List" }).click();
+  await page.locator(".web-list-col .web-list-item").first().waitFor({ timeout: 10000 });
+  await page.locator(".web-list-col .web-view-switch").getByRole("button", { name: "Board" }).click();
+  await lane(page, "In progress").waitFor({ timeout: 10000 });
+  check("a reload right after the move keeps the card in its new lane", (await laneTitles(page, "In progress")).some((t) => t.includes("New hire laptop kit")));
   const after = await waitForText(laptop, /^status: In progress$/m);
   check("the drag changed that one line on the server", after === before.replace("status: Planned", "status: In progress"), after.slice(0, 200));
 
@@ -256,6 +265,13 @@ try {
   const seeded = await waitForText(newId, /status: Blocked/, 20000);
   check("the new page starts with type and the lane's status", seeded.startsWith("---\ntype: project\nstatus: Blocked\n---\n"), JSON.stringify(seeded.slice(0, 80)));
   await page.screenshot({ path: join(SHOTS, "views-new-page-1280.png") });
+  // The open page's own row, from the table: it shows again.
+  await page.locator(".web-list-col .web-view-switch").getByRole("button", { name: "Table" }).click();
+  await page.locator(".web-view-table tbody tr").first().waitFor({ timeout: 10000 });
+  await page.waitForTimeout(300);
+  check("a table hides the open page", !(await page.locator(".web-main").isVisible()));
+  await page.locator(".web-view-table tbody tr.is-selected .web-view-open").click();
+  check("clicking the open page's own row shows it", await page.locator(".web-main").waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false));
 
   // ── Phone ─────────────────────────────────────────────────────────────────
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", storageState: await context.storageState() });

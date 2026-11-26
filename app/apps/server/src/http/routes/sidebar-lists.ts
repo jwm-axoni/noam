@@ -291,6 +291,9 @@ function optionalParam(c: Context, name: string): string | undefined | null {
   return v.length > MAX_PARAM || v.includes("\u0000") ? null : v;
 }
 
+/** How much of a note `?properties=1` reads for its frontmatter (more than an excerpt needs). */
+export const PROPERTIES_SOURCE_CHARS = 32_768;
+
 /** Per-note caps on what `?properties=1` returns, so one odd note cannot bloat a page. */
 export const LIST_PROPERTY_KEYS_MAX = 30;
 export const LIST_PROPERTY_VALUES_MAX = 20;
@@ -339,6 +342,7 @@ interface PageRow {
   approved_at: Date | null;
   live_revision: string | null;
   head: string | null;
+  props_head: string | null;
   total: number;
 }
 
@@ -460,6 +464,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
               ap.revision AS approval_revision, ap.approved_at,
               ks.source_revision AS live_revision,
               left(ni.content, ${NEEDS_REVIEW_EXCERPT_SOURCE_CHARS}) AS head,
+              ${withProperties ? `left(ni.content, ${PROPERTIES_SOURCE_CHARS})` : "NULL"} AS props_head,
               (SELECT count(*) FROM base)::int AS total
          FROM page b
          JOIN vaults v ON v.id = b.vault_id
@@ -517,7 +522,8 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
         ownerName: r.owner_name,
         ...(editable
           ? {
-              properties: text === null ? null : listProperties(text),
+              // The frontmatter can outrun the excerpt's prefix: read a longer one.
+              properties: (r.props_head ?? peek) === null ? null : listProperties((r.props_head ?? peek)!),
               canEdit: editable.has(r.id),
               approvedAt: approval === "approved" && r.approved_at ? new Date(r.approved_at).toISOString() : null,
             }

@@ -164,6 +164,11 @@ describe("PUT /api/notes/:docId/property", () => {
     );
     expect((await put(f.alice, f.notes.move, { key: "status", value: "x".repeat(5000) })).status).toBe(413);
 
+    writer.store.set(f.notes.move, "---\nbase: &x val\nother: *x\n---\n");
+    const clear = await put(f.alice, f.notes.move, { key: "base", value: null });
+    expect(clear.status).toBe(409);
+    expect(writer.store.get(f.notes.move)).toBe("---\nbase: &x val\nother: *x\n---\n");
+
     writer.store.set(f.notes.move, "---\nstatus: [a, b]\n---\n");
     const list = await put(f.alice, f.notes.move, { key: "status", value: "Done" });
     expect(list.status).toBe(409);
@@ -184,6 +189,15 @@ describe("GET /vaults/:vaultId/notes-list?properties=1", () => {
     expect(byId.get(f.notes.locked).canEdit).toBe(false);
     expect(byId.get(f.notes.unsynced).properties).toBeNull();
     expect(byId.get(f.notes.move).approvedAt).toBeNull();
+  });
+
+  it("reads frontmatter that runs past the excerpt's prefix", async () => {
+    const long = await seedNote(f.vault, f.projects, "Projects/Long.md", f.alice.userId);
+    const filler = Array.from({ length: 20 }, (_, i) => `note${i}: ${"x".repeat(450)}`).join("\n");
+    await body(long, `---\ntype: project\n${filler}\nstatus: Blocked\n---\nBody\n`);
+    const res = await req(f.alice, "GET", `/vaults/${f.vault}/notes-list?folderId=${f.projects}&properties=1`);
+    const row = res.body.items.find((it: any) => it.docId === long);
+    expect(row.properties.status).toEqual(["Blocked"]);
   });
 
   it("dates an approval only while the live text is the approved text", async () => {

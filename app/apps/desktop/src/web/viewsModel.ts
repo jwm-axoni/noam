@@ -30,6 +30,12 @@ const PREFERRED = ["status", "owner", "team", "due", "priority", "tags"];
 /** At most this many property columns show by default (more are under Columns). */
 export const DEFAULT_PROPERTY_COLUMNS = 4;
 
+/** Keys the property write accepts (the server's `PROPERTY_KEY`, minus `noam_*`). */
+const WRITABLE_KEY = /^[A-Za-z0-9_][A-Za-z0-9_ -]{0,62}[A-Za-z0-9_]$|^[A-Za-z0-9_]$/;
+export function isWritableKey(key: string): boolean {
+  return WRITABLE_KEY.test(key) && !/^noam_/.test(key);
+}
+
 /** A board needs a property with a handful of values; past this it is not a board. */
 export const MAX_LANES = 12;
 
@@ -128,6 +134,8 @@ export function nextSort(current: SortState, column: SortColumn): SortState {
  */
 export function groupKeys(items: ViewItem[]): string[] {
   return propertyKeys(items).filter((key) => {
+    // A board whose cards could never move is no board.
+    if (!isWritableKey(key)) return false;
     const seen = new Set<string>();
     let carried = 0;
     for (const it of items) {
@@ -247,6 +255,9 @@ export function moveErrorText(code: string | undefined): string {
       return "This page's properties are written in a way the board can't change. Open the page to edit it.";
     case "not_found":
       return "This page is gone or no longer shared with you.";
+    case "invalid_key":
+    case "invalid_value":
+      return "The board can't write that value. Open the page to edit it.";
     default:
       return "Couldn't move the card. Try again.";
   }
@@ -320,7 +331,7 @@ export function keyLabel(key: string): string {
 export function newPageProps(opts: { type?: string | null; groupKey?: string | null; lane?: string | null }): Record<string, string> {
   const out: Record<string, string> = {};
   if (opts.type) out.type = opts.type;
-  if (opts.groupKey && opts.lane) out[opts.groupKey] = opts.lane;
+  if (opts.groupKey && opts.lane && isWritableKey(opts.groupKey)) out[opts.groupKey] = opts.lane;
   return out;
 }
 

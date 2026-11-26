@@ -520,8 +520,11 @@ read `notes-list?properties=1&sort=title&limit=200`. Table: the pages' propertie
 under Columns), plus Team, Verified and Updated. Board: lanes are the values of one single-valued property
 (Status first), in workflow order; a lane a move empties, or one made with "+ Add a status", stays for the
 visit. Dragging a card, `[`/`]` or Shift+Arrow, or the phone's long-press "Move to…" sends ONE
-`PUT /api/notes/:docId/property` (painted first, put back with the server's reason on a refusal); a card the
-caller can't edit has a padlock and never moves. "+ New page" / a lane's "+ New" create an empty note in the
+`PUT /api/notes/:docId/property`: a card's writes are chained in order, and each move is drawn over the
+fetched rows (`pending`) until a row shows it or 10 s after its answer (the server index lags), so a re-read or
+"Load more" never paints it back; a refusal returns the card to the last value the server took, with the
+server's reason. Only keys that write accepts are offered as Group by. A card the caller can't edit has a
+padlock and never moves. The list is re-read each time the table or board opens. "+ New page" / a lane's "+ New" create an empty note in the
 list's commonest folder and then type the list's `type` (and the lane's value) into the bound editor once it is
 empty and editable, never on the server first. Mode, columns and group-by are device-local per list
 (`noam.web.view.<vaultId>.<listKey>`). Every decision is in the pure `viewsModel.ts`. Browser proof:
@@ -665,15 +668,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,
   `locked` when every such grant is `view`, never a member list; counted per group in SQL).
   `notes-list?properties=1` (only `1`/`0`, else 400 `invalid_param`) adds per row `properties` (flat
-  frontmatter from the index head, `noam_*` dropped, capped; `null` when the text never reached the
-  server), `canEdit` (`effectivePermission === "edit"`) and `approvedAt` (only while the live text is the
+  frontmatter from a 32 KB index prefix, `PROPERTIES_SOURCE_CHARS`, `noam_*` dropped, capped; `null` when
+  the text never reached the server), `canEdit` (`effectivePermission === "edit"`) and `approvedAt` (only while the live text is the
   approved text); without it the shape is unchanged. `PUT /api/notes/:docId/property { key, value: string |
   null, expectedRevision? }` (`http/routes/note-properties.ts`, session, `effectivePermission` edit else 403
   `no_write_access`, none → 404) sets or clears ONE flat frontmatter key as a minimal span edit planned by
   `knowledge/frontmatter-set.ts planSetProperty` under the doc writer's per-doc lock (`durable`): only a plain
   `key: scalar` line is touched (comments, CRLF and everything else byte for byte), a missing block is
   created, `noam_*` keys and multi-line/control-character values are 400, and a list, block scalar, mapping,
-  anchor or duplicate key is 409 with nothing written; 409 `content_not_on_server` / `revision_conflict` like
+  anchor or duplicate key is 409 with nothing written, for a clear (`null`) as much as a set; a block list
+  is seen past blank and comment lines, and a `key:value` with no space or a quoted value spanning lines
+  refuses the whole block; 409 `content_not_on_server` / `revision_conflict` like
   the approvals route; answers `{ revision, changed }`. Proofs: `tests/note-properties.test.ts`,
   `tests/frontmatter-set.test.ts`. A group
   grant reaches nothing under an item set Private, as in the resolver.

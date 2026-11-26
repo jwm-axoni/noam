@@ -53,13 +53,21 @@ const PLAIN_SAFE = /^[A-Za-z0-9][A-Za-z0-9 ._/()+&'-]*$/;
  * a JSON string, which is a valid YAML double-quoted scalar.
  */
 export function serializePropertyValue(value: string): string {
-  if (DATE.test(value)) return value;
+  if (DATE.test(value) && isRealDate(value)) return value;
   const plain =
     PLAIN_SAFE.test(value) &&
     !/\s$/.test(value) &&
     !YAML_RESERVED_PLAIN.test(value) &&
-    !YAML_NUMBERISH.test(value);
+    !YAML_NUMBERISH.test(value) &&
+    // A date-shaped value that is no real day reads as an invalid timestamp to YAML 1.1.
+    !DATE.test(value);
   return plain ? value : JSON.stringify(value);
+}
+
+function isRealDate(value: string): boolean {
+  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 
 function validate(key: string, value: string | null): void {
@@ -185,8 +193,21 @@ export function planSetProperty(markdown: string, key: string, value: string | n
 
   let found: { index: number; valueAt: number } | null = null;
   for (let i = 1; i < close; i++) {
-    const k = keyOf(lines[i]!.text);
-    if (!k || k.key !== key) continue;
+    const text = lines[i]!.text;
+    // `status:done` is no key to YAML but is one to the reader that fills the
+    // board; writing a second `status:` beside it would never show.
+    if (text.startsWith(`${key}:`) && !/^(?:\s|$)/.test(text.slice(key.length + 1))) {
+      throw new SetPropertyError("unsupported_frontmatter", `"${key}" is written in a way this can't change`);
+    }
+    const k = keyOf(text);
+    if (!k) continue;
+    // A quoted value that runs onto the next lines makes those lines look like
+    // keys they are not; nothing below can be changed safely.
+    const t = text.slice(k.valueAt).trimStart();
+    if ((t.startsWith('"') || t.startsWith("'")) && scalarEnd(t) === null) {
+      throw new SetPropertyError("unsupported_frontmatter", "a quoted value spans more than one line");
+    }
+    if (k.key !== key) continue;
     if (found) throw new SetPropertyError("duplicate_key", `"${key}" appears more than once`);
     found = { index: i, valueAt: k.valueAt };
   }
@@ -198,28 +219,38 @@ export function planSetProperty(markdown: string, key: string, value: string | n
   }
 
   const line = lines[found.index]!;
-  const next = lines[found.index + 1];
-  // A continuation line (an indented line, or a `- item` at the key's column)
-  // means the value is a block list or a multi-line scalar.
-  if (next && found.index + 1 < close && next.text.trim() !== "" && (/^\s/.test(next.text) || /^-(?:\s|$)/.test(next.text))) {
+  // A continuation (an indented line, or a `- item` at the key's column, past
+  // any blank or comment lines) means the value is a block list or a
+  // multi-line scalar.
+  let n = found.index + 1;
+  while (n < close && (lines[n]!.text.trim() === "" || lines[n]!.text.trimStart().startsWith("#"))) n++;
+  const next = n < close ? lines[n]!.text : null;
+  if (next !== null && (/^\s/.test(next) || /^-(?:\s|$)/.test(next))) {
     throw new SetPropertyError("unsupported_value", `"${key}" holds a list or a multi-line value`);
   }
   const rest = line.text.slice(found.valueAt);
   const lead = rest.length - rest.trimStart().length;
   const tail = rest.slice(lead);
+  const empty = tail === "" || tail.startsWith("#");
+  // Checked before a clear too: deleting an anchor, a block scalar's header or
+  // half a flow list would break the lines it leaves behind.
+  let end = 0;
+  if (!empty) {
+    const e = scalarEnd(tail);
+    if (e === null || e === 0) {
+      throw new SetPropertyError("unsupported_value", `"${key}" holds a list, a mapping or a multi-line value`);
+    }
+    end = e;
+  }
 
   if (serialized === null) {
     const after = lines[found.index + 1]!;
     return [{ index: line.start, deleteLength: after.start - line.start, insert: "" }];
   }
-  if (tail === "" || tail.startsWith("#")) {
+  if (empty) {
     // `key:` or `key: # note` — an empty value; keep any comment after it.
     const at = line.start + found.valueAt;
     return [{ index: at, deleteLength: lead, insert: ` ${serialized}${tail === "" ? "" : " "}` }];
-  }
-  const end = scalarEnd(tail);
-  if (end === null || end === 0) {
-    throw new SetPropertyError("unsupported_value", `"${key}" holds a list, a mapping or a multi-line value`);
   }
   const from = line.start + found.valueAt + lead;
   const current = tail.slice(0, end);
