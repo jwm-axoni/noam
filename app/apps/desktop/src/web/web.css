@@ -9843,6 +9843,9 @@ button.web-view-th:hover {
   .web-page-ask-pinned .sel-ask-chip {
     padding: 7px 12px;
     font-size: 14px;
+  }
+}
+
 /* ---- Space settings › Knowledge base (picked option B "Plain settings") ---- */
 .web-kbs-col {
   max-width: 1060px !important;
@@ -10136,11 +10139,11 @@ button.web-view-th:hover {
 .web-kbs-caret svg {
   width: 12px;
   height: 12px;
-  transform: rotate(-90deg);
   transition: transform 120ms ease;
 }
+/* ICON.chevron points right: closed as drawn, open turned down. */
 .web-kbs-caret.is-open svg {
-  transform: none;
+  transform: rotate(90deg);
 }
 .web-kbs-advanced-name {
   font-weight: 600;

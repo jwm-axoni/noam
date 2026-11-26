@@ -3,6 +3,7 @@ import { pool as defaultPool } from "../db/pool.js";
 import { checkVerifierRefs, MAX_TYPE_CHARS, MAX_VERIFIERS, normalizeType, type Verifier } from "../governance/verification.js";
 import { PolicyValidationError } from "../governance/policy.js";
 import { KB_DEFAULT_RECHECK_DAYS } from "./base-defaults.js";
+import type { KnowledgeBase } from "./base.js";
 
 /**
  * A knowledge base's settings (migration 047; spec: the picked "Plain
@@ -53,11 +54,8 @@ export interface KbSettings {
   typeRules: KbTypeRule[];
 }
 
-export interface KnowledgeBaseRow {
-  folderId: string;
-  orgId: string;
-  vaultId: string;
-  groupId: string | null;
+/** A knowledge base (`base.ts`) with its folder's name and path, for the settings page. */
+export interface KnowledgeBaseRow extends KnowledgeBase {
   folderName: string;
   folderPath: string;
 }
@@ -284,7 +282,7 @@ export async function writeKbSettings(
  */
 export async function canManageKnowledgeBase(
   userId: string,
-  kb: KnowledgeBaseRow,
+  kb: Pick<KnowledgeBase, "orgId" | "groupId">,
   db: Queryable = defaultPool,
 ): Promise<"admin" | "lead" | null> {
   const { rows } = await db.query<{ role: string | null; lead: boolean }>(

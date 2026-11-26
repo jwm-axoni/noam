@@ -153,7 +153,12 @@ try {
 
   // ── The space menu ────────────────────────────────────────────────────────
   await page.locator(".web-vault-switch").click();
-  await page.getByRole("menuitemradio", { name: /^People/ }).or(page.getByRole("menuitem", { name: /^People/ })).first().click();
+  await page.locator(".web-space-card").first().waitFor();
+  await page.waitForTimeout(500);
+  const more = page.getByText(/^Show \d+ more teams?$/);
+  if ((await more.count()) > 0) await more.click();
+  await page.waitForTimeout(500);
+  await page.locator(".web-space-card", { has: page.locator("strong", { hasText: /^People$/ }) }).click();
   await page.waitForTimeout(600);
   await page.locator(".web-vault-switch").click();
   const item = page.getByRole("menuitem", { name: "Space settings" });
@@ -206,8 +211,10 @@ try {
   check("two type rules show", (await rows.count()) === 2);
   check("…in plain words", /Policy\s+Every 3 months/.test(await rows.nth(0).innerText()) && /Template\s+Never/.test(await rows.nth(1).innerText()));
   await page.locator(".web-kbs-row-control select").nth(3).selectOption("hide");
+  const put = page.waitForResponse((r) => r.request().method() === "PUT" && /\/knowledge-bases\/.+\/settings$/.test(r.url()));
   await page.getByRole("button", { name: "Save" }).click();
-  await page.getByText("Saved.").waitFor({ timeout: 10000 });
+  check("…the server takes it", (await put).status() === 200);
+  await page.locator(".web-kbs-save [role=status]", { hasText: "Saved." }).waitFor({ timeout: 10000 });
   check("the change saves", true);
   const stored = await one(`SELECT recheck_days, overdue_mode FROM knowledge_base_settings WHERE folder_id = $1`, [kb.folder_id]);
   check("…as 90 days and hidden when overdue", stored?.recheck_days === 90 && stored?.overdue_mode === "hide", JSON.stringify(stored));
@@ -221,7 +228,12 @@ try {
     check("…and listed", (await page.locator(".web-kbs-page-list li").count()) > 0);
   }
   await page.locator(".web-kbs-advanced").scrollIntoViewIfNeeded();
-  await page.screenshot({ path: join(SHOTS, "kbs-advanced-1440.png"), fullPage: true });
+  await page.screenshot({ path: join(SHOTS, "kbs-advanced-1440.png") });
+  // The page scrolls inside its column: a tall window shows the whole form.
+  await page.setViewportSize({ width: 1440, height: 1500 });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "kbs-advanced-form-1440.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
 
   await page.reload({ waitUntil: "load" });
   await page.locator(".web-kbs-row").first().waitFor({ timeout: 10000 });
@@ -243,15 +255,18 @@ try {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.waitForTimeout(300);
   check("390 px: no horizontal scroll", await noOverflow(page));
-  await page.screenshot({ path: join(SHOTS, "kbs-plain-390.png"), fullPage: true });
+  await page.screenshot({ path: join(SHOTS, "kbs-plain-390.png") });
   await page.locator(".web-kbs-advanced").click();
   await page.waitForTimeout(200);
   check("390 px Advanced: no horizontal scroll", await noOverflow(page));
-  await page.screenshot({ path: join(SHOTS, "kbs-advanced-390.png"), fullPage: true });
-  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 390, height: 2300 });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "kbs-advanced-390.png") });
+  await page.setViewportSize({ width: 1440, height: 1500 });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.waitForTimeout(300);
-  await page.screenshot({ path: join(SHOTS, "kbs-advanced-1440-dark.png"), fullPage: true });
+  await page.screenshot({ path: join(SHOTS, "kbs-advanced-1440-dark.png") });
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.emulateMedia({ colorScheme: "light" });
 
   // ── Someone who doesn't manage it ────────────────────────────────────────
@@ -275,6 +290,11 @@ try {
   console.log(`\nAll checks passed. Screenshots in ${SHOTS}`);
 } catch (e) {
   console.error(e);
+  try {
+    for (const pg of browser?.contexts().flatMap((c) => c.pages()) ?? []) await pg.screenshot({ path: join(SHOTS, "kbs-failure.png") });
+  } catch {
+    /* no page to capture */
+  }
   exitCode = 1;
 } finally {
   await browser?.close();

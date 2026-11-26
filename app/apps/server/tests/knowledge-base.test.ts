@@ -126,7 +126,7 @@ describe("setting up a knowledge base", () => {
 
     const list = await http(f.reader, "GET", `/api/orgs/${f.org}/knowledge-bases`);
     expect(list.body.knowledgeBases).toEqual([
-      { folderId: made.body.folderId, vaultId: f.vault, groupId: null, path: "Knowledge base", writes: false },
+      { folderId: made.body.folderId, vaultId: f.vault, groupId: null, path: "Knowledge base", writes: false, canManage: false },
     ]);
   });
 

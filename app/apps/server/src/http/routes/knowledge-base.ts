@@ -9,6 +9,7 @@ import {
   writesKnowledgeBase,
   type KnowledgeBase,
 } from "../../knowledge/base.js";
+import { canManageKnowledgeBase } from "../../knowledge/base-settings.js";
 import { attributeChanges, contributors, countChanges, type Person, type Snapshot } from "../../knowledge/changes.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
@@ -99,6 +100,8 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
         groupId: kb.groupId,
         path,
         writes: await writesKnowledgeBase(session.userId, kb),
+        // May this person open its Space settings (`knowledge-base-settings.ts`)?
+        canManage: (await canManageKnowledgeBase(session.userId, kb)) !== null,
       });
     }
     return c.json({ knowledgeBases: out });

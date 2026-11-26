@@ -632,6 +632,15 @@ width, and Your settings › Appearance › Page width sets the same choice. One
 (`web/pageWidth.ts`, `localStorage["noam.web.pageWidth"]`, `usePageWidth` over `useSyncExternalStore`);
 `LiveNote` sets `--editor-measure` from it (`100%` = the editor's own 88%-of-the-pane cap, so a margin
 stays). Nothing reaches the note or the server. Browser proof: `scripts/web-e2e-width.mjs` (demo seed).
+**Space settings › Knowledge base** (`/v/:vault/kb/:folderId/settings`, picked option B "Plain settings",
+mockups + parity list in `docs/design/kb-settings/`, `KnowledgeBaseSettingsPage.tsx`; only the Knowledge
+base tab for now): the space menu shows "Space settings" (above Settings) in a team or company space whose
+knowledge base the caller manages (`canManage` on `GET …/knowledge-bases`, `kbSettingsModel.ts
+spaceSettingsTarget`). Four rows with the defaults filled in (reviewer chips + "+ Add" from the directory,
+who reads, who writes drafts, re-check count + unit), a closed Advanced box (overdue, rules per page type,
+the pages with their own rule), and one explicit Save that PUTs the whole settings. Every decision is in the
+pure `kbSettingsModel.ts`. Browser proof: `scripts/web-e2e-kb-settings.mjs` (demo seed; the showcase gives
+the People department a knowledge base at `HR/Knowledge base`, run as its steward).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
@@ -1018,7 +1027,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review` (28; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings` (30; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1532,6 +1541,29 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   live readable set); moving a note INTO a knowledge base does not close a reader's open socket (it is
   re-resolved at the next connect, ≤ `SYNC_TOKEN_TTL_SECONDS`); the share panel still lists grants, not the
   published-only reading. Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`.
+- `knowledge/base-settings*.ts` + `http/routes/knowledge-base-settings.ts` — **knowledge base settings**
+  (migration 047; the web's Space settings › Knowledge base and MCP `get_knowledge_base_settings` /
+  `update_knowledge_base_settings` are its clients). `knowledge_base_settings` (one row per knowledge base, no
+  row = the defaults) holds `reviewers` (people and groups, NULL = the default: the team's leads, i.e. its
+  department's current stewards, else owners/admins), `draft_writers` `team | reviewers | company`,
+  `recheck_days` (180), `reviewers_required` (stored, not enforced yet) and `overdue_mode` `label | hide`;
+  `knowledge_base_type_rules` (per lowercased `type`, `recheck_days` NULL = never). Who: owners/admins and the
+  team's leads (`canManageKnowledgeBase`; `GET /api/orgs/:orgId/knowledge-bases` carries it as `canManage`);
+  MCP adds the token's folder scope (view to read, edit to write) and refuses service identities.
+  `GET|PUT /api/knowledge-bases/:folderId/settings` (PUT replaces in full; MCP's update merges `changes` over
+  the stored ones) re-sweeps the org and, when writers or reviewers changed, closes every socket in the
+  subtree. Enforcement: the governance sweep treats a knowledge base as an `approval` rule
+  (`rule_source` `knowledge_base` / `knowledge_base_type`; precedence page > knowledge base type rule >
+  workspace type rule > the closer of the knowledge base and a folder rule, the knowledge base winning a tie >
+  vault default), and an org with a knowledge base gets an all-off governance policy row
+  (`ensureKnowledgeBasePolicy`) so it is swept even when nobody set up review rules. "Who can write drafts"
+  is an edit CAP in `resolver.ts grantedPermission` / `resolveAccessForUser` and `canEditFolder`
+  (`permissions/kb-drafts.ts`; never for owners/admins or the knowledge base's reviewers; it never grants),
+  so a capped teammate also stops being a draft writer and reads the published version only. `overdue_mode:
+  hide` takes an overdue or stale knowledge base page out of MCP search/query and refuses `read_note`,
+  `read_approved_note`, `list_blocks` and comments with `stale_hidden` (`governance/ai.ts kbHiddenOverdue`,
+  `AiGovernance.isHidden`). Known gaps: "Team only" reading and two reviewers to publish are not built
+  (`readScope` accepts `company` only). Proofs: `tests/knowledge-base-settings.test.ts`.
 - `comments/` + `http/routes/comments.ts` — **inline comments** (migration 044; the web's Comments panel and
   four MCP tools are its clients). `comment_threads` (anchor = `quote` ≤ 1000 chars, NULL for the whole page,
   plus `prefix`/`suffix` ≤ 64 and the web's opaque Yjs relative positions `anchor_rel` ≤ 2048, which the
@@ -1574,7 +1606,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

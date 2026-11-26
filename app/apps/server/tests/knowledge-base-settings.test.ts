@@ -4,7 +4,7 @@ import { createApp } from "../src/http/app.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
 import { sweepOrg } from "../src/governance/sweep.js";
 import { canEditFolder } from "../src/permissions/http-gates.js";
-import { buildAccessContext, effectivePermission, resolveAccessForUser } from "../src/permissions/resolver.js";
+import { buildAccessContext, effectivePermission, publishedReadPermission, resolveAccessForUser } from "../src/permissions/resolver.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
@@ -146,6 +146,14 @@ describe("knowledge base settings", () => {
     expect((await req(f.stranger, "GET", `/knowledge-bases/${f.kb}/settings`)).status).toBe(404);
     expect((await req(f.admin, "GET", `/knowledge-bases/${f.space}/settings`)).status).toBe(404);
     expect((await req(null, "GET", `/knowledge-bases/${f.kb}/settings`)).status).toBe(401);
+    // The workspace's list says who may open Space settings (the space menu's item).
+    const listed = async (u: TestUser) =>
+      ((await req(u, "GET", `/orgs/${f.org}/knowledge-bases`)).body.knowledgeBases as { folderId: string; canManage: boolean }[]).find(
+        (k) => k.folderId === f.kb,
+      )?.canManage;
+    expect(await listed(f.lead)).toBe(true);
+    expect(await listed(f.admin)).toBe(true);
+    expect(await listed(f.teammate)).toBe(false);
   });
 
   it("refuses bad settings with a 400 and writes nothing", async () => {
@@ -265,9 +273,14 @@ describe("knowledge base settings", () => {
 
   it("who can write drafts caps edit, never for owners, admins or reviewers", async () => {
     const f = await fixture();
-    const perm = (u: TestUser, doc = f.page) => effectivePermission(u.userId, doc);
+    // The grants with the cap applied (`publishedReadPermission`; the live
+    // page additionally needs draft-writer access, `knowledge/base.ts`).
+    const perm = (u: TestUser, doc = f.page) => publishedReadPermission(u.userId, doc);
+    const live = (u: TestUser) => effectivePermission(u.userId, f.page);
     // Default: everyone on the team. Someone else at the company keeps reading.
     expect(await perm(f.teammate)).toBe("edit");
+    expect(await live(f.teammate)).toBe("edit");
+    expect(await live(f.outsider)).toBe("none"); // a reader: the published version only
     expect(await perm(f.outsider)).toBe("view");
     expect(await perm(f.outsider, f.outside)).toBe("edit"); // outside the knowledge base, untouched
     expect(await perm(f.admin)).toBe("edit");
@@ -278,7 +291,10 @@ describe("knowledge base settings", () => {
 
     await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { draftWriters: "reviewers" });
     expect(await perm(f.teammate)).toBe("view");
+    // No longer a draft writer, so no longer on the live draft either.
+    expect(await live(f.teammate)).toBe("none");
     expect(await perm(f.lead)).toBe("edit"); // the default reviewers are the team's leads
+    expect(await live(f.lead)).toBe("edit");
     expect(await perm(f.owner)).toBe("edit");
     expect(await canEditFolder(f.teammate.userId, f.kb)).toBe(false);
     // Changing who may edit closes the knowledge base's live sockets.
@@ -290,6 +306,7 @@ describe("knowledge base settings", () => {
       reviewers: [{ kind: "user", id: f.outsider.userId }],
     });
     expect(await perm(f.outsider)).toBe("edit");
+    expect(await live(f.outsider)).toBe("edit");
     expect(await perm(f.lead)).toBe("view");
 
     await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { draftWriters: "company" });
