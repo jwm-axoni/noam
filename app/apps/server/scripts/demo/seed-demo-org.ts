@@ -289,11 +289,31 @@ async function main(): Promise<void> {
   });
   for (const [p, id] of showcase.docIdByPath) docIdByPath.set(p, id);
 
-  // --- the Home page (banner, link tiles, announcement) --------------------
-  // Without an org_home row the web Home is only the feed, so the demo gets
-  // the portal the web was designed around: tiles open each area's index page.
+  // --- the Home page (banner, link tiles, Featured, News) ------------------
+  // Without an org_home row the web Home is only a banner, so the demo gets
+  // the portal the web was designed around: tiles open each area's index page,
+  // four featured pages with covers, and a few news posts from the teams.
   console.log(`🏠  Setting up Home…`);
-  await writeHomeSettings(orgId, demoHome(vaultId, docIdByPath), ownerId);
+  const groupIdByName = new Map(
+    (
+      await pool.query<{ id: string; name: string }>(
+        "SELECT id, name FROM groups WHERE org_id = $1 AND deleted_at IS NULL",
+        [orgId],
+      )
+    ).rows.map((r) => [r.name, r.id]),
+  );
+  const home = demoHome(vaultId, docIdByPath, groupIdByName);
+  await writeHomeSettings(orgId, home, ownerId);
+  // Spread the posts over the past days, newest first, as a real News list reads.
+  await pool.query(
+    `UPDATE org_home SET news = (
+       SELECT jsonb_agg(jsonb_set(p, '{postedAt}', to_jsonb(to_char(
+                (now() - make_interval(days => ($2::int[])[o::int])) AT TIME ZONE 'UTC',
+                'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'))) ORDER BY o)
+         FROM jsonb_array_elements(news) WITH ORDINALITY AS t(p, o))
+      WHERE org_id = $1`,
+    [orgId, DEMO_NEWS_DAYS_AGO],
+  );
 
   // --- build search + graph index over everything -------------------------
   console.log(`\n🔎  Indexing (search + wikilink graph)…`);
@@ -317,8 +337,11 @@ async function main(): Promise<void> {
 
 const AREA_ICONS: HomeIcon[] = ["map", "book", "code", "users", "laptop", "heart", "card", "org", "wifi", "help"];
 
-/** Banner, "Find your way" groups over the generated index pages, and an announcement. */
-function demoHome(vaultId: string, docIdByPath: Map<string, string>) {
+/** How many days ago each demo News post went up, in `demoHome`'s order. */
+const DEMO_NEWS_DAYS_AGO = [1, 2, 6, 9, 13];
+
+/** Banner, "Find your way" groups over the generated index pages, Featured pages and News. */
+function demoHome(vaultId: string, docIdByPath: Map<string, string>, groupIdByName: Map<string, string>) {
   const link = (label: string, relPath: string, icon: HomeIcon, color: number) => {
     const docId = docIdByPath.get(relPath);
     return docId ? { label, icon, color: color % 8, target: { kind: "note" as const, docId, vaultId } } : null;
@@ -361,12 +384,59 @@ function demoHome(vaultId: string, docIdByPath: Map<string, string>) {
       body: "Everything you need to do your job, in one place. Start with the links below, or search any page with Ctrl K.",
     },
     linkGroups: groups,
-    announcement: {
-      title: "A new home page",
-      body: "Pinned links, a welcome banner and what changed lately, all in one place. Owners and admins can change it with Edit banner and Edit links.",
-    },
+    // The showcase's pages with covers (scripts/demo/showcase.ts), when present.
+    featured: [
+      "HR/Onboarding/Your first week.md",
+      "Engineering/Projects/Website redesign.md",
+      "HR/Policies/Remote work.md",
+      "Engineering/Projects/Data warehouse migration.md",
+    ]
+      .map((p) => docIdByPath.get(p))
+      .filter((d): d is string => !!d)
+      .map((docId) => ({ docId, vaultId })),
+    news: DEMO_NEWS.slice(0, DEMO_NEWS_DAYS_AGO.length).map((n) => {
+      const docId = n.page ? docIdByPath.get(n.page) : undefined;
+      return {
+        id: null,
+        title: n.title,
+        body: n.body,
+        groupId: groupIdByName.get(n.from) ?? null,
+        target: docId ? { kind: "note" as const, docId, vaultId } : null,
+      };
+    }),
   };
 }
+
+/** Generic demo News, newest first (no real company, people or dates beyond the demo's own). */
+const DEMO_NEWS: Array<{ title: string; body: string; from: string; page?: string }> = [
+  {
+    title: "Office closed Dec 24 to Jan 1",
+    body: "Support and on-call rotas are unchanged. Payroll runs early, on Dec 19.",
+    from: "People",
+  },
+  {
+    title: "Quarterly planning notes are up",
+    body: "The goals, owners and dates we agreed for next quarter, in one page.",
+    from: "Operations",
+    page: "Meetings/2026-11-17 Quarterly planning.md",
+  },
+  {
+    title: "New VPN app rolls out next week",
+    body: "Install it before Dec 1. The old one stops working on Dec 8.",
+    from: "Operations",
+    page: "IT/VPN setup on a new laptop.md",
+  },
+  {
+    title: "Hack week sign-ups are open",
+    body: "Pitch an idea by Nov 30. Teams form on Dec 2.",
+    from: "Product",
+  },
+  {
+    title: "Welcome to the new Home page",
+    body: "Featured pages and news from the teams, picked by the admins. Every page change is under Recent changes.",
+    from: "People",
+  },
+];
 
 function printSummary(team: TeamMember[], vaultId: string, orgId: string): void {
   console.log("═".repeat(64));

@@ -100,6 +100,26 @@ export function publicNoteReferencesAsset(markdown: string, path: string): boole
   return publicNoteAssetReferences(markdown).has(path);
 }
 
+/** A page's cover as Home's Featured cards draw it: a built-in preset, a vault image, or none. */
+export type NoteCover = { kind: "preset"; id: string } | { kind: "image"; path: string; y: number };
+
+/**
+ * The cover a page's frontmatter names, read exactly as the public page reads
+ * it (flat `noam_*` scalars, presentation version 1). An image is only ever a
+ * passive raster under `attachments/`; the client still fetches it through
+ * the blob route, which checks the reader's access.
+ */
+export function noteCover(markdown: string): NoteCover | null {
+  const values = fields(markdown);
+  const raw = values.get("noam_cover") ?? "";
+  const preset = coverPresetFromValue(raw);
+  if (preset) return { kind: "preset", id: preset.id };
+  if (!raw.startsWith("attachments/")) return null;
+  const path = relAssetPath(raw);
+  if (!path || !/\.(?:png|jpe?g|webp|gif|avif)$/i.test(path)) return null;
+  return { kind: "image", path, y: bounded(values.get("noam_cover_y"), 50, 0, 100) };
+}
+
 /** Public presentation never loads third-party URLs or grants another note. */
 export function renderPresentation(markdown: string, opts: RenderOptions): { iconHtml: string; coverHtml: string } {
   const values = fields(markdown);

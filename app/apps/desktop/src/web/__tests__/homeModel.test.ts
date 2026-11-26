@@ -1,8 +1,13 @@
 import { describe, expect, it } from "vitest";
-import type { WhatsNewItem } from "../../lib/homeTypes";
+import type { HomeFeatured, HomeNewsPost, WhatsNewItem } from "../../lib/homeTypes";
 import {
   bannerFootnote,
   bannerMonogram,
+  cardCover,
+  featuredCards,
+  initials,
+  newsRow,
+  shortDate,
   feedRow,
   feedRows,
   isFilterUnsupported,
@@ -53,26 +58,36 @@ describe("relativeTime", () => {
   });
 });
 
-describe("feedRow", () => {
-  it("an approval reads '<title> was approved' with an Approved badge and team · person · time", () => {
+describe("feedRow (Recent changes)", () => {
+  it("an approval reads '<title> was verified' with a Verified badge and team · person · time", () => {
     const r = feedRow(item({ kind: "approved", approval: "approved", team: "HR", actor: { id: "u", name: "Priya Nair" }, at: ago(2 * H) }), NOW);
-    expect(r.verb).toBe("was approved");
+    expect(r.verb).toBe("was verified");
     expect(r.icon).toBe("approved");
-    expect(r.badge).toEqual({ label: "Approved", tone: "approved" });
+    expect(r.badge).toEqual({ label: "Verified", tone: "approved" });
     expect(r.meta).toBe("HR · Priya Nair · 2h ago");
     expect(r.open).toEqual({ docId: "d1", vaultId: "v1" });
   });
-  it("an update of a draft gets a Draft badge; a note with no approval gets none", () => {
+  it("an update of a draft gets a Draft badge; a page with no approval reads Not verified", () => {
     expect(feedRow(item(), NOW).badge).toEqual({ label: "Draft", tone: "draft" });
-    expect(feedRow(item({ approval: "none" }), NOW).badge).toBeNull();
-    expect(feedRow(item({ kind: "created" }), NOW).verb).toBe("was added");
+    expect(feedRow(item({ approval: "none" }), NOW).badge).toEqual({ label: "Not verified", tone: "none" });
+    expect(feedRow(item({ kind: "created" }), NOW).verb).toBe("was created");
   });
-  it("a factory output is a Digest with no verb", () => {
-    const r = feedRow(item({ kind: "factory_output", title: "Weekly digest · Nov 24", relPath: "", actor: null, team: "Weekly digest factory" }), NOW);
-    expect(r.title).toBe("Weekly digest · Nov 24");
-    expect(r.verb).toBeNull();
-    expect(r.badge).toEqual({ label: "Digest", tone: "digest" });
-    expect(r.meta).toBe("Weekly digest factory · 5h ago");
+  it("an automation's published draft reads 'was created', credited to its agent when there is one", () => {
+    const r = feedRow(
+      item({
+        kind: "factory_output",
+        title: "Weekly deal desk update",
+        relPath: "",
+        actor: { id: "u", name: "Sam Ortiz" },
+        agent: { participantId: "p", name: "Deal desk automation", color: null },
+      }),
+      NOW,
+    );
+    expect(r.title).toBe("Weekly deal desk update");
+    expect(r.verb).toBe("was created");
+    expect(r.badge).toBeNull();
+    expect(r.meta).toBe("Sales · Deal desk automation · 5h ago");
+    expect(feedRow(item({ kind: "factory_output", agent: null }), NOW).meta).toBe("Sales · Tomas Ruiz · 5h ago");
   });
   it("shows the filename stem, not the server's title", () => {
     expect(feedRow(item({ title: "Sales/Q1 pricing guide.md" }), NOW).title).toBe("Q1 pricing guide");
@@ -86,12 +101,8 @@ describe("feedRow", () => {
 
 describe("feedRows", () => {
   const items = [item({ docId: "a", at: ago(1 * H) }), item({ docId: "b", at: ago(30 * H) }), item({ docId: "c", at: ago(80 * H) })];
-  const ann = { title: "Open enrollment closes Dec 12", body: "Pick a plan.", pinnedBy: { id: "s", name: "Sara Adams" }, pinnedAt: ago(48 * H) };
-  it("places the announcement by its time in Everything", () => {
-    const rows = feedRows(items, ann, "everything", NOW);
-    expect(rows.map((r) => r.open?.docId ?? "ann")).toEqual(["a", "b", "ann", "c"]);
-    expect(rows[2].meta).toBe("Announcement · Sara Adams · 2 days ago");
-    expect(rows[2].open).toBeNull();
+  it("keeps the server's order", () => {
+    expect(feedRows(items, NOW).map((r) => r.open.docId)).toEqual(["a", "b", "c"]);
   });
   it("leaves generated index pages out", () => {
     const withIndex = [
@@ -99,23 +110,14 @@ describe("feedRows", () => {
       item({ docId: "v", at: ago(2 * H), relPath: "_Vault Index.md" }),
       ...items,
     ];
-    expect(feedRows(withIndex, null, "everything", NOW).map((r) => r.open?.docId)).toEqual(["a", "b", "c"]);
-  });
-  it("leaves it out of the other tabs", () => {
-    expect(feedRows(items, ann, "approved", NOW)).toHaveLength(3);
-    expect(feedRows(items, ann, "my-teams", NOW)).toHaveLength(3);
-  });
-  it("puts an undated announcement first and an old one last", () => {
-    expect(feedRows(items, { ...ann, pinnedAt: null }, "everything", NOW)[0].icon).toBe("announcement");
-    expect(feedRows(items, { ...ann, pinnedAt: ago(500 * H) }, "everything", NOW)[3].icon).toBe("announcement");
-    expect(feedRows([], ann, "everything", NOW)).toHaveLength(1);
+    expect(feedRows(withIndex, NOW).map((r) => r.open.docId)).toEqual(["a", "b", "c"]);
   });
 });
 
 describe("feed tabs", () => {
-  it("hides a filter the server refused", () => {
-    expect(visibleFeedTabs(new Set()).map((t) => t.label)).toEqual(["Everything", "Approved", "My teams"]);
-    expect(visibleFeedTabs(new Set(["my-teams"])).map((t) => t.label)).toEqual(["Everything", "Approved"]);
+  it("names the approved filter Verified, and hides a filter the server refused", () => {
+    expect(visibleFeedTabs(new Set()).map((t) => t.label)).toEqual(["Everything", "Verified", "My teams"]);
+    expect(visibleFeedTabs(new Set(["my-teams"])).map((t) => t.label)).toEqual(["Everything", "Verified"]);
   });
   it("recognises filter_unsupported only on a 400", () => {
     expect(isFilterUnsupported({ status: 400, body: { code: "filter_unsupported" } })).toBe(true);
@@ -123,6 +125,98 @@ describe("feed tabs", () => {
     expect(isFilterUnsupported({ status: 500, body: { code: "filter_unsupported" } })).toBe(false);
     expect(isFilterUnsupported({ status: 400, body: { code: "other" } })).toBe(false);
     expect(isFilterUnsupported(null)).toBe(false);
+  });
+});
+
+const featured = (over: Partial<Extract<HomeFeatured, { restricted: false }>> = {}): HomeFeatured => ({
+  docId: "f1",
+  vaultId: "v1",
+  restricted: false,
+  title: "server title",
+  relPath: "Leadership/FY27 company goals.md",
+  team: "Leadership",
+  owner: { id: "u1", name: "Riley Chen", color: "#8a3f6b" },
+  excerpt: "The three goals for next year.",
+  cover: { kind: "preset", id: "mist" },
+  verified: true,
+  stale: false,
+  ...over,
+});
+
+describe("featuredCards", () => {
+  it("draws a readable page with its stem, excerpt, owner initials, team and Verified", () => {
+    const [c] = featuredCards([featured({ cover: null })]);
+    expect(c).toMatchObject({
+      docId: "f1",
+      title: "FY27 company goals",
+      excerpt: "The three goals for next year.",
+      team: "Leadership",
+      owner: { initials: "RC", name: "Riley Chen", color: "#8a3f6b" },
+      verified: true,
+      cover: { kind: "plain" },
+    });
+  });
+  it("never draws a page the reader can't open, and keeps the admins' order", () => {
+    const cards = featuredCards([
+      featured({ docId: "a" }),
+      { docId: "x", vaultId: "v1", restricted: true },
+      featured({ docId: "b" }),
+    ]);
+    expect(cards.map((c) => c.docId)).toEqual(["a", "b"]);
+  });
+  it("a cover is a known preset's CSS, a vault image, or plain", () => {
+    expect(cardCover({ kind: "preset", id: "no-such-preset" }, "v1")).toEqual({ kind: "plain" });
+    expect(cardCover({ kind: "image", path: "attachments/cover a.png", y: 30 }, "v1")).toEqual({
+      kind: "image",
+      vaultId: "v1",
+      src: "/attachments/cover%20a.png",
+      y: 30,
+    });
+    expect(cardCover(null, "v1")).toEqual({ kind: "plain" });
+  });
+  it("initials take the first and last word", () => {
+    expect(initials("Riley Chen")).toBe("RC");
+    expect(initials("Ana María de la Cruz")).toBe("AC");
+    expect(initials("sam")).toBe("S");
+    expect(initials("  ")).toBe("?");
+    expect(initials(null)).toBe("?");
+  });
+});
+
+describe("newsRow", () => {
+  const post = (over: Partial<HomeNewsPost> = {}): HomeNewsPost => ({
+    id: "n1",
+    title: "Office closed Dec 24 to Jan 1",
+    body: "Payroll runs early.",
+    group: { id: "g1", name: "People team" },
+    groupId: "g1",
+    target: null,
+    postedBy: { id: "u", name: "Jordan Miles" },
+    postedAt: "2026-11-25T10:00:00Z",
+    ...over,
+  });
+  it("reads 'News · <team> · <date>' like the mockup", () => {
+    const r = newsRow(post(), [handbook], handbook);
+    expect(r.meta).toBe("News · People team · Nov 25");
+    expect(r.body).toBe("Payroll runs early.");
+    expect(r.open).toBeNull();
+    expect(newsRow(post({ group: null, body: " " }), [handbook], handbook)).toMatchObject({ meta: "News · Nov 25", body: null });
+  });
+  it("opens its page in the page's vault, an https link outside, and nothing for a page the reader can't open", () => {
+    expect(newsRow(post({ target: { kind: "note", docId: "d", vaultId: "v2", restricted: false } }), [handbook, eng], handbook).open).toEqual({
+      kind: "app",
+      href: "/v/v2/n/d",
+    });
+    expect(newsRow(post({ target: { kind: "url", href: "https://example.com/x" } }), [handbook], handbook).open).toEqual({
+      kind: "external",
+      href: "https://example.com/x",
+    });
+    expect(newsRow(post({ target: { kind: "note", docId: "d", vaultId: "v1", restricted: true } }), [handbook], handbook).open).toBeNull();
+    expect(newsRow(post({ target: { kind: "url", href: "http://example.com" } }), [handbook], handbook).open).toBeNull();
+  });
+  it("keeps one megaphone tint per post", () => {
+    expect(newsRow(post(), [handbook], handbook).tint).toBe(newsRow(post({ title: "other" }), [handbook], handbook).tint);
+    expect(shortDate(null)).toBe("");
   });
 });
 

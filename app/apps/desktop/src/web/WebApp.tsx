@@ -50,6 +50,7 @@ import {
   spaceSettingsHref,
   VAULT_SETTINGS_ROWS,
   vaultHref,
+  homeHref,
   vaultKey,
   writeLastLocation,
   type SettingsTab,
@@ -69,6 +70,7 @@ import {
 import { WebSignIn } from "./WebSignIn";
 import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
 import { HomePage } from "./HomePage";
+import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
 import { TeamHome, useTeamHome } from "./TeamHome";
 import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
@@ -312,6 +314,8 @@ function WebWorkspace({
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
   const showReview = decision?.action === "review";
   const showHome = decision?.action === "home";
+  /** Home's own pages: "See all", "All news", "Recent changes". */
+  const homePage = decision?.action === "home" ? decision.page : null;
   const showSettings = decision?.action === "settings";
   const factoryRoute = decision?.action === "factory" ? decision : null;
   const showFactory = factoryRoute !== null;
@@ -848,9 +852,9 @@ function WebWorkspace({
   // Home's URL names its vault too: `/` becomes `/v/<slug>`.
   useEffect(() => {
     if (!open || !showHome || open.vault.id !== openVaultId) return;
-    const canonical = vaultHref(vaultKey(open.vault));
+    const canonical = homeHref(vaultKey(open.vault), homePage);
     if (window.location.pathname !== canonical) navigate(canonical, true);
-  }, [open, showHome, openVaultId, navigate]);
+  }, [open, showHome, homePage, openVaultId, navigate]);
 
   // Remember where this person is, so `/` brings them back here next time.
   useEffect(() => {
@@ -1407,7 +1411,13 @@ function WebWorkspace({
               showReview
                 ? { label: "Needs review", icon: INBOX_ICON }
                 : showHome
-                  ? teamHome?.status === "ready" && open
+                  ? homePage
+                    ? {
+                        label: homeSubPageLabel(homePage),
+                        icon: ICON.home,
+                        parent: { label: "Home", href: vaultHref(vaultKey(vault)), onNavigate: navigate },
+                      }
+                    : teamHome?.status === "ready" && open
                     ? {
                         label: teamHome.home.team.name,
                         icon: ICON.home,
@@ -1577,6 +1587,15 @@ function WebWorkspace({
                   const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
                   navigate(noteHref(vaultKey(v), item.docId));
                 }}
+              />
+            ) : showHome && homePage ? (
+              <HomeSubPageView
+                key={`${vault.organizationId}:${homePage}`}
+                page={homePage}
+                api={api}
+                vault={vault}
+                vaults={vaults ?? [vault]}
+                navigate={navigate}
               />
             ) : showHome && teamHome ? (
               <TeamHome

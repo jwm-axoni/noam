@@ -12,8 +12,9 @@ import { pool, resetDb } from "./helpers/db.js";
 import { seedDeny, seedFolder, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
 /**
- * The Home portal page (migration 039): org Home settings (banner, link
- * groups, announcement) and the What's new feed over the caller's readable set.
+ * The Home portal page (migrations 039 + 049): org Home settings (banner, link
+ * groups, Featured pages, News posts) and the What's new feed (now the Recent
+ * changes page) over the caller's readable set.
  */
 
 function serverWithNoLiveDocs(): Server<SyncContext> {
@@ -79,7 +80,8 @@ function home(over: Record<string, unknown> = {}) {
   return {
     banner: { title: "Welcome", body: "Start here." },
     linkGroups: [],
-    announcement: null,
+    featured: [],
+    news: [],
     ...over,
   };
 }
@@ -106,7 +108,7 @@ describe("Home settings", () => {
     const f = await fixture();
     const empty = await req(f.member, "GET", `/orgs/${f.org}/home`);
     expect(empty.status).toBe(200);
-    expect(empty.body).toMatchObject({ banner: null, linkGroups: [], announcement: null, canEdit: false });
+    expect(empty.body).toMatchObject({ banner: null, linkGroups: [], featured: [], news: [], canEdit: false });
 
     expect((await req(null, "GET", `/orgs/${f.org}/home`)).status).toBe(401);
     expect((await req(f.outsider, "GET", `/orgs/${f.org}/home`)).status).toBe(403);
@@ -124,23 +126,63 @@ describe("Home settings", () => {
     expect((await req(f.owner, "GET", `/orgs/${f.org}/home`)).body.canEdit).toBe(true);
   });
 
-  it("keeps banner and announcement stamps when their text is unchanged", async () => {
+  it("keeps banner and News stamps when a post keeps its id", async () => {
     const f = await fixture();
-    await req(f.admin, "PUT", `/orgs/${f.org}/home`, home({ announcement: { title: "Offsite", body: "Next week." } }));
+    const post = { id: null, title: "Offsite", body: "Next week.", groupId: null, target: null };
+    await req(f.admin, "PUT", `/orgs/${f.org}/home`, home({ news: [post] }));
     const first = await req(f.member, "GET", `/orgs/${f.org}/home`);
-    expect(first.body.announcement.pinnedBy.id).toBe(f.admin.userId);
+    expect(first.body.news).toHaveLength(1);
+    expect(first.body.news[0].postedBy.id).toBe(f.admin.userId);
+    expect(typeof first.body.news[0].id).toBe("string");
 
-    // The owner re-saves with only the links changed, round-tripping the GET body.
-    const roundTrip = { ...first.body, linkGroups: [{ title: "More", links: [urlLink()] }] };
+    // The owner re-saves with the links changed and the post's text edited,
+    // round-tripping the GET body: the post keeps who posted it and when.
+    const edited = { ...first.body.news[0], body: "Next week, Thursday." };
+    const roundTrip = { ...first.body, linkGroups: [{ title: "More", links: [urlLink()] }], news: [edited] };
     const second = await req(f.owner, "PUT", `/orgs/${f.org}/home`, roundTrip);
     expect(second.status, JSON.stringify(second.body)).toBe(200);
-    expect(second.body.announcement.pinnedBy.id).toBe(f.admin.userId);
-    expect(second.body.announcement.pinnedAt).toBe(first.body.announcement.pinnedAt);
+    expect(second.body.news[0]).toMatchObject({ id: first.body.news[0].id, body: "Next week, Thursday." });
+    expect(second.body.news[0].postedBy.id).toBe(f.admin.userId);
+    expect(second.body.news[0].postedAt).toBe(first.body.news[0].postedAt);
     expect(second.body.banner.updatedAt).toBe(first.body.banner.updatedAt);
 
-    const third = await req(f.owner, "PUT", `/orgs/${f.org}/home`, home({ banner: { title: "New", body: "" }, announcement: null }));
-    expect(third.body.banner.updatedBy.id).toBe(f.owner.userId);
-    expect(third.body.announcement).toBeNull();
+    // A new post is stamped by its poster and listed first.
+    await new Promise((r) => setTimeout(r, 5));
+    const third = await req(f.owner, "PUT", `/orgs/${f.org}/home`, {
+      ...second.body,
+      news: [...second.body.news, { ...post, title: "Hack week" }],
+    });
+    expect(third.status, JSON.stringify(third.body)).toBe(200);
+    expect(third.body.news.map((n: { title: string }) => n.title)).toEqual(["Hack week", "Offsite"]);
+    expect(third.body.news[0].postedBy.id).toBe(f.owner.userId);
+
+    // An id the server never stored is a stale draft, refused; removing a post is leaving it out.
+    const stale = await req(f.owner, "PUT", `/orgs/${f.org}/home`, home({ news: [{ ...post, id: "gone" }] }));
+    expect(stale.status).toBe(400);
+    expect(stale.body.code).toBe("unknown_post");
+    const cleared = await req(f.owner, "PUT", `/orgs/${f.org}/home`, home({ banner: { title: "New", body: "" } }));
+    expect(cleared.body.banner.updatedBy.id).toBe(f.owner.userId);
+    expect(cleared.body.news).toEqual([]);
+  });
+
+  it("names a post's team only while the group lives, and refuses a group of another org", async () => {
+    const f = await fixture();
+    const gid = randomUUID();
+    await pool.query("INSERT INTO groups (id, org_id, name, kind) VALUES ($1, $2, 'People', 'group')", [gid, f.org]);
+    const other = await seedOrg("Other", `other-${randomUUID()}`);
+    const foreign = randomUUID();
+    await pool.query("INSERT INTO groups (id, org_id, name, kind) VALUES ($1, $2, 'Spies', 'group')", [foreign, other]);
+    const post = (groupId: string | null) => ({ id: null, title: "Closed", body: "", groupId, target: null });
+
+    const bad = await req(f.admin, "PUT", `/orgs/${f.org}/home`, home({ news: [post(foreign)] }));
+    expect(bad.status).toBe(400);
+    expect(bad.body).toMatchObject({ code: "unknown_group", groupIds: [foreign] });
+
+    const ok = await req(f.admin, "PUT", `/orgs/${f.org}/home`, home({ news: [post(gid)] }));
+    expect(ok.status, JSON.stringify(ok.body)).toBe(200);
+    expect(ok.body.news[0].group).toEqual({ id: gid, name: "People" });
+    await pool.query("UPDATE groups SET deleted_at = now() WHERE id = $1", [gid]);
+    expect((await req(f.member, "GET", `/orgs/${f.org}/home`)).body.news[0].group).toBeNull();
   });
 
   it("validates strictly with a code", async () => {
@@ -149,7 +191,20 @@ describe("Home settings", () => {
     const group = (links: unknown[]) => ({ title: "G", links });
     const cases: [unknown, string][] = [
       ["nope", "invalid_body"],
-      [{ banner: null, announcement: null }, "missing_field"],
+      [{ banner: null, linkGroups: [], featured: [] }, "missing_field"],
+      [home({ announcement: null }), "unknown_field"],
+      [home({ featured: Array.from({ length: 7 }, () => ({ docId: randomUUID(), vaultId: f.vault })) }), "too_many_featured"],
+      [home({ featured: [{ docId: "a", vaultId: f.vault }, { docId: "a", vaultId: f.vault }] }), "duplicate_featured"],
+      [home({ featured: [{ docId: randomUUID(), vaultId: f.vault }] }), "unknown_note"],
+      [home({ featured: [{ docId: randomUUID() }] }), "missing_field"],
+      [home({ featured: [{ docId: randomUUID(), vaultId: f.vault, pin: true }] }), "unknown_field"],
+      [home({ news: Array.from({ length: 51 }, () => ({ id: null, title: "x", body: "", groupId: null, target: null })) }), "too_many_news"],
+      [home({ news: [{ id: null, title: "x", body: "" }] }), "missing_field"],
+      [home({ news: [{ id: null, title: "", body: "", groupId: null, target: null }] }), "invalid_field"],
+      [home({ news: [{ id: null, title: "x", body: "y".repeat(1001), groupId: null, target: null }] }), "too_long"],
+      [home({ news: [{ id: null, title: "x", body: "", groupId: null, target: { kind: "url", href: "http://e.com" } }] }), "invalid_url"],
+      [home({ news: [{ id: null, title: "x", body: "", groupId: null, target: { kind: "note", docId: randomUUID(), vaultId: f.vault } }] }), "unknown_note"],
+      [home({ news: [{ id: "p", title: "x", body: "", groupId: null, target: null }, { id: "p", title: "y", body: "", groupId: null, target: null }] }), "duplicate_post"],
       [home({ extra: 1 }), "unknown_field"],
       [home({ banner: { title: "x", body: "y".repeat(1001) } }), "too_long"],
       [home({ banner: { title: "a\nb", body: "" } }), "invalid_field"],
@@ -168,7 +223,7 @@ describe("Home settings", () => {
       [home({ linkGroups: [group([{ ...urlLink(), label: "Help\u2066desk" }])] }), "invalid_characters"],
       [home({ linkGroups: [{ title: "Gro\u200bup", links: [] }] }), "invalid_characters"],
       [home({ banner: { title: "Wel\ufeffcome", body: "" } }), "invalid_characters"],
-      [home({ announcement: { title: "News", body: "Read \u202dthis" } }), "invalid_characters"],
+      [home({ news: [{ id: null, title: "News", body: "Read \u202dthis", groupId: null, target: null }] }), "invalid_characters"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID(), vaultId: f.vault } }])] }), "unknown_note"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID() } }])] }), "missing_field"],
       [home({ linkGroups: [group([{ ...urlLink(), target: { kind: "note", docId: randomUUID(), vaultId: randomUUID() } }])] }), "unknown_vault"],

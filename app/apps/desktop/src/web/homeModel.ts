@@ -1,15 +1,20 @@
-// The Home page (Portal, picked option B): pure decisions, no DOM, no fetch.
-// The banner, the "What's new" feed and the "Find your way" tiles all come
-// from the server; everything here is how they read on screen.
+// The Home page (Portal, picked option B; Featured and News, picked homepage
+// option A): pure decisions, no DOM, no fetch. The banner, the Featured cards,
+// the News posts, the "Find your way" tiles and the Recent changes feed all
+// come from the server; everything here is how they read on screen.
 
+import { coverPreset } from "@noam/contracts/covers";
 import type {
-  HomeAnnouncement,
   HomeBanner,
+  HomeCover,
+  HomeFeatured,
   HomeLinkTarget,
+  HomeNewsPost,
   WhatsNewFilter,
   WhatsNewItem,
 } from "../lib/homeTypes";
 import { noteLabel } from "../lib/notePath";
+import { coverImageSrc } from "./coverModel";
 import { noteHref, vaultKey, type WebVault } from "./routes";
 
 const MINUTE = 60_000;
@@ -33,8 +38,8 @@ export function relativeTime(iso: string | null | undefined, now: number): strin
   return `${MONTHS[date.getMonth()]} ${date.getDate()}`;
 }
 
-export type FeedTone = "approved" | "draft" | "digest" | "announcement";
-export type FeedIcon = "approved" | "doc" | "digest" | "announcement";
+export type FeedTone = "approved" | "draft" | "none";
+export type FeedIcon = "approved" | "doc";
 
 /** One row of the feed as drawn: a title, an optional verb after it, a badge and a meta line. */
 export interface FeedRow {
@@ -46,61 +51,55 @@ export interface FeedRow {
   excerpt: string | null;
   badge: { label: string; tone: FeedTone } | null;
   meta: string;
-  /** The note it opens, or null (an announcement opens nothing). */
-  open: { docId: string; vaultId: string } | null;
+  /** The note it opens. */
+  open: { docId: string; vaultId: string };
 }
 
 function joinMeta(parts: (string | null | undefined)[]): string {
   return parts.filter((p): p is string => !!p && p.trim() !== "").join(" · ");
 }
 
+/**
+ * One Recent changes row, in the picked mockup's words: "was verified", "was
+ * updated", "was created", badged Verified, Draft (edited since its approval)
+ * or Not verified. An automation's draft that a reviewer published reads as
+ * created, by the automation when the server names it.
+ */
 export function feedRow(item: WhatsNewItem, now: number): FeedRow {
   // On screen a page is its filename stem, as everywhere in the UI.
-  item = { ...item, title: item.relPath ? noteLabel(item.relPath) : item.title };
+  const title = item.relPath ? noteLabel(item.relPath) : item.title;
   const ago = relativeTime(item.at, now);
   const open = { docId: item.docId, vaultId: item.vaultId };
   const excerpt = item.excerpt && item.excerpt.trim() !== "" ? item.excerpt : null;
+  const key = `${item.kind}:${item.docId}:${item.at}`;
   if (item.kind === "factory_output") {
     return {
-      key: `${item.kind}:${item.docId}:${item.at}`,
-      icon: "digest",
-      title: item.title,
-      verb: null,
+      key,
+      icon: "doc",
+      title,
+      verb: "was created",
       excerpt,
-      badge: { label: "Digest", tone: "digest" },
-      meta: joinMeta([item.actor?.name ?? item.team, ago]),
+      badge: null,
+      meta: joinMeta([item.team, item.agent?.name ?? item.actor?.name, ago]),
       open,
     };
   }
-  const verb = item.kind === "approved" ? "was approved" : item.kind === "created" ? "was added" : "was updated";
+  const verb = item.kind === "approved" ? "was verified" : item.kind === "created" ? "was created" : "was updated";
   const badge =
     item.approval === "approved"
-      ? { label: "Approved", tone: "approved" as const }
+      ? { label: "Verified", tone: "approved" as const }
       : item.approval === "draft"
         ? { label: "Draft", tone: "draft" as const }
-        : null;
+        : { label: "Not verified", tone: "none" as const };
   return {
-    key: `${item.kind}:${item.docId}:${item.at}`,
+    key,
     icon: item.kind === "approved" ? "approved" : "doc",
-    title: item.title,
+    title,
     verb,
     excerpt,
     badge,
     meta: joinMeta([item.team, item.actor?.name, ago]),
     open,
-  };
-}
-
-export function announcementRow(a: HomeAnnouncement, now: number): FeedRow {
-  return {
-    key: `announcement:${a.pinnedAt ?? ""}:${a.title}`,
-    icon: "announcement",
-    title: a.title,
-    verb: null,
-    excerpt: a.body.trim() === "" ? null : a.body,
-    badge: null,
-    meta: joinMeta(["Announcement", a.pinnedBy?.name, relativeTime(a.pinnedAt, now)]),
-    open: null,
   };
 }
 
@@ -113,31 +112,14 @@ export function isSystemNote(relPath: string | null | undefined): boolean {
   return (relPath.split("/").pop() ?? "").startsWith("_");
 }
 
-/**
- * The feed as shown under one tab. The org's announcement rides in
- * "Everything" only, placed by its time among the items (newest first, as
- * the server orders them); an announcement with no time goes first.
- */
-export function feedRows(
-  items: readonly WhatsNewItem[],
-  announcement: HomeAnnouncement | null,
-  filter: WhatsNewFilter,
-  now: number,
-): FeedRow[] {
-  const rows = items.filter((i) => !isSystemNote(i.relPath)).map((i) => ({ row: feedRow(i, now), at: Date.parse(i.at) }));
-  if (announcement && filter === "everything") {
-    const at = announcement.pinnedAt ? Date.parse(announcement.pinnedAt) : Number.POSITIVE_INFINITY;
-    const idx = rows.findIndex((r) => !(r.at >= at));
-    const entry = { row: announcementRow(announcement, now), at };
-    if (idx < 0) rows.push(entry);
-    else rows.splice(idx, 0, entry);
-  }
-  return rows.map((r) => r.row);
+/** The Recent changes feed as drawn (generated index pages left out). */
+export function feedRows(items: readonly WhatsNewItem[], now: number): FeedRow[] {
+  return items.filter((i) => !isSystemNote(i.relPath)).map((i) => feedRow(i, now));
 }
 
 export const FEED_TABS: readonly { filter: WhatsNewFilter; label: string }[] = [
   { filter: "everything", label: "Everything" },
-  { filter: "approved", label: "Approved" },
+  { filter: "approved", label: "Verified" },
   { filter: "my-teams", label: "My teams" },
 ];
 
@@ -239,4 +221,109 @@ export const TILE_TINTS: readonly { bg: string; fg: string }[] = [
 export function tileTint(raw: unknown): { bg: string; fg: string } {
   const n = typeof raw === "number" && Number.isInteger(raw) ? raw : 7;
   return TILE_TINTS[((n % TILE_TINTS.length) + TILE_TINTS.length) % TILE_TINTS.length];
+}
+
+// ---- Featured and News (picked homepage option A) -----------------------
+
+/** How many of each Home shows; "See all" and "All news" open the rest. */
+export const HOME_FEATURED_SHOWN = 3;
+export const HOME_NEWS_SHOWN = 3;
+
+/** "Nov 25": the date a post went up, as the mockup prints it. */
+export function shortDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return "";
+  const d = new Date(t);
+  return `${MONTHS[d.getMonth()]} ${d.getDate()}`;
+}
+
+/** "Riley Chen" -> "RC", "Sam" -> "S"; nothing readable -> "?". */
+export function initials(name: string | null | undefined): string {
+  const words = (name ?? "").trim().split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w));
+  if (words.length === 0) return "?";
+  const first = (w: string) => (w.match(/[\p{L}\p{N}]/u)?.[0] ?? "").toUpperCase();
+  return words.length === 1 ? first(words[0]) : first(words[0]) + first(words[words.length - 1]);
+}
+
+/** How a card's cover draws: a built-in preset's CSS, a vault image, or the plain fallback. */
+export type CardCover =
+  | { kind: "preset"; background: string }
+  | { kind: "image"; vaultId: string; src: string; y: number }
+  | { kind: "plain" };
+
+export function cardCover(cover: HomeCover | null, vaultId: string): CardCover {
+  if (cover?.kind === "preset") {
+    const p = coverPreset(cover.id);
+    return p ? { kind: "preset", background: p.background } : { kind: "plain" };
+  }
+  if (cover?.kind === "image") return { kind: "image", vaultId, src: coverImageSrc(cover.path), y: cover.y };
+  return { kind: "plain" };
+}
+
+export interface FeaturedCard {
+  key: string;
+  docId: string;
+  vaultId: string;
+  title: string;
+  excerpt: string | null;
+  team: string | null;
+  owner: { initials: string; name: string; color: string | null } | null;
+  verified: boolean;
+  cover: CardCover;
+}
+
+/** The Featured cards a reader sees, in the admins' order; a page they can't open is not drawn. */
+export function featuredCards(items: readonly HomeFeatured[]): FeaturedCard[] {
+  const out: FeaturedCard[] = [];
+  for (const f of items) {
+    if (f.restricted !== false) continue;
+    out.push({
+      key: f.docId,
+      docId: f.docId,
+      vaultId: f.vaultId,
+      title: f.relPath ? noteLabel(f.relPath) : f.title,
+      excerpt: f.excerpt && f.excerpt.trim() !== "" ? f.excerpt : null,
+      team: f.team,
+      owner: f.owner?.name ? { initials: initials(f.owner.name), name: f.owner.name, color: f.owner.color } : null,
+      verified: f.verified,
+      cover: cardCover(f.cover, f.vaultId),
+    });
+  }
+  return out;
+}
+
+export interface NewsRow {
+  key: string;
+  title: string;
+  body: string | null;
+  meta: string;
+  /** Where the post opens: a page, an https link, or nowhere (also when the page is one this reader can't open). */
+  open: { kind: "app"; href: string } | { kind: "external"; href: string } | null;
+  /** Its megaphone's tint (`TILE_TINTS` index), steady per post. */
+  tint: number;
+}
+
+/** The megaphone tints the mockup cycles through: orange, blue, green, purple, teal, pink. */
+const NEWS_TINTS = [6, 1, 0, 4, 5, 2] as const;
+
+function hashString(s: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h;
+}
+
+export function newsRow(post: HomeNewsPost, vaults: readonly WebVault[], current: WebVault): NewsRow {
+  const t = post.target ? tileTarget(post.target, vaults, current) : null;
+  return {
+    key: post.id,
+    title: post.title,
+    body: post.body.trim() === "" ? null : post.body,
+    meta: joinMeta(["News", post.group?.name, shortDate(post.postedAt)]),
+    open: t && (t.kind === "app" || t.kind === "external") ? t : null,
+    tint: NEWS_TINTS[hashString(post.id) % NEWS_TINTS.length],
+  };
 }
