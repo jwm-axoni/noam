@@ -46,8 +46,12 @@ import {
   shownColumns,
   sortItems,
   subtitle,
+  keptLanes,
+  valuesOf,
   viewPrefsKey,
+  withKeptLane,
   withMoved,
+  type KeptLanes,
   type SortState,
   type ViewItem,
   type ViewMode,
@@ -564,7 +568,7 @@ export function NoteListColumn({
   const [sort, setSort] = useState<SortState>(DEFAULT_SORT);
   const [filter, setFilter] = useState("");
   // Empty lanes kept on the board this visit, per group-by key.
-  const [extraLanes, setExtraLanes] = useState<Record<string, string[]>>({});
+  const [extraLanes, setExtraLanes] = useState<KeptLanes>({});
   // Board moves the fetched rows don't show yet (sent, or written while the
   // server's index catches up), drawn over whatever the list holds; each card's
   // writes go out one after another, in the order they were made.
@@ -588,7 +592,7 @@ export function NoteListColumn({
       for (const [docId, p] of Object.entries(all)) {
         const row = state.items.find((it) => it.docId === docId);
         if (!row?.properties || p.inFlight) continue;
-        const now = row.properties[p.key]?.[0] ?? null;
+        const now = valuesOf(row, p.key)?.[0] ?? null;
         const old = p.settledAt !== undefined && Date.now() - p.settledAt > PENDING_TRUST_MS;
         if (old || (now ?? "").toLowerCase() === (p.value ?? "").toLowerCase()) {
           delete next[docId];
@@ -652,13 +656,10 @@ export function NoteListColumn({
   if (!tableColumns.some((c) => c.kind === "team") && !columns.some((k) => k.toLowerCase() === "team")) tableColumns.push({ kind: "team" });
   tableColumns.push({ kind: "verified" }, { kind: "updated" });
 
-  const lanes = groupKey ? lanesFor(shown, groupKey, extraLanes[groupKey] ?? []) : [];
+  const lanes = groupKey ? lanesFor(shown, groupKey, keptLanes(extraLanes, groupKey)) : [];
 
   const keepLane = (key: string, value: string) =>
-    setExtraLanes((all) => {
-      const l = all[key] ?? [];
-      return l.some((v) => v.toLowerCase() === value.toLowerCase()) ? all : { ...all, [key]: [...l, value] };
-    });
+    setExtraLanes((all) => withKeptLane(all, key, value));
 
   const move = (item: ViewItem, to: string | null) => {
     if (!groupKey) return;
@@ -669,7 +670,7 @@ export function NoteListColumn({
     }
     if (state.status !== "ready") return;
     // The lane it leaves stays, even if this was its last card.
-    const from = item.properties?.[groupKey]?.[0];
+    const from = valuesOf(item, groupKey)?.[0];
     if (from) keepLane(groupKey, from);
     const token = ++moveSeq.current;
     setPending((all) => ({ ...all, [plan.docId]: { key: plan.key, value: plan.value, token, inFlight: true } }));

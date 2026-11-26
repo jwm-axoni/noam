@@ -704,8 +704,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `key: scalar` line is touched (comments, CRLF and everything else byte for byte), a missing block is
   created, `noam_*` keys and multi-line/control-character values are 400, and a list, block scalar, mapping,
   anchor or duplicate key is 409 with nothing written, for a clear (`null`) as much as a set; a block list
-  is seen past blank and comment lines, and a `key:value` with no space, a quoted value or a `{…}`/`[…]`
-  spanning lines, an indented root mapping and any column-0 line that is no key refuse the whole block (a
+  is seen past blank and comment lines, and a `key:value` with no space, a quoted value with text after it, a quoted value or a
+  `{…}`/`[…]` spanning lines, an indented root mapping and any column-0 line that is no key refuse the whole block (a
   plain `null`/`~`/`true` is rewritten quoted when that string is asked for); 409 `content_not_on_server` / `revision_conflict` like
   the approvals route; answers `{ revision, changed }`. Proofs: `tests/note-properties.test.ts`,
   `tests/frontmatter-set.test.ts`. A group

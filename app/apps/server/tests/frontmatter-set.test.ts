@@ -164,6 +164,24 @@ describe("planSetProperty on shapes it does not model", () => {
     );
   });
 
+  it("refuses text after a quoted value, which YAML rejects", () => {
+    expect(code(() => planSetProperty('---\nstatus: "a" trailing\n---\n', "status", "Done"))).toBe(
+      "unsupported_frontmatter",
+    );
+    expect(code(() => planSetProperty('---\nstatus: "x"#c\n---\n', "status", "Done"))).toBe("unsupported_frontmatter");
+    expect(code(() => planSetProperty("---\nowner: 'a' b\nstatus: x\n---\n", "status", "Done"))).toBe(
+      "unsupported_frontmatter",
+    );
+    // A comment after the quote is fine.
+    expect(set('---\nstatus: "a" # note\n---\n', "status", "Done")).toBe("---\nstatus: Done # note\n---\n");
+  });
+
+  it("quotes an apostrophe so a comment beside it never reads as part of the value", () => {
+    const out = set("---\nstatus: Open # set by triage\n---\n", "status", "Won't fix");
+    expect(out).toBe('---\nstatus: "Won\'t fix" # set by triage\n---\n');
+    expect(read(out, "status")).toEqual(["Won't fix"]);
+  });
+
   it("rewrites a plain null-like value to the string asked for", () => {
     for (const plain of ["null", "~", "Null", "NULL", "true"]) {
       const value = plain === "~" ? "~" : plain;
