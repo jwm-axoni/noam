@@ -150,6 +150,7 @@ export type ServerControl =
   | { t: "registry" } // folders/notes structure changed -> client re-pulls the registry
   | { t: "member"; name: string } // a new teammate joined the vault -> refresh + celebrate
   | ({ t: "presence" } & PresenceState) // a teammate's live viewing state changed
+  | { t: "comments"; docId: string } // a readable note's inline comments changed -> re-read them
   | { t: "err"; message: string };
 
 /** Client's post-hello presence frame: declares what note it's currently on.
@@ -348,6 +349,7 @@ export const PS_MEMBER_JOINED = 0x04;
 export const PS_PRESENCE = 0x05;
 export const PS_PRESENCE_QUERY = 0x06;
 export const PS_VOICE = 0x07;
+export const PS_COMMENTS = 0x08;
 
 export function encodePubsubUpdate(docId: string, update: Uint8Array): Uint8Array {
   const body = frameDocPayload(docId, update);
@@ -407,6 +409,15 @@ export function encodePubsubVoice(frame: Uint8Array): Uint8Array {
   return out;
 }
 
+/** A note's inline comments changed; readers of `docId` re-read them. */
+export function encodePubsubComments(docId: string): Uint8Array {
+  const id = enc.encode(docId);
+  const out = new Uint8Array(1 + id.length);
+  out[0] = PS_COMMENTS;
+  out.set(id, 1);
+  return out;
+}
+
 /** Ask every connection in the vault to re-announce its presence — sent when a
  *  client joins so it learns who's already viewing what (stateless: no instance
  *  holds the whole roster, so newcomers pull it via a re-announce round). */
@@ -421,7 +432,8 @@ export type PubsubMessage =
   | { type: "member-joined"; name: string }
   | { type: "presence"; presence: PresenceState }
   | { type: "presence-query" }
-  | { type: "voice"; frame: Uint8Array; speakerId: string };
+  | { type: "voice"; frame: Uint8Array; speakerId: string }
+  | { type: "comments"; docId: string };
 
 export function decodePubsub(bytes: Uint8Array): PubsubMessage | null {
   if (bytes.length < 1) return null;
@@ -458,6 +470,10 @@ export function decodePubsub(bytes: Uint8Array): PubsubMessage | null {
     }
     case PS_PRESENCE_QUERY:
       return { type: "presence-query" };
+    case PS_COMMENTS: {
+      const docId = dec.decode(bytes.subarray(1));
+      return docId ? { type: "comments", docId } : null;
+    }
     case PS_VOICE: {
       // Copy: the frame is forwarded to sockets after this buffer may be reused,
       // and a subarray would keep the whole pubsub payload alive besides.

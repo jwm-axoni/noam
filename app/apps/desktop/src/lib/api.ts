@@ -670,6 +670,56 @@ export interface NoteBacklink {
   linkText: string;
 }
 
+/** A comment thread's anchor (`GET /api/notes/:docId/comments`). */
+export interface CommentAnchor {
+  /** The highlighted text; null = a comment on the whole page. */
+  quote: string | null;
+  prefix: string;
+  suffix: string;
+  /** The web's Yjs relative positions (opaque to the server); null from MCP. */
+  rel: string | null;
+}
+
+export interface CommentAuthor {
+  kind: "human" | "agent";
+  userId: string | null;
+  participantId: string | null;
+  name: string;
+  color: string;
+}
+
+export interface CommentView {
+  id: string;
+  author: CommentAuthor;
+  via: "web" | "mcp";
+  body: string;
+  mentions: { userId: string; name: string }[];
+  createdAt: string;
+  editedAt: string | null;
+  canEdit: boolean;
+  canDelete: boolean;
+}
+
+export interface CommentThread {
+  id: string;
+  docId: string;
+  anchor: CommentAnchor;
+  createdAt: string;
+  createdBy: string | null;
+  createdParticipant: string | null;
+  resolved: { at: string; by: { name: string; kind: "human" | "agent" } | null } | null;
+  canResolve: boolean;
+  comments: CommentView[];
+}
+
+/** Every write answers with the note's whole thread list, like the GET. */
+export interface NoteComments {
+  docId: string;
+  truncated: boolean;
+  canComment: boolean;
+  threads: CommentThread[];
+}
+
 /** A rejected server response — carries the HTTP status for callers to branch on. */
 export class ApiError extends Error {
   constructor(
@@ -2311,6 +2361,62 @@ export class ApiClient {
     const { data } = await this.request<{ ok: true; preRevertVersionId: number | null }>(
       "POST",
       `/api/notes/${encodeURIComponent(docId)}/versions/${encodeURIComponent(String(versionId))}/revert`,
+    );
+    return data;
+  }
+
+  // ---- Comments ----------------------------------------------------------
+
+  /** Every live comment thread on a note (any reader; 403 `no_access` otherwise). */
+  async listComments(docId: string): Promise<NoteComments> {
+    const { data } = await this.request<NoteComments>("GET", `/api/notes/${encodeURIComponent(docId)}/comments`);
+    return data;
+  }
+
+  /** Open a thread on `anchor` (quote null = the whole page). */
+  async createComment(
+    docId: string,
+    input: { anchor: CommentAnchor; body: string; mentions?: string[] },
+  ): Promise<NoteComments & { threadId: string }> {
+    const { data } = await this.request<NoteComments & { threadId: string }>(
+      "POST",
+      `/api/notes/${encodeURIComponent(docId)}/comments`,
+      { body: input },
+    );
+    return data;
+  }
+
+  async replyComment(threadId: string, input: { body: string; mentions?: string[] }): Promise<NoteComments> {
+    const { data } = await this.request<NoteComments>(
+      "POST",
+      `/api/comments/threads/${encodeURIComponent(threadId)}/replies`,
+      { body: input },
+    );
+    return data;
+  }
+
+  /** Resolve (true) or reopen (false) a thread. */
+  async resolveCommentThread(threadId: string, resolved: boolean): Promise<NoteComments> {
+    const { data } = await this.request<NoteComments>(
+      "POST",
+      `/api/comments/threads/${encodeURIComponent(threadId)}/resolve`,
+      { body: { resolved } },
+    );
+    return data;
+  }
+
+  async editComment(commentId: string, input: { body: string; mentions?: string[] }): Promise<NoteComments> {
+    const { data } = await this.request<NoteComments>("PATCH", `/api/comments/${encodeURIComponent(commentId)}`, {
+      body: input,
+    });
+    return data;
+  }
+
+  /** Delete a comment; deleting a thread's opening comment deletes the thread. */
+  async deleteComment(commentId: string): Promise<NoteComments & { threadDeleted: boolean }> {
+    const { data } = await this.request<NoteComments & { threadDeleted: boolean }>(
+      "DELETE",
+      `/api/comments/${encodeURIComponent(commentId)}`,
     );
     return data;
   }

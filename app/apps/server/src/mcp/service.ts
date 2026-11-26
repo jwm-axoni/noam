@@ -91,6 +91,8 @@ export interface McpContext {
    * edit announces itself.
    */
   onRegistryChanged?: (vaultId: string) => void;
+  /** A note's comments changed (src/comments/mcp.ts): open Comments panels re-read. */
+  onCommentsChanged?: (vaultId: string, docId: string) => void;
   /**
    * Records one `tools/call` (ADR 0003 item 4): every tool, reads included,
    * with its outcome and result size. Injected by the HTTP route from
