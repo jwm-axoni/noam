@@ -117,13 +117,17 @@ function SettingsForm({
   // leaves those later edits in place instead of putting back what it sent.
   const draftRef = useRef(draft);
   draftRef.current = draft;
+  // Clearing or mistyping the re-check days leaves the draft alone but is an
+  // edit too (Save is blocked while it is bad, so it was fine when Save ran).
+  const recheckBadRef = useRef(recheckBad);
+  recheckBadRef.current = recheckBad;
   const save = async () => {
     const sent = draft;
     setState({ kind: "saving" });
     try {
       const next = await api.putKnowledgeBaseSettings(view.knowledgeBase.folderId, saveBody(sent));
       setView(next);
-      const editedSince = draftRef.current !== sent;
+      const editedSince = draftRef.current !== sent || recheckBadRef.current;
       if (!editedSince) {
         setDraft(next.settings);
         setRevision((r) => r + 1);

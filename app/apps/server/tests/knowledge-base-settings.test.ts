@@ -382,6 +382,47 @@ describe("knowledge base settings", () => {
     expect(rec.aclBroadcasts).toContain(f.vault);
   });
 
+  it("a save waits for one in flight and compares against what that one stored", async () => {
+    const f = await fixture();
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { draftWriters: "reviewers" });
+    const kb = (await readKnowledgeBase(f.kb))!;
+    rec.reset();
+    // Save A holds the knowledge base row while it opens drafts to the team.
+    const a = await pool.connect();
+    try {
+      await a.query("BEGIN");
+      await a.query("SELECT 1 FROM knowledge_bases WHERE folder_id = $1 FOR UPDATE", [f.kb]);
+      // Save B starts now, having read "reviewers"; it must wait for A.
+      const b = applyKbSettings(
+        kb,
+        { ...defaultKbSettings(), draftWriters: "reviewers", recheckDays: 30 },
+        f.admin.userId,
+        { disconnectDoc: rec.deps.disconnectDoc, onAclChanged: rec.deps.onAclChanged },
+        "admin",
+      );
+      await new Promise((r) => setTimeout(r, 200));
+      await a.query("UPDATE knowledge_base_settings SET draft_writers = 'team' WHERE folder_id = $1", [f.kb]);
+      await a.query("COMMIT");
+      await b;
+    } finally {
+      a.release();
+    }
+    expect(rec.disconnected).toContainEqual({ vaultId: f.vault, docId: f.page });
+  });
+
+  it("splitting one rule's name into two kinds of page counts as a change", async () => {
+    const f = await fixture();
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { typeRules: [{ type: "policy|runbook", recheckDays: 90 }] });
+    rec.reset();
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, {
+      typeRules: [
+        { type: "policy", recheckDays: 90 },
+        { type: "runbook", recheckDays: 90 },
+      ],
+    });
+    expect(rec.disconnected).toContainEqual({ vaultId: f.vault, docId: f.page });
+  });
+
   it("adding or removing a rule for a kind of page closes the knowledge base's sockets", async () => {
     const f = await fixture();
     await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { typeRules: [{ type: "policy", recheckDays: 90 }] });
