@@ -1,5 +1,15 @@
 import type { AskHistoryTurn, AskReply, AskStatus, HelperPrefsResponse, HelperPrefsWire, NoteReadState } from "./askTypes";
-import type { FactorySummary, NoteListPage, NoteListQuery, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "./sidebarTypes";
+import type {
+  FactorySummary,
+  NoteListPage,
+  NoteListQuery,
+  SidebarPrefs,
+  SourceSummary,
+  TeamHome,
+  TeamRow,
+  TeamSpaceRow,
+  TypeCount,
+} from "./sidebarTypes";
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
 import type { RelatedRecord } from "./editor/relatedRecords";
@@ -1424,9 +1434,13 @@ export class ApiClient {
   }
 
   /** Frontmatter `type` values with readable-note counts, most used first. */
-  async listTypes(vaultId: string, scope: { teamGroupId?: string; folderId?: string } = {}): Promise<TypeCount[]> {
+  async listTypes(
+    vaultId: string,
+    scope: { teamGroupId?: string; folderId?: string; subteams?: 1 } = {},
+  ): Promise<TypeCount[]> {
     const query: Record<string, string> = {};
     if (scope.teamGroupId) query.teamGroupId = scope.teamGroupId;
+    if (scope.teamGroupId && scope.subteams) query.subteams = "1";
     if (scope.folderId) query.folderId = scope.folderId;
     const { data } = await this.request<{ types: TypeCount[] }>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/types`, { query });
     return Array.isArray(data?.types) ? data.types : [];
@@ -1436,6 +1450,27 @@ export class ApiClient {
   async listTeams(organizationId: string): Promise<TeamRow[]> {
     const { data } = await this.request<{ teams: TeamRow[] }>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/teams`);
     return Array.isArray(data?.teams) ? data.teams : [];
+  }
+
+  /**
+   * The caller's team spaces from the team tree: their own teams, the teams
+   * above them and, under a team they lead, everything below it.
+   */
+  async listTeamSpaces(organizationId: string): Promise<TeamSpaceRow[]> {
+    const { data } = await this.request<{ spaces: TeamSpaceRow[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/team-spaces`,
+    );
+    return Array.isArray(data?.spaces) ? data.spaces : [];
+  }
+
+  /** A team's linked home in this vault: where it sits, who leads it, and its pages by kind. */
+  async teamHome(vaultId: string, groupId: string): Promise<TeamHome> {
+    const { data } = await this.request<TeamHome>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/team-spaces/${encodeURIComponent(groupId)}/home`,
+    );
+    return data;
   }
 
   /** Factories in this vault the caller may view. */

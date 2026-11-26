@@ -1,5 +1,5 @@
 import type { NeedsReviewCounts, NeedsReviewItem } from "../lib/reviewTypes";
-import type { TeamRow } from "../lib/sidebarTypes";
+import type { TeamRow, TeamSpaceRow } from "../lib/sidebarTypes";
 import { colorSlot, listQuery, type DrawnSection, type ListSelection } from "./sidebarModel";
 import type { WebTreeFolder, WebTreeNode } from "./tree";
 
@@ -31,6 +31,22 @@ export interface Space {
   groupId?: string;
   /** The folders the space is made of, in THIS vault: a team's granted folders, or My notes. */
   roots: { id: string; path: string }[];
+  /**
+   * Where a team sits for this person (the team tree): their own team, one
+   * above it, or one under a team they lead. Absent on the company, My notes
+   * and a team from the old flat list.
+   */
+  relation?: "own" | "above" | "under";
+  /** The person leads this team. */
+  isLead?: boolean;
+  /** The team it is part of, when that one is a space here too. */
+  parentId?: string | null;
+  /** The teams directly inside it that are spaces here too. */
+  childIds?: string[];
+  /** Teams under it, all the way down (0 for a team with none). */
+  teamCount?: number;
+  /** Where New note lands: the team's own first folder (a roll-up's roots include its sub-teams'). */
+  home?: { id: string; path: string } | null;
 }
 
 /** Cards the menu shows before "Show N more". */
@@ -84,6 +100,21 @@ function outermost(roots: { id: string; path: string }[]): { id: string; path: s
   return out.sort((a, b) => a.path.localeCompare(b.path));
 }
 
+function peopleCount(n: number): string {
+  return `${n} ${n === 1 ? "person" : "people"}`;
+}
+
+/**
+ * A team card's second line (picked mockup A): "All your teams · 150 people"
+ * for a team the person leads with teams under it, "Your team · 9 people" for
+ * their own, "Team · 42 people" for one above or under theirs.
+ */
+export function teamSub(row: Pick<TeamSpaceRow, "relation" | "isLead" | "teamCount" | "memberCount">): string {
+  const lead = row.relation === "own" && row.isLead && row.teamCount > 0;
+  const what = lead ? "All your teams" : row.relation === "own" ? "Your team" : "Team";
+  return `${what} · ${peopleCount(row.memberCount)}`;
+}
+
 /**
  * The spaces a person belongs to in this vault: the company first, then the
  * teams they are in (by name) whose folders are in this vault and in their
@@ -94,10 +125,20 @@ export function buildSpaces(input: {
   vaultName: string;
   companyCount: number | null;
   teams: readonly TeamRow[] | null;
+  /** The team tree's spaces; when present they replace `teams`. */
+  teamSpaces?: readonly TeamSpaceRow[] | null;
   personal: { folderId: string; path: string } | null;
   tree: readonly WebTreeNode[];
 }): Space[] {
   const folders = folderIndex(input.tree);
+  const rootsOf = (list: readonly { id: string; vaultId: string }[] | undefined) =>
+    outermost(
+      (list ?? [])
+        .filter((f) => f.vaultId === input.vaultId)
+        .map((f) => folders.get(f.id))
+        .filter((f): f is WebTreeFolder => !!f && !!f.id)
+        .map((f) => ({ id: f.id!, path: f.path })),
+    );
   const spaces: Space[] = [
     {
       key: COMPANY_KEY,
@@ -110,30 +151,54 @@ export function buildSpaces(input: {
       roots: [],
     },
   ];
-  const teams = [...(input.teams ?? [])]
-    .filter((t) => t.isMember)
-    .sort((a, b) => a.name.localeCompare(b.name));
-  for (const t of teams) {
-    const roots = outermost(
-      (t.folders ?? [])
-        .filter((f) => f.vaultId === input.vaultId)
-        .map((f) => folders.get(f.id))
-        .filter((f): f is WebTreeFolder => !!f && !!f.id)
-        .map((f) => ({ id: f.id!, path: f.path })),
-    );
-    if (roots.length === 0) continue;
-    const people = t.memberCount ?? null;
-    spaces.push({
-      key: `team:${t.groupId}`,
-      kind: "team",
-      name: t.name,
-      sub: people === null ? "Team" : `Team · ${people} ${people === 1 ? "person" : "people"}`,
-      count: countUnder(input.tree, roots),
-      initial: monogram(t.name),
-      color: colorSlot(t.name),
-      groupId: t.groupId,
-      roots,
-    });
+  if (input.teamSpaces) {
+    // The team tree: every team rolls up the ones inside it, so its roots are
+    // the whole subtree's folders. A team with no folder here is not a space here.
+    const rows = [...input.teamSpaces].sort((a, b) => a.name.localeCompare(b.name));
+    const here = new Map<string, { row: TeamSpaceRow; roots: { id: string; path: string }[] }>();
+    for (const row of rows) {
+      const roots = rootsOf(row.folders);
+      if (roots.length > 0) here.set(row.groupId, { row, roots });
+    }
+    for (const { row, roots } of here.values()) {
+      spaces.push({
+        key: `team:${row.groupId}`,
+        kind: "team",
+        name: row.name,
+        sub: teamSub(row),
+        count: countUnder(input.tree, roots),
+        initial: monogram(row.name),
+        color: colorSlot(row.name),
+        groupId: row.groupId,
+        roots,
+        relation: row.relation,
+        isLead: row.isLead,
+        parentId: row.parentId && here.has(row.parentId) ? row.parentId : null,
+        childIds: row.childIds.filter((id) => here.has(id)),
+        teamCount: row.teamCount,
+        home: rootsOf(row.folders.filter((f) => f.own))[0] ?? null,
+      });
+    }
+  } else {
+    const teams = [...(input.teams ?? [])]
+      .filter((t) => t.isMember)
+      .sort((a, b) => a.name.localeCompare(b.name));
+    for (const t of teams) {
+      const roots = rootsOf(t.folders);
+      if (roots.length === 0) continue;
+      const people = t.memberCount ?? null;
+      spaces.push({
+        key: `team:${t.groupId}`,
+        kind: "team",
+        name: t.name,
+        sub: people === null ? "Team" : `Team · ${peopleCount(people)}`,
+        count: countUnder(input.tree, roots),
+        initial: monogram(t.name),
+        color: colorSlot(t.name),
+        groupId: t.groupId,
+        roots,
+      });
+    }
   }
   if (input.personal) {
     const roots = [{ id: input.personal.folderId, path: input.personal.path }];
@@ -173,6 +238,100 @@ export function menuSpaces(
   return { shown, more: spaces.length - shown.length };
 }
 
+/** A row in "Teams under you": a team, how deep it sits, and its own fold. */
+export interface MenuTeamRow {
+  space: Space;
+  depth: number;
+  /** Teams directly inside it that are spaces here; 0 draws its count instead of a fold. */
+  children: number;
+  open: boolean;
+}
+
+export interface SpaceMenu {
+  /** "Your spaces": the person's own teams as cards, folded past MENU_MAX. */
+  own: Space[];
+  more: number;
+  /** "Teams under you": under each team the person leads, the teams inside it, unfolded in place. */
+  under: MenuTeamRow[];
+  /** "Teams above yours": the teams the person's own sit inside, nearest first. */
+  above: Space[];
+  company: Space | null;
+  personal: Space | null;
+}
+
+/**
+ * The switcher's layout (picked mockup A for the exec, A for a member): own
+ * teams as cards, the teams under a lead as rows that open in place ("5 teams ›"),
+ * the teams above as rows, then the company and My notes as cards. `openTeams`
+ * holds the rows the person unfolded; the current space's chain is always open,
+ * so the checked row is never hidden.
+ */
+export function spaceMenu(
+  spaces: readonly Space[],
+  currentKey: string,
+  opts: { expanded: boolean; openTeams: ReadonlySet<string> },
+): SpaceMenu {
+  const teams = spaces.filter((s) => s.kind === "team");
+  const byGroup = new Map(teams.map((t) => [t.groupId!, t]));
+  const own = teams.filter((t) => !t.relation || t.relation === "own");
+  const under = teams.filter((t) => t.relation === "under");
+  const company = spaces.find((s) => s.kind === "company") ?? null;
+  const personal = spaces.find((s) => s.kind === "personal") ?? null;
+
+  // Own cards: MENU_MAX of them before "Show N more teams" (the company and My notes have their own place below).
+  const room = MENU_MAX;
+  const current = own.find((t) => t.key === currentKey);
+  const ordered = current ? [current, ...own.filter((t) => t !== current)] : own;
+  const shownSet = new Set(opts.expanded || own.length <= room ? ordered : ordered.slice(0, room));
+  const shownOwn = own.filter((t) => shownSet.has(t));
+
+  // Rows under the person's teams: the current one's chain is open.
+  const open = new Set(opts.openTeams);
+  for (let at = byGroup.get(currentKey.replace(/^team:/, "")); at?.relation === "under"; ) {
+    const parent = at.parentId ? byGroup.get(at.parentId) : undefined;
+    if (!parent) break;
+    open.add(parent.key);
+    at = parent;
+  }
+  const kids = (t: Space) =>
+    (t.childIds ?? [])
+      .map((id) => byGroup.get(id))
+      .filter((c): c is Space => !!c && c.relation === "under")
+      .sort((a, b) => a.name.localeCompare(b.name));
+  const rows: MenuTeamRow[] = [];
+  const seen = new Set<string>();
+  const add = (t: Space, depth: number) => {
+    if (seen.has(t.key)) return;
+    seen.add(t.key);
+    const children = kids(t);
+    const isOpen = children.length > 0 && open.has(t.key);
+    rows.push({ space: t, depth, children: children.length, open: isOpen });
+    if (isOpen) for (const c of children) add(c, depth + 1);
+  };
+  // Tops: an under team whose parent is not itself an under team (a team the person leads, or none here).
+  const tops = under
+    .filter((t) => !t.parentId || byGroup.get(t.parentId)?.relation !== "under")
+    .sort((a, b) => a.name.localeCompare(b.name));
+  for (const t of tops) add(t, 0);
+
+  // Above: walk up from each own team, nearest first; any left over (its child is not here) by name.
+  const above: Space[] = [];
+  for (const o of own) {
+    for (let p = o.parentId ? byGroup.get(o.parentId) : undefined; p?.relation === "above"; p = p.parentId ? byGroup.get(p.parentId) : undefined) {
+      if (!above.includes(p)) above.push(p);
+    }
+  }
+  for (const t of teams.filter((x) => x.relation === "above").sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!above.includes(t)) above.push(t);
+  }
+  return { own: shownOwn, more: own.length - shownOwn.length, under: rows, above, company, personal };
+}
+
+/** The fold on a row with teams inside it: "5 teams". */
+export function teamsLabel(n: number): string {
+  return `${n} ${n === 1 ? "team" : "teams"}`;
+}
+
 /** Only teams are ever folded away, so the row names them. */
 export function moreLabel(more: number): string {
   return `Show ${more} more ${more === 1 ? "team" : "teams"}`;
@@ -193,6 +352,8 @@ export function resolveSpace(spaces: readonly Space[], key: string | null): Spac
 /** The line under the space's name on the switcher button. */
 export function switcherSub(space: Space, vaultName: string): string {
   if (space.kind === "company") return "Company space";
+  // A team from the tree says where it sits ("All your teams · 150 people"), as its card does.
+  if (space.kind === "team" && space.relation) return space.sub;
   return `${space.kind === "team" ? "Team" : "Personal"} space · ${vaultName}`;
 }
 
@@ -209,8 +370,11 @@ export function sectionsFor(space: Space, sections: readonly DrawnSection[]): Dr
 }
 
 /** The server filter that narrows a list to the space (none for the company). */
-export function spaceScope(space: Space): { teamGroupId?: string; folderId?: string } {
-  if (space.kind === "team" && space.groupId) return { teamGroupId: space.groupId };
+export function spaceScope(space: Space): { teamGroupId?: string; folderId?: string; subteams?: 1 } {
+  if (space.kind === "team" && space.groupId) {
+    // A team from the tree rolls up the teams inside it, as its roots do.
+    return space.relation ? { teamGroupId: space.groupId, subteams: 1 } : { teamGroupId: space.groupId };
+  }
   if (space.kind === "personal" && space.roots[0]) return { folderId: space.roots[0].id };
   return {};
 }
@@ -219,7 +383,10 @@ export function spaceScope(space: Space): { teamGroupId?: string; folderId?: str
  * A list's query inside a space. Inside a team or personal space a
  * company-only selection (another team, My notes) reads as All notes.
  */
-export function scopedListQuery(space: Space, list: ListSelection): { type?: string; teamGroupId?: string; folderId?: string } {
+export function scopedListQuery(
+  space: Space,
+  list: ListSelection,
+): { type?: string; teamGroupId?: string; folderId?: string; subteams?: 1 } {
   if (space.kind === "company") return listQuery(list);
   const type = list.kind === "type" ? { type: list.value } : {};
   return { ...type, ...spaceScope(space) };
@@ -299,7 +466,7 @@ export function folderNoteCount(folder: WebTreeFolder): number {
 
 /** Where New note puts a page: the space's first folder; the vault root for the company. */
 export function newNoteFolder(space: Space): { id: string; path: string } | null {
-  return space.kind === "company" ? null : (space.roots[0] ?? null);
+  return space.kind === "company" ? null : (space.home ?? space.roots[0] ?? null);
 }
 
 const EMPTY_COUNTS: NeedsReviewCounts = { in_review: 0, overdue: 0, stale: 0, unapproved: 0, due: 0, total: 0 };

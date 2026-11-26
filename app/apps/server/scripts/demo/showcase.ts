@@ -56,6 +56,11 @@ export interface ShowcaseResult {
   docIdByPath: Map<string, string>;
 }
 
+/** A meeting's calendar day, `n` days before the seed runs. */
+function daysAgoDate(n: number): string {
+  return new Date(Date.now() - n * 86_400_000).toISOString().slice(0, 10);
+}
+
 interface Planned {
   path: string;
   type: string;
@@ -206,6 +211,103 @@ const PLAN: Planned[] = [
     body: "Ten questions for a first call, what to write down, and when to bring in a solutions engineer.\n",
     approve: { daysAgo: 104, by: 1 },
     editedDaysAgo: 105,
+  },
+  // The Sales team tree (Sales › GTM Ops › Deal desk, Sales › Sales Engineering):
+  // each sub-team's folder sits inside Sales, and the directory's managers say
+  // who leads which (see TEAM_TREE below). Kinds feed the linked team home.
+  {
+    path: "Sales/GTM Ops/Deal desk/Knowledge base/Pricing approval rules.md",
+    type: "policy",
+    author: 9,
+    body: "Who signs off on a discount, by size, and how fast. Anything past 30% goes to the deal desk lead.\n",
+    approve: { daysAgo: 14, by: 9 },
+    editedDaysAgo: 14,
+  },
+  {
+    path: "Sales/GTM Ops/Deal desk/Knowledge base/Discount thresholds.md",
+    type: "policy",
+    author: 9,
+    body: "The discount bands by plan and term, and when a band needs a second approver.\n",
+    approve: { daysAgo: 23, by: 9 },
+    editedDaysAgo: 23,
+  },
+  {
+    path: "Sales/GTM Ops/Deal desk/Q4 pricing exceptions.md",
+    type: "project",
+    author: 9,
+    props: { status: "In progress" },
+    body: "Every exception granted this quarter, why, and whether it should become a rule.\n",
+    editedDaysAgo: 1,
+  },
+  {
+    path: "Sales/GTM Ops/Deal desk/Quote template refresh.md",
+    type: "project",
+    author: 2,
+    props: { status: "Planned" },
+    body: "New quote layout with the terms summary on page one.\n",
+    editedDaysAgo: 3,
+  },
+  {
+    path: "Sales/GTM Ops/Deal desk/Weekly deal review.md",
+    type: "meeting",
+    author: 9,
+    props: { date: daysAgoDate(2), attendees: "[Fatima, Amara, Noah]" },
+    body: "Three deals over threshold; one sent back for a longer term.\n",
+    editedDaysAgo: 2,
+  },
+  {
+    path: "Sales/GTM Ops/Deal desk/Exception log.md",
+    type: "doc",
+    author: 2,
+    body: "Running log of exceptions while the Q4 review is open.\n",
+    editedDaysAgo: 0.1,
+  },
+  {
+    path: "Sales/GTM Ops/Knowledge base/Lead routing rules.md",
+    type: "policy",
+    author: 4,
+    body: "How a new lead is routed: region first, then segment, then round robin.\n",
+    approve: { daysAgo: 1, by: 4 },
+    editedDaysAgo: 1,
+  },
+  {
+    path: "Sales/GTM Ops/Forecast call.md",
+    type: "meeting",
+    author: 4,
+    props: { date: daysAgoDate(2), attendees: "[Lena, Amara, Tomás, Kai]" },
+    body: "Commit moved up; two deals slipped to next quarter.\n",
+    editedDaysAgo: 2,
+  },
+  {
+    path: "Sales/GTM Ops/Territory plan.md",
+    type: "project",
+    author: 4,
+    props: { status: "In progress" },
+    body: "Next year's territories, with the accounts that move.\n",
+    editedDaysAgo: 4,
+  },
+  {
+    path: "Sales/Sales Engineering/Knowledge base/Demo environment checklist.md",
+    type: "doc",
+    author: 5,
+    body: "What to reset before a customer demo, and the accounts to use.\n",
+    approve: { daysAgo: 9, by: 5 },
+    editedDaysAgo: 9,
+  },
+  {
+    path: "Sales/Sales Engineering/Technical review template.md",
+    type: "doc",
+    author: 11,
+    body: "The questions we answer for every security and architecture review.\n",
+    editedDaysAgo: 5,
+  },
+  {
+    path: "Sales/Sales leadership weekly.md",
+    type: "meeting",
+    author: 0,
+    props: { date: daysAgoDate(1), attendees: "[Lena, Tomás, Yuki]" },
+    body: "Hiring plan for next quarter and the pricing review.\n",
+    editedDaysAgo: 1,
   },
   // Engineering
   {
@@ -630,6 +732,56 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
       if (onboarding) await seedGroupShare(orgId, "file", onboarding, gid, "view");
     }
   }
+  // --- the team tree, from the directory ------------------------------------
+  // Sales has teams inside it: GTM Ops (with Deal desk inside that) and Sales
+  // Engineering. Nobody types that in: each person's manager arrives from the
+  // identity provider (SCIM `manager`, kept on `scim_users.manager_ref`), and
+  // the server works out who leads each team and which team it is part of
+  // (src/groups/tree.ts). The managers are chosen so they lead nothing else here.
+  const TEAM_TREE: Array<{ team: string; folder: string; members: number[] }> = [
+    { team: "GTM Ops", folder: "Sales/GTM Ops", members: [4, 9] },
+    { team: "Deal desk", folder: "Sales/GTM Ops/Deal desk", members: [9, 2] },
+    { team: "Sales Engineering", folder: "Sales/Sales Engineering", members: [5, 11] },
+  ];
+  for (const t of TEAM_TREE) {
+    const gid = await seedGroup(orgId, t.team, "group");
+    groupIdByTeam.set(t.team, gid);
+    for (const m of t.members) await seedGroupMember(gid, who(m));
+    await seedGroupShare(orgId, "folder", await ensureFolder(t.folder), gid, "edit");
+  }
+  // Each of those teams keeps its trusted pages in its own knowledge base
+  // (migration 046), which is what its home's Knowledge base section lists.
+  for (const t of TEAM_TREE) {
+    const kb = await ensureFolder(`${t.folder}/Knowledge base`);
+    await pool.query(
+      `INSERT INTO knowledge_bases (folder_id, org_id, vault_id, group_id, created_by) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (folder_id) DO NOTHING`,
+      [kb, orgId, vaultId, groupIdByTeam.get(t.team), ownerId],
+    );
+  }
+  // Who reports to whom (index → manager index): Lena and Tomás to the owner,
+  // Amara (Deal desk's lead) to Lena, Priya and Kai to their team leads.
+  const MANAGERS: Array<[number, number]> = [
+    [4, 0],
+    [5, 0],
+    [9, 4],
+    [2, 9],
+    [11, 5],
+  ];
+  const directory = new Set(MANAGERS.flat());
+  for (const i of directory) {
+    const u = who(i);
+    const { rows } = await pool.query<{ email: string }>('SELECT email FROM "user" WHERE id = $1', [u]);
+    await pool.query(
+      `INSERT INTO scim_users (org_id, user_id, user_name, external_id) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (org_id, user_id) DO NOTHING`,
+      [orgId, u, rows[0]?.email ?? u, `idp-user-${i}`],
+    );
+  }
+  for (const [i, m] of MANAGERS) {
+    await pool.query("UPDATE scim_users SET manager_ref = $3 WHERE org_id = $1 AND user_id = $2", [orgId, who(i), `idp-user-${m}`]);
+  }
+
   // The identity provider's SCIM token, last used a few minutes ago. The
   // plaintext is thrown away: nothing can sync with it, it only shows the state.
   const scim = await mintScimToken(orgId, ownerId, "Identity provider");

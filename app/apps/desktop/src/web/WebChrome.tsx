@@ -14,7 +14,7 @@ import type { VaultSearchItem } from "../lib/api";
 import { noteLabel } from "../lib/notePath";
 import type { WebVault } from "./routes";
 import type { WebTreeNote } from "./tree";
-import { cardCount, menuSpaces, moreLabel, switcherSub, type Space } from "./spacesModel";
+import { cardCount, moreLabel, spaceMenu, switcherSub, teamsLabel, type Space } from "./spacesModel";
 
 // The browser shell's chrome: the sidebar's vault switcher, New note and
 // Search, the slim bar over the note (breadcrumb and the ⋯ menu), and the
@@ -129,6 +129,9 @@ export const ICON = {
   ),
 };
 
+/** A team row's fold: "5 teams ›", opening the teams inside it in place. */
+export type RowFold = { label: string; open: boolean; onToggle: () => void } | null;
+
 export interface MenuItem {
   key: string;
   label: string;
@@ -139,6 +142,17 @@ export interface MenuItem {
   hint?: string;
   /** Drawn as a space card (picked B1): a monogram, a second line and a count pill. */
   card?: { mono: ReactNode; sub: string; count?: string | null };
+  /**
+   * Drawn as a team row (the team tree's "Teams under you" / "Teams above
+   * yours"): a monogram, indented by depth, with a count pill or a fold
+   * ("5 teams ›") that opens the teams inside it in place.
+   */
+  row?: {
+    mono: ReactNode;
+    depth: number;
+    count?: string | null;
+    fold?: RowFold;
+  };
   /** Selecting it does not close the menu ("Show 1 more team"). */
   keepOpen?: boolean;
   onSelect: () => void;
@@ -268,6 +282,53 @@ export function MenuButton({
               <div key={item.key} className={`web-menu-note${item.className ? ` ${item.className}` : ""}`} role="presentation">
                 {item.note}
               </div>
+            ) : item.row ? (
+              <div
+                key={item.key}
+                className="web-space-row-wrap"
+                role="none"
+                style={{ paddingInlineStart: `${item.row.depth * 18}px` }}
+              >
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={item.checked ?? false}
+                  className={`web-space-row${item.checked ? " is-current" : ""}`}
+                  disabled={item.disabled}
+                  tabIndex={-1}
+                  onClick={() => {
+                    close(true);
+                    item.onSelect();
+                  }}
+                >
+                  <span className="web-space-mono" aria-hidden="true">
+                    {item.row.mono}
+                  </span>
+                  <span className="web-space-row-label">{item.label}</span>
+                  {item.checked && (
+                    <span className="web-space-row-check" aria-hidden="true">
+                      {ICON.check}
+                    </span>
+                  )}
+                  {!item.row.fold && item.row.count != null && <span className="web-count-pill">{item.row.count}</span>}
+                </button>
+                {item.row.fold && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    aria-expanded={item.row.fold.open}
+                    aria-label={`${item.row.fold.open ? "Hide" : "Show"} the ${item.row.fold.label} in ${item.label}`}
+                    className={`web-space-fold${item.row.fold.open ? " is-open" : ""}`}
+                    tabIndex={-1}
+                    onClick={item.row.fold.onToggle}
+                  >
+                    {item.row.fold.label}
+                    <span className="web-space-fold-caret" aria-hidden="true">
+                      ›
+                    </span>
+                  </button>
+                )}
+              </div>
             ) : item.card ? (
               <button
                 key={item.key}
@@ -383,26 +444,68 @@ export function SidebarTop({
   onCloseSheet: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
+  const [openTeams, setOpenTeams] = useState<ReadonlySet<string>>(() => new Set());
   const current = spaces?.current ?? null;
-  const cards = spaces ? menuSpaces(spaces.all, spaces.current.key, expanded) : null;
+  const menu = spaces ? spaceMenu(spaces.all, spaces.current.key, { expanded, openTeams }) : null;
   const otherVaults = vaults.filter((v) => v.id !== vault.id);
-  const items: MenuEntry[] = cards
+  const cardItem = (sp: Space): MenuItem => ({
+    key: `space:${sp.key}`,
+    label: sp.name,
+    checked: sp.key === current!.key,
+    card: { mono: <SpaceMono space={sp} />, sub: sp.sub, count: sp.count === null ? null : cardCount(sp.count) },
+    onSelect: () => {
+      if (sp.key !== current!.key) spaces!.onPick(sp);
+    },
+  });
+  const rowItem = (sp: Space, depth: number, fold: RowFold): MenuItem => ({
+    key: `space:${sp.key}`,
+    label: sp.name,
+    checked: sp.key === current!.key,
+    row: { mono: <SpaceMono space={sp} />, depth, count: sp.count === null ? null : cardCount(sp.count), fold },
+    onSelect: () => {
+      if (sp.key !== current!.key) spaces!.onPick(sp);
+    },
+  });
+  const items: MenuEntry[] = menu
     ? [
         { key: "spaces-label", note: "Your spaces", className: "web-menu-group" },
-        ...cards.shown.map(
-          (sp): MenuItem => ({
-            key: `space:${sp.key}`,
-            label: sp.name,
-            checked: sp.key === current!.key,
-            card: { mono: <SpaceMono space={sp} />, sub: sp.sub, count: sp.count === null ? null : cardCount(sp.count) },
-            onSelect: () => {
-              if (sp.key !== current!.key) spaces!.onPick(sp);
-            },
-          }),
-        ),
-        ...(cards.more > 0
-          ? [{ key: "spaces-more", label: moreLabel(cards.more), keepOpen: true, onSelect: () => setExpanded(true) }]
+        ...menu.own.map(cardItem),
+        ...(menu.more > 0
+          ? [{ key: "spaces-more", label: moreLabel(menu.more), keepOpen: true, onSelect: () => setExpanded(true) }]
           : []),
+        ...(menu.under.length > 0
+          ? [
+              { key: "under-label", note: "Teams under you", className: "web-menu-group" },
+              ...menu.under.map((r) =>
+                rowItem(
+                  r.space,
+                  r.depth,
+                  r.children > 0
+                    ? {
+                        label: teamsLabel(r.space.teamCount || r.children),
+                        open: r.open,
+                        onToggle: () =>
+                          setOpenTeams((prev) => {
+                            const next = new Set(prev);
+                            if (r.open) next.delete(r.space.key);
+                            else next.add(r.space.key);
+                            return next;
+                          }),
+                      }
+                    : null,
+                ),
+              ),
+            ]
+          : []),
+        ...(menu.above.length > 0
+          ? [
+              { key: "above-label", note: "Teams above yours", className: "web-menu-group" },
+              ...menu.above.map((sp) => rowItem(sp, 0, null)),
+            ]
+          : []),
+        ...(menu.under.length > 0 || menu.above.length > 0 ? ["separator" as const] : []),
+        ...(menu.company ? [cardItem(menu.company)] : []),
+        ...(menu.personal ? [cardItem(menu.personal)] : []),
         spaces!.onAddSpace
           ? { key: "spaces-add", label: "Add a shared space…", hint: "Groups", onSelect: spaces!.onAddSpace }
           : { key: "spaces-hint", note: "Only admins add shared spaces. Ask an admin.", className: "web-menu-hint-line" },
@@ -444,7 +547,10 @@ export function SidebarTop({
           className={`web-vault-switch${current ? " has-sub" : ""}`}
           align="start"
           menuClassName={current ? "web-space-menu" : ""}
-          onClosed={() => setExpanded(false)}
+          onClosed={() => {
+            setExpanded(false);
+            setOpenTeams(new Set());
+          }}
           content={
             <>
               {current ? (
@@ -520,7 +626,12 @@ export function NoteTopBar({
 }: {
   note: { path: string; label: string } | null;
   /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
-  page?: { label: string; icon: ReactNode } | null;
+  page?: {
+    label: string;
+    icon: ReactNode;
+    /** A team home's trail ("Sales › GTM Ops › Deal desk"): crumbs with `onSelect` open that space. */
+    trail?: { label: string; onSelect?: () => void }[];
+  } | null;
   onOpenSidebar: () => void;
   menuItems: readonly MenuEntry[];
   /** The star right after the path (a sidebar pin). */
@@ -552,7 +663,29 @@ export function NoteTopBar({
       >
         {ICON.menu}
       </button>
-      {page && (
+      {page?.trail ? (
+        <nav className="web-crumb web-crumb-trail" aria-label="Breadcrumb">
+          <ol>
+            {page.trail.map((t, i) =>
+              i === page.trail!.length - 1 ? (
+                <li key={`${i}:${t.label}`} aria-current="page">
+                  {t.label}
+                </li>
+              ) : (
+                <li key={`${i}:${t.label}`}>
+                  {t.onSelect ? (
+                    <button type="button" onClick={t.onSelect}>
+                      {t.label}
+                    </button>
+                  ) : (
+                    <span>{t.label}</span>
+                  )}
+                </li>
+              ),
+            )}
+          </ol>
+        </nav>
+      ) : page && (
         <span className="web-crumb web-crumb-page">
           {page.icon}
           <span>{page.label}</span>

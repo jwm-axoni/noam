@@ -69,6 +69,8 @@ import {
 import { WebSignIn } from "./WebSignIn";
 import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
 import { HomePage } from "./HomePage";
+import { TeamHome, useTeamHome } from "./TeamHome";
+import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
 import { NoteListColumn, SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
@@ -508,11 +510,13 @@ function WebWorkspace({
       vaultId: open.vault.id,
       vaultName: open.vault.name,
       companyCount: all,
-      teams: sidebarData.teams,
+      // The team tree's spaces; the flat team list only if that read failed (an older server).
+      teams: sidebarData.teamSpacesSettled && !sidebarData.teamSpaces ? sidebarData.teams : null,
+      teamSpaces: sidebarData.teamSpaces,
       personal: myNotesOn && mySpace ? { folderId: mySpace.folderId, path: mySpace.path } : null,
       tree: open.tree,
     });
-  }, [open, sidebarData.teams, myNotesOn, mySpace]);
+  }, [open, sidebarData.teams, sidebarData.teamSpaces, sidebarData.teamSpacesSettled, myNotesOn, mySpace]);
   const currentSpace = spaces
     ? resolveSpace(spaces, spacePick && spacePick.vaultId === openVaultId ? spacePick.key : null)
     : null;
@@ -534,10 +538,19 @@ function WebWorkspace({
     ? spaceSettingsTarget(kbList && kbList.orgId === orgId ? kbList.items : null, currentSpace, openVaultId)
     : null;
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null);
+  // A team space from the tree opens to its linked home.
+  const teamHomeGroup = currentSpace?.kind === "team" && currentSpace.relation ? (currentSpace.groupId ?? null) : null;
+  // Re-read each time Home is shown again, so a page made or edited meanwhile is on it.
+  const [homeVisit, setHomeVisit] = useState(0);
+  useEffect(() => {
+    if (showHome) setHomeVisit((v) => v + 1);
+  }, [showHome]);
+  const teamHome = useTeamHome(api, openVaultId, teamHomeGroup, homeVisit + homeSignal);
+  const isTeamSpace = (groupId: string) => !!spaces?.some((x) => x.groupId === groupId);
   // A company-only list (another team, My notes) reads as All notes inside a team or personal space.
   const list = currentSpace ? listInSpace(currentSpace, rawList) : rawList;
   // A team list left over from the old Teams section opens as that team's space.
-  const upgrade = spaces && currentSpace && sidebarData.teams !== null ? upgradeTeamList(spaces, currentSpace, rawList) : null;
+  const upgrade = spaces && currentSpace && sidebarData.teams !== null && sidebarData.teamSpacesSettled ? upgradeTeamList(spaces, currentSpace, rawList) : null;
   useEffect(() => {
     if (!upgrade || !openVaultId) return;
     if (upgrade.spaceKey) {
@@ -1037,7 +1050,15 @@ function WebWorkspace({
     } catch {
       /* private window: the choice lasts this visit */
     }
-    if (sp.kind !== "company") pickList({ kind: "all" });
+    if (sp.kind === "team" && sp.relation) {
+      // A team from the tree opens to its linked home (picked option A), not a list.
+      chooseList(null);
+      navigate(vaultHref(vaultKey(vault)));
+    } else if (sp.kind !== "company") pickList({ kind: "all" });
+  };
+  const pickTeam = (groupId: string) => {
+    const sp = groupId ? (spaces ?? []).find((x) => x.groupId === groupId) : (spaces ?? []).find((x) => x.kind === "company");
+    if (sp) pickSpace(sp);
   };
   const factoryOutputLabel = (() => {
     const id = factoryData.factory.status === "ready" ? factoryData.factory.value.outputFolderId : null;
@@ -1386,7 +1407,16 @@ function WebWorkspace({
               showReview
                 ? { label: "Needs review", icon: INBOX_ICON }
                 : showHome
-                  ? { label: "Home", icon: ICON.home }
+                  ? teamHome?.status === "ready" && open
+                    ? {
+                        label: teamHome.home.team.name,
+                        icon: ICON.home,
+                        trail: homeTrail(teamHome.home, open.vault.name, isTeamSpace).map((t, i, all) => ({
+                          label: t.name,
+                          onSelect: i < all.length - 1 && t.opens ? () => pickTeam(t.groupId) : undefined,
+                        })),
+                      }
+                    : { label: "Home", icon: ICON.home }
                   : showSpaceSettings
                     ? { label: "Space settings", icon: ICON.gear }
                   : showFactory
@@ -1547,6 +1577,13 @@ function WebWorkspace({
                   const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
                   navigate(noteHref(vaultKey(v), item.docId));
                 }}
+              />
+            ) : showHome && teamHome ? (
+              <TeamHome
+                state={teamHome}
+                isSpace={isTeamSpace}
+                onOpenTeam={pickTeam}
+                onOpenNote={(docId) => navigate(noteHref(vaultKey(vault), docId))}
               />
             ) : showHome ? (
               <HomePage

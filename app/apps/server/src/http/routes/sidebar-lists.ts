@@ -14,6 +14,7 @@ import {
   NEEDS_REVIEW_PEEK_CAP,
 } from "./governance.js";
 import { hiddenNotesAmong, isHiddenHead, scanHeads } from "../../registry/note-kinds.js";
+import { loadTeamTree, subtree } from "../../groups/tree.js";
 import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
 
 /**
@@ -181,12 +182,17 @@ const REACH_SQL = `WITH RECURSIVE g AS (
           AND (n.folder_id IS NULL OR n.folder_id NOT IN (SELECT id FROM priv_folders))
      )`;
 
-/** The notes among `ids` that ONE group's grants reach (bounded by `ids`). */
-async function docsReachedByGroup(orgId: string, groupId: string, ids: string[], db: Queryable = pool): Promise<string[]> {
-  if (ids.length === 0) return [];
+/** The notes among `ids` that any of these groups' grants reach (bounded by `ids`). */
+export async function docsReachedByGroups(
+  orgId: string,
+  groupIds: string[],
+  ids: string[],
+  db: Queryable = pool,
+): Promise<string[]> {
+  if (ids.length === 0 || groupIds.length === 0) return [];
   const { rows } = await db.query<{ doc: string }>(`${REACH_SQL} SELECT DISTINCT doc FROM reach`, [
     orgId,
-    [groupId],
+    groupIds,
     ids,
   ]);
   return rows.map((r) => r.doc);
@@ -234,7 +240,7 @@ async function teamCounts(
  * such group reaches a note the caller can read, so it is one `/teams` lists
  * too. ONE query for the whole page.
  */
-async function teamNames(orgId: string, docIds: string[], db: Queryable = pool): Promise<Map<string, string>> {
+export async function teamNames(orgId: string, docIds: string[], db: Queryable = pool): Promise<Map<string, string>> {
   const out = new Map<string, string>();
   if (docIds.length === 0) return out;
   const { rows } = await db.query<{ doc: string; name: string }>(
@@ -293,6 +299,13 @@ function optionalParam(c: Context, name: string): string | undefined | null {
   const v = raw.trim();
   if (v === "") return undefined;
   return v.length > MAX_PARAM || v.includes("\u0000") ? null : v;
+}
+
+/** `subteams`: only `1` / `0` / absent; anything else is a 400 (null here). */
+function subteamsParam(c: Context): boolean | null {
+  const raw = c.req.query("subteams");
+  if (raw === undefined || raw === "" || raw === "0") return false;
+  return raw === "1" ? true : null;
 }
 
 /** How much of a note `?properties=1` reads for its frontmatter (more than an excerpt needs). */
@@ -362,6 +375,7 @@ async function narrowToScope(
   ids: string[],
   folderId: string | undefined,
   teamGroupId: string | undefined,
+  subteams = false,
   db: Queryable = pool,
 ): Promise<string[]> {
   let out = ids;
@@ -380,7 +394,10 @@ async function narrowToScope(
     out = rows.map((r) => r.id);
   }
   if (teamGroupId && out.length > 0) {
-    out = await docsReachedByGroup(orgId, teamGroupId, out, db);
+    // `subteams=1` (a team space): the team and every team under it in the
+    // team tree, one pool of pages filtered, never a copy per team.
+    const groups = subteams ? subtree(await loadTeamTree(orgId, db), teamGroupId) : [teamGroupId];
+    out = await docsReachedByGroups(orgId, groups.length ? groups : [teamGroupId], out, db);
   }
   return out;
 }
@@ -463,9 +480,18 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     for (const [name, v] of [["folderId", folderId], ["teamGroupId", teamGroupId]] as const) {
       if (v === null) return badRequest(c, "invalid_param", `${name} is too long or contains a NUL character`);
     }
+    const subteams = subteamsParam(c);
+    if (subteams === null) return badRequest(c, "invalid_param", "subteams must be 1 or 0");
     const ids =
       folderId || teamGroupId
-        ? await narrowToScope(g.vaultId, await vaultOrgId(g.vaultId), g.readable, folderId ?? undefined, teamGroupId ?? undefined)
+        ? await narrowToScope(
+            g.vaultId,
+            await vaultOrgId(g.vaultId),
+            g.readable,
+            folderId ?? undefined,
+            teamGroupId ?? undefined,
+            subteams,
+          )
         : g.readable;
     const counts = new Map<string, number>();
     await scanHeads(ids, "type", (_id, head) => {
@@ -493,6 +519,8 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
       return badRequest(c, "invalid_param", "properties must be 1 or 0");
     }
     const withProperties = propsRaw === "1";
+    const subteams = subteamsParam(c);
+    if (subteams === null) return badRequest(c, "invalid_param", "subteams must be 1 or 0");
     const sort = (c.req.query("sort") || "updated") as NotesListSort;
     if (sort !== "updated" && sort !== "title") {
       return badRequest(c, "invalid_sort", "sort must be updated or title");
@@ -518,7 +546,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
 
     const orgId = await vaultOrgId(g.vaultId);
     // Narrow the readable set, never widen it: every filter intersects.
-    let ids = await narrowToScope(g.vaultId, orgId, g.readable, folderId ?? undefined, teamGroupId ?? undefined);
+    let ids = await narrowToScope(g.vaultId, orgId, g.readable, folderId ?? undefined, teamGroupId ?? undefined, subteams);
     if (ids.length > 0) {
       if (type) {
         const keep: string[] = [];
