@@ -103,7 +103,7 @@ describe("planSetProperty", () => {
     // Deleting the line would leave an alias dangling, an orphaned block or half a flow list.
     expect(code(() => planSetProperty("---\nbase: &x val\nother: *x\n---\n", "base", null))).toBe("unsupported_value");
     expect(code(() => planSetProperty("---\na: b\ndesc: |\n\n  text\n---\n", "desc", null))).toBe("unsupported_value");
-    expect(code(() => planSetProperty("---\nstatus: [a,\nb]\n---\n", "status", null))).toBe("unsupported_value");
+    expect(code(() => planSetProperty("---\nstatus: [a,\nb]\n---\n", "status", null))).toBe("unsupported_frontmatter");
     expect(code(() => planSetProperty("---\nstatus: [Planned]\n---\n", "status", null))).toBe("unsupported_value");
     expect(set("---\nstatus: Planned # note\nb: 1\n---\n", "status", null)).toBe("---\nb: 1\n---\n");
   });
@@ -135,6 +135,43 @@ describe("planSetProperty", () => {
     const text = "---\nmeta:\n  status: nested\n---\nstatus: body\n";
     expect(code(() => planSetProperty(text, "meta", "x"))).toBe("unsupported_value");
     expect(set(text, "status", "Done")).toBe("---\nmeta:\n  status: nested\nstatus: Done\n---\nstatus: body\n");
+  });
+});
+
+describe("planSetProperty on shapes it does not model", () => {
+  it("refuses an indented root mapping instead of adding a column-0 key beside it", () => {
+    const text = "---\n  owner: Alice\n  status: Planned\n---\n";
+    expect(code(() => planSetProperty(text, "status", "Done"))).toBe("unsupported_frontmatter");
+    expect(code(() => planSetProperty(text, "due", "2026-12-12"))).toBe("unsupported_frontmatter");
+    expect(code(() => planSetProperty("---\n- a\n- b\n---\n", "status", "Done"))).toBe("unsupported_frontmatter");
+  });
+
+  it("refuses a {…} or […] that runs onto the next lines, for a set and a clear", () => {
+    const map = "---\nmeta: {\nstatus: Planned,\nowner: Alice\n}\n---\n";
+    expect(code(() => planSetProperty(map, "status", "Done"))).toBe("unsupported_frontmatter");
+    expect(code(() => planSetProperty(map, "status", null))).toBe("unsupported_frontmatter");
+    const half = "---\ntags: [a,\nstatus: b]\n---\n";
+    expect(code(() => planSetProperty(half, "status", "Done"))).toBe("unsupported_frontmatter");
+    // On one line it is just another key's value.
+    expect(set("---\nmeta: {a: 1, b: \"}\"}\nstatus: x\n---\n", "status", "Done")).toBe(
+      '---\nmeta: {a: 1, b: "}"}\nstatus: Done\n---\n',
+    );
+  });
+
+  it("refuses a column-0 line that is no key", () => {
+    expect(code(() => planSetProperty("---\nstatus: x\njust words\n---\n", "status", "Done"))).toBe(
+      "unsupported_frontmatter",
+    );
+  });
+
+  it("rewrites a plain null-like value to the string asked for", () => {
+    for (const plain of ["null", "~", "Null", "NULL", "true"]) {
+      const value = plain === "~" ? "~" : plain;
+      const text = `---\nstatus: ${plain}\n---\n`;
+      expect(set(text, "status", value)).toBe(`---\nstatus: ${JSON.stringify(value)}\n---\n`);
+      expect(read(set(text, "status", value), "status")).toEqual([value]);
+    }
+    expect(planSetProperty('---\nstatus: "null"\n---\n', "status", "null")).toEqual([]);
   });
 });
 

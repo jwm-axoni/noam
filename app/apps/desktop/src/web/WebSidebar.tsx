@@ -480,6 +480,7 @@ export function NoteListColumn({
   onOpenSidebar,
   refreshKey = "",
   openSignal = 0,
+  collapseSignal = 0,
   onWideChange,
   onNewPage,
   newPageBusy = false,
@@ -497,6 +498,8 @@ export function NoteListColumn({
   refreshKey?: string;
   /** Bumped each time the person picks this list in the sidebar: a table/board opens wide again. */
   openSignal?: number;
+  /** Bumped when the person asks for the page under the list (Home): fold the wide view back. */
+  collapseSignal?: number;
   /** Table or Board is filling the screen (the page column steps aside), or not. */
   onWideChange?: (wide: boolean) => void;
   /** Make a page in `folder` ("" = root) starting with these properties; absent = no "+ New page". */
@@ -540,6 +543,12 @@ export function NoteListColumn({
     lastSignal.current = openSignal;
     setWideOpen(readPrefs(prefsKey).mode !== "list");
   }, [openSignal, prefsKey]);
+  const lastCollapse = useRef(collapseSignal);
+  useEffect(() => {
+    if (lastCollapse.current === collapseSignal) return;
+    lastCollapse.current = collapseSignal;
+    setWideOpen(false);
+  }, [collapseSignal]);
   const lastSelected = useRef(selectedDocId);
   useEffect(() => {
     if (lastSelected.current === selectedDocId) return;

@@ -158,6 +158,24 @@ function scalarEnd(tail: string): number | null {
   return (comment ? tail.slice(0, comment.index) : tail).trimEnd().length;
 }
 
+/** Whether a flow collection opened at the start of `tail` closes on this line (quotes respected). */
+function flowClosesOnLine(tail: string): boolean {
+  let depth = 0;
+  for (let i = 0; i < tail.length; i++) {
+    const c = tail[i]!;
+    if (c === '"' || c === "'") {
+      const e = scalarEnd(tail.slice(i));
+      if (e === null) return false;
+      i += e - 1;
+    } else if (c === "{" || c === "[") depth++;
+    else if (c === "}" || c === "]") {
+      depth--;
+      if (depth === 0) return true;
+    } else if (c === "#" && depth > 0 && /\s/.test(tail[i - 1] ?? "")) return false;
+  }
+  return false;
+}
+
 function unquoted(token: string): string {
   if (token.length >= 2 && token.startsWith('"') && token.endsWith('"')) {
     try {
@@ -192,20 +210,35 @@ export function planSetProperty(markdown: string, key: string, value: string | n
   }
 
   let found: { index: number; valueAt: number } | null = null;
+  let seenKey = false;
   for (let i = 1; i < close; i++) {
     const text = lines[i]!.text;
+    if (text.trim() === "" || text.startsWith("#")) continue;
+    // An indented or `- ` line belongs to the key above it. Before any key, the
+    // root mapping itself is indented (or is a list): nothing here is a flat
+    // `key: value` line, and a line written at column 0 would break it.
+    if (/^\s/.test(text) || /^-(?:\s|$)/.test(text)) {
+      if (!seenKey) throw new SetPropertyError("unsupported_frontmatter", "the frontmatter is not a flat list of keys");
+      continue;
+    }
     // `status:done` is no key to YAML but is one to the reader that fills the
     // board; writing a second `status:` beside it would never show.
     if (text.startsWith(`${key}:`) && !/^(?:\s|$)/.test(text.slice(key.length + 1))) {
       throw new SetPropertyError("unsupported_frontmatter", `"${key}" is written in a way this can't change`);
     }
     const k = keyOf(text);
-    if (!k) continue;
-    // A quoted value that runs onto the next lines makes those lines look like
-    // keys they are not; nothing below can be changed safely.
+    // A column-0 line that is no `key:` (the rest of a `{…}` map, a `? key`,
+    // a stray word) is a shape this doesn't model.
+    if (!k) throw new SetPropertyError("unsupported_frontmatter", "the frontmatter has a line this can't read");
+    seenKey = true;
+    // A quoted value or a `{…}` / `[…]` that runs onto the next lines makes
+    // those lines look like keys they are not; nothing can be changed safely.
     const t = text.slice(k.valueAt).trimStart();
     if ((t.startsWith('"') || t.startsWith("'")) && scalarEnd(t) === null) {
       throw new SetPropertyError("unsupported_frontmatter", "a quoted value spans more than one line");
+    }
+    if ((t.startsWith("{") || t.startsWith("[")) && !flowClosesOnLine(t)) {
+      throw new SetPropertyError("unsupported_frontmatter", "a list or mapping spans more than one line");
     }
     if (k.key !== key) continue;
     if (found) throw new SetPropertyError("duplicate_key", `"${key}" appears more than once`);
@@ -254,6 +287,8 @@ export function planSetProperty(markdown: string, key: string, value: string | n
   }
   const from = line.start + found.valueAt + lead;
   const current = tail.slice(0, end);
-  if (current === serialized || unquoted(current) === value) return [];
+  // A plain `null` / `~` / `true` is no string to YAML, so it only equals the
+  // value when it is quoted; the plain spelling of a value is `serialized`.
+  if (current === serialized || (/^["']/.test(current) && unquoted(current) === value)) return [];
   return [{ index: from, deleteLength: end, insert: serialized }];
 }

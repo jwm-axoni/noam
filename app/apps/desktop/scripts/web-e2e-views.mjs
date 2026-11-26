@@ -277,6 +277,12 @@ try {
   await page.locator(".web-list-col").waitFor({ state: "detached", timeout: 5000 });
   await row(page, "Projects").click();
   check("a list chosen again opens wide in its remembered view", await page.locator(".web-view-table").waitFor({ timeout: 10000 }).then(() => true, () => false));
+  await page.locator(".web-side-nav a", { hasText: "Home" }).click();
+  check(
+    "Home folds the wide list back and shows the page under it",
+    await page.locator(".web-main").waitFor({ state: "visible", timeout: 5000 }).then(() => true, () => false) &&
+      (await page.locator(".web-workspace.list-wide").count()) === 0,
+  );
 
   // ── Phone ─────────────────────────────────────────────────────────────────
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", storageState: await context.storageState() });

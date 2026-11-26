@@ -401,6 +401,7 @@ function WebWorkspace({
   }, [location.pathname]);
   // Bumped on every pick, so a list remembered as Table/Board opens wide again.
   const [listSignal, setListSignal] = useState(0);
+  const [homeSignal, setHomeSignal] = useState(0);
   // The list's Table/Board is filling the screen (the page column steps aside).
   const [listWide, setListWide] = useState(false);
   const chooseList = (next: ListSelection | null) => {
@@ -955,6 +956,7 @@ function WebWorkspace({
                 e.preventDefault();
                 setSheetOpen(false);
                 setListUp(false);
+                setHomeSignal((n) => n + 1);
                 navigate(vaultHref(vaultKey(vault)));
               }}
             >
@@ -1032,6 +1034,7 @@ function WebWorkspace({
             onOpenSidebar={() => setSheetOpen(true)}
             refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
             openSignal={listSignal}
+            collapseSignal={homeSignal}
             onWideChange={setListWide}
             onNewPage={(folder, props) => void newPageWith(folder, props)}
             newPageBusy={creating}
