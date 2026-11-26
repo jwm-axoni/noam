@@ -121,7 +121,7 @@ try {
   let expectedRefusals = 0;
   page.on("console", (msg) => {
     if (msg.type() !== "error") return;
-    if (expectedRefusals > 0 && /status of 40[09]/.test(msg.text())) {
+    if (expectedRefusals > 0 && /status of 40[049]/.test(msg.text())) {
       expectedRefusals--;
       return;
     }
@@ -362,9 +362,13 @@ try {
   await page.waitForURL(`${ORIGIN}/v/sample-org/n/${lateId}`, { timeout: 15000 });
   await page.waitForTimeout(1500);
   check("a note created after the tree loaded opens from Recent changes", new URL(page.url()).pathname === `/v/sample-org/n/${lateId}`, new URL(page.url()).pathname);
-  // A note that does not exist still falls back to Home.
+  // A note that does not exist still falls back to Home. The knowledge base read of that id
+  // answers 404 before the redirect, which the browser logs; that one is expected.
+  expectedRefusals = 1;
   await page.goto(`${ORIGIN}/v/sample-org/n/${crypto.randomUUID()}`, { waitUntil: "load" });
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
+  await page.waitForTimeout(500);
+  expectedRefusals = 0;
   check("a missing note lands on Home", true);
   await page.locator(".web-home-banner").waitFor({ timeout: 15000 });
 
