@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { OrgHome, WhatsNewFilter, WhatsNewItem } from "../lib/homeTypes";
+import { HomeAsk } from "./HomeAsk";
+import { bannerChrome } from "./homeAskModel";
 import { HomeEditor } from "./HomeEditor";
 import type { EditTab, NoteChoice } from "./homeEditModel";
 import { ICON } from "./WebChrome";
@@ -22,7 +24,8 @@ import { noteHref, vaultKey, type WebVault } from "./routes";
 // The vault's Home page (Portal, picked option B): the admin's welcome
 // banner, the "What's new" feed and the "Find your way" link tiles. Every
 // word on it comes from the server (`GET /api/orgs/:orgId/home` and
-// `/whats-new`); a section with nothing to show is left out.
+// `/whats-new`); a section with nothing to show is left out. The banner
+// carries the Ask box (picked option B, `HomeAsk`).
 
 const stroke = (d: ReactNode) => (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -158,6 +161,11 @@ export function HomePage({
   );
   const tabs = visibleFeedTabs(unsupported);
   const banner = settings?.banner ?? null;
+  // A Home nobody has saved yet still greets everyone (and offers owners/admins
+  // the way to make it theirs); a saved Home whose banner was cleared shows none.
+  const unsaved = !banner && !!settings && !settings.updatedAt;
+  const [askOpen, setAskOpen] = useState(false);
+  const chrome = bannerChrome(askOpen);
   const groups = (settings?.linkGroups ?? [])
     .map((g) => ({
       title: g.title,
@@ -186,38 +194,39 @@ export function HomePage({
 
   return (
     <div className="web-home">
-      {!banner && settings && !settings.updatedAt && (
-        // A Home nobody has saved yet: everyone still gets a welcome, and
-        // owners/admins the way to make it theirs. A saved Home whose banner was
-        // cleared on purpose shows none.
-        <section className="web-home-banner" aria-label="Welcome">
-          {editButton("banner", "Set up Home")}
+      {/* The banner always carries the Ask box (picked option B). Its title and
+          message are the admin's, else the default welcome a Home nobody has set
+          up shows; a banner cleared on purpose leaves only the box. While a
+          conversation is open the answer takes the message's room. */}
+      <section className={`web-home-banner${askOpen ? " is-asking" : ""}`} aria-label="Welcome">
+        {chrome.edit && (banner ? editButton("banner", "Edit banner") : unsaved && editButton("banner", "Set up Home"))}
+        {(banner || unsaved) && (
           <h1>
             <span className="web-home-mono" aria-hidden="true">
               {bannerMonogram(vault.name)}
             </span>
-            Welcome to {vault.name}
+            {banner ? banner.title : `Welcome to ${vault.name}`}
           </h1>
+        )}
+        {chrome.body && banner && banner.body.trim() !== "" && <p>{banner.body}</p>}
+        {chrome.body && !banner && unsaved && (
           <p>
             {canEdit
               ? "Greet everyone who opens this vault: a title, a short message, the links people need and an announcement."
-              : "Everything you need to do your job, in one place. Search any page with the box at the top of the sidebar."}
+              : "Everything you need to do your job, in one place. Ask a question, or search any page with the box at the top of the sidebar."}
           </p>
-        </section>
-      )}
-      {banner && (
-        <section className="web-home-banner" aria-label="Welcome">
-          {editButton("banner", "Edit banner")}
-          <h1>
-            <span className="web-home-mono" aria-hidden="true">
-              {bannerMonogram(vault.name)}
-            </span>
-            {banner.title}
-          </h1>
-          {banner.body.trim() !== "" && <p>{banner.body}</p>}
-          <div className="web-home-banner-foot">{bannerFootnote(banner)}</div>
-        </section>
-      )}
+        )}
+        <HomeAsk
+          api={api}
+          orgId={orgId}
+          vaultId={vault.id}
+          vaultName={vault.name}
+          notes={notes}
+          onOpenNote={(docId) => navigate(noteHref(vaultKey(vault), docId))}
+          onOpenChange={setAskOpen}
+        />
+        {chrome.foot && banner && <div className="web-home-banner-foot">{bannerFootnote(banner)}</div>}
+      </section>
       <div className={`web-home-cols${groups.length === 0 && !canEdit ? " is-single" : ""}`}>
         <section className="web-home-feed" aria-labelledby="web-home-feed-title">
           <div className="web-home-head">

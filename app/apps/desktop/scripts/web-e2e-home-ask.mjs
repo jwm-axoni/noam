@@ -1,0 +1,367 @@
+// Browser run for the Ask box in the Home banner (picked option B).
+//
+//   pnpm --filter desktop build:web && node scripts/web-e2e-home-ask.mjs
+//
+// 1. Seeds a scratch database (WIPES it) with server
+//    `scripts/web-e2e-review-seed.ts` (one owner, notes in team folders).
+// 2. Starts the real server with WEB_APP_DIR = ./dist-web. It has no model
+//    key, so the browser answers the two Ask routes itself (status: on; each
+//    ask: a scripted answer citing real notes of the seed).
+// 3. As the owner on Home: the banner holds a big question box with
+//    suggested questions; a suggestion asks with NO docId and no history; the
+//    answer opens in place (bold, a wikilink with its source number, source
+//    cards with folders and approval, the banner's message, footnote and edit
+//    button stepped aside); a follow-up sends the first turn as history; a
+//    card and a wikilink open their notes; the close button brings Home back;
+//    a rate limit is said in plain words; 390 px stacks the cards under the
+//    answer without horizontal scroll. Without the routes answered, the real
+//    server says Ask isn't set up: a plain notice, the box disabled, no
+//    suggestions; a model the org's rules refuse says so too.
+// Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-home-ask).
+// Fails on any uncaught page error or console error.
+//
+// Env: DATABASE_URL (a scratch db; it is WIPED), WEB_E2E_PORT (4390).
+
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const desktopDir = fileURLToPath(new URL("..", import.meta.url));
+const serverDir = join(desktopDir, "..", "server");
+const serverRequire = createRequire(join(serverDir, "package.json"));
+const pg = serverRequire("pg");
+
+const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_home_ask";
+const PORT = Number(process.env.WEB_E2E_PORT || 4390);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-home-ask");
+const WEB_APP_DIR = join(desktopDir, "dist-web");
+
+if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
+  console.error("dist-web/index.html is missing; run `pnpm build:web` first");
+  process.exit(1);
+}
+
+function check(name, ok, detail = "") {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+  if (!ok) throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+}
+
+const migrate = spawnSync("pnpm", ["exec", "tsx", "src/db/migrate.ts"], { cwd: serverDir, env: { ...process.env, DATABASE_URL }, encoding: "utf8" });
+if (migrate.status !== 0) {
+  console.error(migrate.stdout, migrate.stderr);
+  process.exit(1);
+}
+const seedRun = spawnSync("pnpm", ["exec", "tsx", "scripts/web-e2e-review-seed.ts"], {
+  cwd: serverDir,
+  env: { ...process.env, DATABASE_URL },
+  encoding: "utf8",
+});
+if (seedRun.status !== 0) {
+  console.error(seedRun.stdout, seedRun.stderr);
+  process.exit(1);
+}
+const seed = JSON.parse(seedRun.stdout.trim().split("\n").pop());
+const byTitle = Object.fromEntries(seed.notes.map((n) => [n.title, n]));
+const db = new pg.Pool({ connectionString: DATABASE_URL });
+
+const server = spawn("pnpm", ["exec", "tsx", "src/index.ts"], {
+  cwd: serverDir,
+  env: {
+    ...process.env,
+    DATABASE_URL,
+    PORT: String(PORT),
+    HOCUSPOCUS_PORT: String(PORT + 1),
+    BETTER_AUTH_URL: ORIGIN,
+    WEB_APP_DIR,
+    FRESHNESS_SWEEP_MINUTES: "0",
+    FACTORY_TRIGGER_POLL_SECONDS: "0",
+    NODE_ENV: "development",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+  detached: true,
+});
+let serverLog = "";
+server.stdout.on("data", (d) => (serverLog += d));
+server.stderr.on("data", (d) => (serverLog += d));
+
+async function waitForHealth(ms = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    try {
+      if ((await fetch(`${ORIGIN}/health`)).ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`server did not start:\n${serverLog}`);
+}
+
+const problems = [];
+let browser;
+let exitCode = 0;
+try {
+  await waitForHealth();
+  mkdirSync(SHOTS, { recursive: true });
+  browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
+  const page = await context.newPage();
+  checkLayoutOnScreenshots(page, problems, "page ");
+  page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
+  page.on("console", (msg) => {
+    // The scripted rate limit and the real server's "not set up" status are statuses the browser logs itself.
+    if (msg.type() === "error" && !/status of (429|503)/.test(msg.text())) problems.push(`console.error: ${msg.text()}`);
+  });
+
+  const parental = byTitle["Parental leave"];
+  const expenses = byTitle["Expense reimbursement"];
+  const welcome = byTitle["Welcome"];
+  const rota = byTitle["On-call rota"];
+  const asks = [];
+  let mode = "answer";
+  let status = { configured: true, model: "sample-model", allowed: true };
+  const routeStatus = (route) => route.fulfill({ json: status });
+  const routeAsk = (route) => {
+    const body = route.request().postDataJSON();
+    asks.push(body);
+    if (mode === "limit") return route.fulfill({ status: 429, json: { error: "rate_limited" } });
+    const followUp = (body.history ?? []).length > 0;
+    return route.fulfill({
+      json: {
+        answer: followUp
+          ? "Yes. Book it through [[Expense reimbursement]] like any other claim."
+          : "Parents get **16 weeks** of paid leave, see [[Parental leave]].\n\nClaim costs through [[Expense reimbursement]]. The [[Missing page]] is not a note.",
+        model: "sample-model",
+        citations: followUp
+          ? [{ docId: expenses.docId, title: "Expense reimbursement", revision: "r2", approved: true }]
+          : [
+              { docId: parental.docId, title: "Parental leave", revision: "r1", approved: true },
+              { docId: expenses.docId, title: "Expense reimbursement", revision: "r2", approved: true },
+              { docId: welcome.docId, title: "Welcome", revision: "r3", approved: false },
+              // Approved, then edited: its own approval says draft, so the approved text was what was used.
+              { docId: rota.docId, title: "On-call rota", revision: "r4", approved: true },
+            ],
+      },
+    });
+  };
+  await page.route("**/api/orgs/*/ask/status", routeStatus);
+  await page.route("**/api/orgs/*/ask", routeAsk);
+
+  await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
+  await page.getByLabel("Email").fill(seed.email);
+  await page.getByLabel("Password").fill(seed.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
+  {
+    // Give Home a banner, so the run can see its message step aside.
+    const put = await page.evaluate(
+      ([orgId]) =>
+        fetch(`/api/orgs/${orgId}/home`, {
+          method: "PUT",
+          credentials: "include",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            banner: { title: "Welcome to Sample Org", body: "Everything you need to do your job, in one place. Ask a question, or start with the links below." },
+            linkGroups: [],
+            announcement: null,
+          }),
+        }).then((r) => r.status),
+      [seed.orgId],
+    );
+    check("the banner is set up over HTTP (PUT /home)", put === 200, String(put));
+    await page.reload({ waitUntil: "load" });
+  }
+  const box = page.locator(".web-home-ask-input");
+  await box.waitFor({ timeout: 15000 });
+  await page.locator(".web-home-banner h1", { hasText: "Welcome to Sample Org" }).waitFor({ timeout: 15000 });
+  await page.locator(".web-home-ask-chip").first().waitFor({ timeout: 15000 });
+  check("the banner holds the Ask box", (await page.locator(".web-home-banner .web-home-ask-box").count()) === 1);
+  check("…naming the vault", (await box.getAttribute("placeholder")) === "Ask a question about Sample Org…");
+  const chips = await page.locator(".web-home-ask-chip").allInnerTexts();
+  check("…with suggested questions under it", chips.length === 3 && chips.every((c) => c.endsWith("?")), JSON.stringify(chips));
+  check("…and no notice while Ask is on", (await page.locator(".web-home-ask-notice").count()) === 0);
+  check("Send is disabled on an empty box", await page.locator(".web-home-ask-send").isDisabled());
+  await page.locator(".web-home-item").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "home-ask-idle-1280.png") });
+
+  // A suggestion asks at once, about the vault: no docId, no history.
+  await page.locator(".web-home-ask-chip").first().click();
+  await page.locator(".web-home-ask-text").first().waitFor({ timeout: 10000 });
+  check("a suggestion asks once, with no docId and no history", asks.length === 1 && !("docId" in asks[0]) && !("history" in asks[0]) && asks[0].question === chips[0], JSON.stringify(asks[0]));
+  check("…with the vault's id", asks[0].vaultId === seed.vaultId);
+  check("…and the question stays in the box", (await box.inputValue()) === chips[0]);
+  const text = await page.locator(".web-home-ask-text").first().innerText();
+  check("the answer opens in place under the box", text.includes("Parents get 16 weeks"), text);
+  check("…bold drawn as bold", (await page.locator(".web-home-ask-text strong", { hasText: "16 weeks" }).count()) === 1);
+  check("…a cited wikilink carries its source number", (await page.locator(".web-home-ask-link", { hasText: "Parental leave" }).count()) === 1 && (await page.locator(".web-home-ask-cite").first().innerText()) === "1");
+  check("…a link to no note is plain text", (await page.locator(".web-home-ask-link", { hasText: "Missing page" }).count()) === 0 && text.includes("Missing page"));
+  const heading = await page.locator(".web-home-ask-sources h3").innerText();
+  check("sources are headed with their count", /from 4 notes · approved text first/i.test(heading), heading);
+  await page.locator(".web-home-ask-card-badge", { hasText: "Approved text used" }).waitFor({ timeout: 10000 });
+  const cards = await page.locator(".web-home-ask-card").evaluateAll((els) => els.map((e) => e.innerText.replace(/\s+/g, " ").trim()));
+  check(
+    "…as numbered cards with folders and approval (an approved note edited since: Approved text used)",
+    cards[0] === "1 Parental leave HR Approved" && cards[1] === "2 Expense reimbursement HR Approved" && cards[2] === "3 Welcome Not approved" &&
+      cards[3] === "4 On-call rota Engineering · Runbooks Approved text used",
+    JSON.stringify(cards),
+  );
+  check("…and say only notes you can open are used", (await page.locator(".web-home-ask-foot").innerText()) === "Only notes you can open are used.");
+  check(
+    "the banner's message, footnote and edit button step aside",
+    (await page.locator(".web-home-banner > p").count()) === 0 &&
+      (await page.locator(".web-home-banner-foot").count()) === 0 &&
+      (await page.getByRole("button", { name: "Edit banner" }).count()) === 0,
+  );
+  check("…the suggestions too", (await page.locator(".web-home-ask-chip").count()) === 0);
+  check("…and What's new stays below", (await page.locator(".web-home-item").count()) > 0);
+  const answerBox = await page.locator(".web-home-ask-answer").boundingBox();
+  const sourcesBox = await page.locator(".web-home-ask-sources").boundingBox();
+  check("at 1280 the sources sit on the right of the answer", sourcesBox.x > answerBox.x + answerBox.width / 2, JSON.stringify({ answerBox, sourcesBox }));
+  await page.waitForTimeout(150);
+  await page.screenshot({ path: join(SHOTS, "home-ask-answer-1280.png") });
+
+  // A follow-up sends the first turn as history.
+  await page.locator(".web-home-ask-follow").fill("Can I claim childcare?");
+  await page.locator(".web-home-ask-follow").press("Enter");
+  await page.locator(".web-home-ask-q", { hasText: "Can I claim childcare?" }).waitFor({ timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll(".web-home-ask-text").length === 2, null, { timeout: 10000 });
+  check(
+    "a follow-up sends the earlier turn as history, still with no docId",
+    asks.length === 2 && !("docId" in asks[1]) && JSON.stringify(asks[1].history) === JSON.stringify([
+      { role: "user", content: chips[0] },
+      { role: "assistant", content: "Parents get **16 weeks** of paid leave, see [[Parental leave]].\n\nClaim costs through [[Expense reimbursement]]. The [[Missing page]] is not a note." },
+    ]),
+    JSON.stringify(asks[1]),
+  );
+  check("…and the cards follow the newest answer", (await page.locator(".web-home-ask-card").count()) === 1 && /from 1 note/i.test(await page.locator(".web-home-ask-sources h3").innerText()));
+  check("…the follow-up box empties", (await page.locator(".web-home-ask-follow").inputValue()) === "");
+
+  // A card opens its note; back on Home a fresh question starts over.
+  await page.locator(".web-home-ask-card", { hasText: "Expense reimbursement" }).click();
+  await page.waitForURL(`${ORIGIN}/v/sample-org/n/${expenses.docId}`, { timeout: 15000 });
+  check("a source card opens its note", true);
+  await page.goBack();
+  await box.waitFor({ timeout: 15000 });
+  await page.locator(".web-home-ask-chip").first().waitFor({ timeout: 15000 });
+  await box.fill("How much parental leave is there?");
+  await box.press("Enter");
+  await page.locator(".web-home-ask-link", { hasText: "Parental leave" }).click({ timeout: 10000 });
+  await page.waitForURL(`${ORIGIN}/v/sample-org/n/${parental.docId}`, { timeout: 15000 });
+  check("an answer's wikilink opens its note", true);
+  check("a question typed in the box starts a new conversation (no history)", asks.length === 3 && !("history" in asks[2]), JSON.stringify(asks[2]));
+  await page.goBack();
+  await box.waitFor({ timeout: 15000 });
+
+  // Close brings Home back.
+  await box.fill("What changed?");
+  await page.locator(".web-home-ask-send").click();
+  await page.locator(".web-home-ask-answer").waitFor({ timeout: 10000 });
+  await page.getByRole("button", { name: "Close the answer" }).click();
+  await page.getByRole("button", { name: "Edit banner" }).waitFor({ timeout: 5000 });
+  check(
+    "closing the answer brings back the message, the suggestions and Edit banner",
+    (await page.locator(".web-home-ask-answer").count()) === 0 &&
+      (await page.locator(".web-home-banner > p").count()) === 1 &&
+      (await page.locator(".web-home-ask-chip").count()) === 3 &&
+      (await page.getByRole("button", { name: "Edit banner" }).count()) === 1 &&
+      (await box.inputValue()) === "",
+  );
+
+  // A rate limit, in plain words.
+  mode = "limit";
+  await box.fill("Again?");
+  await box.press("Enter");
+  await page.locator(".web-home-ask-error").waitFor({ timeout: 10000 });
+  check("a rate limit is said in plain words", (await page.locator(".web-home-ask-error").innerText()).includes("asked a lot in the last minute"));
+  mode = "answer";
+  await page.getByRole("button", { name: "Close the answer" }).click();
+
+  // Phone, 390 px: the answered state stacks the cards under the answer.
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", storageState: await context.storageState() });
+  const p2 = await phone.newPage();
+  checkLayoutOnScreenshots(p2, problems, "p2 ");
+  p2.on("pageerror", (err) => problems.push(`pageerror(phone): ${err.message}`));
+  p2.on("console", (msg) => {
+    if (msg.type() === "error" && !/status of (429|503)/.test(msg.text())) problems.push(`console.error(phone): ${msg.text()}`);
+  });
+  await p2.route("**/api/orgs/*/ask/status", routeStatus);
+  await p2.route("**/api/orgs/*/ask", routeAsk);
+  await p2.goto(`${ORIGIN}/v/sample-org`, { waitUntil: "load" });
+  await p2.locator(".web-home-ask-chip").first().waitFor({ timeout: 15000 });
+  await p2.locator(".web-home-item").first().waitFor({ timeout: 15000 });
+  await p2.waitForTimeout(200);
+  await p2.screenshot({ path: join(SHOTS, "home-ask-idle-390.png") });
+  check("phone idle: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+  await p2.locator(".web-home-ask-chip").first().click();
+  await p2.locator(".web-home-ask-card").first().waitFor({ timeout: 10000 });
+  const pa = await p2.locator(".web-home-ask-text").first().boundingBox();
+  const ps = await p2.locator(".web-home-ask-sources").boundingBox();
+  check("phone: the source cards stack under the answer", ps.y > pa.y + pa.height - 1, JSON.stringify({ pa, ps }));
+  check("phone answered: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+  await p2.waitForTimeout(150);
+  await p2.screenshot({ path: join(SHOTS, "home-ask-answer-390.png"), fullPage: true });
+
+  // Not set up: the real server's status (no model key) — a plain notice, the box disabled.
+  await page.unroute("**/api/orgs/*/ask/status");
+  await page.unroute("**/api/orgs/*/ask");
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".web-home-ask-notice").waitFor({ timeout: 15000 });
+  const notice = await page.locator(".web-home-ask-notice").innerText();
+  check("without a model key the box says Ask isn't set up", notice.includes("Ask isn't set up on this server yet"), notice);
+  check("…the box and Send are disabled", (await box.isDisabled()) && (await page.locator(".web-home-ask-send").isDisabled()));
+  check("…and no suggestions are offered", (await page.locator(".web-home-ask-chip").count()) === 0);
+  check("…while the banner's message stays", (await page.locator(".web-home-banner > p").count()) === 1);
+  await page.locator(".web-home-item").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "home-ask-not-set-up-1280.png") });
+  await p2.unroute("**/api/orgs/*/ask/status");
+  await p2.unroute("**/api/orgs/*/ask");
+  await p2.reload({ waitUntil: "load" });
+  await p2.locator(".web-home-ask-notice").waitFor({ timeout: 15000 });
+  await p2.locator(".web-home-item").first().waitFor({ timeout: 15000 });
+  await p2.waitForTimeout(200);
+  check("phone not set up: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+  await p2.screenshot({ path: join(SHOTS, "home-ask-not-set-up-390.png") });
+
+  // A model the org's AI rules refuse.
+  status = { configured: true, model: "sample-model", allowed: false };
+  await page.route("**/api/orgs/*/ask/status", routeStatus);
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".web-home-ask-notice").waitFor({ timeout: 15000 });
+  check("a model the org's rules refuse is said so, box disabled", (await page.locator(".web-home-ask-notice").innerText()).includes("AI rules don't allow") && (await box.isDisabled()));
+
+  // Dark mode, answered.
+  status = { configured: true, model: "sample-model", allowed: true };
+  await page.route("**/api/orgs/*/ask", routeAsk);
+  await page.reload({ waitUntil: "load" });
+  await page.locator(".web-home-ask-chip").first().click({ timeout: 15000 });
+  await page.locator(".web-home-ask-card").first().waitFor({ timeout: 10000 });
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "home-ask-answer-dark.png") });
+
+  check("no page or console errors", problems.length === 0, problems.join(" | "));
+} catch (e) {
+  console.error(e);
+  if (problems.length) console.error(problems.join("\n"));
+  exitCode = 1;
+} finally {
+  await browser?.close();
+  await db.end();
+  try {
+    process.kill(-server.pid, "SIGTERM");
+  } catch {
+    /* already gone */
+  }
+}
+console.log(exitCode === 0 ? `ALL PASS (shots in ${SHOTS})` : "FAILED");
+process.exit(exitCode);

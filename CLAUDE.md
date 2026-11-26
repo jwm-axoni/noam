@@ -331,6 +331,16 @@ back `restricted` and is not drawn. Owners/admins (`canEdit`) edit it in the **E
 vault or an https URL, and a loaded note link is sent back verbatim while its text is untouched, so a
 link to another vault or to a note this admin cannot open survives a save. The panel is portalled to
 `<body>` (the page column clips fixed children).
+The banner carries the **Ask box** (picked option B, `HomeAsk.tsx`, mockups + parity list in
+`docs/design/home-ask/`): the same `GET …/ask/status` and `POST …/ask` as the rail's Ask, with NO `docId`
+(Home has no open note). Not set up or a refused model is a plain notice under a disabled box, with no
+suggestions; the suggested questions are a short generic static list (vault-specific ones would need an
+admin-set list on the server). The answer opens in place under the box (the banner's message, footnote and
+edit button step aside), `[[wikilinks]]` open notes and carry their source card's number, follow-ups send
+`history`, and the sources are numbered cards (filename stem + folders) badged Approved, Not approved, or
+"Approved text used" when the note's own `GET /api/notes/:id/approval` says `draft` (at most 8 look-ups per
+answer). Every decision is in the pure `homeAskModel.ts`. Browser proof: `scripts/web-e2e-home-ask.mjs`
+(review seed; the browser answers the two Ask routes itself, then the real server's "not set up").
 A Home nobody has set up still shows a welcome banner (with "Set up Home" for owners/admins), and the
 demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,

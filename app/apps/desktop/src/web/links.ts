@@ -40,7 +40,7 @@ const basename = (p: string) => p.slice(p.lastIndexOf("/") + 1);
  * `#heading` are ignored. The web build has no frontmatter titles, so the
  * desktop's third step (by title) has nothing to look at here.
  */
-export function resolveWikilink(notes: readonly WebTreeNote[], target: string): WebTreeNote | null {
+export function resolveWikilink<N extends Pick<WebTreeNote, "path"> = WebTreeNote>(notes: readonly N[], target: string): N | null {
   const name = stripMd(target.split("|")[0].split("#")[0].trim());
   if (!name) return null;
   const full = lower(`${name}.md`);
