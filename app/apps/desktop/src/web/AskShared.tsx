@@ -1,0 +1,273 @@
+// What every Ask surface on a note shares: the rail's Ask panel
+// (`AskPanel.tsx`) and the floating "Ask about this page" card
+// (`PageAsk.tsx`). One status read per org, one conversation per (vault,
+// page) held for the whole signed-in app (so the card and the panel continue
+// each other), one way to send, one way to Apply, and the same drawing of a
+// turn: the answer's text, the other pages it read as chips, and the
+// suggested changes as a numbered diff with Apply / Reject.
+
+import { useCallback, useEffect, useReducer, useRef, useState, type MutableRefObject } from "react";
+import { ApiError, type ApiClient } from "../lib/api";
+import { DiffText } from "../components/review/DiffText";
+import { splitWikilinks } from "../lib/ask/prompt";
+import { sha256Text } from "../lib/workflows/packages/bytes";
+import {
+  applyRefusal,
+  askErrorMessage,
+  boldParts,
+  historyFor,
+  planAskEdits,
+  suggestionDiff,
+  withheldMessage,
+  type AskStatus,
+  type AskTurn,
+} from "./askModel";
+import { askThreadsReducer, threadBusy, type AskThreads } from "./askThreads";
+import type { LiveEditHandle } from "./LiveNote";
+import { ICON } from "./WebChrome";
+
+export type AskStatusLoad = { orgId: string; value: AskStatus | null; failed?: boolean };
+
+/** `GET …/ask/status` once per org; null while it loads (or belongs to another org). */
+export function useAskStatus(api: ApiClient, orgId: string | null, wanted: boolean): AskStatusLoad | null {
+  const [status, setStatus] = useState<AskStatusLoad | null>(null);
+  useEffect(() => {
+    if (!orgId || !wanted) return;
+    if (status && status.orgId === orgId) return;
+    let cancelled = false;
+    api.askStatus(orgId).then(
+      (value) => !cancelled && setStatus({ orgId, value }),
+      () => !cancelled && setStatus({ orgId, value: null, failed: true }),
+    );
+    return () => {
+      cancelled = true;
+    };
+    // `status` is read only to skip a second fetch for the same org.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [api, orgId, wanted]);
+  return status && status.orgId === orgId ? status : null;
+}
+
+export interface AskSendInput {
+  orgId: string;
+  vaultId: string;
+  docId: string | null;
+  question: string;
+  /** The question bubble's text instead of `question` (a page action). */
+  label?: string;
+  since?: "last_read";
+}
+
+export interface AskThreadsApi {
+  threads: AskThreads;
+  /** Ask in thread `key`, with its earlier answered turns as history. False when one is in flight there. */
+  send: (key: string, input: AskSendInput) => boolean;
+  patch: (key: string, id: number, patch: Partial<AskTurn>) => void;
+  clear: (key: string) => void;
+}
+
+export function useAskThreads(api: ApiClient): AskThreadsApi {
+  const [threads, dispatch] = useReducer(askThreadsReducer, {} as AskThreads);
+  const latest = useRef(threads);
+  latest.current = threads;
+  const nextId = useRef(1);
+  const patch = useCallback((key: string, id: number, p: Partial<AskTurn>) => dispatch({ type: "patch", key, id, patch: p }), []);
+  const clear = useCallback((key: string) => dispatch({ type: "clear", key }), []);
+  const send = useCallback(
+    (key: string, input: AskSendInput) => {
+      const q = input.question.trim();
+      const turns = latest.current[key] ?? [];
+      if (!q || threadBusy(turns)) return false;
+      const id = nextId.current++;
+      const history = historyFor(turns);
+      dispatch({ type: "start", key, turn: { id, question: q, ...(input.label ? { label: input.label } : {}), state: "asking" } });
+      api
+        .ask(input.orgId, {
+          question: q,
+          vaultId: input.vaultId,
+          ...(input.docId ? { docId: input.docId } : {}),
+          ...(history.length ? { history } : {}),
+          ...(input.since && input.docId ? { since: input.since } : {}),
+        })
+        .then(
+          (reply) => patch(key, id, { state: "answered", reply }),
+          (err: unknown) => {
+            const body = err instanceof ApiError ? (err.body as { error?: string; reason?: string } | undefined) : undefined;
+            const status = err instanceof ApiError ? err.status : 0;
+            patch(key, id, { state: "failed", error: askErrorMessage(status, body?.error, body?.reason) });
+          },
+        );
+      return true;
+    },
+    [api, patch],
+  );
+  return { threads, send, patch, clear };
+}
+
+/**
+ * Apply ALL of a turn's suggestions as one editor transaction, only while the
+ * editor is editable and its text still hashes to every suggestion's
+ * revision and the edits still plan. Returns the turn's new `changes` state.
+ */
+export async function applyAskTurn(
+  editHandle: MutableRefObject<LiveEditHandle | null>,
+  turn: AskTurn,
+): Promise<Pick<AskTurn, "changes" | "error">> {
+  const suggestions = turn.reply?.suggestions ?? [];
+  const handle = editHandle.current;
+  const text = handle?.text() ?? "";
+  const liveRevision = await sha256Text(text);
+  const ops = planAskEdits(text, suggestions.map((s) => s.edit));
+  const refusal = applyRefusal({
+    editable: !!handle?.editable(),
+    sameNote: !!handle && suggestions.every((s) => s.docId === handle.docId),
+    liveRevision,
+    suggestions,
+    planned: ops !== null,
+  });
+  // The text may have moved while the hash was computed.
+  // The view may also have been rebuilt (a reconnect, a note switch) meanwhile.
+  if (refusal || !handle || !ops || editHandle.current !== handle || handle.text() !== text) {
+    return { changes: "stale", error: refusal ?? "This page changed after Claude read it. Ask again to get changes for the current text." };
+  }
+  try {
+    handle.apply(ops);
+    return { changes: "applied", error: undefined };
+  } catch {
+    return { changes: "failed", error: "Couldn't apply these changes." };
+  }
+}
+
+/** One question and its answer, as both the panel and the card draw it. */
+export function AskTurnView({
+  turn,
+  docId,
+  onOpenLink,
+  onOpenNote,
+  onApply,
+  onReject,
+}: {
+  turn: AskTurn;
+  /** The open page: chips list only the OTHER pages the answer read. */
+  docId: string | null;
+  onOpenLink: (target: string) => void;
+  onOpenNote: (docId: string) => void;
+  onApply: () => void;
+  onReject: () => void;
+}) {
+  const t = turn;
+  const others = t.reply ? t.reply.citations.filter((c) => c.docId !== docId) : [];
+  const withheld = t.reply ? withheldMessage(t.reply.suggestionsWithheld) : null;
+  return (
+    <div className="web-ask-turn">
+      <p className="web-ask-question">{t.label ?? t.question}</p>
+      <div className="web-ask-reply">
+        <p className="web-ask-who">
+          {ICON.sparkle}
+          Claude
+        </p>
+        {t.state === "asking" && <p className="muted">Thinking…</p>}
+        {t.state === "failed" && (
+          <p className="web-ask-error" role="alert">
+            {t.error}
+          </p>
+        )}
+        {t.state === "answered" && t.reply && (
+          <>
+            <AnswerText text={t.reply.answer} onOpen={onOpenLink} />
+            {others.length > 0 && (
+              <p className="web-ask-cited">
+                <span className="muted">Also looked at</span>
+                {others.map((c) => (
+                  <button
+                    key={c.docId}
+                    type="button"
+                    className="web-ask-chip"
+                    title={c.approved ? "Approved version" : undefined}
+                    onClick={() => onOpenNote(c.docId)}
+                  >
+                    {c.approved && ICON.shield}
+                    {c.title}
+                  </button>
+                ))}
+              </p>
+            )}
+            {withheld && <p className="muted web-ask-note">{withheld}</p>}
+            {(t.reply.suggestions?.length ?? 0) > 0 && <Changes turn={t} onApply={onApply} onReject={onReject} />}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The answer as text: `[[wikilinks]]` open the note, `**bold**` is bold, nothing else is markup. */
+export function AnswerText({ text, onOpen }: { text: string; onOpen: (target: string) => void }) {
+  return (
+    <div className="web-ask-answer">
+      {splitWikilinks(text).map((p, i) =>
+        p.type === "text" ? (
+          boldParts(p.text).map((b, j) => (b.bold ? <strong key={`${i}-${j}`}>{b.text}</strong> : <span key={`${i}-${j}`}>{b.text}</span>))
+        ) : (
+          <button key={i} type="button" className="web-ask-link" onClick={() => onOpen(p.target)}>
+            {p.label}
+          </button>
+        ),
+      )}
+    </div>
+  );
+}
+
+const CHANGES_LABEL: Record<NonNullable<AskTurn["changes"]>, string> = {
+  applied: "Applied",
+  rejected: "Rejected",
+  stale: "Not applied",
+  failed: "Not applied",
+};
+
+function Changes({ turn, onApply, onReject }: { turn: AskTurn; onApply: () => void; onReject: () => void }) {
+  const list = turn.reply?.suggestions ?? [];
+  const done = turn.changes === "applied" || turn.changes === "rejected";
+  return (
+    <section className="web-ask-changes" aria-label="Suggested changes">
+      <header className="web-ask-changes-head">
+        {ICON.pencil}
+        <strong>Suggested changes · {list.length}</strong>
+        <span className={`web-ask-pill${turn.changes === "applied" ? " is-applied" : ""}`}>
+          {turn.changes ? CHANGES_LABEL[turn.changes] : "Not applied yet"}
+        </span>
+      </header>
+      <ol className="web-ask-change-list">
+        {list.map((s, i) => {
+          const d = suggestionDiff(s.edit);
+          return (
+            <li key={s.id} className="web-ask-change">
+              <span className="web-ask-change-n" aria-hidden="true">
+                {i + 1}
+              </span>
+              <span className="web-ask-change-body">
+                <DiffText before={d.before} after={d.after} />
+                {s.description && <span className="web-ask-change-why muted">{s.description}</span>}
+              </span>
+            </li>
+          );
+        })}
+      </ol>
+      {turn.error && turn.changes && (
+        <p className="web-ask-error" role="alert">
+          {turn.error}
+        </p>
+      )}
+      {!done && (
+        <div className="web-ask-change-actions">
+          <button type="button" className="web-ask-apply" onClick={onApply}>
+            Apply changes
+          </button>
+          <button type="button" className="web-ask-reject" onClick={onReject}>
+            Reject
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

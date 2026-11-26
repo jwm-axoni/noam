@@ -902,6 +902,173 @@ describe("web Ask", () => {
     });
   });
 
+  describe("what changed since I last read it (since: last_read)", () => {
+    const lastMsg = () => fake.requests.at(-1)!.messages.at(-1)!.content;
+    const PLAN_TEXT = "# Plan\n\nThe launch budget is forty thousand.\n";
+    /** Make the member's last view look `minutes` old, so the next open starts a new visit. */
+    const ageReads = (userId: string, docId: string, minutes: number) =>
+      pool.query("UPDATE note_reads SET seen_at = seen_at - make_interval(mins => $3) WHERE user_id = $1 AND doc_id = $2", [
+        userId,
+        docId,
+        minutes,
+      ]);
+
+    it("sends the diff against the caller's previous visit, inside the same gates", async () => {
+      const f = await fixture();
+      // Visit 1: the member reads the plan as it is.
+      const first = await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      expect(first.status, first.text).toBe(200);
+      expect(first.body).toEqual({ lastReadAt: null, edits: null });
+      await ageReads(f.member.userId, f.plan, 45);
+      // Someone edits it while they are away.
+      const u = await call(f.token, "update_note", {
+        docId: f.plan,
+        content: "# Plan\n\nThe launch budget is sixty thousand.\n\nHiring starts in May.\n",
+      });
+      expect(u.isError, u.text).toBe(false);
+      // Visit 2: the open answers when they last read it and that it changed.
+      const second = await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      expect(second.status, second.text).toBe(200);
+      expect(second.body.lastReadAt).toEqual(expect.any(String));
+      expect(second.body.edits).toBe(1);
+
+      const res = await ask(f.member, f.org, { question: "What changed?", vaultId: f.vault, docId: f.plan, since: "last_read" });
+      expect(res.status, res.text).toBe(200);
+      expect(res.body.changes).toEqual({ baseline: "last_read", since: second.body.lastReadAt, edits: 1 });
+      const msg = lastMsg();
+      expect(msg).toMatch(/<changes-[0-9a-f]+ baseline="last_read" since="[^"]+" edits="1">/);
+      expect(msg).toContain("- The launch budget is forty thousand.");
+      expect(msg).toContain("+ The launch budget is sixty thousand.");
+      expect(msg).toContain("+ Hiring starts in May.");
+      expect(fake.requests[0].system).toContain("The changes element");
+
+      // A plain ask sends no change context.
+      fake.requests = [];
+      const plain = await ask(f.member, f.org, { question: "What changed?", vaultId: f.vault, docId: f.plan });
+      expect(plain.body.changes).toBeUndefined();
+      expect(lastMsg()).not.toMatch(/<changes-/);
+    });
+
+    it("a read in the same visit, or a leave, never moves the baseline", async () => {
+      const f = await fixture();
+      await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      await ageReads(f.member.userId, f.plan, 45);
+      await call(f.token, "update_note", { docId: f.plan, content: "# Plan\n\nThe launch budget is sixty thousand.\n" });
+      const open = await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      // Re-opening and leaving within the visit keep the same baseline and count.
+      const again = await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      const leave = await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "leave" });
+      expect(again.body).toEqual(open.body);
+      expect(leave.body).toEqual(open.body);
+      // A leave long after the open still does not start a visit; the next open does,
+      // and since nothing changed after it, there is nothing to report.
+      await ageReads(f.member.userId, f.plan, 45);
+      const lateLeave = await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "leave" });
+      expect(lateLeave.body).toEqual(open.body);
+      await ageReads(f.member.userId, f.plan, 45);
+      const next = await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      expect(next.body.edits).toBe(0);
+      expect(next.body.lastReadAt).not.toBe(open.body.lastReadAt);
+    });
+
+    it("counts each saved version that changed the text, plus unsaved edits", async () => {
+      const f = await fixture();
+      await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      await ageReads(f.member.userId, f.plan, 120);
+      const insertVersion = (content: string, minutesAgo: number) =>
+        pool.query(
+          `INSERT INTO note_versions (doc_id, vault_id, content, sha256, cause, created_at)
+           VALUES ($1, $2, $3, $4, 'idle', now() - make_interval(mins => $5))`,
+          [f.plan, f.vault, content, revisionOf(content), minutesAgo],
+        );
+      await insertVersion("# Plan\n\nv1\n", 90);
+      await insertVersion("# Plan\n\nv2\n", 60);
+      // An older version than the read does not count.
+      await insertVersion("# Plan\n\nancient\n", 600);
+      await call(f.token, "update_note", { docId: f.plan, content: "# Plan\n\nv3, not saved as a version yet\n" });
+      const open = await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      expect(open.body.edits).toBe(3);
+    });
+
+    it("keeps each read text once per note state and drops it when no read points at it", async () => {
+      const f = await fixture();
+      const texts = async () =>
+        (await pool.query("SELECT sha256 FROM note_read_texts WHERE doc_id = $1", [f.plan])).rows.map((r) => r.sha256);
+      await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      await req(f.owner, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      expect(await texts()).toEqual([revisionOf(PLAN_TEXT)]);
+      await call(f.token, "update_note", { docId: f.plan, content: "# Plan\n\nnew\n" });
+      await req(f.owner, "POST", `/notes/${f.plan}/reads`, { phase: "leave" });
+      // The member's view still points at the old text: both are kept.
+      expect((await texts()).sort()).toEqual([revisionOf(PLAN_TEXT), revisionOf("# Plan\n\nnew\n")].sort());
+      await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "leave" });
+      expect(await texts()).toEqual([revisionOf("# Plan\n\nnew\n")]);
+    });
+
+    it("with no recorded read it falls back to the previous saved version, else says there is none", async () => {
+      const f = await fixture();
+      const none = await ask(f.member, f.org, { question: "What changed?", vaultId: f.vault, docId: f.plan, since: "last_read" });
+      expect(none.status, none.text).toBe(200);
+      expect(none.body.changes).toEqual({ baseline: "none", since: null, edits: null });
+      expect(lastMsg()).toMatch(/<changes-[0-9a-f]+ baseline="none">\n\(no earlier read or saved version of this note is recorded\)/);
+
+      await pool.query(
+        `INSERT INTO note_versions (doc_id, vault_id, content, sha256, cause) VALUES ($1, $2, $3, $4, 'idle')`,
+        [f.plan, f.vault, "# Plan\n\nThe launch budget was ten.\n", revisionOf("# Plan\n\nThe launch budget was ten.\n")],
+      );
+      const prev = await ask(f.member, f.org, { question: "What changed?", vaultId: f.vault, docId: f.plan, since: "last_read" });
+      expect(prev.body.changes).toEqual({ baseline: "previous_version", since: expect.any(String), edits: null });
+      expect(lastMsg()).toContain("- The launch budget was ten.");
+      expect(lastMsg()).toContain("+ The launch budget is forty thousand.");
+    });
+
+    it("never for a note the caller cannot read: the read route and the ask both refuse", async () => {
+      const f = await fixture();
+      // The owner's own read of the secret note exists ...
+      await req(f.owner, "POST", `/notes/${f.secret}/reads`, { phase: "open" });
+      // ... but the member is denied it.
+      const r = await req(f.member, "POST", `/notes/${f.secret}/reads`, { phase: "open" });
+      expect(r.status).toBe(403);
+      fake.requests = [];
+      const res = await ask(f.member, f.org, { question: "What changed?", vaultId: f.vault, docId: f.secret, since: "last_read" });
+      expect(res.status).toBe(403);
+      expect(res.body.error).toBe("no_access");
+      expect(fake.requests).toHaveLength(0);
+      // A deleted note and an unknown one are 404; a bad phase is 400; no session is 401.
+      expect((await req(f.member, "POST", `/notes/${randomUUID()}/reads`, { phase: "open" })).status).toBe(404);
+      expect((await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "later" })).status).toBe(400);
+      expect((await req(null, "POST", `/notes/${f.plan}/reads`, { phase: "open" })).status).toBe(401);
+      // `since` needs an open note and only takes "last_read".
+      const noDoc = await ask(f.member, f.org, { question: "x", vaultId: f.vault, since: "last_read" });
+      expect(noDoc.status).toBe(400);
+      expect(noDoc.body.error).toBe("since_requires_doc");
+      const bad = await ask(f.member, f.org, { question: "x", vaultId: f.vault, docId: f.plan, since: "yesterday" });
+      expect(bad.body.error).toBe("invalid_since");
+    });
+
+    it("a stale note served as its approved snapshot sends no live text in the change context", async () => {
+      const f = await fixture();
+      await req(f.owner, "PUT", `/orgs/${f.org}/governance`, {
+        default: { reviewIntervalDays: null, reviewer: { kind: "owner" } },
+        folders: [],
+        stale: { afterNoEditDays: null, approvalDriftDays: 1, reviewDueCounts: false, flagUnapprovedInManagedAfterDays: null },
+        feedRecipients: ["note_owner"],
+        aiStaleMode: "approved_text_flag",
+      });
+      const a = await req(f.owner, "POST", `/notes/${f.plan}/approvals`, { expectedRevision: revisionOf(PLAN_TEXT) });
+      expect(a.status, a.text).toBe(201);
+      await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      await ageReads(f.member.userId, f.plan, 45);
+      await call(f.token, "update_note", { docId: f.plan, content: "# Plan\n\nThe launch budget is stale-walrus.\n" });
+      await sweepOrg(f.org, { now: new Date(Date.now() + 2 * 86_400_000) });
+      await req(f.member, "POST", `/notes/${f.plan}/reads`, { phase: "open" });
+      const res = await ask(f.member, f.org, { question: "What changed?", vaultId: f.vault, docId: f.plan, since: "last_read" });
+      expect(res.status, res.text).toBe(200);
+      expect(res.body.changes).toEqual({ baseline: "withheld", since: null, edits: null });
+      expect(fake.sent()).not.toContain("stale-walrus");
+    });
+  });
+
   describe("the Anthropic provider (fake fetch, no network)", () => {
     const KEY = "ASKTESTCREDENTIAL_do_not_leak_0123456789";
 

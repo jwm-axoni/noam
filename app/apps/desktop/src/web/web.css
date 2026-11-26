@@ -5137,6 +5137,326 @@ a.web-home-tile:focus-visible,
   height: 11px;
 }
 
+/* ---- Ask about this page: the floating pill and its card (picked option B1) ---- */
+/* The mascot's colours (Peekaboo) follow the theme preset, in light and dark.
+   They are custom properties ON the mascot, so a later per-person
+   "personalize" setting can override them there and nothing else changes:
+   --mascot-front  the front card: the accent (ink on the default and Paper & Ink,
+                   like the logo);
+   --mascot-back   the card peeking over it: a softer tone of the front;
+   --mascot-gap    the surface behind the mascot, which outlines the front card
+                   and draws its face, smile and typing dots;
+   --mascot-eye / --mascot-pupil   the eyes: surface whites, front-colour pupils
+                   (the front contrasts with the surface on every preset). */
+.ask-mascot {
+  --mascot-front: var(--accent);
+  --mascot-gap: var(--bg-surface);
+  --mascot-back: color-mix(in srgb, var(--mascot-front) 45%, var(--mascot-gap));
+  --mascot-eye: var(--mascot-gap);
+  --mascot-pupil: var(--mascot-front);
+  --mascot-violet: #7f73ff;
+  flex: none;
+  display: block;
+  overflow: visible;
+}
+/* No palette attribute (the base tokens) and Paper & Ink: the logo's ink and pencil. */
+:root:not([data-theme-preset]) .ask-mascot,
+:root[data-theme-preset="paper-ink"] .ask-mascot {
+  --mascot-back: var(--brand-pencil);
+}
+/* The grey palettes keep their accent for send, focus and links: the mascot
+   is drawn in their ink, like the logo, unless the person chose an accent. */
+:root:is([data-theme-preset="graphite"], [data-theme-preset="minimal"], [data-theme-preset="black"]):not([data-theme-accent]) .ask-mascot {
+  --mascot-front: var(--text-primary);
+}
+.ask-mascot g,
+.ask-mascot circle,
+.ask-mascot ellipse,
+.ask-mascot path {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+.ask-mascot .ask-mascot-lid {
+  transition: transform 90ms ease-in, opacity 160ms ease;
+}
+.ask-mascot .ask-mascot-pupil {
+  transition: transform 260ms cubic-bezier(0.3, 0.7, 0.3, 1);
+}
+.ask-mascot .ask-mascot-peek {
+  transition: transform 420ms cubic-bezier(0.4, 1.6, 0.5, 1);
+}
+.ask-mascot .ask-mascot-face,
+.ask-mascot path {
+  transition: opacity 240ms ease;
+}
+.ask-mascot .ask-mascot-hand {
+  transition: transform 200ms ease;
+}
+.ask-mascot.is-think .ask-mascot-dots circle {
+  animation: ask-mascot-bob 900ms ease-in-out infinite;
+}
+.ask-mascot.is-think .ask-mascot-dots circle:nth-child(2) {
+  animation-delay: 150ms;
+}
+.ask-mascot.is-think .ask-mascot-dots circle:nth-child(3) {
+  animation-delay: 300ms;
+}
+@keyframes ask-mascot-bob {
+  0%,
+  100% { transform: translateY(0); }
+  40% { transform: translateY(-2px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-mascot * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
+.web-page-ask {
+  position: absolute;
+  right: calc(var(--web-rail-width) + 20px);
+  bottom: 20px;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+}
+@media (min-width: 701px) {
+  .web-main.has-drawer .web-page-ask {
+    right: calc(var(--web-rail-width) + var(--web-panel-width) + 20px);
+  }
+}
+/* The last lines of a note can scroll clear of the pill. */
+.web-main.has-page-ask .web-note {
+  padding-bottom: 72px;
+}
+.web-page-ask-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 8px 0 7px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  box-shadow: var(--shadow-md);
+  cursor: pointer;
+  /* A tap opens the sheet over the pill: no grey flash left on top of it. */
+  -webkit-tap-highlight-color: transparent;
+}
+.web-page-ask-pill:hover {
+  background: var(--bg-hover);
+}
+.web-page-ask-pill:focus-visible,
+.web-page-ask-link:focus-visible,
+.web-page-ask-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.web-page-ask.is-open .web-page-ask-pill {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
+}
+.web-page-ask-kbd {
+  padding: 0 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 11.5px;
+  line-height: 18px;
+}
+.web-page-ask-card {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 10px);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 350px;
+  max-width: calc(100vw - 32px);
+  max-height: min(620px, calc(100vh - 150px));
+  padding: 14px 16px 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  outline: none;
+}
+.web-page-ask-grip,
+.web-page-ask-backdrop {
+  display: none;
+}
+.web-page-ask-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+.web-page-ask-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.web-page-ask-link {
+  padding: 3px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.web-page-ask-link:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.web-page-ask-link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.web-page-ask-greet {
+  margin: 4px 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-primary);
+}
+.web-page-ask-note {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.web-page-ask-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.web-page-ask-action {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 34px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-page-ask-action:hover {
+  background: var(--bg-hover);
+}
+.web-page-ask-action-icon {
+  flex: none;
+  display: inline-grid;
+  place-items: center;
+  color: var(--text-secondary);
+}
+.web-page-ask-action-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.web-page-ask-action-label {
+  flex: 1;
+  min-width: 0;
+}
+.web-page-ask-action-meta {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.web-page-ask-log {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: 420px;
+  margin: 2px -4px 0;
+  padding: 4px 4px 2px;
+  font-size: 13.5px;
+}
+.web-page-ask-compose {
+  margin-top: 6px;
+}
+.web-page-ask-compose .web-ask-input {
+  min-height: 30px;
+}
+
+/* Phone: a round mascot button, and the card as a bottom sheet. */
+@media (max-width: 700px) {
+  .web-page-ask {
+    right: 16px;
+    bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  .web-page-ask-pill {
+    width: 48px;
+    height: 48px;
+    padding: 0;
+    justify-content: center;
+  }
+  .web-page-ask-pill .ask-mascot {
+    width: 30px;
+    height: 30px;
+  }
+  .web-page-ask-pill-label,
+  .web-page-ask-kbd {
+    display: none;
+  }
+  .web-page-ask-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 71;
+    background: rgba(20, 18, 16, 0.32);
+  }
+  .web-page-ask-card {
+    position: fixed;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    z-index: 72;
+    width: auto;
+    max-width: none;
+    max-height: 82vh;
+    padding: 8px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-width: 1px 0 0;
+    border-radius: 16px 16px 0 0;
+  }
+  .web-page-ask-grip {
+    display: block;
+    align-self: center;
+    width: 40px;
+    height: 4px;
+    margin-bottom: 6px;
+    border-radius: 2px;
+    background: var(--border-strong);
+  }
+  .web-page-ask-action {
+    min-height: 44px;
+    font-size: 15px;
+  }
+  .web-page-ask-log {
+    max-height: none;
+  }
+}
+
 /* ---- Page info: the outline and the pages linking here ---- */
 .web-drawer-title-icon.is-muted {
   color: var(--text-secondary);

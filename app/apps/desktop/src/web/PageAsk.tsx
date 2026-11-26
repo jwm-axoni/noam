@@ -1,0 +1,292 @@
+// The floating "Ask about this page" pill and its pop-up card (picked option
+// B1: a floating Ask button on every page, like Notion). The pill sits at the
+// bottom right of the note; Ctrl/⌘ J or a click opens the card above it with
+// the mascot, the page actions and an "Ask anything…" box. Every ask goes
+// through the same server Ask as the rail (`POST …/ask` with the open docId),
+// into the same conversation the rail's panel shows (`./AskShared`), so "Open
+// in panel" continues it there. Below 700 px the pill is a round mascot button
+// and the card is a bottom sheet. Every decision is in the pure
+// `./pageAskModel` (and the shared `./askModel`).
+
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
+import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
+import { AskMascot } from "./AskMascot";
+import { AskTurnView, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { threadBusy, threadKey } from "./askThreads";
+import { resolveWikilink } from "./links";
+import type { LiveEditHandle } from "./LiveNote";
+import {
+  MASCOT_HAPPY_MS,
+  PAGE_ACTIONS,
+  PAGE_ASK_GREETING,
+  PAGE_ASK_PILL_LABEL,
+  PAGE_ASK_PLACEHOLDER,
+  askShortcutLabel,
+  editsMeta,
+  justAnswered,
+  mascotState,
+  pageActionRequest,
+  type PageAction,
+} from "./pageAskModel";
+import type { WebTreeNote } from "./tree";
+
+function icon(path: ReactNode) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+      {path}
+    </svg>
+  );
+}
+
+const ACTION_ICON: Record<PageAction["icon"], ReactNode> = {
+  lines: icon(<path d="M5 7h14M5 11h14M5 15h9M5 19h6" />),
+  history: icon(<path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.2h3.2M12 8v4.2l2.8 1.8" />),
+  related: icon(
+    <>
+      <circle cx="6.5" cy="12" r="2.2" />
+      <circle cx="17.5" cy="6.5" r="2.2" />
+      <circle cx="17.5" cy="17.5" r="2.2" />
+      <path d="M8.5 11 15.5 7.5M8.5 13l7 3.5" />
+    </>,
+  ),
+  checklist: icon(<path d="M10 7h10M10 12h10M10 17h10M4 7l1.2 1.2L7.5 6M4 12l1.2 1.2L7.5 11M4 17l1.2 1.2 2.3-2.2" />),
+  shield: icon(<path d="M12 3.5 18.5 6v5.5c0 4-2.8 7-6.5 8.5-3.7-1.5-6.5-4.5-6.5-8.5V6z" />),
+};
+
+const PLATFORM = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent || "";
+
+export function PageAsk({
+  open,
+  onOpenChange,
+  orgId,
+  vaultId,
+  docId,
+  pageName,
+  notes,
+  editHandle,
+  onOpenNote,
+  onOpenPanel,
+  status,
+  asks,
+  edits,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  orgId: string;
+  vaultId: string;
+  docId: string;
+  /** The page's name as the UI shows it (its filename stem), quoted by the page actions. */
+  pageName: string;
+  notes: readonly WebTreeNote[];
+  editHandle: MutableRefObject<LiveEditHandle | null>;
+  onOpenNote: (docId: string) => void;
+  /** Move the conversation to the rail's Ask panel. */
+  onOpenPanel: () => void;
+  status: AskStatusLoad | null;
+  asks: AskThreadsApi;
+  /** Edit sittings since this reader's last visit (null = unknown, not drawn). */
+  edits: number | null;
+}) {
+  const st = status && status.orgId === orgId ? status : null;
+  const blocked = st?.failed ? "Couldn't check whether Ask is set up. Reload to try again." : st?.value ? statusMessage(st.value) : null;
+  const ready = !!st?.value && !blocked;
+
+  const key = threadKey(vaultId, docId);
+  const turns = asks.threads[key] ?? [];
+  const busy = threadBusy(turns);
+  const [question, setQuestion] = useState("");
+  // Hovering the pill wakes its mascot's front card.
+  const [pillWake, setPillWake] = useState(0);
+
+  // The mascot cheers for a moment when an answer lands.
+  const [happyUntil, setHappyUntil] = useState(0);
+  const prevTurns = useRef(turns);
+  useEffect(() => {
+    if (justAnswered(prevTurns.current, turns)) {
+      setHappyUntil(Date.now() + MASCOT_HAPPY_MS);
+      const t = window.setTimeout(() => setHappyUntil(0), MASCOT_HAPPY_MS);
+      prevTurns.current = turns;
+      return () => window.clearTimeout(t);
+    }
+    prevTurns.current = turns;
+  }, [turns]);
+  const mood = mascotState(turns, happyUntil, Date.now());
+
+  const cardRef = useRef<HTMLElement>(null);
+  const pillRef = useRef<HTMLButtonElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  // Esc and a click outside close the card; Esc hands focus back to the pill.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      onOpenChange(false);
+      pillRef.current?.focus();
+    };
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node | null;
+      if (!target) return;
+      if (cardRef.current?.contains(target) || pillRef.current?.contains(target)) return;
+      onOpenChange(false);
+    };
+    // Capture: the card is on top, so its Esc wins over the drawer's.
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onDown, true);
+    };
+  }, [open, onOpenChange]);
+
+  useEffect(() => {
+    if (!open) return;
+    if (inputRef.current && !inputRef.current.disabled) inputRef.current.focus();
+    else cardRef.current?.focus();
+  }, [open]);
+  useEffect(() => {
+    if (open) endRef.current?.scrollIntoView?.({ block: "end" });
+  }, [open, turns.length, turns[turns.length - 1]?.state]);
+
+  const send = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (!ready || busy || !question.trim()) return;
+    if (asks.send(key, { orgId, vaultId, docId, question })) setQuestion("");
+  };
+  const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      send();
+    }
+  };
+  const runAction = (a: PageAction) => {
+    if (!ready || busy) return;
+    asks.send(key, { orgId, vaultId, docId, ...pageActionRequest(a.id, pageName) });
+  };
+  const openTarget = (target: string) => {
+    const hit = resolveWikilink(notes, target);
+    if (hit) onOpenNote(hit.docId);
+  };
+  const meta = editsMeta(edits);
+  const shortcut = askShortcutLabel(PLATFORM);
+
+  return (
+    <div className={`web-page-ask${open ? " is-open" : ""}`}>
+      {open && <div className="web-page-ask-backdrop" aria-hidden="true" />}
+      {open && (
+        <section
+          ref={cardRef}
+          className="web-page-ask-card"
+          role="dialog"
+          aria-label={PAGE_ASK_PILL_LABEL}
+          tabIndex={-1}
+          data-mascot-state={mood}
+        >
+          <span className="web-page-ask-grip" aria-hidden="true" />
+          <header className="web-page-ask-head">
+            <AskMascot size={36} state={mood} wakeOnMount />
+            <span className="web-page-ask-head-actions">
+              {turns.length > 0 && (
+                <button type="button" className="web-page-ask-link" onClick={() => asks.clear(key)} disabled={busy}>
+                  Start over
+                </button>
+              )}
+              <button
+                type="button"
+                className="web-page-ask-link"
+                onClick={() => {
+                  onOpenChange(false);
+                  onOpenPanel();
+                }}
+              >
+                Open in panel <span aria-hidden="true">↗</span>
+              </button>
+            </span>
+          </header>
+          {turns.length === 0 ? (
+            <>
+              <h2 className="web-page-ask-greet">{PAGE_ASK_GREETING}</h2>
+              {st === null && <p className="muted web-page-ask-note">Loading…</p>}
+              {blocked && (
+                <p className="web-page-ask-note" data-ask-blocked="" role="status">
+                  {blocked}
+                </p>
+              )}
+              {ready && (
+                <ul className="web-page-ask-actions" aria-label="Page actions">
+                  {PAGE_ACTIONS.map((a) => (
+                    <li key={a.id}>
+                      <button type="button" className="web-page-ask-action" data-action={a.id} onClick={() => runAction(a)}>
+                        <span className="web-page-ask-action-icon">{ACTION_ICON[a.icon]}</span>
+                        <span className="web-page-ask-action-label">{a.label}</span>
+                        {a.id === "changes" && meta && <span className="web-page-ask-action-meta">{meta}</span>}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : (
+            <div className="web-page-ask-log web-ask-log" aria-live="polite">
+              {turns.map((t) => (
+                <AskTurnView
+                  key={t.id}
+                  turn={t}
+                  docId={docId}
+                  onOpenLink={openTarget}
+                  onOpenNote={onOpenNote}
+                  onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
+                  onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
+                />
+              ))}
+              <div ref={endRef} />
+            </div>
+          )}
+          <form className="web-ask-compose web-page-ask-compose" onSubmit={send}>
+            <textarea
+              ref={inputRef}
+              className="web-ask-input"
+              aria-label="Ask anything about this page"
+              placeholder={PAGE_ASK_PLACEHOLDER}
+              value={question}
+              maxLength={ASK_MAX_QUESTION_CHARS}
+              rows={1}
+              disabled={!ready}
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={onKey}
+            />
+            <button
+              type="submit"
+              className="web-ask-send"
+              aria-label="Send"
+              title="Send (Enter)"
+              disabled={!ready || busy || !question.trim()}
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M12 19V5M6 11l6-6 6 6" />
+              </svg>
+            </button>
+          </form>
+        </section>
+      )}
+      <button
+        ref={pillRef}
+        type="button"
+        className="web-page-ask-pill"
+        aria-expanded={open}
+        aria-haspopup="dialog"
+        aria-label={PAGE_ASK_PILL_LABEL}
+        aria-keyshortcuts="Control+J Meta+J"
+        title={`${PAGE_ASK_PILL_LABEL} (${shortcut})`}
+        onClick={() => onOpenChange(!open)}
+        onPointerEnter={() => setPillWake((n) => n + 1)}
+      >
+        <AskMascot size={26} state={mood} wakeKey={pillWake} />
+        <span className="web-page-ask-pill-label">{PAGE_ASK_PILL_LABEL}</span>
+        <kbd className="web-page-ask-kbd">{shortcut}</kbd>
+      </button>
+    </div>
+  );
+}

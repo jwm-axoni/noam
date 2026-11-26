@@ -468,9 +468,32 @@ numbered word-level diff (`DiffText`), and Apply is ALL of them as ONE editor tr
 `LiveNote`'s `editHandle` (so Yjs undo and live sync), only while the editor is editable and its text's
 sha256 still equals every suggestion's `revision` and the edits still plan (`planAskEdits`, the server's
 `planEdits` ported); otherwise it is refused in plain words and nothing is written. One conversation per
-page while the panel is mounted. Every decision is in the pure `askModel.ts`. Browser proof:
+(vault, page) for the whole signed-in app (`askThreads.ts`, held by `AskShared.tsx useAskThreads`), shared
+with the floating card below. Every decision is in the pure `askModel.ts`. Browser proof:
 `scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
 no model key, with suggestions planned against the note's real live revision).
+**Ask about this page** (picked option B1, a floating pill like Notion's, mockups + parity list in
+`docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) a pill at the bottom
+right, mascot + "Ask about this page" + Ctrl J / ⌘J, opens a ~350 px card above it (a bottom sheet and a
+round mascot button below 700 px). Ctrl/⌘ J toggles it from anywhere on a note, the editor included (CM6
+binds nothing to it); a dialog that owns the keyboard keeps it, and with the rail's Ask open it focuses the
+panel's box instead. The pill hides while the rail's Ask is open (one Ask on screen). The card and the rail
+are the SAME conversation (`useAskThreads`, one status read via `useAskStatus`), drawn by the shared
+`AskTurnView`/`Changes` (`AskShared.tsx`), so "Open in panel ↗" just opens the rail. Its five page actions
+are plain questions through the same `POST …/ask` with the open `docId` (prompts in the pure
+`pageAskModel.ts`, each naming the page so retrieval finds its neighbours); "What changed since I last read
+it" adds `since: "last_read"` and shows the "N edits" the reads route counted (hidden when 0 or unknown).
+`noteReads.ts useNoteReads` records a view of the open note after 1.5 s, again on leaving (another note,
+`pagehide`, the tab hidden; keepalive). The mascot (`AskMascot.tsx`, default design 2 "Peekaboo"; designs
+1/3 are still drawings, one-line switch `ASK_MASCOT_DESIGN`) is alive through the pure, clock-injected
+`mascotMotion.ts` (glances, blinks, ducks, taps, follows a pointer within ~320 px through ONE shared
+listener, the front card wakes on pill hover / card open / every 15–30 s; `think` while asking, `happy`
+for 1.6 s after); nothing is scheduled under reduced motion or while the tab is hidden. Its colours are
+custom properties ON the mascot (`--mascot-front` = `--accent`, ink on Paper & Ink and the grey palettes
+without a chosen accent; `--mascot-back` a softer mix; `--mascot-gap` the surface; `--mascot-eye`,
+`--mascot-pupil`), so a later personalize setting only overrides those. Browser proof:
+`scripts/web-e2e-page-ask.mjs` (demo seed; the browser answers the two Ask routes, the read tracking is the
+real server's, and it draws the mascot across every preset in both modes).
 **Share + star** (picked option B, mockups + parity list in `docs/design/share-star/`) sit on the note top
 bar (`NoteTopBar` `star` / `share` slots). The star right after the path is a sidebar pin `{kind:"note", id}`
 in the caller's own `sidebar-prefs`: each toggle re-reads prefs and applies only its one add/remove
@@ -1320,6 +1343,23 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   avoid managed spaces off the open note's chain, so suggestions are often withheld in vaults with
   model-approved managed spaces. Personal spaces (`registry/personal-space.ts`) need nothing of
   their own: the read layer already resolves them to `none` for everyone but their owner. Proofs: `tests/ask.test.ts`.
+  **What changed since I last read it** (migration 045, `reads/`, `http/routes/reads.ts`): `POST
+  /api/notes/:id/reads { phase: open | leave }` (session; 404 unknown/deleted, 403 `no_access` when
+  `effectivePermission` is `none`) records the caller's view with the text the server holds
+  (`peekContent`) and answers `{ lastReadAt, edits }`. A VISIT is a run of views less than
+  `VISIT_GAP_MS` (30 min) apart; the first `open` of a new visit freezes the previous visit's last view
+  as the baseline, so "since I last read it" means since the previous visit for the whole visit. Texts
+  are kept once per (note, sha256) in `note_read_texts` and dropped when no read points at them (under a
+  per-note advisory lock); texts over 256k chars are recorded as unknown. `edits` counts saved
+  `note_versions` after the baseline that differ from it, plus one for unsaved edits (0 when the live
+  text is the baseline again, null when unknown); the reader's own edits count too. The Ask's `since:
+  "last_read"` (needs `docId`, else 400 `since_requires_doc`; any other value `invalid_since`) adds a
+  nonce-delimited `<changes-…>` element with a line diff (`reads/diff.ts lineDiff`, capped at a quarter
+  of the context budget) between the baseline and the text it already read for the open note, ONLY after
+  that `readNote` passed; with no read of theirs it falls back to the newest saved version that differs
+  (`baseline: "previous_version"`), and a note served as its approved snapshot gets `withheld`, never a
+  diff of text the model may not see. The answer carries `changes: { baseline, since, edits }`. Proofs:
+  `tests/ask.test.ts` ("what changed since I last read it"), `tests/reads-diff.test.ts`.
 - `portal/` + `http/routes/home.ts` — **the Home portal page** (migration 039, server only).
   `GET /api/orgs/:orgId/home` (any member; non-member 403) / `PUT` (owner/admin, 403 `not_admin`;
   replaces in full) over one `org_home` row per org: `banner { title, body }` (body ≤ 1000 chars),
@@ -1445,7 +1485,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
