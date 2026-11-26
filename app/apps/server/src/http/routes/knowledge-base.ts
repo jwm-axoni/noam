@@ -6,6 +6,7 @@ import { isNamedVerifier, readLifecycle } from "../../governance/verification.js
 import {
   knowledgeBaseOfDoc,
   listKnowledgeBases,
+  publishedRelPath,
   writesKnowledgeBase,
   type KnowledgeBase,
 } from "../../knowledge/base.js";
@@ -263,16 +264,17 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
       folder_id: string | null;
       approval_revision: string | null;
       approved_at: Date | null;
+      approved_rel_path: string | null;
       live_revision: string | null;
       lifecycle: string | null;
     }>(
-      `SELECT n.id, n.rel_path, n.folder_id, ap.revision AS approval_revision, ap.approved_at,
+      `SELECT n.id, n.rel_path, n.folder_id, ap.revision AS approval_revision, ap.approved_at, ap.rel_path AS approved_rel_path,
               ks.source_revision AS live_revision, lc.state AS lifecycle
          FROM notes n
          LEFT JOIN note_knowledge_state ks ON ks.doc_id = n.id
          LEFT JOIN note_lifecycle lc ON lc.doc_id = n.id
          LEFT JOIN LATERAL (
-           SELECT a.revision, a.approved_at FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+           SELECT a.revision, a.approved_at, a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
          ) ap ON true
         WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND starts_with(lower(n.rel_path), $2)
         ORDER BY lower(n.rel_path)`,
@@ -299,7 +301,7 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
       } else if (published.has(n.id) && n.approval_revision !== null) {
         pages.push({
           docId: n.id,
-          relPath: n.rel_path,
+          relPath: publishedRelPath(n.rel_path, n.approved_rel_path),
           folderId: n.folder_id,
           access: "published" as const,
           status: "verified" as const,
@@ -360,7 +362,7 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
       return c.json({
         knowledgeBase: { folderId: kb.folderId, groupId: kb.groupId },
         vaultId: note.vault_id,
-        relPath: note.rel_path,
+        relPath: publishedRelPath(note.rel_path, approval.relPath),
         access: "published",
         status: "verified",
         author: await personOf(note.created_by),

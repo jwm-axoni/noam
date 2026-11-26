@@ -183,3 +183,17 @@ export async function kbReaderOnlyDocs(
   for (const r of capped) out.add(r.id);
   return out;
 }
+
+/**
+ * The path a published-only reader sees: the page's live folder with the NAME
+ * it had when it was approved. A rename after publishing is draft metadata and
+ * waits for the next verification like the text; a move between folders is
+ * not hidden (folder names reach readers anyway). Null `approvedRelPath` (an
+ * approval older than the column) falls back to the live path.
+ */
+export function publishedRelPath(liveRelPath: string, approvedRelPath: string | null): string {
+  if (!approvedRelPath) return liveRelPath;
+  const slash = liveRelPath.lastIndexOf("/");
+  const name = approvedRelPath.slice(approvedRelPath.lastIndexOf("/") + 1);
+  return slash < 0 ? name : `${liveRelPath.slice(0, slash + 1)}${name}`;
+}

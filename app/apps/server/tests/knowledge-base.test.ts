@@ -404,4 +404,55 @@ describe("agents read the knowledge base's verified text, never its drafts", () 
     expect(JSON.stringify(notes.data)).not.toContain(page);
     expect(JSON.stringify(notes.data)).toContain(f.plain);
   });
+
+  it("an agent scoped elsewhere learns no knowledge base folder, team or path", async () => {
+    const f = await fixture();
+    await makeKb(f);
+    const outside = (await pool.query("SELECT folder_id FROM notes WHERE id = $1", [f.plain])).rows[0].folder_id;
+    const participantId = await seedAgentParticipant(f.org, "Scoped agent", f.owner.userId);
+    const agent = await createAgentToken({
+      organizationId: f.org,
+      mintedBy: f.owner.userId,
+      participantId,
+      name: "scoped",
+      scopes: [{ resourceType: "folder", resourceId: outside, permission: "view" }],
+    });
+    const listed = await mcp(agent.token, "list_knowledge_base", { vaultId: f.vault });
+    expect(listed.isError).toBe(false);
+    expect(listed.data).toEqual({ knowledgeBases: [], pages: [] });
+  });
+});
+
+describe("a rename after publishing waits for the next verification", () => {
+  it("readers see the name that was verified, on the tree, the page and MCP", async () => {
+    const f = await fixture();
+    const { page, kbFolder } = await makeKb(f);
+    expect((await approve(f.owner, page)).status).toBe(201);
+    // The editor renames the page (as move_note does: path and title, no new approval).
+    await pool.query("UPDATE notes SET rel_path = $2, title = $3 WHERE id = $1", [
+      page,
+      "Knowledge base/Pricing/Secret new pricing.md",
+      "Secret new pricing",
+    ]);
+    const tree = await http(f.reader, "GET", `/api/vaults/${f.vault}/knowledge-base/${kbFolder}/tree`);
+    expect(tree.body.pages.map((p: any) => p.relPath)).toEqual(["Knowledge base/Pricing/Pricing approval rules.md"]);
+    const kb = await http(f.reader, "GET", `/api/notes/${page}/kb`);
+    expect(kb.body.relPath).toBe("Knowledge base/Pricing/Pricing approval rules.md");
+    const editorKb = await http(f.editor, "GET", `/api/notes/${page}/kb`);
+    expect(editorKb.body.relPath).toBe("Knowledge base/Pricing/Secret new pricing.md");
+
+    const participantId = await seedAgentParticipant(f.org, "Docs agent", f.editor.userId);
+    const agent = await createAgentToken({
+      organizationId: f.org,
+      mintedBy: f.editor.userId,
+      participantId,
+      name: "docs",
+      scopes: [{ resourceType: "vault", resourceId: f.org, permission: "edit" }],
+    });
+    const read = await mcp(agent.token, "read_approved_note", { docId: page });
+    expect(read.data).toMatchObject({ title: "Pricing approval rules", relPath: "Knowledge base/Pricing/Pricing approval rules.md" });
+    const listed = await mcp(agent.token, "list_knowledge_base", { vaultId: f.vault });
+    expect(JSON.stringify(listed.data)).not.toContain("Secret new pricing");
+    expect(listed.data.pages[0]).toMatchObject({ title: "Pricing approval rules" });
+  });
 });

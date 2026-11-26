@@ -25,6 +25,8 @@ export interface NoteApproval {
   approvedAt: string;
   /** Null once the approving account has been deleted. */
   approvedBy: { id: string; name: string | null } | null;
+  /** The note's path when it was approved; null on rows older than migration 046. */
+  relPath: string | null;
 }
 
 /** The text cannot be stored byte-for-byte (it holds a NUL), so no revision can bind to it. */
@@ -39,6 +41,7 @@ interface ApprovalRow {
   approved_at: Date;
   approved_by: string | null;
   approver_name: string | null;
+  rel_path: string | null;
 }
 
 function fromRow(r: ApprovalRow): NoteApproval {
@@ -50,6 +53,7 @@ function fromRow(r: ApprovalRow): NoteApproval {
     content: r.content,
     approvedAt: new Date(r.approved_at).toISOString(),
     approvedBy: r.approved_by ? { id: r.approved_by, name: r.approver_name } : null,
+    relPath: r.rel_path ?? null,
   };
 }
 
@@ -60,7 +64,7 @@ export async function currentApproval(
 ): Promise<NoteApproval | null> {
   const { rows } = await db.query<ApprovalRow>(
     `SELECT a.id, a.doc_id, a.vault_id, a.revision, a.content, a.approved_at,
-            a.approved_by, u.name AS approver_name
+            a.approved_by, u.name AS approver_name, a.rel_path
        FROM note_approvals a
        LEFT JOIN "user" u ON u.id = a.approved_by
       WHERE a.doc_id = $1
@@ -96,7 +100,7 @@ export async function currentApprovalSummary(
 ): Promise<NoteApprovalSummary | null> {
   const { rows } = await db.query<Omit<ApprovalRow, "content">>(
     `SELECT a.id, a.doc_id, a.vault_id, a.revision, a.approved_at,
-            a.approved_by, u.name AS approver_name
+            a.approved_by, u.name AS approver_name, a.rel_path
        FROM note_approvals a
        LEFT JOIN "user" u ON u.id = a.approved_by
       WHERE a.doc_id = $1
@@ -125,8 +129,8 @@ export async function recordApproval(
   }
   const revision = revisionOf(input.content);
   const { rows } = await db.query<{ id: string; approved_at: Date }>(
-    `INSERT INTO note_approvals (doc_id, vault_id, revision, content, approved_by)
-     VALUES ($1, $2, $3, $4, $5)
+    `INSERT INTO note_approvals (doc_id, vault_id, revision, content, approved_by, rel_path)
+     VALUES ($1, $2, $3, $4, $5, (SELECT rel_path FROM notes WHERE id = $1))
      RETURNING id, approved_at`,
     [input.docId, input.vaultId, revision, input.content, input.approvedBy],
   );

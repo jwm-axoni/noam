@@ -1514,7 +1514,10 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   (pinned point ⇔ set in `tests/knowledge-base.test.ts`). A folder belongs to its CLOSEST knowledge base in
   both forms: setup refuses nesting, but a folder move can still nest one. Public links are the one surface
   with a line of their own: `/p/:token` (page and assets) shows a knowledge base page's PUBLISHED text, and a
-  page never verified is a miss, whenever the link was minted. The uncapped forms
+  page never verified is a miss, whenever the link was minted. A published-only reader sees the page's NAME as
+  it was approved (`note_approvals.rel_path`, `knowledge/base.ts publishedRelPath`: live folder, approved
+  file name), so a rename after publishing waits for the next verification; MCP `list_knowledge_base` passes
+  knowledge base folders through `list_folders`' gates (`mcpVisibleFolders` + `mcpFilterFolders`). The uncapped forms
   (`publishedReadPermission`, `listPublishedReadableDocsInVault`, MCP `mcpPublishedPermission`) gate ONLY
   approved text. Agent and service tokens are capped on every knowledge base note whoever minted them
   (`mcp-access.ts`): agents read the verified text (`read_approved_note`, which for a published-only caller
@@ -1537,7 +1540,9 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   demoting an admin; the share panel still lists grants, not the published-only reading; draft writers are
   decided at the knowledge base's own folder, so someone with edit only on a subfolder reads published text
   (their own new page included); subfolder names still reach readers through the folder listings; marking an
-  existing folder removes its pages from readers' desktop apps (no published-only path there). Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`.
+  existing folder removes its pages from readers' desktop apps (no published-only path there); an attachment
+  embedded only by a published page a reader reads as published is refused to them (`canReadAttachment` reads
+  the live readable set and the live index). Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`.
 - `comments/` + `http/routes/comments.ts` — **inline comments** (migration 044; the web's Comments panel and
   four MCP tools are its clients). `comment_threads` (anchor = `quote` ≤ 1000 chars, NULL for the whole page,
   plus `prefix`/`suffix` ≤ 64 and the web's opaque Yjs relative positions `anchor_rel` ≤ 2048, which the
