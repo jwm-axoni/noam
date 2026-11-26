@@ -68,14 +68,20 @@ const pendingFocus = new WeakMap<EditorView, { key: string; cell: "name" | "valu
 /** A pending focus older than this was not wanted any more (or never mounted). */
 const PENDING_FOCUS_TTL_MS = 2000;
 
-function docEntries(view: EditorView): { entries: PropEntry[]; ok: boolean } {
+function docEntries(
+  view: EditorView,
+  hiddenKeys: readonly string[] = [],
+): { entries: PropEntry[]; ok: boolean } {
   const fm = findFrontmatter(view.state.doc);
   if (!fm) return { entries: [], ok: true };
   const parsed = parseFrontmatter(view.state.doc, fm);
   return parsed.ok
     ? {
         entries: parsed.entries.filter(
-          (entry) => entry.key !== DOCUMENT_ID_KEY && entry.key !== RELATIONSHIPS_KEY,
+          (entry) =>
+            entry.key !== DOCUMENT_ID_KEY &&
+            entry.key !== RELATIONSHIPS_KEY &&
+            !hiddenKeys.includes(entry.key),
         ),
         ok: true,
       }
@@ -281,6 +287,7 @@ export function PropertiesPanel({
   showHeader: showHeaderProp = true,
   layout = "table",
   onShowSource,
+  hiddenKeys,
 }: {
   view: EditorView;
   readOnly: boolean;
@@ -296,13 +303,15 @@ export function PropertiesPanel({
   layout?: "table" | "row" | "expandable";
   /** `expandable`: the expanded header's "Show as YAML". */
   onShowSource?: () => void;
+  /** Properties left out of the panel (see `NoteHeaderOptions.hiddenKeys`). */
+  hiddenKeys?: readonly string[];
 }) {
   // `expandable` (the browser): the quiet row while collapsed, the table with
   // its own header and the date picker once expanded.
   const expandable = layout === "expandable";
   const row = layout === "row" || (expandable && collapsed);
   const showHeader = showHeaderProp && !row && !expandable;
-  const { entries } = docEntries(view);
+  const { entries } = docEntries(view, hiddenKeys);
   const activeEpoch = useStore((state) => state.vault?.epoch ?? null);
   const catalogSnapshot = getKnowledgeCatalogSnapshot();
   const catalog = catalogSnapshot.catalog;
