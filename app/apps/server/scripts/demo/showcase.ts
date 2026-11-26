@@ -337,8 +337,10 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
 
   // --- teams: one group per area, granted on its folder ---------------------
   await ensureFeatureDefaults(orgId);
+  const groupIdByTeam = new Map<string, string>();
   for (const [i, t] of TEAM_FOLDERS.entries()) {
     const gid = await seedGroup(orgId, t.team, "group");
+    groupIdByTeam.set(t.team, gid);
     await pool.query("INSERT INTO feature_group_presets (org_id, group_id, preset_id) VALUES ($1, $2, $3)", [
       orgId,
       gid,
@@ -423,6 +425,41 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
      ON CONFLICT (org_id) DO UPDATE SET review_interval_days = 90, stale_after_no_edit_days = 180,
        approval_drift_days = 14, feed_recipients = ARRAY['note_owner', 'admins']`,
     [orgId],
+  );
+  // AI / MCP reads of a stale note get its approved text. (The never-approved
+  // flag stays off: every note is under the vault's review rule, so it would
+  // flag the whole bulk vault.)
+  await pool.query("UPDATE governance_policies SET ai_stale_mode = 'approved_text_flag' WHERE org_id = $1", [orgId]);
+
+  // HR and Legal are managed spaces owned by their team: their content may not
+  // leave company control (public links, unapproved models and tools).
+  for (const team of ["HR", "Legal"]) {
+    await pool.query(
+      "INSERT INTO managed_folders (folder_id, org_id, owner_group_id, created_by) VALUES ($1, $2, $3, $4)",
+      [await ensureFolder(team), orgId, groupIdByTeam.get(team) ?? null, ownerId],
+    );
+  }
+
+  // Folder rules: the closest one wins. Meetings are exempt.
+  for (const r of [
+    { folder: "HR/Policies", days: 90 as number | null, team: "HR" as string | null },
+    { folder: "Legal", days: 60, team: "Legal" },
+    { folder: "Sales/Playbook", days: 90, team: null },
+    { folder: "Meetings", days: null, team: null },
+  ]) {
+    const gid = r.team ? (groupIdByTeam.get(r.team) ?? null) : null;
+    await pool.query(
+      `INSERT INTO governance_folder_rules (folder_id, org_id, review_interval_days, reviewer_kind, reviewer_group_id)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [await ensureFolder(r.folder), orgId, r.days, gid ? "group" : "owner", gid],
+    );
+  }
+
+  // Type rules: policies are approved on every edit, decisions re-confirmed every 90 days.
+  await pool.query(
+    `INSERT INTO governance_type_rules (org_id, type_value, mode, review_interval_days, verifiers)
+     VALUES ($1, 'policy', 'approval', NULL, $2), ($1, 'decision', 'recurring', 90, '[]')`,
+    [orgId, JSON.stringify(groupIdByTeam.has("HR") ? [{ kind: "group", id: groupIdByTeam.get("HR") }] : [])],
   );
 
   return { docIdByPath };
