@@ -34,6 +34,7 @@ import {
   replyCommentTool,
   resolveCommentTool,
 } from "../comments/mcp.js";
+import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -775,6 +776,40 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { idempotentHint: true },
     handler: (ctx, a) => resolveCommentTool(ctx, reqStr(a, "threadId"), optBool(a, "resolved") ?? true),
+  },
+  // ── team tree (src/groups/, migration 048) ── what the space switcher is built from.
+  {
+    name: "list_teams",
+    description:
+      "List the company's teams as a tree: each team's teamId, name, the team it is part of, its lead, member count, how many teams are under it, and whether it is one of your spaces (own / above / under). The tree comes from the company directory (each person's manager); partOfSource/leadSource say \"admin\" where an admin fixed it. Owners and admins see every team; others see their own teams, the teams above them, and (for a lead) the teams under theirs.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => listTeamsTool(ctx),
+  },
+  {
+    name: "set_team_placement",
+    description:
+      "Fix where a team sits when the directory gets it wrong (owner or admin only). partOf: a teamId from list_teams, null for top level, or \"directory\" to go back to what the directory says. lead: a workspace member's email or user id, null for no lead, or \"directory\". Changes what the space switcher lists, never who can read what.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        teamId: S("Team id from list_teams"),
+        partOf: { type: ["string", "null"], description: 'Parent teamId, null for top level, or "directory"' },
+        lead: { type: ["string", "null"], description: 'Lead\'s email or user id, null for none, or "directory"' },
+      },
+      required: ["teamId"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => {
+      const nullable = (k: string): string | null | undefined => {
+        const v = a[k];
+        if (v === undefined || v === null) return v as null | undefined;
+        if (typeof v !== "string" || v.length === 0 || v.length > 320) throw new McpToolError(`${k} must be a non-empty string or null`);
+        return v;
+      };
+      return setTeamPlacementTool(ctx, { teamId: reqStr(a, "teamId"), partOf: nullable("partOf"), lead: nullable("lead") });
+    },
   },
 ];
 

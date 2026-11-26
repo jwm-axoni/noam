@@ -25,7 +25,7 @@ function classify(a: { readOnlyHint?: boolean; destructiveHint?: boolean } | und
 }
 
 describe("MCP tool inventory", () => {
-  it("exposes exactly these 26 tools, classified by their annotations", () => {
+  it("exposes exactly these 28 tools, classified by their annotations", () => {
     expect(Object.fromEntries(TOOLS.map((t) => [t.name, classify(t.annotations)]))).toEqual({
       list_vaults: "read",
       list_folders: "read",
@@ -61,8 +61,12 @@ describe("MCP tool inventory", () => {
       add_comment: "write",
       reply_comment: "write",
       resolve_comment: "write",
+      // Team tree (migration 048): read the tree, and an admin's fix to one
+      // team's place. Neither moves access (a team space is a filter).
+      list_teams: "read",
+      set_team_placement: "write",
     });
-    expect(TOOLS).toHaveLength(26);
+    expect(TOOLS).toHaveLength(28);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],
