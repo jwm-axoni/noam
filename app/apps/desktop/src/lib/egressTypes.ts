@@ -67,3 +67,12 @@ export interface MintedScimToken {
   token: string;
   tokenPrefix: string;
 }
+
+/** An Access grant on a service identity's agent participant (`GET …/service-identities/:id/grants`). */
+export interface AgentGrantInfo {
+  resourceType: "folder" | "file" | "vault";
+  resourceId: string;
+  permission: "view" | "edit";
+  /** A folder or note's vault path, the vault's name; null when the target is gone. */
+  name: string | null;
+}

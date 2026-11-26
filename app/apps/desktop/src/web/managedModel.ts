@@ -5,7 +5,9 @@
 // A managed space is an EGRESS marker (server `egress/policy.ts`): it never
 // changes who can read a folder, only where its content may go. Its model and
 // tool lists only NARROW the vault's egress allowlist; `null` means "every
-// name on the allowlist".
+// name on the allowlist". A space inside another managed space is narrowed by
+// that one too: the server asks every managed folder on a note's chain, so
+// what a nested space shows as allowed is the intersection of the whole chain.
 
 import type { EgressAllowlist, EgressAuditEntry, ServiceIdentity, ServiceToken } from "../lib/egressTypes";
 import type { ManagedFolder } from "../lib/governanceTypes";
@@ -54,12 +56,59 @@ export function effectiveAllowed(list: readonly string[] | null | undefined, all
   return names.length ? { kind: "names", names, followsAllowlist } : { kind: "none", followsAllowlist };
 }
 
+/** The managed folders a space sits inside (nearest first), in the same vault. */
+export function managedAncestors(m: ManagedFolder, managed: readonly ManagedFolder[]): ManagedFolder[] {
+  const own = m.path.toLowerCase();
+  return managed
+    .filter((a) => a.folderId !== m.folderId && a.vaultId === m.vaultId && own.startsWith(`${a.path.toLowerCase()}/`))
+    .sort((a, b) => b.path.length - a.path.length);
+}
+
+const ownList = (m: ManagedFolder, kind: "models" | "tools") => (kind === "models" ? m.allowedModels : m.allowedTools);
+
+/**
+ * What a space really lets through: its own list AND every managed ancestor's,
+ * each narrowing the allowlist (server `egress/policy.ts` needs them all).
+ */
+export function chainAllowed(m: ManagedFolder, managed: readonly ManagedFolder[], kind: "models" | "tools", allowlist: EgressAllowlist): Allowed {
+  const all = kind === "models" ? allowlist.models : allowlist.tools;
+  const chain = [m, ...managedAncestors(m, managed)];
+  let names = [...all];
+  for (const c of chain) {
+    const a = effectiveAllowed(ownList(c, kind), all);
+    const keep = new Set(a.kind === "names" ? a.names : []);
+    names = names.filter((n) => keep.has(n));
+  }
+  names.sort((a, b) => a.localeCompare(b));
+  const followsAllowlist = chain.every((c) => ownList(c, kind) === null || ownList(c, kind) === undefined);
+  return names.length ? { kind: "names", names, followsAllowlist } : { kind: "none", followsAllowlist };
+}
+
+/** Allowlist names a managed ancestor refuses, each with the nearest ancestor that does (the drawer greys them out). */
+export function blockedByAncestors(
+  m: ManagedFolder,
+  managed: readonly ManagedFolder[],
+  kind: "models" | "tools",
+  allowlist: EgressAllowlist,
+): Map<string, string> {
+  const all = kind === "models" ? allowlist.models : allowlist.tools;
+  const out = new Map<string, string>();
+  for (const a of managedAncestors(m, managed)) {
+    const ok = effectiveAllowed(ownList(a, kind), all);
+    const keep = new Set(ok.kind === "names" ? ok.names : []);
+    for (const n of all) if (!keep.has(n) && !out.has(n)) out.set(n, displayPath(a.path));
+  }
+  return out;
+}
+
 export interface ManagedRow {
   folderId: string;
   vaultId: string;
   path: string;
   label: string;
   owner: { id: string; name: string } | null;
+  /** The nearest managed space this one sits inside, which narrows it too. */
+  within: string | null;
   notes: number;
   models: Allowed;
   tools: Allowed;
@@ -81,9 +130,13 @@ export function managedRows(
         path: m.path,
         label: displayPath(m.path),
         owner: g ? { id: g.id, name: g.name } : null,
+        within: (() => {
+          const up = managedAncestors(m, managed)[0];
+          return up ? displayPath(up.path) : null;
+        })(),
         notes: notesUnder(m.path, m.vaultId, trees),
-        models: effectiveAllowed(m.allowedModels, allowlist.models),
-        tools: effectiveAllowed(m.allowedTools, allowlist.tools),
+        models: chainAllowed(m, managed, "models", allowlist),
+        tools: chainAllowed(m, managed, "tools", allowlist),
       };
     })
     .sort((a, b) => a.label.localeCompare(b.label));
@@ -140,14 +193,16 @@ export function toggle(list: readonly string[], name: string, on: boolean): stri
 /**
  * The PUT body. Every allowlist name switched on means "follow the allowlist"
  * (`null`), so a model added there later reaches this space too; anything
- * less is the explicit narrower list.
+ * less is the explicit narrower list. An empty allowlist has nothing to
+ * narrow, so it stays `null` too (saving the department must not quietly turn
+ * "follow the allowlist" into "allow nothing, ever").
  */
 export function draftBody(
   draft: ManagedDraft,
   allowlist: EgressAllowlist,
 ): { ownerGroupId: string | null; allowedModels: string[] | null; allowedTools: string[] | null } {
   const narrowed = (on: readonly string[], all: readonly string[]) =>
-    all.length > 0 && all.every((n) => on.includes(n)) ? null : all.filter((n) => on.includes(n));
+    all.every((n) => on.includes(n)) ? null : all.filter((n) => on.includes(n));
   return {
     ownerGroupId: draft.ownerGroupId || null,
     allowedModels: narrowed(draft.models, allowlist.models),

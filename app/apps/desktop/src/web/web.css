@@ -6422,6 +6422,16 @@ a.web-home-tile:focus-visible,
 .web-admin-foot-start {
   margin-right: auto;
 }
+.web-admin-stop-note {
+  flex: 1 1 100%;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--text);
+}
+.web-admin-sub {
+  margin-top: 2px;
+  font-size: 12px;
+}
 .web-admin-once {
   display: flex;
   flex-direction: column;

@@ -529,6 +529,16 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     maxPermission: "edit",
     groupId: groupIdByTeam.get("Engineering") ?? null,
   });
+  // An Access-panel grant to Handbook bot's agent on one note, which the page
+  // lists under Can reach beside the folder it is scoped to.
+  const laptopDoc = docIdByPath.get("IT/Get a laptop.md");
+  if (laptopDoc) {
+    await pool.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
+       VALUES ($1, $2, 'file', $3, 'agent', $4, 'view', $5)`,
+      [randomUUID(), orgId, laptopDoc, handbookBot.participantId, ownerId],
+    );
+  }
   const raToken = await mintServiceToken({
     organizationId: orgId,
     identityId: releaseAgent.id,
@@ -542,16 +552,16 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
   );
 
   // A few refusals in the egress log (backdated), so the log and "Recent
-  // refusals" have something to show.
+  // refusals" have something to show. Oldest first, so ids follow time too.
   const hrFolder = await ensureFolder("HR");
   const legalFolder = await ensureFolder("Legal");
   const hrDoc = docIdByPath.get("HR/Policies/Parental leave.md");
   const legalDoc = docIdByPath.get("Legal/Acceptable use of AI tools.md");
   const refusals: Array<[string, string, string, string, string | null, string | null, string, string, string | null]> = [
     // at, actor_kind, actor_id, action, token_id, participant_id, destination, reason, doc
-    ["2 hours", "user", who(4), "public_link", null, null, "public_link", "managed_space_no_public_link", hrDoc ?? null],
-    ["1 day", "service", handbookBot.id, "read", hbToken.row.id, handbookBot.participantId, "model:assistant-xl", "model_not_approved", hrDoc ?? null],
     ["3 days", "user", who(6), "export", null, null, "export", "managed_space_no_export", legalDoc ?? null],
+    ["1 day", "service", handbookBot.id, "read", hbToken.row.id, handbookBot.participantId, "model:assistant-xl", "model_not_approved", hrDoc ?? null],
+    ["2 hours", "user", who(4), "public_link", null, null, "public_link", "managed_space_no_public_link", hrDoc ?? null],
   ];
   for (const [ago, kind, actor, action, tokenId, participantId, dest, reason, doc] of refusals) {
     await pool.query(

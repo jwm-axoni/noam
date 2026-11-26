@@ -3,19 +3,33 @@
 // notice and the two forms' checks are decided here.
 //
 // A service identity is an org-level agent with its own `svc_` tokens. It
-// reaches only its group's grants and the folders it is given, at most
-// `maxPermission`, never anyone's My notes; each token declares the model
-// (and tool) it sends content to, which the egress allowlist then judges.
+// reaches its group's grants, the folders it is given, and anything given to
+// its agent participant in Access (a folder, one note, or the whole vault,
+// migration 041), at most `maxPermission`, never anyone's My notes; each
+// token declares the model (and tool) it sends content to, which the egress
+// allowlist then judges. "Can reach" lists all three, so it never under-reports.
 
-import type { MintedServiceToken, ServiceIdentity, ServiceToken } from "../lib/egressTypes";
+import type { AgentGrantInfo, MintedServiceToken, ServiceIdentity, ServiceToken } from "../lib/egressTypes";
 import type { OrgGroup } from "../lib/featureTypes";
 import { agoText, initials } from "./membersModel";
 import { displayPath } from "./managedModel";
 
 export interface ReachChip {
   key: string;
-  kind: "group" | "folder";
+  kind: "group" | "folder" | "note" | "vault";
   label: string;
+  /** Set for an Access grant on the agent: what it says, for the chip's tooltip. */
+  access?: string;
+}
+
+/** One Access grant as a chip: a folder by path, a note by its name, the vault as "Whole vault". */
+export function grantChip(g: AgentGrantInfo): ReachChip {
+  const access = `Given in Access · ${g.permission === "edit" ? "Edit" : "View"}`;
+  const key = `a:${g.resourceType}:${g.resourceId}`;
+  if (g.resourceType === "vault") return { key, kind: "vault", label: "Whole vault", access };
+  if (g.resourceType === "folder") return { key, kind: "folder", label: g.name ? displayPath(g.name) : "A removed folder", access };
+  const stem = g.name ? (g.name.split("/").pop() ?? g.name).replace(/\.md$/i, "") : "A removed note";
+  return { key, kind: "note", label: stem, access };
 }
 
 export interface IdentityRow {
@@ -40,6 +54,7 @@ export function identityRows(
   groups: readonly OrgGroup[],
   folderPaths: ReadonlyMap<string, string>,
   now: number,
+  grants: ReadonlyMap<string, readonly AgentGrantInfo[]> = new Map(),
 ): IdentityRow[] {
   const groupName = new Map(groups.map((g) => [g.id, g.name]));
   return live(identities)
@@ -53,6 +68,7 @@ export function identityRows(
         const p = folderPaths.get(f);
         if (p) reach.push({ key: `f:${f}`, kind: "folder", label: displayPath(p) });
       }
+      for (const g of grants.get(id.id) ?? []) reach.push(grantChip(g));
       return {
         id: id.id,
         participantId: id.participantId,

@@ -4,7 +4,9 @@ import type { ManagedFolder } from "../../lib/governanceTypes";
 import {
   addName,
   allowRows,
+  applyDelta,
   auditRow,
+  auditRows,
   egressErrorText,
   parseEgressTab,
   recentRefusals,
@@ -51,6 +53,36 @@ describe("the models and tools tables", () => {
     expect(addName(list, "model", "a\u0007b")).toMatchObject({ ok: false });
     const full = { models: Array.from({ length: 100 }, (_, i) => `m${i}`), tools: [] };
     expect(addName(full, "model", "one-more")).toEqual({ ok: false, error: "The list holds at most 100 models." });
+  });
+
+  it("applies one add or remove to the list as it is now, never to this tab's copy", () => {
+    // This tab loaded [A, B]; another tab then removed A and added D. This tab adds C.
+    const fresh = { models: ["B", "D"], tools: ["web-search"] };
+    expect(applyDelta(fresh, { op: "add", kind: "model", name: "C" })).toEqual({ ok: true, name: "C", next: { models: ["B", "C", "D"], tools: ["web-search"] }, changed: true });
+    // Removing works on the fresh list too, so a name added elsewhere survives.
+    expect(applyDelta(fresh, { op: "remove", kind: "model", name: "B" })).toEqual({ ok: true, name: "B", next: { models: ["D"], tools: ["web-search"] }, changed: true });
+    // Already gone, or already there: nothing to write.
+    expect(applyDelta(fresh, { op: "remove", kind: "model", name: "A" })).toMatchObject({ ok: true, changed: false, next: fresh });
+    expect(applyDelta(fresh, { op: "add", kind: "model", name: "D" })).toMatchObject({ ok: true, changed: false, next: fresh });
+    // The fresh list can be full when this tab's was not.
+    const full = { models: Array.from({ length: 100 }, (_, i) => `m${i}`), tools: [] };
+    expect(applyDelta(full, { op: "add", kind: "model", name: "one-more" })).toEqual({ ok: false, error: "The list holds at most 100 models." });
+  });
+
+  it("lets a name through a nested space only when every managed space above it allows it too", () => {
+    const nested: ManagedFolder[] = [
+      { folderId: "f-hr", vaultId: "v", path: "HR", allowedModels: ["assistant-large", "assistant-small"], allowedTools: null },
+      { folderId: "f-pay", vaultId: "v", path: "HR/Payroll", allowedModels: null, allowedTools: [] },
+      { folderId: "f-x", vaultId: "other", path: "HR/Payroll/Old", allowedModels: null, allowedTools: null },
+    ];
+    const rows = allowRows("model", list, nested, used);
+    expect(rows.map((r) => [r.name, r.spaces])).toEqual([
+      ["assistant-large", ["HR", "HR / Payroll", "HR / Payroll / Old"]],
+      ["assistant-small", ["HR", "HR / Payroll", "HR / Payroll / Old"]],
+      // A space in another vault is not inside HR, so only it lets summarizer-v2 through.
+      ["summarizer-v2", ["HR / Payroll / Old"]],
+    ]);
+    expect(allowRows("tool", list, nested, used)[0].spaces).toEqual(["HR", "HR / Payroll / Old"]);
   });
 
   it("removes a name, asking first when something uses it", () => {
@@ -140,6 +172,13 @@ describe("the egress log", () => {
     const rows = [entry({ id: "a" }), entry({ id: "b", outcome: "allowed" }), entry({ id: "c" })];
     expect(recentRefusals(rows, 1).map((r) => r.id)).toEqual(["a"]);
     expect(recentRefusals(rows).map((r) => r.id)).toEqual(["a", "c"]);
+  });
+
+  it("reads newest first by time, whatever order the rows arrive in", () => {
+    const at = (h: number) => new Date(2026, 10, 26, h).toISOString();
+    const rows = [entry({ id: "old", at: at(8) }), entry({ id: "new", at: at(14) }), entry({ id: "mid", at: at(11), outcome: "allowed" })];
+    expect(recentRefusals(rows).map((r) => r.id)).toEqual(["new", "old"]);
+    expect(auditRows(rows, names, NOW).map((r) => r.id)).toEqual(["new", "mid", "old"]);
   });
 
   it("puts refusals in plain words", () => {

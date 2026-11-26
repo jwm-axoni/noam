@@ -4,10 +4,13 @@ import type { OrgGroup } from "../../lib/featureTypes";
 import type { ManagedFolder } from "../../lib/governanceTypes";
 import {
   MANAGED_RULES,
+  blockedByAncestors,
+  chainAllowed,
   displayPath,
   draftBody,
   draftFor,
   effectiveAllowed,
+  managedAncestors,
   managedErrorText,
   managedRows,
   markableFolders,
@@ -87,6 +90,48 @@ describe("the managed spaces table", () => {
   });
 });
 
+describe("a managed space inside another", () => {
+  const nested: ManagedFolder[] = [
+    { folderId: "f-hr", vaultId: "v1", path: "HR", ownerGroupId: "d-hr", allowedModels: ["assistant-large", "assistant-small"], allowedTools: ["web-search"] },
+    { folderId: "f-pay", vaultId: "v1", path: "hr/Payroll", ownerGroupId: null, allowedModels: null, allowedTools: null },
+    { folderId: "f-old", vaultId: "v1", path: "HR/Payroll/Old", ownerGroupId: null, allowedModels: ["assistant-small", "summarizer-v2"], allowedTools: [] },
+    { folderId: "f-hrx", vaultId: "v1", path: "HRX", ownerGroupId: null, allowedModels: null, allowedTools: null },
+    { folderId: "f-v2", vaultId: "v2", path: "HR/Payroll", ownerGroupId: null, allowedModels: null, allowedTools: null },
+  ];
+
+  it("finds the managed spaces above one, nearest first, in its own vault only", () => {
+    expect(managedAncestors(nested[2], nested).map((m) => m.folderId)).toEqual(["f-pay", "f-hr"]);
+    expect(managedAncestors(nested[3], nested)).toEqual([]);
+    expect(managedAncestors(nested[4], nested)).toEqual([]);
+  });
+
+  it("lets through only what every space on the chain allows", () => {
+    // Payroll follows the allowlist, but HR above it narrows it.
+    expect(chainAllowed(nested[1], nested, "models", allowlist)).toEqual({ kind: "names", names: ["assistant-large", "assistant-small"], followsAllowlist: false });
+    expect(chainAllowed(nested[2], nested, "models", allowlist)).toEqual({ kind: "names", names: ["assistant-small"], followsAllowlist: false });
+    expect(chainAllowed(nested[2], nested, "tools", allowlist)).toEqual({ kind: "none", followsAllowlist: false });
+    expect(chainAllowed(nested[3], nested, "models", allowlist)).toEqual({ kind: "names", names: ["assistant-large", "assistant-small", "summarizer-v2"], followsAllowlist: true });
+  });
+
+  it("names the outer space that refuses a name, so the drawer can grey it out", () => {
+    // HR allows two models and Payroll follows the allowlist: only summarizer-v2 is refused above Old.
+    expect([...blockedByAncestors(nested[2], nested, "models", allowlist)]).toEqual([["summarizer-v2", "HR"]]);
+    expect([...blockedByAncestors(nested[2], nested, "tools", allowlist)]).toEqual([["ticket-export", "HR"]]);
+    expect(blockedByAncestors(nested[0], nested, "models", allowlist).size).toBe(0);
+  });
+
+  it("says which space a row sits inside", () => {
+    const rows = managedRows(nested, groups, allowlist, trees);
+    expect(Object.fromEntries(rows.map((r) => [r.folderId, r.within]))).toEqual({
+      "f-hr": null,
+      "f-pay": "HR",
+      "f-old": "hr / Payroll",
+      "f-hrx": null,
+      "f-v2": null,
+    });
+  });
+});
+
 describe("the edit drawer", () => {
   it("offers departments first, then groups", () => {
     expect(ownerOptions(groups).map((o) => o.label)).toEqual(["No owning department", "HR", "Legal", "Leadership (group)"]);
@@ -103,11 +148,12 @@ describe("the edit drawer", () => {
     // A name no longer on the allowlist is dropped from the draft.
     expect(draftFor(managed[0], allowlist).models).toEqual(["assistant-large"]);
     expect(toggle(["b"], "a", true)).toEqual(["a", "b"]);
-    // With an empty allowlist there is nothing to follow: an empty list stays empty.
+    // With an empty allowlist nothing is narrowed: the space keeps following the
+    // allowlist (null), so a model added there later is allowed here too.
     expect(draftBody({ folderId: "f", ownerGroupId: "", models: [], tools: [] }, { models: [], tools: [] })).toEqual({
       ownerGroupId: null,
-      allowedModels: [],
-      allowedTools: [],
+      allowedModels: null,
+      allowedTools: null,
     });
   });
 

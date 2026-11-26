@@ -10,6 +10,7 @@ import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
 import type {
+  AgentGrantInfo,
   EgressAllowlist,
   EgressAuditEntry,
   MintedScimToken,
@@ -1502,6 +1503,15 @@ export class ApiClient {
       "DELETE",
       `/api/orgs/${encodeURIComponent(organizationId)}/service-identities/${encodeURIComponent(identityId)}`,
     );
+  }
+
+  /** Owner/admin: a service identity's agent Access grants, named. */
+  async listServiceIdentityGrants(organizationId: string, identityId: string): Promise<AgentGrantInfo[]> {
+    const { data } = await this.request<{ grants?: AgentGrantInfo[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/service-identities/${encodeURIComponent(identityId)}/grants`,
+    );
+    return Array.isArray(data?.grants) ? data.grants : [];
   }
 
   /** Owner/admin: an identity's tokens (metadata only). */

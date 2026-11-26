@@ -3,7 +3,7 @@
 
 import type { ApiClient, Member } from "../lib/api";
 import type { AskStatus } from "../lib/askTypes";
-import type { EgressAllowlist, EgressAuditEntry, ServiceIdentity, ServiceToken } from "../lib/egressTypes";
+import type { AgentGrantInfo, EgressAllowlist, EgressAuditEntry, ServiceIdentity, ServiceToken } from "../lib/egressTypes";
 import type { OrgGroup } from "../lib/featureTypes";
 import type { ManagedFolder } from "../lib/governanceTypes";
 import type { Participant } from "../lib/presence/participants";
@@ -17,6 +17,8 @@ export interface EgressContext {
   audit: EgressAuditEntry[];
   identities: ServiceIdentity[];
   tokens: Map<string, ServiceToken[]>;
+  /** Each live identity's agent Access grants (what "Can reach" adds to its group and folders). */
+  grants: Map<string, AgentGrantInfo[]>;
   ask: AskStatus | null;
   members: Member[];
   participants: Participant[];
@@ -45,10 +47,15 @@ export async function loadEgressContext(api: ApiClient, orgId: string, vaultIds:
     ),
   ]);
   const tokens = new Map<string, ServiceToken[]>();
+  const grants = new Map<string, AgentGrantInfo[]>();
   await Promise.all(
     identities
       .filter((i) => !i.revokedAt)
-      .map(async (i) => tokens.set(i.id, await api.listServiceTokens(orgId, i.id).catch(() => [] as ServiceToken[]))),
+      .map(async (i) => {
+        const [t, g] = await Promise.all([api.listServiceTokens(orgId, i.id).catch(() => [] as ServiceToken[]), api.listServiceIdentityGrants(orgId, i.id)]);
+        tokens.set(i.id, t);
+        grants.set(i.id, g);
+      }),
   );
-  return { managed, groups, allowlist, trees, audit, identities, tokens, ask, members, participants };
+  return { managed, groups, allowlist, trees, audit, identities, tokens, grants, ask, members, participants };
 }

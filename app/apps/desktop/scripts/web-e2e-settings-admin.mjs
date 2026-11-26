@@ -387,6 +387,18 @@ try {
     );
   }
   check("the row now says AI can't read it", await hrRow.getByText("None — AI can't read this folder").isVisible());
+  // Stop managing asks first, and Keep managing leaves the space as it was.
+  await hrRow.getByRole("button", { name: "Edit HR" }).click();
+  await drawer.waitFor({ timeout: 5000 });
+  await drawer.getByRole("button", { name: "Stop managing" }).click();
+  check("Stop managing asks first", await drawer.getByText("unapproved AI will be allowed here again").isVisible());
+  await drawer.getByRole("button", { name: "Keep managing" }).click();
+  await drawer.getByRole("button", { name: "Cancel" }).click();
+  await drawer.waitFor({ state: "detached", timeout: 5000 });
+  {
+    const { rows } = await db.query(`SELECT count(*)::int AS n FROM managed_folders WHERE folder_id = $1`, [hr[0].id]);
+    check("…and Keep managing kept it", rows[0].n === 1);
+  }
   await page.screenshot({ path: join(SHOTS, "managed-1280.png"), fullPage: true });
 
   // ── Egress allowlist ────────────────────────────────────────────────────
@@ -395,14 +407,23 @@ try {
   await page.getByRole("heading", { name: "Egress allowlist", level: 1 }).waitFor({ timeout: 10000 });
   check("the model is listed", await page.locator(".web-admin-allow").getByText("assistant-large").isVisible());
   check("the refusal shows under Recent refusals", await page.getByRole("table", { name: "Recent refusals" }).getByText("Refused").isVisible());
+  // Another tab adds a model after this page loaded: this page's add must keep it.
+  await db.query(`INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', 'other-tab-model')`, [seed.orgId]);
   await page.getByRole("button", { name: "Add model or tool" }).click();
   await page.getByLabel("Model name").fill("summarizer-v2");
   await page.getByRole("button", { name: "Add model", exact: true }).click();
   await page.getByText("Saved · summarizer-v2 added").waitFor({ timeout: 10000 });
   {
     const { rows } = await db.query(`SELECT name FROM egress_allowlist WHERE org_id = $1 AND kind = 'model' ORDER BY name`, [seed.orgId]);
-    check("the add reached the server", JSON.stringify(rows.map((r) => r.name)) === '["assistant-large","summarizer-v2"]');
+    check(
+      "the add reached the server and kept another tab's model",
+      JSON.stringify(rows.map((r) => r.name)) === '["assistant-large","other-tab-model","summarizer-v2"]',
+      JSON.stringify(rows.map((r) => r.name)),
+    );
   }
+  check("the page shows the server's list, other tab included", await page.locator(".web-admin-allow").getByText("other-tab-model").isVisible());
+  await page.getByRole("button", { name: "Remove other-tab-model" }).click();
+  await page.getByText("Saved · other-tab-model removed").waitFor({ timeout: 10000 });
   await page.screenshot({ path: join(SHOTS, "egress-1280.png"), fullPage: true });
   await page.getByRole("button", { name: "Remove summarizer-v2" }).click();
   await page.getByText("Saved · summarizer-v2 removed").waitFor({ timeout: 10000 });
@@ -435,11 +456,27 @@ try {
     const { rows } = await db.query(`SELECT token_hash, model FROM service_tokens WHERE identity_id = $1`, [svc[0].id]);
     check("…the server keeps only its hash", rows.length === 1 && rows[0].token_hash !== svcPlain && rows[0].model === "assistant-large");
   }
-  await page.screenshot({ path: join(SHOTS, "service-token-1280.png"), fullPage: true });
+  // The token is live in this run, so it is masked in the picture.
+  await page.screenshot({ path: join(SHOTS, "service-token-1280.png"), fullPage: true, mask: [page.getByLabel("New token")] });
   await page.reload({ waitUntil: "load" });
   await page.getByRole("heading", { name: "Handbook bot · tokens" }).waitFor({ timeout: 10000 });
   check("…and is gone after a reload", !(await page.locator("body").innerText()).includes(svcPlain));
   check("the table shows the declared model", await page.locator(".web-admin-agents").getByText("assistant-large").isVisible());
+  // An agent grant given in a page's Access panel shows under Can reach too.
+  {
+    const { rows: part } = await db.query(`SELECT participant_id FROM service_identities WHERE id = $1`, [svc[0].id]);
+    const { rows: note } = await db.query(`SELECT id, rel_path FROM notes WHERE vault_id = $1 AND deleted_at IS NULL ORDER BY rel_path LIMIT 1`, [seed.vaultId]);
+    await db.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission)
+       VALUES ('s-agent-note', $1, 'file', $2, 'agent', $3, 'view')`,
+      [seed.orgId, note[0].id, part[0].participant_id],
+    );
+    await page.reload({ waitUntil: "load" });
+    await page.getByRole("heading", { name: "Handbook bot · tokens" }).waitFor({ timeout: 10000 });
+    const stem = note[0].rel_path.split("/").pop().replace(/\.md$/i, "");
+    const chip = page.locator(".web-admin-agents .web-admin-chip", { hasText: stem });
+    check("Can reach lists the note given in Access", (await chip.count()) === 1 && (await chip.getAttribute("title")) === "Given in Access · View", stem);
+  }
   await page.screenshot({ path: join(SHOTS, "service-1280.png"), fullPage: true });
   await page.locator(".web-admin-tokens").getByRole("button", { name: /^Revoke svc_/ }).click();
   await page.locator(".web-admin-tokens").getByRole("button", { name: "Yes, revoke" }).click();

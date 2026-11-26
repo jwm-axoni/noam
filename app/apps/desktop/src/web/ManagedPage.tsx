@@ -5,6 +5,7 @@ import { AdminTop, Drawer, Switch } from "./AdminBits";
 import { loadEgressContext, type EgressContext } from "./egressData";
 import {
   MANAGED_RULES,
+  blockedByAncestors,
   draftBody,
   draftFor,
   managedErrorText,
@@ -25,7 +26,9 @@ import { ICON } from "./WebChrome";
 // Vault settings → Managed spaces (picked option A: one page per item). The
 // rules every managed space follows, the table of managed folders, and an
 // edit drawer for one space (owning department, models and tools allowed
-// there, Stop managing). It changes where content may go, never who reads it.
+// there, Stop managing behind a confirm). A space inside another managed
+// space is narrowed by it too, so its row says so and the drawer greys out
+// what the outer space refuses. It changes where content may go, never who reads it.
 // Every decision is in `managedModel.ts`.
 
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; ctx: EgressContext };
@@ -64,6 +67,7 @@ export function ManagedPage({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [confirmStop, setConfirmStop] = useState(false);
   const vaultKey = vaultIds.join(",");
   const now = useMemo(() => Date.now(), [load]);
 
@@ -93,6 +97,7 @@ export function ManagedPage({
       await what();
       await reload();
       setDraft(null);
+      setConfirmStop(false);
       setAdding(null);
       setStatus(done);
     } catch (e) {
@@ -107,6 +112,12 @@ export function ManagedPage({
   if (!ctx || !used) return null;
   const refusals = refusalsThisWeek(ctx.audit, now);
   const open = draft ? ctx.managed.find((m) => m.folderId === draft.folderId) ?? null : null;
+  const blockedModels = open ? blockedByAncestors(open, ctx.managed, "models", ctx.allowlist) : new Map<string, string>();
+  const blockedTools = open ? blockedByAncestors(open, ctx.managed, "tools", ctx.allowlist) : new Map<string, string>();
+  const closeDrawer = () => {
+    setDraft(null);
+    setConfirmStop(false);
+  };
   const openRow = draft ? rows.find((r) => r.folderId === draft.folderId) ?? null : null;
   const owners = ownerOptions(ctx.groups);
   const ownerName = draft?.ownerGroupId ? (ctx.groups.find((g) => g.id === draft.ownerGroupId)?.name ?? null) : null;
@@ -203,6 +214,7 @@ export function ManagedPage({
                         <span className="web-admin-ic">{ICON.folderLock}</span>
                         <b className="web-admin-strong">{r.label}</b>
                       </span>
+                      {r.within && <div className="web-features-muted web-admin-sub">Inside {r.within}, which narrows it too</div>}
                     </td>
                     <td data-label="Owning department">
                       {r.owner ? (
@@ -230,6 +242,7 @@ export function ManagedPage({
                           const m = ctx.managed.find((x) => x.folderId === r.folderId);
                           if (m) {
                             setError(null);
+                            setConfirmStop(false);
                             setDraft(draftFor(m, ctx.allowlist));
                           }
                         }}
@@ -258,29 +271,43 @@ export function ManagedPage({
           title={openRow.label}
           icon={ICON.folderLock}
           badge={<span className="web-admin-pill is-amber">Managed</span>}
-          onClose={() => setDraft(null)}
+          onClose={closeDrawer}
           footer={
-            <>
-              <button
-                type="button"
-                className="web-btn web-admin-danger web-admin-foot-start"
-                disabled={busy}
-                onClick={() => void run(() => api.deleteManagedFolder(orgId, draft.folderId), `Saved · ${openRow.label} is no longer managed`)}
-              >
-                Stop managing
-              </button>
-              <button type="button" className="web-btn" disabled={busy} onClick={() => setDraft(null)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="web-btn primary-dark"
-                disabled={busy}
-                onClick={() => void run(() => api.putManagedFolder(orgId, draft.folderId, draftBody(draft, ctx.allowlist)), `Saved · ${openRow.label}`)}
-              >
-                {busy ? "Saving…" : "Save"}
-              </button>
-            </>
+            confirmStop ? (
+              <>
+                <span className="web-admin-stop-note" role="alert">
+                  Public links, sharing outside its department, exports and unapproved AI will be allowed here again.
+                </span>
+                <button type="button" className="web-btn" disabled={busy} onClick={() => setConfirmStop(false)}>
+                  Keep managing
+                </button>
+                <button
+                  type="button"
+                  className="web-btn web-admin-danger"
+                  disabled={busy}
+                  onClick={() => void run(() => api.deleteManagedFolder(orgId, draft.folderId), `Saved · ${openRow.label} is no longer managed`)}
+                >
+                  {busy ? "Saving…" : "Yes, stop managing"}
+                </button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="web-btn web-admin-danger web-admin-foot-start" disabled={busy} onClick={() => setConfirmStop(true)}>
+                  Stop managing
+                </button>
+                <button type="button" className="web-btn" disabled={busy} onClick={closeDrawer}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="web-btn primary-dark"
+                  disabled={busy}
+                  onClick={() => void run(() => api.putManagedFolder(orgId, draft.folderId, draftBody(draft, ctx.allowlist)), `Saved · ${openRow.label}`)}
+                >
+                  {busy ? "Saving…" : "Save"}
+                </button>
+              </>
+            )
           }
         >
           <label className="web-admin-label" htmlFor="managed-owner">
@@ -307,9 +334,14 @@ export function ManagedPage({
             <ul className="web-admin-switches">
               {ctx.allowlist.models.map((m) => (
                 <li key={m}>
-                  <Switch on={draft.models.includes(m)} label={`Allow ${m} here`} onChange={(on) => setDraft({ ...draft, models: toggle(draft.models, m, on) })} />
+                  <Switch
+                    on={draft.models.includes(m) && !blockedModels.has(m)}
+                    disabled={blockedModels.has(m)}
+                    label={`Allow ${m} here`}
+                    onChange={(on) => setDraft({ ...draft, models: toggle(draft.models, m, on) })}
+                  />
                   <code>{m}</code>
-                  <span className="web-features-muted">{usedByText(used.models.get(m))}</span>
+                  <span className="web-features-muted">{blockedModels.has(m) ? `Not allowed in ${blockedModels.get(m)}` : usedByText(used.models.get(m))}</span>
                 </li>
               ))}
             </ul>
@@ -323,9 +355,14 @@ export function ManagedPage({
             <ul className="web-admin-switches">
               {ctx.allowlist.tools.map((t) => (
                 <li key={t}>
-                  <Switch on={draft.tools.includes(t)} label={`Allow ${t} here`} onChange={(on) => setDraft({ ...draft, tools: toggle(draft.tools, t, on) })} />
+                  <Switch
+                    on={draft.tools.includes(t) && !blockedTools.has(t)}
+                    disabled={blockedTools.has(t)}
+                    label={`Allow ${t} here`}
+                    onChange={(on) => setDraft({ ...draft, tools: toggle(draft.tools, t, on) })}
+                  />
                   <code>{t}</code>
-                  <span className="web-features-muted">{usedByText(used.tools.get(t))}</span>
+                  <span className="web-features-muted">{blockedTools.has(t) ? `Not allowed in ${blockedTools.get(t)}` : usedByText(used.tools.get(t))}</span>
                 </li>
               ))}
             </ul>

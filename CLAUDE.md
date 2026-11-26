@@ -368,11 +368,16 @@ re-reads `team-access` and re-plans right before a save (`generalModel.ts rechec
 show the new confirm, and a 409 `group_overrides_present` is put in plain words. **Managed spaces**
 (`ManagedPage.tsx`): the rules, the managed folders table, Mark a folder as managed, and a drawer
 (portalled, `AdminBits.tsx Drawer`) for the owning department and the per-space model/tool switches
-(all on = `null`, "follow the allowlist"; a list only narrows it) through `PUT/DELETE …/managed-folders/:id`.
+(all on, or an empty allowlist, = `null`, "follow the allowlist"; a list only narrows it) through
+`PUT/DELETE …/managed-folders/:id` (Stop managing asks first). A space nested in another managed space shows
+what EVERY space on its chain allows (`managedModel.ts chainAllowed`, as `egress/policy.ts` checks them all),
+and the drawer greys out what an outer space refuses.
 **Service identities** (`ServicePage.tsx`): the agents table, New service identity, and the open
 identity's tokens; a minted `svc_` token's plaintext is held only in page state (`OnceToken`), never
-re-read. **Egress allowlist** (`EgressPage.tsx`, `?tab=log`): Models / Tools / Log, every change ONE full
-`PUT …/egress-allowlist`, used-by (the Ask's model, live service tokens) and Recent refusals from
+re-read. Can reach = its group, its scoped folders and its agent's Access-panel grants
+(`GET …/service-identities/:id/grants`). **Egress allowlist** (`EgressPage.tsx`, `?tab=log`): Models / Tools / Log, every change re-reads
+`GET …/egress-allowlist`, applies its one add/remove to that fresh list (`egressModel.ts applyDelta`) and
+sends ONE full `PUT` (which replaces the list, so a stale copy would undo another tab's change), used-by (the Ask's model, live service tokens) and Recent refusals from
 `…/egress-audit`. The three load through one `egressData.ts loadEgressContext`. **Billing**
 (`BillingPage.tsx`): `/api/billing/config` `enabled: false` shows "not set up" and nothing else; otherwise
 plan, members, next invoice, the provider's portal (card and invoices live there), checkout, cancel at
@@ -769,8 +774,9 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   and doc, kind service/agent_token/user_token/oauth). Admin routes under `/api/orgs/:orgId/`:
   `managed-folders[/:folderId]` (GET/PUT/DELETE), `egress-allowlist` (GET/PUT replaces), `egress-audit`,
   `service-identities[/:id]` (GET/POST/PATCH/DELETE = revoke identity + tokens + participant),
-  `service-identities/:id/tokens[/:tokenId]` (GET/POST/DELETE). Proofs:
-  `tests/managed-spaces-egress.test.ts`, `tests/service-identities.test.ts`,
+  `service-identities/:id/tokens[/:tokenId]` (GET/POST/DELETE), `service-identities/:id/grants` (GET: its
+  agent's Access grants over `loadAgentGrants`, each named only inside this org; `[]` once revoked). Proofs:
+  `tests/managed-spaces-egress.test.ts`, `tests/service-identities.test.ts`, `tests/service-identity-grants.test.ts`,
   `tests/managed-spaces-egress-gaps.test.ts`.
 - `registry/participants.ts` + `http/routes/participants.ts` — the **participant registry** (migration 027,
   spec `docs/specs/07-participants-and-presence.md`): one row per human or agent per organization,

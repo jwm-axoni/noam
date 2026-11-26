@@ -66,7 +66,7 @@ export function ServicePage({ api, orgId, vaultIds }: { api: ApiClient; orgId: s
 
   const ctx = load.status === "ready" ? load.ctx : null;
   const folderPaths = useMemo(() => new Map((ctx?.trees ?? []).flatMap((t) => t.folders.map((f) => [f.id, f.path] as const))), [ctx]);
-  const rows = useMemo(() => (ctx ? identityRows(ctx.identities, ctx.tokens, ctx.groups, folderPaths, now) : []), [ctx, folderPaths, now]);
+  const rows = useMemo(() => (ctx ? identityRows(ctx.identities, ctx.tokens, ctx.groups, folderPaths, now, ctx.grants) : []), [ctx, folderPaths, now]);
   const colors = useMemo(() => new Map((ctx?.participants ?? []).map((p) => [p.id, p.color])), [ctx]);
   const selected = pickIdentity(rows, openId);
   const row = rows.find((r) => r.id === selected) ?? null;
@@ -288,9 +288,10 @@ export function ServicePage({ api, orgId, vaultIds }: { api: ApiClient; orgId: s
                     <td data-label="Can reach">
                       <span className="web-admin-chips">
                         {r.reach.map((c) => (
-                          <span key={c.key} className="web-admin-chip">
-                            {c.kind === "group" ? ICON.users : ICON.folder}
+                          <span key={c.key} className="web-admin-chip" title={c.access}>
+                            {c.kind === "group" ? ICON.users : c.kind === "note" ? ICON.file : c.kind === "vault" ? ICON.globe : ICON.folder}
                             {c.label}
+                            {c.access && <span className="web-sr-only"> ({c.access})</span>}
                           </span>
                         ))}
                         {r.reach.length === 0 && <span className="web-features-muted">Nothing yet</span>}
@@ -469,7 +470,7 @@ export function ServicePage({ api, orgId, vaultIds }: { api: ApiClient; orgId: s
         )}
         <p className="web-admin-row web-features-muted">
           <span className="web-admin-ic">{ICON.info}</span>
-          An agent never reaches anyone's My notes, and a token whose model isn't approved can't touch managed spaces.
+          Can reach includes what an agent is given in a page's Access panel. An agent never reaches anyone's My notes, and a token whose model isn't approved can't touch managed spaces.
         </p>
       </div>
     </div>

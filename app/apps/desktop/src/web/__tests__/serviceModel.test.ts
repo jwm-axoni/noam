@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { ServiceIdentity, ServiceToken } from "../../lib/egressTypes";
 import type { OrgGroup } from "../../lib/featureTypes";
 import {
+  grantChip,
   identityRows,
   mintError,
   mintedNotice,
@@ -79,6 +80,32 @@ describe("identityRows", () => {
   it("names a group that is gone", () => {
     const [r] = identityRows([ident({ groupId: "gx" })], new Map(), groups, new Map(), NOW);
     expect(r.reach[0].label).toBe("A removed group");
+  });
+});
+
+describe("what Access gives an agent", () => {
+  it("draws each agent grant as a chip, saying where it came from", () => {
+    expect(grantChip({ resourceType: "file", resourceId: "n1", permission: "view", name: "HR/Handbook.md" })).toMatchObject({ kind: "note", label: "Handbook", access: "Given in Access · View" });
+    expect(grantChip({ resourceType: "folder", resourceId: "f1", permission: "edit", name: "HR/Policies" })).toMatchObject({ kind: "folder", label: "HR / Policies", access: "Given in Access · Edit" });
+    expect(grantChip({ resourceType: "vault", resourceId: "o", permission: "view", name: "Sample Co" })).toMatchObject({ kind: "vault", label: "Whole vault" });
+    expect(grantChip({ resourceType: "file", resourceId: "nx", permission: "view", name: null }).label).toBe("A removed note");
+    expect(grantChip({ resourceType: "folder", resourceId: "fx", permission: "view", name: null }).label).toBe("A removed folder");
+  });
+
+  it("adds them after the group and folders an identity is scoped to", () => {
+    const [r] = identityRows(
+      [ident({ groupId: "g1", folderIds: ["f1"] })],
+      new Map(),
+      groups,
+      new Map([["f1", "HR/Policies"]]),
+      NOW,
+      new Map([["si1", [{ resourceType: "file" as const, resourceId: "n1", permission: "view" as const, name: "HR/Handbook.md" }]]]),
+    );
+    expect(r.reach.map((c) => [c.kind, c.label])).toEqual([
+      ["group", "People team"],
+      ["folder", "HR / Policies"],
+      ["note", "Handbook"],
+    ]);
   });
 });
 

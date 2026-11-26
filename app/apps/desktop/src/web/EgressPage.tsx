@@ -6,11 +6,12 @@ import { loadEgressContext, type EgressContext } from "./egressData";
 import {
   addName,
   allowRows,
+  applyDelta,
   auditRows,
   egressErrorText,
   recentRefusals,
-  removeName,
   removeWarning,
+  type AllowDelta,
   type AllowRow,
   type AuditNames,
   type AuditRow,
@@ -22,8 +23,10 @@ import { ICON } from "./WebChrome";
 // Vault settings → Egress allowlist (picked option A: one page per item). The
 // models and tools managed content may reach (default deny), each with who
 // declares it and which managed spaces let it through, plus the egress log.
-// Every change is ONE full `PUT …/egress-allowlist`. Every decision is in
-// `egressModel.ts`.
+// Every change is ONE full `PUT …/egress-allowlist`, built by applying the
+// single add or remove to a list re-read just before it (the PUT replaces the
+// whole list, so building it from this tab's copy would undo another tab's
+// change). Every decision is in `egressModel.ts`.
 
 type Load = { status: "loading" } | { status: "error"; message: string } | { status: "ready"; ctx: EgressContext };
 
@@ -108,12 +111,19 @@ export function EgressPage({
     };
   }, [ctx]);
 
-  const save = async (next: EgressAllowlist, done: string) => {
+  const save = async (delta: AllowDelta, done: string) => {
     if (!ctx || busy) return;
     setBusy(true);
     setError(null);
     try {
-      const stored = await api.putEgressAllowlist(orgId, next);
+      const fresh = await api.getEgressAllowlist(orgId);
+      const r = applyDelta(fresh, delta);
+      if (!r.ok) {
+        setLoad({ status: "ready", ctx: { ...ctx, allowlist: fresh } });
+        setError(r.error);
+        return;
+      }
+      const stored: EgressAllowlist = r.changed === false ? fresh : await api.putEgressAllowlist(orgId, r.next);
       setLoad({ status: "ready", ctx: { ...ctx, allowlist: stored } });
       setAdding(null);
       setConfirm(null);
@@ -136,9 +146,9 @@ export function EgressPage({
     if (adding === null) return;
     const r = addName(ctx.allowlist, kind, adding);
     if (!r.ok) return setError(r.error);
-    void save(r.next, `Saved · ${r.name} added`);
+    void save({ op: "add", kind, name: r.name }, `Saved · ${r.name} added`);
   };
-  const remove = (row: AllowRow) => void save(removeName(ctx.allowlist, kind, row.name), `Saved · ${row.name} removed`);
+  const remove = (row: AllowRow) => void save({ op: "remove", kind, name: row.name }, `Saved · ${row.name} removed`);
 
   return (
     <div className="web-features web-admin">

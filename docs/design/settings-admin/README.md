@@ -37,7 +37,7 @@ drives the same pages on its own seed.
 | Groups & departments | [built-groups-1280.png](built-groups-1280.png) |
 | Phone, Groups | [built-groups-390.png](built-groups-390.png) (open group), [built-groups-list-390.png](built-groups-list-390.png) (the list before it) |
 | Groups, Sync tokens | [built-groups-synctokens-1280.png](built-groups-synctokens-1280.png) |
-| Managed spaces | [built-managed-1280.png](built-managed-1280.png), [built-managed-drawer-1280.png](built-managed-drawer-1280.png), [built-managed-390.png](built-managed-390.png) |
+| Managed spaces | [built-managed-1280.png](built-managed-1280.png), [built-managed-drawer-1280.png](built-managed-drawer-1280.png), [built-managed-stop-1280.png](built-managed-stop-1280.png) (Stop managing asks first), [built-managed-390.png](built-managed-390.png) |
 | Service identities | [built-service-1280.png](built-service-1280.png), [built-service-token-1280.png](built-service-token-1280.png) (a token just minted, its value redacted in the image), [built-service-390.png](built-service-390.png) |
 | Egress allowlist | [built-egress-1280.png](built-egress-1280.png), [built-egress-log-1280.png](built-egress-log-1280.png), [built-egress-390.png](built-egress-390.png) |
 | Billing | [built-billing-1280.png](built-billing-1280.png), [built-billing-390.png](built-billing-390.png): the preview server has no payment provider, so this is the plain "not set up" state; the paid and free states are covered by `billingModel.test.ts` |
@@ -118,13 +118,13 @@ server endpoint backs it yet. No page shows made-up data.
 |---|---|
 | Breadcrumb, "Mark a folder as managed", title, lede | built: the button opens a folder picker and `PUT …/managed-folders/:folderId` with every list following the allowlist |
 | Rules card: No public links, Shared only with its department, Export by owners/admins, AI only through approved models | built (text; the server enforces them) |
-| Table: folder, owning department chip, notes, models allowed, tools allowed | built (`GET …/managed-folders`, notes counted from `access-tree`) |
+| Table: folder, owning department chip, notes, models allowed, tools allowed | built (`GET …/managed-folders`, notes counted from `access-tree`). A space inside another managed space shows what EVERY space on its chain allows (the server needs them all) and says "Inside <space>" |
 | "None — AI can't read this folder" | built |
 | Row "⋯" | built as an Edit button (the only row action is the drawer) |
 | Drawer: Managed pill, owning department picker and its note | built (a native select, so no colour dot inside it) |
-| Models / tools allowed here: one switch per allowlist name, who uses it | built ("Used by" = the web Ask's configured model and live service tokens); all on is saved as "follow the allowlist" |
+| Models / tools allowed here: one switch per allowlist name, who uses it | built ("Used by" = the web Ask's configured model and live service tokens); all on, or an empty allowlist, is saved as "follow the allowlist" (null); a name an outer managed space refuses is greyed out with "Not allowed in <space>" |
 | "Only models already on the egress allowlist are listed." | built |
-| Stop managing, Cancel, Save | built (`DELETE` / `PUT …/managed-folders/:folderId`) |
+| Stop managing, Cancel, Save | built (`DELETE` / `PUT …/managed-folders/:folderId`); Stop managing asks first, saying what will be allowed again |
 | Footer: "A space can only narrow…", refusals this week, View log | built (View log opens the Egress allowlist's Log tab) |
 
 ### Service identities (PR 2)
@@ -134,7 +134,7 @@ server endpoint backs it yet. No page shows made-up data.
 | Breadcrumb, New service identity, title, lede | built: name, at most View/Edit, a group to act as, folders (`POST …/service-identities`) |
 | Agents table: badge, name, model and tool chips, can reach, at most, tokens, last used | built (`GET …/service-identities` + each identity's tokens) |
 | Description line under the name ("Answers questions in the help desk") | deferred: no field stores one |
-| Can reach: a note chip ("Handbook") | deferred: an identity reaches folders and a group's grants, never single notes |
+| Can reach: a note chip ("Handbook") | built: Can reach lists the group, the scoped folders AND what the identity's agent is given in a page's Access panel (`GET …/service-identities/:id/grants`, over `loadAgentGrants`: a note, a folder or the whole vault, with "Given in Access · View/Edit" as its tooltip) |
 | "<name> · tokens" card, Create token, Revoke identity | built (`POST …/tokens` with model and optional tool; `DELETE …/service-identities/:id`, with a confirm) |
 | Token created, shown once, Copy, declared model | built: the plaintext lives only in page state, gone on reload (the e2e checks it) |
 | Token table: prefix, model, tool, created, last used, Revoke | built (`DELETE …/tokens/:tokenId`, with a confirm) |
@@ -144,12 +144,13 @@ server endpoint backs it yet. No page shows made-up data.
 
 | Element | State |
 |---|---|
-| Breadcrumb, Add model or tool, title, lede | built: each add or remove is ONE full `PUT …/egress-allowlist` |
+| Breadcrumb, Add model or tool, title, lede | built: each add or remove re-reads `GET …/egress-allowlist`, applies that one change to the fresh list (`applyDelta`) and sends ONE full `PUT`, then shows the server's answer, so a change made in another tab is kept |
 | Models N / Tools N / Log N tabs | built |
-| Table: name, used by (Ask, agents), managed spaces that allow it, Remove | built; Remove asks first when something uses the name |
+| Table: name, used by (Ask, agents), managed spaces that allow it, Remove | built; Remove asks first when something uses the name; a nested space counts only when every managed space above it allows the name too |
+| Used by: "Weekly digest factory" | deferred: no factory sends content to a model yet. The only shipped factory generator, `builtin:assemble`, declares `model: null`, so no factory can appear under a model's Used by |
 | "Added: <name> · <date>" | deferred: the PUT replaces the whole list, so each row's stored date and author reset on every save |
 | Info banner linking to Managed spaces | built |
-| Recent refusals: when, Refused pill, what and where, who and why | built (`GET …/egress-audit`, the newest five refusals) |
+| Recent refusals: when, Refused pill, what and where, who and why | built (`GET …/egress-audit`, the newest five refusals, sorted by time) |
 | Log tab | built (every audit row, allowed and refused) |
 
 ### Billing (PR 2)

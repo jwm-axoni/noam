@@ -17,11 +17,12 @@ import {
   updateServiceIdentity,
 } from "../../mcp/service-tokens.js";
 import type { LiveConnection } from "../../sync/hocuspocus.js";
+import { loadAgentGrants } from "../../permissions/agent-grants.js";
 
 /**
  * Owner/admin routes for managed spaces, the egress allowlist, the egress
- * audit, service identities and the org activity view (S3c). Server only; no
- * UI reads them yet.
+ * audit, service identities and the org activity view (S3c). The web's Vault
+ * settings pages (Managed spaces, Service identities, Egress allowlist) read them.
  *
  *   GET    /orgs/:orgId/managed-folders
  *   PUT    /orgs/:orgId/managed-folders/:folderId   {ownerGroupId?, allowedModels?, allowedTools?}
@@ -33,6 +34,7 @@ import type { LiveConnection } from "../../sync/hocuspocus.js";
  *   POST   /orgs/:orgId/service-identities           {name, maxPermission, groupId?, folderIds?}
  *   PATCH  /orgs/:orgId/service-identities/:id       {maxPermission?, groupId?, folderIds?}
  *   DELETE /orgs/:orgId/service-identities/:id       (revoke: identity, tokens, participant)
+ *   GET    /orgs/:orgId/service-identities/:id/grants (its agent's Access grants, named)
  *   GET    /orgs/:orgId/service-identities/:id/tokens
  *   POST   /orgs/:orgId/service-identities/:id/tokens {model, tool?, name?} → plaintext once
  *   DELETE /orgs/:orgId/service-identities/:id/tokens/:tokenId
@@ -245,6 +247,45 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     deps.disconnectParticipant?.(row.participantId);
     deps.onParticipantGone?.(gate.orgId, row.participantId);
     return c.json(row);
+  });
+
+  // What a service identity reaches through its agent participant's Access
+  // grants (migration 041), on top of its group and scope folders. Each grant
+  // is named for the admin: a folder or note by its vault path, the vault by
+  // the org's name; a target that is gone (or outside this org) has no name.
+  app.get("/orgs/:orgId/service-identities/:id/grants", async (c) => {
+    const gate = await adminGate(c);
+    if (gate instanceof Response) return gate;
+    const identity = await findServiceIdentity(gate.orgId, c.req.param("id"));
+    if (!identity) return c.json({ error: "not_found" }, 404);
+    const grants = identity.revokedAt ? [] : await loadAgentGrants(identity.participantId);
+    const ids = (t: string) => grants.filter((g) => g.resourceType === t).map((g) => g.resourceId);
+    const [folders, notes, files, org] = await Promise.all([
+      pool.query<{ id: string; path: string }>(
+        `SELECT f.id, f.path FROM folders f JOIN vaults v ON v.id = f.vault_id
+          WHERE v.organization_id = $1 AND f.id = ANY($2::text[])`,
+        [gate.orgId, ids("folder")],
+      ),
+      pool.query<{ id: string; path: string }>(
+        `SELECT n.id, n.rel_path AS path FROM notes n JOIN vaults v ON v.id = n.vault_id
+          WHERE v.organization_id = $1 AND n.id = ANY($2::text[]) AND n.deleted_at IS NULL`,
+        [gate.orgId, ids("file")],
+      ),
+      pool.query<{ id: string; path: string }>(
+        `SELECT f.id, f.path FROM files f JOIN vaults v ON v.id = f.vault_id
+          WHERE v.organization_id = $1 AND f.id = ANY($2::text[])`,
+        [gate.orgId, ids("file")],
+      ),
+      pool.query<{ name: string }>(`SELECT name FROM organization WHERE id = $1`, [gate.orgId]),
+    ]);
+    const names = new Map<string, string>();
+    for (const r of [...folders.rows, ...files.rows, ...notes.rows]) names.set(r.id, r.path);
+    return c.json({
+      grants: grants.map((g) => ({
+        ...g,
+        name: g.resourceType === "vault" ? (g.resourceId === gate.orgId ? (org.rows[0]?.name ?? null) : null) : (names.get(g.resourceId) ?? null),
+      })),
+    });
   });
 
   app.get("/orgs/:orgId/service-identities/:id/tokens", async (c) => {

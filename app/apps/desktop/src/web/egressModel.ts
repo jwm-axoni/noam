@@ -8,7 +8,7 @@
 
 import type { EgressAllowlist, EgressAuditEntry } from "../lib/egressTypes";
 import type { ManagedFolder } from "../lib/governanceTypes";
-import { displayPath, type UsedBy, type UsedByLabel } from "./managedModel";
+import { chainAllowed, displayPath, type UsedBy, type UsedByLabel } from "./managedModel";
 
 export type EgressTab = "models" | "tools" | "log";
 
@@ -23,7 +23,7 @@ export const LIST_MAX = 100;
 export interface AllowRow {
   name: string;
   usedBy: UsedByLabel[];
-  /** Managed spaces whose own list lets this name through (a space with no list follows the allowlist). */
+  /** Managed spaces that let this name through: their own list AND every managed ancestor's. */
   spaces: string[];
 }
 
@@ -37,8 +37,8 @@ export function allowRows(kind: "model" | "tool", list: EgressAllowlist, managed
       usedBy: usedMap.get(name) ?? [],
       spaces: managed
         .filter((m) => {
-          const own = kind === "model" ? m.allowedModels : m.allowedTools;
-          return own === null || own === undefined || own.includes(name);
+          const a = chainAllowed(m, managed, kind === "model" ? "models" : "tools", list);
+          return a.kind === "names" && a.names.includes(name);
         })
         .map((m) => displayPath(m.path))
         .sort((a, b) => a.localeCompare(b)),
@@ -59,6 +59,26 @@ export function addName(list: EgressAllowlist, kind: "model" | "tool", raw: stri
   if (current.length >= LIST_MAX) return { ok: false, error: `The list holds at most ${LIST_MAX} ${word}s.` };
   const added = [...current, name].sort((a, b) => a.localeCompare(b));
   return { ok: true, name, next: kind === "model" ? { ...list, models: added } : { ...list, tools: added } };
+}
+
+/** One change the page makes to the allowlist. */
+export type AllowDelta = { op: "add" | "remove"; kind: "model" | "tool"; name: string };
+
+/**
+ * Apply ONE change to the list as the server holds it NOW. The PUT replaces
+ * the whole list, so the page re-reads it right before saving and sends this,
+ * never its own (possibly stale) copy: a name another admin or tab added or
+ * removed meanwhile is kept as they left it. Adding a name that is already
+ * there, or removing one that is gone, is a no-op (`changed: false`).
+ */
+export function applyDelta(fresh: EgressAllowlist, delta: AllowDelta): AddResult & { changed?: boolean } {
+  const current = delta.kind === "model" ? fresh.models : fresh.tools;
+  if (delta.op === "remove") {
+    return { ok: true, name: delta.name, next: removeName(fresh, delta.kind, delta.name), changed: current.includes(delta.name) };
+  }
+  if (current.includes(delta.name.trim())) return { ok: true, name: delta.name.trim(), next: fresh, changed: false };
+  const r = addName(fresh, delta.kind, delta.name);
+  return r.ok ? { ...r, changed: true } : r;
 }
 
 export function removeName(list: EgressAllowlist, kind: "model" | "tool", name: string): EgressAllowlist {
@@ -164,13 +184,17 @@ export function auditRow(e: EgressAuditEntry, names: AuditNames, now: number): A
   return { ...base, lead: "", code: null, middle: "", why };
 }
 
+/** Newest first by time (the route orders by row id, which a backdated row does not follow). */
 export function auditRows(entries: readonly EgressAuditEntry[], names: AuditNames, now: number): AuditRow[] {
-  return entries.map((e) => auditRow(e, names, now));
+  return [...entries].sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).map((e) => auditRow(e, names, now));
 }
 
 /** The newest refusals for the page's "Recent refusals" card. */
 export function recentRefusals(entries: readonly EgressAuditEntry[], max = 5): EgressAuditEntry[] {
-  return entries.filter((e) => e.outcome === "refused").slice(0, max);
+  return entries
+    .filter((e) => e.outcome === "refused")
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
+    .slice(0, max);
 }
 
 export function egressErrorText(error: unknown): string {
