@@ -255,6 +255,24 @@ try {
   await page.getByRole("button", { name: "Save position" }).click();
   const moved = await waitForText(page, week, (t) => /noam_cover_y: \d+/.test(t), "Save position writes noam_cover_y");
   check("…the position the drag showed", moved.includes(`noam_cover_y: ${dragged.split(" ")[1].slice(0, -1)}`));
+  // Keyboard: a click on the image focuses it, the arrows move it, and Enter on
+  // Cancel cancels (it must not reach the frame's Enter = save).
+  await banner.hover();
+  await page.getByRole("button", { name: "Reposition" }).click();
+  await page.mouse.move(box.x + box.width / 2, box.y + 60);
+  await page.mouse.down();
+  await page.mouse.up();
+  check("a click on the image while repositioning focuses it", await banner.evaluate((el) => document.activeElement === el));
+  const keyFrom = await page.locator(".web-cover img").evaluate((el) => el.style.objectPosition);
+  // The drag left it near the top (0%), so move it the other way.
+  await page.keyboard.press("ArrowUp");
+  const keyTo = await page.locator(".web-cover img").evaluate((el) => el.style.objectPosition);
+  check("…and the arrow keys move it", keyFrom !== keyTo, `${keyFrom} -> ${keyTo}`);
+  await page.getByRole("button", { name: "Cancel" }).focus();
+  await page.keyboard.press("Enter");
+  await page.getByText("Drag the image to reposition").waitFor({ state: "detached" });
+  await page.waitForTimeout(700);
+  check("Enter on Cancel cancels: the saved position is unchanged", (await serverText(page, week)).includes(`noam_cover_y: ${dragged.split(" ")[1].slice(0, -1)}`));
 
   // ── Upload and Link ─────────────────────────────────────────────────────────
   await banner.hover();

@@ -210,7 +210,8 @@ export function PageCover({
         onPointerDown={startDrag}
         tabIndex={moving !== null ? 0 : undefined}
         onKeyDown={(e) => {
-          if (moving === null) return;
+          // Only the frame's own keys: Enter on Cancel / Save position must press that button.
+          if (moving === null || e.target !== e.currentTarget) return;
           if (e.key === "ArrowUp" || e.key === "ArrowDown") {
             e.preventDefault();
             setMoving(dragPosition(moving, e.key === "ArrowDown" ? 40 : -40, 400));
