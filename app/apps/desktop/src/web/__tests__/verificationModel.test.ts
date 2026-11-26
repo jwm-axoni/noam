@@ -87,6 +87,14 @@ describe("inheritedVerifiersText", () => {
     expect(inheritedVerifiersText(noName)).toBe("A group checks it, plus vault owners and admins.");
     expect(inheritedVerifiersText(folderRule({ kind: "group", groupId: "g1", name: null }))).toBe("Vault owners and admins check it.");
   });
+  it("a page rule with no verifiers still names the folder's reviewer underneath", () => {
+    const page = { mode: "recurring" as const, reviewIntervalDays: 30, verifiers: [], adminSet: false, updatedBy: null, updatedAt: "" };
+    const v = withEffective(
+      { source: "page", mode: "recurring", verifiers: [], reviewer: { kind: "group", groupId: "g1", name: "Legal" } },
+      { typeRule: null, pageRule: page },
+    );
+    expect(inheritedVerifiersText(v)).toBe("Legal checks it, plus vault owners and admins.");
+  });
 });
 
 describe("intervals", () => {

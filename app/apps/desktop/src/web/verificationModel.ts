@@ -186,7 +186,9 @@ export function inheritedVerifiersText(
   const owner = "The note's owner checks it, plus vault owners and admins.";
   const admins = "Vault owners and admins check it.";
   if (view.typeRule) return owner;
-  const r = view.effective?.source === "page" ? null : view.effective?.reviewer;
+  // A page rule with no named verifiers keeps the folder or vault reviewer underneath (the sweep
+  // stores it); only a "verifiers" reviewer names nobody this line can use.
+  const r = view.effective?.reviewer;
   if (r?.kind === "admins") return admins;
   if (r?.kind === "group") {
     if (r.name === null) return admins;
