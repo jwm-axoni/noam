@@ -335,7 +335,7 @@ A Home nobody has set up still shows a welcome banner (with "Set up Home" for ow
 demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
 five teams with folder grants (one view-only), backdated edits and approvals plus a governance policy
-and a real `sweepOrg`, two factories, two agents, two connected sources and the owner's My notes, so
+and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources and the owner's My notes, so
 every web screen has data on the preview. Bulk notes are spread over the past two months so What's
 new leads with that recent work.
 Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).

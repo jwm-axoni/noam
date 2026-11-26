@@ -41,6 +41,7 @@ import {
   type PlannedNote,
 } from "./content.js";
 import { seedShowcase } from "./showcase.js";
+import { seedFactoryRuns } from "./factoryShowcase.js";
 
 const RESET = process.argv.includes("--reset") || process.env.DEMO_RESET === "1";
 /** --quick: seed a tiny 10-note / 2-folder vault for fast iteration. */
@@ -302,6 +303,12 @@ async function main(): Promise<void> {
   // overdue / stale / due states the Needs review inbox shows.
   console.log(`🧹  Sweeping freshness…`);
   await sweepOrg(orgId);
+
+  // Recipes and a few requests through the real worker and review, so the
+  // Factory review page has drafts to review and a Done list.
+  console.log(`🏭  Running the demo factories…`);
+  const runs = await seedFactoryRuns({ vaultId, ownerId, docIdByPath });
+  console.log(`     ${runs.drafts} drafts, ${runs.reviewed} reviewed`);
 
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   console.log(`\n✅  Done in ${secs}s — ${allNotes.length} notes, ${folderPaths.length} folders.\n`);
