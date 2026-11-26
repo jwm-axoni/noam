@@ -58,13 +58,16 @@ const bad = (message: string, code = "invalid_field"): never => {
   throw new HelperValidationError(message, code);
 };
 
-/** C0 controls (tab and newline are allowed only where `multiline`) and DEL. */
-const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/;
-const CONTROL_ONE_LINE = /[\u0000-\u001f\u007f]/;
-/** Bidi embeddings, overrides and isolates, plus the implicit marks. */
-const BIDI = /[‎‏‪-‮⁦-⁩]/;
-/** Zero-width spaces/joiners and the BOM: invisible in a one-line name. */
-const ZERO_WIDTH = /[​-‍⁠﻿]/;
+/** C0 controls (tab and newline are allowed only where `multiline`), DEL and the C1 controls. */
+const CONTROL = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+const CONTROL_ONE_LINE = /[\u0000-\u001f\u007f-\u009f]/;
+/**
+ * Bidi controls: the Arabic letter mark (U+061C), the implicit marks
+ * (U+200E/F), embeddings and overrides (U+202A-E) and isolates (U+2066-9).
+ */
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
+/** Zero-width spaces/joiners (U+200B-D), the word joiner (U+2060) and the BOM (U+FEFF): invisible in a one-line name. */
+const ZERO_WIDTH = /[\u200b-\u200d\u2060\ufeff]/;
 
 const KNOWN = ["name", "color", "accessory", "tone", "customInstructions", "instructionsDocId"];
 /** Fields a client may send back verbatim from a GET; dropped, never trusted. */

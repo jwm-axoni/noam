@@ -22,15 +22,19 @@ import {
   HELPER_TONES,
   HELPER_WINDOW_TITLE,
   accessoryLabel,
+  canSaveHelper,
   closeDecision,
   customSource,
   cycleAccessory,
   draftError,
+  draftOnLoad,
+  helperLoadNotice,
   instructionsPageLabel,
   isDirty,
   mascotVars,
   pageCandidates,
   resetDraft,
+  type HelperLoadStatus,
   type HelperPageCandidate,
   type HelperPrefs,
 } from "./helperModel";
@@ -38,6 +42,52 @@ import type { HelperPrefsResponse } from "../lib/askTypes";
 import type { WebTreeNote } from "./tree";
 
 type SetDraft = (update: (d: HelperPrefs) => HelperPrefs) => void;
+
+/**
+ * The draft both surfaces edit. It starts from the saved copy, and each time
+ * that copy changes (the first load, a retry, a save made elsewhere) an
+ * untouched draft follows it (`draftOnLoad`), so a surface opened before the
+ * load answered never sits on the defaults or reads as changed.
+ */
+function useHelperDraft(saved: HelperPrefs): [HelperPrefs, (update: (d: HelperPrefs) => HelperPrefs) => void] {
+  const [draft, setDraft] = useState<HelperPrefs>(saved);
+  const draftRef = useRef(draft);
+  draftRef.current = draft;
+  const baseRef = useRef(saved);
+  useEffect(() => {
+    if (baseRef.current === saved) return;
+    const next = draftOnLoad(draftRef.current, baseRef.current, saved);
+    baseRef.current = saved;
+    if (next !== draftRef.current) setDraft(next);
+  }, [saved]);
+  return [draft, setDraft];
+}
+
+/** While the saved copy loads, or when it failed: a quiet line instead of saving, with Retry after a failure. */
+function LoadNotice({ status, onRetry, onClose }: { status: HelperLoadStatus; onRetry: () => void; onClose?: () => void }) {
+  const text = helperLoadNotice(status);
+  if (!text) return null;
+  if (status === "loading") {
+    return (
+      <p className="web-helper-hint web-helper-loadnote" role="status" data-helper-load="loading">
+        {text}
+      </p>
+    );
+  }
+  return (
+    <div className="web-helper-error web-helper-loadnote" role="alert" data-helper-load="failed">
+      <span>{text}</span>
+      <button type="button" className="web-btn" onClick={onRetry}>
+        Retry
+      </button>
+      {onClose && (
+        <button type="button" className="web-btn" onClick={onClose}>
+          Close
+        </button>
+      )}
+    </div>
+  );
+}
 
 function candidatesOf(notes: readonly WebTreeNote[]): HelperPageCandidate[] {
   return notes.filter((n) => !n.hidden).map((n) => ({ docId: n.docId, label: n.label, path: n.path }));
@@ -236,7 +286,7 @@ function CustomTone({
   if (picking) {
     return (
       <div className="web-helper-custom" data-custom="picker">
-        <div className="web-helper-picker">
+        <div className="web-helper-picker" data-helper-picker="">
           <input
             type="search"
             className="web-helper-picker-search"
@@ -312,12 +362,13 @@ function CustomTone({
 // ── option A: the Personalize window ─────────────────────────────────────────
 
 export function HelperWindow({ onClose, notes }: { onClose: () => void; notes: readonly WebTreeNote[] }) {
-  const { saved, page, save } = useHelperPrefs();
-  const [draft, setDraftState] = useState<HelperPrefs>(saved);
+  const { saved, page, status, retry, save } = useHelperPrefs();
+  const [draft, setDraftState] = useHelperDraft(saved);
   const setDraft: SetDraft = (update) => {
     setDraftState(update);
     setError(null);
   };
+  const saveable = canSaveHelper(status);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
@@ -345,6 +396,8 @@ export function HelperWindow({ onClose, notes }: { onClose: () => void; notes: r
     panelRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      // Esc inside the page picker closes the picker (its own handler), not the window.
+      if (e.target instanceof Element && e.target.closest("[data-helper-picker]")) return;
       e.preventDefault();
       e.stopPropagation();
       if (confirmingRef.current) setConfirming(false);
@@ -355,6 +408,7 @@ export function HelperWindow({ onClose, notes }: { onClose: () => void; notes: r
   }, []);
 
   const done = async () => {
+    if (!saveable) return;
     const why = draftError(draft);
     if (why) {
       setError(why);
@@ -389,6 +443,7 @@ export function HelperWindow({ onClose, notes }: { onClose: () => void; notes: r
           <ToneCards draft={draft} setDraft={setDraft} />
           {draft.tone === "custom" && <CustomTone draft={draft} setDraft={setDraft} notes={notes} page={page} />}
         </div>
+        <LoadNotice status={status} onRetry={retry} onClose={onClose} />
         {error && (
           <p className="web-helper-error" role="alert">
             {error}
@@ -410,7 +465,7 @@ export function HelperWindow({ onClose, notes }: { onClose: () => void; notes: r
             <button type="button" className="web-btn web-helper-reset" disabled={busy} onClick={() => setDraft(() => resetDraft())}>
               Reset
             </button>
-            <button type="button" className="web-btn primary-dark" disabled={busy} onClick={() => void done()}>
+            <button type="button" className="web-btn primary-dark" disabled={busy || !saveable} onClick={() => void done()}>
               {busy ? "Saving…" : "Done"}
             </button>
           </footer>
@@ -430,22 +485,18 @@ export function HelperWindow({ onClose, notes }: { onClose: () => void; notes: r
  * the draft; Save keeps them.
  */
 export function HelperSettingsPage({ notes }: { notes: readonly WebTreeNote[] }) {
-  const { saved, page, status, save } = useHelperPrefs();
-  const [draft, setDraftState] = useState<HelperPrefs>(saved);
+  const { saved, page, status, retry, save } = useHelperPrefs();
+  const [draft, setDraftState] = useHelperDraft(saved);
+  const saveable = canSaveHelper(status);
   const [state, setState] = useState<{ kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; text: string }>({ kind: "idle" });
   const setDraft: SetDraft = (update) => {
     setDraftState(update);
     setState((s) => (s.kind === "saving" ? s : { kind: "idle" }));
   };
   const dirty = isDirty(draft, saved);
-  // Follow the saved copy (the first load, a save from the window) while nothing is being edited here.
-  const dirtyRef = useRef(dirty);
-  dirtyRef.current = dirty;
-  useEffect(() => {
-    if (!dirtyRef.current) setDraftState(saved);
-  }, [saved]);
 
   const onSave = async () => {
+    if (!saveable) return;
     const why = draftError(draft);
     if (why) {
       setState({ kind: "error", text: why });
@@ -462,11 +513,7 @@ export function HelperSettingsPage({ notes }: { notes: readonly WebTreeNote[] })
         <div className="web-me-col">
           <h1>{HELPER_PAGE_TITLE}</h1>
           <p className="web-features-lede">{HELPER_PAGE_LEDE}</p>
-          {status === "failed" && (
-            <p className="web-me-status is-error" role="status">
-              Couldn't load your helper's settings. Saving here replaces them.
-            </p>
-          )}
+          <LoadNotice status={status} onRetry={retry} />
           <section className="web-me-card web-helper-look" aria-label="How it looks">
             <div className="web-helper-two">
               <div className="web-helper-preview-box">
@@ -504,7 +551,7 @@ export function HelperSettingsPage({ notes }: { notes: readonly WebTreeNote[] })
             <button
               type="button"
               className="web-btn primary-dark"
-              disabled={state.kind === "saving" || !dirty || status === "loading"}
+              disabled={state.kind === "saving" || !dirty || !saveable}
               onClick={() => void onSave()}
             >
               {state.kind === "saving" ? "Saving…" : "Save"}

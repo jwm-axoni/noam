@@ -186,15 +186,23 @@ describe("Your helper prefs", () => {
       [{ ...PRESET, name: "   " }, "name_required"],
       [{ ...PRESET, name: "x".repeat(25) }, "too_long"],
       [{ ...PRESET, name: "Pip\u0007" }, "invalid_characters"],
-      [{ ...PRESET, name: "Pi‮p" }, "invalid_characters"],
-      [{ ...PRESET, name: "Pi​p" }, "invalid_characters"],
+      [{ ...PRESET, name: "Pi\u202ep" }, "invalid_characters"],
+      [{ ...PRESET, name: "Pi\u200bp" }, "invalid_characters"],
+      [{ ...PRESET, name: "Pi\u061cp" }, "invalid_characters"],
+      [{ ...PRESET, name: "Pi\u0085p" }, "invalid_characters"],
+      [{ ...PRESET, name: "Pi\u009fp" }, "invalid_characters"],
+      [{ ...PRESET, name: "Pi\u2066p" }, "invalid_characters"],
+      [{ ...PRESET, name: "Pi\ufeffp" }, "invalid_characters"],
       [{ ...PRESET, name: 7 }, "invalid_field"],
       [{ ...PRESET, color: "red" }, "invalid_color"],
       [{ ...PRESET, accessory: "cape" }, "invalid_accessory"],
       [{ ...PRESET, tone: "pirate" }, "invalid_tone"],
       [{ ...PRESET, customInstructions: "x".repeat(1001) }, "too_long"],
       [{ ...PRESET, customInstructions: "ok\u0000no" }, "invalid_characters"],
-      [{ ...PRESET, customInstructions: "ok⁧no" }, "invalid_characters"],
+      [{ ...PRESET, customInstructions: "ok\u2067no" }, "invalid_characters"],
+      [{ ...PRESET, customInstructions: "ok\u061cno" }, "invalid_characters"],
+      [{ ...PRESET, customInstructions: "ok\u0080no" }, "invalid_characters"],
+      [{ ...PRESET, customInstructions: "ok\u009bno" }, "invalid_characters"],
       [{ ...PRESET, customInstructions: 5 }, "invalid_field"],
       [{ ...PRESET, instructionsDocId: "" }, "invalid_field"],
       [{ ...PRESET, instructionsDocId: "a b" }, "invalid_doc_id"],
@@ -219,6 +227,20 @@ describe("Your helper prefs", () => {
     const res = await req(u, "PUT", "/me/helper", undefined, JSON.stringify({ ...PRESET, pad: "x".repeat(9000) }));
     expect(res.status).toBe(413);
     expect(res.body.code).toBe("body_too_large");
+  });
+
+  it("without a session, a body over 8 KB is still 401 (the session is checked first)", async () => {
+    const big = JSON.stringify({ ...PRESET, pad: "x".repeat(9000) });
+    const res = await req(null, "PUT", "/me/helper", undefined, big);
+    expect(res.status).toBe(401);
+    const bogus = await app.fetch(
+      new Request("http://local/api/me/helper", {
+        method: "PUT",
+        headers: { "content-type": "application/json", authorization: "Bearer not-a-session" },
+        body: big,
+      }),
+    );
+    expect(bogus.status).toBe(401);
   });
 
   it("names the style page only while the caller can read it", async () => {
@@ -291,6 +313,30 @@ describe("Your helper prefs", () => {
       expect(row.style).toBe("custom_text");
       expect(JSON.stringify(row)).not.toContain("Call me Sam");
       expect(JSON.stringify(row)).not.toContain("forged-quokka");
+    });
+
+    it("typed instructions are charged to the context budget, like a style page", async () => {
+      const f = await fixture();
+      const small = createApp(testAppDeps({ docWriter: writer, askProvider: fake, askLimits: { perMinute: 1000, maxContextChars: 300 } }));
+      const typed = "t".repeat(280) + "TYPED-TAIL-NEVER-SENT" + "u".repeat(600);
+      expect((await put(f.member, { ...PRESET, tone: "custom", customInstructions: typed })).status).toBe(200);
+      const res = await small.fetch(
+        new Request(`http://local/api/orgs/${f.org}/ask`, {
+          method: "POST",
+          headers: { "content-type": "application/json", authorization: `Bearer ${f.member.token}` },
+          body: JSON.stringify({ question: "launch budget", vaultId: f.vault }),
+        }),
+      );
+      expect(res.status, await res.clone().text()).toBe(200);
+      const message = fake.lastMessage();
+      const el = styleElement(message)!;
+      expect(el.attrs).toContain('source="text"');
+      expect(el.attrs).toContain('truncated="true"');
+      expect(el.body).toBe("t".repeat(280) + "TYPED-TAIL-NEVER-SENT".slice(0, 20));
+      expect(message).not.toContain("TYPED-TAIL-NEVER-SENT");
+      // The budget it took is gone: no retrieved note fits in what is left.
+      expect(message).not.toContain("forty thousand");
+      expect((await lastAudit(f.org)).style).toBe("custom_text");
     });
 
     it("a readable style page is read as the caller, sent delimited, capped and counted", async () => {

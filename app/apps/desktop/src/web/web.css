@@ -10275,6 +10275,20 @@ button.web-view-th:hover {
   color: var(--danger);
   font-size: 13px;
 }
+/* The saved copy has not loaded (yet): saving is off until it has. */
+div.web-helper-loadnote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+div.web-helper-loadnote > span {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+div.web-helper-loadnote > .web-btn {
+  color: var(--text-primary);
+}
 .web-helper-foot {
   display: flex;
   align-items: center;

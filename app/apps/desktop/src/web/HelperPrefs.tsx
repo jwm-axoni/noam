@@ -8,7 +8,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, u
 import { ApiError, type ApiClient } from "../lib/api";
 import type { HelperPrefsResponse } from "../lib/askTypes";
 import { observeThemeChanges } from "../lib/theme";
-import { HELPER_DEFAULTS, fromWire, saveErrorText, toWire, type HelperPrefs, type MascotTheme } from "./helperModel";
+import { HELPER_DEFAULTS, fromWire, saveErrorText, toWire, type HelperLoadStatus, type HelperPrefs, type MascotTheme } from "./helperModel";
 
 export type HelperSaveResult = { ok: true } | { ok: false; error: string };
 
@@ -17,7 +17,9 @@ export interface HelperPrefsApi {
   saved: HelperPrefs;
   /** The server's view of the picked style page, if any. */
   page: HelperPrefsResponse["instructionsPage"] | null;
-  status: "loading" | "ready" | "failed";
+  status: HelperLoadStatus;
+  /** Load the saved copy again (after a failed load). */
+  retry: () => void;
   /** One PUT of the whole draft; the answer becomes `saved`. A failure keeps nothing and says why. */
   save: (next: HelperPrefs) => Promise<HelperSaveResult>;
 }
@@ -26,6 +28,7 @@ const NO_PROVIDER: HelperPrefsApi = {
   saved: HELPER_DEFAULTS,
   page: null,
   status: "ready",
+  retry: () => {},
   save: async () => ({ ok: false, error: "Sign in to save your helper." }),
 };
 
@@ -39,6 +42,9 @@ export function HelperPrefsProvider({ api, userId, children }: { api: ApiClient;
     status: "loading",
   }));
 
+  const [attempt, setAttempt] = useState(0);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+
   useEffect(() => {
     let cancelled = false;
     setState({ userId, saved: HELPER_DEFAULTS, page: null, status: "loading" });
@@ -49,7 +55,7 @@ export function HelperPrefsProvider({ api, userId, children }: { api: ApiClient;
     return () => {
       cancelled = true;
     };
-  }, [api, userId]);
+  }, [api, userId, attempt]);
 
   const save = useCallback(
     async (next: HelperPrefs): Promise<HelperSaveResult> => {
@@ -65,8 +71,8 @@ export function HelperPrefsProvider({ api, userId, children }: { api: ApiClient;
   );
 
   const value = useMemo<HelperPrefsApi>(
-    () => ({ saved: state.saved, page: state.page, status: state.userId === userId ? state.status : "loading", save }),
-    [state, userId, save],
+    () => ({ saved: state.saved, page: state.page, status: state.userId === userId ? state.status : "loading", retry, save }),
+    [state, userId, retry, save],
   );
   return <HelperPrefsContext.Provider value={value}>{children}</HelperPrefsContext.Provider>;
 }

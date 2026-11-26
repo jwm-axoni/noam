@@ -5,11 +5,14 @@ import {
   HELPER_DEFAULTS,
   HELPER_NAME_MAX,
   HELPER_TONES,
+  canSaveHelper,
   closeDecision,
   customSource,
   cycleAccessory,
   draftError,
+  draftOnLoad,
   fromWire,
+  helperLoadNotice,
   helperBubbleText,
   helperGreeting,
   helperPlaceholder,
@@ -132,9 +135,14 @@ describe("helperModel", () => {
     expect(normalizeName("x".repeat(HELPER_NAME_MAX + 1))).toEqual({ ok: false, reason: "Keep the name to 24 characters." });
     // Counted in characters, not UTF-16 units.
     expect(normalizeName("🦊".repeat(24)).ok).toBe(true);
-    expect(normalizeName("Pi‮p").ok).toBe(false);
-    expect(normalizeName("Pi​p").ok).toBe(false);
     expect(normalizeName("Pi\np").ok).toBe(false);
+    // Bidi, zero-width and C1 controls, each one the server refuses too.
+    for (const c of ["\u202e", "\u200b", "\u200e", "\u2060", "\u2066", "\ufeff", "\u061c", "\u0080", "\u0085", "\u009f"]) {
+      expect(normalizeName(`Pi${c}p`).ok, c.codePointAt(0)!.toString(16)).toBe(false);
+    }
+    // Ordinary letters next to those ranges are fine.
+    expect(normalizeName("Zoë").ok).toBe(true);
+    expect(normalizeName("سارا").ok).toBe(true);
   });
 
   it("greeting, bubble and placeholder name the helper; an unusable name reads as Pip", () => {
@@ -173,6 +181,41 @@ describe("helperModel", () => {
     expect(draftError({ ...HELPER_DEFAULTS })).toBeNull();
     expect(draftError({ ...HELPER_DEFAULTS, name: " " })).toBe("Give your helper a name.");
     expect(draftError({ ...HELPER_DEFAULTS, customInstructions: "x".repeat(1001) })).toBe("Keep your instructions to 1000 characters.");
+    expect(draftError({ ...HELPER_DEFAULTS, customInstructions: "Line one\n\tLine two" })).toBeNull();
+    for (const c of ["\u0000", "\u0085", "\u009b", "\u061c", "\u202e", "\u2067"]) {
+      expect(draftError({ ...HELPER_DEFAULTS, customInstructions: `ok${c}no` }), c.codePointAt(0)!.toString(16)).toBe(
+        "Your instructions have characters that can't be shown.",
+      );
+    }
+  });
+
+  it("nothing saves until the saved copy has loaded", () => {
+    expect(canSaveHelper("ready")).toBe(true);
+    expect(canSaveHelper("loading")).toBe(false);
+    expect(canSaveHelper("failed")).toBe(false);
+    expect(helperLoadNotice("ready")).toBeNull();
+    expect(helperLoadNotice("loading")).toBe("Loading your helper…");
+    expect(helperLoadNotice("failed")).toBe("Couldn't load your helper's settings, so nothing can be saved yet.");
+  });
+
+  it("an untouched draft takes the loaded copy; an edit lands on top of it", () => {
+    const loaded: HelperPrefs = { ...HELPER_DEFAULTS, name: "Biscuit", color: "sea", accessory: "crown", tone: "custom", customInstructions: "Short." };
+    // Opened while loading: the draft is the defaults, untouched, so the load replaces it and it is not dirty.
+    const next = draftOnLoad({ ...HELPER_DEFAULTS }, HELPER_DEFAULTS, loaded);
+    expect(next).toEqual(loaded);
+    expect(isDirty(next, loaded)).toBe(false);
+    // A whitespace-only difference is not an edit.
+    expect(draftOnLoad({ ...HELPER_DEFAULTS, name: " Pip " }, HELPER_DEFAULTS, loaded)).toEqual(loaded);
+    // Edited while loading: the edit is kept, applied on the loaded copy (never the defaults for the rest).
+    const edited: HelperPrefs = { ...HELPER_DEFAULTS, color: "moss" };
+    const merged = draftOnLoad(edited, HELPER_DEFAULTS, loaded);
+    expect(merged).toEqual({ ...loaded, color: "moss" });
+    expect(isDirty(merged, loaded)).toBe(true);
+    expect(toWire(merged)).toEqual({ ...toWire(loaded), color: "moss" });
+    // A name being typed keeps its spaces until it is saved.
+    expect(draftOnLoad({ ...HELPER_DEFAULTS, name: " Wren" }, HELPER_DEFAULTS, loaded).name).toBe(" Wren");
+    // A save made elsewhere reaches an untouched draft too.
+    expect(draftOnLoad({ ...loaded }, loaded, { ...loaded, name: "Wren" }).name).toBe("Wren");
   });
 
   it("a failed save shows the server's words", () => {

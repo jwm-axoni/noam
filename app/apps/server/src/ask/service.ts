@@ -17,6 +17,7 @@ import type { McpAuth } from "../mcp/tokens.js";
 import { vaultOrg } from "../permissions/lookup.js";
 import { findLiveHuman } from "../registry/participants.js";
 import {
+  HELPER_INSTRUCTIONS_MAX,
   readHelperPrefs,
   STYLE_PAGE_MAX_CHARS,
   TONE_INSTRUCTIONS,
@@ -528,15 +529,10 @@ async function resolveStyle(prefs: HelperPrefs, ctx: McpContext, reads: AskReads
     return { name: prefs.name, source: "page", tone: "custom", ...t, docId: prefs.instructionsDocId, audit: "custom_page" };
   }
   if (prefs.customInstructions) {
-    return {
-      name: prefs.name,
-      source: "text",
-      tone: "custom",
-      text: prefs.customInstructions,
-      truncated: false,
-      docId: null,
-      audit: "custom_text",
-    };
+    // Charged to the context budget like a style page (≤ HELPER_INSTRUCTIONS_MAX by validation).
+    const t = take(prefs.customInstructions, HELPER_INSTRUCTIONS_MAX);
+    if (!t.text) return preset("friendly");
+    return { name: prefs.name, source: "text", tone: "custom", ...t, docId: null, audit: "custom_text" };
   }
   return preset("friendly");
 }
@@ -739,8 +735,8 @@ export async function runAsk(
       }
     }
 
-    // 1b. The asker's style ("Your helper"). A preset or typed text goes as
-    // is; a style PAGE is read like every other note here: `readNote` as the
+    // 1b. The asker's style ("Your helper"). A preset goes as is; typed text
+    // is charged to the context budget; a style PAGE is read like every other note here: `readNote` as the
     // caller (permission, egress for this model, stale_hidden), approved-first
     // through `readApprovedNote`, capped at STYLE_PAGE_MAX_CHARS inside the
     // context budget. Any refusal falls back to the default tone silently: no

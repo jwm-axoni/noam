@@ -527,12 +527,17 @@ changes at once; the card greets "Hi, I'm Pip. What can I help with on this page
 anything…" (`helperGreeting` / `helperPlaceholder`). The window (`HelperEditor.tsx HelperWindow`, portalled,
 a bottom sheet below 700 px) opens from a "✎ Personalize" chip on hover/focus of the card's mascot (always
 shown on touch and phone): Done is ONE PUT then close; Esc or a click outside closes without saving, asking
-first only when the draft differs (`closeDecision`); Reset puts the defaults in the draft. The page
+first only when the draft differs (`closeDecision`); Reset puts the defaults in the draft. Nothing saves
+before the saved copy has loaded: while the GET is out, or after it failed (a Retry, and Close in the window),
+Done/Save are off (`canSaveHelper`), and when it lands every field the person has not touched takes the saved
+value (`draftOnLoad`), so neither surface can PUT a draft built on the defaults. Esc inside the "Use a page"
+picker closes the picker only. The page
 (`HelperSettingsPage`, `/v/:vault/settings/me/helper`, the second row under YOUR SETTINGS,
 `routes.ts PERSONAL_SETTINGS_TABS`) shows the preview left and two cards, and saves with a Save button. A
 failed save shows the server's words and keeps the draft. The tone is applied server-side; the Ask request
 is unchanged. Every decision is in the pure `helperModel.ts`. Browser proof: `scripts/web-e2e-helper.mjs`
-(demo seed; the browser answers the two Ask routes and checks the request keeps its shape).
+(demo seed; the browser answers the two Ask routes and checks the request keeps its shape, and delays or
+fails `GET /api/me/helper` to prove the load gate).
 **Ask on a selection** (picked option B2, mockups + parity list in `docs/design/ask-b2/`): the comments
 selection toolbar (`lib/editor/comments.ts`, `CommentCallbacks.onAsk`) gains a sparkle **Ask** after Comment,
 only while the page's Ask is set up and its model allowed (`selectionAskOffered`, which the web reads with the
@@ -1421,9 +1426,10 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   **Your helper** (migration 050, `helper/prefs.ts`, `http/routes/helper-prefs.ts`): `GET/PUT /api/me/helper`
   (session only, 401 otherwise; the user id comes from the session, so a caller only ever touches their own
   `user_helper_prefs` row, which goes with the account, ON DELETE CASCADE). GET answers the defaults when no
-  row exists; PUT replaces the row and validates strictly: `name` 1–24 after trimming, no control or bidi
-  characters; `color` `theme` or one of six; `accessory` `none` or one of seven; `tone` `friendly | brief |
-  analyst | custom`; `customInstructions` ≤ 1000, no control characters; `instructionsDocId` optional; each
+  row exists; PUT replaces the row and validates strictly (session checked before the 8 KB body limit, so no
+  session is 401 at any size): `name` 1–24 after trimming, no C0/DEL/C1 control, bidi (incl. U+061C) or
+  zero-width characters; `color` `theme` or one of six; `accessory` `none` or one of seven; `tone` `friendly | brief |
+  analyst | custom`; `customInstructions` ≤ 1000, no control (bar tab/newline) or bidi characters; `instructionsDocId` optional; each
   refusal is 400 with a `code`, a body over 8 KB is 413 `body_too_large`. Both answer `instructionsPage`
   (the picked page's title and path while the caller can read it, else `{ docId, restricted: true }`). The Ask reads the asker's prefs and sends
   them as one more nonce-delimited `<style-…>` element (name + preset tone, or `source="text"` / `"page"`);
@@ -1432,8 +1438,11 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   (permission, egress for this model, `stale_hidden`), approved-first via `readApprovedNote` — capped at
   `STYLE_PAGE_MAX_CHARS` (2000) inside the context budget; any refusal (unreadable, another workspace, a
   managed page whose model is not allowed, empty) silently falls back to Friendly and nothing of it reaches
-  the model. `ask_audit.style` records which style applied (`friendly|brief|analyst|custom_text|custom_page|
-  custom_page_unavailable`), never its text. Proofs: `tests/helper-prefs.test.ts`.
+  the model. Typed text is charged to the same context budget. `ask_audit.style` records which style applied (`friendly|brief|analyst|custom_text|custom_page|
+  custom_page_unavailable`), never its text. Known gaps: a managed style page taints `ask:<org>:<user>` on
+  every ask (suggestions withheld off that space) or, when its model is not allowed, writes a refused
+  `egress_audit` row per ask; anyone who can edit a shared style page can steer that asker's tone (fenced to
+  tone/format by the system prompt); an obsolete style page is still used. Proofs: `tests/helper-prefs.test.ts`.
   **What changed since I last read it** (migration 045, `reads/`, `http/routes/reads.ts`): `POST
   /api/notes/:id/reads { phase: open | leave }` (session; 404 unknown/deleted, 403 `no_access` when
   `effectivePermission` is `none`) records the caller's view with the text the server holds

@@ -166,8 +166,17 @@ export function customSource(p: Pick<HelperPrefs, "instructionsDocId">): "text" 
 
 // ── the name, and where it shows ─────────────────────────────────────────────
 
-const CONTROL = /[\u0000-\u001f\u007f]/;
-const INVISIBLE = /[​-‏‪-‮⁠⁦-⁩﻿]/;
+/** C0 controls, DEL and the C1 controls (U+0080-U+009F). */
+const CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
+/** The same, but tab and newline are fine in the "Your own" text. */
+const CONTROL_MULTILINE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/;
+/**
+ * Bidi controls (U+061C, U+200E/F, U+202A-E, U+2066-9), zero-width spaces and
+ * joiners (U+200B-D), the word joiner (U+2060) and the BOM (U+FEFF). The server
+ * (`helper/prefs.ts`) refuses the same.
+ */
+const INVISIBLE = /[\u061c\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+const BIDI = /[\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/;
 
 /** The name as it is saved: trimmed, 1–24 characters, nothing invisible. */
 export function normalizeName(raw: string): { ok: true; name: string } | { ok: false; reason: string } {
@@ -247,10 +256,54 @@ export function resetDraft(): HelperPrefs {
 export function draftError(draft: HelperPrefs): string | null {
   const n = normalizeName(draft.name);
   if (!n.ok) return n.reason;
-  if ((draft.customInstructions?.trim().length ?? 0) > HELPER_INSTRUCTIONS_MAX) {
+  const text = draft.customInstructions?.trim() ?? "";
+  if (text.length > HELPER_INSTRUCTIONS_MAX) {
     return `Keep your instructions to ${HELPER_INSTRUCTIONS_MAX} characters.`;
   }
+  if (CONTROL_MULTILINE.test(text) || BIDI.test(text)) return "Your instructions have characters that can't be shown.";
   return null;
+}
+
+// ── while the saved copy loads ───────────────────────────────────────────────
+
+export type HelperLoadStatus = "loading" | "ready" | "failed";
+
+/**
+ * A save PUTs the whole row, so it is only safe once the saved row is known:
+ * while it loads, or when the load failed, a save would replace what is saved
+ * with a draft built on the defaults.
+ */
+export function canSaveHelper(status: HelperLoadStatus): boolean {
+  return status === "ready";
+}
+
+/** The quiet line shown instead of saving, or null once the saved copy is here. */
+export function helperLoadNotice(status: HelperLoadStatus): string | null {
+  if (status === "loading") return "Loading your helper…";
+  if (status === "failed") return "Couldn't load your helper's settings, so nothing can be saved yet.";
+  return null;
+}
+
+/**
+ * The draft after the saved copy changes from `base` (what the draft started
+ * from) to `next` (the first load, a retry, a save made elsewhere). Each field
+ * the person has not changed from `base` takes `next`'s value; each one they
+ * changed keeps theirs. So an untouched draft becomes `next` exactly (it never
+ * stays on the defaults and never reads as changed), and an edit made while
+ * the load was out is applied ON the loaded copy, never with the defaults
+ * standing in for every field the person did not touch.
+ */
+export function draftOnLoad(draft: HelperPrefs, base: HelperPrefs, next: HelperPrefs): HelperPrefs {
+  const d = toWire(draft);
+  const b = toWire(base);
+  const out: HelperPrefs = { ...next };
+  let edited = false;
+  for (const k of Object.keys(d) as (keyof HelperPrefsWire)[]) {
+    if (d[k] === b[k]) continue;
+    edited = true;
+    (out as unknown as Record<string, unknown>)[k] = draft[k];
+  }
+  return edited ? out : next;
 }
 
 /** Esc or a click outside the window: close at once, or ask first when there are unsaved changes. */

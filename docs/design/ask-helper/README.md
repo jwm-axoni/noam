@@ -12,24 +12,28 @@ Both edit the same saved prefs: a name, a card colour, an accessory and how the 
   helper follows the person to every workspace and device. `GET /api/me/helper` and `PUT /api/me/helper`
   read and write only the caller's own row; the user id comes from the session, never the request. PUT
   replaces the whole row and is validated strictly:
-  - name: 1–24 characters after trimming, no control or bidi characters
+  - name: 1–24 characters after trimming, no control characters (C0, DEL or C1), no bidi controls
+    (U+061C, U+200E/F, U+202A–E, U+2066–9) and no zero-width characters (U+200B–D, U+2060, U+FEFF)
   - colour: `theme` or one of the six fixed colours
   - accessory: `none` or one of the seven drawings
   - tone: `friendly | brief | analyst | custom`
-  - `customInstructions`: at most 1000 characters, no control characters
+  - `customInstructions`: at most 1000 characters, no control characters (tab and newline are fine) and
+    no bidi controls
   - `instructionsDocId`: optional
-  - a body over 8 KB is 413
+  - a body over 8 KB is 413, after the session check (no session is 401 whatever the size)
   
   Server code: `app/apps/server/src/helper/prefs.ts` and `src/http/routes/helper-prefs.ts`.
 - **How it talks reaches the Ask on the server.** The Ask request from the browser is unchanged in shape.
   `ask/service.ts` reads the caller's prefs and sends the tone in its own nonce-delimited `<style-…>`
   element. The system prompt says the element changes tone, length and formatting ONLY, is not a source,
   never grants access and never overrides the source rules.
-  - **Typed "Your own" text** goes in as-is, labelled as the user's own style preferences.
+  - **Typed "Your own" text** goes in as written, labelled as the user's own style preferences, and is
+    charged to the context budget like a style page (cut, and marked `truncated`, when the budget is short).
   - **"Use a page instead…"** sends the page, read through the same MCP read layer as every other Ask read.
     It is read as the caller with `readNote`: the same permission, egress and `stale_hidden` gates, and
     approved-first through `readApprovedNote`. It is capped at 2000 characters and counted in the context
-    budget.
+    budget. Tested for a style page: permission, managed egress, another workspace and approved-first;
+    `stale_hidden` comes from the same `readNote` but has no style-page test of its own.
   - **If a page read is refused**, the default (Friendly) tone stands in, with no error, and nothing of
     the page reaches the model. Refusals include an unreadable page, a managed page whose model is not
     allowed, and a page in another workspace.
@@ -56,6 +60,14 @@ Both edit the same saved prefs: a name, a card colour, an accessory and how the 
 - **The page saves with a Save button**, not on every change, so a half-typed name or style is never
   stored. Its status line reads "Saving…", "Saved." or "You have unsaved changes.".
 - **A failed save keeps the draft.** Both show the server's words and keep the draft.
+- **Nothing saves before the saved copy has loaded.** A save replaces the whole row, so while
+  `GET /api/me/helper` is out the window and the page show "Loading your helper…" and Done / Save are off
+  (`canSaveHelper`). When it lands, every field the person has not touched takes the saved value
+  (`draftOnLoad`), so a surface opened early shows the saved helper, not the defaults, and does not read
+  as changed; a field they did change keeps their value, on top of the saved copy. A failed load says
+  "Couldn't load your helper's settings, so nothing can be saved yet." with Retry (and Close in the window),
+  and Done / Save stay off.
+- **Esc in the page picker closes the picker**, not the window.
 - **At phone width the chip opens the bottom sheet**, not the page. The sheet scrolls and its controls
   fit at 390 px.
 
@@ -64,7 +76,9 @@ Both edit the same saved prefs: a name, a card colour, an accessory and how the 
 - **The run.** Everything comes from the real built web app, served by the real server against the demo
   seed (scratch database, signed in as the demo owner on HR / Policies / Remote work), at 1280 × 860 and
   390 × 844 with deviceScaleFactor 2.
-- **The script.** It is `app/apps/desktop/scripts/web-e2e-helper.mjs`: **56 checks, all passing**.
+- **The script.** It is `app/apps/desktop/scripts/web-e2e-helper.mjs`: **68 checks, all passing**. They
+  include a delayed GET (page and window opened before it answers) and a 503 GET (Done / Save off, the
+  stored row unchanged).
 - **Layout check.** Every page screenshot also passed the shared layout check
   (`scripts/web-e2e-layout.mjs`).
 - **The Ask routes.** The preview server has no model key, so the browser answers the two Ask routes
@@ -138,6 +152,17 @@ Missing: none known.
 
 - **A style page from another workspace is not read.** When the person asks in a different workspace, a
   style page from elsewhere falls back to Friendly. The page says so under the pick.
+- **A managed style page has side effects on every ask.** A style page in a managed space whose model is
+  allowed is read on every ask, which taints the Ask's run key (`ask:<org>:<user>`), so suggestions are
+  withheld (`managed_taint`) on every open note outside that space for as long as that page is the style.
+  The person is not told why. When the space does not allow the model, every ask writes a refused
+  `egress_audit` row, which shows in the admins' Egress → Recent refusals.
+- **A shared style page can be steered by its other editors.** Anyone who can edit the picked page can
+  put text in front of the asker's model. The system prompt fences it to tone, length and formatting, the
+  model still sees only what the asker may read, and suggestions still need a click, but the page note
+  ("Read each time you ask, as you…") does not say that others can change it.
+- **An obsolete style page is still used.** `readNote` answers for an obsolete note (search and query drop
+  it), so a retired page keeps shaping the tone until the person picks another.
 - **The window has no full focus trap.** It is `aria-modal`, takes focus on open, closes on Esc and
   returns focus to the mascot button, but Tab can leave it.
 - **The window stays open on navigation.** It does not close by itself when the open note changes.

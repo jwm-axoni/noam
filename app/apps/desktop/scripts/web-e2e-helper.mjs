@@ -27,6 +27,10 @@
 //    - the Your helper page (Your settings › Your helper) edits the same
 //      prefs: a failed save shows the server's words and keeps the draft, a
 //      Save lands on the mascot and in the window;
+//    - before the saved copy loads, the page and the window show a loading
+//      line and cannot save, then take the saved values (not the defaults);
+//      a failed load (503) says so with Retry, Done/Save stay off and the row
+//      is unchanged; Esc in the page picker closes the picker only;
 //    - Reset puts the defaults back (saved with Done);
 //    - the live preview moves; under reduced motion it holds still;
 //    - dark mode; at 390 px the window is a bottom sheet with no sideways
@@ -401,6 +405,17 @@ try {
   await page.screenshot({ path: join(SHOTS, "06-your-own-text-1280.png") });
   await win.getByRole("button", { name: "Use a page instead…" }).click();
   const find = win.getByRole("searchbox", { name: "Find a page" });
+  await find.fill("Work");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(150);
+  check(
+    "Esc in the page picker closes the picker, not the window (no discard question)",
+    (await win.count()) === 1 &&
+      (await win.locator("[data-helper-picker]").count()) === 0 &&
+      (await win.locator(".web-helper-foot.is-confirm").count()) === 0 &&
+      (await text.inputValue()) === "Keep answers short. Use bullet points for steps.",
+  );
+  await win.getByRole("button", { name: "Use a page instead…" }).click();
   await find.fill("Working");
   await win.locator(".web-helper-picker-row", { hasText: "Working hours" }).first().click();
   check("a picked page names itself", (await win.locator("[data-helper-page]").innerText()) === "Working hours");
@@ -457,6 +472,116 @@ try {
   await chip.click();
   await win.waitFor();
   check("…and in the window", (await nameBox.inputValue()) === "Juniper" && (await win.locator(".web-helper-swatch.is-on").getAttribute("data-color")) === "sea");
+
+  // ── Before the saved copy loads, nothing can overwrite it ─────────────────
+  await page.keyboard.press("Escape");
+  await win.waitFor({ state: "detached" });
+  const putsBeforeLoad = puts.length;
+  const juniper = JSON.stringify(await storedPrefs(owner.id));
+  let releaseGet = () => {};
+  const slowGet = async (route) => {
+    if (route.request().method() !== "GET") return route.fallback();
+    await new Promise((r) => (releaseGet = r));
+    return route.fallback();
+  };
+  // The page opened directly while the GET is still out.
+  await page.route("**/api/me/helper", slowGet);
+  await page.goto(`${ORIGIN}/v/demo-vault/settings/me/helper`, { waitUntil: "load" });
+  await pageView.waitFor();
+  const loadNote = page.locator("[data-helper-load]");
+  await loadNote.waitFor();
+  check(
+    "page, still loading: a quiet loading line and Save is off",
+    (await loadNote.getAttribute("data-helper-load")) === "loading" &&
+      (await loadNote.innerText()) === "Loading your helper…" &&
+      (await pageView.getByRole("button", { name: "Save" }).isDisabled()),
+  );
+  await pageView.locator('.web-helper-swatch[data-color="moss"]').click();
+  check("…even after a change", await pageView.getByRole("button", { name: "Save" }).isDisabled());
+  await pageView.getByRole("button", { name: "Reset" }).click();
+  await page.mouse.move(10, 10);
+  await page.screenshot({ path: join(SHOTS, "22-helper-page-loading-1280.png") });
+  releaseGet();
+  await loadNote.waitFor({ state: "detached" });
+  check(
+    "…once it loads, the saved values appear, not the defaults, and nothing reads as changed",
+    (await pName.inputValue()) === "Juniper" &&
+      (await pageView.locator(".web-helper-swatch.is-on").getAttribute("data-color")) === "sea" &&
+      (await pageView.locator(".web-helper-tile.is-on").getAttribute("data-accessory")) === "glasses" &&
+      (await pageView.getByRole("button", { name: "Save" }).isDisabled()) &&
+      (await pageView.locator(".web-helper-save .web-me-status").innerText()) === "",
+  );
+  // The window opened while the GET is still out.
+  await page.goto(noteUrl, { waitUntil: "load" });
+  await pill.waitFor();
+  await pill.click();
+  await card.locator(".web-page-ask-me svg.ask-mascot").hover();
+  await chip.click();
+  await win.waitFor();
+  check(
+    "window, still loading: the loading line and Done is off",
+    (await win.locator("[data-helper-load]").getAttribute("data-helper-load")) === "loading" && (await win.getByRole("button", { name: "Done" }).isDisabled()),
+  );
+  releaseGet();
+  await win.locator("[data-helper-load]").waitFor({ state: "detached" });
+  check(
+    "…once it loads, the window shows the saved helper and Esc just closes",
+    (await nameBox.inputValue()) === "Juniper" && (await win.locator(".web-helper-swatch.is-on").getAttribute("data-color")) === "sea" && !(await win.getByRole("button", { name: "Done" }).isDisabled()),
+  );
+  await page.keyboard.press("Escape");
+  await win.waitFor({ state: "detached" });
+  await page.unroute("**/api/me/helper", slowGet);
+
+  // A failed GET: the window and the page refuse to save, and Retry loads it.
+  const failGet = (route) => (route.request().method() === "GET" ? route.fulfill({ status: 503, json: { error: "down" } }) : route.fallback());
+  await page.route("**/api/me/helper", failGet);
+  await page.goto(noteUrl, { waitUntil: "load" });
+  await pill.waitFor();
+  await pill.click();
+  await card.locator(".web-page-ask-me svg.ask-mascot").hover();
+  await chip.click();
+  await win.waitFor();
+  const failNote = win.locator('[data-helper-load="failed"]');
+  await failNote.waitFor();
+  await win.locator('.web-helper-swatch[data-color="moss"]').click();
+  check(
+    "window, failed load: says so, offers Retry and Close, and Done is off",
+    (await failNote.innerText()).includes("Couldn't load your helper's settings, so nothing can be saved yet.") &&
+      (await failNote.getByRole("button", { name: "Retry" }).count()) === 1 &&
+      (await failNote.getByRole("button", { name: "Close" }).count()) === 1 &&
+      (await win.getByRole("button", { name: "Done" }).isDisabled()),
+  );
+  await page.mouse.move(10, 10);
+  await page.screenshot({ path: join(SHOTS, "23-window-load-failed-1280.png") });
+  await failNote.getByRole("button", { name: "Close" }).click();
+  await win.waitFor({ state: "detached" });
+  check("…nothing was sent and the saved row is unchanged", puts.length === putsBeforeLoad && JSON.stringify(await storedPrefs(owner.id)) === juniper);
+  await page.goto(`${ORIGIN}/v/demo-vault/settings/me/helper`, { waitUntil: "load" });
+  await pageView.waitFor();
+  const pageFail = pageView.locator('[data-helper-load="failed"]');
+  await pageFail.waitFor();
+  await pageView.locator('.web-helper-swatch[data-color="moss"]').click();
+  check("page, failed load: Save is off even with a change", await pageView.getByRole("button", { name: "Save" }).isDisabled());
+  await page.screenshot({ path: join(SHOTS, "24-helper-page-load-failed-1280.png") });
+  await page.unroute("**/api/me/helper", failGet);
+  await pageFail.getByRole("button", { name: "Retry" }).click();
+  await pageFail.waitFor({ state: "detached" });
+  check(
+    "…Retry loads it: the saved values, with the colour picked meanwhile on top, and Save works again",
+    (await pName.inputValue()) === "Juniper" &&
+      (await pageView.locator(".web-helper-tile.is-on").getAttribute("data-accessory")) === "glasses" &&
+      (await pageView.locator(".web-helper-swatch.is-on").getAttribute("data-color")) === "moss" &&
+      !(await pageView.getByRole("button", { name: "Save" }).isDisabled()) &&
+      (await pageView.locator(".web-helper-save .web-me-status").innerText()) === "You have unsaved changes.",
+  );
+  check("…and still nothing was sent", puts.length === putsBeforeLoad && JSON.stringify(await storedPrefs(owner.id)) === juniper);
+  await page.goto(noteUrl, { waitUntil: "load" });
+  await pill.waitFor();
+  await pill.click();
+  await card.locator(".web-page-ask-me svg.ask-mascot").hover();
+  await chip.click();
+  await win.waitFor();
+  check("…and the window reopens on the saved helper", (await nameBox.inputValue()) === "Juniper");
 
   // ── Reset: the defaults, saved with Done ─────────────────────────────────
   await win.getByRole("button", { name: "Reset" }).click();

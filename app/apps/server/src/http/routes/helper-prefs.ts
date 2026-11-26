@@ -21,12 +21,14 @@ import { getSession } from "../session.js";
  *   PUT /api/me/helper   replace it in full (same body, minus the read-only
  *                        `instructionsPage` / `updatedAt`, which are ignored)
  *
- * Refusals: 401 (no session), 400 with a `code` (validation), 413
+ * Refusals: 401 (no session, checked before the body's size), 400 with a `code` (validation), 413
  * `body_too_large` over 8 KB. `instructionsPage` names the style page only
  * while the caller can read it (else `{ docId, restricted: true }`).
  */
-export function createHelperPrefsRoutes(): Hono {
-  const routes = new Hono();
+type HelperEnv = { Variables: { helperUserId: string } };
+
+export function createHelperPrefsRoutes(): Hono<HelperEnv> {
+  const routes = new Hono<HelperEnv>();
 
   async function view(userId: string, prefs: HelperPrefs, updatedAt: Date | null) {
     return {
@@ -51,13 +53,19 @@ export function createHelperPrefsRoutes(): Hono {
 
   routes.put(
     "/me/helper",
+    // The session first: a caller with none is 401 whatever the body's size.
+    async (c, next) => {
+      const userId = await sessionUser(c);
+      if (userId instanceof Response) return userId;
+      c.set("helperUserId", userId);
+      await next();
+    },
     bodyLimit({
       maxSize: MAX_HELPER_BODY_BYTES,
       onError: (c) => c.json({ error: "Your helper's settings are too large", code: "body_too_large" }, 413),
     }),
     async (c) => {
-      const userId = await sessionUser(c);
-      if (userId instanceof Response) return userId;
+      const userId = c.get("helperUserId");
       const body = await c.req.json().catch(() => undefined);
       let prefs: HelperPrefs;
       try {
