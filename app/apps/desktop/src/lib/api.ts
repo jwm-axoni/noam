@@ -1383,6 +1383,20 @@ export class ApiClient {
   }
 
   /**
+   * Set (or, with `null`, clear) one flat frontmatter property of a note: the
+   * table/board views' write. The server plans one minimal span edit under the
+   * doc lock; `changed` is false when the value was already there.
+   */
+  async setNoteProperty(docId: string, key: string, value: string | null): Promise<{ revision: string; changed: boolean }> {
+    const { data } = await this.request<{ revision: string; changed: boolean }>(
+      "PUT",
+      `/api/notes/${encodeURIComponent(docId)}/property`,
+      { body: { key, value } },
+    );
+    return { revision: String(data?.revision ?? ""), changed: Boolean(data?.changed) };
+  }
+
+  /**
    * Full-text search over the notes this person can read in a vault (title and
    * body). Snippets are plain text; `matches` are UTF-16 [start, end) offsets.
    */

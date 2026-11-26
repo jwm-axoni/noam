@@ -19,6 +19,7 @@ import { isSearchShortcut, createUntitledNote } from "./shell";
 import { readPropertiesMode, writePropertiesMode } from "../lib/prefs";
 import type { PropertiesMode } from "../lib/editor/frontmatter";
 import { toast } from "../lib/toast";
+import { seedFrontmatter } from "./viewsModel";
 import { webPanelApi } from "./panelApi";
 import { bindWebPanelStore, setWebPanelNote, setWebPresence, unbindWebPanelStore } from "./panelStore";
 import { startWebVaultPresence, type WebVaultPresence } from "./vaultPresence";
@@ -395,8 +396,13 @@ function WebWorkspace({
     if (keepListUp.current) keepListUp.current = false;
     else setListUp(false);
   }, [location.pathname]);
+  // Bumped on every pick, so a list remembered as Table/Board opens wide again.
+  const [listSignal, setListSignal] = useState(0);
+  // The list's Table/Board is filling the screen (the page column steps aside).
+  const [listWide, setListWide] = useState(false);
   const chooseList = (next: ListSelection | null) => {
     if (!openVaultId) return;
+    setListSignal((n) => n + 1);
     setListSel({ vaultId: openVaultId, list: next });
     setListUp(next !== null);
     try {
@@ -430,6 +436,23 @@ function WebWorkspace({
   const [drawer, dispatchDrawer] = useReducer(drawerReducer, null);
   // The open note's bound editor, for the Ask panel's Apply (see LiveNote).
   const editHandle = useRef<LiveEditHandle | null>(null);
+  // A new page's starting frontmatter, typed into its editor once it is bound and still empty.
+  const pendingSeed = useRef<{ docId: string; text: string; until: number } | null>(null);
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      const seed = pendingSeed.current;
+      if (!seed) return;
+      if (Date.now() > seed.until) {
+        pendingSeed.current = null;
+        return;
+      }
+      const h = editHandle.current;
+      if (!h || h.docId !== seed.docId || !h.editable()) return;
+      pendingSeed.current = null;
+      if (h.text() === "") h.apply([{ index: 0, deleteLength: 0, insert: seed.text }]);
+    }, 200);
+    return () => window.clearInterval(timer);
+  }, []);
   // How the open note stays accurate: the byline badge and the shield's setup window.
   const verification = useNoteVerification(api, !isPage && note ? note.docId : null);
   const [verifyOpen, setVerifyOpen] = useState(false);
@@ -717,6 +740,33 @@ function WebWorkspace({
       setCreating(false);
     }
   };
+  // "+ New page" from a table or board: an Untitled page in the folder most of
+  // the list's pages live in, opened, and seeded with the list's type (and the
+  // board lane) as frontmatter typed into its editor once it is ready — an
+  // ordinary edit, so nothing is written over text that is already there.
+  const newPageWith = async (folder: string, props: Record<string, string>) => {
+    if (creating) return;
+    setCreating(true);
+    try {
+      const prefix = folder ? `${folder}/` : "";
+      const inFolder = notes
+        .filter((n) => n.path.toLowerCase().startsWith(prefix.toLowerCase()) && !n.path.slice(prefix.length).includes("/"))
+        .map((n) => n.path.slice(prefix.length));
+      const docId = await createUntitledNote(
+        (name, id) => api.createNote({ vaultId: vault.id, relPath: prefix + name, folderId: null, docId: id }),
+        inFolder,
+        () => crypto.randomUUID(),
+      );
+      const seed = seedFrontmatter(props);
+      if (seed) pendingSeed.current = { docId, text: seed, until: Date.now() + 20_000 };
+      await reloadTree(vault);
+      openNote(docId);
+    } catch (e) {
+      toast(`Couldn't create a page: ${e instanceof Error ? e.message : String(e)}`, "error");
+    } finally {
+      setCreating(false);
+    }
+  };
   // The ⋯ menu: the tools the rail holds (the rail is hidden at phone width),
   // then how properties are shown.
   const menuItems: (MenuItem | "separator")[] = [
@@ -765,7 +815,9 @@ function WebWorkspace({
   );
   return (
     <div className="app-shell web-shell">
-      <div className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}`}>
+      <div
+        className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}${showList && listWide ? " list-wide" : ""}`}
+      >
         <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
           {sidebarTop}
           {showFactory ? (
@@ -919,6 +971,11 @@ function WebWorkspace({
             onClose={() => chooseList(null)}
             onOpenSidebar={() => setSheetOpen(true)}
             refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
+            openSignal={listSignal}
+            onWideChange={setListWide}
+            onNewPage={(folder, props) => void newPageWith(folder, props)}
+            newPageBusy={creating}
+            onError={(m) => toast(m, "error")}
           />
         )}
         <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}`}>

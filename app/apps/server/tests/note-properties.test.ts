@@ -183,6 +183,19 @@ describe("GET /vaults/:vaultId/notes-list?properties=1", () => {
     expect(byId.get(f.notes.locked).properties).toEqual({ type: ["project"], status: ["Done"] });
     expect(byId.get(f.notes.locked).canEdit).toBe(false);
     expect(byId.get(f.notes.unsynced).properties).toBeNull();
+    expect(byId.get(f.notes.move).approvedAt).toBeNull();
+  });
+
+  it("dates an approval only while the live text is the approved text", async () => {
+    await pool.query(
+      `INSERT INTO note_approvals (doc_id, vault_id, revision, content, approved_by, approved_at)
+       VALUES ($1, $2, $3, $4, $5, '2026-11-20T10:00:00Z')`,
+      [f.notes.move, f.vault, revisionOf(PROJECT), PROJECT, f.owner.userId],
+    );
+    const res = await req(f.alice, "GET", `/vaults/${f.vault}/notes-list?folderId=${f.projects}&properties=1`);
+    const move = res.body.items.find((it: any) => it.docId === f.notes.move);
+    expect(move.approval).toBe("approved");
+    expect(move.approvedAt).toBe("2026-11-20T10:00:00.000Z");
   });
 
   it("leaves the default shape alone and validates the flag", async () => {

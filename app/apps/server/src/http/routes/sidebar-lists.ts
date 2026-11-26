@@ -336,6 +336,7 @@ interface PageRow {
   owner_name: string | null;
   freshness: string | null;
   approval_revision: string | null;
+  approved_at: Date | null;
   live_revision: string | null;
   head: string | null;
   total: number;
@@ -456,7 +457,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
        SELECT b.id, b.rel_path, b.title, b.at, b.at_us::text AS at_us,
               u.name AS owner_name,
               CASE WHEN pol.org_id IS NOT NULL THEN f.state END AS freshness,
-              ap.revision AS approval_revision,
+              ap.revision AS approval_revision, ap.approved_at,
               ks.source_revision AS live_revision,
               left(ni.content, ${NEEDS_REVIEW_EXCERPT_SOURCE_CHARS}) AS head,
               (SELECT count(*) FROM base)::int AS total
@@ -468,7 +469,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
          LEFT JOIN note_knowledge_state ks ON ks.doc_id = b.id
          LEFT JOIN note_index ni ON ni.doc_id = b.id AND ni.vault_id = b.vault_id
          LEFT JOIN LATERAL (
-           SELECT a.revision FROM note_approvals a WHERE a.doc_id = b.id ORDER BY a.id DESC LIMIT 1
+           SELECT a.revision, a.approved_at FROM note_approvals a WHERE a.doc_id = b.id ORDER BY a.id DESC LIMIT 1
          ) ap ON true
         ORDER BY ${order}`,
       params,
@@ -515,7 +516,11 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
         updatedAt: new Date(r.at).toISOString(),
         ownerName: r.owner_name,
         ...(editable
-          ? { properties: text === null ? null : listProperties(text), canEdit: editable.has(r.id) }
+          ? {
+              properties: text === null ? null : listProperties(text),
+              canEdit: editable.has(r.id),
+              approvedAt: approval === "approved" && r.approved_at ? new Date(r.approved_at).toISOString() : null,
+            }
           : {}),
       };
     });
