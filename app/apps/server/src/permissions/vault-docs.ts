@@ -2,6 +2,7 @@ import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { vaultBaseline } from "./resolver.js";
 import { userGroupIdsSql } from "./groups.js";
+import { kbReaderOnlyDocs } from "../knowledge/base.js";
 
 type Queryable = Pick<pg.Pool, "query">;
 
@@ -160,7 +161,7 @@ async function listDocsInVault(
   userId: string,
   vaultId: string,
   db: Queryable,
-  opts: { deleted: boolean },
+  opts: { deleted: boolean; kbCap?: boolean },
 ): Promise<Set<string>> {
   const access = await vaultAccess(db, userId, vaultId);
   if (!access) return new Set(); // unknown vault
@@ -339,7 +340,12 @@ async function listDocsInVault(
     const personal = await scopedDocs(false, false);
     for (const id of orgDenied) if (!personal.has(id)) reachable.delete(id);
   }
-  return subtract(reachable, userDenied);
+  subtract(reachable, userDenied);
+  // The knowledge base cap, the dual of the one at the end of
+  // `resolver.ts effectivePermission`: a page someone may only read as
+  // published is not in their LIVE readable set (`knowledge/base.ts`).
+  if (opts.kbCap !== false) subtract(reachable, await kbReaderOnlyDocs(userId, vaultId, reachable, db));
+  return reachable;
 }
 
 /** `a` minus `b`, in place on `a`. */
@@ -384,6 +390,19 @@ export async function listReadableDocsInVault(
  * `folder_tombstones` when the folder that carried it has been hard-deleted.
  * An endpoint that cannot answer at all still means "change nothing".
  */
+/**
+ * The readable set WITHOUT the knowledge base cap: the docs whose published
+ * text this person may read. Only the knowledge base routes use it, and they
+ * serve approved text from it, never live text.
+ */
+export async function listPublishedReadableDocsInVault(
+  userId: string,
+  vaultId: string,
+  db: Queryable = defaultPool,
+): Promise<Set<string>> {
+  return listDocsInVault(userId, vaultId, db, { deleted: false, kbCap: false });
+}
+
 export async function listDeletedReadableDocsInVault(
   userId: string,
   vaultId: string,
