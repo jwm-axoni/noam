@@ -16,6 +16,15 @@ import {
   type EditorOutlineHandle,
 } from "../lib/editor/outline";
 import { commentRange, commentsExtension, DRAFT_COMMENT_ID, setCommentRanges, type CommentRange } from "../lib/editor/comments";
+import {
+  askBox,
+  closeAskBox,
+  openAskBox,
+  selectionAskExtension,
+  setAskTracked,
+  askBoxField,
+  type AskTrackedRange,
+} from "../lib/editor/selectionAsk";
 import { remoteCursors } from "../lib/editor/remoteCursors";
 import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
@@ -86,6 +95,42 @@ export interface LiveComments {
   onPlacements: (placements: ReadonlyMap<string, Placement>) => void;
 }
 
+/**
+ * Ask on a selection (picked option B2). `offered` is read when the toolbar
+ * is drawn, so Ask appears only while the page's Ask is on. On a desktop
+ * width Ask opens the in-page box (`kind: "inline"`, a live
+ * {@link SelectionAskSession}); below 700 px it hands the selected text to
+ * the bottom sheet (`kind: "sheet"`).
+ */
+export interface LiveSelectionAsk {
+  offered: () => boolean;
+  onOpen: (open: { kind: "inline"; session: SelectionAskSession } | { kind: "sheet"; quote: string }) => void;
+}
+
+/**
+ * One open Ask box under a selection, in the note's current view. Everything
+ * it draws is decoration (`lib/editor/selectionAsk.ts`); only Keep writes,
+ * through the note's edit handle. It closes itself when the view goes away
+ * (a grant change rebuilds it, the note closes).
+ */
+export interface SelectionAskSession {
+  id: number;
+  docId: string;
+  /** The selected text, exactly as it was in the editor. */
+  quote: string;
+  /** The editor's text over the selected range NOW (mapped through every edit since); null once closed. */
+  currentQuote: () => string | null;
+  /** The element the box is rendered into (a block widget under the selection's line). */
+  host: HTMLElement;
+  /** Draw these tracked changes (null removes them); ranges are in the editor's text now. */
+  track: (ranges: readonly AskTrackedRange[] | null) => void;
+  /** Open, and whether the text changed or a drawn change was touched since the last draw. */
+  status: () => { open: boolean; changed: boolean; touched: boolean; drawn: boolean };
+  /** Called whenever the box's state in the editor changes (and once when it closes). */
+  subscribe: (cb: () => void) => () => void;
+  close: () => void;
+}
+
 interface OpenSession {
   doc: Y.Doc;
   text: Y.Text;
@@ -127,6 +172,7 @@ export function LiveNote({
   editHandle,
   byline,
   comments,
+  selectionAsk,
 }: {
   api: ApiClient;
   cache: DocCacheBackend;
@@ -168,6 +214,8 @@ export function LiveNote({
   byline?: ReactNode;
   /** Inline comments: highlights, the selection's Comment button, click to open. */
   comments?: LiveComments;
+  /** Ask on a selection: the toolbar's Ask button and the box under the text. */
+  selectionAsk?: LiveSelectionAsk;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<NoteLoadState>("loading");
@@ -202,6 +250,8 @@ export function LiveNote({
   const currentView = useRef<EditorView | null>(null);
   const commentsRef = useRef(comments);
   commentsRef.current = comments;
+  const selectionAskRef = useRef(selectionAsk);
+  selectionAskRef.current = selectionAsk;
   // Re-place every highlight in the current view (set per view below).
   const pushComments = useRef<(reveal: boolean) => void>(() => {});
   useEffect(() => {
@@ -432,7 +482,78 @@ export function LiveNote({
         view.dispatch({ selection: { anchor: to } });
       },
       onOpenThread: (id) => commentsRef.current?.onOpenThread(id),
+      ...(selectionAskRef.current?.offered() ? { onAsk: (from: number, to: number, phone: boolean) => openSelectionAsk(from, to, phone) } : {}),
     }));
+    // Ask on a selection: one box per view at a time, closed with the view.
+    let ask: { session: SelectionAskSession; listeners: Set<() => void>; open: boolean } | null = null;
+    let askSeq = 0;
+    const notifyAsk = () => ask?.listeners.forEach((cb) => cb());
+    const endAsk = () => {
+      if (!ask) return;
+      const was = ask;
+      ask = null;
+      was.open = false;
+      was.listeners.forEach((cb) => cb());
+      was.listeners.clear();
+    };
+    const openSelectionAsk = (from: number, to: number, phone: boolean) => {
+      const view = current;
+      const sa = selectionAskRef.current;
+      if (!view || !sa) return;
+      const quote = view.state.sliceDoc(from, to);
+      if (phone) {
+        // The sheet holds the quote now: collapse the selection so its toolbar does not sit over the sheet.
+        view.dispatch({ selection: { anchor: to } });
+        sa.onOpen({ kind: "sheet", quote });
+        return;
+      }
+      if (ask) {
+        const prev = ask;
+        view.dispatch({ effects: closeAskBox.of({ id: prev.session.id }) });
+        endAsk();
+      }
+      const id = ++askSeq;
+      const host = document.createElement("div");
+      host.className = "cm-ask-box-host cm-block-inset";
+      const entry = { session: null as unknown as SelectionAskSession, listeners: new Set<() => void>(), open: true };
+      const session: SelectionAskSession = {
+        id,
+        docId,
+        quote,
+        host,
+        track: (ranges) => {
+          if (!entry.open || !current) return;
+          current.dispatch({ effects: setAskTracked.of({ id, tracked: ranges }) });
+        },
+        currentQuote: () => {
+          const b = entry.open && current ? askBox(current.state) : null;
+          return b && b.id === id && current ? current.state.sliceDoc(b.from, b.to) : null;
+        },
+        status: () => {
+          const b = entry.open && current ? askBox(current.state) : null;
+          if (!b || b.id !== id) return { open: false, changed: false, touched: false, drawn: false };
+          return { open: true, changed: b.changed, touched: b.touched, drawn: !!b.tracked && !b.touched };
+        },
+        subscribe: (cb) => {
+          entry.listeners.add(cb);
+          return () => entry.listeners.delete(cb);
+        },
+        close: () => {
+          if (!entry.open) return;
+          if (current && askBox(current.state)?.id === id) current.dispatch({ effects: closeAskBox.of({ id }) });
+          if (ask === entry) endAsk();
+        },
+      };
+      entry.session = session;
+      ask = entry;
+      // The box takes over from the toolbar: the selection is drawn as a mark instead.
+      view.dispatch({ selection: { anchor: to }, effects: openAskBox.of({ id, from, to, host }) });
+      sa.onOpen({ kind: "inline", session });
+    };
+    const askListener = EditorView.updateListener.of((u) => {
+      if (u.startState.field(askBoxField, false) !== u.state.field(askBoxField, false)) notifyAsk();
+    });
+    const askExt = [selectionAskExtension(), askListener];
     const commentsListener = EditorView.updateListener.of((u) => {
       if (!u.docChanged) return;
       if (commentTimer) clearTimeout(commentTimer);
@@ -444,6 +565,7 @@ export function LiveNote({
     const stopComments = () => {
       if (commentTimer) clearTimeout(commentTimer);
       pushComments.current = () => {};
+      endAsk();
     };
     // Page info's outline reads the view on show; a doc change re-reads it.
     const outlineListener = EditorView.updateListener.of((u) => {
@@ -495,6 +617,7 @@ export function LiveNote({
             outlineListener,
             commentsExt,
             commentsListener,
+            askExt,
             EditorView.updateListener.of((u) => {
               if (!u.selectionSet && !u.docChanged && !u.focusChanged) return;
               const line = u.state.doc.lineAt(u.state.selection.main.head).number;
@@ -554,7 +677,7 @@ export function LiveNote({
         ...links,
         header,
         viewMode: { mode: "reading", compartment: presentation },
-        extraExtensions: [outlineListener, commentsExt, commentsListener],
+        extraExtensions: [outlineListener, commentsExt, commentsListener, askExt],
       }),
       parent: host,
     });
@@ -583,8 +706,19 @@ export function LiveNote({
       if (next === view.state.doc.toString()) return;
       // A programmatic replace of the VIEW's text. The view is read-only to the
       // person and unbound from the Y.Doc, so this never becomes a CRDT edit.
-      view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } });
-      // A whole-text replace drops every highlight; put them back now.
+      // Only the span that differs, so what is drawn over the rest (an Ask
+      // box under a selection) stays where it was.
+      const prev = view.state.doc.toString();
+      let start = 0;
+      while (start < prev.length && start < next.length && prev.charCodeAt(start) === next.charCodeAt(start)) start++;
+      let endPrev = prev.length;
+      let endNext = next.length;
+      while (endPrev > start && endNext > start && prev.charCodeAt(endPrev - 1) === next.charCodeAt(endNext - 1)) {
+        endPrev--;
+        endNext--;
+      }
+      view.dispatch({ changes: { from: start, to: endPrev, insert: next.slice(start, endNext) } });
+      // Comment highlights are placed against the text, so re-place them over the new one now.
       placeComments(view, false);
     };
     text.observe(render);

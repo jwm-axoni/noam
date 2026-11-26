@@ -1,0 +1,702 @@
+// Browser run for Ask on a selection (picked option B2: highlight text, then
+// edit in place).
+//
+//   pnpm --filter desktop build:web && node scripts/web-e2e-select-ask.mjs
+//
+// 1. Seeds a scratch database (WIPES it) with the demo seed
+//    (server `scripts/demo/seed-demo-org.ts --reset`). Skip the seed with
+//    WEB_E2E_SKIP_SEED=1 on a db that has it.
+// 2. Starts the real server with WEB_APP_DIR = ./dist-web. It has no model
+//    key, so the browser answers the two Ask routes itself (status: on; each
+//    ask: a scripted answer, suggestions planned against the note's real live
+//    revision). The note, its sync, the tracked changes and Keep are real.
+// 3. As the demo owner on HR "Remote work":
+//    - selecting text adds Ask after Bold, Link and Comment;
+//    - Ask opens a box right under the selection with the quick edits and
+//      "Ask about the selection…"; the selection stays marked;
+//    - "Rewrite clearer" sends the selection with the open docId; the change
+//      is drawn in the page (old struck through, new underlined) and the
+//      note is unchanged, in the editor and on the server, before Keep;
+//    - Keep writes it as one transaction (one undo takes it all back) and
+//      it reaches the server; Discard and Esc leave the note untouched;
+//      Try again re-asks the same request;
+//    - after a teammate's edit INSIDE the selection, Try again asks about the
+//      text as it is now (never the old text the server no longer finds),
+//      and with the selected text deleted it asks for a new selection;
+//    - a stale revision is refused (nothing drawn), and Keep after a
+//      teammate's edit is refused in plain words with nothing written;
+//    - a plain question is answered in the box, and the rail shows the turn
+//      with its quote; the rail's Apply on a pending change writes it (the
+//      click is not an outside click that discards it first);
+//    - a view-only note offers Ask with answers only, and never Keep, nor
+//      Apply in the rail;
+//    - dark mode;
+//    - at 390 px the bar is Copy | Comment | Ask, 16 px in from the edges, and Ask opens the bottom
+//      sheet with the selection pinned as a quote; its edits are the shared
+//      diff with Apply / Reject; no horizontal scroll.
+// Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
+// Fails on any uncaught page error or console error.
+// Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-select-ask).
+//
+// Env: DATABASE_URL (a scratch db; it is WIPED), WEB_E2E_PORT (4420).
+
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const desktopDir = fileURLToPath(new URL("..", import.meta.url));
+const serverDir = join(desktopDir, "..", "server");
+const serverRequire = createRequire(join(serverDir, "package.json"));
+const pg = serverRequire("pg");
+
+const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_select_ask";
+const PORT = Number(process.env.WEB_E2E_PORT || 4420);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-select-ask");
+const WEB_APP_DIR = join(desktopDir, "dist-web");
+const OWNER = { email: "demo-owner@example.invalid", password: "demopass1234" };
+const MODEL = "claude-sonnet-5-5";
+
+const SEL = "Submit receipts within 30 days through the expense tool.";
+const CLEARER = "Upload your receipts to the expense tool within 30 days of buying the item. Late receipts aren't paid.";
+const CLEARER_2 = "Send your receipts through the expense tool within 30 days of the purchase.";
+const SHORTER = "Submit receipts within 30 days.";
+
+if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
+  console.error("dist-web/index.html is missing; run `pnpm build:web` first");
+  process.exit(1);
+}
+
+function check(name, ok, detail = "") {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+  if (!ok) throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+}
+
+function run(args) {
+  const r = spawnSync("pnpm", ["exec", "tsx", ...args], {
+    cwd: serverDir,
+    env: { ...process.env, DATABASE_URL },
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.status !== 0) {
+    console.error(r.stdout, r.stderr);
+    process.exit(1);
+  }
+}
+run(["src/db/migrate.ts"]);
+if (process.env.WEB_E2E_SKIP_SEED !== "1") run(["scripts/demo/seed-demo-org.ts", "--reset"]);
+
+const db = new pg.Pool({ connectionString: DATABASE_URL });
+const server = spawn("pnpm", ["exec", "tsx", "src/index.ts"], {
+  cwd: serverDir,
+  env: {
+    ...process.env,
+    DATABASE_URL,
+    PORT: String(PORT),
+    HOCUSPOCUS_PORT: String(PORT + 1),
+    BETTER_AUTH_URL: ORIGIN,
+    WEB_APP_DIR,
+    ASK_ANTHROPIC_API_KEY: "",
+    FRESHNESS_SWEEP_MINUTES: "0",
+    FACTORY_TRIGGER_POLL_SECONDS: "0",
+    SOURCES_POLL_SECONDS: "0",
+    NODE_ENV: "development",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+  detached: true,
+});
+let serverLog = "";
+server.stdout.on("data", (d) => (serverLog += d));
+server.stderr.on("data", (d) => (serverLog += d));
+
+async function waitForHealth(ms = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    try {
+      if ((await fetch(`${ORIGIN}/health`)).ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`server did not start:\n${serverLog}`);
+}
+
+const one = async (sql, params) => (await db.query(sql, params)).rows[0];
+const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
+const problems = [];
+let browser;
+let exitCode = 0;
+const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+function watch(page, label) {
+  page.on("pageerror", (err) => problems.push(`pageerror(${label}): ${err.stack || err.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() === "error" && !/status of (403|503)/.test(msg.text())) problems.push(`console.error(${label}): ${msg.text()}`);
+  });
+  checkLayoutOnScreenshots(page, problems, `${label} `);
+  return page;
+}
+
+/** The scripted answers, keyed by what was asked. */
+function scriptedAnswer(body, ctx) {
+  const q = body.question;
+  const cite = (title) => ({ docId: ctx.ids[title], title, relPath: ctx.paths[title], revision: "r", approved: true });
+  const self = { docId: body.docId, title: ctx.titleOf[body.docId] ?? "Remote work", relPath: "", revision: ctx.live, approved: false };
+  const edit = (find, replace, revision = ctx.live) => ({ id: `s${ctx.n}`, docId: body.docId, revision, description: "Clearer", edit: { type: "replace", find, replace } });
+  if (/so it reads clearer/.test(q)) {
+    ctx.clearer = (ctx.clearer ?? 0) + 1;
+    return { answer: "", citations: [self, cite("Expense reimbursement")], suggestions: [edit(body.selection, ctx.clearer % 2 === 1 ? CLEARER : CLEARER_2)] };
+  }
+  if (/shorter/.test(q)) return { answer: "", citations: [self], suggestions: [edit(body.selection, SHORTER)] };
+  if (/spelling and grammar/.test(q)) {
+    // Planned against a revision the page is not at: refused, never drawn.
+    return { answer: "", citations: [self], suggestions: [edit(body.selection, "Submit receipts within thirty days through the expense tool.", "0".repeat(64))] };
+  }
+  if (/^Explain/.test(q)) {
+    // Suggestions too, to prove a view-only note never offers Keep.
+    return {
+      answer: "This is the window for claiming the stipend: the receipt has to be in within **30 days**. See [[Expense reimbursement]].",
+      citations: [self, cite("Expense reimbursement")],
+      suggestions: [edit(body.selection, "Something else entirely.")],
+    };
+  }
+  return {
+    answer: "Your manager approves the claim, and finance pays it with the next payroll run. See [[Expense reimbursement]].",
+    citations: [self, cite("Expense reimbursement")],
+  };
+}
+
+/** Answer the two Ask routes in the browser (the real server has no key). */
+async function answerAskRoutes(page, ctx, asks) {
+  await page.route("**/api/orgs/*/ask/status", (route) => route.fulfill({ json: { configured: true, model: MODEL, allowed: true } }));
+  await page.route("**/api/orgs/*/ask", async (route) => {
+    const body = route.request().postDataJSON();
+    asks.push(body);
+    ctx.n = (ctx.n ?? 0) + 1;
+    const live = await page.evaluate((id) => fetch(`/api/notes/${id}/approval`, { credentials: "include" }).then((r) => r.json()), body.docId);
+    ctx.live = live.liveRevision;
+    await new Promise((r) => setTimeout(r, 500));
+    return route.fulfill({ json: { model: MODEL, ...scriptedAnswer(body, ctx) } });
+  });
+}
+
+async function signIn(context, label) {
+  const page = watch(await context.newPage(), label);
+  await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(/\/v\/demo-vault/, { timeout: 20000 });
+  return page;
+}
+
+/** Select `text` in the open editor the way a person would, by dragging across it. */
+async function selectText(page, text) {
+  // Bring the text on screen first: a mouse selection needs it in the viewport. The note's text scrolls in
+  // its nearest scroller (on the web that is the editor's own `.cm-scroller`, under the title), exactly as a
+  // wheel over the text would scroll it.
+  await page.evaluate((needle) => {
+    const root = document.querySelector(".editor-host .cm-content");
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.parentElement?.closest(".cm-ask-ins, .cm-ask-box-host")) continue;
+      if (!n.data.includes(needle)) continue;
+      const r = n.parentElement.getBoundingClientRect();
+      if (r.top >= 60 && r.bottom <= window.innerHeight - 120) return;
+      let el = n.parentElement.parentElement;
+      while (el && !(/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight)) el = el.parentElement;
+      const sc = el || document.scrollingElement;
+      const top = sc === document.scrollingElement ? 0 : sc.getBoundingClientRect().top;
+      sc.scrollTop += r.top - top - sc.clientHeight / 3;
+      return;
+    }
+  }, text);
+  await page.waitForTimeout(150);
+  const box = await page.evaluate((needle) => {
+    const root = document.querySelector(".editor-host .cm-content");
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      if (n.parentElement?.closest(".cm-ask-ins, .cm-ask-box-host")) continue;
+      const i = n.data.indexOf(needle);
+      if (i === -1) continue;
+      const r = document.createRange();
+      r.setStart(n, i);
+      r.setEnd(n, i + needle.length);
+      const rects = [...r.getClientRects()];
+      const a = rects[0];
+      const b = rects[rects.length - 1];
+      return { x1: a.left + 1, y1: a.top + a.height / 2, x2: b.right - 1, y2: b.top + b.height / 2, bottom: b.bottom };
+    }
+    return null;
+  }, text);
+  if (!box) throw new Error(`text not on screen: ${text}`);
+  await page.mouse.move(box.x1, box.y1);
+  await page.mouse.down();
+  await page.mouse.move((box.x1 + box.x2) / 2, box.y2, { steps: 4 });
+  await page.mouse.move(box.x2, box.y2, { steps: 4 });
+  await page.mouse.up();
+  return box;
+}
+
+/** The editor's own text (its state, not the DOM, so drawn widgets never count). */
+const docText = (page) => page.evaluate(() => document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view?.state.doc.toString() ?? null);
+const serverRevision = (page, docId) =>
+  page.evaluate((id) => fetch(`/api/notes/${id}/approval`, { credentials: "include" }).then((r) => r.json()).then((j) => j.liveRevision), docId);
+async function waitServerRevision(page, docId, want, ms = 10000) {
+  const start = Date.now();
+  let got;
+  while (Date.now() - start < ms) {
+    got = await serverRevision(page, docId);
+    if (got === want) return true;
+    await page.waitForTimeout(250);
+  }
+  return got;
+}
+
+/** A teammate's edit, made in their own editor (so it syncs like typing): `find` becomes `replace`, as a minimal change. */
+async function mateEdit(mate, find, replace) {
+  await mate.evaluate(
+    ([f, r]) => {
+      const view = document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view;
+      const i = view.state.doc.toString().indexOf(f);
+      if (i === -1) throw new Error(`not in the teammate's note: ${f}`);
+      // Only the span that differs, as typing over it would change it.
+      let head = 0;
+      while (head < f.length && head < r.length && f[head] === r[head]) head++;
+      let tail = 0;
+      while (tail < f.length - head && tail < r.length - head && f[f.length - 1 - tail] === r[r.length - 1 - tail]) tail++;
+      view.dispatch({ changes: { from: i + head, to: i + f.length - tail, insert: r.slice(head, r.length - tail) } });
+    },
+    [find, replace],
+  );
+}
+
+async function openBox(page, text = SEL) {
+  await selectText(page, text);
+  const toolbar = page.locator(".cm-comment-toolbar");
+  await toolbar.waitFor({ timeout: 5000 });
+  await toolbar.getByRole("button", { name: "Ask" }).click();
+  const box = page.locator(".sel-ask");
+  await box.waitFor({ timeout: 5000 });
+  return box;
+}
+
+try {
+  await waitForHealth();
+  const org = await one(`SELECT id FROM organization WHERE slug = 'demo-vault'`);
+  const vault = await one(`SELECT id FROM vaults WHERE organization_id = $1`, [org.id]);
+  const paths = {
+    "Remote work": "HR/Policies/Remote work.md",
+    "Working hours": "HR/Policies/Working hours.md",
+    "Expense reimbursement": "HR/Policies/Expense reimbursement.md",
+  };
+  const ids = {};
+  for (const [title, p] of Object.entries(paths)) ids[title] = (await one(`SELECT id FROM notes WHERE vault_id = $1 AND rel_path = $2`, [vault.id, p])).id;
+  const remote = ids["Remote work"];
+  const titleOf = Object.fromEntries(Object.entries(ids).map(([t, id]) => [id, t]));
+  const ctx = { ids, paths, titleOf, live: "" };
+  const noteUrl = (id) => `${ORIGIN}/v/demo-vault/n/${id}`;
+
+  mkdirSync(SHOTS, { recursive: true });
+  browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2, colorScheme: "light" });
+  const page = await signIn(context, "owner");
+  const asks = [];
+  await answerAskRoutes(page, ctx, asks);
+
+  await page.goto(noteUrl(remote), { waitUntil: "load" });
+  const editor = page.locator(".cm-content[contenteditable='true']");
+  await editor.waitFor({ timeout: 20000 });
+  await page.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), SEL, { timeout: 15000 });
+  const original = await docText(page);
+  check("the editor's text is readable from its state", typeof original === "string" && original.includes(SEL));
+  check("the selected sentence is in the note exactly once", original.split(SEL).length === 2);
+  const originalRev = sha(original);
+  check("…and the server holds the same text", (await waitServerRevision(page, remote, originalRev)) === true);
+
+  // ── The toolbar ───────────────────────────────────────────────────────────
+  const selBox = await selectText(page, SEL);
+  const toolbar = page.locator(".cm-comment-toolbar");
+  await toolbar.waitFor({ timeout: 5000 });
+  const tools = await toolbar.locator("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
+  check("a selection gets Bold, Link, Comment and Ask", JSON.stringify(tools) === JSON.stringify(["Bold", "Link", "Comment", "Ask"]), tools.join(","));
+  check("Ask carries the sparkle and its word", (await toolbar.locator(".is-ask svg").count()) === 1 && (await toolbar.locator(".is-ask").innerText()).trim() === "Ask");
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "01-toolbar-ask-1280.png") });
+
+  // ── The box under the selection ───────────────────────────────────────────
+  await toolbar.getByRole("button", { name: "Ask" }).click();
+  const box = page.locator(".sel-ask");
+  await box.waitFor({ timeout: 5000 });
+  const bb = await box.boundingBox();
+  check("the box opens right under the selected text", bb.y >= selBox.bottom - 1 && bb.y - selBox.bottom < 60, `${bb.y} vs ${selBox.bottom}`);
+  check("…inside the page, not over it (a block in the note)", (await page.locator(".cm-content > .cm-ask-box-host .sel-ask").count()) === 1);
+  check("the toolbar steps aside", (await page.locator(".cm-comment-toolbar").count()) === 0);
+  check("the selected text stays marked", (await page.locator(".cm-ask-sel").allInnerTexts()).join("") === SEL);
+  const chips = await box.locator(".sel-ask-chip").allInnerTexts();
+  check(
+    "the quick edits are chips",
+    ["Rewrite clearer", "Make shorter", "Fix spelling and grammar", "Turn into a list"].every((c) => chips.includes(c)),
+    chips.join(" | "),
+  );
+  const input = box.getByRole("textbox", { name: "Ask about the selection" });
+  check("…with Ask about the selection… (focused)", (await input.getAttribute("placeholder")) === "Ask about the selection…" && (await input.evaluate((el) => el === document.activeElement)));
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "02-box-chips-1280.png") });
+
+  // ── Rewrite clearer: tracked changes, nothing written ─────────────────────
+  await box.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  const a0 = asks.at(-1);
+  check("the chip sends the selection with the open page", a0.selection === SEL && a0.docId === remote && a0.vaultId === vault.id && a0.question.includes("so it reads clearer"));
+  check("the old text is struck through in the page", (await page.locator(".cm-ask-del").allInnerTexts()).join("") === SEL);
+  check("the new text is drawn after it", (await page.locator(".cm-ask-ins").allInnerTexts()).join("") === CLEARER);
+  const strike = await page.locator(".cm-ask-del").first().evaluate((el) => getComputedStyle(el).textDecorationLine);
+  check("…struck through, and the new text underlined", strike.includes("line-through") && (await page.locator(".cm-ask-ins").evaluate((el) => getComputedStyle(el).textDecorationLine)).includes("underline"));
+  check("the note is unchanged in the editor before Keep", (await docText(page)) === original);
+  await page.waitForTimeout(800);
+  check("…and on the server", (await serverRevision(page, remote)) === originalRev);
+  check("the bar: the request, Keep, Discard and Try again", (await box.locator(".sel-ask-label-text").innerText()) === "Rewrite clearer" && (await box.getByRole("button", { name: "Keep" }).count()) === 1 && (await box.getByRole("button", { name: "Discard" }).count()) === 1 && (await box.getByRole("button", { name: "Try again" }).count()) === 1);
+  check("…and the Used row with the approved source", (await box.locator(".web-ask-cited").innerText()).startsWith("Used") && (await box.locator(".web-ask-chip").allInnerTexts()).join("|") === "Expense reimbursement" && (await box.locator(".web-ask-chip svg").count()) === 1);
+  const boxNow = await box.boundingBox();
+  const insBox = await page.locator(".cm-ask-ins").last().boundingBox();
+  check("the bar sits under the change", boxNow.y >= insBox.y + insBox.height - 1, `${boxNow.y} vs ${insBox.y + insBox.height}`);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "03-tracked-keep-bar-1280.png") });
+
+  // ── Keep: one transaction, one undo ───────────────────────────────────────
+  await box.getByRole("button", { name: "Keep" }).click();
+  await box.waitFor({ state: "detached", timeout: 5000 });
+  const kept = await docText(page);
+  check("Keep writes the change", kept === original.replace(SEL, CLEARER), kept?.slice(0, 120));
+  check("…and draws nothing any more", (await page.locator(".cm-ask-del, .cm-ask-ins, .cm-ask-sel").count()) === 0);
+  check("…and it reaches the server", (await waitServerRevision(page, remote, sha(kept))) === true);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "04-after-keep-1280.png") });
+  await editor.click();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  check("one undo takes the whole Keep back", (await docText(page)) === original);
+  check("…on the server too", (await waitServerRevision(page, remote, originalRev)) === true);
+
+  // ── Discard leaves the note untouched ─────────────────────────────────────
+  let b2 = await openBox(page);
+  await b2.locator('[data-chip="shorter"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  check("Make shorter draws its change", (await page.locator(".cm-ask-ins").innerText()) === SHORTER);
+  await b2.getByRole("button", { name: "Discard" }).click();
+  await b2.waitFor({ state: "detached", timeout: 5000 });
+  check("Discard removes the drawing", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0);
+  await page.waitForTimeout(500);
+  check("…and leaves the note untouched", (await docText(page)) === original && (await serverRevision(page, remote)) === originalRev);
+
+  // Esc with a change pending is a Discard too.
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="shorter"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  await page.keyboard.press("Escape");
+  await b2.waitFor({ state: "detached", timeout: 5000 });
+  check("Esc with a change pending discards it", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0 && (await docText(page)) === original);
+  // A click outside closes it the same way.
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="shorter"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  await page.mouse.click(640, 200);
+  await b2.waitFor({ state: "detached", timeout: 5000 });
+  check("a click outside discards it", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0 && (await docText(page)) === original);
+
+  // ── Try again re-asks the same request ────────────────────────────────────
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  const before = asks.length;
+  const first = await page.locator(".cm-ask-ins").innerText();
+  await b2.getByRole("button", { name: "Try again" }).click();
+  await page.waitForFunction((t) => document.querySelector(".cm-ask-ins")?.textContent && document.querySelector(".cm-ask-ins").textContent !== t, first, { timeout: 10000 });
+  check("Try again re-asks the same request", asks.length === before + 1 && asks.at(-1).question === asks.at(-2).question && asks.at(-1).selection === SEL);
+  check("…and draws the new answer in place of the old", (await page.locator(".cm-ask-ins").count()) === 1 && (await page.locator(".cm-ask-ins").innerText()) !== first);
+  check("…the note still untouched", (await docText(page)) === original);
+  await b2.getByRole("button", { name: "Discard" }).click();
+  await b2.waitFor({ state: "detached" });
+
+  // ── Stale: a revision the page is not at is refused, never drawn ─────────
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="grammar"]').click();
+  await page.locator('.sel-ask[data-state="stale"]').waitFor({ timeout: 10000 });
+  check("edits for another revision are refused in plain words", (await b2.locator(".sel-ask-error").innerText()).includes("This page changed after Claude read it"));
+  check("…with no spans drawn and no Keep", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0 && (await b2.getByRole("button", { name: "Keep" }).count()) === 0);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "stale-refused-1280.png") });
+  await b2.getByRole("button", { name: "Discard" }).click();
+  await b2.waitFor({ state: "detached" });
+
+  // ── Keep after a teammate's edit is refused, nothing written ──────────────
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  const mate = watch(await context.newPage(), "teammate");
+  await mate.goto(noteUrl(remote), { waitUntil: "load" });
+  await mate.locator(".cm-content[contenteditable='true']").waitFor({ timeout: 20000 });
+  await mate.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), "Core hours", { timeout: 15000 });
+  await mate.getByText("Core hours are", { exact: false }).first().click();
+  await mate.keyboard.press("End");
+  await mate.keyboard.type(" (teammate)");
+  await page.waitForFunction(() => document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view?.state.doc.toString().includes("(teammate)"), null, { timeout: 15000 });
+  const withMate = await docText(page);
+  check("the teammate's edit arrives while the change is pending", withMate.includes("(teammate)") && withMate.includes(SEL));
+  check("…and the change is still drawn where it was", (await page.locator(".cm-ask-del").allInnerTexts()).join("") === SEL);
+  await b2.getByRole("button", { name: "Keep" }).click();
+  await b2.locator(".sel-ask-error").waitFor({ timeout: 5000 });
+  check("Keep is refused in plain words", (await b2.locator(".sel-ask-error").innerText()).includes("This page changed after Claude read it"));
+  check("…and nothing was written", (await docText(page)) === withMate && (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0);
+  await mate.close();
+  await b2.getByRole("button", { name: "Discard" }).click();
+  await b2.waitFor({ state: "detached" });
+
+  // ── Try again after a teammate edits INSIDE the selection ─────────────────
+  const SEL_45 = SEL.replace("30 days", "45 days");
+  const mate2 = watch(await context.newPage(), "teammate-2");
+  await mate2.goto(noteUrl(remote), { waitUntil: "load" });
+  await mate2.locator(".cm-content[contenteditable='true']").waitFor({ timeout: 20000 });
+  await mate2.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), SEL, { timeout: 15000 });
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  await mateEdit(mate2, SEL, SEL_45);
+  await page.waitForFunction((s) => document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view?.state.doc.toString().includes(s), SEL_45, { timeout: 15000 });
+  await b2.locator(".sel-ask-error").waitFor({ timeout: 5000 });
+  check("a teammate's edit inside the selection stops the drawn change", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0 && (await b2.getByRole("button", { name: "Keep" }).count()) === 0);
+  const beforeRetry = asks.length;
+  await b2.getByRole("button", { name: "Try again" }).click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  check("Try again asks about the selected text as it is now", asks.length === beforeRetry + 1 && asks.at(-1).selection === SEL_45, asks.at(-1).selection);
+  check("…with the chip's prompt rebuilt around it", asks.at(-1).question.includes("45 days") && !asks.at(-1).question.includes("30 days"));
+  check("…and its change is drawn over the edited text", (await page.locator(".cm-ask-del").allInnerTexts()).join("") === SEL_45);
+  await b2.getByRole("button", { name: "Discard" }).click();
+  await b2.waitFor({ state: "detached" });
+  // The selected text deleted outright: Try again asks for a new selection, and sends nothing.
+  b2 = await openBox(page, SEL_45);
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  await mateEdit(mate2, SEL_45, "");
+  await page.waitForFunction((s) => !document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view?.state.doc.toString().includes(s), SEL_45, { timeout: 15000 });
+  await b2.locator(".sel-ask-error").waitFor({ timeout: 5000 });
+  const beforeGone = asks.length;
+  await b2.getByRole("button", { name: "Try again" }).click();
+  await page.locator('.sel-ask[data-state="gone"]').waitFor({ timeout: 5000 });
+  check("with the selected text deleted, Try again asks for a new selection", (await b2.locator(".sel-ask-error").innerText()).includes("Select the text again") && asks.length === beforeGone);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "retry-gone-1280.png") });
+  await b2.getByRole("button", { name: "Done" }).click();
+  await b2.waitFor({ state: "detached" });
+  // Put the sentence back where it was, as the teammate.
+  await mate2.evaluate(
+    ([orig, sel]) => {
+      const view = document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view;
+      const text = view.state.doc.toString();
+      const at = orig.indexOf(sel);
+      const head = orig.slice(Math.max(0, at - 40), at);
+      const i = text.indexOf(head);
+      if (i === -1) throw new Error("the sentence's neighbour is gone");
+      view.dispatch({ changes: { from: i + head.length, insert: sel } });
+    },
+    [withMate, SEL],
+  );
+  await page.waitForFunction((s) => document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view?.state.doc.toString().includes(s), SEL, { timeout: 15000 });
+  await mate2.close();
+  // The teammate's words stay; later checks compare against this baseline.
+  await page.waitForTimeout(400);
+  const baseline = await docText(page);
+  check("the sentence is back where it was", baseline === withMate, baseline?.slice(0, 120));
+
+  // ── A plain question: the answer in the box, the quote in the rail ────────
+  b2 = await openBox(page);
+  const q = b2.getByRole("textbox", { name: "Ask about the selection" });
+  await q.fill("Who approves this?");
+  await q.press("Enter");
+  await page.locator('.sel-ask[data-state="answer"]').waitFor({ timeout: 10000 });
+  check("a typed question is sent as typed, with the selection", asks.at(-1).question === "Who approves this?" && asks.at(-1).selection === SEL);
+  check("the answer shows in the box", (await b2.locator(".sel-ask-answer").innerText()).includes("Your manager approves the claim") && (await b2.locator(".web-ask-link").innerText()) === "Expense reimbursement");
+  check("…with its sources and no Keep", (await b2.locator(".web-ask-chip").count()) === 1 && (await b2.getByRole("button", { name: "Keep" }).count()) === 0);
+  check("…and the note is untouched", (await docText(page)) === baseline);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "05-plain-answer-1280.png") });
+  await page.keyboard.press("Escape");
+  await b2.waitFor({ state: "detached" });
+  await page.locator('[data-drawer-toggle="ask"]').click();
+  const panel = page.locator('.web-drawer[data-tab="ask"]');
+  await panel.waitFor({ timeout: 5000 });
+  const quotes = await panel.locator(".web-ask-quote").allInnerTexts();
+  check("the rail shows the selection turns, each with its quote", quotes.length >= 5 && quotes.every((t) => t.includes("Submit receipts within")), String(quotes.length));
+  check("…the kept one Applied, the discarded ones Rejected", (await panel.locator(".web-ask-pill", { hasText: "Applied" }).count()) === 1 && (await panel.locator(".web-ask-pill", { hasText: "Rejected" }).count()) >= 3);
+  await page.screenshot({ path: join(SHOTS, "rail-quotes-1280.png") });
+
+  // ── Apply in the rail while the change is pending in the page ─────────────
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  const railIns = await page.locator(".cm-ask-ins").innerText();
+  const railApply = panel.locator(".web-ask-turn").last().locator(".web-ask-apply");
+  check("the rail offers Apply on the pending turn", (await railApply.count()) === 1);
+  await railApply.click();
+  await b2.waitFor({ state: "detached", timeout: 5000 });
+  const railKept = await docText(page);
+  // With the rail open the note column is narrower, so the drag may stop a character short: expect what was asked about.
+  const railSel = asks.at(-1).selection;
+  check("Apply in the rail writes the pending change (the click is not a Discard)", SEL.startsWith(railSel) && railKept === baseline.replace(railSel, railIns), railKept?.slice(0, 120));
+  check("…the box closes and nothing is drawn", (await page.locator(".cm-ask-del, .cm-ask-ins, .cm-ask-sel").count()) === 0);
+  check("…the turn reads Applied", (await panel.locator(".web-ask-turn").last().locator(".web-ask-pill").innerText()).includes("Applied"));
+  check("…and it reaches the server", (await waitServerRevision(page, remote, sha(railKept))) === true);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "rail-apply-1280.png") });
+  // Back into the editor for the undo (a click at its centre lands on the drawer's focus instead).
+  await editor.focus();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  check("…and one undo takes it back", (await docText(page)) === baseline);
+  await page.locator('[data-drawer-toggle="ask"]').click();
+
+  // ── Dark mode ─────────────────────────────────────────────────────────────
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await page.waitForTimeout(300);
+  await selectText(page, SEL);
+  await page.locator(".cm-comment-toolbar").waitFor();
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "dark-toolbar-1280.png") });
+  await page.locator(".cm-comment-toolbar").getByRole("button", { name: "Ask" }).click();
+  b2 = page.locator(".sel-ask");
+  await b2.waitFor();
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  const dark = await page.evaluate(() => {
+    const c = (sel, p) => getComputedStyle(document.querySelector(sel))[p];
+    return { box: c(".sel-ask", "backgroundColor"), del: c(".cm-ask-del", "color"), ins: c(".cm-ask-ins", "color"), keep: c(".sel-ask-btn.is-keep", "backgroundColor") };
+  });
+  const lum = (rgb) => rgb.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number).reduce((a, b) => a + b, 0) / 3;
+  check("dark mode: the box is dark, the change colours light, Keep inverts", lum(dark.box) < 60 && lum(dark.del) > 140 && lum(dark.ins) > 140 && lum(dark.keep) > 180, JSON.stringify(dark));
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "08-dark-tracked-1280.png") });
+  await b2.getByRole("button", { name: "Discard" }).click();
+  await b2.waitFor({ state: "detached" });
+  await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+
+  // ── Read-only: Ask offers answers only, never Keep ────────────────────────
+  const hours = ids["Working hours"];
+  await db.query(
+    `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission)
+     VALUES (gen_random_uuid()::text, $1, 'file', $2, 'org', $1, 'locked')`,
+    [org.id, hours],
+  );
+  await page.goto(noteUrl(hours), { waitUntil: "load" });
+  await page.locator(".editor-host .cm-content").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(1500);
+  check("the locked note opens read-only", (await page.locator(".editor-host .cm-content[contenteditable='true']").count()) === 0);
+  const hoursText = await docText(page);
+  const roSel = hoursText.split("\n").map((l) => l.trim()).find((l) => l.length > 40 && !l.startsWith("#") && !l.includes(":") && !l.startsWith("-") && !l.startsWith(">"));
+  check("…with a sentence to select", !!roSel, roSel);
+  const roPick = roSel.slice(0, 40).trim();
+  await selectText(page, roPick);
+  const roBar = page.locator(".cm-comment-toolbar");
+  await roBar.waitFor({ timeout: 5000 });
+  const roTools = await roBar.locator("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
+  check("a view-only note offers Comment and Ask (no Bold or Link)", JSON.stringify(roTools) === JSON.stringify(["Comment", "Ask"]), roTools.join(","));
+  await roBar.getByRole("button", { name: "Ask" }).click();
+  const roBox = page.locator(".sel-ask");
+  await roBox.waitFor();
+  const roChips = await roBox.locator(".sel-ask-chip").allInnerTexts();
+  check("…with answers only as chips", JSON.stringify(roChips) === JSON.stringify(["Explain this", "Summarize this"]), roChips.join("|"));
+  await roBox.locator('[data-chip="explain"]').click();
+  await page.locator('.sel-ask[data-state="answer"]').waitFor({ timeout: 10000 });
+  check("the answer shows, and never Keep, even with edits in the reply", (await roBox.getByRole("button", { name: "Keep" }).count()) === 0 && (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0);
+  check("…it says why in plain words", (await roBox.locator(".sel-ask-note").innerText()).includes("You can read this page but not edit it"));
+  check("…and the note is untouched", (await docText(page)) === hoursText);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "06-read-only-1280.png") });
+  await page.keyboard.press("Escape");
+  await roBox.waitFor({ state: "detached" });
+  await page.locator('[data-drawer-toggle="ask"]').click();
+  const roPanel = page.locator('.web-drawer[data-tab="ask"]');
+  await roPanel.waitFor({ timeout: 5000 });
+  const roTurn = roPanel.locator(".web-ask-turn").last();
+  await roTurn.locator(".web-ask-changes").waitFor({ timeout: 5000 });
+  check("the rail never offers Apply on a view-only note", (await roPanel.locator(".web-ask-apply").count()) === 0 && (await roPanel.locator(".web-ask-reject").count()) === 0);
+  check("…and says why in plain words", (await roTurn.locator(".web-ask-changes-note").innerText()).includes("You can read this page but not edit it"));
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "readonly-rail-1280.png") });
+  await page.locator('[data-drawer-toggle="ask"]').click();
+
+  // ── Phone: Copy | Comment | Ask, then the sheet with the pinned quote ────
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, storageState: await context.storageState() });
+  const p2 = watch(await phone.newPage(), "phone");
+  const phoneAsks = [];
+  await answerAskRoutes(p2, ctx, phoneAsks);
+  await p2.goto(noteUrl(remote), { waitUntil: "load" });
+  await p2.locator(".editor-host .cm-content").waitFor({ timeout: 20000 });
+  await p2.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), "Submit receipts within 30 days", { timeout: 15000 });
+  const phoneSel = "Submit receipts within 30 days";
+  await selectText(p2, phoneSel);
+  const pbar = p2.locator(".cm-comment-toolbar");
+  await pbar.waitFor({ timeout: 5000 });
+  const ptools = await pbar.locator("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
+  check("phone: the bar is Copy | Comment | Ask", JSON.stringify(ptools) === JSON.stringify(["Copy", "Comment", "Ask"]), ptools.join(","));
+  const pbb = await pbar.boundingBox();
+  check("phone: the bar keeps the 16 px gutter at both edges", pbb.x >= 15.5 && pbb.x + pbb.width <= 390 - 15.5, JSON.stringify(pbb));
+  await p2.screenshot({ path: join(SHOTS, "phone-bar-390.png") });
+  check("phone: no horizontal scroll with the bar", await noOverflow(p2));
+  await pbar.getByRole("button", { name: "Ask" }).click();
+  const sheet = p2.locator(".web-page-ask-card");
+  await sheet.waitFor({ timeout: 5000 });
+  check("phone: Ask opens the bottom sheet, not the in-page box", (await p2.locator(".sel-ask").count()) === 0);
+  check("phone: the selection toolbar steps aside for the sheet", (await p2.locator(".cm-comment-toolbar").count()) === 0);
+  check("phone: the selection is pinned as a quote above the box", (await sheet.locator(".web-page-ask-pinned .web-ask-quote").innerText()).includes(phoneSel));
+  check("phone: …with the quick edits and Ask about the selection…", (await sheet.locator(".sel-ask-chip").count()) === 5 && (await sheet.locator("textarea").getAttribute("placeholder")) === "Ask about the selection…");
+  const sb = await sheet.boundingBox();
+  check("phone: a bottom sheet across the screen", Math.round(sb.x) === 0 && Math.round(sb.width) === 390, JSON.stringify(sb));
+  check("phone: no horizontal scroll with the sheet", await noOverflow(p2));
+  await p2.screenshot({ path: join(SHOTS, "07-phone-sheet-quote-390.png") });
+  await sheet.locator('[data-chip="clearer"]').tap();
+  await sheet.locator(".web-ask-changes").waitFor({ timeout: 10000 });
+  check("phone: the ask sends the pinned selection", phoneAsks.at(-1).selection === phoneSel && phoneAsks.at(-1).docId === remote);
+  check("phone: edits are the shared diff with Apply / Reject, not tracked in the page", (await sheet.locator(".web-ask-apply").count()) === 1 && (await sheet.locator(".web-ask-reject").count()) === 1 && (await p2.locator(".cm-ask-del").count()) === 0);
+  check("phone: …and the turn shows its quote", (await sheet.locator(".web-ask-turn .web-ask-quote").innerText()).includes(phoneSel));
+  check("phone: no horizontal scroll with the diff", await noOverflow(p2));
+  await p2.screenshot({ path: join(SHOTS, "phone-sheet-diff-390.png") });
+  await sheet.getByRole("button", { name: "Reject" }).tap();
+  await sheet.getByRole("button", { name: "Remove the selection" }).tap();
+  check("phone: × unpins the quote, and the page actions come back", (await sheet.locator(".web-page-ask-pinned").count()) === 0 && (await sheet.locator("textarea").getAttribute("placeholder")) === "Ask anything…");
+  await p2.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await sheet.getByRole("button", { name: "Start over" }).tap();
+  await p2.keyboard.press("Escape");
+  await selectText(p2, phoneSel);
+  await p2.locator(".cm-comment-toolbar").getByRole("button", { name: "Ask" }).click();
+  await sheet.waitFor();
+  await p2.waitForTimeout(300);
+  await p2.screenshot({ path: join(SHOTS, "phone-sheet-quote-dark-390.png") });
+  await phone.close();
+
+  check("no page or console errors", problems.length === 0, problems.join(" | "));
+} catch (e) {
+  console.error(e);
+  if (problems.length) console.error(problems.join("\n"));
+  exitCode = 1;
+} finally {
+  await browser?.close();
+  await db.end().catch(() => {});
+  try {
+    process.kill(-server.pid, "SIGTERM");
+  } catch {
+    /* already gone */
+  }
+}
+console.log(exitCode === 0 ? `ALL PASS (shots in ${SHOTS})` : "FAILED");
+process.exit(exitCode);

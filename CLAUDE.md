@@ -494,9 +494,15 @@ with the floating card below. Every decision is in the pure `askModel.ts`. Brows
 `scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
 no model key, with suggestions planned against the note's real live revision).
 **Ask about this page** (picked option B1, a floating pill like Notion's, mockups + parity list in
-`docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) a pill at the bottom
-right, mascot + "Ask about this page" + Ctrl J / ⌘J, opens a ~350 px card above it (a bottom sheet and a
-round mascot button below 700 px). Ctrl/⌘ J toggles it from anywhere on a note, the editor included (CM6
+`docs/design/ask-b/`, `PageAsk.tsx`): on every note (never Home, settings or the inbox) the mascot ALONE floats
+at the bottom right, like Notion's floating head (the owner's call in PR 2): no circle, pill, background,
+border or ring, only a soft drop shadow that follows its shape; 56 px in a 60 px hit area (48 in 52 below
+700 px), at least 16 px from the edges, and the note column keeps bottom room so its last line scrolls clear.
+It is named "Ask about this page" (`aria-label`, `aria-keyshortcuts`, no `title`); on hover or keyboard focus
+a speech bubble beside it says "Ask me anything" + the shortcut (`PAGE_ASK_BUBBLE_TEXT`,
+`pageAskShortcutHint`: ⌘J on Apple platforms, else Ctrl J), gone while the card is open and not animated
+under reduced motion; a rounded focus ring shows on `:focus-visible` only. It opens a ~350 px card above it
+(a bottom sheet below 700 px). Ctrl/⌘ J toggles it from anywhere on a note, the editor included (CM6
 binds nothing to it); a dialog that owns the keyboard keeps it, and with the rail's Ask open it focuses the
 panel's box instead. The pill hides while the rail's Ask is open (one Ask on screen). The card and the rail
 are the SAME conversation (`useAskThreads`, one status read via `useAskStatus`), drawn by the shared
@@ -517,6 +523,34 @@ without a chosen accent; `--mascot-back` a softer mix; `--mascot-gap` the surfac
 `--mascot-pupil`), so a later personalize setting only overrides those. Browser proof:
 `scripts/web-e2e-page-ask.mjs` (demo seed; the browser answers the two Ask routes, the read tracking is the
 real server's, and it draws the mascot across every preset in both modes).
+**Ask on a selection** (picked option B2, mockups + parity list in `docs/design/ask-b2/`): the comments
+selection toolbar (`lib/editor/comments.ts`, `CommentCallbacks.onAsk`) gains a sparkle **Ask** after Comment,
+only while the page's Ask is set up and its model allowed (`selectionAskOffered`, which the web reads with the
+status alone each time the toolbar is drawn); the toolbar itself only shows for one non-blank range (`comments.ts`).
+On a desktop it opens a box UNDER the selection: a CM6 block widget after the selection's last line
+(`lib/editor/selectionAsk.ts askBoxField`) whose persistent host element `SelectionAsk.tsx` portals React into;
+the selection itself collapses and is drawn as a mark. Chips (Rewrite clearer, Make shorter, Fix spelling and
+grammar, Turn into a list, Explain this; a view-only note gets Explain this / Summarize this) and an "Ask about
+the selection…" box send through the SAME `POST …/ask` with the open `docId` and `selection` (the exact
+selected text; the server checks it is in the note), into the SAME (vault, page) conversation, whose turn
+carries the quote (`AskTurn.quote`, shown above the question in the rail and the card). Proposed edits are
+drawn as TRACKED CHANGES, decoration only (struck red mark over what goes, green `<ins>` widget of what comes;
+`trackedRanges` maps the planned ops back onto the original text through one composed ChangeSet), so nothing
+reaches the Markdown, Yjs or a teammate before **Keep**, which is the rail's Apply (`applyAskTurn`: ONE
+transaction through `editHandle`, revision + plan re-checked). The ranges map through edits; an edit that
+touches one drops the drawing, and any edit makes Keep refuse ("This page changed after Claude read it…").
+Discard (also Esc or a click outside while a change is pending, and the box going away with its note or
+view) rejects the turn and removes the drawing; Apply/Reject on the same turn in the rail or card is not an
+outside click (`SHARED_TURN_ACTIONS`). Try again rejects it and re-asks about the selected range AS IT IS NOW
+(`retrySelectionRequest` over `SelectionAskSession.currentQuote`), so a teammate's edit inside it never leaves
+every retry on a `selection_not_in_note`; a deleted range asks for a new selection. A no-edit answer is text in
+the box with the "Used" source chips (`CitedChips`). Read-only: answers only, never Keep nor the rail's Apply
+(`AskPanel` passes `canApply` from the editor), with a plain note. Below 700 px the toolbar is Copy
+| Comment | Ask (kept 16 px in from the edges, `comments.ts phoneTooltipSpace`) and Ask opens the page card's bottom sheet with the selection pinned as a quote above the
+box (`PageAsk` `quote`), the selection chips, and the shared diff with Apply/Reject; inline tracked changes are
+desktop only. Every decision is in the pure `selectionAskModel.ts`. Browser proof:
+`scripts/web-e2e-select-ask.mjs` (demo seed; the browser answers the two Ask routes, suggestions planned
+against the note's real live revision).
 **Share + star** (picked option B, mockups + parity list in `docs/design/share-star/`) sit on the note top
 bar (`NoteTopBar` `star` / `share` slots). The star right after the path is a sidebar pin `{kind:"note", id}`
 in the caller's own `sidebar-prefs`: each toggle re-reads prefs and applies only its one add/remove
@@ -555,7 +589,7 @@ labels are in the pure `pageInfoModel.ts`. Browser proof: `scripts/web-e2e-info.
 after the Verification shield, with an open-thread count (`NoteRail commentCount`; the ⋯ menu at phone width).
 `lib/editor/comments.ts` draws the yellow highlights (`setCommentRanges`, mapped through edits between pushes)
 and the selection toolbar: a CM tooltip BELOW the selection (the highlight-colour bar sits above), Bold +
-Link only while editable, Comment always, Copy | Comment below 700 px. `LiveNote`'s `comments` prop places
+Link only while editable, Comment always, then Ask when the page's Ask is on (see Ask on a selection), Copy | Comment (| Ask) below 700 px. `LiveNote`'s `comments` prop places
 each thread (`commentsModel.ts placeAnchor`: the stored Yjs positions, `commentAnchors.ts relFor/resolveRel`,
 while they still span text; else the server's `findQuote` rule; else orphaned), 300 ms after typing stops and
 right after a reading view's re-render, and reports placements back. `CommentsPanel.tsx` (`useNoteComments`:

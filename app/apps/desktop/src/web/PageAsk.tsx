@@ -1,17 +1,18 @@
-// The floating "Ask about this page" pill and its pop-up card (picked option
-// B1: a floating Ask button on every page, like Notion). The pill sits at the
-// bottom right of the note; Ctrl/⌘ J or a click opens the card above it with
+// The floating "Ask about this page" button and its pop-up card (picked option
+// B1: a floating Ask button on every page, like Notion). The button is the
+// mascot alone in a round 56 px button at every width (its name and tooltip
+// carry "Ask about this page" and the shortcut); it sits at the bottom right
+// of the note; Ctrl/⌘ J or a click opens the card above it with
 // the mascot, the page actions and an "Ask anything…" box. Every ask goes
 // through the same server Ask as the rail (`POST …/ask` with the open docId),
 // into the same conversation the rail's panel shows (`./AskShared`), so "Open
-// in panel" continues it there. Below 700 px the pill is a round mascot button
-// and the card is a bottom sheet. Every decision is in the pure
-// `./pageAskModel` (and the shared `./askModel`).
+// in panel" continues it there. Below 700 px the card is a bottom sheet.
+// Every decision is in the pure `./pageAskModel` (and the shared `./askModel`).
 
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
 import { AskMascot } from "./AskMascot";
-import { AskTurnView, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
+import { AskTurnView, SelectionQuote, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
 import { threadBusy, threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
 import type { LiveEditHandle } from "./LiveNote";
@@ -20,14 +21,23 @@ import {
   PAGE_ACTIONS,
   PAGE_ASK_GREETING,
   PAGE_ASK_PILL_LABEL,
+  PAGE_ASK_BUBBLE_TEXT,
+  pageAskShortcutHint,
   PAGE_ASK_PLACEHOLDER,
-  askShortcutLabel,
   editsMeta,
   justAnswered,
   mascotState,
   pageActionRequest,
   type PageAction,
 } from "./pageAskModel";
+import {
+  SELECTION_ASK_PLACEHOLDER,
+  SELECTION_TOO_LONG_MESSAGE,
+  selectionChipRequest,
+  selectionChips,
+  selectionTooLong,
+  selectionTypedRequest,
+} from "./selectionAskModel";
 import type { WebTreeNote } from "./tree";
 
 /** Below this the card is a bottom sheet (web.css). */
@@ -56,7 +66,6 @@ const ACTION_ICON: Record<PageAction["icon"], ReactNode> = {
   shield: icon(<path d="M12 3.5 18.5 6v5.5c0 4-2.8 7-6.5 8.5-3.7-1.5-6.5-4.5-6.5-8.5V6z" />),
 };
 
-const PLATFORM = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent || "";
 
 export function PageAsk({
   open,
@@ -73,6 +82,8 @@ export function PageAsk({
   asks,
   edits,
   readsSettled,
+  quote = null,
+  onUnpin,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -96,6 +107,13 @@ export function PageAsk({
    * a visit's first open, so asking earlier would diff against an older read.
    */
   readsSettled: () => Promise<void>;
+  /**
+   * Text selected on the page (Ask in the phone's selection bar): pinned as a
+   * quote above the box, every ask from here sends it as `selection`, and the
+   * selection's quick edits stand in for the page actions.
+   */
+  quote?: string | null;
+  onUnpin?: () => void;
 }) {
   const st = status && status.orgId === orgId ? status : null;
   const blocked = st?.failed ? "Couldn't check whether Ask is set up. Reload to try again." : st?.value ? statusMessage(st.value) : null;
@@ -105,8 +123,9 @@ export function PageAsk({
   const turns = asks.threads[key] ?? [];
   const busy = threadBusy(turns);
   const [question, setQuestion] = useState("");
-  // Hovering the pill wakes its mascot's front card.
+  // Hovering (or focusing) the mascot wakes its front card.
   const [pillWake, setPillWake] = useState(0);
+  const shortcutHint = pageAskShortcutHint(typeof navigator === "undefined" ? "" : navigator.platform || "");
 
   // The mascot cheers for a moment when an answer lands.
   const [happyUntil, setHappyUntil] = useState(0);
@@ -163,10 +182,15 @@ export function PageAsk({
     if (open) endRef.current?.scrollIntoView?.({ block: "end" });
   }, [open, turns.length, turns[turns.length - 1]?.state]);
 
+  const handle = editHandle.current;
+  const editable = !!handle && handle.docId === docId && handle.editable();
+  const pinned = quote && quote.trim() ? quote : null;
+  const pinnedTooLong = !!pinned && selectionTooLong(pinned);
   const send = (e?: FormEvent) => {
     e?.preventDefault();
-    if (!ready || busy || !question.trim()) return;
-    if (asks.send(key, { orgId, vaultId, docId, question })) setQuestion("");
+    if (!ready || busy || !question.trim() || pinnedTooLong) return;
+    const req = pinned ? { ...selectionTypedRequest(question, pinned) } : { question };
+    if (asks.send(key, { orgId, vaultId, docId, ...req }) !== null) setQuestion("");
   };
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
@@ -197,7 +221,6 @@ export function PageAsk({
     if (hit) onOpenNote(hit.docId);
   };
   const meta = editsMeta(edits);
-  const shortcut = askShortcutLabel(PLATFORM);
 
   return (
     <div className={`web-page-ask${open ? " is-open" : ""}`}>
@@ -241,7 +264,7 @@ export function PageAsk({
                   {blocked}
                 </p>
               )}
-              {ready && (
+              {ready && !pinned && (
                 <ul className="web-page-ask-actions" aria-label="Page actions">
                   {PAGE_ACTIONS.map((a) => (
                     <li key={a.id}>
@@ -266,17 +289,44 @@ export function PageAsk({
                   onOpenNote={onOpenNote}
                   onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
                   onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
+                  canApply={editable}
                 />
               ))}
               <div ref={endRef} />
+            </div>
+          )}
+          {pinned && (
+            <div className="web-page-ask-pinned">
+              <SelectionQuote text={pinned} onRemove={onUnpin} />
+              {pinnedTooLong && (
+                <p className="web-page-ask-note" role="status">
+                  {SELECTION_TOO_LONG_MESSAGE}
+                </p>
+              )}
+              {ready && !pinnedTooLong && (
+                <div className="sel-ask-chips" role="group" aria-label="Quick edits">
+                  {selectionChips(editable).map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="sel-ask-chip"
+                      data-chip={c.id}
+                      disabled={busy}
+                      onClick={() => asks.send(key, { orgId, vaultId, docId, ...selectionChipRequest(c.id, pageName, pinned) })}
+                    >
+                      {c.label}
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
           )}
           <form className="web-ask-compose web-page-ask-compose" onSubmit={send}>
             <textarea
               ref={inputRef}
               className="web-ask-input"
-              aria-label="Ask anything about this page"
-              placeholder={PAGE_ASK_PLACEHOLDER}
+              aria-label={pinned ? "Ask about the selection" : "Ask anything about this page"}
+              placeholder={pinned ? SELECTION_ASK_PLACEHOLDER : PAGE_ASK_PLACEHOLDER}
               value={question}
               maxLength={ASK_MAX_QUESTION_CHARS}
               rows={1}
@@ -306,14 +356,19 @@ export function PageAsk({
         aria-haspopup="dialog"
         aria-label={PAGE_ASK_PILL_LABEL}
         aria-keyshortcuts="Control+J Meta+J"
-        title={`${PAGE_ASK_PILL_LABEL} (${shortcut})`}
         onClick={() => onOpenChange(!open)}
         onPointerEnter={() => setPillWake((n) => n + 1)}
+        onFocus={() => setPillWake((n) => n + 1)}
       >
-        <AskMascot size={26} state={mood} wakeKey={pillWake} />
-        <span className="web-page-ask-pill-label">{PAGE_ASK_PILL_LABEL}</span>
-        <kbd className="web-page-ask-kbd">{shortcut}</kbd>
+        <AskMascot size={56} state={mood} wakeKey={pillWake} />
       </button>
+      {/* Shown by CSS on hover or keyboard focus; the button's own name already says it. */}
+      {!open && (
+        <span className="web-page-ask-bubble" aria-hidden="true">
+          {PAGE_ASK_BUBBLE_TEXT}
+          <kbd>{shortcutHint}</kbd>
+        </span>
+      )}
     </div>
   );
 }
