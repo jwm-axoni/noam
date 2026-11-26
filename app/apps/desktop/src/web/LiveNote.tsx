@@ -3,7 +3,7 @@ import { ChangeSet, Compartment } from "@codemirror/state";
 import { EditorView, keymap } from "@codemirror/view";
 import { yCollab, yUndoManagerKeymap } from "y-codemirror.next";
 import * as Y from "yjs";
-import type { ApiClient } from "../lib/api";
+import type { ApiClient, CommentAnchor, CommentThread } from "../lib/api";
 import type { NoteTitle } from "../lib/ipc";
 import { createEditorState, editableExtensions, presentationExtensions, readOnlyGuardedKeymap } from "../lib/editor";
 import { propertiesMode as propertiesModeFacet, type PropertiesMode } from "../lib/editor/frontmatter";
@@ -15,6 +15,7 @@ import {
   setActiveEditorOutlineHandle,
   type EditorOutlineHandle,
 } from "../lib/editor/outline";
+import { commentRange, commentsExtension, DRAFT_COMMENT_ID, setCommentRanges, type CommentRange } from "../lib/editor/comments";
 import { remoteCursors } from "../lib/editor/remoteCursors";
 import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
@@ -25,7 +26,22 @@ import type { DocSync } from "../lib/sync/syncManager";
 import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
 import { refreshRelatedRecords, type RelatedQuery } from "../lib/editor/relatedRecords";
-import { importWebImage, uploadWebAttachment, WebAssetIndex } from "./blobAssets";
+import { importWebImage, uploadCoverImage, uploadWebAttachment, WebAssetIndex } from "./blobAssets";
+import {
+  PRESENTATION_PROPERTY_KEYS,
+  planRemoveCover,
+  planSetCover,
+  planSetCoverPosition,
+  readCover,
+  recentCoverImages,
+  textOf,
+  coverImageSrc,
+  type Cover,
+  type CoverPlan,
+} from "./coverModel";
+import { PageCover, type CoverActions } from "./PageCover";
+import { relFor, resolveRel } from "./commentAnchors";
+import { anchorAt, placeAnchor, type Placement } from "./commentsModel";
 import { DocCacheBinding, docCacheKey, type DocCacheBackend } from "./docCache";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
 import {
@@ -51,6 +67,20 @@ const WEB_NOTE_STYLE = {
   "--editor-measure": "660px",
   "--type-document-size": "15.5px",
 };
+
+/** The Comments panel's side of the open note (see `lib/editor/comments.ts`). */
+export interface LiveComments {
+  threads: readonly CommentThread[];
+  /** The thread whose card is open: its highlight is drawn darker and scrolled to. */
+  active: string | null;
+  /** The comment being written, highlighted like the active thread. */
+  draft: CommentAnchor | null;
+  /** "Comment" on a selection: the anchor for it, `rel` included. */
+  onComment: (anchor: CommentAnchor) => void;
+  onOpenThread: (id: string) => void;
+  /** Where each thread's highlight is now (null = its text is gone), on every change. */
+  onPlacements: (placements: ReadonlyMap<string, Placement>) => void;
+}
 
 interface OpenSession {
   doc: Y.Doc;
@@ -92,6 +122,7 @@ export function LiveNote({
   versionPreview,
   editHandle,
   byline,
+  comments,
 }: {
   api: ApiClient;
   cache: DocCacheBackend;
@@ -131,6 +162,8 @@ export function LiveNote({
   editHandle?: MutableRefObject<LiveEditHandle | null>;
   /** Drawn under the title (the verification badge). */
   byline?: ReactNode;
+  /** Inline comments: highlights, the selection's Comment button, click to open. */
+  comments?: LiveComments;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<NoteLoadState>("loading");
@@ -163,11 +196,21 @@ export function LiveNote({
   const propsModeRef = useRef(propertiesMode);
   propsModeRef.current = propertiesMode;
   const currentView = useRef<EditorView | null>(null);
+  const commentsRef = useRef(comments);
+  commentsRef.current = comments;
+  // Re-place every highlight in the current view (set per view below).
+  const pushComments = useRef<(reveal: boolean) => void>(() => {});
   useEffect(() => {
     currentView.current?.dispatch({
       effects: propsCompartment.current.reconfigure(propertiesModeFacet.of(propertiesMode)),
     });
   }, [propertiesMode]);
+
+  // Threads, the open card or the draft changed: re-place, and bring the
+  // open card's highlight into view.
+  const commentsKey = comments ? `${comments.active ?? ""}|${comments.draft ? JSON.stringify(comments.draft) : ""}` : "";
+  useEffect(() => pushComments.current(false), [comments?.threads]);
+  useEffect(() => pushComments.current(true), [commentsKey]);
 
   // Images and attachments: embeds resolve through the vault's blob store
   // (`GET /api/blobs/:id`, see `./blobAssets`), with the desktop's own image
@@ -180,10 +223,15 @@ export function LiveNote({
   const refreshTitles = useRef<() => void>(() => {});
   useEffect(() => refreshTitles.current(), [notes]);
   const [assets, setAssets] = useState<WebAssetIndex | null>(null);
+  // Bumped when the blob list answers, so the cover's image URL re-resolves.
+  const [, setAssetsVersion] = useState(0);
   useEffect(() => {
     const index = new WebAssetIndex({
       list: () => api.listVaultBlobs(vaultId),
-      onChange: () => redrawEmbeds.current(),
+      onChange: () => {
+        redrawEmbeds.current();
+        setAssetsVersion((v) => v + 1);
+      },
     });
     setAssets(index);
     void index.load();
@@ -242,6 +290,28 @@ export function LiveNote({
       doc.destroy();
     };
   }, [api, cache, userId, vaultId, docId]);
+
+  // The page's cover, read from its frontmatter in the live text (so a
+  // teammate's change, an agent's edit or the YAML source all redraw it).
+  const [cover, setCover] = useState<Cover | null>(null);
+  useEffect(() => {
+    if (!session) {
+      setCover(null);
+      return;
+    }
+    let last = "";
+    const read = () => {
+      // The frontmatter is at the top: a long body never needs splitting.
+      const next = readCover(textOf(session.text.toString().slice(0, COVER_SCAN_CHARS)));
+      const key = JSON.stringify(next);
+      if (key === last) return;
+      last = key;
+      setCover(next);
+    };
+    read();
+    session.text.observe(read);
+    return () => session.text.unobserve(read);
+  }, [session]);
 
   // Publish who we are on this note (cursor name + registry colour).
   useEffect(() => {
@@ -304,9 +374,73 @@ export function LiveNote({
       modeCompartment: propsCompartment.current,
       title: false,
       propertiesLayout: "expandable",
+      // The cover has its own UI above the title. The web has no page-icon
+      // control yet, so `noam_icon` is editable only in the YAML source here;
+      // every presentation key stays out of Properties either way.
+      hiddenKeys: PRESENTATION_PROPERTY_KEYS,
       onShowSource: () => showSourceRef.current?.(),
     };
     let current: EditorView | null = null;
+    // Comments: placements are recomputed from the text a beat after typing
+    // stops (decorations map through each edit meanwhile).
+    let lastPlacements = "";
+    let commentTimer: ReturnType<typeof setTimeout> | null = null;
+    const placeComments = (view: EditorView, reveal: boolean) => {
+      const c = commentsRef.current;
+      const doc = view.state.doc.toString();
+      // The view's offsets are the Y.Text's only while they hold the same text.
+      const relUsable = doc === text.toString();
+      const resolve = relUsable ? (rel: string) => resolveRel(text, rel) : undefined;
+      const placements = new Map<string, Placement>();
+      const ranges: CommentRange[] = [];
+      for (const t of c?.threads ?? []) {
+        const p = placeAnchor(doc, t.anchor, resolve);
+        placements.set(t.id, p);
+        if (p && (!t.resolved || t.id === c?.active)) ranges.push({ id: t.id, ...p });
+      }
+      if (c?.draft) {
+        const p = placeAnchor(doc, c.draft, resolve);
+        if (p) ranges.push({ id: DRAFT_COMMENT_ID, ...p });
+      }
+      view.dispatch({ effects: setCommentRanges.of({ ranges, active: c?.active ?? null }) });
+      const key = JSON.stringify([...placements]);
+      if (key !== lastPlacements) {
+        lastPlacements = key;
+        c?.onPlacements(placements);
+      }
+      const target = c?.draft ? DRAFT_COMMENT_ID : c?.active;
+      const r = reveal && target ? commentRange(view.state, target) : null;
+      if (r) {
+        const at = view.coordsAtPos(r.from);
+        if (!at || at.top < 72 || at.bottom > window.innerHeight - 48) {
+          view.dispatch({ effects: EditorView.scrollIntoView(r.from, { y: "center" }) });
+        }
+      }
+    };
+    const commentsExt = commentsExtension(() => ({
+      onComment: (from, to) => {
+        const view = current;
+        if (!view) return;
+        const doc = view.state.doc.toString();
+        const rel = doc === text.toString() ? relFor(text, from, to) : null;
+        commentsRef.current?.onComment({ ...anchorAt(doc, from, to), rel });
+        // The composer takes over: drop the selection (and with it the toolbar).
+        view.dispatch({ selection: { anchor: to } });
+      },
+      onOpenThread: (id) => commentsRef.current?.onOpenThread(id),
+    }));
+    const commentsListener = EditorView.updateListener.of((u) => {
+      if (!u.docChanged) return;
+      if (commentTimer) clearTimeout(commentTimer);
+      commentTimer = setTimeout(() => {
+        commentTimer = null;
+        if (current) placeComments(current, false);
+      }, 300);
+    });
+    const stopComments = () => {
+      if (commentTimer) clearTimeout(commentTimer);
+      pushComments.current = () => {};
+    };
     // Page info's outline reads the view on show; a doc change re-reads it.
     const outlineListener = EditorView.updateListener.of((u) => {
       if (u.docChanged) notifyEditorOutlineChanged();
@@ -355,6 +489,8 @@ export function LiveNote({
             keymap.of(readOnlyGuardedKeymap(yUndoManagerKeymap)),
             editable.of(editableExtensions(!grantEditable(grantRef.current))),
             outlineListener,
+            commentsExt,
+            commentsListener,
             EditorView.updateListener.of((u) => {
               if (!u.selectionSet && !u.docChanged && !u.focusChanged) return;
               const line = u.state.doc.lineAt(u.state.selection.main.head).number;
@@ -386,11 +522,14 @@ export function LiveNote({
       const outline = publishOutline(view);
       current = view;
       currentView.current = view;
+      pushComments.current = (reveal) => placeComments(view, reveal);
+      placeComments(view, true);
       refreshTitles.current = () => {
         refreshNoteTitles(view);
         refreshRelatedRecords(view);
       };
       return () => {
+        stopComments();
         current = null;
         currentView.current = null;
         redrawEmbeds.current = () => {};
@@ -411,7 +550,7 @@ export function LiveNote({
         ...links,
         header,
         viewMode: { mode: "reading", compartment: presentation },
-        extraExtensions: [outlineListener],
+        extraExtensions: [outlineListener, commentsExt, commentsListener],
       }),
       parent: host,
     });
@@ -429,6 +568,8 @@ export function LiveNote({
     const outline = publishOutline(view);
     current = view;
     currentView.current = view;
+    pushComments.current = (reveal) => placeComments(view, reveal);
+    placeComments(view, true);
     refreshTitles.current = () => {
       refreshNoteTitles(view);
       refreshRelatedRecords(view);
@@ -439,9 +580,12 @@ export function LiveNote({
       // A programmatic replace of the VIEW's text. The view is read-only to the
       // person and unbound from the Y.Doc, so this never becomes a CRDT edit.
       view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: next } });
+      // A whole-text replace drops every highlight; put them back now.
+      placeComments(view, false);
     };
     text.observe(render);
     return () => {
+      stopComments();
       current = null;
       currentView.current = null;
       redrawEmbeds.current = () => {};
@@ -453,13 +597,26 @@ export function LiveNote({
     };
   }, [session, shape, assets, api, vaultId, docId]);
 
+  const coverEditable = grantEditable(grant) && shape === "bound";
+  const coverActions: CoverActions = {
+    set: (value) => applyCoverPlan(liveView.current?.view ?? null, (doc) => planSetCover(doc, value)),
+    position: (y) => applyCoverPlan(liveView.current?.view ?? null, (doc) => planSetCoverPosition(doc, y)),
+    remove: () => applyCoverPlan(liveView.current?.view ?? null, planRemoveCover),
+    upload: (bytes, ext) => uploadCoverImage(api, vaultId, bytes, ext),
+    importLink: (url) => importWebImage(api, vaultId, url),
+    recent: async () => recentCoverImages(await api.listVaultBlobs(vaultId)),
+    imageUrl: (p) => (assets ? assets.resolve(context.current.path, coverImageSrc(p)) : ""),
+  };
+
   return (
     <div
       className="editor-column web-note"
       style={WEB_NOTE_STYLE}
       data-readonly={grantEditable(grant) ? undefined : "true"}
     >
+      {state !== "no-access" && <PageCover slot="banner" cover={cover} editable={coverEditable} actions={coverActions} />}
       <div className="web-note-head">
+        {state !== "no-access" && <PageCover slot="add" cover={cover} editable={coverEditable} actions={coverActions} />}
         <h1 className="web-note-title">{title}</h1>
         {byline}
       </div>
@@ -541,4 +698,29 @@ export interface LiveEditHandle {
   editable: () => boolean;
   /** Apply sequential ops (each relative to the text after the previous) as one transaction. */
   apply: (ops: readonly { index: number; deleteLength: number; insert: string }[]) => void;
+}
+
+/** How much of the note's start `readCover` looks at (frontmatter longer than this has no cover here). */
+const COVER_SCAN_CHARS = 64 * 1024;
+
+/**
+ * Write one cover change to the bound editor as ONE transaction (Yjs undo,
+ * live sync, the `.md`), planned against the editor's text right now.
+ * Returns the refusal in plain words, or null.
+ */
+function applyCoverPlan(view: EditorView | null, plan: (doc: EditorView["state"]["doc"]) => CoverPlan): string | null {
+  if (!view || view.state.readOnly || !view.state.facet(EditorView.editable)) return "You can't edit this page right now.";
+  const result = plan(view.state.doc);
+  if (!result.ok) {
+    return "This page's properties use YAML Noam won't rewrite, so the cover can't change here. Edit it in the YAML source instead.";
+  }
+  if (result.ops.length === 0) return null;
+  let changes = ChangeSet.empty(view.state.doc.length);
+  for (const op of result.ops) {
+    changes = changes.compose(
+      ChangeSet.of({ from: op.index, to: op.index + op.deleteLength, insert: op.insert }, changes.newLength, "\n"),
+    );
+  }
+  view.dispatch({ changes, userEvent: "input.cover" });
+  return null;
 }

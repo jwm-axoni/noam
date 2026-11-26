@@ -129,6 +129,11 @@ export interface NoteHeaderOptions {
   propertiesLayout?: "table" | "row" | "expandable";
   /** `expandable` only: "Show as YAML" in the expanded header calls this. */
   onShowSource?: () => void;
+  /**
+   * Properties the panel leaves out (still in the YAML, still taken names).
+   * The browser passes the page presentation keys: its cover has its own UI.
+   */
+  hiddenKeys?: readonly string[];
 }
 
 class TitleWidget extends ReactWidget {
@@ -213,6 +218,7 @@ class PropertiesWidget extends ReactWidget {
       collapsed: this.collapsed,
       layout: this.opts.propertiesLayout ?? "table",
       onShowSource: this.opts.onShowSource,
+      hiddenKeys: this.opts.hiddenKeys,
       onCollapsedChange: (collapsed) => {
         if (this.opts.propertiesLayout === "expandable") writePropertiesExpanded(this.opts.docId, !collapsed);
         else writePropertiesCollapsed(this.opts.vaultId, this.opts.path, collapsed, this.opts.docId);

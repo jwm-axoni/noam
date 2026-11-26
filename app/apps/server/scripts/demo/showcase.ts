@@ -18,16 +18,20 @@
 //      tool names, two service identities (one token each, plaintext thrown
 //      away) and a few refused egress-log rows
 //    • the owner's private My notes space with a few notes
+//    • page covers on a few notes: built-in presets and three original
+//      drawings (assets/, made for the demo, no outside photos)
 //
 //  Generic sample data only: no real company, product or person.
 // ============================================================================
 
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import * as Y from "yjs";
 
 import { pool } from "../../src/db/pool.js";
 import { appendUpdate } from "../../src/yjs/persistence.js";
 import { recordApproval } from "../../src/approvals/store.js";
+import { contextAround, findQuote } from "../../src/comments/store.js";
 import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
 import { ensureFeatureDefaults } from "../../src/features/store.js";
 import { seedGroup, seedGroupMember, seedGroupShare } from "../../tests/helpers/seed.js";
@@ -63,7 +67,23 @@ interface Planned {
   approvedBody?: string;
   /** Backdate the note's creation and last edit (fractions of a day are fine). */
   editedDaysAgo?: number;
+  /**
+   * A page cover: a built-in `preset:<id>` or one of `COVER_IMAGES` by key,
+   * stored in the frontmatter the web, desktop and public page all read.
+   */
+  cover?: { preset: string } | { image: keyof typeof COVER_IMAGES; y?: number };
 }
+
+/**
+ * Original cover art drawn for the demo (no outside photos), uploaded as
+ * blobs named like a web cover upload (`attachments/cover-<hash>.jpg`) so the
+ * cover gallery's "Used in this vault" row finds them.
+ */
+const COVER_IMAGES = {
+  hills: "cover-dawn-hills.jpg",
+  harbor: "cover-harbor.jpg",
+  confetti: "cover-confetti.jpg",
+} as const;
 
 /** Folders the showcase owns, and which team edits (or only views) each. */
 /** `preset` is the built-in feature preset the team gets (Vault settings → Features). */
@@ -92,15 +112,17 @@ const PLAN: Planned[] = [
       "This policy explains what we reimburse and how to file a claim.\n\n- File within 30 days of the expense.\n- Meals while travelling: $60 per day.\n",
     approve: { daysAgo: 60, by: 2 },
     editedDaysAgo: 41,
+    cover: { preset: "sand" },
   },
   {
     path: "HR/Policies/Remote work.md",
     type: "policy",
     author: 2,
     body:
-      "Who can work remotely, core hours across time zones, the home-office stipend and how equipment is shipped.\n\nCore hours are 11:00 to 15:00 in your own time zone. The home-office stipend is $600 a year.\n",
+      "Who can work remotely, core hours across time zones, the home-office stipend and how equipment is shipped.\n\n## Core hours\n\nCore hours are 11:00 to 15:00 in your own time zone. Meetings that need everyone go inside them, and recordings go to the team channel.\n\n## Home-office stipend\n\nThe home-office stipend is $600 a year for a desk, chair or monitor. Submit receipts within 30 days through the expense tool.\n\n## Equipment\n\nIT ships a laptop within five working days of your start date. Monitors and chairs are bought with the stipend.\n",
     approve: { daysAgo: 0.08, by: 2 },
     editedDaysAgo: 0.1,
+    cover: { preset: "sea" },
   },
   {
     path: "HR/Policies/Parental leave.md",
@@ -126,6 +148,7 @@ const PLAN: Planned[] = [
       "Welcome aboard. Day one is laptop setup and accounts, day two meets your team, and by Friday you ship something small.\n\nSee [[VPN setup on a new laptop]] and [[Remote work]].\n",
     approve: { daysAgo: 20, by: 2 },
     editedDaysAgo: 21,
+    cover: { image: "hills", y: 60 },
   },
   // Legal
   {
@@ -153,6 +176,7 @@ const PLAN: Planned[] = [
     approvedBody: "Annual-plan discount table.\n",
     approve: { daysAgo: 6, by: 3 },
     editedDaysAgo: 0.2,
+    cover: { preset: "dots" },
   },
   {
     path: "Sales/Playbook/Discovery call checklist.md",
@@ -169,6 +193,7 @@ const PLAN: Planned[] = [
     author: 4,
     body: "Goal: a faster, simpler marketing site by the end of the quarter. Owner: design. Status: in progress.\n",
     editedDaysAgo: 2,
+    cover: { image: "confetti" },
   },
   {
     path: "Engineering/Projects/Data warehouse migration.md",
@@ -176,6 +201,7 @@ const PLAN: Planned[] = [
     author: 6,
     body: "Move reporting to the new warehouse in three waves. Wave one is done; wave two starts next sprint.\n",
     editedDaysAgo: 5,
+    cover: { image: "harbor" },
   },
   {
     path: "Engineering/Projects/Mobile app beta.md",
@@ -246,6 +272,7 @@ const PLAN: Planned[] = [
     author: 2,
     body: "Wins, blockers and the hiring update. Next sync Monday.\n",
     editedDaysAgo: 1,
+    cover: { preset: "sunrise" },
   },
   // People
   { path: "People/Priya Nair.md", type: "person", author: 2, body: "Head of People. Owns HR policies and onboarding.\n", editedDaysAgo: 30 },
@@ -259,8 +286,36 @@ const PRIVATE_NOTES: Array<{ name: string; body: string }> = [
   { name: "Objection notes", body: "Price, timing and the incumbent. Answers for each.\n" },
 ];
 
-function frontmatter(type: string, owner: string): string {
-  return `---\ntype: ${type}\nowner: ${owner}\n---\n`;
+function frontmatter(type: string, owner: string, cover?: { value: string; y?: number }): string {
+  const lines = [`type: ${type}`, `owner: ${owner}`];
+  if (cover) {
+    // The same keys and quoting the web's cover picker writes.
+    lines.push("noam_presentation_version: 1", `noam_cover: ${JSON.stringify(cover.value)}`);
+    if (cover.y !== undefined && cover.y !== 50) lines.push(`noam_cover_y: ${cover.y}`);
+  }
+  return `---\n${lines.join("\n")}\n---\n`;
+}
+
+/** Upload the demo cover images once per vault; key → stored `attachments/…` path. */
+async function seedCoverImages(vaultId: string, orgId: string): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (const [key, file] of Object.entries(COVER_IMAGES)) {
+    const data = readFileSync(new URL(`./assets/${file}`, import.meta.url));
+    const sha256 = createHash("sha256").update(data).digest("hex");
+    const relPath = `attachments/cover-${sha256.slice(0, 16)}.jpg`;
+    await pool.query(
+      `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+       VALUES ($1, $2, $3, $4, $5, 'image/jpeg', decode($6::text, 'base64'), $7, $8)
+       ON CONFLICT (vault_id, sha256) DO NOTHING`,
+      [randomUUID(), vaultId, orgId, sha256, data.byteLength, data.toString("base64"), relPath, file],
+    );
+    const row = await pool.query<{ rel_path: string }>(
+      "SELECT rel_path FROM blobs WHERE vault_id = $1 AND sha256 = $2",
+      [vaultId, sha256],
+    );
+    out.set(key, row.rows[0]?.rel_path ?? relPath);
+  }
+  return out;
 }
 
 async function writeBody(docId: string, body: string): Promise<void> {
@@ -279,6 +334,83 @@ function titleOf(relPath: string): string {
  * notes are written and BEFORE the index backfill, then call `sweepShowcase`
  * once the index exists (the sweep compares approvals with indexed revisions).
  */
+interface SeedComment {
+  /** A teammate (index into the seed's users) or an agent participant by name. */
+  by?: number;
+  agent?: string;
+  hoursAgo: number;
+  body: string;
+  /** Teammates mentioned by index. */
+  mentions?: number[];
+}
+
+/**
+ * Comment threads written straight into `comment_threads`/`comments` with
+ * backdated times (the store would stamp now). Anchors are found in the note's
+ * exact text with the server's own `findQuote`/`contextAround`, as MCP
+ * `add_comment` does, so they place on the web like any other thread.
+ */
+async function seedCommentThreads(
+  orgId: string,
+  vaultId: string,
+  docId: string,
+  text: string,
+  threads: Array<{ quote: string; resolved?: { by: number; hoursAgo: number }; comments: SeedComment[] }>,
+  who: (i: number) => string,
+  agents: ReadonlyMap<string, string>,
+): Promise<void> {
+  const HOUR = 3_600_000;
+  const at = (hoursAgo: number) => new Date(Date.now() - hoursAgo * HOUR);
+  const humanParticipant = async (userId: string): Promise<string | null> => {
+    const { rows } = await pool.query<{ id: string }>(
+      "SELECT id FROM participants WHERE organization_id = $1 AND user_id = $2 AND kind = 'human' LIMIT 1",
+      [orgId, userId],
+    );
+    return rows[0]?.id ?? null;
+  };
+  const author = async (c: SeedComment) => {
+    if (c.agent) return { userId: null as string | null, participantId: agents.get(c.agent) ?? null, via: "mcp" };
+    const userId = who(c.by ?? 0);
+    return { userId, participantId: await humanParticipant(userId), via: "web" };
+  };
+  for (const t of threads) {
+    const hit = findQuote(text, t.quote, "", "");
+    if ("error" in hit) throw new Error(`showcase comment quote ${JSON.stringify(t.quote)}: ${hit.error}`);
+    const ctx = contextAround(text, hit.index, hit.index + t.quote.length);
+    const first = await author(t.comments[0]);
+    const threadId = randomUUID();
+    const resolvedBy = t.resolved ? who(t.resolved.by) : null;
+    await pool.query(
+      `INSERT INTO comment_threads (id, org_id, vault_id, doc_id, quote, prefix, suffix, anchor_rel,
+                                    created_by, created_participant, created_at, resolved_at, resolved_by, resolved_participant)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, $9, $10, $11, $12, $13)`,
+      [
+        threadId,
+        orgId,
+        vaultId,
+        docId,
+        t.quote,
+        ctx.prefix,
+        ctx.suffix,
+        first.userId,
+        first.participantId,
+        at(t.comments[0].hoursAgo),
+        t.resolved ? at(t.resolved.hoursAgo) : null,
+        resolvedBy,
+        resolvedBy ? await humanParticipant(resolvedBy) : null,
+      ],
+    );
+    for (const c of t.comments) {
+      const a = await author(c);
+      await pool.query(
+        `INSERT INTO comments (id, thread_id, doc_id, author_user_id, author_participant_id, via, body, mentions, created_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [randomUUID(), threadId, docId, a.userId, a.participantId, a.via, c.body, (c.mentions ?? []).map(who), at(c.hoursAgo)],
+      );
+    }
+  }
+}
+
 export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult> {
   const { orgId, vaultId, ownerId, userIds, names } = input;
   const who = (i: number) => userIds[i % userIds.length] ?? ownerId;
@@ -309,7 +441,16 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
 
   // --- notes ---------------------------------------------------------------
   const docIdByPath = new Map<string, string>();
+  // The exact text written for each showcase note (comment anchors are found in it).
+  const liveByPath = new Map<string, string>();
   const now = Date.now();
+  const coverImages = await seedCoverImages(vaultId, orgId);
+  const coverOf = (n: Planned): { value: string; y?: number } | undefined => {
+    if (!n.cover) return undefined;
+    if ("preset" in n.cover) return { value: `preset:${n.cover.preset}` };
+    const path = coverImages.get(n.cover.image);
+    return path ? { value: path, y: n.cover.y } : undefined;
+  };
   for (const n of PLAN) {
     // A bulk vault (DEMO_SOURCE_VAULT) may already hold this path; keep the imported note.
     const taken = await pool.query(
@@ -328,9 +469,10 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
        VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8, $6)`,
       [docId, vaultId, fid, titleOf(n.path), n.path, who(n.author), created, edited],
     );
-    const head = frontmatter(n.type, nameOf(n.author));
+    const head = frontmatter(n.type, nameOf(n.author), coverOf(n));
     const live = head + n.body;
     await writeBody(docId, live);
+    liveByPath.set(n.path, live);
     if (n.approve) {
       const content = n.approvedBody ? head + n.approvedBody : live;
       const { id } = await recordApproval({ docId, vaultId, content, approvedBy: who(n.approve.by) });
@@ -428,6 +570,7 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
   }
 
   // --- agents -------------------------------------------------------------------
+  const agentIdByName = new Map<string, string>();
   for (const a of [
     { name: "Docs steward", color: "#2981fb", harness: "claude-code" },
     { name: "Sales researcher", color: "#982f93", harness: "custom" },
@@ -437,6 +580,11 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
        VALUES ($1, $2, 'agent', NULL, $3, $4, $5, $6)`,
       [randomUUID(), orgId, a.name, a.color, a.harness, ownerId],
     );
+    const { rows } = await pool.query<{ id: string }>(
+      "SELECT id FROM participants WHERE organization_id = $1 AND kind = 'agent' AND display_name = $2 ORDER BY created_at DESC LIMIT 1",
+      [orgId, a.name],
+    );
+    if (rows[0]) agentIdByName.set(a.name, rows[0].id);
   }
 
   // --- connected sources (an uploaded export: nothing reaches the network) -----
@@ -605,6 +753,46 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
       [randomUUID(), orgId, remoteWork, who(9), who(2)],
     );
   }
+  // Inline comments (web Comments panel, option B) on the HR "Remote work"
+  // policy: an open thread with a reply and an @mention, an agent's comment
+  // over MCP with a person's reply, and a resolved thread.
+  const remoteText = liveByPath.get("HR/Policies/Remote work.md");
+  if (remoteWork && remoteText) {
+    await seedCommentThreads(orgId, vaultId, remoteWork, remoteText, [
+      {
+        quote: "11:00 to 15:00 in your own time zone",
+        comments: [
+          { by: 1, hoursAgo: 2, body: "Does this hold for the Sydney team? 11 to 3 there barely overlaps with London." },
+          {
+            by: 2,
+            hoursAgo: 1,
+            body: "Good catch. I'll add a line for teams more than 8 hours apart. @Marcus Reed can you check the wording after?",
+            mentions: [1],
+          },
+        ],
+      },
+      {
+        quote: "$600 a year",
+        comments: [
+          {
+            agent: "Docs steward",
+            hoursAgo: 0.6,
+            body: "[[Expense reimbursement]] lists home-office equipment at $600 a year too, but its approved version is older. Worth checking the two pages still agree.",
+          },
+          { by: 9, hoursAgo: 0.35, body: "They agree now. Finance moved it to $600 in October, I'll get the other page re-approved." },
+        ],
+      },
+      {
+        quote: "five working days",
+        resolved: { by: 2, hoursAgo: 46 },
+        comments: [
+          { by: 4, hoursAgo: 96, body: "Is it five or ten? Onboarding says ten." },
+          { by: 2, hoursAgo: 47, body: "Five. Onboarding is fixed now." },
+        ],
+      },
+    ], who, agentIdByName);
+  }
+
   // The owner's starred notes (sidebar pins). The order saved is the one the
   // sidebar draws, so starring did not reshuffle it.
   const starred = ["HR/Policies/Remote work.md", "Sales/Playbook/Q1 pricing guide.md", "IT/Get a laptop.md"]

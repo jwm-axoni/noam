@@ -120,6 +120,9 @@ async function main() {
     // Coalesced per vault inside the channel, and skipped for the client whose
     // own write caused it (`originId`).
     onRegistryChanged,
+    // Inline comments changed on a note → readers of that note re-read them.
+    onCommentsChanged: (vaultId, docId) =>
+      void vaultChannel.publishCommentsChanged(vaultId, docId).catch(broadcastFailed("comments")),
     // Agent-token revocation (ADR 0003 item 5): kick the participant's doc
     // sockets and retract its presence chip on every collection of the org.
     disconnectParticipant: (participantId) => {

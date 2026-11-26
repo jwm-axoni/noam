@@ -1,3 +1,4 @@
+import { COVER_PRESETS as COVER_CATALOG } from "@noam/contracts/covers";
 import type { PropEntry } from "../frontmatter/parse";
 
 export const PRESENTATION_VERSION = 1;
@@ -54,13 +55,15 @@ export const DEFAULT_COVER_HEIGHT = 320;
 export const MIN_COVER_HEIGHT = 120;
 export const MAX_COVER_HEIGHT = 640;
 
+/** The desktop's own picker (its chip row and select): the original four. */
 export const COVER_PRESETS = [
   { id: "linen", label: "Linen" },
   { id: "graphite", label: "Graphite" },
   { id: "moss", label: "Moss" },
   { id: "dusk", label: "Dusk" },
 ] as const;
-const COVER_PRESET_IDS = new Set<string>(COVER_PRESETS.map((preset) => preset.id));
+/** Every preset a page may store, whichever app chose it (`@noam/contracts/covers`). */
+const COVER_PRESET_IDS = new Set<string>(COVER_CATALOG.map((preset) => preset.id));
 
 export const DEFAULT_PRESENTATION: NotePresentation = {
   version: PRESENTATION_VERSION,
@@ -117,6 +120,9 @@ function scalar(entries: readonly PropEntry[], key: string): string | number | b
 }
 
 function finiteNumber(value: unknown, fallback: number, min: number, max: number): number {
+  // A missing field is the default, not 0 (`Number(null)` is 0, which put
+  // every cover without a stored position at its top-left corner).
+  if (value === null || value === undefined || value === "") return fallback;
   const number = typeof value === "number" ? value : Number(value);
   return Number.isFinite(number) ? Math.min(max, Math.max(min, number)) : fallback;
 }

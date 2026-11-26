@@ -12,6 +12,10 @@
     "./blocks": {
       "types": "./src/blocks.d.ts",
       "default": "./src/blocks.js"
+    },
+    "./covers": {
+      "types": "./src/covers.d.ts",
+      "default": "./src/covers.js"
     }
   }
 }
