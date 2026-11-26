@@ -8,7 +8,7 @@ Both edit the same saved prefs: a name, a card colour, an accessory and how the 
 
 ## What it is
 
-- **Saved per person, not per vault.** One `user_helper_prefs` row per user (migration 046), so the
+- **Saved per person, not per vault.** One `user_helper_prefs` row per user (migration 050), so the
   helper follows the person to every workspace and device. `GET /api/me/helper` and `PUT /api/me/helper`
   read and write only the caller's own row; the user id comes from the session, never the request. PUT
   replaces the whole row and is validated strictly:

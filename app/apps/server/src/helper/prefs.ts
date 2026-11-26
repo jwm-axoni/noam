@@ -2,7 +2,7 @@ import { pool } from "../db/pool.js";
 import { effectivePermission } from "../permissions/resolver.js";
 
 /**
- * Your helper (migration 046): how a person's Ask mascot looks and talks.
+ * Your helper (migration 050): how a person's Ask mascot looks and talks.
  *
  * One row per USER (`user_helper_prefs`), not per org: the settings follow
  * the person to every workspace and device. They are cosmetic and stylistic

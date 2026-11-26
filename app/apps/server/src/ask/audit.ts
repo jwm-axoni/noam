@@ -24,7 +24,7 @@ export interface AskAuditEntry {
   model: string;
   outcome: AskOutcome;
   reason?: string | null;
-  /** The "Your helper" style the ask was answered in (migration 046); never its text. */
+  /** The "Your helper" style the ask was answered in (migration 050); never its text. */
   style?: string | null;
   questionChars: number;
   contextChars?: number;

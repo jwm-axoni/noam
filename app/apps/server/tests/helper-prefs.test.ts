@@ -13,7 +13,7 @@ import { pool, resetDb } from "./helpers/db.js";
 import { seedDeny, seedMember, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
 /**
- * Your helper (`GET/PUT /api/me/helper`, src/helper/, migration 046) and how
+ * Your helper (`GET/PUT /api/me/helper`, src/helper/, migration 050) and how
  * its tone reaches the web Ask. The model is a FAKE provider that records
  * every request, so a test can assert on exactly what left the server.
  */

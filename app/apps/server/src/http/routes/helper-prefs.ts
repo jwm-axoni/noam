@@ -12,7 +12,7 @@ import {
 import { getSession } from "../session.js";
 
 /**
- * Your helper (migration 046, src/helper/). Session only; the user id comes
+ * Your helper (migration 050, src/helper/). Session only; the user id comes
  * from the session, never from the request, so a caller can only ever read
  * or write their own row.
  *
