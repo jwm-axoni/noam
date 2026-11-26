@@ -505,6 +505,20 @@ needs a note): "On this page" is the editor's own outline (`lib/editor/outline.t
 `LiveNote` publishes for its bound AND reading views, so a fenced `#` is not a heading; a click moves the
 cursor there) and "Linked from" is `GET …/notes/:docId/backlinks` (no context snippets yet). Indents and
 labels are in the pure `pageInfoModel.ts`. Browser proof: `scripts/web-e2e-info.mjs` (review seed).
+**Comments** (picked option B, mockups + parity list in `docs/design/comments/`) are the rail's seventh tool,
+after the Verification shield, with an open-thread count (`NoteRail commentCount`; the ⋯ menu at phone width).
+`lib/editor/comments.ts` draws the yellow highlights (`setCommentRanges`, mapped through edits between pushes)
+and the selection toolbar: a CM tooltip BELOW the selection (the highlight-colour bar sits above), Bold +
+Link only while editable, Comment always, Copy | Comment below 700 px. `LiveNote`'s `comments` prop places
+each thread (`commentsModel.ts placeAnchor`: the stored Yjs positions, `commentAnchors.ts relFor/resolveRel`,
+while they still span text; else the server's `findQuote` rule; else orphaned), 300 ms after typing stops and
+right after a reading view's re-render, and reports placements back. `CommentsPanel.tsx` (`useNoteComments`:
+re-read on the vault channel's `comments` frame for the open doc, only the newest read lands) draws Open /
+Resolved, Newest / Page order, the composer, cards, replies with the "@" picker (the vault's members, stored as
+user ids), Resolve/Reopen and per-comment Edit/Delete, every refusal in the server's words; below 700 px the
+drawer is a bottom sheet for this tab only. Every decision is in the pure `commentsModel.ts`. Mentions notify
+nobody yet. Browser proof: `scripts/web-e2e-comments.mjs` (demo seed; the showcase puts three threads on HR
+"Remote work", one by the "Docs steward" agent over MCP, one resolved).
 **Properties** on the web (from the picked properties-expanded mockup) are the shared `PropertiesPanel` in its
 `expandable` layout (`NoteHeaderOptions.propertiesLayout`): one quiet row ending in Expand by default, and once
 expanded the bordered table with "Properties N · Collapse", "Show as YAML" (flips the web's properties mode to
@@ -912,7 +926,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request` (22; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment` (26; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1375,6 +1389,31 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `SOURCES_UPLOAD_MAX_MB`, 413 `upload_too_large`), `GET …/:id/runs`. Schedules (`schedule_minutes`
   15–10080, pulling providers only) run from `runSourcesTick` (`SOURCES_POLL_SECONDS`, 0 = off; tick
   advisory lock, 5 runs per tick). Proofs: `tests/sources.test.ts`, `tests/sources-convert.test.ts`.
+- `comments/` + `http/routes/comments.ts` — **inline comments** (migration 044; the web's Comments panel and
+  four MCP tools are its clients). `comment_threads` (anchor = `quote` ≤ 1000 chars, NULL for the whole page,
+  plus `prefix`/`suffix` ≤ 64 and the web's opaque Yjs relative positions `anchor_rel` ≤ 2048, which the
+  server never reads; `created_by`/`created_participant`, `resolved_*`, soft `deleted_at`) and `comments`
+  (`author_user_id` = the accountable person, `author_participant_id` = who wrote it, an agent's row for an
+  agent or service token; `via web|mcp`; body ≤ 4000, no control or bidi characters; `mentions` ≤ 20 member
+  user ids, validated against `member`). Comments never touch the Markdown or the Y.Doc. `store.ts` is the
+  only reader/writer and checks no permissions. Who, on HTTP (`GET/POST /api/notes/:docId/comments`,
+  `POST /api/comments/threads/:id/replies|resolve`, `PATCH|DELETE /api/comments/:id`): anyone who can READ the
+  note (`effectivePermission` not `none`) reads, opens threads and replies, view-only readers included;
+  resolve/reopen = the thread's starter (a person, never the minter of the agent that opened it), `edit` on the note, or an owner/admin (403 `cannot_resolve`); edit =
+  the human author only, never the minter of an agent's token; delete = the author or an owner/admin, and
+  deleting the opening comment deletes the thread (403 `not_author`). Every check is against the note's
+  CURRENT access, so losing the note loses its comments. Every write answers with the full thread list
+  (`canComment`, per thread `canResolve`, per comment `canEdit`/`canDelete`). MCP (`comments/mcp.ts`):
+  `list_comments`, `add_comment` (an optional `quote` must be found in the note's live text exactly once, or
+  once after `prefix`/`suffix`, else `quote_not_found`/`quote_ambiguous`; the server stores the context it
+  found), `reply_comment`, `resolve_comment`, each gated like `read_note` (`mcpDocPermission` +
+  `mcpReadEgress`, and freshness governance: `hidden` refuses a stale note `stale_hidden`;
+  `approved_text_flag` withholds its quotes and refuses a `quote`, `quote_withheld`; `list_comments` is
+  read-budgeted) and every write also through `mcpWriteCheck` with the note's folder, so service-token
+  approval and run taint apply as to an edit. Agents see names, never user ids. Each write publishes a
+  doc-scoped `comments` pubsub frame (`PS_COMMENTS`, `vault-channel.ts publishCommentsChanged`), which the
+  vault channel forwards as `{t:"comments", docId}` only to sockets whose readable set holds the doc. Proofs:
+  `tests/comments.test.ts`, `tests/vault-channel.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -1392,7 +1431,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
