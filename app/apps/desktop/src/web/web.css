@@ -278,7 +278,7 @@
 .web-note-title {
   margin: 0;
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   font-family: var(--font-display);
   font-size: 30px;
   font-weight: 700;
@@ -927,7 +927,7 @@
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .web-quick-snippet mark {
   background: color-mix(in srgb, var(--accent) 24%, transparent);
@@ -2126,15 +2126,16 @@
 .web-home-tile {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 48px;
-  padding: 8px 12px;
+  padding: 8px 10px;
   border: 1px solid var(--border);
   border-radius: 9px;
   background: var(--bg-surface);
   color: var(--text-primary);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 500;
+  line-height: 1.3;
   text-decoration: none;
 }
 a.web-home-tile:hover {
@@ -2162,11 +2163,16 @@ a.web-home-tile:focus-visible,
   width: 15px;
   height: 15px;
 }
+/* A label that does not fit wraps to a second line rather than losing its end
+   ("Your first w…"); past two lines it is cut. */
 .web-home-tile-label {
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow-wrap: break-word;
 }
 @media (max-width: 1100px) {
   .web-home-cols {
@@ -3799,7 +3805,7 @@ a.web-home-tile:focus-visible,
   margin: 0 0 6px;
   font-size: 16px;
   font-weight: 600;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .web-move > .web-features-muted {
   margin: 0 0 14px;
@@ -3937,7 +3943,7 @@ a.web-home-tile:focus-visible,
   margin: 2px 0 16px;
   color: var(--text-secondary);
   font-size: 13px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .web-export-formats {
   display: grid;
@@ -4127,7 +4133,7 @@ a.web-home-tile:focus-visible,
 .web-factory-sub {
   color: var(--text-tertiary);
   font-size: 12.5px;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .web-factory-new {
   justify-content: center;
@@ -4224,7 +4230,7 @@ a.web-home-tile:focus-visible,
   margin: 12px 0 14px;
   font-size: 30px;
   font-weight: 650;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .web-factory-meta {
   display: flex;
@@ -4244,7 +4250,7 @@ a.web-home-tile:focus-visible,
 }
 .web-factory-meta dd {
   margin: 0;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .web-factory-trail {
   display: flex;
@@ -4378,7 +4384,7 @@ a.web-home-tile:focus-visible,
   font-size: 14px;
   font-weight: 500;
   text-align: left;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   cursor: pointer;
 }
 .web-factory-src:hover {
@@ -4546,7 +4552,7 @@ a.web-home-tile:focus-visible,
   background: var(--bg-muted, color-mix(in srgb, var(--text-primary) 6%, transparent));
   line-height: 1.5;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .web-ask-reply {
   display: flex;
@@ -4569,7 +4575,7 @@ a.web-home-tile:focus-visible,
 }
 .web-ask-answer {
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
   color: var(--text-primary);
 }
 .web-ask-link {
@@ -4677,7 +4683,7 @@ a.web-home-tile:focus-visible,
   flex-direction: column;
   gap: 4px;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 .web-ask-change-why {
   font-size: 12px;

@@ -53,7 +53,7 @@ interface Planned {
   approve?: { daysAgo: number; by: number };
   /** An older text that was approved; the live body differs from it (drift). */
   approvedBody?: string;
-  /** Backdate the note's creation and last edit. */
+  /** Backdate the note's creation and last edit (fractions of a day are fine). */
   editedDaysAgo?: number;
 }
 
@@ -85,8 +85,8 @@ const PLAN: Planned[] = [
     author: 2,
     body:
       "Who can work remotely, core hours across time zones, the home-office stipend and how equipment is shipped.\n\nCore hours are 11:00 to 15:00 in your own time zone. The home-office stipend is $600 a year.\n",
-    approve: { daysAgo: 2, by: 2 },
-    editedDaysAgo: 3,
+    approve: { daysAgo: 0.08, by: 2 },
+    editedDaysAgo: 0.1,
   },
   {
     path: "HR/Policies/Parental leave.md",
@@ -135,7 +135,10 @@ const PLAN: Planned[] = [
     type: "doc",
     author: 3,
     body: "New annual-plan discount table and a worked example for multi-year deals.\n",
-    editedDaysAgo: 0,
+    // Approved last week, edited today: What's new shows it as a Draft.
+    approvedBody: "Annual-plan discount table.\n",
+    approve: { daysAgo: 6, by: 3 },
+    editedDaysAgo: 0.2,
   },
   {
     path: "Sales/Playbook/Discovery call checklist.md",
@@ -199,7 +202,7 @@ const PLAN: Planned[] = [
     author: 8,
     body: "Step-by-step guide with screenshots for both laptop models IT ships.\n",
     approve: { daysAgo: 1, by: 1 },
-    editedDaysAgo: 1,
+    editedDaysAgo: 1.05,
   },
   {
     path: "IT/Get a laptop.md",
@@ -306,8 +309,9 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     const edited = new Date(now - (n.editedDaysAgo ?? 0) * DAY);
     const created = new Date(edited.getTime() - 3 * DAY);
     await pool.query(
-      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_at, last_edited_at)
-       VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8)`,
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_at, last_edited_at,
+                          last_edited_by)
+       VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8, $6)`,
       [docId, vaultId, fid, titleOf(n.path), n.path, who(n.author), created, edited],
     );
     const head = frontmatter(n.type, nameOf(n.author));

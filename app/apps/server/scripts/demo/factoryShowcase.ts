@@ -19,7 +19,11 @@ import type { Server } from "@hocuspocus/server";
 import { pool } from "../../src/db/pool.js";
 import { createDocWriter } from "../../src/mcp/doc-writer.js";
 import { createFactoryWorker } from "../../src/factory/worker.js";
-import { publishRecipe, requireFactory, submitRequest } from "../../src/factory/store.js";
+import {
+  publishRecipe,
+  requireFactory,
+  submitRequest,
+} from "../../src/factory/store.js";
 import { reviewRequest } from "../../src/factory/review.js";
 import type { SyncContext } from "../../src/sync/hocuspocus.js";
 
@@ -28,13 +32,19 @@ interface Plan {
   instructions: string;
   template: string;
   sources: string[];
-  requests: Array<{ title: string; decision?: "approve" | "reject"; reason?: string }>;
+  requests: Array<{
+    title: string;
+    decision?: "approve" | "reject";
+    reason?: string;
+    /** Backdate the review and publication. */ hoursAgo?: number;
+  }>;
 }
 
 const PLANS: Plan[] = [
   {
     factory: "Policy draft",
-    instructions: "Draft a policy update from the current approved HR policies. Keep the plain-words tone.",
+    instructions:
+      "Draft a policy update from the current approved HR policies. Keep the plain-words tone.",
     template:
       "# {{inputs.title}}\n\n{{instructions}}\n\n## Built from ({{source_count}} sources)\n\n{{sources}}\n\n## Related\n\n{{links}}\n",
     sources: [
@@ -43,27 +53,38 @@ const PLANS: Plan[] = [
       "HR/Policies/Working hours.md",
     ],
     requests: [
-      { title: "Remote work FAQ", decision: "approve" },
-      { title: "Contractor onboarding", decision: "reject", reason: "Contractors follow the vendor process, not HR onboarding." },
+      { title: "Remote work FAQ", decision: "approve", hoursAgo: 72 },
+      {
+        title: "Contractor onboarding",
+        decision: "reject",
+        reason: "Contractors follow the vendor process, not HR onboarding.",
+        hoursAgo: 48,
+      },
       { title: "Travel policy refresh" },
       { title: "Holiday calendar 2027" },
     ],
   },
   {
     factory: "Weekly digest",
-    instructions: "Summarise what changed in projects and decisions this week, one line each.",
+    instructions:
+      "Summarise what changed in projects and decisions this week, one line each.",
     template: "# Weekly digest {{week}}\n\n{{instructions}}\n\n{{sources}}\n",
     sources: [
       "Engineering/Projects/Website redesign.md",
       "Engineering/Projects/Mobile app beta.md",
       "Engineering/Decisions/Weekly release train.md",
     ],
-    requests: [{ title: "Week 47 digest", decision: "approve" }, { title: "Week 48 digest" }],
+    requests: [
+      { title: "Week 47 digest", decision: "approve", hoursAgo: 4 },
+      { title: "Week 48 digest" },
+    ],
   },
 ];
 
 function noLiveDocs(): Server<SyncContext> {
-  return { hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>;
+  return {
+    hocuspocus: { documents: new Map() },
+  } as unknown as Server<SyncContext>;
 }
 
 export async function seedFactoryRuns(input: {
@@ -72,8 +93,18 @@ export async function seedFactoryRuns(input: {
   docIdByPath: Map<string, string>;
 }): Promise<{ drafts: number; reviewed: number }> {
   const docWriter = createDocWriter(noLiveDocs());
-  const worker = createFactoryWorker({ docWriter, workerId: "demo-seed", heartbeat: false });
-  const toReview: Array<{ factoryId: string; requestId: string; decision: "approve" | "reject"; reason?: string }> = [];
+  const worker = createFactoryWorker({
+    docWriter,
+    workerId: "demo-seed",
+    heartbeat: false,
+  });
+  const toReview: Array<{
+    factoryId: string;
+    requestId: string;
+    decision: "approve" | "reject";
+    reason?: string;
+    hoursAgo?: number;
+  }> = [];
   const requestIds: string[] = [];
 
   for (const plan of PLANS) {
@@ -83,7 +114,9 @@ export async function seedFactoryRuns(input: {
     );
     if (!rows[0]) continue;
     const factory = await requireFactory(rows[0].id);
-    const docIds = plan.sources.map((p) => input.docIdByPath.get(p)).filter((d): d is string => !!d);
+    const docIds = plan.sources
+      .map((p) => input.docIdByPath.get(p))
+      .filter((d): d is string => !!d);
     if (docIds.length === 0) continue;
     await publishRecipe({
       factoryId: factory.id,
@@ -101,7 +134,15 @@ export async function seedFactoryRuns(input: {
         idempotencyKey: randomUUID(),
       });
       requestIds.push(request.id);
-      if (r.decision) toReview.push({ factoryId: factory.id, requestId: request.id, decision: r.decision, reason: r.reason });
+      if (r.decision) {
+        toReview.push({
+          factoryId: factory.id,
+          requestId: request.id,
+          decision: r.decision,
+          reason: r.reason,
+          hoursAgo: r.hoursAgo,
+        });
+      }
     }
   }
 
@@ -114,7 +155,8 @@ export async function seedFactoryRuns(input: {
       [requestIds],
     );
     if (!rows[0]?.n) break;
-    if (Date.now() > deadline) throw new Error("demo factory requests did not finish within 60 s");
+    if (Date.now() > deadline)
+      throw new Error("demo factory requests did not finish within 60 s");
     const outcome = await worker.runOnce();
     if (outcome === "idle") await new Promise((r) => setTimeout(r, 250));
   }
@@ -138,6 +180,29 @@ export async function seedFactoryRuns(input: {
       },
     );
     reviewed++;
+    // Spread the decisions over the past few days, so What's new does not open
+    // on two factory outputs from this very second.
+    if (r.hoursAgo) {
+      const at = new Date(Date.now() - r.hoursAgo * 3_600_000);
+      await pool.query(
+        "UPDATE factory_reviews SET created_at = $2 WHERE request_id = $1",
+        [r.requestId, at],
+      );
+      await pool.query(
+        "UPDATE factory_requests SET created_at = $2::timestamptz - interval '20 minutes', completed_at = $2, updated_at = $2 WHERE id = $1",
+        [r.requestId, at],
+      );
+      const { rows: rc } = await pool.query<{ note_id: string }>(
+        "UPDATE factory_receipts SET published_at = $2 WHERE request_id = $1 RETURNING note_id",
+        [r.requestId, at],
+      );
+      if (rc[0]) {
+        await pool.query(
+          "UPDATE notes SET created_at = $2, last_edited_at = $2 WHERE id = $1",
+          [rc[0].note_id, at],
+        );
+      }
+    }
   }
   const { rows: d } = await pool.query<{ n: number }>(
     "SELECT count(*)::int AS n FROM factory_drafts WHERE request_id = ANY($1)",
