@@ -163,9 +163,9 @@ try {
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
 
   // Settings → Governance.
-  const settingsLink = page.locator(".web-side-nav").getByRole("link", { name: "Settings" });
-  await settingsLink.waitFor({ timeout: 15000 });
-  await settingsLink.click();
+  // Settings lives in the space menu (and behind the name at the foot), never as a sidebar row.
+  await page.locator(".web-side-top .web-vault-switch").click();
+  await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   // Settings lands on General, the first Vault settings row.
   await page.waitForURL(`${ORIGIN}/v/sample-org/settings/general`);
   await page.locator(".web-settings-nav").getByRole("link", { name: "Governance" }).click();

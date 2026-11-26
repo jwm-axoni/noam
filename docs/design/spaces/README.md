@@ -61,3 +61,26 @@ picked), `built-member-1280.png` (a plain member's menu).
 - The desktop app still offers New folder at the root to members; the server refuses it and the app says
   so once per path.
 - A list picked as "team" before spaces existed still opens in the company space.
+
+## Sidebar bands (follow-up)
+
+The first build had pills but no separation: every group ran together as a list of dropdowns, and
+Settings sat in the top block. Two options were mocked against the Tolaria reference
+(A divider bands, B section cards); **A** was picked (`sidebar-bands-mockup-optA.png`).
+
+- `side-by-side-bands.png`: `sidebar-bands-mockup-optA.png` vs `built-bands-light-1280.png` and
+  `built-bands-dark-1280.png`
+- `built-bands-menu-1280.png`: Settings in the space menu, above Sign out
+
+| Mockup A | Built | Note |
+|---|---|---|
+| Top band: Home, Inbox, All notes, My notes | same | Home moved into the band; it was a separate nav above it |
+| Full-width divider under Search and between every group | same, `--border` in both themes | |
+| Starred its own band | same | it used to sit under All notes with no line |
+| Factories, Agents, Sources, Types, Folders each a band | same | |
+| No Settings row in the sidebar | same | |
+| Settings in the space menu above Sign out | same; owners/admins see "Settings" (General), members "Your settings" | |
+| Name at the foot opens Your settings, with a gear | same | |
+
+Known gap: with a list open on Home, Home and that list's row can both show as active (older
+than this change, easier to see now both live in one band).
