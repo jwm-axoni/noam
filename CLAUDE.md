@@ -353,7 +353,7 @@ demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home (three Featured p
 through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
 five teams with folder grants (one view-only), four identity-provider departments (one steward, a SCIM token, a pending invitation, sign-ins spread over weeks), backdated edits and approvals plus a governance policy
-and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the owner's My notes, an egress allowlist of made-up model and tool
+and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the Sales knowledge base (`scripts/demo/kbShowcase.ts`), the owner's My notes, an egress allowlist of made-up model and tool
 names narrowed in the HR and Legal managed spaces, two service identities with a token each (plaintext
 thrown away) and a few refused egress-log rows, so
 every web screen has data on the preview. Bulk notes are spread over the past two months so Recent
@@ -433,7 +433,8 @@ POSTs the idempotent `/api/vaults/:id/personal-space` once per vault open, draws
 All notes (a `mine` list over `notes-list?folderId=`), and offers "Move to a team…" in the ⋯ menu of a
 note inside it (a PATCH to a top-level folder; never another `My notes - …`). Password goes through
 Better Auth `change-password` and keeps other sessions. Every decision is in the pure
-`mySettingsModel.ts`. Browser proof: `scripts/web-e2e-settings.mjs` (review seed).
+`mySettingsModel.ts`. Browser proof: `scripts/web-e2e-settings.mjs` (review seed). Its second row,
+**Your helper** (`/settings/me/helper`), is the Ask mascot's page (see Your helper below).
 **The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note) replaces the old
 bare tree. `WebSidebar.tsx` draws Home, Inbox, All notes and My notes as one top band, then Starred,
 Automations (factories), Agents, Sources, Types and Folders each as its own band under a full-width divider
@@ -496,8 +497,8 @@ at the bottom right, like Notion's floating head (the owner's call in PR 2): no 
 border or ring, only a soft drop shadow that follows its shape; 56 px in a 60 px hit area (48 in 52 below
 700 px), at least 16 px from the edges, and the note column keeps bottom room so its last line scrolls clear.
 It is named "Ask about this page" (`aria-label`, `aria-keyshortcuts`, no `title`); on hover or keyboard focus
-a speech bubble beside it says "Ask me anything" + the shortcut (`PAGE_ASK_BUBBLE_TEXT`,
-`pageAskShortcutHint`: ⌘J on Apple platforms, else Ctrl J), gone while the card is open and not animated
+a speech bubble beside it says "Ask Pip anything" (the helper's name, `helperBubbleText`) + the shortcut
+(`pageAskShortcutHint`: ⌘J on Apple platforms, else Ctrl J), gone while the card is open and not animated
 under reduced motion; a rounded focus ring shows on `:focus-visible` only. It opens a ~350 px card above it
 (a bottom sheet below 700 px). Ctrl/⌘ J toggles it from anywhere on a note, the editor included (CM6
 binds nothing to it); a dialog that owns the keyboard keeps it, and with the rail's Ask open it focuses the
@@ -517,9 +518,33 @@ listener, the front card wakes on pill hover / card open / every 15–30 s; `thi
 for 1.6 s after); nothing is scheduled under reduced motion or while the tab is hidden. Its colours are
 custom properties ON the mascot (`--mascot-front` = `--accent`, ink on Paper & Ink and the grey palettes
 without a chosen accent; `--mascot-back` a softer mix; `--mascot-gap` the surface; `--mascot-eye`,
-`--mascot-pupil`), so a later personalize setting only overrides those. Browser proof:
+`--mascot-pupil`), set INLINE from the pure `helperModel.ts mascotVars(color, theme)` (`web.css` keeps only
+a fallback). Browser proof:
 `scripts/web-e2e-page-ask.mjs` (demo seed; the browser answers the two Ask routes, the read tracking is the
 real server's, and it draws the mascot across every preset in both modes).
+**Your helper** (picked option A, a Personalize window, plus option B, a settings page; mockups + parity list
+in `docs/design/ask-helper/`) personalizes that mascot per PERSON (`GET/PUT /api/me/helper`, so it follows
+them to every workspace): a name (default "Pip", trimmed, ≤ 24), a card colour ("Match my theme" or six fixed
+colours, each ≥ 3:1 on every preset surface in light and dark), an accessory (None or seven original SVG
+drawings drawn INSIDE the Peekaboo back card's group, so they duck and peek with it; `MascotAccessory`) and
+how it talks (Friendly / To the point / Analyst / Your own: typed text ≤ 1000, or "Use a page instead…").
+`HelperPrefs.tsx` (`HelperPrefsProvider` per signed-in user, `useHelperPrefs`, `useMascotTheme`) loads it
+once and a save replaces the shared copy, so every mascot (floating button, card header, phone sheet)
+changes at once; the card greets "Hi, I'm Pip. What can I help with on this page?" and its box says "Ask Pip
+anything…" (`helperGreeting` / `helperPlaceholder`). The window (`HelperEditor.tsx HelperWindow`, portalled,
+a bottom sheet below 700 px) opens from a "✎ Personalize" chip on hover/focus of the card's mascot (always
+shown on touch and phone): Done is ONE PUT then close; Esc or a click outside closes without saving, asking
+first only when the draft differs (`closeDecision`); Reset puts the defaults in the draft. Nothing saves
+before the saved copy has loaded: while the GET is out, or after it failed (a Retry, and Close in the window),
+Done/Save are off (`canSaveHelper`), and when it lands every field the person has not touched takes the saved
+value (`draftOnLoad`), so neither surface can PUT a draft built on the defaults. Esc inside the "Use a page"
+picker closes the picker only. The page
+(`HelperSettingsPage`, `/v/:vault/settings/me/helper`, the second row under YOUR SETTINGS,
+`routes.ts PERSONAL_SETTINGS_TABS`) shows the preview left and two cards, and saves with a Save button. A
+failed save shows the server's words and keeps the draft. The tone is applied server-side; the Ask request
+is unchanged. Every decision is in the pure `helperModel.ts`. Browser proof: `scripts/web-e2e-helper.mjs`
+(demo seed; the browser answers the two Ask routes and checks the request keeps its shape, and delays or
+fails `GET /api/me/helper` to prove the load gate).
 **Ask on a selection** (picked option B2, mockups + parity list in `docs/design/ask-b2/`): the comments
 selection toolbar (`lib/editor/comments.ts`, `CommentCallbacks.onAsk`) gains a sparkle **Ask** after Comment,
 only while the page's Ask is set up and its model allowed (`selectionAskOffered`, which the web reads with the
@@ -639,6 +664,19 @@ width, and Your settings › Appearance › Page width sets the same choice. One
 (`web/pageWidth.ts`, `localStorage["noam.web.pageWidth"]`, `usePageWidth` over `useSyncExternalStore`);
 `LiveNote` sets `--editor-measure` from it (`100%` = the editor's own 88%-of-the-pane cap, so a margin
 stays). Nothing reaches the note or the server. Browser proof: `scripts/web-e2e-width.mjs` (demo seed).
+**Knowledge base page** (picked mockups + option A "Published / Draft", parity list in `docs/design/kb-page/`,
+`KnowledgeBase.tsx`): a note inside a knowledge base reads `GET /api/notes/:docId/kb`. A published-only
+reader gets the approved text in a read-only view and one "Verified" mark by the author; no switch, no
+buttons. People who read the live draft land on the Draft side of a Published / Draft switch (the change
+count on it), with a Draft / In review / Verified byline, a step strip, Submit for review, and for a
+reviewer Send back and Verify and publish (the approvals POST, from the Draft side only, signed with the sha256 of the editor text).
+The Draft side is the live editor with inline change marks (`lib/editor/changeMarks.ts`, a CM6 field:
+added words underlined, removed ones struck, initials at each change); "View changes" opens Changes since
+published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's KNOWLEDGE BASE section is the space's tree
+(`…/knowledge-base/:folderId/tree`), and on a page opened from elsewhere it stays the page's own knowledge
+base. On this page follows the scroll on both sides. A published-only page never redirects to Home while
+its answer loads. Every decision is in the pure `kbModel.ts`. Browser proof: `scripts/web-e2e-kb.mjs` (demo
+seed; it WIPES its scratch db unless `WEB_E2E_SKIP_SEED=1`, and submits and publishes the showcase page).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
@@ -1405,6 +1443,26 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   avoid managed spaces off the open note's chain, so suggestions are often withheld in vaults with
   model-approved managed spaces. Personal spaces (`registry/personal-space.ts`) need nothing of
   their own: the read layer already resolves them to `none` for everyone but their owner. Proofs: `tests/ask.test.ts`.
+  **Your helper** (migration 050, `helper/prefs.ts`, `http/routes/helper-prefs.ts`): `GET/PUT /api/me/helper`
+  (session only, 401 otherwise; the user id comes from the session, so a caller only ever touches their own
+  `user_helper_prefs` row, which goes with the account, ON DELETE CASCADE). GET answers the defaults when no
+  row exists; PUT replaces the row and validates strictly (session checked before the 8 KB body limit, so no
+  session is 401 at any size): `name` 1–24 after trimming, no C0/DEL/C1 control, bidi (incl. U+061C) or
+  zero-width characters; `color` `theme` or one of six; `accessory` `none` or one of seven; `tone` `friendly | brief |
+  analyst | custom`; `customInstructions` ≤ 1000, no control (bar tab/newline) or bidi characters; `instructionsDocId` optional; each
+  refusal is 400 with a `code`, a body over 8 KB is 413 `body_too_large`. Both answer `instructionsPage`
+  (the picked page's title and path while the caller can read it, else `{ docId, restricted: true }`). The Ask reads the asker's prefs and sends
+  them as one more nonce-delimited `<style-…>` element (name + preset tone, or `source="text"` / `"page"`);
+  the system prompt says it shapes tone, length and formatting ONLY, is not a source, and never grants
+  access or relaxes a rule. A style PAGE is read exactly like a retrieved note — `readNote` as the asker
+  (permission, egress for this model, `stale_hidden`), approved-first via `readApprovedNote` — capped at
+  `STYLE_PAGE_MAX_CHARS` (2000) inside the context budget; any refusal (unreadable, another workspace, a
+  managed page whose model is not allowed, empty) silently falls back to Friendly and nothing of it reaches
+  the model. Typed text is charged to the same context budget. `ask_audit.style` records which style applied (`friendly|brief|analyst|custom_text|custom_page|
+  custom_page_unavailable`), never its text. Known gaps: a managed style page taints `ask:<org>:<user>` on
+  every ask (suggestions withheld off that space) or, when its model is not allowed, writes a refused
+  `egress_audit` row per ask; anyone who can edit a shared style page can steer that asker's tone (fenced to
+  tone/format by the system prompt); an obsolete style page is still used. Proofs: `tests/helper-prefs.test.ts`.
   **What changed since I last read it** (migration 045, `reads/`, `http/routes/reads.ts`): `POST
   /api/notes/:id/reads { phase: open | leave }` (session; 404 unknown/deleted, 403 `no_access` when
   `effectivePermission` is `none`) records the caller's view with the text the server holds
@@ -1556,7 +1614,9 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `GET /api/notes/:docId/kb` (access, status draft | in_review | verified, author, published text, and for
   live readers the review request and `changes`: the published text against the draft word by word, each
   change credited to the saver of the first `note_versions` row since the approval that carried it, the
-  newest edits to `last_edited_by`, `knowledge/changes.ts`), `POST /api/notes/:docId/kb/review { action:
+  newest edits to `last_edited_by`, `knowledge/changes.ts`; a word replaced and later put back is no change,
+  and ONE change is the `joinsChanges` rule, edits by one person at most two words apart on one line, which
+  the web's `kbModel.ts` mirrors for its marks and cards), `POST /api/notes/:docId/kb/review { action:
   submit | send_back }` (`knowledge/review.ts`, no governance policy needed; "Verify and publish" is the
   existing approvals POST) and `POST /api/orgs/:orgId/kb-status { docIds }` (≤ 500). The sync-token mint
   answers a published-only page with 403 `published_only`. MCP: `list_knowledge_base`, `submit_for_review`.
@@ -1611,7 +1671,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

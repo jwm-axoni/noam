@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { AskTurn } from "../askModel";
 import { ASK_MASCOT_DESIGN } from "../AskMascot";
+import { helperBubbleText } from "../helperModel";
 import {
   MASCOT_HAPPY_MS,
   PAGE_ACTIONS,
   PAGE_ASK_PILL_LABEL,
-  PAGE_ASK_BUBBLE_TEXT,
   pageAskShortcutHint,
   editsMeta,
   isAskShortcut,
@@ -105,7 +105,7 @@ describe("visibility and the shortcut", () => {
     expect(isAskShortcut(key("k", { ctrlKey: true }))).toBe(false);
     // The button shows only the mascot: its name carries the words, the bubble the invitation and the shortcut.
     expect(PAGE_ASK_PILL_LABEL).toBe("Ask about this page");
-    expect(PAGE_ASK_BUBBLE_TEXT).toBe("Ask me anything");
+    expect(helperBubbleText("Pip")).toBe("Ask Pip anything");
   });
 
   it("the bubble names the shortcut for the platform", () => {

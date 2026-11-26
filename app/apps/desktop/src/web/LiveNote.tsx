@@ -25,6 +25,7 @@ import {
   askBoxField,
   type AskTrackedRange,
 } from "../lib/editor/selectionAsk";
+import { changeMarksField, setChangeMarks, type ChangeMarkSpec } from "../lib/editor/changeMarks";
 import { remoteCursors } from "../lib/editor/remoteCursors";
 import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
@@ -73,7 +74,7 @@ import type { WebTreeNote } from "./tree";
  * bar's ↔ button). Same tokens the desktop's Content width preference sets, so
  * every inset follows.
  */
-function webNoteStyle(width: PageWidth) {
+export function webNoteStyle(width: PageWidth) {
   return {
     ...editorMeasureStyle(EDITOR_MEASURE_DEFAULT),
     "--editor-measure": pageWidthMeasure(width),
@@ -173,6 +174,7 @@ export function LiveNote({
   byline,
   comments,
   selectionAsk,
+  changeMarks,
 }: {
   api: ApiClient;
   cache: DocCacheBackend;
@@ -216,6 +218,13 @@ export function LiveNote({
   comments?: LiveComments;
   /** Ask on a selection: the toolbar's Ask button and the box under the text. */
   selectionAsk?: LiveSelectionAsk;
+  /**
+   * A knowledge base draft's "what changed" marks, for the text `forText`.
+   * Pushed only while the editor holds exactly that text (otherwise the marks
+   * on screen keep following the edits until a fresh set arrives); null
+   * clears them.
+   */
+  changeMarks?: { forText: string; marks: readonly ChangeMarkSpec[] } | null;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const [state, setState] = useState<NoteLoadState>("loading");
@@ -259,6 +268,11 @@ export function LiveNote({
       effects: propsCompartment.current.reconfigure(propertiesModeFacet.of(propertiesMode)),
     });
   }, [propertiesMode]);
+
+  const changeMarksRef = useRef(changeMarks);
+  changeMarksRef.current = changeMarks;
+  const pushChangeMarks = useRef<() => void>(() => {});
+  useEffect(() => pushChangeMarks.current(), [changeMarks]);
 
   // Threads, the open card or the draft changed: re-place, and bring the
   // open card's highlight into view.
@@ -471,6 +485,24 @@ export function LiveNote({
         }
       }
     };
+    const placeChangeMarks = (view: EditorView) => {
+      const c = changeMarksRef.current;
+      if (!c) {
+        view.dispatch({ effects: setChangeMarks.of([]) });
+        return;
+      }
+      if (view.state.doc.toString() === c.forText) view.dispatch({ effects: setChangeMarks.of(c.marks) });
+    };
+    // The text can reach the server's (a sync landing, an undo) after the marks arrived.
+    const changeMarksListener = EditorView.updateListener.of((u) => {
+      const c = changeMarksRef.current;
+      // Not from inside the update: dispatch on the next tick, if the view is still this one.
+      if (u.docChanged && c && u.state.doc.length === c.forText.length) {
+        setTimeout(() => {
+          if (current === u.view) placeChangeMarks(u.view);
+        }, 0);
+      }
+    });
     const commentsExt = commentsExtension(() => ({
       onComment: (from, to) => {
         const view = current;
@@ -566,6 +598,7 @@ export function LiveNote({
       if (commentTimer) clearTimeout(commentTimer);
       pushComments.current = () => {};
       endAsk();
+      pushChangeMarks.current = () => {};
     };
     // Page info's outline reads the view on show; a doc change re-reads it.
     const outlineListener = EditorView.updateListener.of((u) => {
@@ -579,6 +612,7 @@ export function LiveNote({
           view.dispatch({ selection: { anchor }, effects: EditorView.scrollIntoView(anchor, { y: "start", yMargin: 24 }) });
           view.focus();
         },
+        topOf: (offset) => view.lineBlockAt(Math.max(0, Math.min(offset, view.state.doc.length))).top + view.contentDOM.getBoundingClientRect().top + view.documentPadding.top,
       };
       setActiveEditorOutlineHandle(handle);
       return handle;
@@ -618,6 +652,8 @@ export function LiveNote({
             commentsExt,
             commentsListener,
             askExt,
+            changeMarksField,
+            changeMarksListener,
             EditorView.updateListener.of((u) => {
               if (!u.selectionSet && !u.docChanged && !u.focusChanged) return;
               const line = u.state.doc.lineAt(u.state.selection.main.head).number;
@@ -651,6 +687,8 @@ export function LiveNote({
       currentView.current = view;
       pushComments.current = (reveal) => placeComments(view, reveal);
       placeComments(view, true);
+      pushChangeMarks.current = () => placeChangeMarks(view);
+      placeChangeMarks(view);
       refreshTitles.current = () => {
         refreshNoteTitles(view);
         refreshRelatedRecords(view);
@@ -677,7 +715,7 @@ export function LiveNote({
         ...links,
         header,
         viewMode: { mode: "reading", compartment: presentation },
-        extraExtensions: [outlineListener, commentsExt, commentsListener, askExt],
+        extraExtensions: [outlineListener, commentsExt, commentsListener, askExt, changeMarksField],
       }),
       parent: host,
     });
@@ -697,6 +735,8 @@ export function LiveNote({
     currentView.current = view;
     pushComments.current = (reveal) => placeComments(view, reveal);
     placeComments(view, true);
+    pushChangeMarks.current = () => placeChangeMarks(view);
+    placeChangeMarks(view);
     refreshTitles.current = () => {
       refreshNoteTitles(view);
       refreshRelatedRecords(view);
@@ -720,6 +760,7 @@ export function LiveNote({
       view.dispatch({ changes: { from: start, to: endPrev, insert: next.slice(start, endNext) } });
       // Comment highlights are placed against the text, so re-place them over the new one now.
       placeComments(view, false);
+      placeChangeMarks(view);
     };
     text.observe(render);
     return () => {
