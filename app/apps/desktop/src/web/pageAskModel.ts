@@ -31,11 +31,10 @@ export const PAGE_ACTIONS: readonly PageAction[] = [
   { id: "check", label: "Check it against approved pages", icon: "shield" },
 ];
 
-export const PAGE_ASK_GREETING = "What can I help with on this page?";
-export const PAGE_ASK_PLACEHOLDER = "Ask anything…";
 export const PAGE_ASK_PILL_LABEL = "Ask about this page";
-/** The speech bubble beside the floating mascot, on hover or keyboard focus (the button has no visible text). */
-export const PAGE_ASK_BUBBLE_TEXT = "Ask me anything";
+// The greeting, the box's placeholder and the bubble beside the floating
+// mascot carry the helper's name ("Your helper"): `helperGreeting`,
+// `helperPlaceholder` and `helperBubbleText` in `./helperModel`.
 
 /** The bubble's shortcut hint: ⌘J on Apple platforms, Ctrl J everywhere else (both work everywhere). */
 export function pageAskShortcutHint(platform: string): string {

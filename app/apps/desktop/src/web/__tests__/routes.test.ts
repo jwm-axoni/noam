@@ -5,6 +5,7 @@ import {
   decideLanding,
   settingsHref,
   spaceSettingsHref,
+  isPersonalSettingsTab,
   VAULT_SETTINGS_ROWS,
   findVault,
   joinErrorText,
@@ -202,6 +203,20 @@ describe("decideLanding", () => {
       expect(parseRoute(`/v/a/settings/${tab}`)).toEqual({ kind: "settings", vault: "a", tab });
       expect(settingsHref("a", tab)).toBe(`/v/a/settings/${tab}`);
     }
+  });
+
+  it("opens Your helper under Your settings", () => {
+    expect(parseRoute("/v/a/settings/me/helper")).toEqual({ kind: "settings", vault: "a", tab: "helper" });
+    expect(parseRoute("/v/a/settings/me/helper/")).toEqual({ kind: "settings", vault: "a", tab: "helper" });
+    expect(settingsHref("a", "helper")).toBe("/v/a/settings/me/helper");
+    expect(settingsHref("team handbook", "helper")).toBe("/v/team%20handbook/settings/me/helper");
+    // Only under /me: there is no /settings/helper, and nothing else nests under /me.
+    expect(parseRoute("/v/a/settings/helper")).toEqual({ kind: "unknown" });
+    expect(parseRoute("/v/a/settings/me/other")).toEqual({ kind: "unknown" });
+    expect(isPersonalSettingsTab("helper")).toBe(true);
+    expect(isPersonalSettingsTab("me")).toBe(true);
+    expect(isPersonalSettingsTab("general")).toBe(false);
+    expect(VAULT_SETTINGS_ROWS.some((r) => (r.tab as string) === "helper")).toBe(false);
   });
 
   it("reports an account with no vaults", () => {
