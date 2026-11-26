@@ -20,6 +20,7 @@ import { remoteCursors } from "../lib/editor/remoteCursors";
 import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
 import { EDITOR_MEASURE_DEFAULT } from "../lib/prefs";
+import { pageWidthMeasure, usePageWidth, type PageWidth } from "./pageWidth";
 import { presenceUser, withParticipantIdentity, type ParticipantIdentity } from "../lib/presence/color";
 import { resolveRemoteIdentity, type Participant } from "../lib/presence/participants";
 import type { DocSync } from "../lib/sync/syncManager";
@@ -58,15 +59,18 @@ import type { NoteLoadState } from "./noteLoad";
 import type { WebTreeNote } from "./tree";
 
 /**
- * The browser shell's reading column: a fixed ~660px measure at a 15.5px body
- * (content first, no Settings here to change it). Same tokens the desktop's
- * Content width preference sets, so every inset follows.
+ * The browser shell's reading column at a 15.5px body: the ~660px measure, or
+ * the whole pane when the person picked Full width (`pageWidth.ts`, the top
+ * bar's ↔ button). Same tokens the desktop's Content width preference sets, so
+ * every inset follows.
  */
-const WEB_NOTE_STYLE = {
-  ...editorMeasureStyle(EDITOR_MEASURE_DEFAULT),
-  "--editor-measure": "660px",
-  "--type-document-size": "15.5px",
-};
+function webNoteStyle(width: PageWidth) {
+  return {
+    ...editorMeasureStyle(EDITOR_MEASURE_DEFAULT),
+    "--editor-measure": pageWidthMeasure(width),
+    "--type-document-size": "15.5px",
+  };
+}
 
 /** The Comments panel's side of the open note (see `lib/editor/comments.ts`). */
 export interface LiveComments {
@@ -597,6 +601,7 @@ export function LiveNote({
     };
   }, [session, shape, assets, api, vaultId, docId]);
 
+  const pageWidth = usePageWidth();
   const coverEditable = grantEditable(grant) && shape === "bound";
   const coverActions: CoverActions = {
     set: (value) => applyCoverPlan(liveView.current?.view ?? null, (doc) => planSetCover(doc, value)),
@@ -611,7 +616,8 @@ export function LiveNote({
   return (
     <div
       className="editor-column web-note"
-      style={WEB_NOTE_STYLE}
+      style={webNoteStyle(pageWidth)}
+      data-width={pageWidth}
       data-readonly={grantEditable(grant) ? undefined : "true"}
     >
       {state !== "no-access" && <PageCover slot="banner" cover={cover} editable={coverEditable} actions={coverActions} />}

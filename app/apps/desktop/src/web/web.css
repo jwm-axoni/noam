@@ -8899,3 +8899,94 @@ button.web-view-th:hover {
     aspect-ratio: 2;
   }
 }
+
+/* ── Page width (picked option A: a ↔ button in the top bar; mockups and the
+   parity list in docs/design/page-width/) ─────────────────────────────────── */
+.web-width.is-on {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+/* Below 700 px the text already fills the screen: no button. */
+@media (max-width: 699px) {
+  .web-width {
+    display: none;
+  }
+}
+.web-me-widths {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.web-me-width {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+  padding: 10px 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-me-width:hover {
+  background: var(--bg-hover);
+}
+.web-me-width.is-selected {
+  border: 2px solid var(--text-primary);
+  padding: 9px 9px 11px;
+}
+.web-me-width:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.web-me-width-preview {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 5px;
+  height: 64px;
+  margin-bottom: 6px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-subtle);
+}
+.web-me-width-preview i {
+  display: block;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--text-tertiary);
+  opacity: 0.45;
+}
+.web-me-width-preview i:last-child {
+  width: 60%;
+}
+.web-me-width-preview.is-normal i {
+  margin: 0 30%;
+}
+.web-me-width-preview.is-normal i:last-child {
+  width: auto;
+  margin-right: 40%;
+}
+.web-me-width-label {
+  font-weight: 500;
+}
+.web-me-width.is-selected .web-me-width-label {
+  font-weight: 600;
+}
+.web-me-width-hint {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+@media (max-width: 699px) {
+  .web-me-widths {
+    gap: 8px;
+  }
+  .web-me-width-preview {
+    height: 44px;
+  }
+}

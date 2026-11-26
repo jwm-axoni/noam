@@ -1,13 +1,15 @@
 // "Your settings" (picked option B): a full page like Vault settings, for
 // everyone. Profile (name; email is read-only), Appearance (Light / Dark /
-// Match my system, device-local), My notes (the person's private folder in
-// this vault) and Password. Every decision lives in `mySettingsModel.ts`.
+// Match my system, the colour theme and the page width, all device-local),
+// My notes (the person's private folder in this vault) and Password. Every
+// decision lives in `mySettingsModel.ts` (the page width in `pageWidth.ts`).
 
 import { useId, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import { THEME_PRESETS, getThemeMode, getThemePreset, setThemeMode, setThemePreset, type ThemeMode, type ThemePreset } from "../lib/theme";
 import { NAME_MAX, PASSWORD_MIN, THEME_CHOICES, nameEdit, passwordEdit, passwordError } from "./mySettingsModel";
 import { ICON } from "./WebChrome";
+import { PAGE_WIDTH_CHOICES, setPageWidth, usePageWidth } from "./pageWidth";
 
 export function MySettingsPage({
   api,
@@ -185,7 +187,40 @@ function AppearanceCard() {
           </button>
         ))}
       </div>
+      <PageWidthChoice />
     </section>
+  );
+}
+
+/** Page width (picked option A): the same setting as the note's ↔ button. */
+function PageWidthChoice() {
+  const width = usePageWidth();
+  return (
+    <>
+      <h3 className="web-me-sub" id="me-width">
+        Page width
+      </h3>
+      <div className="web-me-widths" role="radiogroup" aria-labelledby="me-width">
+        {PAGE_WIDTH_CHOICES.map((c) => (
+          <button
+            key={c.width}
+            type="button"
+            role="radio"
+            aria-checked={width === c.width}
+            className={`web-me-width${width === c.width ? " is-selected" : ""}`}
+            onClick={() => setPageWidth(c.width)}
+          >
+            <span className={`web-me-width-preview is-${c.width}`} aria-hidden="true">
+              <i />
+              <i />
+              <i />
+            </span>
+            <span className="web-me-width-label">{c.label}</span>
+            <span className="web-me-width-hint">{c.hint}</span>
+          </button>
+        ))}
+      </div>
+    </>
   );
 }
 

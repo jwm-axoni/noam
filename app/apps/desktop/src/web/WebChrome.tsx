@@ -34,6 +34,7 @@ const stroke = (d: ReactNode, width = 1.6) => (
 );
 
 export const ICON = {
+  width: stroke(<path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4" />),
   search: stroke(
     <>
       <circle cx="11" cy="11" r="7" />
@@ -362,6 +363,7 @@ export function NoteTopBar({
   menuItems,
   star = null,
   share = null,
+  width = null,
 }: {
   note: { path: string; label: string } | null;
   /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
@@ -372,6 +374,9 @@ export function NoteTopBar({
   star?: { on: boolean; busy: boolean; onToggle: () => void } | null;
   /** The "who can see this" avatars and share button, before the ⋯ menu. */
   share?: ReactNode;
+  /** The page width button (picked option A), right before the ⋯ menu. Hidden
+   *  below 700 px, where the text already fills the screen. */
+  width?: { full: boolean; onToggle: () => void } | null;
 }) {
   const crumb = note ? breadcrumbFor(note.path, note.label) : null;
   return (
@@ -416,6 +421,18 @@ export function NoteTopBar({
       )}
       <span className="web-topbar-space" />
       {!page && share}
+      {!page && width && (
+        <button
+          type="button"
+          className={`icon-btn web-topbar-icon web-width${width.full ? " is-on" : ""}`}
+          aria-pressed={width.full}
+          aria-label="Full width"
+          title={width.full ? "Use normal width" : "Use full width"}
+          onClick={width.onToggle}
+        >
+          {ICON.width}
+        </button>
+      )}
       {!page && <MenuButton label="More" className="icon-btn web-topbar-icon" content={ICON.more} items={menuItems} />}
     </div>
   );

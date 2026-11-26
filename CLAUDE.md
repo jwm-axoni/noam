@@ -556,6 +556,12 @@ catalog, `@noam/contracts/covers` (plain CSS, drawn by the web, the desktop's `I
 the desktop's original four are `legacy`, drawn but not offered on the web). Every decision is in the pure
 `coverModel.ts`. Browser proof: `scripts/web-e2e-cover.mjs` (demo seed, whose showcase gives seven notes a
 cover from `server/scripts/demo/assets/`, original drawings).
+**Page width** (picked option A, mockups + parity list in `docs/design/page-width/`): a ↔ button before the
+⋯ menu (`NoteTopBar` `width` slot, none below 700 px) flips every note between the 660 px column and full
+width, and Your settings › Appearance › Page width sets the same choice. One device-local setting
+(`web/pageWidth.ts`, `localStorage["noam.web.pageWidth"]`, `usePageWidth` over `useSyncExternalStore`);
+`LiveNote` sets `--editor-measure` from it (`100%` = the editor's own 88%-of-the-pane cap, so a margin
+stays). Nothing reaches the note or the server. Browser proof: `scripts/web-e2e-width.mjs` (demo seed).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
