@@ -25,6 +25,22 @@ export interface FactorySummary {
   canReview: boolean;
 }
 
+/** An agent participant, as the participant registry lists it. */
+export interface AgentRow {
+  id: string;
+  name: string;
+  color: string;
+}
+
+/** A connected source the caller may see (owners/admins only; members get none). */
+export interface SourceSummary {
+  id: string;
+  name: string;
+  lastRunAt: string | null;
+  lastRunStatus: string | null;
+  enabled: boolean;
+}
+
 export interface NoteListItem {
   docId: string;
   relPath: string;

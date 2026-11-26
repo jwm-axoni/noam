@@ -26,6 +26,7 @@ import { auth } from "../../src/auth/auth.js";
 import { seedMember, seedVault, seedVaultGrant } from "../../tests/helpers/seed.js";
 import { appendUpdate } from "../../src/yjs/persistence.js";
 import { backfillIndex } from "../../src/index/indexer.js";
+import { sweepOrg } from "../../src/governance/sweep.js";
 import { writeHomeSettings, type HomeIcon, type LinkGroup } from "../../src/portal/settings.js";
 
 import { buildTeam, demoConfig, pMapLimit, type TeamMember } from "./config.js";
@@ -39,6 +40,7 @@ import {
   titleFromRelPath,
   type PlannedNote,
 } from "./content.js";
+import { seedShowcase } from "./showcase.js";
 
 const RESET = process.argv.includes("--reset") || process.env.DEMO_RESET === "1";
 /** --quick: seed a tiny 10-note / 2-folder vault for fast iteration. */
@@ -267,6 +269,25 @@ async function main(): Promise<void> {
     if (++done % 500 === 0) console.log(`   … ${done}/${allNotes.length}`);
   });
 
+  // The bulk notes were all written just now, so What's new would show only
+  // them. Spread them over the past two months so recent real work leads.
+  await pool.query(
+    `UPDATE notes SET created_at = now() - (7 + random() * 60) * interval '1 day' WHERE vault_id = $1`,
+    [vaultId],
+  );
+
+  // --- the showcase: typed notes, teams, approvals, factories, agents,
+  // sources and the owner's My notes, so every web screen has data -------
+  console.log(`🧩  Adding the showcase (teams, types, factories, agents, sources)…`);
+  const showcase = await seedShowcase({
+    orgId,
+    vaultId,
+    ownerId,
+    userIds: userIdByIndex,
+    names: team.map((m) => m.name),
+  });
+  for (const [p, id] of showcase.docIdByPath) docIdByPath.set(p, id);
+
   // --- the Home page (banner, link tiles, announcement) --------------------
   // Without an org_home row the web Home is only the feed, so the demo gets
   // the portal the web was designed around: tiles open each area's index page.
@@ -276,6 +297,11 @@ async function main(): Promise<void> {
   // --- build search + graph index over everything -------------------------
   console.log(`\n🔎  Indexing (search + wikilink graph)…`);
   await backfillIndex();
+
+  // The showcase backdated edits and approvals; a sweep turns them into the
+  // overdue / stale / due states the Needs review inbox shows.
+  console.log(`🧹  Sweeping freshness…`);
+  await sweepOrg(orgId);
 
   const secs = ((Date.now() - t0) / 1000).toFixed(1);
   console.log(`\n✅  Done in ${secs}s — ${allNotes.length} notes, ${folderPaths.length} folders.\n`);
@@ -295,8 +321,27 @@ function demoHome(vaultId: string, docIdByPath: Map<string, string>) {
     .map((p) => p.slice(0, p.indexOf("/")))
     .sort((a, b) => a.localeCompare(b));
   const groups: LinkGroup[] = [];
-  const start = [link("Vault index", "_Vault Index.md", "hand", 0)].filter((l) => l !== null);
+  const start = [
+    link("Your first week", "HR/Onboarding/Your first week.md", "hand", 0),
+    link("Vault index", "_Vault Index.md", "book", 1),
+  ].filter((l) => l !== null);
   if (start.length) groups.push({ title: "Getting started", links: start });
+  // The showcase's own pages (scripts/demo/showcase.ts), when present.
+  const showcaseGroups: Array<[string, Array<[string, string, HomeIcon, number]>]> = [
+    ["Policies", [
+      ["Expenses", "HR/Policies/Expense reimbursement.md", "card", 4],
+      ["Remote work", "HR/Policies/Remote work.md", "map", 2],
+      ["Parental leave", "HR/Policies/Parental leave.md", "heart", 3],
+    ]],
+    ["Tools & IT", [
+      ["Get a laptop", "IT/Get a laptop.md", "laptop", 4],
+      ["VPN & Wi-Fi", "IT/VPN setup on a new laptop.md", "wifi", 5],
+    ]],
+  ];
+  for (const [title, rows] of showcaseGroups) {
+    const links = rows.map(([l, p, i, c]) => link(l, p, i, c)).filter((l) => l !== null);
+    if (links.length) groups.push({ title, links });
+  }
   const areaLinks = areas
     .map((a, i) => link(a.slice(0, 80), `${a}/_Index.md`, AREA_ICONS[i % AREA_ICONS.length], i + 1))
     .filter((l) => l !== null);
