@@ -67,6 +67,8 @@ interface Planned {
   approvedBody?: string;
   /** Backdate the note's creation and last edit (fractions of a day are fine). */
   editedDaysAgo?: number;
+  /** Extra flat frontmatter after `type`/`owner` (the table and board views read these). */
+  props?: Record<string, string>;
   /**
    * A page cover: a built-in `preset:<id>` or one of `COVER_IMAGES` by key,
    * stored in the frontmatter the web, desktop and public page all read.
@@ -193,6 +195,8 @@ const PLAN: Planned[] = [
     author: 4,
     body: "Goal: a faster, simpler marketing site by the end of the quarter. Owner: design. Status: in progress.\n",
     editedDaysAgo: 2,
+    approve: { daysAgo: 1, by: 1 },
+    props: { status: "In progress", due: dueIn(24) },
     cover: { image: "confetti" },
   },
   {
@@ -201,6 +205,7 @@ const PLAN: Planned[] = [
     author: 6,
     body: "Move reporting to the new warehouse in three waves. Wave one is done; wave two starts next sprint.\n",
     editedDaysAgo: 5,
+    props: { status: "In progress", due: dueIn(45) },
     cover: { image: "harbor" },
   },
   {
@@ -209,6 +214,58 @@ const PLAN: Planned[] = [
     author: 7,
     body: "Closed beta with 200 customers. Crash rate under 0.5% before we widen it.\n",
     editedDaysAgo: 12,
+    props: { status: "Blocked", due: dueIn(10) },
+  },
+  {
+    path: "Engineering/Projects/Single sign-on for all apps.md",
+    type: "project",
+    author: 5,
+    body: "Every internal tool signs in through the company identity provider. Twelve apps left, four of them need a vendor upgrade first.\n",
+    // Approved long ago and never touched since: past the 90-day review.
+    editedDaysAgo: 120,
+    approve: { daysAgo: 118, by: 1 },
+    props: { status: "In progress", due: dueIn(17) },
+  },
+  {
+    path: "Engineering/Projects/Wiki migration.md",
+    type: "project",
+    author: 0,
+    body: "Move the old wiki's pages here, team by team, and retire the old space once each team signs off.\n",
+    editedDaysAgo: 0.3,
+    props: { status: "In progress", due: dueIn(60) },
+  },
+  {
+    path: "Engineering/Projects/New hire laptop kit.md",
+    type: "project",
+    author: 8,
+    body: "One standard laptop image, shipped before day one, with the accounts already set up.\n",
+    editedDaysAgo: 6,
+    props: { status: "Planned", due: dueIn(35) },
+  },
+  {
+    path: "Engineering/Projects/Expense tool rollout.md",
+    type: "project",
+    author: 2,
+    body: "Replace spreadsheets with the new expense tool for every team, finance first.\n",
+    editedDaysAgo: 14,
+    props: { status: "Planned", due: dueIn(70) },
+  },
+  {
+    path: "Engineering/Projects/Help center rewrite.md",
+    type: "project",
+    author: 3,
+    body: "Rewrote the top 40 help articles in plain words and retired 60 that nobody read.\n",
+    editedDaysAgo: 16,
+    props: { status: "Done", due: dueIn(-12) },
+  },
+  {
+    path: "Engineering/Projects/Benefits portal refresh.md",
+    type: "project",
+    author: 2,
+    body: "A single page for every benefit, with the enrolment deadline at the top.\n",
+    editedDaysAgo: 8,
+    approve: { daysAgo: 6, by: 2 },
+    props: { status: "Done", due: dueIn(-6) },
   },
   {
     path: "Engineering/Decisions/Use Postgres for search.md",
@@ -286,8 +343,18 @@ const PRIVATE_NOTES: Array<{ name: string; body: string }> = [
   { name: "Objection notes", body: "Price, timing and the incumbent. Answers for each.\n" },
 ];
 
-function frontmatter(type: string, owner: string, cover?: { value: string; y?: number }): string {
-  const lines = [`type: ${type}`, `owner: ${owner}`];
+/** A calendar day `days` from today (negative = past), as the desktop's date property writes it. */
+function dueIn(days: number): string {
+  return new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
+}
+
+function frontmatter(
+  type: string,
+  owner: string,
+  props: Record<string, string> = {},
+  cover?: { value: string; y?: number },
+): string {
+  const lines = [`type: ${type}`, `owner: ${owner}`, ...Object.entries(props).map(([k, v]) => `${k}: ${v}`)];
   if (cover) {
     // The same keys and quoting the web's cover picker writes.
     lines.push("noam_presentation_version: 1", `noam_cover: ${JSON.stringify(cover.value)}`);
@@ -469,7 +536,7 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
        VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8, $6)`,
       [docId, vaultId, fid, titleOf(n.path), n.path, who(n.author), created, edited],
     );
-    const head = frontmatter(n.type, nameOf(n.author), coverOf(n));
+    const head = frontmatter(n.type, nameOf(n.author), n.props, coverOf(n));
     const live = head + n.body;
     await writeBody(docId, live);
     liveByPath.set(n.path, live);
