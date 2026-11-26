@@ -200,10 +200,10 @@ try {
   await page.waitForFunction(() => document.querySelector(".web-features-preview-sub")?.textContent?.includes("Sales"), null, { timeout: 10000 });
   const pv = await previewPane.innerText();
   check("preview names her group and preset", pv.includes("Sales · Simple"), pv);
-  check("…lists what her app leaves out and why", /Not in Lena's app[\s\S]*Factories section\s+Simple/.test(pv), pv);
+  check("…lists what her app leaves out and why", /Not in Lena's app[\s\S]*Automations section\s+Simple/.test(pv), pv);
   const sections = () => previewPane.locator(".web-features-mini-section").evaluateAll((els) => els.map((e) => e.textContent));
   const s1 = await sections();
-  check("…and her sidebar keeps My notes but not Factories", s1.includes("My notes") && !s1.includes("Factories"), JSON.stringify(s1));
+  check("…and her sidebar keeps My notes but not Automations", s1.includes("My notes") && !s1.includes("Automations"), JSON.stringify(s1));
   await page.screenshot({ path: join(SHOTS, "features-desktop.png") });
 
   // Advanced: Personal space for admins only, shown in the preview.

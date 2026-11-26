@@ -196,7 +196,7 @@ try {
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
 
   // ── Opening the factory ───────────────────────────────────────────────────
-  const head = page.locator(".web-sec-head", { hasText: "Factories" });
+  const head = page.locator(".web-sec-head", { hasText: "Automations" });
   await head.waitFor({ timeout: 15000 });
   if ((await head.getAttribute("aria-expanded")) !== "true") await head.click();
   await page.locator(".web-sections .web-side-nav-row", { hasText: "Policy draft" }).click();

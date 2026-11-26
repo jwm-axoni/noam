@@ -112,7 +112,7 @@ async function body(c: Context): Promise<Record<string, unknown>> {
 
 async function requireManager(userId: string, f: FactoryRow) {
   if (!(await isManager(userId, f.organization_id))) {
-    throw new FactoryError(403, "not_manager", "Only a workspace owner or admin can manage factories");
+    throw new FactoryError(403, "not_manager", "Only a workspace owner or admin can manage automations");
   }
 }
 
@@ -126,7 +126,7 @@ async function requireFactoryOwner(userId: string, f: FactoryRow) {
     throw new FactoryError(
       403,
       "not_factory_owner",
-      "Only the factory's owner can change its recipe, because the factory reads with the owner's access",
+      "Only the automation's owner can change its recipe, because the automation reads with the owner's access",
     );
   }
 }
@@ -177,7 +177,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       const org = rows[0]?.organization_id;
       if (!org || !(await orgRole(org, s.userId))) throw new FactoryError(404, "not_found", "Unknown workspace");
       if (!(await isManager(s.userId, org))) {
-        throw new FactoryError(403, "not_manager", "Only a workspace owner or admin can create factories");
+        throw new FactoryError(403, "not_manager", "Only a workspace owner or admin can create automations");
       }
       // The factory reads as its owner, so the owner is always the person who
       // creates it: naming someone else would borrow their access.
@@ -185,7 +185,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
         throw new FactoryError(
           400,
           "invalid_owner",
-          "A factory is owned by the person who creates it (ownerUserId must be you or left out)",
+          "An automation is owned by the person who creates it (ownerUserId must be you or left out)",
         );
       }
       const ownerUserId = s.userId;
@@ -328,7 +328,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       const f = await requireFactory(param(c, "id"));
       if (!(await canSubmit(s.userId, f))) {
         await requireViewer(s.userId, f);
-        throw new FactoryError(403, "not_submitter", "You need read access to this factory's output folder to submit");
+        throw new FactoryError(403, "not_submitter", "You need read access to this automation's output folder to submit");
       }
       const b = await body(c);
       const via = b.via === undefined ? "api" : b.via;
@@ -427,7 +427,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       const f = await requireFactory(param(c, "id"));
       await requireViewer(s.userId, f);
       if (!(await isReviewer(s.userId, f))) {
-        throw new FactoryError(403, "not_reviewer", "Only the factory owner or a workspace owner/admin can do this");
+        throw new FactoryError(403, "not_reviewer", "Only the automation owner or a workspace owner/admin can do this");
       }
       return c.json({ cases: await listEvalCases(f.id, s.userId) });
     }),
@@ -453,7 +453,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
 
   async function requireTriggerManager(userId: string, f: FactoryRow) {
     if (!(await isReviewer(userId, f))) {
-      throw new FactoryError(403, "not_trigger_manager", "Only the factory owner or a workspace owner/admin can manage triggers");
+      throw new FactoryError(403, "not_trigger_manager", "Only the automation owner or a workspace owner/admin can manage triggers");
     }
   }
 
@@ -474,7 +474,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       await requireTriggerManager(s.userId, f);
       // A trigger submits AS its creator, so the creator must be able to submit.
       if (!(await canSubmit(s.userId, f))) {
-        throw new FactoryError(403, "not_submitter", "You need read access to this factory's output folder");
+        throw new FactoryError(403, "not_submitter", "You need read access to this automation's output folder");
       }
       const b = await body(c);
       const t = await createTrigger({ factory: f, kind: b.kind, config: b.config, enabled: b.enabled, userId: s.userId });

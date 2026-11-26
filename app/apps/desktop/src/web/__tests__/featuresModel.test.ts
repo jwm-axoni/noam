@@ -143,7 +143,7 @@ describe("preview as", () => {
     presets: [{ id: "simple", name: "Simple", via: "group", groupIds: ["g-sales"] }],
     features: [
       { id: "markdown_source_view", label: "Markdown source view", enabled: false, reason: { source: "preset", presets: [{ id: "simple", name: "Simple" }] } },
-      { id: "factories_section", label: "Factories section", enabled: false, reason: { source: "audience", audience: "groups", groupIds: ["g-eng"] } },
+      { id: "factories_section", label: "Automations section", enabled: false, reason: { source: "audience", audience: "groups", groupIds: ["g-eng"] } },
       { id: "public_links", label: "Public links", enabled: false, reason: { source: "audience", audience: "admins_only", groupIds: [] } },
       { id: "personal_space", label: "Personal space", enabled: true, reason: { source: "preset", presets: [] } },
     ],
@@ -153,7 +153,7 @@ describe("preview as", () => {
     expect(previewSections(r).sections).toEqual(["My notes", "Teams"]);
     expect(missingRows(r, groups)).toEqual([
       { label: "Markdown source view", why: "Simple" },
-      { label: "Factories section", why: "Engineering" },
+      { label: "Automations section", why: "Engineering" },
       { label: "Public links", why: "Admins only" },
     ]);
     expect(previewSubtitle(r, groups)).toBe("Sales · Simple");
