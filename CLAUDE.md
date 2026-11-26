@@ -345,7 +345,7 @@ A Home nobody has set up still shows a welcome banner (with "Set up Home" for ow
 demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
 five teams with folder grants (one view-only), four identity-provider departments (one steward, a SCIM token, a pending invitation, sign-ins spread over weeks), backdated edits and approvals plus a governance policy
-and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the owner's My notes, an egress allowlist of made-up model and tool
+and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the Sales knowledge base (`scripts/demo/kbShowcase.ts`), the owner's My notes, an egress allowlist of made-up model and tool
 names narrowed in the HR and Legal managed spaces, two service identities with a token each (plaintext
 thrown away) and a few refused egress-log rows, so
 every web screen has data on the preview. Bulk notes are spread over the past two months so What's
@@ -632,6 +632,19 @@ width, and Your settings › Appearance › Page width sets the same choice. One
 (`web/pageWidth.ts`, `localStorage["noam.web.pageWidth"]`, `usePageWidth` over `useSyncExternalStore`);
 `LiveNote` sets `--editor-measure` from it (`100%` = the editor's own 88%-of-the-pane cap, so a margin
 stays). Nothing reaches the note or the server. Browser proof: `scripts/web-e2e-width.mjs` (demo seed).
+**Knowledge base page** (picked mockups + option A "Published / Draft", parity list in `docs/design/kb-page/`,
+`KnowledgeBase.tsx`): a note inside a knowledge base reads `GET /api/notes/:docId/kb`. A published-only
+reader gets the approved text in a read-only view and one "Verified" mark by the author; no switch, no
+buttons. People who read the live draft land on the Draft side of a Published / Draft switch (the change
+count on it), with a Draft / In review / Verified byline, a step strip, Submit for review, and for a
+reviewer Send back and Verify and publish (the approvals POST, from the Draft side only, signed with the sha256 of the editor text).
+The Draft side is the live editor with inline change marks (`lib/editor/changeMarks.ts`, a CM6 field:
+added words underlined, removed ones struck, initials at each change); "View changes" opens Changes since
+published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's KNOWLEDGE BASE section is the space's tree
+(`…/knowledge-base/:folderId/tree`), and on a page opened from elsewhere it stays the page's own knowledge
+base. On this page follows the scroll on both sides. A published-only page never redirects to Home while
+its answer loads. Every decision is in the pure `kbModel.ts`. Browser proof: `scripts/web-e2e-kb.mjs` (demo
+seed; it WIPES its scratch db unless `WEB_E2E_SKIP_SEED=1`, and submits and publishes the showcase page).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
@@ -1530,7 +1543,9 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `GET /api/notes/:docId/kb` (access, status draft | in_review | verified, author, published text, and for
   live readers the review request and `changes`: the published text against the draft word by word, each
   change credited to the saver of the first `note_versions` row since the approval that carried it, the
-  newest edits to `last_edited_by`, `knowledge/changes.ts`), `POST /api/notes/:docId/kb/review { action:
+  newest edits to `last_edited_by`, `knowledge/changes.ts`; a word replaced and later put back is no change,
+  and ONE change is the `joinsChanges` rule, edits by one person at most two words apart on one line, which
+  the web's `kbModel.ts` mirrors for its marks and cards), `POST /api/notes/:docId/kb/review { action:
   submit | send_back }` (`knowledge/review.ts`, no governance policy needed; "Verify and publish" is the
   existing approvals POST) and `POST /api/orgs/:orgId/kb-status { docIds }` (≤ 500). The sync-token mint
   answers a published-only page with 403 `published_only`. MCP: `list_knowledge_base`, `submit_for_review`.
