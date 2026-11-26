@@ -189,7 +189,7 @@ export async function resolveParentFolder(
   if (folderId != null) {
     const folder = await findFolder(db, folderId);
     if (!folder) throw new TreeOpError("Unknown folder");
-    if (folder.vault_id !== vaultId) throw new TreeOpError("Folder is in a different workspace");
+    if (folder.vault_id !== vaultId) throw new TreeOpError("Folder is in a different vault");
     if (!samePath(folder.path, dir)) {
       throw new TreeOpError(
         `"${relPath}" is not inside folder "${folder.path}" — use relPath "${folder.path}/${basename(relPath)}" or the folder whose path is "${dir}"`,
@@ -219,7 +219,7 @@ export async function resolveFolderParent(
   if (parentId != null) {
     const parent = await findFolder(db, parentId);
     if (!parent) throw new TreeOpError("Unknown parent folder");
-    if (parent.vault_id !== vaultId) throw new TreeOpError("Parent folder is in a different workspace");
+    if (parent.vault_id !== vaultId) throw new TreeOpError("Parent folder is in a different vault");
     if (!samePath(parent.path, dir)) {
       throw new TreeOpError(`Folder path "${path}" is not inside its parent "${parent.path}"`);
     }
@@ -363,7 +363,7 @@ export async function planFolderMove(
     // another, so the subtree's paths and its ACL would resolve in different
     // collections.
     if (parent.vault_id !== folder.vault_id) {
-      throw new TreeOpError("Destination folder is in a different workspace");
+      throw new TreeOpError("Destination folder is in a different vault");
     }
     return { path: `${parent.path}/${name}`, parentId: parent.id };
   }
@@ -491,7 +491,7 @@ export async function planNoteMove(
     const parent = await findFolder(db, input.folderId);
     if (!parent) throw new TreeOpError("Unknown destination folder");
     if (parent.vault_id !== note.vault_id) {
-      throw new TreeOpError("Destination folder is in a different workspace");
+      throw new TreeOpError("Destination folder is in a different vault");
     }
     return { relPath: `${parent.path}/${name}`, folderId: parent.id };
   }

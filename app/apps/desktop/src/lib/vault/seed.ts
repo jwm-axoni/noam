@@ -144,7 +144,7 @@ That's the core move behind [[Wikilinks and backlinks]]. Back to [[How Noam work
     path: "Getting Started/Working with your AI.md",
     body: `Noam exposes your workspace over **MCP**, so an assistant like **Claude** (in Claude Desktop or Cowork) can read and write these notes directly.
 
-1. Open **Workspace Settings → MCP** and create a connection token.
+1. Open **Workspace settings → MCP** and create a connection token.
 2. Add it to Claude as an MCP server.
 3. Ask Claude to search, summarise, and write notes — its edits appear here live, exactly the way a teammate's would (see [[Collaborating with your team]]).
 

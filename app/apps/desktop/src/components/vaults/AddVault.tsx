@@ -259,7 +259,7 @@ function NewVaultStep({ onBack, onDone, synced }: { onBack: () => void; onDone: 
           <ChoiceRow
             icon={<Glyph>{ICON_DEVICE}</Glyph>}
             title={`On this ${device}`}
-            detail={mobile ? `In Files under On My ${device} › Noam` : "In your Noam workspaces folder"}
+            detail={mobile ? `In Files under On My ${device} › Noam` : "In your Noam Vaults folder"}
             selected={place === "device"}
             onClick={() => setPlace("device")}
             trailing={<span className="vh-radio" aria-hidden="true" />}

@@ -66,7 +66,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     group: "options",
     label: "General",
     settings: [
-      { id: "vault-name", label: "Workspace name", description: "The name and folder of this workspace." },
+      { id: "vault-name", label: "Workspace name", description: "The name and folder of this workspace.", keywords: ["vault"] },
       { id: "vault-sync", label: "Workspace sync", description: "Turn sync on or inspect its current state." },
       { id: "freeze-root", label: "Freeze workspace root", description: "Protect items at the workspace root." },
     ],
@@ -154,12 +154,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     group: "vault",
     label: "Workspaces",
     settings: [
-      { id: "vault-list", label: "Workspaces", description: "Switch, create, and manage local and synced workspaces." },
+      { id: "vault-list", label: "Workspaces", description: "Switch, create, and manage local and synced workspaces.", keywords: ["vault"] },
       {
         id: "vault-add",
         label: "Add a workspace",
         description: "Create a workspace, open a folder from Files or iCloud Drive, or clone one from GitHub.",
-        keywords: ["new", "open", "folder", "icloud", "github", "clone", "obsidian"],
+        keywords: ["new", "open", "folder", "icloud", "github", "clone", "obsidian", "vault"],
       },
     ],
   },
@@ -169,7 +169,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     label: "Import / Export",
     settings: [
       { id: "import-files", label: "Import files", description: "Import Markdown and supported files into this workspace." },
-      { id: "export-vault", label: "Export workspace", description: "Copy the entire workspace to another folder." },
+      { id: "export-vault", label: "Export workspace", description: "Copy the entire workspace to another folder.", keywords: ["vault"] },
     ],
   },
   {
