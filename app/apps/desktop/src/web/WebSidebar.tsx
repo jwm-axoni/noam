@@ -249,9 +249,12 @@ export function SidebarSections({
   starred = null,
   space = null,
   top = null,
+  knowledgeBase = null,
 }: {
   /** Page links drawn first in the top band (Home). */
   top?: ReactNode;
+  /** The space's KNOWLEDGE BASE page tree, the first band under the page links. */
+  knowledgeBase?: ReactNode;
   /** The picked space (B1 + A2): the company drops Teams, a team or My notes keeps only what it can scope. */
   space?: Space | null;
   data: SidebarData;
@@ -376,7 +379,7 @@ export function SidebarSections({
   // Tolaria's split: the page rows sit together at the top, and every group below
   // gets its own band with a rule between them.
   const topRows: ReactNode[] = [];
-  const bands: ReactNode[] = [];
+  const bands: ReactNode[] = knowledgeBase ? [<Fragment key="kb">{knowledgeBase}</Fragment>] : [];
   for (const s of order) {
     if (!has[s]) continue;
     if (s === "inbox") {

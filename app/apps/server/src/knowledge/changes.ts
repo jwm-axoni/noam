@@ -120,6 +120,50 @@ export function attributeChanges(published: string, snapshots: readonly Snapshot
     current = out;
   }
 
+  // A published word someone replaced and a later save put back is not a
+  // change: it came back as an addition (`origin: null`) while the original
+  // still counts as removed. Re-anchor such words to the published word the
+  // final text lines up with, when no kept word holds that place already.
+  // A word is only re-anchored INSIDE the gap between the kept words around it
+  // (its published place after every kept word before it and before every kept
+  // word after it), so a section cut in one save and pasted elsewhere in a
+  // later save stays the move it was and never pulls untouched words out of
+  // order.
+  if (snapshots.length > 1) {
+    const kept = new Set(current.map((c) => c.origin).filter((o): o is number => o !== null));
+    // Highest kept origin before each position, lowest kept origin after it.
+    const before = new Array<number>(current.length);
+    const after = new Array<number>(current.length);
+    let hi = -1;
+    for (let i = 0; i < current.length; i++) {
+      before[i] = hi;
+      const o = current[i].origin;
+      if (o !== null && o > hi) hi = o;
+    }
+    let lo = base.length;
+    for (let i = current.length - 1; i >= 0; i--) {
+      after[i] = lo;
+      const o = current[i].origin;
+      if (o !== null && o < lo) lo = o;
+    }
+    const steps = diffTokens(
+      base,
+      current.map((c) => c.tok),
+    );
+    let lastAnchored = -1;
+    for (const st of steps) {
+      if (st.t !== "=") continue;
+      const c = current[st.b];
+      // Only a real word that a save removed: whitespace lines up everywhere.
+      if (c.origin !== null || kept.has(st.a) || !removedBy.has(st.a) || !/\S/.test(c.tok)) continue;
+      if (st.a <= Math.max(before[st.b], lastAnchored) || st.a >= after[st.b]) continue;
+      current[st.b] = { tok: c.tok, origin: st.a, by: null, at: null };
+      kept.add(st.a);
+      removedBy.delete(st.a);
+      lastAnchored = st.a;
+    }
+  }
+
   // Read the result off: published words kept are "=", those not kept are "-"
   // (credited to who removed them), everything else is "+".
   const ops: ChangeOp[] = [];
@@ -157,19 +201,39 @@ function sameBy(a: Person | null, b: Person | null): boolean {
   return (a?.id ?? null) === (b?.id ?? null);
 }
 
-/** How many separate changes a reviewer sees: runs of +/- between kept text. */
+/**
+ * Does kept text between two edits leave them ONE change? Only when it is at
+ * most two words on the same line ("2 working days" -> "1 working day" is one
+ * change, not two). A line break always splits. The web's `kbModel.ts
+ * joinsChanges` is the same rule: the switch's count, the avatars and the
+ * "Changes since published" cards must agree.
+ */
+export function joinsChanges(kept: string): boolean {
+  if (kept.length === 0) return true;
+  if (kept.includes("\n") || kept.length > 24) return false;
+  return kept.trim().split(/\s+/).filter(Boolean).length <= 2;
+}
+
+/** How many separate changes a reviewer sees: one person's edits, split by more than `joinsChanges` keeps. */
 export function countChanges(ops: readonly ChangeOp[]): number {
+  // Kept text the joinsChanges rule allows, and edits that are only
+  // whitespace, sit inside a change without splitting it and never start one.
+  // The web's kbModel.ts changeGroups walks the ops the same way.
   let n = 0;
-  let inChange = false;
+  let open: { by: Person | null } | null = null;
+  let kept = "";
   for (const op of ops) {
-    if (op.t === "=") {
-      // Whitespace alone between two edits does not split them.
-      if (inChange && /^\s*$/.test(op.text) && op.text.length > 0) continue;
-      inChange = false;
-    } else if (!inChange) {
-      n++;
-      inChange = true;
+    if (op.t === "=" || !/\S/.test(op.text)) {
+      if (open) {
+        kept += op.text;
+        if (!joinsChanges(kept)) open = null;
+      }
+      continue;
     }
+    kept = "";
+    if (open && sameBy(open.by, op.by)) continue;
+    open = { by: op.by };
+    n++;
   }
   return n;
 }
