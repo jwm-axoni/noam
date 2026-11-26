@@ -1513,8 +1513,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   deleted) → `{ restricted:true, vaultId }` with no title. A featured page resolves the same way
   (`portal/featured.ts`); a readable one adds `team`, `owner { id, name, color }`, `excerpt` and `cover` (its
   `noam_cover`, `render/presentation.ts noteCover`), read from the APPROVED text when it has an approval, and
-  `verified` while the live text is that approval; under `ai_stale_mode: hidden` a stale one keeps its card
-  but loses excerpt and cover. News comes back newest first with `group { id, name }`, the resolved `target`
+  `verified` while the live text is that approval; a page the AI reads refuse as `stale_hidden` (`AiGovernance.isHidden`: stale under
+  `ai_stale_mode: hidden`, or overdue in a knowledge base that hides overdue pages) keeps its card but loses excerpt and cover. News comes back newest first with `group { id, name }`, the resolved `target`
   and `postedBy`. **MCP** (`portal/mcp.ts`): `read_home`, `feature_page`, `unfeature_page`, `post_news`,
   `edit_news`, `remove_news` make the panel's changes one item at a time through the same validation and
   lock. Reading is any member's token; writing is a person's own token/OAuth whose role is owner/admin or an

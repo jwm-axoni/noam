@@ -92,7 +92,9 @@ export async function resolveFeatured(
     const verified = !!r?.approval_revision && live !== null && revisionOf(live) === r.approval_revision;
     const stale = gov?.isStale(f.docId) ?? false;
     let text: string | null;
-    if (stale && gov?.mode === "hidden") text = null;
+    // `isHidden` is the AI reads' refusal (`stale_hidden`): a stale page under `hidden`, or an
+    // overdue page whose knowledge base hides overdue pages. Its card stays, its text does not.
+    if (gov?.isHidden(f.docId)) text = null;
     else if (stale && gov?.mode === "approved_text_flag") text = approved;
     else text = approved ?? live;
     return {

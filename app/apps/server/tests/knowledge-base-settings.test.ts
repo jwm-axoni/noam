@@ -486,10 +486,23 @@ describe("knowledge base settings", () => {
     expect(readable.isError, readable.text).toBe(false);
     expect(readable.data.freshness.state).toBe("overdue");
 
+    // Featured on Home: its excerpt follows the same rule (read_home is another read path).
+    rec.docWriter.store.set(f.page, "Pricing\n\nList prices for every plan.\n");
+    const adminToken = (await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "a")).token;
+    expect((await call(adminToken, "feature_page", { docId: f.page })).isError).toBe(false);
+    const homeBefore = await call(token, "read_home", {});
+    expect(homeBefore.data.featured[0].excerpt).toMatch(/List prices/);
+
     await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { overdueMode: "hide" });
     const hidden = await call(token, "read_note", { docId: f.page });
     expect(hidden.isError).toBe(true);
     expect(hidden.data.code).toBe("stale_hidden");
+    const homeAfter = await call(token, "read_home", {});
+    expect(homeAfter.isError, homeAfter.text).toBe(false);
+    expect(homeAfter.data.featured[0]).toMatchObject({ docId: f.page, excerpt: null });
+    expect(JSON.stringify(homeAfter.data)).not.toMatch(/List prices/);
+    const webHome = await req(f.teammate, "GET", `/orgs/${f.org}/home`);
+    expect(webHome.body.featured[0]).toMatchObject({ docId: f.page, excerpt: null, cover: null });
     // Pages that are not overdue, and pages outside, are untouched.
     expect((await call(token, "read_note", { docId: f.outside })).isError).toBe(false);
     // Sending it for review doesn't bring it back before anyone verifies it.
