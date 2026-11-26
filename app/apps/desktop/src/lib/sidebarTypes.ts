@@ -131,7 +131,10 @@ export interface TeamHome {
     /** The teams it sits inside, the top first. */
     chain: { groupId: string; name: string; isSpace: boolean }[];
     lead: { name: string; color: string | null } | null;
+    /** The teams right under it that are the reader's own spaces. */
     children: { groupId: string; name: string; isSpace: boolean }[];
+    /** How many teams right under it are not the reader's spaces (never named). */
+    hiddenTeams?: number;
     teamCount: number;
     people: { count: number; sample: { name: string; color: string | null }[] };
   };

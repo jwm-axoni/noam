@@ -172,13 +172,14 @@ export function TeamHome({
             )}
           </dd>
         </div>
-        {card.teams && card.teams.length > 0 && (
+        {card.teams && (card.teams.length > 0 || card.teamsMore) && (
           <div>
             <dt>Teams</dt>
             <dd className="web-team-chips">
               {card.teams.map((t) => (
                 <Chip key={t.groupId} link={t} onOpen={onOpenTeam} />
               ))}
+              {card.teamsMore && <span className="web-team-quiet-inline">{card.teamsMore}</span>}
             </dd>
           </div>
         )}

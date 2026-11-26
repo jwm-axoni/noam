@@ -238,6 +238,16 @@ describe("team home model", () => {
     expect(card.people.text).toBe("150 across 7 teams");
   });
 
+  it("counts the teams under a roll-up the reader cannot open, never naming them", () => {
+    const base = { rollup: true, chain: [], teamCount: 3, people: { count: 20, sample: [] } };
+    const some = homeCard(home({ ...base, children: [{ groupId: "gtm", name: "GTM Ops", isSpace: true }], hiddenTeams: 2 }), () => true);
+    expect(some.teamsMore).toBe("and 2 more teams");
+    const none = homeCard(home({ ...base, children: [], hiddenTeams: 1 }), () => true);
+    expect(none.teams).toEqual([]);
+    expect(none.teamsMore).toBe("1 team");
+    expect(homeCard(home({ ...base, children: [] }), () => true).teamsMore).toBeNull();
+  });
+
   it("lays out one team's four sections in the mockup's order", () => {
     const s = homeSections(home(), now);
     expect(s.map((x) => [x.title, x.total])).toEqual([

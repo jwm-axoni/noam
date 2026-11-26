@@ -302,6 +302,7 @@ export function createTeamSpaceRoutes(): Hono {
       ? [...(lead ? [lead] : []), ...sample.map((u) => faces.get(u)).filter((p): p is Person => !!p)].slice(0, PEOPLE_SAMPLE)
       : [];
 
+    const allChildren = tree.children.get(groupId) ?? [];
     return c.json({
       team: {
         groupId,
@@ -311,7 +312,11 @@ export function createTeamSpaceRoutes(): Hono {
         rollup,
         chain,
         lead: lead ? { name: lead.name, color: lead.color } : null,
-        children: (tree.children.get(groupId) ?? []).map((id) => ({ groupId: id, name: tree.nodes.get(id)!.name, isSpace: vis.has(id) })),
+        // Only the teams under it that are the caller's own spaces are named;
+        // the rest are a count (a member looking at the team above theirs
+        // learns how many teams sit beside theirs, never their names).
+        children: allChildren.filter((id) => vis.has(id)).map((id) => ({ groupId: id, name: tree.nodes.get(id)!.name, isSpace: true })),
+        hiddenTeams: allChildren.filter((id) => !vis.has(id)).length,
         teamCount: under.length - 1,
         people: { count: members.size, sample: shown.map((p) => ({ name: p.name, color: p.color })) },
       },

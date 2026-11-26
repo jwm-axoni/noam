@@ -45,7 +45,7 @@ export async function listTeamsTool(ctx: McpContext) {
           kind: n.kind,
           partOf: parent ? { teamId: parent.id, name: parent.name } : null,
           partOfSource: parent ? n.parentSource : null,
-          lead: lead ? { name: lead.name, ...(admin ? { userId: lead.id, email: lead.email } : {}) } : null,
+          lead: lead ? { name: lead.name, ...(admin && ctx.auth.kind === "user" ? { userId: lead.id, email: lead.email } : {}) } : null,
           leadSource: n.leadSource,
           memberCount: n.members.size,
           teamsUnder: subtree(tree, n.id).length - 1,

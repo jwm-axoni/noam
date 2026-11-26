@@ -160,6 +160,8 @@ export interface HomeCard {
   partOf: { chip: TeamLink; above: string | null } | null;
   lead: { name: string; color: string | null } | null;
   teams: TeamLink[] | null;
+  /** "and 2 more teams": teams under a roll-up the reader cannot open, never named. */
+  teamsMore: string | null;
   people: { faces: { name: string; color: string | null }[]; text: string };
 }
 
@@ -185,8 +187,15 @@ export function homeCard(home: Home, isSpace: (groupId: string) => boolean): Hom
     partOf: !team.rollup && parent ? { chip: link(parent), above: grand ? grand.name : null } : null,
     lead: team.lead,
     teams: team.rollup ? team.children.map(link) : null,
+    teamsMore: team.rollup ? moreTeams(team.hiddenTeams ?? 0, team.children.length > 0) : null,
     people: { faces: team.rollup ? [] : faces, text },
   };
+}
+
+function moreTeams(n: number, afterChips: boolean): string | null {
+  if (n <= 0) return null;
+  const noun = n === 1 ? "team" : "teams";
+  return afterChips ? `and ${n} more ${noun}` : `${n} ${noun}`;
 }
 
 /**

@@ -56,12 +56,18 @@ const MANAGER_REF_MAX = 256;
 function managerRefOf(v: unknown): string | null | undefined {
   if (v === undefined) return undefined;
   if (v === null) return null;
-  const raw = typeof v === "string" ? v : v && typeof v === "object" ? (v as Json).value : undefined;
+  if (Array.isArray(v) || (typeof v !== "string" && typeof v !== "object")) {
+    throw new ScimError(400, "manager must be an object with a value, or a string", "invalidValue");
+  }
+  if (typeof v === "object" && !("value" in (v as Json)) && Object.keys(v as Json).length > 0) {
+    throw new ScimError(400, "manager must carry a value", "invalidValue");
+  }
+  const raw = typeof v === "string" ? v : (v as Json).value;
   if (raw === undefined || raw === null) return null;
   if (typeof raw !== "string") throw new ScimError(400, "manager.value must be a string", "invalidValue");
   const s = raw.trim();
   if (!s) return null;
-  if (s.length > MANAGER_REF_MAX || /[\u0000-\u001f\u007f]/.test(s)) {
+  if (s.length > MANAGER_REF_MAX || /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(s)) {
     throw new ScimError(400, "manager.value is not a valid reference", "invalidValue");
   }
   return s;
@@ -544,6 +550,9 @@ function readUserAttrs(target: Json, out: UserPatch, op: string): void {
       out.managerRef = op === "remove" ? null : (managerRefOf(v) ?? null);
     } else if (key === `${SCIM_ENTERPRISE_USER}:manager.value`.toLowerCase()) {
       out.managerRef = op === "remove" ? null : (managerRefOf(v === undefined ? null : { value: v }) ?? null);
+    } else if (key === SCIM_ENTERPRISE_USER.toLowerCase() && op === "remove" && v === undefined) {
+      // Removing the whole extension clears the manager with it.
+      out.managerRef = null;
     } else if (key === SCIM_ENTERPRISE_USER.toLowerCase() && v && typeof v === "object") {
       const e = v as Json;
       const mk = Object.keys(e).find((x) => x.toLowerCase() === "manager");

@@ -5,13 +5,13 @@ import { pool } from "../src/db/pool.js";
 import { deriveTeamTree, directoryLead, subtree, type TeamInput } from "../src/groups/tree.js";
 import { indexDoc } from "../src/index/indexer.js";
 import { revisionOf } from "../src/mcp/doc-writer.js";
-import { createMcpToken } from "../src/mcp/tokens.js";
+import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
 import { SCIM_ENTERPRISE_USER, USERS } from "../src/scim/service.js";
 import { appendUpdate } from "../src/yjs/persistence.js";
 import { resetDb } from "./helpers/db.js";
 import { testAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
-import { sealVault, seedFolder, seedGroupShare, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+import { sealVault, seedAgentParticipant, seedFolder, seedGroupShare, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
 /**
  * Team spaces from the company directory (migration 048): managers arrive
@@ -241,6 +241,14 @@ describe("SCIM enterprise manager", () => {
     // A bad value is refused.
     expect((await patch({ op: "replace", path: `${SCIM_ENTERPRISE_USER}:manager`, value: { value: 42 } })).status).toBe(400);
     expect((await patch({ op: "replace", path: `${SCIM_ENTERPRISE_USER}:manager`, value: "a\u0000b" })).status).toBe(400);
+    expect((await patch({ op: "replace", path: `${SCIM_ENTERPRISE_USER}:manager`, value: "a\u202eb" })).status).toBe(400);
+    // A shape that names no manager is refused, never read as "clear".
+    expect((await patch({ op: "replace", path: `${SCIM_ENTERPRISE_USER}:manager`, value: ["emp-gus"] })).status).toBe(400);
+    expect((await patch({ op: "replace", path: `${SCIM_ENTERPRISE_USER}:manager`, value: { displayName: "Gus" } })).status).toBe(400);
+    // Removing the whole enterprise extension clears the manager.
+    await patch({ op: "replace", path: `${SCIM_ENTERPRISE_USER}:manager`, value: "emp-gus" });
+    expect((await patch({ op: "remove", path: SCIM_ENTERPRISE_USER })).status).toBe(200);
+    expect((await json(await scim(o.token, "GET", `${USERS}/${jordan}`)))[SCIM_ENTERPRISE_USER]).toBeUndefined();
   });
 
   it("PUT replaces the resource: no manager stated means none", async () => {
@@ -353,6 +361,9 @@ describe("GET /vaults/:vaultId/team-spaces/:groupId/home", () => {
     expect(h.sections.changed.items.map((i: any) => i.relPath)).toEqual(["Deal desk/Exception log.md"]);
     // Faces only for a team the caller is in: Sales is above Jordan, so a count.
     expect(h.team.people).toEqual({ count: 6, sample: [] });
+    // Sales Engineering is not Jordan's space: counted, never named.
+    expect(h.team.children.map((c: any) => c.name)).toEqual(["GTM Ops"]);
+    expect(h.team.hiddenTeams).toBe(1);
     const res = await call(o.users.jordan, "GET", `/api/vaults/${o.vault}/team-spaces/${o.groups["Sales Engineering"]}/home`);
     expect(res.status).toBe(404);
   });
@@ -438,6 +449,14 @@ describe("MCP list_teams and set_team_placement", () => {
     const ownerTok = (await createMcpToken({ userId: o.owner.userId, organizationId: o.org }, "o")).token;
     const all = await mcp(ownerTok, "list_teams", {});
     expect(all.data.teams).toHaveLength(4);
+    const lead = (all.data.teams as any[]).find((t) => t.name === "Deal desk").lead;
+    expect(lead).toMatchObject({ name: "Dana", email: o.users.dana.email });
+    // An agent token an admin minted reads names only.
+    const participantId = await seedAgentParticipant(o.org, "Helper", o.owner.userId);
+    const agentTok = (await createAgentToken({ organizationId: o.org, mintedBy: o.owner.userId, participantId, name: "a", scopes: [] })).token;
+    const viaAgent = await mcp(agentTok, "list_teams", {});
+    expect(viaAgent.isError).toBe(false);
+    for (const t of viaAgent.data.teams as any[]) if (t.lead) expect(Object.keys(t.lead)).toEqual(["name"]);
     const fixed = await mcp(ownerTok, "set_team_placement", {
       teamId: o.groups["Deal desk"],
       partOf: o.groups.Sales,
