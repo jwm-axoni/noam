@@ -28,3 +28,6 @@ Taken from the real built web app on the demo seed (`pnpm run seed:demo:reset`, 
 - The Archive row and the Views section.
 - Agent and source rows don't open anything yet (no agent or source page on the web).
 - Sources are listed for owners and admins only, because `GET /api/sources` is admin-only.
+- The source note reads "5m ago" (tooltip "Synced 5m ago"): the full phrase does not fit beside a name at this sidebar width.
+- Agents and sources each use one shared icon; there are no per-section "+" buttons yet.
+- The participant registry is fetched a second time for the sidebar (presence already reads it).

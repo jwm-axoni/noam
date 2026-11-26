@@ -18,6 +18,7 @@ import {
   listTitle,
   sameList,
   sourceRows,
+  syncedTitle,
   teamRows,
   toggleCollapsed,
   typeRows,
@@ -44,7 +45,16 @@ export interface SidebarData {
   prefs: Maybe<SidebarPrefs>;
 }
 
-export function useSidebarData(api: ApiClient, orgId: string | null, vaultId: string | null): SidebarData {
+/**
+ * `canListSources`: only owners/admins may list sources (the server answers
+ * anyone else 403), so the call is skipped for them instead of failing.
+ */
+export function useSidebarData(
+  api: ApiClient,
+  orgId: string | null,
+  vaultId: string | null,
+  canListSources = false,
+): SidebarData {
   const [data, setData] = useState<SidebarData & { key: string }>({ key: "", types: null, teams: null, factories: null, participants: null, sources: null, prefs: null });
   useEffect(() => {
     if (!orgId || !vaultId) return;
@@ -57,12 +67,12 @@ export function useSidebarData(api: ApiClient, orgId: string | null, vaultId: st
     api.listTeams(orgId).then((v) => set("teams", v), () => set("teams", null));
     api.listFactories(vaultId).then((v) => set("factories", v), () => set("factories", null));
     api.listParticipants(orgId).then((v) => set("participants", v.participants), () => set("participants", null));
-    api.listSources(orgId).then((v) => set("sources", v), () => set("sources", null));
+    if (canListSources) api.listSources(orgId).then((v) => set("sources", v), () => set("sources", null));
     api.getSidebarPrefs(orgId).then((v) => set("prefs", v), () => set("prefs", null));
     return () => {
       cancelled = true;
     };
-  }, [api, orgId, vaultId]);
+  }, [api, orgId, vaultId, canListSources]);
   return data;
 }
 
@@ -256,10 +266,12 @@ export function SidebarSections({
         ));
       case "sources":
         return sources!.map((s) => (
-          <div key={s.id} className="web-side-nav-row is-static">
+          <div key={s.id} className="web-side-nav-row is-static web-sec-source">
             <span className="web-sec-icon c4">{ICON.source}</span>
             <span className="web-sec-label">{s.name}</span>
-            <span className={`web-sec-note${s.failed ? " is-failed" : ""}`}>{s.note}</span>
+            <span className={`web-sec-note${s.failed ? " is-failed" : ""}`} title={syncedTitle(s.note)}>
+              {s.note}
+            </span>
           </div>
         ));
       case "types":

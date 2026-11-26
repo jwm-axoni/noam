@@ -108,18 +108,29 @@ export function agentRows(participants: readonly Participant[]) {
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
-/** Whole minutes/hours/days, the way the mockup words it: "synced 5m ago". */
+/**
+ * Whole minutes/hours/days since the last run. The mockup says "synced 5m ago"; the sidebar row is
+ * too narrow for that next to a name, so the row shows "5m ago" and the full phrase is its tooltip
+ * (`syncedTitle`).
+ */
 export function syncedLabel(source: Pick<SourceSummary, "lastRunAt" | "lastRunStatus" | "enabled">, now: number): string {
   if (!source.enabled) return "paused";
-  if (source.lastRunStatus === "failed") return "sync failed";
+  if (source.lastRunStatus === "failed") return "failed";
   const at = source.lastRunAt ? Date.parse(source.lastRunAt) : NaN;
-  if (Number.isNaN(at)) return "not synced yet";
+  if (Number.isNaN(at)) return "never synced";
   const mins = Math.max(0, Math.floor((now - at) / 60_000));
-  if (mins < 1) return "synced just now";
-  if (mins < 60) return `synced ${mins}m ago`;
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
   const hours = Math.floor(mins / 60);
-  if (hours < 24) return `synced ${hours}h ago`;
-  return `synced ${Math.floor(hours / 24)}d ago`;
+  if (hours < 24) return `${hours}h ago`;
+  return `${Math.floor(hours / 24)}d ago`;
+}
+
+/** The row's tooltip: the note in full words. */
+export function syncedTitle(note: string): string {
+  if (note === "never synced" || note === "paused") return `Not synced: ${note === "paused" ? "paused" : "never run"}`;
+  if (note === "failed") return "The last sync failed";
+  return `Synced ${note}`;
 }
 
 export function sourceRows(sources: readonly SourceSummary[], now: number) {

@@ -5390,5 +5390,17 @@ a.web-home-tile:focus-visible,
   }
 }
 
+/* Sources: the name keeps its room (up to two thirds of the row) and the
+   "synced 5m ago" note gives way first. */
+.web-sec-source .web-sec-label {
+  flex-shrink: 0;
+  max-width: 66%;
+}
+.web-sec-source .web-sec-note {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 /* Sources: a failed sync reads as a warning, not as the quiet "synced" note. */
 .web-sec-note.is-failed { color: var(--danger); }

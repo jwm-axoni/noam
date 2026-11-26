@@ -381,7 +381,7 @@ Better Auth `change-password` and keeps other sessions. Every decision is in the
 bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Teams, Factories, Agents, Sources,
 Types and Folders as groups that start collapsed and remember a click per device
 (`noam.web.sidebar.collapsed`). Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
-Sources are `GET /api/sources?orgId=` with a "synced 5m ago" note, owners/admins only (a member's 403
+Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
 leaves the section out); both rows are static for now (no page to open). The
 order and hidden sections come from `GET …/sidebar-prefs` (an order nobody saved, `updatedAt: null`,
 is the server's catalogue order, so the mockup's is drawn), Factories, Agents and Sources only while `features/me` enables

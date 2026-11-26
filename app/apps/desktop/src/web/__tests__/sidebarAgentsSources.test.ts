@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { agentRows, sourceRows, syncedLabel, visibleSections } from "../sidebarModel";
+import { agentRows, sourceRows, syncedLabel, syncedTitle, visibleSections } from "../sidebarModel";
 import type { Participant } from "../../lib/presence/participants";
 
 const ALL = ["factories_section", "agents_section", "sources_section"];
@@ -54,19 +54,19 @@ describe("syncedLabel", () => {
     enabled,
   });
   it("words the last run the way the mockup does", () => {
-    expect(syncedLabel(src("2026-11-25T11:55:00Z"), now)).toBe("synced 5m ago");
-    expect(syncedLabel(src("2026-11-25T11:59:40Z"), now)).toBe("synced just now");
-    expect(syncedLabel(src("2026-11-25T09:00:00Z"), now)).toBe("synced 3h ago");
-    expect(syncedLabel(src("2026-11-22T12:00:00Z"), now)).toBe("synced 3d ago");
+    expect(syncedLabel(src("2026-11-25T11:55:00Z"), now)).toBe("5m ago");
+    expect(syncedLabel(src("2026-11-25T11:59:40Z"), now)).toBe("just now");
+    expect(syncedLabel(src("2026-11-25T09:00:00Z"), now)).toBe("3h ago");
+    expect(syncedLabel(src("2026-11-22T12:00:00Z"), now)).toBe("3d ago");
   });
   it("says so when a source never ran, failed, or is paused", () => {
-    expect(syncedLabel(src(null, null), now)).toBe("not synced yet");
-    expect(syncedLabel(src("2026-11-25T11:55:00Z", "failed"), now)).toBe("sync failed");
+    expect(syncedLabel(src(null, null), now)).toBe("never synced");
+    expect(syncedLabel(src("2026-11-25T11:55:00Z", "failed"), now)).toBe("failed");
     expect(syncedLabel(src("2026-11-25T11:55:00Z", "succeeded", false), now)).toBe("paused");
-    expect(syncedLabel(src("not a date"), now)).toBe("not synced yet");
+    expect(syncedLabel(src("not a date"), now)).toBe("never synced");
   });
   it("never reads a clock skew as a negative age", () => {
-    expect(syncedLabel(src("2026-11-25T12:10:00Z"), now)).toBe("synced just now");
+    expect(syncedLabel(src("2026-11-25T12:10:00Z"), now)).toBe("just now");
   });
 });
 
@@ -81,8 +81,17 @@ describe("sourceRows", () => {
       now,
     );
     expect(rows).toEqual([
-      { id: "a", name: "Help center", note: "synced 5m ago", failed: false },
-      { id: "b", name: "Release notes", note: "sync failed", failed: true },
+      { id: "a", name: "Help center", note: "5m ago", failed: false },
+      { id: "b", name: "Release notes", note: "failed", failed: true },
     ]);
+  });
+});
+
+describe("syncedTitle", () => {
+  it("spells the note out for the tooltip", () => {
+    expect(syncedTitle("5m ago")).toBe("Synced 5m ago");
+    expect(syncedTitle("failed")).toBe("The last sync failed");
+    expect(syncedTitle("never synced")).toBe("Not synced: never run");
+    expect(syncedTitle("paused")).toBe("Not synced: paused");
   });
 });

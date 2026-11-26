@@ -336,7 +336,7 @@ function WebWorkspace({
   const [savedName, setSavedName] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
   const [exporting, setExporting] = useState(false);
-  const sidebarData = useSidebarData(api, orgId, openVaultId);
+  const sidebarData = useSidebarData(api, orgId, openVaultId, isVaultAdmin);
   const factoryData = useFactoryData(api, openVaultId, orgId, factoryRoute?.factoryId ?? null);
   // A factory opened with no request named shows the newest one to review.
   const factoryRows = factoryData.requests.status === "ready" ? factoryData.requests.value : null;
