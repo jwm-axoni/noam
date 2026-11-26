@@ -430,6 +430,12 @@ describe("knowledge base settings", () => {
     expect(hidden.data.code).toBe("stale_hidden");
     // Pages that are not overdue, and pages outside, are untouched.
     expect((await call(token, "read_note", { docId: f.outside })).isError).toBe(false);
+    // Sending it for review doesn't bring it back before anyone verifies it.
+    rec.docWriter.store.set(f.page, "Pricing\n");
+    const sent = await req(f.teammate, "POST", `/notes/${f.page}/kb/review`, { action: "submit" });
+    expect(sent.status, JSON.stringify(sent.body)).toBe(200);
+    expect((await fresh(f.page)).state).toBe("in_review");
+    expect((await call(token, "read_note", { docId: f.page })).data.code).toBe("stale_hidden");
   });
 
   it("MCP: the same read and write, for the same people", async () => {

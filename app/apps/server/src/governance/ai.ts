@@ -82,7 +82,11 @@ export async function kbHiddenOverdue(
     `WITH RECURSIVE chain AS (
        SELECT n.id AS doc_id, n.folder_id AS fid, 0 AS depth
          FROM notes n
-         JOIN note_freshness f ON f.doc_id = n.id AND f.org_id = $1 AND f.state IN ('overdue', 'stale')
+         -- By its reasons too: a page sent for review shows in_review but is
+         -- still overdue until someone verifies it, and must stay hidden.
+         JOIN note_freshness f ON f.doc_id = n.id AND f.org_id = $1
+          AND (f.state IN ('overdue', 'stale')
+               OR f.reasons && ARRAY['review_overdue', 'no_edit', 'approval_drift']::text[])
         WHERE ($2::text[] IS NULL OR n.id = ANY($2::text[]))
           AND ($3::text IS NULL OR n.vault_id = $3)
           AND n.folder_id IS NOT NULL
