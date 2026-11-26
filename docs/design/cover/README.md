@@ -95,6 +95,8 @@ Every element of the mockups, and whether it is built.
 | 16 | Phone: one "Cover" button, the window as a bottom sheet | Built; the sheet also holds Reposition and Remove cover |
 | 17 | The page below the banner unchanged (title, badge, properties) | Built: the `noam_*` keys stay out of Properties |
 
-Known gaps: the cover's description (`noam_cover_alt`) is read and used as the banner's accessible name, but
-the web has no field to set it yet; and the web gallery doesn't offer the desktop's four original covers
-(pages that use them still draw them).
+Known gaps: the cover's description (`noam_cover_alt`) is read and used as the banner's accessible name (and
+dropped when a different cover is chosen), but the web has no field to set it yet; the web gallery doesn't offer
+the desktop's four original covers (pages that use them still draw them); the web has no page-icon control, so
+`noam_icon` is editable only in the YAML source there; Remove keeps the `noam_presentation_version` line; and the
+web draws a `noam_cover` with no version line while the public page, like before, needs one.

@@ -322,6 +322,8 @@ try {
   await page.keyboard.press("Control+z");
   await banner.waitFor({ state: "detached", timeout: 10000 });
   await waitForText(page, week, (t) => !t.includes("noam_cover"), "Ctrl+Z takes a cover change back (Yjs undo)");
+  await page.waitForTimeout(300);
+  check("…and the Add cover window does not reopen by itself", (await picker.count()) === 0);
 
   // ── A preset on the public page ───────────────────────────────────────────────
   const minted = await page.evaluate(async (id) => {

@@ -132,11 +132,14 @@ function plan(doc: Text, patch: PresentationPatch): CoverPlan {
  * retained desktop crop source is dropped, as the desktop does on a preset.
  */
 export function planSetCover(doc: Text, value: string): CoverPlan {
+  // A description belongs to the picture it describes: a different cover drops it.
+  const same = readCover(doc)?.value === value;
   return plan(doc, {
     [PRESENTATION_KEYS.cover]: { kind: "text", value },
     [PRESENTATION_KEYS.coverSource]: null,
     [PRESENTATION_KEYS.coverX]: null,
     [PRESENTATION_KEYS.coverY]: null,
+    ...(same ? {} : { [PRESENTATION_KEYS.coverAlt]: null }),
   });
 }
 

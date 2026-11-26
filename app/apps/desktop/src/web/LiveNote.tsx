@@ -344,8 +344,9 @@ export function LiveNote({
       modeCompartment: propsCompartment.current,
       title: false,
       propertiesLayout: "expandable",
-      // The cover and icon have their own UI above the title, so their
-      // presentation keys never show as properties here.
+      // The cover has its own UI above the title. The web has no page-icon
+      // control yet, so `noam_icon` is editable only in the YAML source here;
+      // every presentation key stays out of Properties either way.
       hiddenKeys: PRESENTATION_PROPERTY_KEYS,
       onShowSource: () => showSourceRef.current?.(),
     };

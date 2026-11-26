@@ -97,6 +97,14 @@ export function PageCover({
   // A change from elsewhere (a teammate, the YAML source) ends a reposition.
   const coverKey = cover ? `${cover.value}|${cover.y}` : "";
   useEffect(() => setMoving(null), [coverKey]);
+  // The cover appearing or going (a pick, Remove, Ctrl+Z, a teammate) closes this
+  // slot's picker and clears its message: the other slot owns the page now, and a
+  // picker left open here would reopen later, anchored to a button that is gone.
+  const hasCover = cover !== null;
+  useEffect(() => {
+    setPicker(null);
+    setError(null);
+  }, [hasCover]);
   // Losing edit access closes everything that could write.
   useEffect(() => {
     if (!editable) {
@@ -161,6 +169,9 @@ export function PageCover({
   const startDrag = (e: React.PointerEvent<HTMLDivElement>) => {
     if (moving === null || e.button !== 0) return;
     e.preventDefault();
+    // preventDefault also stops the click focusing the frame; focus it so the
+    // arrow keys, Enter and Escape work right after a drag.
+    e.currentTarget.focus({ preventScroll: true });
     const start = moving;
     const startY = e.clientY;
     const over = overflow();
@@ -344,12 +355,16 @@ function CoverPicker({
   const close = useRef(onClose);
   close.current = onClose;
   const alive = useRef(true);
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    // Set here as well as in useRef: StrictMode runs cleanup then setup again.
+    alive.current = true;
+    return () => {
       alive.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
+  // Each upload or link import takes a number; a newer choice (another upload, a
+  // gallery pick, Remove) moves it on, so a slow job that finishes later is dropped.
+  const jobSeq = useRef(0);
 
   useLayoutEffect(() => {
     const place = () => {
@@ -393,16 +408,18 @@ function CoverPicker({
   }, [tab, actions]);
 
   const store = async (job: () => Promise<string>, what: string) => {
+    const seq = ++jobSeq.current;
+    const current = () => alive.current && jobSeq.current === seq;
     setBusy(what);
     setProblem(null);
     try {
       const src = await job();
-      if (!alive.current) return;
+      if (!current()) return;
       const path = storedCoverPath(src);
       if (!path) throw new Error("bad path");
       if (onChoose(path)) onClose();
     } catch (e) {
-      if (!alive.current) return;
+      if (!current()) return;
       const msg = e instanceof Error ? e.message : "";
       setProblem(
         what === "link"
@@ -412,7 +429,7 @@ function CoverPicker({
             : "Couldn't upload that image. Try again.",
       );
     } finally {
-      if (alive.current) setBusy(null);
+      if (current()) setBusy(null);
     }
   };
 
@@ -436,6 +453,8 @@ function CoverPicker({
   };
 
   const pick = (value: string) => {
+    jobSeq.current++;
+    setBusy(null);
     setProblem(null);
     onChoose(value);
   };

@@ -93,6 +93,16 @@ describe("planning cover writes", () => {
     expect(out).toBe("---\nnoam_presentation_version: 1\nnoam_cover: \"preset:ink\"\ntype: doc\n---\nx");
   });
 
+  it("a different cover drops the old picture's description; the same one keeps it", () => {
+    const src =
+      "---\nnoam_presentation_version: 1\nnoam_cover: attachments/cover-1.png\nnoam_cover_alt: Harbour at dusk\n---\nx";
+    const other = apply(src, planSetCover(textOf(src), "preset:sand"));
+    expect(other).not.toContain("noam_cover_alt");
+    expect(readCover(textOf(other))?.alt).toBeFalsy();
+    const same = apply(src, planSetCover(textOf(src), "attachments/cover-1.png"));
+    expect(same).toContain("noam_cover_alt: Harbour at dusk");
+  });
+
   it("quotes an image path when YAML needs it, and reads it back", () => {
     const path = "attachments/cover-team offsite #2.png";
     const out = apply("x", planSetCover(textOf("x"), path));
