@@ -32,7 +32,10 @@ import {
  * Every page is resolved for the TOKEN (`mcpDocPermission`, so an agent token
  * sees only its scope), and an agent may only feature or link a page it can
  * read itself. Featured excerpts quote the page, so they pass `mcpReadEgress`
- * like `read_note`.
+ * like `read_note`. News text is the agent's own words, so `post_news` and
+ * `edit_news` refuse a run tainted by a managed read (`textWriteGate`). Each
+ * edit checks only the pages and teams it adds (`checkOnlyNew`), and refuses a
+ * Home that would outgrow what the panel can save back.
  */
 
 function person(ctx: McpContext): void {

@@ -304,6 +304,27 @@ describe("Home writes after review", () => {
     expect(web.body.news.map((n: any) => n.body)).toEqual([""]);
   });
 
+  it("stops agents growing Home past what the panel can save back", async () => {
+    const f = await fixture();
+    const { token } = await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "admin");
+    const body = "\u65e5".repeat(1000);
+    let refused: Awaited<ReturnType<typeof call>> | null = null;
+    for (let i = 0; i < 40 && !refused; i++) {
+      const res = await call(token, "post_news", { title: `Post ${i}`, body });
+      if (res.isError) refused = res;
+    }
+    expect(refused?.text).toContain("home_too_large");
+    const got = await req(f.admin, "GET", `/orgs/${f.org}/home`);
+    const back = await req(f.admin, "PUT", `/orgs/${f.org}/home`, {
+      banner: { title: "Hello", body: "" },
+      linkGroups: got.body.linkGroups,
+      featured: [],
+      news: got.body.news.map((n: any) => ({ id: n.id, title: n.title, body: n.body, groupId: n.groupId, target: n.target })),
+      ifUpdatedAt: got.body.updatedAt,
+    });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+  });
+
   it("keeps MCP edits working after a stored team or page is deleted", async () => {
     const f = await fixture();
     const gid = randomUUID();
