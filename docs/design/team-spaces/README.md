@@ -42,7 +42,7 @@ team's Part of or Lead (`PUT /api/orgs/:orgId/groups/:groupId/placement`, MCP
 | Breadcrumb "Demo Co › Sales" / "Sales › GTM Ops › Deal desk" | Built; crumbs of teams that are your spaces open them |
 | Title + properties card: Part of chip "which is part of X", Lead, People faces + "and N more" | Built; faces only for a team you are in, lead, or lead above |
 | Roll-up card: Lead, Teams chips, "N across M teams" | Built |
-| Knowledge base section with shield, counts and Verified / In review badges | Built; until the knowledge base marker lands (the knowledge base page thread, `knowledge_bases`), a page counts as knowledge base when it has an approval or is in review |
+| Knowledge base section with shield, counts and Verified / In review badges | Built from the knowledge base marker (`knowledge_bases`, migration 046): the pages in the knowledge bases of the team and the teams under it, badged Verified / In review / Draft as the knowledge base page says them. A reader who gets published text only sees Verified pages and nothing about the draft; a page never verified is not there for them. Opening such a page still goes to the note view until the web knowledge base page lands |
 | Projects (owner, status), Meetings (date, people), Working pages (editor, when) | Built from frontmatter `type`, `owner`, `status`, `date`, `attendees` |
 | Roll-up: rows name their team, "What changed this week" with published / new / draft / edited | Built |
 | Sidebar: Home, Inbox, Knowledge base, then Projects / Meetings / Documents / People under the team name, "Space settings" at the foot | Deferred: the sidebar stays the picked banded sidebar (#129) scoped to the space; the knowledge base row comes from the knowledge base page thread |

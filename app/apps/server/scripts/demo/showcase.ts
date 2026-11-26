@@ -197,7 +197,7 @@ const PLAN: Planned[] = [
   // each sub-team's folder sits inside Sales, and the directory's managers say
   // who leads which (see TEAM_TREE below). Kinds feed the linked team home.
   {
-    path: "Sales/GTM Ops/Deal desk/Pricing approval rules.md",
+    path: "Sales/GTM Ops/Deal desk/Knowledge base/Pricing approval rules.md",
     type: "policy",
     author: 9,
     body: "Who signs off on a discount, by size, and how fast. Anything past 30% goes to the deal desk lead.\n",
@@ -205,7 +205,7 @@ const PLAN: Planned[] = [
     editedDaysAgo: 14,
   },
   {
-    path: "Sales/GTM Ops/Deal desk/Discount thresholds.md",
+    path: "Sales/GTM Ops/Deal desk/Knowledge base/Discount thresholds.md",
     type: "policy",
     author: 9,
     body: "The discount bands by plan and term, and when a band needs a second approver.\n",
@@ -244,7 +244,7 @@ const PLAN: Planned[] = [
     editedDaysAgo: 0.1,
   },
   {
-    path: "Sales/GTM Ops/Lead routing rules.md",
+    path: "Sales/GTM Ops/Knowledge base/Lead routing rules.md",
     type: "policy",
     author: 4,
     body: "How a new lead is routed: region first, then segment, then round robin.\n",
@@ -268,7 +268,7 @@ const PLAN: Planned[] = [
     editedDaysAgo: 4,
   },
   {
-    path: "Sales/Sales Engineering/Demo environment checklist.md",
+    path: "Sales/Sales Engineering/Knowledge base/Demo environment checklist.md",
     type: "doc",
     author: 5,
     body: "What to reset before a customer demo, and the accounts to use.\n",
@@ -709,6 +709,16 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     groupIdByTeam.set(t.team, gid);
     for (const m of t.members) await seedGroupMember(gid, who(m));
     await seedGroupShare(orgId, "folder", await ensureFolder(t.folder), gid, "edit");
+  }
+  // Each of those teams keeps its trusted pages in its own knowledge base
+  // (migration 046), which is what its home's Knowledge base section lists.
+  for (const t of TEAM_TREE) {
+    const kb = await ensureFolder(`${t.folder}/Knowledge base`);
+    await pool.query(
+      `INSERT INTO knowledge_bases (folder_id, org_id, vault_id, group_id, created_by) VALUES ($1, $2, $3, $4, $5)
+       ON CONFLICT (folder_id) DO NOTHING`,
+      [kb, orgId, vaultId, groupIdByTeam.get(t.team), ownerId],
+    );
   }
   // Who reports to whom (index → manager index): Lena and Tomás to the owner,
   // Amara (Deal desk's lead) to Lena, Priya and Kai to their team leads.

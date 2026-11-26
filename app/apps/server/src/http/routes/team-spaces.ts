@@ -2,7 +2,8 @@ import { Hono, type Context } from "hono";
 import { pool } from "../../db/pool.js";
 import { ancestors, loadTeamTree, subtree, visibleSpaces, type TeamTree } from "../../groups/tree.js";
 import { orgRole } from "../../permissions/lookup.js";
-import { listVisibleFolders } from "../../permissions/vault-docs.js";
+import { listKnowledgeBases, publishedRelPath } from "../../knowledge/base.js";
+import { listPublishedReadableDocsInVault, listVisibleFolders } from "../../permissions/vault-docs.js";
 import { hiddenNotesAmong } from "../../registry/note-kinds.js";
 import { parsePlacement, placementView, setPlacement } from "../../groups/placement.js";
 import { getSession } from "../session.js";
@@ -35,6 +36,51 @@ const PEOPLE_SAMPLE = 3;
 /** Notes a team home reads frontmatter from (the newest first). */
 const HOME_SCAN_MAX = 5000;
 const HEAD_CHARS = 8192;
+
+/**
+ * The pages of the knowledge bases of `teamIds` in one workspace, split by
+ * how the caller reads them: `live` (in their readable set: draft writers,
+ * reviewers, owners/admins) and `published` (only the approved text reaches
+ * them). Each folder belongs to its closest knowledge base, as in
+ * `knowledge/base.ts knowledgeBaseOfChain`.
+ */
+async function teamKnowledgeBasePages(
+  orgId: string,
+  vaultId: string,
+  userId: string,
+  teamIds: readonly string[],
+  readableIds: Iterable<string>,
+): Promise<{ live: Set<string>; published: Set<string> }> {
+  const readable = new Set(readableIds);
+  const live = new Set<string>();
+  const published = new Set<string>();
+  const teams = new Set(teamIds);
+  const all = (await listKnowledgeBases(orgId)).filter((k) => k.vaultId === vaultId);
+  const mine = all.filter((k) => k.groupId !== null && teams.has(k.groupId));
+  if (mine.length === 0) return { live, published };
+  const { rows } = await pool.query<{ id: string }>(
+    `WITH RECURSIVE subtree AS (
+        SELECT id FROM folders WHERE id = ANY($2::text[])
+        UNION ALL
+        SELECT f.id FROM folders f JOIN subtree s ON f.parent_id = s.id
+         WHERE NOT (f.id = ANY($3::text[]))
+     )
+     SELECT n.id FROM notes n
+      WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.folder_id IN (SELECT id FROM subtree)`,
+    [vaultId, mine.map((k) => k.folderId), all.map((k) => k.folderId)],
+  );
+  if (rows.length === 0) return { live, published };
+  let pub: Set<string> | null = null;
+  for (const { id } of rows) {
+    if (readable.has(id)) {
+      live.add(id);
+      continue;
+    }
+    pub ??= await listPublishedReadableDocsInVault(userId, vaultId);
+    if (pub.has(id)) published.add(id);
+  }
+  return { live, published };
+}
 
 /** Distinct org members across a team and everything under it. */
 function peopleIn(tree: TeamTree, ids: readonly string[]): Set<string> {
@@ -151,6 +197,13 @@ export function createTeamSpaceRoutes(): Hono {
     // The pages: the caller's readable set, minus hidden kinds, that the
     // team or a team under it reaches. Never a copy per team.
     let ids = await docsReachedByGroups(orgId, under, g.readable);
+    // The Knowledge base section is the pages in the knowledge bases of this
+    // team and the teams under it (migration 046). A reader the knowledge base
+    // caps to published text is not given those pages by the readable set, so
+    // they come from the published-readable set, and only once approved (the
+    // product rule: hidden until first verified).
+    const kb = await teamKnowledgeBasePages(orgId, g.vaultId, g.userId, under, g.readable);
+    ids = [...new Set([...ids, ...kb.live, ...kb.published])];
     if (ids.length > 0) {
       const hidden = await hiddenNotesAmong(ids, g.vaultId);
       if (hidden.size > 0) ids = ids.filter((id) => !hidden.has(id));
@@ -167,14 +220,15 @@ export function createTeamSpaceRoutes(): Hono {
           head: string | null;
           approval_revision: string | null;
           approved_at: Date | null;
+          approved_rel_path: string | null;
           live_revision: string | null;
           lifecycle: string | null;
         }>(
           `WITH base AS (
              SELECT n.id, n.rel_path, COALESCE(n.last_edited_at, n.updated_at) AS at, n.created_at,
                     n.created_by, n.last_edited_by,
-                    -- An approval is a change too: a page written long ago and
-                    -- published today belongs in this week's changes.
+                    -- Publishing is a change too: a knowledge base page written
+                    -- long ago and published today belongs in this week's changes.
                     GREATEST(COALESCE(n.last_edited_at, n.updated_at),
                              (SELECT max(a.approved_at) FROM note_approvals a WHERE a.doc_id = n.id)) AS changed_at
                FROM notes n
@@ -185,7 +239,7 @@ export function createTeamSpaceRoutes(): Hono {
            SELECT b.id, b.rel_path, b.at, b.changed_at, b.created_at,
                   cu.name AS owner_name, eu.name AS editor_name,
                   left(ni.content, ${HEAD_CHARS}) AS head,
-                  ap.revision AS approval_revision, ap.approved_at,
+                  ap.revision AS approval_revision, ap.approved_at, ap.rel_path AS approved_rel_path,
                   ks.source_revision AS live_revision,
                   lc.state AS lifecycle
              FROM base b
@@ -195,7 +249,7 @@ export function createTeamSpaceRoutes(): Hono {
              LEFT JOIN note_knowledge_state ks ON ks.doc_id = b.id
              LEFT JOIN note_lifecycle lc ON lc.doc_id = b.id
              LEFT JOIN LATERAL (
-               SELECT a.revision, a.approved_at FROM note_approvals a WHERE a.doc_id = b.id ORDER BY a.id DESC LIMIT 1
+               SELECT a.revision, a.approved_at, a.rel_path FROM note_approvals a WHERE a.doc_id = b.id ORDER BY a.id DESC LIMIT 1
              ) ap ON true
             ORDER BY b.at DESC, b.id DESC`,
           [g.vaultId, ids],
@@ -203,29 +257,47 @@ export function createTeamSpaceRoutes(): Hono {
       : { rows: [] };
 
     type Row = (typeof rows)[number] & { props: Record<string, string[]>; type: string | null; kb: "verified" | "in_review" | "draft" | null };
-    const all: Row[] = rows.map((r) => {
+    const all: Row[] = [];
+    for (const r of rows) {
+      const live = r.live_revision ?? null;
+      if (kb.published.has(r.id)) {
+        // Published text only: the approved name and time, nothing about
+        // the draft (no editor, no frontmatter, no review state). A page
+        // never approved does not exist for this reader.
+        if (!r.approval_revision || !r.approved_at) continue;
+        const at = r.approved_at;
+        all.push({
+          ...r,
+          rel_path: publishedRelPath(r.rel_path, r.approved_rel_path),
+          at,
+          changed_at: at,
+          owner_name: null,
+          editor_name: null,
+          head: null,
+          lifecycle: null,
+          props: {},
+          type: null,
+          kb: "verified",
+        });
+        continue;
+      }
       const props = r.head === null ? {} : listProperties(r.head);
       const type = first(props, "type")?.toLowerCase() ?? null;
-      // Until the knowledge base marker lands, a page is in the team's
-      // knowledge base when it has been through verification: approved
-      // once, or sent for review.
-      const live = r.live_revision ?? null;
-      const approval = approvalState(r.approval_revision, live);
-      const kb =
-        r.lifecycle === "obsolete"
-          ? null
-          : approval === "approved"
+      // A page in a knowledge base reads as the knowledge base page does
+      // (the kb-status words): In review, else Verified while the live text
+      // is the approved text, else Draft.
+      const status = kb.live.has(r.id)
+        ? r.lifecycle === "in_review"
+          ? "in_review"
+          : approvalState(r.approval_revision, live) === "approved"
             ? "verified"
-            : r.lifecycle === "in_review"
-              ? "in_review"
-              : r.approval_revision
-                ? "draft"
-                : null;
-      return { ...r, props, type, kb };
-    });
+            : "draft"
+        : null;
+      all.push({ ...r, props, type, kb: status });
+    }
     const base = (r: Row) => ({ docId: r.id, relPath: r.rel_path, team: teamOf.get(r.id) ?? null, updatedAt: r.at.toISOString() });
 
-    const kbRows = all.filter((r) => r.kb !== null);
+    const kbRows = all.filter((r) => r.kb !== null).sort((a, b) => b.at.getTime() - a.at.getTime() || (a.id < b.id ? 1 : -1));
     const projects = all.filter((r) => r.kb === null && r.type === "project");
     const meetings = all
       .filter((r) => r.kb === null && r.type === "meeting")
@@ -233,10 +305,12 @@ export function createTeamSpaceRoutes(): Hono {
       .sort((a, b) => (b.date ?? b.r.at.toISOString()).localeCompare(a.date ?? a.r.at.toISOString()));
     const working = all.filter((r) => r.kb === null && r.type !== "project" && r.type !== "meeting");
     const since = Date.now() - CHANGED_DAYS * 86_400_000;
-    // Newest change first, where an approval counts as a change.
+    // Newest change first. Publishing a knowledge base page is a change too,
+    // even when its text was written weeks ago.
+    const changedAt = (r: Row) => (r.kb !== null ? r.changed_at : r.at);
     const changed = all
-      .filter((r) => r.changed_at.getTime() >= since)
-      .sort((a, b) => b.changed_at.getTime() - a.changed_at.getTime() || (a.id < b.id ? 1 : -1));
+      .filter((r) => changedAt(r).getTime() >= since)
+      .sort((a, b) => changedAt(b).getTime() - changedAt(a).getTime() || (a.id < b.id ? 1 : -1));
     // Team names for exactly the rows drawn (a roll-up's rows can sit anywhere in `all`).
     const drawn = [
       ...kbRows.slice(0, TEAM_HOME_ROWS),
@@ -273,7 +347,7 @@ export function createTeamSpaceRoutes(): Hono {
               total: changed.length,
               items: changed.slice(0, TEAM_HOME_ROWS).map((r) => ({
                 ...base(r),
-                updatedAt: r.changed_at.toISOString(),
+                updatedAt: changedAt(r).toISOString(),
                 change:
                   r.approved_at && r.approved_at.getTime() >= since && r.kb === "verified"
                     ? "published"

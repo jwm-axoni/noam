@@ -61,12 +61,16 @@ describe("MCP tool inventory", () => {
       add_comment: "write",
       reply_comment: "write",
       resolve_comment: "write",
+      // Knowledge bases (migration 046): a listing, and Submit for review.
+      // Verifying is deliberately NOT a tool: agents never verify.
+      list_knowledge_base: "read",
+      submit_for_review: "write",
       // Team tree (migration 048): read the tree, and an admin's fix to one
       // team's place. Neither moves access (a team space is a filter).
       list_teams: "read",
       set_team_placement: "write",
     });
-    expect(TOOLS).toHaveLength(28);
+    expect(TOOLS).toHaveLength(30);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],

@@ -22,6 +22,8 @@ import {
   isBlobWithheldFromPublic,
   isDocManaged,
 } from "../../egress/policy.js";
+import { knowledgeBaseOfDoc, publishedRelPath } from "../../knowledge/base.js";
+import { currentApproval } from "../../approvals/store.js";
 
 /**
  * Public note links — the "anyone with the link can view" sibling of the
@@ -405,6 +407,27 @@ const IMAGE_MIME_ALLOWLIST = new Set([
 export function createPublicPageRoutes(deps: PublicPageDeps): Hono {
   const app = new Hono();
 
+  /**
+   * The text a link shows. Inside a knowledge base that is the PUBLISHED text
+   * (its current approval), never the live draft, whenever the link was minted:
+   * marking a folder as a knowledge base switches its links to the verified
+   * version, and a page never verified is a miss (`undefined`). Elsewhere it
+   * is the live text; null = content never reached this server. The title follows the same rule.
+   */
+  const shown = async (
+    row: PublicNoteRow,
+  ): Promise<{ text: string | null; title: string } | undefined> => {
+    if (await knowledgeBaseOfDoc(row.doc_id)) {
+      const approval = await currentApproval(row.doc_id);
+      if (!approval) return undefined;
+      // The name it had when it was verified: a rename since is draft metadata too.
+      const path = publishedRelPath(row.rel_path, approval.relPath);
+      const stem = (path.split("/").pop() ?? path).replace(/\.md$/i, "");
+      return { text: approval.content, title: stem };
+    }
+    return { text: await deps.docWriter.peekContent(row.vault_id, row.doc_id), title: noteTitle(row) };
+  };
+
   const miss = (c: Context) => c.html(NOT_FOUND_HTML, 404, PAGE_HEADERS);
 
   app.get("/p/:token", async (c) => {
@@ -417,8 +440,11 @@ export function createPublicPageRoutes(deps: PublicPageDeps): Hono {
     if (await isDocManaged(row.doc_id)) return miss(c);
 
     // null = content never reached this server; render as empty, not a miss —
-    // the link is real and the note exists.
-    const md = (await deps.docWriter.peekContent(row.vault_id, row.doc_id)) ?? "";
+    // the link is real and the note exists. A knowledge base page shows its
+    // published text, and one never verified is a miss.
+    const view = await shown(row);
+    if (view === undefined) return miss(c);
+    const md = view.text ?? "";
     const publicAssetReferences = publicNoteAssetReferences(md);
     const renderOptions = {
       assetUrl: (rel: string) =>
@@ -428,7 +454,7 @@ export function createPublicPageRoutes(deps: PublicPageDeps): Hono {
     };
     const { bodyHtml } = renderNoteHtml(redactPrivateCoverSources(md), renderOptions);
     const { iconHtml, coverHtml } = renderPresentation(md, renderOptions);
-    const title = noteTitle(row);
+    const title = view.title;
     // The private-link flow, one click away: /open/note bounces into the app,
     // where the viewer's own session and ACL decide what they see — the button
     // grants nothing the ids don't already carry.
@@ -468,7 +494,7 @@ export function createPublicPageRoutes(deps: PublicPageDeps): Hono {
       return miss(c);
     }
 
-    const md = await deps.docWriter.peekContent(row.vault_id, row.doc_id);
+    const md = (await shown(row))?.text;
     if (!md || !publicNoteReferencesAsset(md, relPath)) return miss(c);
     // An attachment that lives in a managed folder, or that a managed note
     // embeds, does not leave through an unmanaged note's link either.

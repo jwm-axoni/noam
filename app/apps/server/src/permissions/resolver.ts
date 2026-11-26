@@ -2,6 +2,7 @@ import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { userGroupIdsSql } from "./groups.js";
 import { foreignSpaceAbove } from "./personal-spaces.js";
+import { hasLiveKbAccess, knowledgeBaseOfChain } from "../knowledge/base.js";
 
 /**
  * Effective-permission resolver (spec 04 §3, plus locks).
@@ -52,6 +53,7 @@ interface DocLocation {
   organizationId: string;
   /** Creator of the note (null for files, which have no creator column). */
   createdBy: string | null;
+  kind: "note" | "file";
 }
 
 /**
@@ -68,12 +70,13 @@ async function locateDoc(
     folder_id: string | null;
     organization_id: string;
     created_by: string | null;
+    kind: "note" | "file";
   }>(
-    `SELECT loc.vault_id, loc.folder_id, loc.created_by, v.organization_id
+    `SELECT loc.vault_id, loc.folder_id, loc.created_by, loc.kind, v.organization_id
        FROM (
-         SELECT vault_id, folder_id, created_by FROM notes  WHERE id = $1 AND deleted_at IS NULL
+         SELECT vault_id, folder_id, created_by, 'note'::text AS kind FROM notes  WHERE id = $1 AND deleted_at IS NULL
          UNION ALL
-         SELECT vault_id, folder_id, NULL::text FROM files  WHERE id = $1
+         SELECT vault_id, folder_id, NULL::text, 'file'::text FROM files  WHERE id = $1
        ) loc
        JOIN vaults v ON v.id = loc.vault_id
       LIMIT 1`,
@@ -86,6 +89,7 @@ async function locateDoc(
     folderId: row.folder_id,
     organizationId: row.organization_id,
     createdBy: row.created_by,
+    kind: row.kind,
   };
 }
 
@@ -341,6 +345,13 @@ export async function isDenied(
   return rows.length > 0;
 }
 
+/**
+ * What `userId` may do with `docId`'s LIVE text: the grants below, then the
+ * knowledge base cap (`knowledge/base.ts`). Inside a knowledge base someone who
+ * neither writes drafts there nor verifies the page reads only its published
+ * text, which is not live access, so the cap turns their `view` into `none`
+ * (it only ever lowers). Keep `vault-docs.ts listDocsInVault` in lockstep.
+ */
 export async function effectivePermission(
   userId: string,
   docId: string,
@@ -348,8 +359,36 @@ export async function effectivePermission(
 ): Promise<Permission> {
   const loc = await locateDoc(db, docId);
   if (!loc) return "none";
-
   const folderIds = await ancestorFolderIds(db, loc.folderId);
+  const granted = await grantedPermission(db, userId, docId, loc, folderIds);
+  if (granted === "none" || loc.kind !== "note") return granted;
+  const kb = await knowledgeBaseOfChain(folderIds, db);
+  if (kb && !(await hasLiveKbAccess(userId, docId, kb, db))) return "none";
+  return granted;
+}
+
+/**
+ * The grants alone, WITHOUT the knowledge base cap: what gates reading a
+ * knowledge base page's PUBLISHED text (the knowledge base routes and MCP
+ * `read_approved_note`). Never use it to serve live text.
+ */
+export async function publishedReadPermission(
+  userId: string,
+  docId: string,
+  db: Queryable = defaultPool,
+): Promise<Permission> {
+  const loc = await locateDoc(db, docId);
+  if (!loc) return "none";
+  return grantedPermission(db, userId, docId, loc, await ancestorFolderIds(db, loc.folderId));
+}
+
+async function grantedPermission(
+  db: Queryable,
+  userId: string,
+  docId: string,
+  loc: DocLocation,
+  folderIds: string[],
+): Promise<Permission> {
 
   // Denies are first and unconditional. Both kinds outrank the role branch
   // below: what you set in the Access panel applies to you too, or a vault

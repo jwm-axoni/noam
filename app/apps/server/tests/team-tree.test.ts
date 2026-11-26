@@ -210,6 +210,19 @@ async function setup(tag: string, opts: { sealed: boolean }): Promise<Org> {
   return { org, vault, owner, token, users, groups, folders };
 }
 
+/** Mark `<team>/Knowledge base` as that team's knowledge base (migration 046). */
+async function kbFor(o: Org, team: string): Promise<string> {
+  const id = await seedFolder(o.vault, o.folders[team], "Knowledge base", `${team}/Knowledge base`);
+  o.folders[`${team}/Knowledge base`] = id;
+  await pool.query(`INSERT INTO knowledge_bases (folder_id, org_id, vault_id, group_id) VALUES ($1, $2, $3, $4)`, [
+    id,
+    o.org,
+    o.vault,
+    o.groups[team],
+  ]);
+  return id;
+}
+
 async function note(o: Org, folder: string, name: string, text: string, by: TestUser): Promise<string> {
   const id = await seedNote(o.vault, o.folders[folder], `${folder}/${name}.md`, by.userId);
   await body(id, text);
@@ -303,7 +316,8 @@ describe("GET /vaults/:vaultId/team-spaces/:groupId/home", () => {
   it("a team home lists its knowledge base, projects, meetings and working pages", async () => {
     const o = await setup("h1", { sealed: false });
     const { jordan, dana } = o.users;
-    const rules = await note(o, "Deal desk", "Pricing approval rules", "# Rules\nApprove above 20%.", dana);
+    await kbFor(o, "Deal desk");
+    const rules = await note(o, "Deal desk/Knowledge base", "Pricing approval rules", "# Rules\nApprove above 20%.", dana);
     await pool.query(`INSERT INTO note_approvals (doc_id, vault_id, revision, content, approved_by) VALUES ($1, $2, $3, $4, $5)`, [
       rules,
       o.vault,
@@ -311,7 +325,7 @@ describe("GET /vaults/:vaultId/team-spaces/:groupId/home", () => {
       "# Rules\nApprove above 20%.",
       o.owner.userId,
     ]);
-    const guide = await note(o, "Deal desk", "Quote template guide", "Draft guide.", jordan);
+    const guide = await note(o, "Deal desk/Knowledge base", "Quote template guide", "Draft guide.", jordan);
     await pool.query(`INSERT INTO note_lifecycle (doc_id, org_id, state, revision) VALUES ($1, $2, 'in_review', $3)`, [
       guide,
       o.org,
@@ -330,13 +344,52 @@ describe("GET /vaults/:vaultId/team-spaces/:groupId/home", () => {
     expect(h.team.people.count).toBe(3);
     expect(h.team.people.sample[0].name).toBe("Dana");
     expect(h.sections.knowledgeBase.items.map((i: any) => [i.relPath, i.status]).sort()).toEqual([
-      ["Deal desk/Pricing approval rules.md", "verified"],
-      ["Deal desk/Quote template guide.md", "in_review"],
+      ["Deal desk/Knowledge base/Pricing approval rules.md", "verified"],
+      ["Deal desk/Knowledge base/Quote template guide.md", "in_review"],
     ]);
     expect(h.sections.projects.items[0]).toMatchObject({ owner: "Dana", status: "In progress", team: "Deal desk" });
     expect(h.sections.meetings.items[0]).toMatchObject({ date: "2026-11-24", people: 3 });
     expect(h.sections.working.items.map((i: any) => i.relPath)).toEqual(["Deal desk/Exception log.md"]);
     expect(h.sections.changed).toBeUndefined();
+  });
+
+  it("an approved page outside a knowledge base is a working page, and a published-only reader sees only verified pages", async () => {
+    const o = await setup("h5", { sealed: true });
+    const { dana, riley } = o.users;
+    const kb = await kbFor(o, "Deal desk");
+    // Riley (Sales) may read Deal desk's knowledge base, not edit it: published text only.
+    await seedGroupShare(o.org, "folder", kb, o.groups.Sales, "view");
+    const loose = await note(o, "Deal desk", "Approved memo", "Memo.", dana);
+    const pub = await note(o, "Deal desk/Knowledge base", "Pricing approval rules", "Rules v1.", dana);
+    await note(o, "Deal desk/Knowledge base", "Unpublished guide", "Never approved.", dana);
+    for (const [id, text] of [
+      [loose, "Memo."],
+      [pub, "Rules v1."],
+    ]) {
+      await pool.query(`INSERT INTO note_approvals (doc_id, vault_id, revision, content, approved_by) VALUES ($1, $2, $3, $4, $5)`, [
+        id,
+        o.vault,
+        revisionOf(text),
+        text,
+        o.owner.userId,
+      ]);
+    }
+    // The draft moves on after publishing; a reader still sees Verified.
+    await body(pub, "Rules v2 in progress.");
+
+    const dd = await json(await call(dana, "GET", `/api/vaults/${o.vault}/team-spaces/${o.groups["Deal desk"]}/home`));
+    expect(dd.sections.knowledgeBase.items.map((i: any) => [i.relPath, i.status]).sort()).toEqual([
+      ["Deal desk/Knowledge base/Pricing approval rules.md", "draft"],
+      ["Deal desk/Knowledge base/Unpublished guide.md", "draft"],
+    ]);
+    expect(dd.sections.working.items.map((i: any) => i.relPath)).toContain("Deal desk/Approved memo.md");
+
+    const rh = await json(await call(riley, "GET", `/api/vaults/${o.vault}/team-spaces/${o.groups.Sales}/home`));
+    expect(rh.sections.knowledgeBase.total).toBe(1);
+    expect(rh.sections.knowledgeBase.items[0]).toMatchObject({ relPath: "Deal desk/Knowledge base/Pricing approval rules.md", status: "verified" });
+    expect(JSON.stringify(rh)).not.toContain("Unpublished guide");
+    const changed = rh.sections.changed.items.find((i: any) => i.docId === pub);
+    expect(changed).toMatchObject({ change: "published" });
   });
 
   it("a roll-up home spans every team under it and shows what changed this week", async () => {
@@ -352,9 +405,10 @@ describe("GET /vaults/:vaultId/team-spaces/:groupId/home", () => {
     expect(h.sections.changed.items[0].change).toBe("new");
   });
 
-  it("a page written weeks ago and approved today is in this week's changes, as published", async () => {
+  it("a knowledge base page written weeks ago and published today is in this week's changes", async () => {
     const o = await setup("h4", { sealed: false });
-    const old = await note(o, "Deal desk", "Discount policy", "Policy.", o.users.dana);
+    await kbFor(o, "Deal desk");
+    const old = await note(o, "Deal desk/Knowledge base", "Discount policy", "Policy.", o.users.dana);
     await pool.query(
       `UPDATE notes SET created_at = now() - interval '30 days', updated_at = now() - interval '30 days', last_edited_at = now() - interval '30 days' WHERE id = $1`,
       [old],
@@ -370,7 +424,7 @@ describe("GET /vaults/:vaultId/team-spaces/:groupId/home", () => {
     ]);
     h = await json(await call(o.users.riley, "GET", `/api/vaults/${o.vault}/team-spaces/${o.groups.Sales}/home`));
     expect(h.sections.changed.items).toHaveLength(1);
-    expect(h.sections.changed.items[0]).toMatchObject({ relPath: "Deal desk/Discount policy.md", change: "published" });
+    expect(h.sections.changed.items[0]).toMatchObject({ relPath: "Deal desk/Knowledge base/Discount policy.md", change: "published" });
     expect(Date.now() - Date.parse(h.sections.changed.items[0].updatedAt)).toBeLessThan(60_000);
   });
 
