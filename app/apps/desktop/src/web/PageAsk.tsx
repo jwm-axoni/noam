@@ -30,6 +30,9 @@ import {
 } from "./pageAskModel";
 import type { WebTreeNote } from "./tree";
 
+/** Below this the card is a bottom sheet (web.css). */
+const PAGE_ASK_PHONE_QUERY = "(max-width: 700px)";
+
 function icon(path: ReactNode) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
@@ -69,6 +72,7 @@ export function PageAsk({
   status,
   asks,
   edits,
+  readsSettled,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -86,6 +90,12 @@ export function PageAsk({
   asks: AskThreadsApi;
   /** Edit sittings since this reader's last visit (null = unknown, not drawn). */
   edits: number | null;
+  /**
+   * Resolves once this visit's read is recorded (sent at once if still
+   * pending). "What changed" waits for it: the server freezes the baseline on
+   * a visit's first open, so asking earlier would diff against an older read.
+   */
+  readsSettled: () => Promise<void>;
 }) {
   const st = status && status.orgId === orgId ? status : null;
   const blocked = st?.failed ? "Couldn't check whether Ask is set up. Reload to try again." : st?.value ? statusMessage(st.value) : null;
@@ -141,9 +151,12 @@ export function PageAsk({
     };
   }, [open, onOpenChange]);
 
+  // The box takes focus on open, except on a phone, where the keyboard it
+  // brings up would cover the page actions: there the sheet itself does.
   useEffect(() => {
     if (!open) return;
-    if (inputRef.current && !inputRef.current.disabled) inputRef.current.focus();
+    const phone = typeof window !== "undefined" && !!window.matchMedia?.(PAGE_ASK_PHONE_QUERY).matches;
+    if (!phone && inputRef.current && !inputRef.current.disabled) inputRef.current.focus();
     else cardRef.current?.focus();
   }, [open]);
   useEffect(() => {
@@ -161,9 +174,23 @@ export function PageAsk({
       send();
     }
   };
+  // The page the card is on now, so an action that waited for the read lands
+  // only if the reader is still on the page it was asked about.
+  const keyNow = useRef(key);
+  keyNow.current = key;
+  const [waiting, setWaiting] = useState(false);
   const runAction = (a: PageAction) => {
-    if (!ready || busy) return;
-    asks.send(key, { orgId, vaultId, docId, ...pageActionRequest(a.id, pageName) });
+    if (!ready || busy || waiting) return;
+    const req = { orgId, vaultId, docId, ...pageActionRequest(a.id, pageName) };
+    if (a.id !== "changes") {
+      asks.send(key, req);
+      return;
+    }
+    setWaiting(true);
+    void readsSettled().then(() => {
+      setWaiting(false);
+      if (keyNow.current === key) asks.send(key, req);
+    });
   };
   const openTarget = (target: string) => {
     const hit = resolveWikilink(notes, target);

@@ -574,6 +574,10 @@ try {
   const sb = await sheet.boundingBox();
   check("phone: the card is a bottom sheet across the screen", Math.round(sb.x) === 0 && Math.round(sb.width) === 390 && Math.round(sb.y + sb.height) === 844, JSON.stringify(sb));
   check("phone: the sheet has its grip and the five actions", (await p2.locator(".web-page-ask-grip").isVisible()) && (await sheet.locator(".web-page-ask-action").count()) === 5);
+  check(
+    "phone: the sheet takes focus, not its box (a keyboard would cover the actions)",
+    (await sheet.evaluate((el) => el === document.activeElement)) && !(await p2.locator(".web-page-ask-card textarea").evaluate((el) => el === document.activeElement)),
+  );
   check("phone: the same visit keeps its count", (await sheet.locator('[data-action="changes"] .web-page-ask-action-meta').innerText()) === `${phoneEdits} edits` && phoneEdits === 3, String(phoneEdits));
   await p2.screenshot({ path: join(SHOTS, "phone-sheet-390.png") });
   check("phone: no horizontal scroll with the sheet open", await noOverflow(p2));

@@ -23,7 +23,7 @@ are `src/web/AskShared.tsx`, and the mascot is `src/web/AskMascot.tsx` plus `src
 The screenshots come from the real built web app (`pnpm --filter desktop build:web`, served by the real
 server) against the demo seed (`scripts/demo/seed-demo-org.ts --reset`). They were taken signed in as the
 demo owner on HR / Policies / Remote work, at 1280 × 860 and 390 × 844, with deviceScaleFactor 2. The script
-is `app/apps/desktop/scripts/web-e2e-page-ask.mjs`. It makes **65 checks, all passing**. Every screenshot also
+is `app/apps/desktop/scripts/web-e2e-page-ask.mjs`. It makes **66 checks, all passing**. Every screenshot also
 passed the shared layout check (`scripts/web-e2e-layout.mjs`).
 
 - **Ask answers.** The preview server has no `ASK_ANTHROPIC_API_KEY`, so for the answered screens the
@@ -163,12 +163,12 @@ The run measures the contrast on all 16 preset/mode pairs:
 
 ## Tests
 
-- **Desktop unit tests.** `pnpm -C app/apps/desktop test`: 326 files, 3720 tests, all passing. The new suites
-  are `pageAskModel.test.ts`, `askThreads.test.ts` and `mascotMotion.test.ts`.
+- **Desktop unit tests.** `pnpm -C app/apps/desktop test`: 327 files, 3727 tests, all passing. The new suites
+  are `pageAskModel.test.ts`, `askThreads.test.ts`, `mascotMotion.test.ts` and `noteReads.test.ts`.
 - **Server.** `pnpm exec vitest run tests/ask.test.ts tests/reads-diff.test.ts` in `app/apps/server`:
   44 tests, all passing. The new describe is "what changed since I last read it".
 - **Typecheck.** `pnpm -C app/apps/desktop exec tsc --noEmit` and the server's `tsc --noEmit` are both clean.
-- **Browser, this PR.** `node scripts/web-e2e-page-ask.mjs`: 65 checks, all passing.
+- **Browser, this PR.** `node scripts/web-e2e-page-ask.mjs`: 66 checks, all passing.
 - **Browser, rail Ask** (refactored onto the shared pieces). `node scripts/web-e2e-ask.mjs`: 23 checks, all passing.
 
 ## Known gaps
@@ -178,3 +178,8 @@ The run measures the contrast on all 16 preset/mode pairs:
 - Read tracking is web-only. The desktop app does not record views.
 - The conversation lives in memory for the signed-in tab, as the rail's did. A reload starts over.
 - Texts over 256k characters are recorded as an unknown read, so they get no count.
+- Saved read texts are cleaned up only when someone next reads that note. A deleted user's or a soft-deleted
+  note's texts stay in `note_read_texts` until then (no route returns them). A periodic sweep would close it.
+- For an open note whose live text differs from its approval, the change diff is of the live text. That text
+  already goes to the model as the editing draft, so no gate is crossed.
+- Reduced motion is read when the mascot mounts, and holding Ctrl/⌘ J repeats the toggle.

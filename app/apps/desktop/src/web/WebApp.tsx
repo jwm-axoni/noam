@@ -717,7 +717,7 @@ function WebWorkspace({
   // both, so the card's "Open in panel" continues the same thread.
   const asks = useAskThreads(api);
   const askStatus = useAskStatus(api, orgId, !!note || drawer === "ask");
-  const noteRead = useNoteReads(api, !isPage && note ? note.docId : null);
+  const noteReads = useNoteReads(api, !isPage && note ? note.docId : null);
   const showPageAsk = pageAskVisible({ hasNote: !!note, isPage, drawer });
   const [askCardOpen, setAskCardOpen] = useState(false);
   useEffect(() => setAskCardOpen(false), [noteDocId]);
@@ -1316,7 +1316,8 @@ function WebWorkspace({
               onOpenPanel={() => openTool("ask")}
               status={askStatus}
               asks={asks}
-              edits={noteRead?.edits ?? null}
+              edits={noteReads.read?.edits ?? null}
+              readsSettled={noteReads.flush}
             />
           )}
           {!isPage && (

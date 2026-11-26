@@ -483,8 +483,10 @@ are the SAME conversation (`useAskThreads`, one status read via `useAskStatus`),
 are plain questions through the same `POST …/ask` with the open `docId` (prompts in the pure
 `pageAskModel.ts`, each naming the page so retrieval finds its neighbours); "What changed since I last read
 it" adds `since: "last_read"` and shows the "N edits" the reads route counted (hidden when 0 or unknown).
-`noteReads.ts useNoteReads` records a view of the open note after 1.5 s, again on leaving (another note,
-`pagehide`, the tab hidden; keepalive). The mascot (`AskMascot.tsx`, default design 2 "Peekaboo"; designs
+`noteReads.ts useNoteReads` records a view of the open note after 1.5 s while the tab is visible (a note
+loaded in a background tab is not read), again on leaving (another note, `pagehide`, the tab hidden;
+keepalive); the changes action first awaits that visit's open (`flush`, sent at once if pending), since the
+server freezes the baseline on it. The mascot (`AskMascot.tsx`, default design 2 "Peekaboo"; designs
 1/3 are still drawings, one-line switch `ASK_MASCOT_DESIGN`) is alive through the pure, clock-injected
 `mascotMotion.ts` (glances, blinks, ducks, taps, follows a pointer within ~320 px through ONE shared
 listener, the front card wakes on pill hover / card open / every 15–30 s; `think` while asking, `happy`
@@ -1358,7 +1360,9 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   of the context budget) between the baseline and the text it already read for the open note, ONLY after
   that `readNote` passed; with no read of theirs it falls back to the newest saved version that differs
   (`baseline: "previous_version"`), and a note served as its approved snapshot gets `withheld`, never a
-  diff of text the model may not see. The answer carries `changes: { baseline, since, edits }`. Proofs:
+  diff of text the model may not see (a draft's diff is of its live text, which already goes as the editing
+  draft). The answer carries `changes: { baseline, since, edits }`. Read texts are pruned only on the note's
+  next read (known gap). Proofs:
   `tests/ask.test.ts` ("what changed since I last read it"), `tests/reads-diff.test.ts`.
 - `portal/` + `http/routes/home.ts` — **the Home portal page** (migration 039, server only).
   `GET /api/orgs/:orgId/home` (any member; non-member 403) / `PUT` (owner/admin, 403 `not_admin`;
