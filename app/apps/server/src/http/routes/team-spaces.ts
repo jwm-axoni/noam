@@ -22,7 +22,7 @@ import { gate as vaultGate } from "./vault-reads.js";
  *                                                 the directory's answer and any fix
  *   PUT /api/orgs/:orgId/groups/:groupId/placement  owner/admin: fix or hand back
  *
- * Who sees which space (John, 2026-11-26): a member sees their own teams and
+ * Who sees which space (the owner's pick, 2026-11-26): a member sees their own teams and
  * every team above them; a lead also sees every team under the teams they
  * lead. Every team space ROLLS UP the teams under it. A space is a filter
  * over the one pool of pages and decides nothing about access: every page,
