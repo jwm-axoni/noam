@@ -80,7 +80,7 @@ Settings sat in the top block. Two options were mocked against the Tolaria refer
 | Factories, Agents, Sources, Types, Folders each a band | same | |
 | No Settings row in the sidebar | same | |
 | Settings in the space menu above Sign out | same; owners/admins see "Settings" (General), members "Your settings" | |
-| Name at the foot opens Your settings, with a gear | same | |
+| Name at the foot opens Your settings, with a settings icon (sliders) | same | |
 
 Known gap: with a list open on Home, Home and that list's row can both show as active (older
 than this change, easier to see now both live in one band).

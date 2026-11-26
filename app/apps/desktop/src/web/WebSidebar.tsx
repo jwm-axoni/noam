@@ -374,7 +374,7 @@ export function SidebarSections({
 
   const order = space ? sectionsFor(space, visibleSections(data.prefs, enabledFeatures)) : visibleSections(data.prefs, enabledFeatures);
   // Tolaria's split: the page rows sit together at the top, and every group below
-  // gets its own band with a rule between them (John, 2026-11-26: "line separations").
+  // gets its own band with a rule between them.
   const topRows: ReactNode[] = [];
   const bands: ReactNode[] = [];
   for (const s of order) {

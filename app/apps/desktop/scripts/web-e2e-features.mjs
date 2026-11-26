@@ -287,8 +287,7 @@ try {
   check("no Settings row in the sidebar", (await p3.locator(".web-sections").getByText("Settings", { exact: true }).count()) === 0);
   await p3.locator(".web-side-top .web-vault-switch").click();
   await p3.getByRole("menuitem", { name: "Your settings", exact: true }).click();
-  await p3.waitForURL(`${ORIGIN}/v/sample-org/settings/me`, { timeout: 15000 });
-  check("a member's menu says Your settings and opens their own settings", true);
+  check("a member's menu says Your settings and opens their own settings", await p3.waitForURL(`${ORIGIN}/v/sample-org/settings/me`, { timeout: 15000 }).then(() => true, () => false));
   await p3.goto(`${ORIGIN}/v/sample-org/settings/features`, { waitUntil: "load" });
   await p3.waitForURL(`${ORIGIN}/v/sample-org/settings/me`, { timeout: 15000 });
   await p3.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 15000 });
