@@ -1500,7 +1500,15 @@ export class ApiClient {
    */
   async ask(
     organizationId: string,
-    body: { question: string; vaultId: string; docId?: string; history?: AskHistoryTurn[]; since?: "last_read" },
+    body: {
+      question: string;
+      vaultId: string;
+      docId?: string;
+      /** Text from the open note the question is about (must be in the text the model may see of it). */
+      selection?: string;
+      history?: AskHistoryTurn[];
+      since?: "last_read";
+    },
   ): Promise<AskReply> {
     const { data } = await this.request<AskReply>("POST", `/api/orgs/${encodeURIComponent(organizationId)}/ask`, {
       body,

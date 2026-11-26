@@ -20,6 +20,8 @@ export interface AskTurn {
   question: string;
   /** What the question bubble shows instead, for a page action ("Summarize this page"). */
   label?: string;
+  /** The selected text the question is about (sent as `selection`), shown as a quote above the bubble. */
+  quote?: string;
   state: "asking" | "answered" | "failed";
   reply?: AskReply;
   error?: string;
@@ -186,6 +188,10 @@ export function askErrorMessage(status: number, code: string | undefined, reason
       return "Claude couldn't be reached. Try again in a moment.";
     case "not_a_member":
       return "You're not a member of this workspace.";
+    case "selection_not_in_note":
+      return "The selected text isn't in the copy of this page Claude reads yet. Wait a moment and try again, or select other text.";
+    case "selection_too_long":
+      return "That selection is too long to ask about. Select less text and try again.";
   }
   if (status === 0) return "Couldn't reach the server. Check your connection.";
   return "Something went wrong. Try again.";

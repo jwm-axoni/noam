@@ -5883,47 +5883,128 @@ a.web-home-tile:focus-visible,
     right: calc(var(--web-rail-width) + var(--web-panel-width) + 20px);
   }
 }
-/* The last lines of a note can scroll clear of the pill. */
+/* The end of a note can scroll clear of the mascot: the text stops above it
+   (20 px from the bottom + its 60 px button + a gap; 52 px below 700 px). */
 .web-main.has-page-ask .web-note {
-  padding-bottom: 72px;
+  padding-bottom: 96px;
 }
+@media (max-width: 700px) {
+  .web-main.has-page-ask .web-note {
+    padding-bottom: 84px;
+  }
+}
+/* The mascot alone, floating, at every width (like a floating head): no
+   circle, no pill, no background or border. The button is only its 52 px hit
+   area: a 56 px mascot in 60 px (48 in 52 below 700 px, large enough to see,
+   small enough to stay out of the way); its name says "Ask about this page",
+   and a speech bubble beside it says "Ask me anything" + the shortcut on
+   hover or keyboard focus. The class keeps its old name. */
 .web-page-ask-pill {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 60px;
+  height: 60px;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  cursor: pointer;
+  /* A tap opens the sheet over it: no grey flash left on top of it. */
+  -webkit-tap-highlight-color: transparent;
+}
+/* A soft shadow that follows the mascot's own shape, never a disc. */
+.web-page-ask-pill .ask-mascot {
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.14)) drop-shadow(0 4px 8px rgba(0, 0, 0, 0.1));
+}
+:root[data-theme="dark"] .web-page-ask-pill .ask-mascot {
+  filter: drop-shadow(0 1px 1.5px rgba(0, 0, 0, 0.5)) drop-shadow(0 4px 10px rgba(0, 0, 0, 0.45));
+}
+.web-page-ask-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+}
+@media (max-width: 700px) {
+  .web-page-ask-pill {
+    width: 52px;
+    height: 52px;
+  }
+  .web-page-ask-pill .ask-mascot {
+    width: 48px;
+    height: 48px;
+  }
+  .web-page-ask-bubble {
+    bottom: 12px;
+  }
+}
+.web-page-ask-bubble {
+  --page-ask-bubble-bg: #2b2a27;
+  --page-ask-bubble-ink: #ffffff;
+  position: absolute;
+  right: calc(100% + 6px);
+  bottom: 16px;
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  height: 38px;
-  padding: 0 8px 0 7px;
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  font: inherit;
-  font-size: 13.5px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: var(--page-ask-bubble-bg);
+  color: var(--page-ask-bubble-ink);
+  font: 500 13px/1.3 var(--font-ui, inherit);
+  white-space: nowrap;
   box-shadow: var(--shadow-md);
-  cursor: pointer;
-  /* A tap opens the sheet over the pill: no grey flash left on top of it. */
-  -webkit-tap-highlight-color: transparent;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateX(4px);
+  transition: opacity 120ms ease, transform 120ms ease;
 }
-.web-page-ask-pill:hover {
-  background: var(--bg-hover);
+/* The tail, pointing at the mascot. */
+.web-page-ask-bubble::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  right: -4px;
+  width: 9px;
+  height: 9px;
+  margin-top: -4.5px;
+  border-radius: 1px;
+  background: var(--page-ask-bubble-bg);
+  transform: rotate(45deg);
 }
-.web-page-ask-pill:focus-visible,
+.web-page-ask-bubble kbd {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--page-ask-bubble-ink) 16%, transparent);
+  color: inherit;
+  font: 500 11.5px/1.3 var(--font-ui, inherit);
+}
+:root[data-theme="dark"] .web-page-ask-bubble {
+  --page-ask-bubble-bg: #e7e5e0;
+  --page-ask-bubble-ink: #1e1d1b;
+}
+@media (hover: hover) {
+  .web-page-ask-pill:hover + .web-page-ask-bubble {
+    opacity: 1;
+    transform: none;
+  }
+}
+.web-page-ask-pill:focus-visible + .web-page-ask-bubble {
+  opacity: 1;
+  transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .web-page-ask-bubble {
+    transform: none;
+    transition: none;
+  }
+}
 .web-page-ask-link:focus-visible,
 .web-page-ask-action:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
-}
-.web-page-ask.is-open .web-page-ask-pill {
-  border-color: color-mix(in srgb, var(--accent) 55%, var(--border-strong));
-}
-.web-page-ask-kbd {
-  padding: 0 5px;
-  border: 1px solid var(--border-strong);
-  border-radius: 5px;
-  color: var(--text-tertiary);
-  font: inherit;
-  font-size: 11.5px;
-  line-height: 18px;
 }
 .web-page-ask-card {
   position: absolute;
@@ -6056,25 +6137,11 @@ a.web-home-tile:focus-visible,
   min-height: 30px;
 }
 
-/* Phone: a round mascot button, and the card as a bottom sheet. */
+/* Phone: the card as a bottom sheet. */
 @media (max-width: 700px) {
   .web-page-ask {
     right: 16px;
     bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  }
-  .web-page-ask-pill {
-    width: 48px;
-    height: 48px;
-    padding: 0;
-    justify-content: center;
-  }
-  .web-page-ask-pill .ask-mascot {
-    width: 30px;
-    height: 30px;
-  }
-  .web-page-ask-pill-label,
-  .web-page-ask-kbd {
-    display: none;
   }
   .web-page-ask-backdrop {
     display: block;
@@ -8970,6 +9037,20 @@ button.web-view-th:hover {
   font-size: 14px;
 }
 
+/* Ask in the selection bar (picked B2): after Comment, and the one tool lit while it is there. */
+.cm-comment-toolbar:has(.is-ask) .cm-comment-tool.is-comment {
+  background: transparent;
+}
+.cm-comment-toolbar:has(.is-ask) .cm-comment-tool.is-comment:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.cm-comment-tool.is-ask {
+  background: rgba(255, 255, 255, 0.14);
+}
+.cm-comment-tool.is-ask:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
 /* The rail's Comments button carries the open count. */
 .web-rail-btn {
   position: relative;
@@ -9965,5 +10046,279 @@ button.web-view-th:hover {
   }
   .web-me-width-preview {
     height: 44px;
+  }
+}
+
+/* ---- Ask on a selection: the box under the text and tracked changes (picked option B2) ---- */
+.web-shell {
+  --ask-agent: #6b5bd6;
+  --ask-box-line: #b9b0f0;
+  --ask-box-glow: rgba(107, 91, 214, 0.14);
+  --ask-sel: #cfe0f5;
+  --ask-del-bg: #fbeceb;
+  --ask-del-ink: #8a3a33;
+  --ask-del-strike: rgba(138, 58, 51, 0.6);
+  --ask-ins-bg: #eaf6ee;
+  --ask-ins-ink: #2b6a42;
+  --ask-ins-line: #6dbb8a;
+  --ask-keep-bg: #2b2a27;
+  --ask-keep-ink: #ffffff;
+}
+:root[data-theme="dark"] .web-shell {
+  --ask-agent: #b3a8f5;
+  --ask-box-line: rgba(179, 168, 245, 0.5);
+  --ask-box-glow: rgba(0, 0, 0, 0.4);
+  --ask-sel: rgba(110, 160, 220, 0.32);
+  --ask-del-bg: rgba(229, 72, 77, 0.2);
+  --ask-del-ink: #f2a59f;
+  --ask-del-strike: rgba(242, 165, 159, 0.75);
+  --ask-ins-bg: rgba(60, 184, 131, 0.2);
+  --ask-ins-ink: #93dbb2;
+  --ask-ins-line: #4fa77a;
+  --ask-keep-bg: #e7e5e0;
+  --ask-keep-ink: #1e1d1b;
+}
+/* The text asked about, while the box is open (the selection itself is gone). */
+.cm-ask-sel {
+  background: var(--ask-sel);
+  border-radius: 2px;
+}
+/* A proposed change, drawn in the page and never written until Keep. */
+.cm-ask-del {
+  background: var(--ask-del-bg);
+  color: var(--ask-del-ink);
+  text-decoration: line-through;
+  text-decoration-color: var(--ask-del-strike);
+  border-radius: 2px;
+}
+.cm-ask-ins {
+  margin-left: 0.25em;
+  background: var(--ask-ins-bg);
+  color: var(--ask-ins-ink);
+  text-decoration: underline;
+  text-decoration-color: var(--ask-ins-line);
+  text-decoration-thickness: 2px;
+  text-underline-offset: 3px;
+  white-space: pre-wrap;
+  border-radius: 2px;
+}
+/* The block widget under the selection's line; the box itself sits inside it. */
+.cm-ask-box-host {
+  padding-top: 8px;
+  padding-bottom: 10px;
+  white-space: normal;
+  cursor: auto;
+  user-select: none;
+}
+.sel-ask {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-width: 560px;
+  padding: 8px;
+  border: 1px solid var(--ask-box-line);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  box-shadow: 0 10px 30px var(--ask-box-glow);
+  color: var(--text-primary);
+  font: 400 13px/1.45 var(--font-ui, var(--font-body, inherit));
+  user-select: text;
+}
+.sel-ask svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.sel-ask-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px 4px 2px 6px;
+}
+.sel-ask-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.sel-ask-label svg,
+.sel-ask-compose > svg {
+  color: var(--ask-agent);
+}
+.sel-ask-label-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sel-ask-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.sel-ask-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: 500 12.5px/1 var(--font-ui, var(--font-body, inherit));
+  white-space: nowrap;
+  cursor: pointer;
+}
+.sel-ask-btn:hover {
+  background: var(--bg-hover);
+}
+.sel-ask-btn.is-keep {
+  border-color: var(--ask-keep-bg);
+  background: var(--ask-keep-bg);
+  color: var(--ask-keep-ink);
+}
+.sel-ask-btn.is-keep:hover {
+  background: color-mix(in srgb, var(--ask-keep-bg) 86%, var(--ask-keep-ink));
+}
+.sel-ask-btn.is-keep svg {
+  width: 13px;
+  height: 13px;
+  color: var(--ask-agent);
+}
+.sel-ask-btn.is-ghost {
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.sel-ask-btn.is-ghost:hover {
+  background: var(--bg-hover);
+}
+.sel-ask-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.sel-ask-btn:focus-visible,
+.sel-ask-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.sel-ask-thinking {
+  margin-left: auto;
+}
+.sel-ask-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 2px 2px 0;
+}
+.sel-ask-chip {
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: 400 12.5px/1.3 var(--font-ui, var(--font-body, inherit));
+  cursor: pointer;
+}
+.sel-ask-chip:hover {
+  border-color: var(--ask-agent);
+}
+.sel-ask-chip:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.sel-ask-compose {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.sel-ask-compose:focus-within {
+  border-color: var(--ask-agent);
+}
+.sel-ask-input {
+  flex: 1;
+  min-width: 0;
+  min-height: 24px;
+  max-height: 120px;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  resize: none;
+  outline: none;
+}
+.sel-ask-compose .web-ask-send {
+  width: 26px;
+  height: 26px;
+}
+.sel-ask-answer {
+  padding: 0 6px;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+.sel-ask-note,
+.sel-ask-error {
+  margin: 0;
+  padding: 0 6px;
+}
+.sel-ask-error {
+  color: var(--danger);
+}
+.sel-ask .web-ask-cited {
+  padding: 0 6px 2px;
+}
+/* A turn's selection, as a quote (the rail, the card, the phone sheet's pin). */
+.web-ask-quote {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  max-width: 100%;
+  padding: 2px 0 2px 9px;
+  border-left: 3px solid #7aa6d6;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.web-ask-turn > .web-ask-quote {
+  align-self: flex-end;
+  max-width: 88%;
+}
+.web-ask-quote-text {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.web-ask-quote-x {
+  flex: none;
+  margin-left: auto;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+}
+.web-page-ask-pinned {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.web-ask-changes-note {
+  padding: 0 12px 12px;
+}
+@media (max-width: 700px) {
+  .web-page-ask-pinned .sel-ask-chip {
+    padding: 7px 12px;
+    font-size: 14px;
   }
 }

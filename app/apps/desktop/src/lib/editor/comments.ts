@@ -1,6 +1,7 @@
 // Inline comments in the editor (web Comments panel, picked option B): the
 // yellow highlights over commented text and the small toolbar a selection
-// gets ("Comment", plus Bold and Link while the note is editable).
+// gets ("Comment", plus Bold and Link while the note is editable, plus Ask
+// when the page offers it: `web/selectionAskModel.ts`).
 //
 // The highlights are decorations only, never text: a comment lives on the
 // server beside the note, so nothing here can reach the Markdown, the Y.Text
@@ -9,7 +10,7 @@
 // `setCommentRanges`; between pushes the ranges follow edits by mapping.
 
 import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, showTooltip, type DecorationSet, type Tooltip } from "@codemirror/view";
+import { Decoration, EditorView, showTooltip, tooltips, type DecorationSet, type Tooltip } from "@codemirror/view";
 import { insertLink, toggleInline } from "./formatting";
 
 export interface CommentRange {
@@ -83,6 +84,11 @@ export interface CommentCallbacks {
   onComment: (from: number, to: number) => void;
   /** A click on a highlight (no text selected): open its thread. */
   onOpenThread: (id: string) => void;
+  /**
+   * "Ask" on the selection [from, to), at phone width or not. Absent: no Ask
+   * button (the page's Ask is off, or not offered for this note).
+   */
+  onAsk?: (from: number, to: number, phone: boolean) => void;
 }
 
 /** Below this width the toolbar is the phone's "Copy | Comment" bar. */
@@ -92,8 +98,24 @@ function isPhone(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches;
 }
 
+/** The side gutter a tooltip keeps from the window's edges at phone width (the page's own 16 px). */
+export const PHONE_TOOLTIP_GUTTER = 16;
+
+/**
+ * Where tooltips may sit: the window, as CodeMirror's default, less a 16 px
+ * gutter at each side at phone width, so the selection bar never runs flush
+ * to the screen's edge (CodeMirror clamps a tooltip into this space).
+ */
+export function phoneTooltipSpace(view: EditorView): { top: number; left: number; bottom: number; right: number } {
+  const doc = view.dom.ownerDocument.documentElement;
+  const g = isPhone() ? PHONE_TOOLTIP_GUTTER : 0;
+  return { top: 0, left: g, bottom: doc.clientHeight, right: doc.clientWidth - g };
+}
+
 const ICON_COMMENT =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v10H10l-4 4v-4H5z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
+const ICON_SPARKLE =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4c.6 3.9 2.1 5.4 6 6-3.9.6-5.4 2.1-6 6-.6-3.9-2.1-5.4-6-6 3.9-.6 5.4-2.1 6-6z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>';
 const ICON_LINK =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
 
@@ -166,6 +188,20 @@ function selectionToolbar(get: () => CommentCallbacks): Extension {
             "is-comment",
           ),
         );
+        // Ask sits after Comment (the picked B2 mockup), and only while the page offers it.
+        if (get().onAsk) {
+          dom.append(
+            toolbarButton(
+              "Ask",
+              `${ICON_SPARKLE}<span>Ask</span>`,
+              () => {
+                const s = view.state.selection.main;
+                get().onAsk?.(s.from, s.to, phone);
+              },
+              "is-ask",
+            ),
+          );
+        }
         return { dom };
       },
     };
@@ -185,6 +221,7 @@ export function commentsExtension(get: () => CommentCallbacks): Extension {
   return [
     commentsField,
     selectionToolbar(get),
+    tooltips({ tooltipSpace: phoneTooltipSpace }),
     EditorView.domEventHandlers({
       click(event, view) {
         const target = event.target instanceof Element ? event.target.closest(".cm-comment-hl") : null;
