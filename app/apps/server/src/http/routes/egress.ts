@@ -18,6 +18,8 @@ import {
 } from "../../mcp/service-tokens.js";
 import type { LiveConnection } from "../../sync/hocuspocus.js";
 import { loadAgentGrants } from "../../permissions/agent-grants.js";
+import { ancestorFolderIds } from "../../permissions/resolver.js";
+import { personalSpaceOwner } from "../../registry/personal-space.js";
 
 /**
  * Owner/admin routes for managed spaces, the egress allowlist, the egress
@@ -102,6 +104,16 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
       [folderId, gate.orgId],
     );
     if (!f[0]) return c.json({ error: "Unknown folder" }, 404);
+    // A personal space ("My notes") is its owner's alone: marking it, or a
+    // folder inside it, would put its path on this admin list, and the space
+    // holds nothing an org policy should govern. Refused for everyone, like a
+    // service identity's scope (`service-tokens.ts validateScope`).
+    if (await personalSpaceOwner(await ancestorFolderIds(pool, folderId))) {
+      return c.json(
+        { error: "personal_space_folder", reason: "A personal space cannot be a managed space" },
+        400,
+      );
+    }
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     let ownerGroupId: string | null = null;
     if (b.ownerGroupId !== undefined && b.ownerGroupId !== null) {

@@ -1133,9 +1133,16 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `personal_spaces` folder (so scoping an ancestor, a later move, or a managed-space designation does
   not help), and `service-tokens.ts validateScope` refuses the folder or a descendant (400
   `personal_space_folder`). `GET /vaults/:id/access-tree` shows another person's space as its folder row
-  only, no notes or subfolders. Known gaps: an owner/admin can still MANAGE shares on it (grant
-  themselves in), a per-user vault-scoped grant survives item-Private, and `listVisibleFolders` hides an
-  org-denied folder from its owner's tree until a note in it is listed.
+  only, no notes or subfolders. **Nobody but its owner manages anything inside one**: `shares.ts
+  canManage` refuses owners, admins, stewards and a note's creator alike (403 `code: "personal_space"`)
+  on a folder or note whose chain holds ANOTHER person's space (`personal-space.ts personalSpaceOwner`),
+  so `POST`/`DELETE /api/shares`, `GET /shares` and `GET /resolve-access` (and so the Share popover's
+  `canChange`/`canRemove`) are closed to them and nobody can grant themselves in or lift the deny; the
+  owner keeps exactly what they had (their own notes as creator, and as an admin the folder too). The
+  managed-folders `PUT` refuses a space or any folder inside one for everyone (400
+  `personal_space_folder`). Known gaps: a per-user vault-scoped grant survives item-Private,
+  `listVisibleFolders` hides an org-denied folder from its owner's tree until a note in it is listed,
+  and a managed-folders row put on a space before that refusal still lists its path to admins.
 - `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
   (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer
   `owner | group | admins`; org stale criteria `stale_after_no_edit_days`, `approval_drift_days`,

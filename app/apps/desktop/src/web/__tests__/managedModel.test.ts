@@ -226,5 +226,6 @@ describe("the footer and errors", () => {
     expect(managedErrorText({ status: 400, body: { error: "invalid_allowlist" } })).toMatch(/can't be saved/);
     expect(managedErrorText({ status: 404, body: { error: "Unknown group" } })).toMatch(/no longer exists/);
     expect(managedErrorText({ status: 403, body: { error: "owner_or_admin_required" } })).toMatch(/owners and admins/);
+    expect(managedErrorText({ status: 400, body: { error: "personal_space_folder" } })).toMatch(/My notes/);
   });
 });

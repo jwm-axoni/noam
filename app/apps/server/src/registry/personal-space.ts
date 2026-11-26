@@ -17,12 +17,16 @@ import { canCreateIn } from "../permissions/http-gates.js";
  * note in it, whatever the vault posture. The owner can share a NOTE they wrote by
  * name (`shares.ts canManage` lets a note's creator), and moving a note out
  * with the ordinary move route is how it reaches a team. Sharing the FOLDER
- * itself is an owner/admin action (`canManage` has no folder creator rule).
+ * itself needs an owner/admin who is also the space's owner (`canManage` has
+ * no folder creator rule, and refuses everyone else inside a space).
+ *
+ * Nobody but the space's owner MANAGES anything inside it: `shares.ts
+ * canManage` refuses owners, admins, stewards and a note's creator alike on a
+ * resource whose chain holds someone else's space ({@link personalSpaceOwner}),
+ * so nobody can grant themselves in or delete the deny, and the managed-folders
+ * PUT refuses a folder that is, or is inside, a space.
  *
  * Known limits, all from the existing ACL rather than this module:
- *   - an owner/admin can MANAGE shares on any resource (role-based
- *     `canManage`), so one can grant themselves access or delete the deny. That
- *     is a visible, deliberate act on the share list, not a read path;
  *   - a per-USER vault-scoped grant survives item-Private in the resolver, so
  *     someone given one by name reads personal spaces too;
  *   - an org-denied folder is left out of everyone's folder tree
@@ -72,6 +76,24 @@ export async function findPersonalSpace(
     [vaultId, userId],
   );
   return rows[0] ? { folderId: rows[0].id, path: rows[0].path } : null;
+}
+
+/**
+ * The user whose personal space holds a folder chain (a folder or a note's
+ * folder, then every ancestor, as `resolver.ts ancestorFolderIds` returns it),
+ * or null when no folder on it is a personal space. Spaces sit at the vault
+ * root, so a chain holds at most one.
+ */
+export async function personalSpaceOwner(
+  folderIds: string[],
+  db: { query: typeof pool.query } = pool,
+): Promise<string | null> {
+  if (folderIds.length === 0) return null;
+  const { rows } = await db.query<{ user_id: string }>(
+    "SELECT user_id FROM personal_spaces WHERE folder_id = ANY($1::text[]) LIMIT 1",
+    [folderIds],
+  );
+  return rows[0]?.user_id ?? null;
 }
 
 export async function ensurePersonalSpace(

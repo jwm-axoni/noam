@@ -843,13 +843,15 @@ describe("agent participants (migration 041)", () => {
     for (const p of [svc.participantId, capped.body.participantId]) {
       expect((await grantAgent(f, "vault", f.org, "edit", f.owner, p)).status).toBe(201);
     }
-    const byId = async (docId: string) => {
-      const r = await http(f.owner, "GET", `/resolve-access?resourceType=file&resourceId=${docId}`);
+    const byId = async (docId: string, viewer = f.owner) => {
+      const r = await http(viewer, "GET", `/resolve-access?resourceType=file&resourceId=${docId}`);
       expect(r.status).toBe(200);
       return new Map<string, any>(r.body.agents.map((a: any) => [a.participantId, a]));
     };
     // Inside a personal space nothing reaches a service identity, whatever the grant.
-    const inPersonal = await byId(mine);
+    // Only the space's owner may ask who can access it; the vault owner is refused.
+    expect((await http(f.owner, "GET", `/resolve-access?resourceType=file&resourceId=${mine}`)).status).toBe(403);
+    const inPersonal = await byId(mine, f.member);
     expect(inPersonal.get(svc.participantId)).toMatchObject({ grant: "edit", permission: "none" });
     expect(await servicePermission(svc.id, mine)).toBe("none");
     // max_permission view caps the edit grant.

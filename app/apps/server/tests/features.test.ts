@@ -571,6 +571,22 @@ describe("personal space (My notes)", () => {
   });
 
   const create = (u: TestUser, v = vault) => req("POST", u, `/api/vaults/${v}/personal-space`);
+  /** A team row on a space, as written before nobody but its owner could
+   *  manage one (`shares.ts canManage` now refuses the POST). */
+  const legacyTeamRow = async (folderId: string, permission: "edit" | "view") => {
+    const refused = await req("POST", owner, "/api/shares", {
+      resourceType: "folder",
+      resourceId: folderId,
+      principalType: "org",
+      principalId: org,
+      permission,
+    });
+    expect(refused.status).toBe(403);
+    await pool.query(
+      "UPDATE shares SET permission = $2 WHERE resource_type = 'folder' AND resource_id = $1 AND principal_type = 'org'",
+      [folderId, permission],
+    );
+  };
 
   it("is created once per person and returned again after", async () => {
     const first = await create(alice);
@@ -694,24 +710,21 @@ describe("personal space (My notes)", () => {
     const visible = await listServiceVisibleFolders(id, vault);
     expect(visible.has(folderId)).toBe(false);
     expect(visible.has(inner.id)).toBe(false);
-    // Designating the space managed (with the bots' group as owner) grants nothing.
-    expect((await req("PUT", owner, `/api/orgs/${org}/managed-folders/${folderId}`, { ownerGroupId: g })).status).toBe(200);
+    // The space cannot be designated managed; a row put there by hand (as from
+    // before that refusal), with the bots' group as owner, grants nothing.
+    expect((await req("PUT", owner, `/api/orgs/${org}/managed-folders/${folderId}`, { ownerGroupId: g })).status).toBe(400);
+    await pool.query(
+      "INSERT INTO managed_folders (folder_id, org_id, owner_group_id, created_by) VALUES ($1, $2, $3, $4)",
+      [folderId, org, g, owner.userId],
+    );
     expect(await servicePermission(id, doc)).toBe("none");
   });
 
   it("re-privates a space shared with the team when the vault mode is enforced", async () => {
     const { folderId, path } = (await (await create(alice)).json()) as { folderId: string; path: string };
     const doc = await seedNote(vault, folderId, `${path}/x.md`, alice.userId);
-    // Shared with the team through the per-item control (org row -> edit). Only
-    // an owner/admin can do that on a folder (`canManage` has no folder creator).
-    const shared = await req("POST", owner, "/api/shares", {
-      resourceType: "folder",
-      resourceId: folderId,
-      principalType: "org",
-      principalId: org,
-      permission: "edit",
-    });
-    expect(shared.status, await shared.clone().text()).toBeLessThan(300);
+    // Shared with the team (org row -> edit), as a legacy row.
+    await legacyTeamRow(folderId, "edit");
     expect(await effectivePermission(bob.userId, doc)).toBe("edit");
     rec.reset();
     const res = await req("PUT", owner, `/api/orgs/${org}/team-access`, { mode: "readonly" });
@@ -727,13 +740,7 @@ describe("personal space (My notes)", () => {
 
     // Enforcing Shared (no narrowing for any ordinary item) still kicks the
     // team off a space it re-privates.
-    await req("POST", owner, "/api/shares", {
-      resourceType: "folder",
-      resourceId: folderId,
-      principalType: "org",
-      principalId: org,
-      permission: "edit",
-    });
+    await legacyTeamRow(folderId, "edit");
     rec.reset();
     expect((await req("PUT", owner, `/api/orgs/${org}/team-access`, { mode: "open" })).status).toBe(200);
     expect(await effectivePermission(bob.userId, doc)).toBe("none");
@@ -782,14 +789,7 @@ describe("personal space (My notes)", () => {
   it("never overwrites a team share on the space when it re-asserts on rejoin", async () => {
     const { folderId, path } = (await (await create(alice)).json()) as { folderId: string; path: string };
     const doc = await seedNote(vault, folderId, `${path}/x.md`, alice.userId);
-    const shared = await req("POST", owner, "/api/shares", {
-      resourceType: "folder",
-      resourceId: folderId,
-      principalType: "org",
-      principalId: org,
-      permission: "view",
-    });
-    expect(shared.status).toBeLessThan(300);
+    await legacyTeamRow(folderId, "view");
     // Alice leaves (per-user rows go) and comes back.
     await pool.query("DELETE FROM shares WHERE principal_type = 'user' AND principal_id = $1", [alice.userId]);
     rec.reset();
