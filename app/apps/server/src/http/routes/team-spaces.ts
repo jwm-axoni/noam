@@ -160,6 +160,7 @@ export function createTeamSpaceRoutes(): Hono {
           id: string;
           rel_path: string;
           at: Date;
+          changed_at: Date;
           created_at: Date;
           owner_name: string | null;
           editor_name: string | null;
@@ -171,13 +172,17 @@ export function createTeamSpaceRoutes(): Hono {
         }>(
           `WITH base AS (
              SELECT n.id, n.rel_path, COALESCE(n.last_edited_at, n.updated_at) AS at, n.created_at,
-                    n.created_by, n.last_edited_by
+                    n.created_by, n.last_edited_by,
+                    -- An approval is a change too: a page written long ago and
+                    -- published today belongs in this week's changes.
+                    GREATEST(COALESCE(n.last_edited_at, n.updated_at),
+                             (SELECT max(a.approved_at) FROM note_approvals a WHERE a.doc_id = n.id)) AS changed_at
                FROM notes n
               WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-              ORDER BY COALESCE(n.last_edited_at, n.updated_at) DESC, n.id DESC
+              ORDER BY changed_at DESC, n.id DESC
               LIMIT ${HOME_SCAN_MAX}
            )
-           SELECT b.id, b.rel_path, b.at, b.created_at,
+           SELECT b.id, b.rel_path, b.at, b.changed_at, b.created_at,
                   cu.name AS owner_name, eu.name AS editor_name,
                   left(ni.content, ${HEAD_CHARS}) AS head,
                   ap.revision AS approval_revision, ap.approved_at,
@@ -228,7 +233,10 @@ export function createTeamSpaceRoutes(): Hono {
       .sort((a, b) => (b.date ?? b.r.at.toISOString()).localeCompare(a.date ?? a.r.at.toISOString()));
     const working = all.filter((r) => r.kb === null && r.type !== "project" && r.type !== "meeting");
     const since = Date.now() - CHANGED_DAYS * 86_400_000;
-    const changed = all.filter((r) => r.at.getTime() >= since);
+    // Newest change first, where an approval counts as a change.
+    const changed = all
+      .filter((r) => r.changed_at.getTime() >= since)
+      .sort((a, b) => b.changed_at.getTime() - a.changed_at.getTime() || (a.id < b.id ? 1 : -1));
     // Team names for exactly the rows drawn (a roll-up's rows can sit anywhere in `all`).
     const drawn = [
       ...kbRows.slice(0, TEAM_HOME_ROWS),
@@ -265,6 +273,7 @@ export function createTeamSpaceRoutes(): Hono {
               total: changed.length,
               items: changed.slice(0, TEAM_HOME_ROWS).map((r) => ({
                 ...base(r),
+                updatedAt: r.changed_at.toISOString(),
                 change:
                   r.approved_at && r.approved_at.getTime() >= since && r.kb === "verified"
                     ? "published"

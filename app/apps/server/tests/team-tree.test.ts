@@ -352,6 +352,28 @@ describe("GET /vaults/:vaultId/team-spaces/:groupId/home", () => {
     expect(h.sections.changed.items[0].change).toBe("new");
   });
 
+  it("a page written weeks ago and approved today is in this week's changes, as published", async () => {
+    const o = await setup("h4", { sealed: false });
+    const old = await note(o, "Deal desk", "Discount policy", "Policy.", o.users.dana);
+    await pool.query(
+      `UPDATE notes SET created_at = now() - interval '30 days', updated_at = now() - interval '30 days', last_edited_at = now() - interval '30 days' WHERE id = $1`,
+      [old],
+    );
+    let h = await json(await call(o.users.riley, "GET", `/api/vaults/${o.vault}/team-spaces/${o.groups.Sales}/home`));
+    expect(h.sections.changed.total).toBe(0);
+    await pool.query(`INSERT INTO note_approvals (doc_id, vault_id, revision, content, approved_by) VALUES ($1, $2, $3, $4, $5)`, [
+      old,
+      o.vault,
+      revisionOf("Policy."),
+      "Policy.",
+      o.owner.userId,
+    ]);
+    h = await json(await call(o.users.riley, "GET", `/api/vaults/${o.vault}/team-spaces/${o.groups.Sales}/home`));
+    expect(h.sections.changed.items).toHaveLength(1);
+    expect(h.sections.changed.items[0]).toMatchObject({ relPath: "Deal desk/Discount policy.md", change: "published" });
+    expect(Date.now() - Date.parse(h.sections.changed.items[0].updatedAt)).toBeLessThan(60_000);
+  });
+
   it("is computed over the readable set, and a space that is not the caller's is 404", async () => {
     const o = await setup("h3", { sealed: true });
     await note(o, "Deal desk", "Exception log", "Log.", o.users.dana);
