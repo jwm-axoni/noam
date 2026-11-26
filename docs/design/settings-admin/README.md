@@ -38,7 +38,7 @@ drives the same pages on its own seed.
 | Phone, Groups | [built-groups-390.png](built-groups-390.png) (open group), [built-groups-list-390.png](built-groups-list-390.png) (the list before it) |
 | Groups, Sync tokens | [built-groups-synctokens-1280.png](built-groups-synctokens-1280.png) |
 | Managed spaces | [built-managed-1280.png](built-managed-1280.png), [built-managed-drawer-1280.png](built-managed-drawer-1280.png), [built-managed-390.png](built-managed-390.png) |
-| Service identities | [built-service-1280.png](built-service-1280.png), [built-service-token-1280.png](built-service-token-1280.png) (a token just minted; it was revoked right after the shot), [built-service-390.png](built-service-390.png) |
+| Service identities | [built-service-1280.png](built-service-1280.png), [built-service-token-1280.png](built-service-token-1280.png) (a token just minted, its value redacted in the image), [built-service-390.png](built-service-390.png) |
 | Egress allowlist | [built-egress-1280.png](built-egress-1280.png), [built-egress-log-1280.png](built-egress-log-1280.png), [built-egress-390.png](built-egress-390.png) |
 | Billing | [built-billing-1280.png](built-billing-1280.png), [built-billing-390.png](built-billing-390.png): the preview server has no payment provider, so this is the plain "not set up" state; the paid and free states are covered by `billingModel.test.ts` |
 
