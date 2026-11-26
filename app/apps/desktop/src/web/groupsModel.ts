@@ -23,11 +23,22 @@ export function groupLists(groups: readonly OrgGroup[]): { departments: GroupLis
   };
 }
 
-/** The group to open: the one asked for if it still exists, else the first department, else the first group. */
-export function pickGroup(groups: readonly OrgGroup[], wanted: string | null): string | null {
+/**
+ * The group to open: the one asked for if it still exists; else the first
+ * department (by name) that has something to show — an access row or a
+ * steward — else the first department, else the first group.
+ */
+export function pickGroup(
+  groups: readonly OrgGroup[],
+  wanted: string | null,
+  overrides: readonly GroupAccessOverride[] = [],
+): string | null {
   if (wanted && groups.some((g) => g.id === wanted)) return wanted;
   const lists = groupLists(groups);
-  return lists.departments[0]?.id ?? lists.groups[0]?.id ?? null;
+  const byId = new Map(groups.map((g) => [g.id, g]));
+  const withAccess = new Set(overrides.map((o) => o.groupId));
+  const busy = lists.departments.find((d) => withAccess.has(d.id) || (byId.get(d.id)?.stewards ?? []).length > 0);
+  return busy?.id ?? lists.departments[0]?.id ?? lists.groups[0]?.id ?? null;
 }
 
 /** Names for share targets: the admin's unfiltered access tree, one per vault. */
@@ -156,4 +167,31 @@ export function stewardErrorText(error: unknown): string {
   if (body?.code === "not_in_department") return "A steward has to be in the department.";
   if (body && typeof body.error === "string") return body.error;
   return error instanceof Error ? error.message : String(error);
+}
+
+export interface ScimTokenRow {
+  id: string;
+  name: string;
+  label: string;
+  created: string;
+  lastUsed: string;
+}
+
+/** The sync tokens card: newest first, prefix only (the server keeps no plaintext). */
+export function scimTokenRows(tokens: readonly ScimTokenInfo[], now: number): ScimTokenRow[] {
+  const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  return [...tokens]
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .map((t) => ({
+      id: t.id,
+      name: t.name,
+      label: t.tokenPrefix.endsWith("…") ? t.tokenPrefix : `${t.tokenPrefix}…`,
+      created: cap(agoText(Date.parse(t.createdAt), now)),
+      lastUsed: t.lastUsedAt ? cap(agoText(Date.parse(t.lastUsedAt), now)) : "Never",
+    }));
+}
+
+/** A new sync token's name: what was typed, else the server's default. */
+export function scimTokenName(typed: string): string {
+  return typed.trim().slice(0, 100) || "Identity provider";
 }

@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+import type { EgressAuditEntry } from "../../lib/egressTypes";
+import type { ManagedFolder } from "../../lib/governanceTypes";
+import {
+  addName,
+  allowRows,
+  auditRow,
+  egressErrorText,
+  parseEgressTab,
+  recentRefusals,
+  removeName,
+  removeWarning,
+  whenText,
+  type AuditNames,
+} from "../egressModel";
+
+const NOW = new Date(2026, 10, 26, 15, 0).getTime();
+const list = { models: ["summarizer-v2", "assistant-large", "assistant-small"], tools: ["web-search"] };
+const managed: ManagedFolder[] = [
+  { folderId: "f-hr", vaultId: "v", path: "HR", allowedModels: ["assistant-large"], allowedTools: [] },
+  { folderId: "f-lc", vaultId: "v", path: "Legal/Contracts", allowedModels: null, allowedTools: null },
+];
+const used = {
+  models: new Map([["assistant-large", [{ kind: "ask" as const, label: "Ask" }, { kind: "service" as const, label: "Handbook bot" }]]]),
+  tools: new Map(),
+};
+
+describe("the models and tools tables", () => {
+  it("reads the tab from the URL", () => {
+    expect(parseEgressTab("?tab=log")).toBe("log");
+    expect(parseEgressTab("?tab=tools")).toBe("tools");
+    expect(parseEgressTab("")).toBe("models");
+  });
+
+  it("lists names with who uses them and which spaces let them through", () => {
+    const rows = allowRows("model", list, managed, used);
+    expect(rows.map((r) => [r.name, r.usedBy.map((u) => u.label), r.spaces])).toEqual([
+      ["assistant-large", ["Ask", "Handbook bot"], ["HR", "Legal / Contracts"]],
+      ["assistant-small", [], ["Legal / Contracts"]],
+      ["summarizer-v2", [], ["Legal / Contracts"]],
+    ]);
+    expect(allowRows("tool", list, managed, used)[0].spaces).toEqual(["Legal / Contracts"]);
+  });
+
+  it("adds a name under the server's rules", () => {
+    const ok = addName(list, "tool", "  ticket-export ");
+    expect(ok).toEqual({ ok: true, name: "ticket-export", next: { ...list, tools: ["ticket-export", "web-search"] } });
+    expect(addName(list, "model", " ")).toEqual({ ok: false, error: "Type the model's name." });
+    expect(addName(list, "model", "assistant-large")).toEqual({ ok: false, error: "assistant-large is already on the list." });
+    expect(addName(list, "model", "x".repeat(201))).toMatchObject({ ok: false });
+    expect(addName(list, "model", "a\u0007b")).toMatchObject({ ok: false });
+    const full = { models: Array.from({ length: 100 }, (_, i) => `m${i}`), tools: [] };
+    expect(addName(full, "model", "one-more")).toEqual({ ok: false, error: "The list holds at most 100 models." });
+  });
+
+  it("removes a name, asking first when something uses it", () => {
+    expect(removeName(list, "model", "assistant-small").models).toEqual(["summarizer-v2", "assistant-large"]);
+    const rows = allowRows("model", list, managed, used);
+    expect(removeWarning(rows[0])).toBe("Ask and Handbook bot use assistant-large. Once it's off the list, managed spaces refuse it.");
+    expect(removeWarning(rows[1])).toBeNull();
+  });
+});
+
+describe("the egress log", () => {
+  const names: AuditNames = {
+    users: new Map([["u-sara", "Sara Adams"]]),
+    participants: new Map([["p-rn", "Release notes agent"]]),
+    identities: new Map([["s-rn", "Release notes agent"]]),
+    folders: new Map([
+      ["f-hr", "HR"],
+      ["f-lc", "Legal / Contracts"],
+    ]),
+    notes: new Map([["n-cal", "Payroll calendar"]]),
+    groups: new Map([["g-sales", "Sales"]]),
+  };
+  const entry = (over: Partial<EgressAuditEntry>): EgressAuditEntry => ({
+    id: "1",
+    at: new Date(2026, 10, 26, 10, 42).toISOString(),
+    actorKind: "user",
+    actorId: "u-sara",
+    tokenId: null,
+    participantId: null,
+    action: "public_link",
+    destination: "public_link",
+    docIds: ["n-cal"],
+    managedFolderIds: ["f-hr"],
+    outcome: "refused",
+    reason: "managed_space_no_public_link",
+    tool: null,
+    ...over,
+  });
+
+  it("dates rows like the mockup", () => {
+    expect(whenText(new Date(2026, 10, 26, 10, 42).toISOString(), NOW)).toBe("Today 10:42");
+    expect(whenText(new Date(2026, 10, 25, 23, 0).toISOString(), NOW)).toBe("Yesterday");
+    expect(whenText(new Date(2026, 10, 22, 9, 0).toISOString(), NOW)).toBe("Nov 22");
+  });
+
+  it("says what was refused, by whom and why, in plain words", () => {
+    expect(auditRow(entry({}), names, NOW)).toMatchObject({
+      when: "Today 10:42",
+      outcome: "Refused",
+      lead: "Public link on ",
+      subject: "Payroll calendar",
+      who: "Sara Adams",
+      why: "managed space",
+    });
+    expect(
+      auditRow(
+        entry({ actorKind: "service", actorId: "s-rn", action: "read", destination: "model:assistant-xl", docIds: ["a", "b"], reason: "model_not_approved" }),
+        names,
+        NOW,
+      ),
+    ).toMatchObject({ lead: "Model ", code: "assistant-xl", middle: " reading ", subject: "HR", who: "Release notes agent", why: "not on the list" });
+    expect(auditRow(entry({ action: "export", destination: "export", docIds: [], managedFolderIds: ["f-lc"], reason: "managed_space_no_export" }), names, NOW)).toMatchObject({
+      lead: "Export of ",
+      subject: "Legal / Contracts",
+      why: "owners and admins only",
+    });
+    expect(auditRow(entry({ action: "share", destination: "share:group:g-sales", reason: "share_outside_department" }), names, NOW)).toMatchObject({
+      subject: "Payroll calendar with Sales",
+      why: "outside its department",
+    });
+    expect(auditRow(entry({ actorId: "gone", outcome: "allowed", reason: null, docIds: [], managedFolderIds: [] }), names, NOW)).toMatchObject({
+      outcome: "Allowed",
+      who: "Someone no longer in the vault",
+      subject: "managed content",
+      why: "allowed",
+    });
+    expect(auditRow(entry({ actorKind: "agent_token", participantId: "p-rn", action: "write", destination: "tool:ticket-export", reason: "managed_taint" }), names, NOW)).toMatchObject({
+      lead: "Tool ",
+      code: "ticket-export",
+      middle: " writing to ",
+      who: "Release notes agent",
+      why: "read managed content first",
+    });
+  });
+
+  it("keeps the newest refusals only", () => {
+    const rows = [entry({ id: "a" }), entry({ id: "b", outcome: "allowed" }), entry({ id: "c" })];
+    expect(recentRefusals(rows, 1).map((r) => r.id)).toEqual(["a"]);
+    expect(recentRefusals(rows).map((r) => r.id)).toEqual(["a", "c"]);
+  });
+
+  it("puts refusals in plain words", () => {
+    expect(egressErrorText({ status: 400, body: { error: "invalid_allowlist" } })).toMatch(/can't be saved/);
+    expect(egressErrorText({ status: 403, body: { error: "owner_or_admin_required" } })).toMatch(/owners and admins/);
+  });
+});

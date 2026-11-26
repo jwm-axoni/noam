@@ -156,7 +156,7 @@ describe("decideLanding", () => {
     expect(parseRoute("/v/team-handbook/settings/features")).toEqual({ kind: "settings", vault: "team-handbook", tab: "features" });
     expect(parseRoute("/v/team-handbook/settings/governance")).toEqual({ kind: "settings", vault: "team-handbook", tab: "governance" });
     expect(settingsHref("team-handbook", "governance")).toBe("/v/team-handbook/settings/governance");
-    expect(parseRoute("/v/team-handbook/settings/billing")).toEqual({ kind: "unknown" });
+    expect(parseRoute("/v/team-handbook/settings/payments")).toEqual({ kind: "unknown" });
     expect(decideLanding(parseRoute("/v/team-handbook/settings/features"), vaults, null)).toEqual({
       action: "settings",
       vault: handbook,
@@ -168,8 +168,22 @@ describe("decideLanding", () => {
       to: "/sign-in?next=%2Fv%2Fa%2Fsettings%2Ffeatures",
     });
     expect(settingsHref("team handbook")).toBe("/v/team%20handbook/settings/general");
-    // Only pages that exist get a row: the mockup's order, no dead links.
-    expect(VAULT_SETTINGS_ROWS.map((r) => r.label)).toEqual(["General", "Members", "Groups & departments", "Governance", "Features"]);
+    // Every row of the picked mockup, in its order.
+    expect(VAULT_SETTINGS_ROWS.map((r) => r.label)).toEqual([
+      "General",
+      "Members",
+      "Groups & departments",
+      "Managed spaces",
+      "Service identities",
+      "Egress allowlist",
+      "Governance",
+      "Features",
+      "Billing",
+    ]);
+    for (const tab of ["managed", "service", "egress", "billing"] as const) {
+      expect(parseRoute(`/v/a/settings/${tab}`)).toEqual({ kind: "settings", vault: "a", tab });
+      expect(settingsHref("a", tab)).toBe(`/v/a/settings/${tab}`);
+    }
   });
 
   it("reports an account with no vaults", () => {

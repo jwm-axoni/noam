@@ -14,6 +14,9 @@
 //    • approvals and backdated edits, then a real governance sweep, so the
 //      inbox shows overdue / stale / never-approved notes on its own data
 //    • two factories, two agent participants and two connected sources
+//    • HR and Legal as managed spaces, an egress allowlist of made-up model and
+//      tool names, two service identities (one token each, plaintext thrown
+//      away) and a few refused egress-log rows
 //    • the owner's private My notes space with a few notes
 //
 //  Generic sample data only: no real company, product or person.
@@ -29,6 +32,7 @@ import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
 import { ensureFeatureDefaults } from "../../src/features/store.js";
 import { seedGroup, seedGroupMember, seedGroupShare } from "../../tests/helpers/seed.js";
 import { mintScimToken } from "../../src/scim/tokens.js";
+import { createServiceIdentity, mintServiceToken } from "../../src/mcp/service-tokens.js";
 
 const DAY = 86_400_000;
 
@@ -485,6 +489,76 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     await pool.query(
       "INSERT INTO managed_folders (folder_id, org_id, owner_group_id, created_by) VALUES ($1, $2, $3, $4)",
       [await ensureFolder(team), orgId, groupIdByTeam.get(team) ?? null, ownerId],
+    );
+  }
+
+  // The egress allowlist (made-up model and tool names), narrowed in the two
+  // managed spaces to the large assistant and no tools.
+  for (const [kind, name] of [
+    ["model", "assistant-large"],
+    ["model", "assistant-small"],
+    ["model", "summarizer-v2"],
+    ["tool", "web-search"],
+    ["tool", "ticket-export"],
+  ] as const) {
+    await pool.query("INSERT INTO egress_allowlist (org_id, kind, name, created_by) VALUES ($1, $2, $3, $4)", [orgId, kind, name, ownerId]);
+  }
+  await pool.query(
+    "UPDATE managed_folders SET allowed_models = ARRAY['assistant-large'], allowed_tools = ARRAY[]::text[] WHERE org_id = $1",
+    [orgId],
+  );
+
+  // Two service identities, one token each. The plaintext is thrown away: the
+  // demo only needs the rows the Service identities page lists.
+  const handbookBot = await createServiceIdentity({
+    organizationId: orgId,
+    createdBy: ownerId,
+    name: "Handbook bot",
+    maxPermission: "view",
+    folderIds: [await ensureFolder("HR")],
+  });
+  const hbToken = await mintServiceToken({ organizationId: orgId, identityId: handbookBot.id, createdBy: ownerId, model: "assistant-large" });
+  await pool.query(
+    "UPDATE service_tokens SET created_at = now() - interval '9 days', last_used_at = now() - interval '12 minutes', use_count = 214 WHERE id = $1",
+    [hbToken.row.id],
+  );
+  const releaseAgent = await createServiceIdentity({
+    organizationId: orgId,
+    createdBy: ownerId,
+    name: "Release notes agent",
+    maxPermission: "edit",
+    groupId: groupIdByTeam.get("Engineering") ?? null,
+  });
+  const raToken = await mintServiceToken({
+    organizationId: orgId,
+    identityId: releaseAgent.id,
+    createdBy: ownerId,
+    model: "assistant-small",
+    tool: "web-search",
+  });
+  await pool.query(
+    "UPDATE service_tokens SET created_at = now() - interval '20 days', last_used_at = now() - interval '2 days', use_count = 31 WHERE id = $1",
+    [raToken.row.id],
+  );
+
+  // A few refusals in the egress log (backdated), so the log and "Recent
+  // refusals" have something to show.
+  const hrFolder = await ensureFolder("HR");
+  const legalFolder = await ensureFolder("Legal");
+  const hrDoc = docIdByPath.get("HR/Policies/Parental leave.md");
+  const legalDoc = docIdByPath.get("Legal/Acceptable use of AI tools.md");
+  const refusals: Array<[string, string, string, string, string | null, string | null, string, string, string | null]> = [
+    // at, actor_kind, actor_id, action, token_id, participant_id, destination, reason, doc
+    ["2 hours", "user", who(4), "public_link", null, null, "public_link", "managed_space_no_public_link", hrDoc ?? null],
+    ["1 day", "service", handbookBot.id, "read", hbToken.row.id, handbookBot.participantId, "model:assistant-xl", "model_not_approved", hrDoc ?? null],
+    ["3 days", "user", who(6), "export", null, null, "export", "managed_space_no_export", legalDoc ?? null],
+  ];
+  for (const [ago, kind, actor, action, tokenId, participantId, dest, reason, doc] of refusals) {
+    await pool.query(
+      `INSERT INTO egress_audit (org_id, at, actor_kind, actor_id, token_id, participant_id, action, destination,
+                                 doc_ids, managed_folder_ids, outcome, reason)
+       VALUES ($1, now() - $2::interval, $3, $4, $5, $6, $7, $8, $9, $10, 'refused', $11)`,
+      [orgId, ago, kind, actor, tokenId, participantId, action, dest, doc ? [doc] : [], [dest === "export" ? legalFolder : hrFolder], reason],
     );
   }
 

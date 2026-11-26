@@ -41,4 +41,11 @@ export interface ManagedFolder {
   folderId: string;
   vaultId: string;
   path: string;
+  /** The department (or group) that owns the space; sharing outside it is refused for non-admins. */
+  ownerGroupId?: string | null;
+  /** `null` = every model on the vault's egress allowlist; a list only narrows it. */
+  allowedModels?: string[] | null;
+  /** `null` = every tool on the vault's egress allowlist; a list only narrows it. */
+  allowedTools?: string[] | null;
+  createdAt?: string;
 }

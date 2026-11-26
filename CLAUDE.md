@@ -335,7 +335,9 @@ A Home nobody has set up still shows a welcome banner (with "Set up Home" for ow
 demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
 five teams with folder grants (one view-only), four identity-provider departments (one steward, a SCIM token, a pending invitation, sign-ins spread over weeks), backdated edits and approvals plus a governance policy
-and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources and the owner's My notes, so
+and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the owner's My notes, an egress allowlist of made-up model and tool
+names narrowed in the HR and Legal managed spaces, two service identities with a token each (plaintext
+thrown away) and a few refused egress-log rows, so
 every web screen has data on the preview. Bulk notes are spread over the past two months so What's
 new leads with that recent work.
 Browser proof: `scripts/web-e2e-home.mjs` (reuses the review seed).
@@ -348,21 +350,36 @@ screen; Preview as reads `GET …/features/preview`. Features are what people SE
 Every decision is in the pure `featuresModel.ts`. Browser proof: `scripts/web-e2e-features.mjs` (review seed +
 a member in a department).
 **Vault settings, option A** (picked: one page per item, mockups + parity list in `docs/design/settings-admin/`):
-the nav is `routes.ts VAULT_SETTINGS_ROWS` in the mockup's order, and a row whose page is not built yet
-(Managed spaces, Service identities, Egress allowlist, Billing) gets NO row, never a dead link; `/settings`
-lands on General. **General** (`GeneralPage.tsx`): name and icon read-only (nothing stores them), the
+the nav is `routes.ts VAULT_SETTINGS_ROWS` in the mockup's order (all nine rows are built; a row whose page
+does not exist gets NO row, never a dead link); `/settings` lands on General. **General** (`GeneralPage.tsx`): name and icon read-only (nothing stores them), the
 whole-vault mode through `GET/PUT …/team-access` — any change that would clear item settings or group
 grants is confirmed with exact counts first and then sent with `clearGroupGrants` — the server's sign-in
 methods read-only (`/api/auth-methods` + `…/scim-tokens`), and Delete (owner, name typed). **Members**
 (`MembersPage.tsx`): Better Auth invite/list/cancel plus `/api/invitations/:id/send` (else a copyable
-link), the join code (set-active, then `GET /api/orgs/join-code`), role and removal through
+link), the join code (`GET /api/orgs/:orgId/join-code`, owner/admin, org-scoped; the old
+session-active `GET /api/orgs/join-code` still works, both through `orgs.ts getOrCreateJoinCode`), role and removal through
 `/api/orgs/:orgId/members/:userId` under the server's rules, department from the groups list, last active
 from `…/activity`'s sessions. **Groups & departments** (`GroupsPage.tsx`, `/settings/groups[/:id]`;
 below 700 px the list and the open group are two steps): membership read-only (it comes from SCIM),
 "Has access to" from `team-access` group rows named by `access-tree`, stewards through
-`PUT …/groups/:id/stewards`. Every decision is in the pure `generalModel.ts` / `membersModel.ts` /
-`groupsModel.ts`. Browser proof: `scripts/web-e2e-settings-admin.mjs` (review seed + members, a
-department, a group, a SCIM token).
+`PUT …/groups/:id/stewards`, and a Sync tokens card (mint/list/revoke `…/scim-tokens`, the plaintext
+shown once from page state); it opens the first department with access rows or stewards. General
+re-reads `team-access` and re-plans right before a save (`generalModel.ts recheckChange`): changed counts
+show the new confirm, and a 409 `group_overrides_present` is put in plain words. **Managed spaces**
+(`ManagedPage.tsx`): the rules, the managed folders table, Mark a folder as managed, and a drawer
+(portalled, `AdminBits.tsx Drawer`) for the owning department and the per-space model/tool switches
+(all on = `null`, "follow the allowlist"; a list only narrows it) through `PUT/DELETE …/managed-folders/:id`.
+**Service identities** (`ServicePage.tsx`): the agents table, New service identity, and the open
+identity's tokens; a minted `svc_` token's plaintext is held only in page state (`OnceToken`), never
+re-read. **Egress allowlist** (`EgressPage.tsx`, `?tab=log`): Models / Tools / Log, every change ONE full
+`PUT …/egress-allowlist`, used-by (the Ask's model, live service tokens) and Recent refusals from
+`…/egress-audit`. The three load through one `egressData.ts loadEgressContext`. **Billing**
+(`BillingPage.tsx`): `/api/billing/config` `enabled: false` shows "not set up" and nothing else; otherwise
+plan, members, next invoice, the provider's portal (card and invoices live there), checkout, cancel at
+period end and transfer (owner). Every decision is in the pure `generalModel.ts` / `membersModel.ts` /
+`groupsModel.ts` / `managedModel.ts` / `serviceModel.ts` / `egressModel.ts` / `billingModel.ts`. Browser
+proof: `scripts/web-e2e-settings-admin.mjs` (review seed + members, a department, a group, a SCIM token,
+an allowlist and a refused audit row).
 **Vault settings → Governance** (`/v/:vault/settings/governance`, picked option A: one full page) is the second
 settings row. It reads `GET /api/orgs/:orgId/governance`, the groups, every vault's folders and
 `GET …/managed-folders`, and every edit (interval table, stale criteria, feed recipients, the never-approved flag,
@@ -692,7 +709,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   Proofs: `tests/scim-department-move.test.ts`, `tests/scim-hardening.test.ts`, `tests/scim-hardening-2.test.ts`,
   `tests/scim-hardening-3.test.ts`, `tests/scim-postcommit-failclosed.test.ts` (mocked resolver).
 - **Managed spaces, service identities, egress checks** (migration 033, S3c; `egress/policy.ts`,
-  `permissions/service-scope.ts`, `mcp/service-tokens.ts`, `http/routes/egress.ts`; server only, no UI).
+  `permissions/service-scope.ts`, `mcp/service-tokens.ts`, `http/routes/egress.ts`; the web's Vault settings
+Managed spaces, Service identities and Egress allowlist pages are its UI).
   A row in `managed_folders` marks a folder's subtree as content that must not leave company control
   (optional `owner_group_id` department and per-space `allowed_models`/`allowed_tools` that only NARROW
   the org list). It is an **egress** marker: `resolver.ts` and `vault-docs.ts` never read it, so who can

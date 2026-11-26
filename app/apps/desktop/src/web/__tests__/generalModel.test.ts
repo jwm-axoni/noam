@@ -7,6 +7,7 @@ import {
   modeSavedText,
   overrideLine,
   planModeChange,
+  recheckChange,
   signInRows,
   vaultLetter,
 } from "../generalModel";
@@ -41,7 +42,20 @@ describe("who can open notes by default", () => {
           ],
         }),
       ),
-    ).toBe("1 item is shared with a group or department.");
+    ).toBe("3 group or department grants also apply.");
+  });
+
+  it("counts groups in the same unit as the confirm (grants, not items)", () => {
+    const a = access({
+      groupOverrides: [
+        { id: "x", groupId: "g", vaultId: "v", resourceType: "folder", resourceId: "f", permission: "view" },
+        { id: "y", groupId: "h", vaultId: "v", resourceType: "folder", resourceId: "f", permission: "edit" },
+      ],
+    });
+    expect(overrideLine(a)).toBe("2 group or department grants also apply.");
+    const plan = planModeChange(a, "private");
+    if (plan.kind !== "confirm") throw new Error("expected a confirm");
+    expect(plan.body).toContain("2 group or department grants are removed.");
   });
 
   it("does nothing for the current mode when nothing would be cleared", () => {
@@ -70,6 +84,33 @@ describe("who can open notes by default", () => {
       clearGroupGrants: false,
       title: "Apply Shared to the entire vault again?",
     });
+  });
+
+  it("re-plans right before saving and asks again when the counts moved", () => {
+    const grant = { id: "x", groupId: "g", vaultId: "v", resourceType: "folder" as const, resourceId: "f", permission: "view" as const };
+    // Nothing to clear when the page opened, but a group grant arrived since.
+    const first = planModeChange(access(), "readonly");
+    if (first.kind === "none") throw new Error("expected a change");
+    const again = recheckChange(first, access({ groupOverrides: [grant] }));
+    expect(again.kind).toBe("reconfirm");
+    if (again.kind !== "reconfirm") throw new Error("expected a reconfirm");
+    expect(again.change.clearGroupGrants).toBe(true);
+    expect(again.change.title).toMatch(/^The counts changed\./);
+    expect(again.change.body).toContain("1 group or department grant is removed.");
+    // Same counts as confirmed: go ahead with what was shown.
+    const shown = planModeChange(access({ groupOverrides: [grant] }), "private");
+    if (shown.kind !== "confirm") throw new Error("expected a confirm");
+    expect(recheckChange(shown, access({ groupOverrides: [grant] }))).toMatchObject({ kind: "go", change: { clearGroupGrants: true } });
+    // The thing to clear went away: nothing left to confirm, save as a plain change.
+    expect(recheckChange(shown, access())).toEqual({ kind: "go", change: { kind: "apply", mode: "private", clearGroupGrants: false } });
+    // More grants than were confirmed: ask again.
+    expect(recheckChange(shown, access({ groupOverrides: [grant, { ...grant, id: "y" }] })).kind).toBe("reconfirm");
+    // Already in that mode with nothing to clear: nothing to save.
+    expect(recheckChange(first, access({ mode: "readonly" }))).toEqual({ kind: "none" });
+  });
+
+  it("puts a 409 group_overrides_present in plain words", () => {
+    expect(generalErrorText({ status: 409, body: { error: "group_overrides_present" } })).toMatch(/nothing was changed/);
   });
 
   it("says what a save did", () => {

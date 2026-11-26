@@ -105,6 +105,20 @@ export const ICON = {
     </>,
   ),
   copy: stroke(<path d="M8.5 8.5h11v11h-11zM15.5 8.5v-4h-11v11h4" />),
+  folderLock: stroke(
+    <>
+      <path d="M3.5 7a1 1 0 0 1 1-1h4.2l2 2h8.8a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-15a1 1 0 0 1-1-1z" />
+      <path d="M10.5 13.5v-1a1.5 1.5 0 0 1 3 0v1M9.8 13.5h4.4v3H9.8z" />
+    </>,
+  ),
+  card: stroke(<path d="M3.5 6.5h17v11h-17zM3.5 10h17M7 14.5h3" />),
+  link: stroke(<path d="M10 14a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7L11.5 6.8M14 10a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7l1.3-1.3" />),
+  info: stroke(
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11v5M12 8v.01" />
+    </>,
+  ),
 };
 
 export interface MenuItem {

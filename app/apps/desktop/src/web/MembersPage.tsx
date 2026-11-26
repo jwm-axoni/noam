@@ -92,10 +92,10 @@ export function MembersPage({
   useEffect(() => {
     let cancelled = false;
     reload().catch((e) => !cancelled && setLoad({ status: "error", message: memberErrorText(e) }));
-    // The join code belongs to the session's active vault, so make it this one first.
+    // Read by the vault's id: switching the session's active vault first raced
+    // with every other tab and request that reads the active vault.
     api
-      .setActiveOrganization(orgId)
-      .then(() => api.getJoinCode())
+      .getOrgJoinCode(orgId)
       .then(
         (value) => !cancelled && setCode({ value, error: null, copied: false }),
         (e) => !cancelled && setCode({ value: null, error: memberErrorText(e), copied: false }),
