@@ -98,6 +98,12 @@ export interface McpContext {
   /** A note's comments changed (src/comments/mcp.ts): open Comments panels re-read. */
   onCommentsChanged?: (vaultId: string, docId: string) => void;
   /**
+   * Who may read what changed (knowledge base settings): open vault channels
+   * re-read their readable set, or a socket that lost the live draft keeps
+   * receiving its updates. `disconnectDoc` only closes the doc's own sockets.
+   */
+  onAclChanged?: (vaultId: string) => void;
+  /**
    * Records one `tools/call` (ADR 0003 item 4): every tool, reads included,
    * with its outcome and result size. Injected by the HTTP route from
    * `src/audit/mcp-audit.ts`; absent only in focused unit tests. The tool
@@ -809,7 +815,7 @@ export async function readNote(ctx: McpContext, docId: string) {
   // Freshness governance (src/governance/ai.ts): null when the org has no policy.
   const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
   const freshness = gov?.freshness(docId) ?? null;
-  if (gov?.mode === "hidden" && gov.isStale(docId)) {
+  if (gov?.isHidden(docId)) {
     throw new McpToolError(
       "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
       { code: "forbidden", data: { code: "stale_hidden", freshness } },
@@ -878,7 +884,7 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
   // `hidden` keeps a stale note from every AI read until it is reviewed, its
   // approved text included (`approved_text_flag` serves that text on purpose).
   const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
-  if (gov?.mode === "hidden" && gov.isStale(docId)) {
+  if (gov?.isHidden(docId)) {
     throw new McpToolError(
       "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
       // A published-only caller gets no freshness: its reasons (approval
@@ -1528,8 +1534,8 @@ export async function listBlocks(ctx: McpContext, docId: string) {
   // offsets, so a stale note under `hidden` refuses, and under
   // `approved_text_flag` refuses too (its approved text is `read_note`'s to serve).
   const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
-  if (gov && gov.mode !== "normal" && gov.isStale(docId)) {
-    const code = gov.mode === "hidden" ? "stale_hidden" : "stale_approved_only";
+  if (gov && (gov.isHidden(docId) || (gov.mode === "approved_text_flag" && gov.isStale(docId)))) {
+    const code = gov.isHidden(docId) ? "stale_hidden" : "stale_approved_only";
     throw new McpToolError(
       code === "stale_hidden"
         ? "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed"

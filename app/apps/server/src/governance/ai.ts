@@ -20,6 +20,12 @@ import { freshnessOf } from "./sweep.js";
  * Obsolete notes (migration 043, `note_lifecycle`) leave search/query results
  * in EVERY mode of a governed org, and `freshness.lifecycle` says so on a
  * direct read_note (which still answers: the note exists and is readable).
+ *
+ * A knowledge base set to hide overdue pages (migration 047, `overdue_mode
+ * 'hide'`, Advanced "When a page is overdue for a re-check") does to its own
+ * overdue and stale pages what `hidden` does to stale ones, whatever the
+ * workspace's mode: out of search/query, and read_note refuses `stale_hidden`.
+ * `isHidden` is the one test for that refusal.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -31,6 +37,8 @@ export interface AiGovernance {
   /** Freshness per doc id; null for a note the sweep has not evaluated yet. */
   freshness(docId: string): Freshness;
   isStale(docId: string): boolean;
+  /** Kept from AI reads: stale under `hidden`, or overdue in a knowledge base that hides those. */
+  isHidden(docId: string): boolean;
 }
 
 export async function aiStaleMode(orgId: string, db: Queryable = defaultPool): Promise<AiStaleMode | null> {
@@ -50,16 +58,60 @@ export async function aiGovernance(
   const mode = await aiStaleMode(orgId, db);
   if (!mode) return null;
   const map = await freshnessOf(docIds, db);
+  const kbHidden = await kbHiddenOverdue(orgId, { docIds }, db);
+  const isStale = (id: string) => map.get(id)?.state === "stale";
   return {
     mode,
     freshness: (id) => map.get(id) ?? null,
-    isStale: (id) => map.get(id)?.state === "stale",
+    isStale,
+    isHidden: (id) => (mode === "hidden" && isStale(id)) || kbHidden.has(id),
   };
 }
 
 /**
+ * Overdue (or stale) notes whose closest knowledge base hides overdue pages,
+ * among `docIds` or in one vault.
+ */
+export async function kbHiddenOverdue(
+  orgId: string,
+  scope: { docIds: string[] } | { vaultId: string },
+  db: Queryable = defaultPool,
+): Promise<Set<string>> {
+  if ("docIds" in scope && scope.docIds.length === 0) return new Set();
+  const { rows } = await db.query<{ doc_id: string }>(
+    `WITH RECURSIVE chain AS (
+       SELECT n.id AS doc_id, n.folder_id AS fid, 0 AS depth
+         FROM notes n
+         -- By its reasons too: a page sent for review shows in_review but is
+         -- still overdue until someone verifies it, and must stay hidden.
+         JOIN note_freshness f ON f.doc_id = n.id AND f.org_id = $1
+          AND (f.state IN ('overdue', 'stale')
+               OR f.reasons && ARRAY['review_overdue', 'no_edit', 'approval_drift']::text[])
+        WHERE ($2::text[] IS NULL OR n.id = ANY($2::text[]))
+          AND ($3::text IS NULL OR n.vault_id = $3)
+          AND n.folder_id IS NOT NULL
+       UNION ALL
+       SELECT c.doc_id, p.parent_id, c.depth + 1
+         FROM chain c JOIN folders p ON p.id = c.fid
+        WHERE p.parent_id IS NOT NULL AND c.depth < 256
+     ),
+     closest AS (
+       SELECT DISTINCT ON (c.doc_id) c.doc_id, kb.folder_id
+         FROM chain c JOIN knowledge_bases kb ON kb.folder_id = c.fid AND kb.org_id = $1
+        ORDER BY c.doc_id, c.depth
+     )
+     SELECT cl.doc_id FROM closest cl
+       JOIN knowledge_base_settings s ON s.folder_id = cl.folder_id
+      WHERE s.overdue_mode = 'hide'`,
+    [orgId, "docIds" in scope ? scope.docIds : null, "vaultId" in scope ? scope.vaultId : null],
+  );
+  return new Set(rows.map((r) => r.doc_id));
+}
+
+/**
  * Notes of a vault to subtract from a search/query readable set: stale ones
- * under `hidden`, and obsolete ones whenever the org is governed.
+ * under `hidden`, overdue ones in a knowledge base that hides them, and
+ * obsolete ones whenever the org is governed.
  */
 export async function hiddenStaleDocs(
   orgId: string,
@@ -76,5 +128,7 @@ export async function hiddenStaleDocs(
       WHERE l.org_id = $1 AND n.vault_id = $2 AND l.state = 'obsolete'`,
     [orgId, vaultId, mode === "hidden"],
   );
-  return new Set(rows.map((r) => r.doc_id));
+  const out = new Set(rows.map((r) => r.doc_id));
+  for (const id of await kbHiddenOverdue(orgId, { vaultId }, db)) out.add(id);
+  return out;
 }

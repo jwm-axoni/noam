@@ -25,6 +25,7 @@ import {
   type NoteEdit,
 } from "./service.js";
 import type { KnowledgeQuery, PropertyPredicate } from "../knowledge/query.js";
+import { getKnowledgeBaseSettingsTool, updateKnowledgeBaseSettingsTool } from "../knowledge/kb-settings-mcp.js";
 import {
   getFactoryRequestTool,
   listFactoriesTool,
@@ -107,6 +108,19 @@ function optStrOrNull(args: Args, key: string): string | null | undefined {
 }
 
 const S = (description: string) => ({ type: "string", description });
+
+const KB_SETTING_KEYS = new Set(["reviewers", "draftWriters", "recheckDays", "overdueMode", "reviewersRequired", "typeRules"]);
+
+/** update_knowledge_base_settings' `changes`: an object of known keys only. */
+function reqChanges(args: Args): Record<string, unknown> {
+  const v = args.changes;
+  if (typeof v !== "object" || v === null || Array.isArray(v)) {
+    throw new McpToolError("Missing required object argument: changes");
+  }
+  const unknown = Object.keys(v).filter((k) => !KB_SETTING_KEYS.has(k));
+  if (unknown.length > 0) throw new McpToolError(`Unknown setting(s) in changes: ${unknown.join(", ")}`);
+  return v as Record<string, unknown>;
+}
 
 const KNOWLEDGE_OPS = new Set<PropertyPredicate["op"]>([
   "eq",
@@ -805,6 +819,71 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { idempotentHint: true },
     handler: (ctx, a) => resolveCommentTool(ctx, reqStr(a, "threadId"), optBool(a, "resolved") ?? true),
+  },
+  // ── knowledge base settings (migration 047) ── the web's Space settings › Knowledge base tab.
+  {
+    name: "get_knowledge_base_settings",
+    description:
+      "Read a knowledge base's settings: its reviewers (null = the default, the team's leads, else workspace owners and admins), who can read published pages, who can write drafts (team | reviewers | company), how often pages are re-checked (recheckDays), reviewers needed to publish, what happens to an overdue page (label | hide from search, Ask and agents), rules per page type, and how many pages have a rule of their own. folderId is the knowledge base's folder. Only for a workspace owner or admin or the team's leads. includeDirectory adds the workspace's people and groups (ids to name reviewers with).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        folderId: S("The knowledge base's folder id"),
+        includeDirectory: { type: "boolean", description: "Also return the people and groups reviewers can be picked from (default false)" },
+      },
+      required: ["folderId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => getKnowledgeBaseSettingsTool(ctx, reqStr(a, "folderId"), optBool(a, "includeDirectory") ?? false),
+  },
+  {
+    name: "update_knowledge_base_settings",
+    description:
+      "Change a knowledge base's settings, the same as its Space settings page. Pass only the fields to change in `changes`; the rest are kept. reviewers: an array of {kind: user | group, id} (null = back to the default); draftWriters: team | reviewers | company; recheckDays: 1 to 3650; overdueMode: label | hide; reviewersRequired: 1 or 2; typeRules: the FULL list of [{type, recheckDays (null = never), reviewersRequired (null = as the knowledge base)}]. Pages are re-checked against the new rules right away. Only for a workspace owner or admin or the team's leads.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        folderId: S("The knowledge base's folder id"),
+        changes: {
+          type: "object",
+          description: "The settings to change",
+          properties: {
+            reviewers: {
+              type: ["array", "null"],
+              items: {
+                type: "object",
+                properties: { kind: { type: "string", enum: ["user", "group"] }, id: { type: "string" } },
+                required: ["kind", "id"],
+                additionalProperties: false,
+              },
+            },
+            draftWriters: { type: "string", enum: ["team", "reviewers", "company"] },
+            recheckDays: { type: "integer", minimum: 1, maximum: 3650 },
+            overdueMode: { type: "string", enum: ["label", "hide"] },
+            reviewersRequired: { type: "integer", enum: [1, 2] },
+            typeRules: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  type: { type: "string" },
+                  recheckDays: { type: ["integer", "null"], minimum: 1, maximum: 3650 },
+                  reviewersRequired: { type: ["integer", "null"], enum: [1, 2, null] },
+                },
+                required: ["type"],
+                additionalProperties: false,
+              },
+            },
+          },
+          additionalProperties: false,
+        },
+      },
+      required: ["folderId", "changes"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => updateKnowledgeBaseSettingsTool(ctx, reqStr(a, "folderId"), reqChanges(a)),
   },
 ];
 

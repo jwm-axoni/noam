@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { fireNoteStaleTriggersForOrg } from "../factory/triggers.js";
+import { KB_DEFAULT_RECHECK_DAYS } from "../knowledge/base-defaults.js";
 import { noteTypesForSweep } from "./verification.js";
 
 /**
@@ -30,6 +31,16 @@ import { noteTypesForSweep } from "./verification.js";
  * of its frontmatter `type` (`verification.ts noteTypesForSweep`), else the
  * closest folder rule, else the vault default. Its interval and verifiers are
  * used; `rule_source`, `mode` and `verifiers` are stored on the verdict.
+ *
+ * Knowledge bases (migrations 046/047) slot in as the most specific rules a
+ * team sets: inside one, its rule for the note's type beats the workspace's
+ * type rule, and its own settings act as a folder rule on the knowledge base's
+ * folder (a closer folder rule still wins). Both are approval rules: a page is
+ * published by approving it, and re-checked every `recheck_days` (a type rule
+ * may say never). When a page or type rule names nobody, the knowledge base's
+ * reviewers apply, else owners and admins. An org with a knowledge base is
+ * always governed: the sweep gives it an all-off policy row if it has none
+ * (`ensureKnowledgeBasePolicy`), so its other notes keep no rules.
  *
  * State precedence: in_review (someone asked for approval) > stale (no_edit |
  * approval_drift | review_overdue when `review_due_counts`) > overdue >
@@ -79,55 +90,59 @@ anc AS (
 ),
 folder_rule AS (
   SELECT DISTINCT ON (a.folder_id)
-         a.folder_id, r.review_interval_days, r.reviewer_kind, r.reviewer_group_id
+         a.folder_id, a.depth, r.review_interval_days, r.reviewer_kind, r.reviewer_group_id
     FROM anc a
     JOIN governance_folder_rules r ON r.folder_id = a.ancestor_id AND r.org_id = $1
    ORDER BY a.folder_id, a.depth
 ),
-base AS (
+-- The closest knowledge base a folder is in (migration 046) and its settings
+-- (047, a missing row = the defaults). Its reviewers default to the team's
+-- leads (the department's stewards); none of those = owners and admins.
+kb_rule AS (
+  SELECT DISTINCT ON (a.folder_id)
+         a.folder_id, a.depth AS kb_depth, kb.folder_id AS kb_id,
+         COALESCE(s.recheck_days, ${KB_DEFAULT_RECHECK_DAYS}) AS kb_days,
+         COALESCE(
+           s.reviewers,
+           (SELECT jsonb_agg(jsonb_build_object('kind', 'user', 'id', gs.user_id) ORDER BY gs.user_id)
+              FROM group_stewards gs JOIN groups g ON g.id = gs.group_id AND g.deleted_at IS NULL
+             WHERE gs.group_id = kb.group_id AND gs.org_id = $1),
+           '[]'::jsonb) AS kb_verifiers
+    FROM anc a
+    JOIN knowledge_bases kb ON kb.folder_id = a.ancestor_id AND kb.org_id = $1
+    LEFT JOIN knowledge_base_settings s ON s.folder_id = kb.folder_id
+   ORDER BY a.folder_id, a.depth
+),
+ruled AS (
   SELECT n.id AS doc_id, n.vault_id, n.created_at, n.last_edited_at,
-         COALESCE(n.last_edited_at, n.created_at) AS last_edit,
+         -- Most specific first: the page's own rule, the knowledge base's rule
+         -- for its type, the workspace's type rule, then the CLOSER of the
+         -- knowledge base and the closest folder rule (the knowledge base wins
+         -- a tie: its own folder), then the vault default.
          CASE WHEN pv.doc_id IS NOT NULL THEN 'page'
+              WHEN kt.type_value IS NOT NULL THEN 'knowledge_base_type'
               WHEN tr.type_value IS NOT NULL THEN 'type'
+              WHEN kr.kb_id IS NOT NULL AND (fr.folder_id IS NULL OR kr.kb_depth <= fr.depth) THEN 'knowledge_base'
               WHEN fr.folder_id IS NOT NULL THEN 'folder'
               ELSE 'vault' END AS rule_source,
-         CASE WHEN pv.doc_id IS NOT NULL THEN pv.mode
-              WHEN tr.type_value IS NOT NULL THEN tr.mode
-              WHEN fr.folder_id IS NOT NULL THEN
-                CASE WHEN fr.review_interval_days IS NULL THEN 'off' ELSE 'recurring' END
-              WHEN pol.review_interval_days IS NOT NULL THEN 'recurring'
-         END AS mode,
-         CASE WHEN pv.doc_id IS NOT NULL THEN pv.review_interval_days
-              WHEN tr.type_value IS NOT NULL THEN tr.review_interval_days
-              WHEN fr.folder_id IS NOT NULL THEN fr.review_interval_days
-              ELSE pol.review_interval_days END AS interval_days,
-         -- A page rule with no verifiers of its own inherits them: the type
-         -- rule's, else the folder/vault reviewer. A type rule with none
-         -- means the note's owner.
-         COALESCE(NULLIF(pv.verifiers, '[]'::jsonb), NULLIF(tr.verifiers, '[]'::jsonb), '[]'::jsonb) AS verifiers,
-         CASE WHEN COALESCE(NULLIF(pv.verifiers, '[]'::jsonb), NULLIF(tr.verifiers, '[]'::jsonb)) IS NOT NULL
-                THEN 'verifiers'
-              WHEN tr.type_value IS NOT NULL THEN 'owner'
-              WHEN fr.folder_id IS NOT NULL THEN fr.reviewer_kind
-              ELSE pol.reviewer_kind END AS rk,
-         CASE WHEN COALESCE(NULLIF(pv.verifiers, '[]'::jsonb), NULLIF(tr.verifiers, '[]'::jsonb)) IS NOT NULL
-                OR tr.type_value IS NOT NULL THEN NULL
-              WHEN fr.folder_id IS NOT NULL THEN fr.reviewer_group_id
-              ELSE pol.reviewer_group_id END AS rg,
+         pv.doc_id AS pv_doc, pv.mode AS pv_mode, pv.review_interval_days AS pv_days, pv.verifiers AS pv_verifiers,
+         kt.recheck_days AS kt_days, kt.type_value AS kt_type,
+         tr.mode AS tr_mode, tr.review_interval_days AS tr_days, tr.verifiers AS tr_verifiers,
+         kr.kb_id, kr.kb_days, kr.kb_verifiers,
+         fr.review_interval_days AS fr_days, fr.reviewer_kind AS fr_kind, fr.reviewer_group_id AS fr_group,
          lc.state AS lifecycle,
          ks.source_revision AS live_rev,
          ap.revision AS appr_rev, ap.approved_at,
          sa.at AS sa_at,
-         prev.drift_since AS prev_drift_since,
-         pol.stale_after_no_edit_days, pol.approval_drift_days, pol.review_due_counts,
-         pol.flag_unapproved_in_managed_after_days
+         prev.drift_since AS prev_drift_since
     FROM notes n
     JOIN vaults v ON v.id = n.vault_id AND v.organization_id = $1
-    CROSS JOIN pol
     LEFT JOIN folder_rule fr ON fr.folder_id = n.folder_id
+    LEFT JOIN kb_rule kr ON kr.folder_id = n.folder_id
     LEFT JOIN page_verification pv ON pv.doc_id = n.id AND pv.org_id = $1
     LEFT JOIN unnest($4::text[], $5::text[]) AS nt(doc_id, type_value) ON nt.doc_id = n.id
     LEFT JOIN governance_type_rules tr ON tr.org_id = $1 AND tr.type_value = nt.type_value
+    LEFT JOIN knowledge_base_type_rules kt ON kt.folder_id = kr.kb_id AND kt.type_value = nt.type_value
     LEFT JOIN note_lifecycle lc ON lc.doc_id = n.id
     LEFT JOIN note_knowledge_state ks ON ks.doc_id = n.id
     LEFT JOIN note_freshness prev ON prev.doc_id = n.id
@@ -142,13 +157,67 @@ base AS (
    WHERE n.deleted_at IS NULL
      AND ($3::text[] IS NULL OR n.id = ANY($3::text[]))
 ),
+named AS (
+  SELECT r.*,
+         -- Whose list applies when the rule names nobody of its own: a page
+         -- rule inherits its type's, else (inside a knowledge base) the
+         -- knowledge base's reviewers. Outside one, a type rule with none
+         -- means the note's owner and folder/vault rules name a reviewer kind.
+         COALESCE(
+           NULLIF(r.pv_verifiers, '[]'::jsonb),
+           -- the knowledge base's rule for its type outranks the workspace's
+           -- type rule here as in the rule itself (also under a page rule
+           -- that names nobody); a team with no leads then means admins
+           CASE WHEN r.kt_type IS NOT NULL THEN NULLIF(r.kb_verifiers, '[]'::jsonb)
+                ELSE COALESCE(
+                       NULLIF(r.tr_verifiers, '[]'::jsonb),
+                       CASE WHEN r.kb_id IS NOT NULL THEN NULLIF(r.kb_verifiers, '[]'::jsonb) END)
+           END
+         ) AS named_verifiers
+    FROM ruled r
+),
+base AS (
+  SELECT r.doc_id, r.vault_id, r.created_at, r.last_edited_at,
+         COALESCE(r.last_edited_at, r.created_at) AS last_edit,
+         r.rule_source,
+         CASE r.rule_source
+              WHEN 'page' THEN r.pv_mode
+              WHEN 'knowledge_base_type' THEN 'approval'
+              WHEN 'type' THEN r.tr_mode
+              WHEN 'knowledge_base' THEN 'approval'
+              WHEN 'folder' THEN CASE WHEN r.fr_days IS NULL THEN 'off' ELSE 'recurring' END
+              ELSE CASE WHEN pol.review_interval_days IS NOT NULL THEN 'recurring' END
+         END AS mode,
+         CASE r.rule_source
+              WHEN 'page' THEN r.pv_days
+              WHEN 'knowledge_base_type' THEN r.kt_days
+              WHEN 'type' THEN r.tr_days
+              WHEN 'knowledge_base' THEN r.kb_days
+              WHEN 'folder' THEN r.fr_days
+              ELSE pol.review_interval_days END AS interval_days,
+         COALESCE(r.named_verifiers, '[]'::jsonb) AS verifiers,
+         CASE WHEN r.named_verifiers IS NOT NULL THEN 'verifiers'
+              -- a knowledge base whose team has no leads: owners and admins
+              WHEN r.kb_id IS NOT NULL THEN 'admins'
+              WHEN r.rule_source = 'type' THEN 'owner'
+              WHEN r.rule_source = 'folder' THEN r.fr_kind
+              ELSE pol.reviewer_kind END AS rk,
+         CASE WHEN r.named_verifiers IS NOT NULL OR r.kb_id IS NOT NULL OR r.rule_source = 'type' THEN NULL
+              WHEN r.rule_source = 'folder' THEN r.fr_group
+              ELSE pol.reviewer_group_id END AS rg,
+         r.lifecycle, r.live_rev, r.appr_rev, r.approved_at, r.sa_at, r.prev_drift_since,
+         pol.stale_after_no_edit_days, pol.approval_drift_days, pol.review_due_counts,
+         pol.flag_unapproved_in_managed_after_days
+    FROM named r
+    CROSS JOIN pol
+),
 clk AS (
   SELECT b.*,
          GREATEST(b.approved_at, b.sa_at) AS last_reviewed,
          (COALESCE(b.mode = 'off', false) OR COALESCE(b.lifecycle = 'obsolete', false)) AS exempt,
          -- "Managed" for the never-approved flag: an approval rule, or (folder
          -- and vault rules, which have no mode of their own) any review interval.
-         CASE WHEN b.rule_source IN ('page', 'type') THEN b.mode = 'approval'
+         CASE WHEN b.rule_source IN ('page', 'type', 'knowledge_base', 'knowledge_base_type') THEN b.mode = 'approval'
               ELSE b.interval_days IS NOT NULL END AS managed,
          CASE WHEN b.interval_days IS NOT NULL THEN
            GREATEST(b.created_at, b.approved_at, b.sa_at) + make_interval(days => b.interval_days)
@@ -308,6 +377,7 @@ async function sweepOrgCommitted(
     await client.query("SELECT pg_advisory_xact_lock($1::int4, hashtext($2))", [ORG_LOCK_CLASS, orgId]);
     const now = opts.now ?? (await client.query<{ now: Date }>("SELECT now() AS now")).rows[0].now;
     const docIds = opts.docIds ?? null;
+    await ensureKnowledgeBasePolicy(orgId, client);
     const types = await noteTypesForSweep(orgId, docIds, client);
     const { rows } = await client.query<{ state: keyof SweepSummary["counts"]; n: number }>(SWEEP_SQL, [
       orgId,
@@ -342,6 +412,22 @@ async function sweepOrgCommitted(
   }
 }
 
+/**
+ * A knowledge base has rules of its own whatever the workspace set, so an org
+ * with one is governed: give it the all-off policy (no vault interval, every
+ * stale criterion off, `ai_stale_mode` normal) if it has no policy row. Its
+ * other notes stay exactly as ungoverned as before (always `fresh`, no
+ * reasons); only MCP reads start carrying a `freshness` label.
+ */
+export async function ensureKnowledgeBasePolicy(orgId: string, db: Queryable = defaultPool): Promise<void> {
+  await db.query(
+    `INSERT INTO governance_policies (org_id)
+     SELECT $1 WHERE EXISTS (SELECT 1 FROM knowledge_bases WHERE org_id = $1)
+     ON CONFLICT (org_id) DO NOTHING`,
+    [orgId],
+  );
+}
+
 /** Re-evaluate the given notes in place (after an approval or a review). Best-effort. */
 export async function resweepNotes(orgId: string, docIds: string[], db: pg.Pool = defaultPool): Promise<void> {
   try {
@@ -360,7 +446,7 @@ export interface TickResult {
 }
 
 /**
- * One interval tick: sweep every org with a policy, unless another instance
+ * One interval tick: sweep every org with a policy or a knowledge base, unless another instance
  * (or an overlapping tick on this one) holds the tick lock, in which case it
  * does nothing. `pg_try_advisory_lock` on a dedicated connection; released in
  * `finally` (and by Postgres if the connection dies).
@@ -379,7 +465,9 @@ export async function runSweepTick(
     locked = rows[0]?.ok === true;
     if (!locked) return { ran: false, orgs: [] };
     const { rows: orgs } = await db.query<{ org_id: string }>(
-      "SELECT org_id FROM governance_policies ORDER BY org_id",
+      `SELECT org_id FROM governance_policies
+       UNION SELECT org_id FROM knowledge_bases
+       ORDER BY org_id`,
     );
     const out: SweepSummary[] = [];
     for (const o of orgs) {

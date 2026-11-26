@@ -69,7 +69,7 @@ async function gate(ctx: McpContext, docId: string, tool: string, write: boolean
   await egressGate(() => mcpReadEgress(ctx.auth, [docId], tool));
   const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
   const stale = gov?.isStale(docId) ?? false;
-  if (gov?.mode === "hidden" && stale) {
+  if (gov?.isHidden(docId)) {
     throw new McpToolError(
       "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
       { code: "forbidden", data: { code: "stale_hidden", freshness: gov.freshness(docId) } },

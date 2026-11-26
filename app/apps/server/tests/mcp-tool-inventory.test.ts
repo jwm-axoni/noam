@@ -65,8 +65,12 @@ describe("MCP tool inventory", () => {
       // Verifying is deliberately NOT a tool: agents never verify.
       list_knowledge_base: "read",
       submit_for_review: "write",
+      // Knowledge base settings (migration 047): the same read and write as
+      // the web's Space settings, gated on managing the knowledge base.
+      get_knowledge_base_settings: "read",
+      update_knowledge_base_settings: "write",
     });
-    expect(TOOLS).toHaveLength(28);
+    expect(TOOLS).toHaveLength(30);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],

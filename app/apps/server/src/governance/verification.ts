@@ -2,6 +2,7 @@ import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { frontmatterEntries } from "../knowledge/markdown.js";
 import { scanHeads } from "../registry/note-kinds.js";
+import { KB_DEFAULT_RECHECK_DAYS } from "../knowledge/base-defaults.js";
 import { PolicyValidationError } from "./policy.js";
 
 /**
@@ -169,9 +170,13 @@ export async function readTypeRules(orgId: string, db: Queryable = defaultPool):
 }
 
 /**
- * The type value the sweep matches each note on: the first frontmatter `type`
- * value that has a rule. Only notes whose frontmatter mentions `type` are
- * parsed (`scanHeads`). Empty map when the org has no type rules.
+ * The type value the sweep matches each note on. A note inside a knowledge
+ * base takes the first frontmatter `type` value its OWN knowledge base has a
+ * rule for (those outrank the workspace's), else the first value with a
+ * workspace type rule; a rule in another knowledge base never counts, so one
+ * knowledge base's settings cannot change how a note elsewhere is matched.
+ * Only notes whose frontmatter mentions `type` are parsed (`scanHeads`).
+ * Empty map when the org has no type rules (its own or any knowledge base's).
  */
 export async function noteTypesForSweep(
   orgId: string,
@@ -179,12 +184,21 @@ export async function noteTypesForSweep(
   db: Queryable = defaultPool,
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const { rows: ruleRows } = await db.query<{ type_value: string }>(
+  const { rows: wsRows } = await db.query<{ type_value: string }>(
     "SELECT type_value FROM governance_type_rules WHERE org_id = $1",
     [orgId],
   );
-  if (ruleRows.length === 0) return out;
-  const ruled = new Set(ruleRows.map((r) => r.type_value));
+  const { rows: kbRows } = await db.query<{ folder_id: string; type_value: string }>(
+    "SELECT folder_id, type_value FROM knowledge_base_type_rules WHERE org_id = $1",
+    [orgId],
+  );
+  if (wsRows.length === 0 && kbRows.length === 0) return out;
+  const workspace = new Set(wsRows.map((r) => r.type_value));
+  const byKb = new Map<string, Set<string>>();
+  for (const r of kbRows) {
+    if (!byKb.has(r.folder_id)) byKb.set(r.folder_id, new Set());
+    byKb.get(r.folder_id)!.add(r.type_value);
+  }
   const ids =
     docIds ??
     (
@@ -195,18 +209,32 @@ export async function noteTypesForSweep(
       )
     ).rows.map((r) => r.id);
   if (ids.length === 0) return out;
+  // Each note's closest knowledge base, only when some knowledge base has type rules.
+  const kbOf = new Map<string, string>();
+  if (byKb.size > 0) {
+    const { rows } = await db.query<{ doc_id: string; folder_id: string }>(
+      `WITH RECURSIVE chain AS (
+         SELECT n.id AS doc_id, f.id, f.parent_id, 0 AS depth
+           FROM notes n JOIN folders f ON f.id = n.folder_id WHERE n.id = ANY($1::text[])
+         UNION ALL
+         SELECT c.doc_id, p.id, p.parent_id, c.depth + 1
+           FROM chain c JOIN folders p ON p.id = c.parent_id WHERE c.depth < 256
+       )
+       SELECT DISTINCT ON (c.doc_id) c.doc_id, k.folder_id
+         FROM chain c JOIN knowledge_bases k ON k.folder_id = c.id AND k.org_id = $2
+        ORDER BY c.doc_id, c.depth`,
+      [ids, orgId],
+    );
+    for (const r of rows) kbOf.set(r.doc_id, r.folder_id);
+  }
   await scanHeads(
     ids,
     "type",
     (id, head) => {
-      const values = frontmatterEntries(head).find((e) => e.key === "type")?.values ?? [];
-      for (const v of values) {
-        const t = normalizeType(v);
-        if (ruled.has(t)) {
-          out.set(id, t);
-          return;
-        }
-      }
+      const values = (frontmatterEntries(head).find((e) => e.key === "type")?.values ?? []).map(normalizeType);
+      const own = byKb.get(kbOf.get(id) ?? "");
+      const pick = (own && values.find((t) => own.has(t))) ?? values.find((t) => workspace.has(t));
+      if (pick) out.set(id, pick);
     },
     null,
     db,
@@ -401,17 +429,59 @@ export async function isNamedVerifier(userId: string, docId: string, db: Queryab
 }
 
 /**
- * The rule a note follows WITHOUT its page rule: its type rule, else its
- * closest folder rule, else the vault default (folder and vault rules have no
- * mode of their own: an interval reads as `recurring`, a folder's NULL as
- * `off`, the vault's NULL as no rule). Used to bound what a non-admin may set.
+ * The rule a note follows WITHOUT its page rule, in the sweep's precedence
+ * (`sweep.ts` `ruled`): its knowledge base's rule for its type, its workspace
+ * type rule, then the CLOSER of its knowledge base and its closest folder rule
+ * (the knowledge base wins a tie), else the vault default. A knowledge base is
+ * always `approval`; folder and vault rules have no mode of their own (an
+ * interval reads as `recurring`, a folder's NULL as `off`, the vault's NULL as
+ * no rule). Used to bound what a non-admin may set.
  */
 export async function inheritedRule(
   orgId: string,
   docId: string,
   db: Queryable = defaultPool,
-): Promise<{ source: "type" | "folder" | "vault"; mode: VerificationMode | null; reviewIntervalDays: number | null }> {
+): Promise<{
+  source: "knowledge_base_type" | "type" | "knowledge_base" | "folder" | "vault";
+  mode: VerificationMode | null;
+  reviewIntervalDays: number | null;
+}> {
   const t = (await noteTypesForSweep(orgId, [docId], db)).get(docId);
+  const { rows: chain } = await db.query<{
+    kb_id: string | null;
+    kb_depth: number | null;
+    kb_days: number | null;
+    kt_found: boolean;
+    kt_days: number | null;
+    fr_depth: number | null;
+    fr_days: number | null;
+  }>(
+    `WITH RECURSIVE chain AS (
+       SELECT f.id, f.parent_id, 0 AS depth FROM folders f JOIN notes n ON n.folder_id = f.id WHERE n.id = $1
+       UNION ALL
+       SELECT p.id, p.parent_id, c.depth + 1 FROM chain c JOIN folders p ON p.id = c.parent_id WHERE c.depth < 256
+     ),
+     kb AS (
+       SELECT k.folder_id, c.depth, COALESCE(s.recheck_days, ${KB_DEFAULT_RECHECK_DAYS}) AS days
+         FROM chain c JOIN knowledge_bases k ON k.folder_id = c.id AND k.org_id = $2
+         LEFT JOIN knowledge_base_settings s ON s.folder_id = k.folder_id
+        ORDER BY c.depth LIMIT 1
+     ),
+     fr AS (
+       SELECT c.depth, r.review_interval_days AS days FROM chain c
+         JOIN governance_folder_rules r ON r.folder_id = c.id AND r.org_id = $2
+        ORDER BY c.depth LIMIT 1
+     )
+     SELECT (SELECT folder_id FROM kb) AS kb_id, (SELECT depth FROM kb) AS kb_depth, (SELECT days FROM kb) AS kb_days,
+            EXISTS (SELECT 1 FROM knowledge_base_type_rules kt WHERE kt.folder_id = (SELECT folder_id FROM kb)
+                     AND kt.type_value = $3) AS kt_found,
+            (SELECT kt.recheck_days FROM knowledge_base_type_rules kt WHERE kt.folder_id = (SELECT folder_id FROM kb)
+                     AND kt.type_value = $3) AS kt_days,
+            (SELECT depth FROM fr) AS fr_depth, (SELECT days FROM fr) AS fr_days`,
+    [docId, orgId, t ?? null],
+  );
+  const c = chain[0];
+  if (c?.kb_id && c.kt_found) return { source: "knowledge_base_type", mode: "approval", reviewIntervalDays: c.kt_days };
   if (t) {
     const { rows } = await db.query<{ mode: VerificationMode; review_interval_days: number | null }>(
       "SELECT mode, review_interval_days FROM governance_type_rules WHERE org_id = $1 AND type_value = $2",
@@ -419,19 +489,11 @@ export async function inheritedRule(
     );
     if (rows[0]) return { source: "type", mode: rows[0].mode, reviewIntervalDays: rows[0].review_interval_days };
   }
-  const { rows: fr } = await db.query<{ review_interval_days: number | null }>(
-    `WITH RECURSIVE chain AS (
-       SELECT f.id, f.parent_id, 0 AS depth FROM folders f JOIN notes n ON n.folder_id = f.id WHERE n.id = $1
-       UNION ALL
-       SELECT p.id, p.parent_id, c.depth + 1 FROM chain c JOIN folders p ON p.id = c.parent_id WHERE c.depth < 256
-     )
-     SELECT r.review_interval_days FROM chain c
-       JOIN governance_folder_rules r ON r.folder_id = c.id AND r.org_id = $2
-      ORDER BY c.depth LIMIT 1`,
-    [docId, orgId],
-  );
-  if (fr[0]) {
-    const d = fr[0].review_interval_days;
+  if (c?.kb_id && (c.fr_depth === null || (c.kb_depth ?? 0) <= c.fr_depth)) {
+    return { source: "knowledge_base", mode: "approval", reviewIntervalDays: c.kb_days };
+  }
+  if (c && c.fr_depth !== null) {
+    const d = c.fr_days;
     return { source: "folder", mode: d === null ? "off" : "recurring", reviewIntervalDays: d };
   }
   const { rows: pol } = await db.query<{ review_interval_days: number | null }>(

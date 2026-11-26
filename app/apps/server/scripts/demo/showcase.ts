@@ -117,6 +117,24 @@ const PLAN: Planned[] = [
     editedDaysAgo: 41,
     cover: { preset: "sand" },
   },
+  // The People department's knowledge base (Space settings › Knowledge base):
+  // two published pages, one of them with a rule of its own.
+  {
+    path: "HR/Knowledge base/How to request time off.md",
+    type: "guide",
+    author: 1,
+    body: "Ask your manager in the HR tool at least two weeks ahead. Approved time off shows on the team calendar the next day.\n",
+    approve: { daysAgo: 12, by: 1 },
+    editedDaysAgo: 12,
+  },
+  {
+    path: "HR/Knowledge base/Benefits overview.md",
+    type: "policy",
+    author: 1,
+    body: "Health, dental and vision start on your first day. Open enrollment runs every November.\n",
+    approve: { daysAgo: 40, by: 1 },
+    editedDaysAgo: 40,
+  },
   {
     path: "HR/Policies/Remote work.md",
     type: "policy",
@@ -594,6 +612,20 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     }
     if (d.name === "People") {
       await seedGroupShare(orgId, "folder", await ensureFolder("HR"), gid, "edit");
+      // People's knowledge base, left at its default settings (its steward is
+      // its lead and so its default reviewer); one page carries its own rule.
+      await pool.query(
+        "INSERT INTO knowledge_bases (folder_id, org_id, vault_id, group_id, created_by) VALUES ($1, $2, $3, $4, $5)",
+        [await ensureFolder("HR/Knowledge base"), orgId, vaultId, gid, ownerId],
+      );
+      const benefits = docIdByPath.get("HR/Knowledge base/Benefits overview.md");
+      if (benefits) {
+        await pool.query(
+          `INSERT INTO page_verification (doc_id, org_id, mode, review_interval_days, verifiers, updated_by)
+           VALUES ($1, $2, 'approval', 90, '[]'::jsonb, $3)`,
+          [benefits, orgId, ownerId],
+        );
+      }
       const onboarding = docIdByPath.get("HR/Onboarding/Your first week.md");
       if (onboarding) await seedGroupShare(orgId, "file", onboarding, gid, "view");
     }
