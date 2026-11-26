@@ -5,6 +5,7 @@ import {
   addPlaceholder,
   avatarList,
   countHeading,
+  folderRowConfirm,
   isStarred,
   managedNotice,
   managedNoticeText,
@@ -12,8 +13,11 @@ import {
   peopleRows,
   permOptions,
   planStar,
+  privateText,
   publishView,
+  rowOptions,
   shareErrorText,
+  shareTabs,
   starredRows,
   summaryLabel,
 } from "../shareModel";
@@ -37,13 +41,17 @@ const grant = (over: Partial<SharingGrant>): SharingGrant => ({
   principalId: "u",
   principalName: null,
   groupKind: null,
+  memberCount: 1,
   memberIds: [],
   stewardIds: [],
   permission: "view",
+  reach: 1,
   createdBy: null,
   createdByName: null,
   canChange: true,
+  canRemove: true,
   ...over,
+  effective: over.effective ?? over.permission ?? "view",
 });
 
 /** The mockup's note: HR (6 people, from the folder), its owner, the vault owner, one person by name. */
@@ -69,19 +77,32 @@ function hrNote(): NoteSharing {
         principalId: "grp-hr",
         principalName: "HR",
         groupKind: "department",
+        memberCount: 6,
+        reach: 6,
         memberIds: hr,
         stewardIds: ["pn"],
         permission: "edit",
       }),
       grant({ id: "lena", principalId: "lo", createdBy: "pn", createdByName: "Priya Nair" }),
     ],
-    managed: { folderId: "f-hr", name: "HR", ownerGroupId: "grp-hr", ownerGroupName: "HR", ownerMemberIds: hr },
+    itemPrivate: false,
+    summary: { groups: [{ id: "grp-hr", name: "HR" }], others: 2 },
+    ownerStewardOf: ["HR"],
+    managed: {
+      folderId: "f-hr",
+      name: "HR",
+      ownerGroupId: "grp-hr",
+      ownerGroupName: "HR",
+      ownerGroupKind: "department",
+      ownerMemberCount: 6,
+      ownerMemberIds: hr,
+    },
     groups: [
       { id: "grp-hr", name: "HR", kind: "department", memberCount: 6 },
       { id: "grp-sales", name: "Sales", kind: "group", memberCount: 4 },
     ],
     createdBy: "pn",
-    viewer: { userId: "me", stewardCap: null },
+    viewer: { userId: "me", stewardCap: null, isAdmin: true },
   } as unknown as NoteSharing;
 }
 
@@ -98,7 +119,7 @@ describe("summary label", () => {
     expect(summaryLabel(s, "me")).toBe("Everyone in the vault");
   });
   it("says Only you, and counts people with no group", () => {
-    const s = { ...hrNote(), grants: [] };
+    const s = { ...hrNote(), grants: [], summary: { groups: [], others: 1 } };
     s.members = [member("me", "Me", "owner"), member("o", "O", "member", "none")];
     expect(summaryLabel(s, "me")).toBe("Only you");
     s.members[1] = member("o", "O", "member", "view");
@@ -107,8 +128,14 @@ describe("summary label", () => {
   });
   it("adds further groups", () => {
     const s = hrNote();
-    s.grants.push(grant({ id: "s", principalType: "group", principalId: "grp-s", principalName: "Sales", memberIds: ["lo"] }));
+    s.summary = { groups: [...s.summary.groups, { id: "grp-s", name: "Sales" }], others: 1 };
     expect(summaryLabel(s, "me")).toBe("HR + 1 group + 1 person");
+  });
+  it("uses the server's counts, so it needs no member list", () => {
+    const s = hrNote();
+    s.grants[0].memberIds = [];
+    expect(summaryLabel(s, "me")).toBe("HR + 2 people");
+    expect(peopleRows(s, "me")[0].sub).toBe("Department · 6 people · from the folder HR");
   });
 });
 
@@ -138,6 +165,7 @@ describe("people rows", () => {
   it("offers a control only where the server says the caller may change the row", () => {
     const s = hrNote();
     s.grants[0].canChange = false;
+    s.grants[0].canRemove = false;
     const rows = peopleRows(s, "me");
     expect(rows[0].grant).toBeNull();
     expect(rows[0].right).toBe("Can edit");
@@ -167,6 +195,73 @@ describe("people rows", () => {
     expect(permOptions(s)).toEqual(["edit", "view"]);
     s.viewer.stewardCap = "view";
     expect(permOptions(s)).toEqual(["view"]);
+  });
+});
+
+describe("fix round 1", () => {
+  it("B3: draws no team or group row that lets nobody in, and says the note is Private", () => {
+    const s = hrNote();
+    s.itemPrivate = true;
+    s.grants[0] = { ...s.grants[0], effective: "none", reach: 0 };
+    s.grants.push(grant({ id: "v", resourceType: "vault", inherited: true, principalType: "org", permission: "edit", effective: "none", reach: 0 }));
+    const rows = peopleRows(s, "me");
+    expect(rows.some((r) => r.kind === "group" || r.kind === "everyone")).toBe(false);
+    expect(privateText(s)).toMatch(/Private/);
+    expect(privateText(hrNote())).toBeNull();
+  });
+  it("a team row under a lock says it is capped at view", () => {
+    const s = hrNote();
+    s.grants[0].effective = "view";
+    expect(peopleRows(s, "me")[0].sub).toBe("Department · 6 people · from the folder HR · capped at view here");
+  });
+  it("B2: a row the caller may remove but not re-grant offers its level and Remove only", () => {
+    const s = hrNote();
+    s.grants[0].canChange = false;
+    const row = peopleRows(s, "me")[0];
+    expect(row).toMatchObject({ changeable: false, removable: true });
+    expect(row.grant?.id).toBe("hr");
+    expect(rowOptions(s, row)).toEqual(["edit"]);
+    const lena = peopleRows(s, "me").find((r) => r.key === "lena")!;
+    expect(rowOptions(s, lena)).toEqual(["edit", "view"]);
+  });
+  it("Codex P1: a person's own note share is drawn beside an older folder share, first", () => {
+    const s = hrNote();
+    s.grants = [
+      s.grants[0],
+      grant({ id: "old", resourceType: "folder", resourceId: "f-hr", inherited: true, folderName: "HR", principalId: "lo", createdByName: "Demo Owner" }),
+      grant({ id: "new", principalId: "lo", permission: "edit", createdByName: "Priya Nair" }),
+    ];
+    const lena = peopleRows(s, "me").filter((r) => r.title === "Lena Ortiz");
+    expect(lena.map((r) => r.key)).toEqual(["new", "old"]);
+    expect(lena[0].grant?.id).toBe("new");
+    expect(addCandidates({ ...s, managed: null }, "lena")).toEqual([]);
+    // A second row the caller cannot act on adds nothing.
+    s.grants[1] = { ...s.grants[1], canChange: false, canRemove: false };
+    expect(peopleRows(s, "me").filter((r) => r.title === "Lena Ortiz").map((r) => r.key)).toEqual(["new"]);
+  });
+  it("draws no grant row for someone already listed as the owner or a vault admin", () => {
+    const s = hrNote();
+    s.grants.push(grant({ id: "space", resourceType: "folder", inherited: true, principalId: "me", permission: "edit" }));
+    expect(peopleRows(s, "me").filter((r) => r.title === "Demo Owner").map((r) => r.key)).toEqual(["admin:me"]);
+  });
+  it("B1: a creator who may not see membership is offered the owning department only", () => {
+    const s = hrNote();
+    s.managed = { ...s.managed!, ownerMemberIds: [] };
+    s.groups = [];
+    expect(addCandidates(s, "")).toEqual([
+      { key: "group:grp-hr", principalType: "group", principalId: "grp-hr", label: "HR", sub: "Department · 6 people" },
+    ]);
+  });
+  it("asks before changing a folder's row from one note", () => {
+    const s = hrNote();
+    expect(folderRowConfirm(s.grants[0], "remove")).toMatch(/every note in the folder HR/);
+    expect(folderRowConfirm(s.grants[0], "view")).toMatch(/^This access comes from the folder HR\. Changing/);
+    expect(folderRowConfirm(s.grants[1], "remove")).toBeNull();
+  });
+  it("Codex P2: Publish shows only when public links are among the person's features", () => {
+    expect(shareTabs(["public_links", "graph_view"])).toEqual(["people", "publish"]);
+    expect(shareTabs(["graph_view"])).toEqual(["people"]);
+    expect(shareTabs(null)).toEqual(["people"]);
   });
 });
 

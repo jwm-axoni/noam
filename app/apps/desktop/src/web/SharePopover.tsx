@@ -12,13 +12,16 @@ import {
   addPlaceholder,
   avatarList,
   countHeading,
+  folderRowConfirm,
   managedNotice,
   MANAGED_PUBLISH_OFF,
   PERM_TEXT,
   peopleRows,
-  permOptions,
+  privateText,
   publishView,
+  rowOptions,
   shareErrorText,
+  shareTabs,
   summaryLabel,
   type Candidate,
   type Face,
@@ -133,6 +136,7 @@ export function SharePopover({
   selfId,
   noteUrl,
   anchor,
+  enabledFeatures,
   onClose,
 }: {
   api: ApiClient;
@@ -142,10 +146,14 @@ export function SharePopover({
   selfId: string;
   /** The app URL of the note, for Copy link. */
   noteUrl: string;
+  /** `features/me` for this vault (null until known): decides whether Publish shows. */
+  enabledFeatures: readonly string[] | null;
   anchor: HTMLElement | null;
   onClose: () => void;
 }) {
-  const [tab, setTab] = useState<"people" | "publish">("people");
+  const tabs = shareTabs(enabledFeatures);
+  const [picked, setTab] = useState<"people" | "publish">("people");
+  const tab = tabs.includes(picked) ? picked : "people";
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -207,7 +215,7 @@ export function SharePopover({
         </h2>
         <div className="web-share-head">
           <div className="web-share-tabs" role="tablist" aria-label="Share">
-            {(["people", "publish"] as const).map((t) => (
+            {tabs.map((t) => (
               <button
                 key={t}
                 type="button"
@@ -309,8 +317,13 @@ function PeopleTab({
     run(() => api.createShare({ resourceType: "file", resourceId: docId, principalType: c.principalType, principalId: c.principalId, permission: "view" }));
   const change = (row: ShareRow, next: Perm | "remove") => {
     const g = row.grant!;
-    if (next === "remove") return run(() => api.revokeShare(g.id));
     if (next === g.permission) return;
+    const ask = folderRowConfirm(g, next);
+    if (ask && !window.confirm(ask)) {
+      reload(); // put the select back on the stored level
+      return;
+    }
+    if (next === "remove") return run(() => api.revokeShare(g.id));
     return run(() =>
       api.createShare({
         resourceType: g.resourceType as "folder" | "file",
@@ -340,6 +353,7 @@ function PeopleTab({
         </div>
       )}
       <AddField sharing={s} disabled={busy} onPick={(c) => void add(c)} />
+      {privateText(s) && <p className="web-share-quiet web-share-private">{privateText(s)}</p>}
       {error && (
         <p className="web-share-error" role="alert">
           {error}
@@ -365,14 +379,12 @@ function PeopleTab({
                 disabled={busy}
                 onChange={(e) => void change(r, e.target.value as Perm | "remove")}
               >
-                {permOptions(s)
-                  .concat(r.value && !permOptions(s).includes(r.value) ? [r.value] : [])
-                  .map((p) => (
-                    <option key={p} value={p}>
-                      {PERM_TEXT[p]}
-                    </option>
-                  ))}
-                <option value="remove">Remove</option>
+                {rowOptions(s, r).map((p) => (
+                  <option key={p} value={p}>
+                    {PERM_TEXT[p]}
+                  </option>
+                ))}
+                {r.removable && <option value="remove">Remove</option>}
               </select>
             ) : (
               <span className="web-share-perm-text">{r.right}</span>

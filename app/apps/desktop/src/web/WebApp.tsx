@@ -968,6 +968,7 @@ function WebWorkspace({
               selfId={userId}
               noteUrl={`${window.location.origin}${noteHref(vaultKey(vault), note.docId)}`}
               anchor={shareButton.current}
+              enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
               onClose={() => setShareOpen(false)}
             />
           )}

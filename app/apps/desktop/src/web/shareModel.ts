@@ -23,21 +23,11 @@ function plural(n: number, one: string, many: string): string {
   return `${n} ${n === 1 ? one : many}`;
 }
 
-/** Group grants that actually let at least one reader in. */
-function groupGrants(s: NoteSharing): SharingGrant[] {
-  const can = new Set(readers(s).map((m) => m.userId));
-  const seen = new Set<string>();
-  return s.grants.filter((g) => {
-    if (g.principalType !== "group" || seen.has(g.principalId)) return false;
-    if (!g.memberIds.some((id) => can.has(id))) return false;
-    seen.add(g.principalId);
-    return true;
-  });
-}
-
 /**
  * The share button's label. `null` sharing = the caller may not see who has
  * access (the server's manage gate said no), so the button just says Share.
+ * Which groups let someone in, and how many readers are beyond them, is the
+ * server's count (`summary`): who is in a group is not the caller's to read.
  */
 export function summaryLabel(s: NoteSharing | null, selfId: string): string {
   if (!s) return "Share";
@@ -45,13 +35,11 @@ export function summaryLabel(s: NoteSharing | null, selfId: string): string {
   if (can.length === 0) return "No one yet";
   if (s.members.length > 1 && can.length === s.members.length) return "Everyone in the vault";
   if (can.length === 1 && can[0].userId === selfId) return "Only you";
-  const groups = groupGrants(s);
+  const groups = s.summary.groups;
   if (groups.length === 0) return plural(can.length, "person", "people");
-  const inGroup = new Set(groups.flatMap((g) => g.memberIds));
-  const others = can.filter((m) => !inGroup.has(m.userId)).length;
-  let label = groups[0].principalName ?? "A group";
+  let label = groups[0].name ?? "A group";
   if (groups.length > 1) label += ` + ${plural(groups.length - 1, "group", "groups")}`;
-  if (others > 0) label += ` + ${plural(others, "person", "people")}`;
+  if (s.summary.others > 0) label += ` + ${plural(s.summary.others, "person", "people")}`;
   return label;
 }
 
@@ -69,13 +57,15 @@ export function face(m: { userId: string; name: string | null; email: string | n
 
 /**
  * The overlapping avatars: the note's owner first, then people shared by
- * name, then everyone else who can open it; at most `max`, plus "+N".
+ * name, then vault owners and admins, then everyone else who can open it; at
+ * most `max`, plus "+N".
  */
 export function avatarList(s: NoteSharing | null, max = 3): { faces: Face[]; more: number } {
   if (!s) return { faces: [], more: 0 };
   const can = readers(s);
   const byName = new Set(s.grants.filter((g) => g.principalType === "user").map((g) => g.principalId));
-  const rank = (m: ResolvedMemberAccess) => (m.userId === s.createdBy ? 0 : byName.has(m.userId) ? 1 : 2);
+  const rank = (m: ResolvedMemberAccess) =>
+    m.userId === s.createdBy ? 0 : byName.has(m.userId) ? 1 : m.role === "owner" ? 2 : m.role === "admin" ? 3 : 4;
   const sorted = can.map((m, i) => ({ m, i })).sort((a, b) => rank(a.m) - rank(b.m) || a.i - b.i);
   return { faces: sorted.slice(0, max).map(({ m }) => face(m)), more: Math.max(0, sorted.length - max) };
 }
@@ -100,8 +90,12 @@ export interface ShareRow {
   /** A user row's face; a group row draws its initial instead. */
   face: Face | null;
   initial: string;
-  /** Set when the caller may change it: the grant to update or remove. */
+  /** Set when the caller may change or remove it: the grant to write. */
   grant: SharingGrant | null;
+  /** The dropdown offers other levels (else only its current level and Remove). */
+  changeable: boolean;
+  /** The dropdown offers Remove. */
+  removable: boolean;
   /** The text drawn when it cannot be changed (or the select's current value). */
   right: string;
   value: Perm | null;
@@ -113,43 +107,51 @@ function fromWhere(g: SharingGrant): string {
   return g.folderName ? ` · from the folder ${g.folderName}` : " · from the folder";
 }
 
+/** What a team row actually gives here, when that is less than the row says. */
+function teamCap(g: SharingGrant): string {
+  return g.effective === "view" && g.permission === "edit" ? " · capped at view here" : "";
+}
+
 /**
  * The People tab's rows, in the mockup's order: groups and departments, the
- * note's owner, vault owners and admins, people shared by name. A row gets a
- * permission control only when the server says this caller may change it.
+ * note's owner, vault owners and admins, people shared by name. A team or
+ * group row is drawn only when it lets someone in (the server's `reach`: an
+ * item set Private withdraws every one). A row gets a control only when the
+ * server says this caller may change or remove it; a person with two grants
+ * (one on the note, one from a folder) gets a row for each they may change.
  */
 export function peopleRows(s: NoteSharing, selfId: string): ShareRow[] {
   const rows: ShareRow[] = [];
   const members = new Map(s.members.map((m) => [m.userId, m]));
   const can = new Set(readers(s).map((m) => m.userId));
   const shown = new Set<string>();
-  const control = (g: SharingGrant): Pick<ShareRow, "grant" | "right" | "value"> => ({
-    grant: g.canChange && g.resourceType !== "vault" ? g : null,
-    right: PERM_TEXT[g.permission],
-    value: g.permission,
-  });
+  const control = (g: SharingGrant): Pick<ShareRow, "grant" | "right" | "value" | "changeable" | "removable"> => {
+    const changeable = g.canChange && g.resourceType !== "vault";
+    const removable = g.canRemove && g.resourceType !== "vault";
+    return { grant: changeable || removable ? g : null, changeable, removable, right: PERM_TEXT[g.permission], value: g.permission };
+  };
 
   for (const g of s.grants) {
+    if (g.principalType === "user" || g.reach <= 0) continue;
     if (g.principalType === "group") {
       const kind = g.groupKind === "department" ? "Department" : "Group";
-      const n = g.memberIds.length;
       rows.push({
         key: g.id,
         kind: "group",
         title: g.principalName ?? "Group",
         you: false,
-        sub: `${kind} · ${plural(n, "person", "people")}${fromWhere(g)}`,
+        sub: `${kind} · ${plural(g.memberCount, "person", "people")}${fromWhere(g)}${teamCap(g)}`,
         face: null,
         initial: (g.principalName ?? "G").trim().charAt(0).toUpperCase() || "G",
         ...control(g),
       });
-    } else if (g.principalType === "org") {
+    } else {
       rows.push({
         key: g.id,
         kind: "everyone",
         title: "Everyone in the vault",
         you: false,
-        sub: `${plural(s.members.length, "member", "members")}${fromWhere(g) || " · on this note"}`,
+        sub: `${plural(s.members.length, "member", "members")}${fromWhere(g) || " · on this note"}${teamCap(g)}`,
         face: null,
         initial: "E",
         ...control(g),
@@ -157,12 +159,9 @@ export function peopleRows(s: NoteSharing, selfId: string): ShareRow[] {
     }
   }
 
-  const stewardOf = (userId: string) =>
-    s.grants.filter((g) => g.principalType === "group" && g.stewardIds.includes(userId)).map((g) => g.principalName ?? "Group");
-
   const owner = s.createdBy ? members.get(s.createdBy) : undefined;
   if (owner) {
-    const steward = [...new Set(stewardOf(owner.userId))];
+    const steward = [...new Set(s.ownerStewardOf)];
     rows.push({
       key: `owner:${owner.userId}`,
       kind: "person",
@@ -172,6 +171,8 @@ export function peopleRows(s: NoteSharing, selfId: string): ShareRow[] {
       face: face(owner),
       initial: "",
       grant: null,
+      changeable: false,
+      removable: false,
       right: "Owner",
       value: null,
     });
@@ -192,18 +193,32 @@ export function peopleRows(s: NoteSharing, selfId: string): ShareRow[] {
       face: face(m),
       initial: "",
       grant: null,
+      changeable: false,
+      removable: false,
       right: PERM_TEXT[m.permission],
       value: null,
     });
     shown.add(m.userId);
   }
 
-  for (const g of s.grants) {
-    if (g.principalType !== "user" || shown.has(g.principalId)) continue;
+  // The note's own rows before the folders', so the share made here comes first.
+  const personGrants = s.grants
+    .filter((g) => g.principalType === "user")
+    .map((g, i) => ({ g, i }))
+    .sort((x, y) => Number(x.g.inherited) - Number(y.g.inherited) || x.i - y.i)
+    .map(({ g }) => g);
+  const rank = { none: 0, view: 1, edit: 2 } as const;
+  const byRole = new Set(shown);
+  for (const g of personGrants) {
     const m = members.get(g.principalId);
     if (!m) continue; // a row for someone no longer in the vault grants nothing
+    const ctl = control(g);
+    // Drawn as the note's owner or a vault owner/admin already: that row says it.
+    if (byRole.has(g.principalId)) continue;
+    // Drawn by another grant already: a second row only for a grant the
+    // caller can act on (the share made on this note beside a folder's).
+    if (shown.has(g.principalId) && !ctl.grant) continue;
     const by = g.createdByName?.trim() ? `Shared by ${g.createdByName.trim()}` : "Shared by name";
-    const rank = { none: 0, view: 1, edit: 2 } as const;
     // The row's own grant and what the person actually gets can differ: say which way.
     const capped =
       rank[m.permission] > rank[g.permission]
@@ -219,11 +234,36 @@ export function peopleRows(s: NoteSharing, selfId: string): ShareRow[] {
       sub: `${by}${fromWhere(g)}${capped}`,
       face: face(m),
       initial: "",
-      ...control(g),
+      ...ctl,
     });
     shown.add(g.principalId);
   }
   return rows;
+}
+
+/** The line under the add field on a note that is Private to the team, else null. */
+export function privateText(s: NoteSharing): string | null {
+  return s.itemPrivate ? "Private: the team's access doesn't reach this note. Only the people listed can open it." : null;
+}
+
+/**
+ * A row on a folder speaks for every note in it: what to confirm before
+ * changing or removing it from one note, or null for the note's own rows.
+ */
+export function folderRowConfirm(g: SharingGrant, next: Perm | "remove"): string | null {
+  if (!g.inherited || g.resourceType !== "folder") return null;
+  const where = g.folderName ? `the folder ${g.folderName}` : "this folder";
+  return next === "remove"
+    ? `This access comes from ${where}. Removing it removes it from every note in ${where}, not only this one. Remove it?`
+    : `This access comes from ${where}. Changing it changes every note in ${where}, not only this one. Change it?`;
+}
+
+/** The levels a row's dropdown offers: the current one, and others only when it may change. */
+export function rowOptions(s: NoteSharing, row: ShareRow): Perm[] {
+  const current = row.value ? [row.value] : [];
+  if (!row.changeable) return current;
+  const opts = permOptions(s);
+  return opts.concat(current.filter((p) => !opts.includes(p)));
 }
 
 /** The choices a row's dropdown offers; `edit` only when a steward's cap allows it. */
@@ -262,35 +302,50 @@ export function addPlaceholder(s: NoteSharing): string {
 }
 
 /**
- * People and groups the field offers. Inside a managed space with an owning
- * department, only that department and its members (the space's rule: its
- * content stays with its department). Anyone already shared on the note itself
- * is left out. The server still decides every add.
+ * People and groups the field offers: the groups the server lists for this
+ * caller (all of them for an owner/admin, a steward's own departments, none
+ * for anyone else) and the vault's members. Inside a managed space with an
+ * owning department, only that department, plus its members when the server
+ * named them to this caller (the space's rule: its content stays with its
+ * department). Anyone already shared on the note itself is left out. The
+ * server still decides every add.
  */
 export function addCandidates(s: NoteSharing, query: string, limit = 8): Candidate[] {
   const q = query.trim().toLowerCase();
   const direct = new Set(
     s.grants.filter((g) => !g.inherited && (g.principalType === "user" || g.principalType === "group")).map((g) => g.principalId),
   );
-  const managedDept = s.managed?.ownerGroupId ?? null;
-  const allowed = managedDept ? new Set(s.managed!.ownerMemberIds) : null;
-  const groups = s.groups
-    .filter((g) => (managedDept ? g.id === managedDept : true))
-    .map<Candidate>((g) => ({
-      key: `group:${g.id}`,
-      principalType: "group",
-      principalId: g.id,
-      label: g.name,
-      sub: `${g.kind === "department" ? "Department" : "Group"} · ${plural(g.memberCount, "person", "people")}`,
-    }));
+  const m = s.managed;
+  const groupSub = (kind: "group" | "department" | null, n: number) =>
+    `${kind === "department" ? "Department" : "Group"} · ${plural(n, "person", "people")}`;
+  // In a managed space: its owning department (named by the notice anyway),
+  // and its members when the server let this caller see them.
+  const groups: Candidate[] = m?.ownerGroupId
+    ? [
+        {
+          key: `group:${m.ownerGroupId}`,
+          principalType: "group",
+          principalId: m.ownerGroupId,
+          label: m.ownerGroupName ?? "Department",
+          sub: groupSub(m.ownerGroupKind, m.ownerMemberCount),
+        },
+      ]
+    : s.groups.map((g) => ({
+        key: `group:${g.id}`,
+        principalType: "group" as const,
+        principalId: g.id,
+        label: g.name,
+        sub: groupSub(g.kind, g.memberCount),
+      }));
+  const allowed = m?.ownerGroupId ? new Set(m.ownerMemberIds) : null;
   const people = s.members
-    .filter((m) => (allowed ? allowed.has(m.userId) : true))
-    .map<Candidate>((m) => ({
-      key: `user:${m.userId}`,
+    .filter((p) => (allowed ? allowed.has(p.userId) : true))
+    .map<Candidate>((p) => ({
+      key: `user:${p.userId}`,
       principalType: "user",
-      principalId: m.userId,
-      label: displayName(m),
-      sub: m.email ?? "",
+      principalId: p.userId,
+      label: displayName(p),
+      sub: p.email ?? "",
     }));
   return [...groups, ...people]
     .filter((c) => !direct.has(c.principalId))
@@ -314,6 +369,15 @@ export function shareErrorText(error: unknown): string {
 }
 
 // ---- Publish tab ----------------------------------------------------------------------------
+
+/**
+ * The popover's tabs. Publish shows only when the person's features include
+ * public links (`features/me`): visibility only, the link routes keep their
+ * own gate. Unknown yet (`null`) = not shown.
+ */
+export function shareTabs(enabledFeatures: readonly string[] | null): ("people" | "publish")[] {
+  return enabledFeatures?.includes("public_links") ? ["people", "publish"] : ["people"];
+}
 
 export type PublishView =
   | { kind: "managed"; text: string }

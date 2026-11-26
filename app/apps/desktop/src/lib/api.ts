@@ -355,28 +355,45 @@ export interface SharingGrant {
   principalId: string;
   principalName: string | null;
   groupKind: "group" | "department" | null;
+  /** How many vault members are in the group (1 for a person, 0 for the whole vault). */
+  memberCount: number;
+  /** Who is in the group: only for an owner/admin, or a steward of that department. */
   memberIds: string[];
   stewardIds: string[];
   permission: "view" | "edit";
+  /** What the row actually gives here: `none` when the note is Private to the team, `view` under a lock. */
+  effective: "view" | "edit" | "none";
+  /** How many people who can open the note this row reaches (0 = it lets nobody in). */
+  reach: number;
   createdBy: string | null;
   createdByName: string | null;
-  /** Whether THIS caller may change or remove the row (the server's manage rules). */
+  /** Whether THIS caller may re-grant the row at another level (the server's write rules). */
   canChange: boolean;
+  /** Whether THIS caller may remove the row. */
+  canRemove: boolean;
 }
 
 /** The web Share popover's read: `GET /api/resolve-access` with its sharing detail. */
 export interface NoteSharing extends AccessResolution {
   grants: SharingGrant[];
+  /** The note is Private to the team: every team and group grant on it lets nobody in. */
+  itemPrivate: boolean;
+  /** The groups that let someone in, and how many readers no such group accounts for. */
+  summary: { groups: { id: string; name: string | null }[]; others: number };
+  /** Departments granted here that the note's owner stewards, when the caller may know. */
+  ownerStewardOf: string[];
   managed: {
     folderId: string;
     name: string;
     ownerGroupId: string | null;
     ownerGroupName: string | null;
+    ownerGroupKind: "group" | "department" | null;
+    ownerMemberCount: number;
     ownerMemberIds: string[];
   } | null;
   groups: { id: string; name: string; kind: "group" | "department"; memberCount: number }[];
   createdBy: string | null;
-  viewer: { userId: string; stewardCap: "view" | "edit" | null };
+  viewer: { userId: string; stewardCap: "view" | "edit" | null; isAdmin: boolean };
 }
 
 /** An MCP access token (metadata only; the plaintext is shown once at creation). */
@@ -2510,10 +2527,13 @@ export class ApiClient {
     return {
       members: data.members ?? [],
       grants: data.grants ?? [],
+      itemPrivate: data.itemPrivate ?? false,
+      summary: data.summary ?? { groups: [], others: 0 },
+      ownerStewardOf: data.ownerStewardOf ?? [],
       managed: data.managed ?? null,
       groups: data.groups ?? [],
       createdBy: data.createdBy ?? null,
-      viewer: data.viewer ?? { userId: "", stewardCap: null },
+      viewer: data.viewer ?? { userId: "", stewardCap: null, isAdmin: false },
     };
   }
 

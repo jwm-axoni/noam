@@ -14,6 +14,7 @@
 //      label; the popover's People tab shows the managed notice, the HR-only
 //      field, the count and the rows (group, department, owner, vault owner,
 //      the person shared by name, each worded by the server's answer);
+//    - removing the department's FOLDER row asks first, and a "no" keeps it;
 //    - adding someone from HR writes a share the server stores; changing and
 //      removing it reach the server; the footer says publishing is off;
 //    - the Publish tab of the managed note has no button; on a note outside a
@@ -21,7 +22,9 @@
 //      and Stop publishing revokes it;
 //    - unstarring and starring write the server's pins, keeping a pin another
 //      tab added in between;
-//    - a plain member sees "Share" and the plain explanation, never the list;
+//    - a My notes note reads "Only you", draws no team row and says Private;
+//    - a plain member sees "Share" and the plain explanation, never the list,
+//      and a Publish tab only when features/me enables public_links;
 //    - at 390 px the popover is a bottom sheet with no horizontal scroll.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-share).
@@ -200,6 +203,24 @@ try {
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "share-managed-1280.png") });
 
+  // A folder's row speaks for every note in it: Remove asks first, and a "no" writes nothing.
+  const deptRow = pop.locator(".web-share-row").nth(2);
+  const deptShare = await one(
+    `SELECT s.id FROM shares s JOIN folders f ON f.id = s.resource_id
+      WHERE s.resource_type = 'folder' AND f.name = 'HR' AND f.parent_id IS NULL AND f.vault_id = $2 AND s.principal_type = 'group'
+        AND s.principal_id = (SELECT id FROM groups WHERE org_id = $1 AND name = 'People' AND deleted_at IS NULL)`,
+    [org.id, vault.id],
+  );
+  let asked = "";
+  page.once("dialog", (d) => {
+    asked = d.message();
+    void d.dismiss();
+  });
+  await deptRow.locator("select").selectOption("remove");
+  await page.waitForFunction(() => document.querySelectorAll(".web-share-row")[2]?.querySelector("select")?.value === "edit", null, { timeout: 10000 });
+  check("removing a folder's row asks first", /every note in the folder HR/.test(asked), asked);
+  check("…and a no keeps the folder's grant", !!deptShare && !!(await one(`SELECT 1 AS x FROM shares WHERE id = $1`, [deptShare.id])));
+
   // Add someone from HR, change them, remove them.
   await pop.locator(".web-share-add input").fill("diego");
   const options = await pop.locator(".web-share-options li .web-share-name").allInnerTexts();
@@ -269,6 +290,25 @@ try {
   check("Stop publishing revokes it", !(await one(`SELECT 1 AS x FROM public_links WHERE doc_id = $1`, [pricing])));
   await page.keyboard.press("Escape");
 
+  // ── A My notes note: Private to the team ───────────────────────────────────
+  const mine = await one(
+    `SELECT n.id FROM notes n JOIN personal_spaces p ON p.folder_id = n.folder_id
+      WHERE n.vault_id = $1 AND p.user_id = $2 AND n.deleted_at IS NULL ORDER BY n.rel_path LIMIT 1`,
+    [vault.id, owner.id],
+  );
+  await page.goto(noteUrl(mine.id), { waitUntil: "load" });
+  await page.waitForFunction(() => document.querySelector(".web-share-btn span")?.textContent !== "Share", null, { timeout: 20000 });
+  const mineLabel = (await share.innerText()).trim();
+  check("a My notes note is not shared with the vault", mineLabel === "Only you", mineLabel);
+  await share.click();
+  await pop.waitFor();
+  const mineTitles = await pop.locator(".web-share-row .web-share-name").allInnerTexts();
+  check("…its People tab draws no team row", !mineTitles.some((t) => t === "Everyone in the vault"), mineTitles.join(" | "));
+  check("…and says it is Private", await pop.locator(".web-share-private").isVisible());
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "share-private-1280.png") });
+  await page.keyboard.press("Escape");
+
   // ── 390 px ────────────────────────────────────────────────────────────────
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(noteUrl(remote), { waitUntil: "load" });
@@ -289,6 +329,10 @@ try {
   const memberCtx = await browser.newContext({ viewport: { width: 1280, height: 860 }, colorScheme: "light" });
   const mpage = await signIn(memberCtx, MEMBER);
   checkLayoutOnScreenshots(mpage, problems, "member ");
+  let memberFeatures = null;
+  mpage.on("response", (r) => {
+    if (r.url().includes("/features/me") && r.ok()) void r.json().then((b) => (memberFeatures = b.enabled), () => {});
+  });
   await mpage.goto(noteUrl(remote), { waitUntil: "load" });
   await mpage.locator(".web-crumb").getByText("Remote work").waitFor({ timeout: 20000 });
   await mpage.waitForResponse((r) => r.url().includes("/api/resolve-access"), { timeout: 15000 }).catch(() => null);
@@ -298,6 +342,12 @@ try {
   await mpage.locator(".web-share-btn").click();
   check("…and the popover explains who can see access", await mpage.getByText(/Only this note's owner, vault owners and admins/).isVisible());
   check("…with no list of people", (await mpage.locator(".web-share-row").count()) === 0);
+  const tabs = await mpage.locator(".web-share-tabs [role=tab]").allInnerTexts();
+  check(
+    "…and Publish shows only when public links are among their features",
+    Array.isArray(memberFeatures) && JSON.stringify(tabs) === JSON.stringify(memberFeatures.includes("public_links") ? ["People", "Publish"] : ["People"]),
+    `${tabs.join(",")} / ${JSON.stringify(memberFeatures)}`,
+  );
   await mpage.screenshot({ path: join(SHOTS, "share-member-1280.png") });
 
   check("no page, console or layout errors", problems.length === 0, problems.join(" | "));
