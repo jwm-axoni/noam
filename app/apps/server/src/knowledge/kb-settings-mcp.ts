@@ -1,4 +1,5 @@
-import { McpToolError, type McpContext } from "../mcp/service.js";
+import { mcpWriteCheck } from "../egress/policy.js";
+import { McpToolError, egressGate, type McpContext } from "../mcp/service.js";
 import { mcpFolderScope } from "../permissions/mcp-access.js";
 import { PolicyValidationError } from "../governance/policy.js";
 import { applyKbSettings, kbSettingsView } from "./base-settings-api.js";
@@ -77,6 +78,9 @@ export async function updateKnowledgeBaseSettingsTool(
   changes: Record<string, unknown>,
 ) {
   const { kb, manage } = await gate(ctx, folderId, "edit");
+  // A settings write is a write into the knowledge base's folder: run taint
+  // from managed content read elsewhere refuses it like an edit there.
+  await egressGate(() => mcpWriteCheck(ctx.auth, kb.folderId, [], "update_knowledge_base_settings"));
   const before = await readKbSettings(kb.folderId);
   const { updatedBy: _by, updatedAt: _at, ...stored } = before;
   let next;

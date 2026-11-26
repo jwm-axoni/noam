@@ -535,6 +535,26 @@ describe("knowledge base settings", () => {
     expect((await put({ mode: "approval", reviewIntervalDays: 60, verifiers: [] })).status).toBe(200);
   });
 
+  it("MCP: a run that read a managed space can't write settings elsewhere", async () => {
+    const f = await fixture();
+    const hr = await seedFolder(f.vault, null, "HR", "HR");
+    await pool.query("INSERT INTO managed_folders (folder_id, org_id) VALUES ($1, $2)", [hr, f.org]);
+    const secret = await seedNote(f.vault, hr, "HR/Salaries.md");
+    rec.docWriter.store.set(secret, "salaries\n");
+    const token = (await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "a")).token;
+    expect((await call(token, "update_knowledge_base_settings", { folderId: f.kb, changes: { recheckDays: 30 } })).isError).toBe(false);
+    const read = await call(token, "read_note", { docId: secret });
+    expect(read.isError, read.text).toBe(false);
+    const leaked = await call(token, "update_knowledge_base_settings", {
+      folderId: f.kb,
+      changes: { typeRules: [{ type: "salaries", recheckDays: 30 }] },
+    });
+    expect(leaked.isError).toBe(true);
+    expect(leaked.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    const { rows } = await pool.query("SELECT recheck_days FROM knowledge_base_type_rules WHERE folder_id = $1", [f.kb]);
+    expect(rows).toEqual([]);
+  });
+
   it("deleting the knowledge base's folder deletes its settings", async () => {
     const f = await fixture();
     await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { typeRules: [{ type: "policy", recheckDays: 30 }] });
