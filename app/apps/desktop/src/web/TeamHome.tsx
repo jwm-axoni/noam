@@ -15,15 +15,24 @@ export type TeamHomeState =
   | { status: "ready"; home: TeamHomeData }
   | { status: "error"; message: string };
 
-/** The home of one team in one workspace; only the newest request lands. */
-export function useTeamHome(api: ApiClient, vaultId: string | null, groupId: string | null): TeamHomeState | null {
+/**
+ * The home of one team in one workspace; only the newest request lands.
+ * `visit` changes each time Home is shown again: the home is re-read then,
+ * keeping what is on screen until the new answer lands.
+ */
+export function useTeamHome(
+  api: ApiClient,
+  vaultId: string | null,
+  groupId: string | null,
+  visit = 0,
+): TeamHomeState | null {
   const [state, setState] = useState<{ key: string; value: TeamHomeState } | null>(null);
   const key = vaultId && groupId ? `${vaultId}|${groupId}` : null;
   useEffect(() => {
     if (!vaultId || !groupId) return;
     let cancelled = false;
     const k = `${vaultId}|${groupId}`;
-    setState({ key: k, value: { status: "loading" } });
+    setState((prev) => (prev && prev.key === k && prev.value.status === "ready" ? prev : { key: k, value: { status: "loading" } }));
     api.teamHome(vaultId, groupId).then(
       (home) => !cancelled && setState({ key: k, value: { status: "ready", home } }),
       (e: unknown) =>
@@ -36,7 +45,7 @@ export function useTeamHome(api: ApiClient, vaultId: string | null, groupId: str
     return () => {
       cancelled = true;
     };
-  }, [api, vaultId, groupId]);
+  }, [api, vaultId, groupId, visit]);
   if (!key) return null;
   return state && state.key === key ? state.value : { status: "loading" };
 }

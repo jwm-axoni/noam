@@ -485,7 +485,12 @@ function WebWorkspace({
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null);
   // A team space from the tree opens to its linked home.
   const teamHomeGroup = currentSpace?.kind === "team" && currentSpace.relation ? (currentSpace.groupId ?? null) : null;
-  const teamHome = useTeamHome(api, openVaultId, teamHomeGroup);
+  // Re-read each time Home is shown again, so a page made or edited meanwhile is on it.
+  const [homeVisit, setHomeVisit] = useState(0);
+  useEffect(() => {
+    if (showHome) setHomeVisit((v) => v + 1);
+  }, [showHome]);
+  const teamHome = useTeamHome(api, openVaultId, teamHomeGroup, homeVisit + homeSignal);
   const isTeamSpace = (groupId: string) => !!spaces?.some((x) => x.groupId === groupId);
   // A company-only list (another team, My notes) reads as All notes inside a team or personal space.
   const list = currentSpace ? listInSpace(currentSpace, rawList) : rawList;

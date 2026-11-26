@@ -218,10 +218,6 @@ export function createTeamSpaceRoutes(): Hono {
                 : null;
       return { ...r, props, type, kb };
     });
-    const teamOf = await teamNames(
-      orgId,
-      all.slice(0, 200).map((r) => r.id),
-    );
     const base = (r: Row) => ({ docId: r.id, relPath: r.rel_path, team: teamOf.get(r.id) ?? null, updatedAt: r.at.toISOString() });
 
     const kbRows = all.filter((r) => r.kb !== null);
@@ -233,6 +229,14 @@ export function createTeamSpaceRoutes(): Hono {
     const working = all.filter((r) => r.kb === null && r.type !== "project" && r.type !== "meeting");
     const since = Date.now() - CHANGED_DAYS * 86_400_000;
     const changed = all.filter((r) => r.at.getTime() >= since);
+    // Team names for exactly the rows drawn (a roll-up's rows can sit anywhere in `all`).
+    const drawn = [
+      ...kbRows.slice(0, TEAM_HOME_ROWS),
+      ...projects.slice(0, TEAM_HOME_ROWS),
+      ...meetings.slice(0, TEAM_HOME_ROWS).map((m) => m.r),
+      ...(rollup ? changed : working).slice(0, TEAM_HOME_ROWS),
+    ];
+    const teamOf = await teamNames(orgId, [...new Set(drawn.map((r) => r.id))]);
 
     const sections = {
       knowledgeBase: {

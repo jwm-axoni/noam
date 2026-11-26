@@ -237,9 +237,27 @@ try {
   check("a trail crumb opens that space", (await text(page.locator(".web-vault-label"))) === "Sales");
 
   // A row opens its page.
+  const changedTotal = async () => Number((await page.locator(".web-team-section.is-changed .web-team-total").innerText()).trim());
+  const before = await changedTotal();
   await page.locator(".web-team-section.is-knowledgeBase .web-team-row").first().click();
   await page.waitForURL(/\/n\//, { timeout: 20000 });
   check("a row opens its page", true);
+  // New note lands in Sales' own folder, and Home shows it when it is opened again.
+  await page.locator(".web-side-top button[aria-label='New note']").click();
+  await page.waitForFunction(() => /Untitled/.test(document.querySelector(".web-crumb")?.textContent ?? ""), null, { timeout: 20000 });
+  const made = await one(
+    `SELECT rel_path FROM notes WHERE vault_id = $1 AND rel_path ILIKE '%Untitled%' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`,
+    [vault.id],
+  );
+  check("New note lands in the team's own folder", /^Sales\/Untitled( \d+)?\.md$/.test(made?.rel_path ?? ""), made?.rel_path);
+  await page.locator(".web-sections .web-side-nav-row", { hasText: "Home" }).first().click();
+  await homeOf(page, "Sales");
+  await page.waitForFunction(
+    (n) => Number(document.querySelector(".web-team-section.is-changed .web-team-total")?.textContent ?? "0") > n,
+    before,
+    { timeout: 15000 },
+  );
+  check("Home is re-read when it is opened again", (await changedTotal()) > before, `${before} -> ${await changedTotal()}`);
 
   // ── A member of Deal desk (picked A, 1 of 2) ─────────────────────────────
   const mctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
