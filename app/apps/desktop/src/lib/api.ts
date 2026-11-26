@@ -1,4 +1,4 @@
-import type { AskHistoryTurn, AskReply, AskStatus, NoteReadState } from "./askTypes";
+import type { AskHistoryTurn, AskReply, AskStatus, HelperPrefsResponse, HelperPrefsWire, NoteReadState } from "./askTypes";
 import type { FactorySummary, NoteListPage, NoteListQuery, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "./sidebarTypes";
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
@@ -1532,6 +1532,18 @@ export class ApiClient {
       `/api/vaults/${encodeURIComponent(vaultId)}/notes/${encodeURIComponent(docId)}/backlinks`,
     );
     return { items: Array.isArray(data?.items) ? data.items : [], truncated: !!data?.truncated };
+  }
+
+  /** The caller's own "Your helper" prefs (the defaults when they never saved any). */
+  async getHelperPrefs(): Promise<HelperPrefsResponse> {
+    const { data } = await this.request<HelperPrefsResponse>("GET", "/api/me/helper");
+    return data;
+  }
+
+  /** Replace the caller's "Your helper" prefs in full; refusals are `ApiError`s with `{ error, code }`. */
+  async putHelperPrefs(prefs: HelperPrefsWire): Promise<HelperPrefsResponse> {
+    const { data } = await this.request<HelperPrefsResponse>("PUT", "/api/me/helper", { body: prefs });
+    return data;
   }
 
   /** Whether this server's web Ask is on, and allowed for this org. */

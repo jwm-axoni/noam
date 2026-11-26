@@ -12,6 +12,8 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type MutableRefObject, type ReactNode } from "react";
 import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
 import { AskMascot } from "./AskMascot";
+import { useHelperPrefs } from "./HelperPrefs";
+import { helperBubbleText, helperGreeting, helperPlaceholder } from "./helperModel";
 import { AskTurnView, SelectionQuote, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
 import { threadBusy, threadKey } from "./askThreads";
 import { resolveWikilink } from "./links";
@@ -19,11 +21,8 @@ import type { LiveEditHandle } from "./LiveNote";
 import {
   MASCOT_HAPPY_MS,
   PAGE_ACTIONS,
-  PAGE_ASK_GREETING,
   PAGE_ASK_PILL_LABEL,
-  PAGE_ASK_BUBBLE_TEXT,
   pageAskShortcutHint,
-  PAGE_ASK_PLACEHOLDER,
   editsMeta,
   justAnswered,
   mascotState,
@@ -84,6 +83,7 @@ export function PageAsk({
   readsSettled,
   quote = null,
   onUnpin,
+  onPersonalize,
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -114,7 +114,10 @@ export function PageAsk({
    */
   quote?: string | null;
   onUnpin?: () => void;
+  /** Open the Personalize window (the chip on the card's mascot); the card closes first. */
+  onPersonalize?: () => void;
 }) {
+  const helperName = useHelperPrefs().saved.name;
   const st = status && status.orgId === orgId ? status : null;
   const blocked = st?.failed ? "Couldn't check whether Ask is set up. Reload to try again." : st?.value ? statusMessage(st.value) : null;
   const ready = !!st?.value && !blocked;
@@ -236,7 +239,21 @@ export function PageAsk({
         >
           <span className="web-page-ask-grip" aria-hidden="true" />
           <header className="web-page-ask-head">
-            <AskMascot size={36} state={mood} wakeOnMount />
+            <span className="web-page-ask-me">
+              <AskMascot size={36} state={mood} wakeOnMount />
+              {onPersonalize && (
+                <button
+                  type="button"
+                  className="web-page-ask-personalize"
+                  onClick={() => {
+                    onOpenChange(false);
+                    onPersonalize();
+                  }}
+                >
+                  <span aria-hidden="true">✎</span> Personalize
+                </button>
+              )}
+            </span>
             <span className="web-page-ask-head-actions">
               {turns.length > 0 && (
                 <button type="button" className="web-page-ask-link" onClick={() => asks.clear(key)} disabled={busy}>
@@ -257,7 +274,7 @@ export function PageAsk({
           </header>
           {turns.length === 0 ? (
             <>
-              <h2 className="web-page-ask-greet">{PAGE_ASK_GREETING}</h2>
+              <h2 className="web-page-ask-greet">{helperGreeting(helperName)}</h2>
               {st === null && <p className="muted web-page-ask-note">Loading…</p>}
               {blocked && (
                 <p className="web-page-ask-note" data-ask-blocked="" role="status">
@@ -326,7 +343,7 @@ export function PageAsk({
               ref={inputRef}
               className="web-ask-input"
               aria-label={pinned ? "Ask about the selection" : "Ask anything about this page"}
-              placeholder={pinned ? SELECTION_ASK_PLACEHOLDER : PAGE_ASK_PLACEHOLDER}
+              placeholder={pinned ? SELECTION_ASK_PLACEHOLDER : helperPlaceholder(helperName)}
               value={question}
               maxLength={ASK_MAX_QUESTION_CHARS}
               rows={1}
@@ -365,7 +382,7 @@ export function PageAsk({
       {/* Shown by CSS on hover or keyboard focus; the button's own name already says it. */}
       {!open && (
         <span className="web-page-ask-bubble" aria-hidden="true">
-          {PAGE_ASK_BUBBLE_TEXT}
+          {helperBubbleText(helperName)}
           <kbd>{shortcutHint}</kbd>
         </span>
       )}
