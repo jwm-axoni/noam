@@ -24,7 +24,9 @@ import {
   subtitle,
   verifiedCell,
   viewPrefsKey,
+  keptLanes,
   valuesOf,
+  withKeptLane,
   withMoved,
   DEFAULT_PREFS,
   DEFAULT_SORT,
@@ -291,6 +293,16 @@ describe("property names that are Object members", () => {
       ["No constructor", 1],
     ]);
     expect(planMove(pages[1]!, "constructor", "Planned")).toEqual({ ok: true, docId: pages[1]!.docId, key: "constructor", value: "Planned" });
+  });
+
+  it("keeps lanes under an Object-member key without reading the prototype", () => {
+    for (const key of ["constructor", "toString", "__proto__"]) {
+      expect(keptLanes({}, key)).toEqual([]);
+      const kept = withKeptLane({}, key, "Planned");
+      expect(keptLanes(kept, key)).toEqual(["Planned"]);
+      expect(withKeptLane(kept, key, "planned")).toBe(kept);
+      expect(() => lanesFor(pages, key, keptLanes({}, key))).not.toThrow();
+    }
   });
 
   it("keeps a moved __proto__ key as an own key", () => {

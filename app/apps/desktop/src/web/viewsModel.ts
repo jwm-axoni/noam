@@ -72,6 +72,21 @@ export function valuesOf(item: ViewItem, key: string): string[] | undefined {
   return Array.isArray(values) ? values : undefined;
 }
 
+/** Lanes kept on the board this visit, per group-by key (own keys only, like `valuesOf`). */
+export type KeptLanes = Record<string, string[]>;
+
+export function keptLanes(all: KeptLanes, key: string): string[] {
+  const l = Object.prototype.hasOwnProperty.call(all, key) ? all[key] : undefined;
+  return Array.isArray(l) ? l : [];
+}
+
+/** `all` with `value` kept under `key` (case-insensitive, so a lane is kept once). */
+export function withKeptLane(all: KeptLanes, key: string, value: string): KeptLanes {
+  const l = keptLanes(all, key);
+  if (l.some((v) => v.toLowerCase() === value.toLowerCase())) return all;
+  return Object.fromEntries([...Object.entries(all).filter(([k]) => k !== key), [key, [...l, value]]]);
+}
+
 /** The property columns shown when the person has not chosen: the first few keys. */
 export function defaultColumns(items: ViewItem[]): string[] {
   return propertyKeys(items).slice(0, DEFAULT_PROPERTY_COLUMNS);
