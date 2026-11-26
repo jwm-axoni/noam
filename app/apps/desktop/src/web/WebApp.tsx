@@ -4,7 +4,7 @@ import "../App.css";
 import "../components/file-tree.css";
 import "./web.css";
 import { cacheActionForSession, clearAllDocCache, clearOtherUsersDocCache, indexedDbBackend, type DocCacheBackend } from "./docCache";
-import { LiveNote, type LiveEditHandle } from "./LiveNote";
+import { LiveNote, type LiveEditHandle, type LiveSelectionAsk, type SelectionAskSession } from "./LiveNote";
 import { Toasts } from "../components/Toasts";
 import { agoFromIso } from "../components/versionFormat";
 import { presenceUser, type ParticipantIdentity } from "../lib/presence/color";
@@ -15,6 +15,8 @@ import { AskPanel } from "./AskPanel";
 import { useAskStatus, useAskThreads } from "./AskShared";
 import { useNoteReads } from "./noteReads";
 import { PageAsk } from "./PageAsk";
+import { SelectionAsk } from "./SelectionAsk";
+import { selectionAskOffered } from "./selectionAskModel";
 import { isAskShortcut, pageAskVisible } from "./pageAskModel";
 import { useNoteVerification, VerificationByline, VerificationDialog } from "./Verification";
 import { PageInfoPanel } from "./PageInfoPanel";
@@ -793,7 +795,40 @@ function WebWorkspace({
   const noteReads = useNoteReads(api, !isPage && note ? note.docId : null);
   const showPageAsk = pageAskVisible({ hasNote: !!note, isPage, drawer });
   const [askCardOpen, setAskCardOpen] = useState(false);
-  useEffect(() => setAskCardOpen(false), [noteDocId]);
+  // Ask on a selection (picked B2): the in-page box, or (below 700 px) the
+  // card's bottom sheet with the selection pinned. Closing the card unpins it.
+  const [pinnedQuote, setPinnedQuote] = useState<string | null>(null);
+  useEffect(() => {
+    if (!askCardOpen) setPinnedQuote(null);
+  }, [askCardOpen]);
+  const [selAsk, setSelAsk] = useState<SelectionAskSession | null>(null);
+  const selAskRef = useRef(selAsk);
+  selAskRef.current = selAsk;
+  const askStatusRef = useRef(askStatus);
+  askStatusRef.current = askStatus;
+  const drawerRef = useRef(drawer);
+  drawerRef.current = drawer;
+  const selectionAsk = useMemo<LiveSelectionAsk>(
+    () => ({
+      offered: () => selectionAskOffered({ status: askStatusRef.current?.value ?? null, text: "selection", ranges: 1 }),
+      onOpen: (o) => {
+        if (o.kind === "inline") {
+          setSelAsk(o.session);
+          return;
+        }
+        // The sheet is the floating card, which hides while the rail's Ask is open.
+        if (drawerRef.current === "ask") dispatchDrawer({ type: "close" });
+        setAskCardOpen(true);
+        setPinnedQuote(o.quote);
+      },
+    }),
+    [],
+  );
+  useEffect(() => {
+    setAskCardOpen(false);
+    selAskRef.current?.close();
+    setSelAsk(null);
+  }, [noteDocId]);
   useEffect(() => {
     if (!showPageAsk) setAskCardOpen(false);
   }, [showPageAsk]);
@@ -1383,6 +1418,7 @@ function WebWorkspace({
                 }}
                 versionPreview={drawer === "history" ? preview : null}
                 editHandle={editHandle}
+                selectionAsk={selectionAsk}
                 byline={<VerificationByline state={verification.state} onOpen={openVerify} />}
                 comments={
                   commentThreads
@@ -1426,6 +1462,23 @@ function WebWorkspace({
               asks={asks}
               edits={noteReads.read?.edits ?? null}
               readsSettled={noteReads.flush}
+              quote={pinnedQuote}
+              onUnpin={() => setPinnedQuote(null)}
+            />
+          )}
+          {selAsk && note && selAsk.docId === note.docId && (
+            <SelectionAsk
+              key={selAsk.id}
+              session={selAsk}
+              orgId={vault.organizationId}
+              vaultId={vault.id}
+              pageName={note.label}
+              notes={shownNotes}
+              editHandle={editHandle}
+              status={askStatus}
+              asks={asks}
+              onOpenNote={openNote}
+              onClosed={() => setSelAsk((s) => (s === selAsk ? null : s))}
             />
           )}
           {!isPage && (

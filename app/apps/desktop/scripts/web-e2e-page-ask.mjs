@@ -11,7 +11,13 @@
 //    ask: a scripted answer, suggestions planned against the note's real live
 //    revision). The note, its sync, the read tracking and the Apply are real.
 // 3. As the demo owner on HR "Remote work":
-//    - the pill shows on a note (mascot, label, Ctrl J), not on Home;
+//    - on a note (never Home) the button is the mascot alone (56 px; 48 px
+//      below 700 px), at least 16 px from the corner's edges, and a page
+//      scrolled to its end keeps its last line clear of it;
+//      floating: no circle, background, border or ring, a hit area of at least
+//      44 px, named "Ask about this page"; hovering it shows a speech bubble
+//      "Ask me anything" + the shortcut beside it (and wakes the front card),
+//      so does keyboard focus, and the bubble is gone while the card is open;
 //    - the first visit records a read (POST /api/notes/:id/reads) with no
 //      count; the run then makes that read two hours old with an older text
 //      and two saved versions since, and the next visit's card says "3 edits";
@@ -23,9 +29,10 @@
 //    - the checklist's suggestions Apply as one undoable edit;
 //    - "Open in panel" continues the SAME conversation in the rail, the pill
 //      hides while the rail's Ask is open and Ctrl+J then focuses the panel;
-//    - dark mode; reduced motion holds the mascot still;
+//    - dark mode; reduced motion holds the mascot still and shows the bubble
+//      with no animation;
 //    - without the Ask routes answered, the card says Ask isn't set up;
-//    - at 390 px the pill is a round mascot button and the card a bottom
+//    - at 390 px the button is the same floating mascot and the card a bottom
 //      sheet, with no horizontal scroll.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Fails on any uncaught page error or console error.
@@ -214,6 +221,25 @@ async function answerAskRoutes(page, ctx, asks, opts = {}) {
   });
 }
 
+/** Scroll the open note to its end; then is its last line clear of the mascot? */
+async function lastLineClear(page) {
+  await page.evaluate(() => {
+    const line = [...document.querySelectorAll(".editor-host .cm-line")].pop();
+    for (let el = line; el; el = el.parentElement) {
+      if (/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) el.scrollTop = el.scrollHeight;
+    }
+  });
+  await page.waitForTimeout(400);
+  return page.evaluate(() => {
+    // The last line with text (CodeMirror may keep an empty trailing line).
+    const lines = [...document.querySelectorAll(".editor-host .cm-line")].filter((l) => l.textContent.trim());
+    const l = lines.pop().getBoundingClientRect();
+    const m = document.querySelector(".web-page-ask-pill svg.ask-mascot").getBoundingClientRect();
+    const overlap = l.left < m.right && m.left < l.right && l.top < m.bottom && m.top < l.bottom;
+    return { clear: !overlap && l.bottom <= m.top, line: { top: l.top, bottom: l.bottom }, mascot: { top: m.top, left: m.left, right: m.right, bottom: m.bottom }, vw: innerWidth, vh: innerHeight };
+  });
+}
+
 async function signIn(context, label) {
   const page = watch(await context.newPage(), label);
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
@@ -293,17 +319,63 @@ try {
   check("the next visit counts 3 edits since the last read", second.edits === 3 && !!second.lastReadAt, JSON.stringify(second));
   const pill = page.locator(".web-page-ask-pill");
   await pill.waitFor();
-  check("the pill: mascot, label and the shortcut", (await pill.locator("svg.ask-mascot").count()) === 1 && (await pill.innerText()).includes("Ask about this page") && (await pill.locator("kbd").innerText()) === "Ctrl J");
+  const pillShape = await pill.evaluate((el) => {
+    const b = el.getBoundingClientRect();
+    const m = el.querySelector("svg.ask-mascot").getBoundingClientRect();
+    const cs = getComputedStyle(el);
+    return {
+      w: b.width,
+      h: b.height,
+      mw: m.width,
+      mh: m.height,
+      text: el.innerText.trim(),
+      kbd: el.querySelectorAll("kbd").length,
+      label: el.getAttribute("aria-label"),
+      keys: el.getAttribute("aria-keyshortcuts"),
+      title: el.getAttribute("title"),
+      bg: cs.backgroundColor,
+      bgImage: cs.backgroundImage,
+      border: cs.borderTopWidth,
+      shadow: cs.boxShadow,
+      outline: cs.outlineStyle,
+    };
+  });
+  check("the button: the mascot alone, no label text and no visible shortcut", (await pill.locator("svg.ask-mascot").count()) === 1 && pillShape.text === "" && pillShape.kbd === 0, JSON.stringify(pillShape));
+  check(
+    "the button: no circle — no background, border or shadow ring, only the mascot",
+    pillShape.bg === "rgba(0, 0, 0, 0)" && pillShape.bgImage === "none" && pillShape.border === "0px" && pillShape.shadow === "none" && pillShape.outline === "none",
+    JSON.stringify(pillShape),
+  );
+  check("the button: a 56 px mascot in a hit area of at least 44 px", Math.abs(pillShape.mw - 56) <= 1 && pillShape.w >= 44 && pillShape.h >= 44, JSON.stringify(pillShape));
+  check("the button: named, with its shortcuts, and no native tooltip on top of the bubble", pillShape.label === "Ask about this page" && pillShape.keys === "Control+J Meta+J" && pillShape.title === null, JSON.stringify(pillShape));
+  const bubble = page.locator(".web-page-ask-bubble");
+  const bubbleState = () =>
+    bubble.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      return { opacity: Number(cs.opacity), text: el.textContent, kbd: el.querySelector("kbd")?.textContent, hidden: el.getAttribute("aria-hidden"), x: b.x, right: b.right, y: b.y, bottom: b.bottom, transition: cs.transitionDuration };
+    });
+  const idleBubble = await bubbleState();
+  check("the bubble is not shown at rest, and is hidden from screen readers", idleBubble.opacity === 0 && idleBubble.hidden === "true", JSON.stringify(idleBubble));
   check("the default mascot is Peekaboo (design 2)", (await pill.locator("svg.ask-mascot").getAttribute("data-mascot")) === "2");
   const pillBox = await pill.boundingBox();
   check("the pill sits at the bottom right of the note", pillBox.y + pillBox.height > 860 - 40 && pillBox.x + pillBox.width > 1280 - 120, JSON.stringify(pillBox));
+  check("the mascot sits at least 16 px from the bottom and right edges", pillBox.x + pillBox.width <= 1280 - 16 && pillBox.y + pillBox.height <= 860 - 16, JSON.stringify(pillBox));
   await page.mouse.move(400, 400);
   await page.screenshot({ path: join(SHOTS, "pill-idle-1280.png") });
+  const endClear = await lastLineClear(page);
+  check("scrolled to the end, the note's last line is clear of the mascot", endClear.clear, JSON.stringify(endClear));
+  await page.screenshot({ path: join(SHOTS, "pill-end-1280.png") });
 
-  // Hovering the pill wakes the front card; it dozes off again on its own.
+  // Hovering the mascot shows the bubble and wakes the front card; it dozes off again on its own.
   await pill.hover();
   await page.waitForFunction(() => document.querySelector(".web-page-ask-pill svg.ask-mascot")?.hasAttribute("data-awake"), null, { timeout: 3000 });
-  check("hovering the pill wakes the mascot's front card", true);
+  check("hovering the mascot wakes its front card", true);
+  await page.waitForTimeout(250);
+  const hoverBubble = await bubbleState();
+  check("hovering shows the bubble: Ask me anything, with the shortcut", hoverBubble.opacity === 1 && hoverBubble.text === "Ask me anythingCtrl J" && hoverBubble.kbd === "Ctrl J", JSON.stringify(hoverBubble));
+  check("…beside the mascot, on screen", hoverBubble.right <= pillBox.x + 1 && hoverBubble.x >= 0 && hoverBubble.bottom <= pillBox.y + pillBox.height && hoverBubble.y >= pillBox.y - 20, JSON.stringify({ hoverBubble, pillBox }));
+  await page.screenshot({ path: join(SHOTS, "pill-hover-1280.png") });
   await page.mouse.move(400, 400);
   await page.waitForFunction(() => !document.querySelector(".web-page-ask-pill svg.ask-mascot")?.hasAttribute("data-awake"), null, { timeout: 6000 });
   check("…and it dozes off again", true);
@@ -338,8 +410,16 @@ try {
   await page.keyboard.press("Escape");
   await card.waitFor({ state: "detached", timeout: 3000 });
   check("Esc closes it and gives focus back to the pill", await pill.evaluate((el) => el === document.activeElement));
+  await page.mouse.move(400, 400);
+  await page.waitForTimeout(250);
+  const focusBubble = await bubbleState();
+  const ring = await pill.evaluate((el) => ({ visible: el.matches(":focus-visible"), outline: getComputedStyle(el).outlineStyle, radius: getComputedStyle(el).borderRadius }));
+  check("keyboard focus shows the bubble too", focusBubble.opacity === 1, JSON.stringify(focusBubble));
+  check("…and a rounded focus ring, only for keyboard focus", ring.visible && ring.outline === "solid" && ring.radius !== "0px" && ring.radius !== "999px", JSON.stringify(ring));
+  await page.screenshot({ path: join(SHOTS, "pill-focus-1280.png") });
   await pill.click();
   await card.waitFor();
+  check("no bubble while the card is open", (await page.locator(".web-page-ask-bubble").count()) === 0);
   await page.mouse.click(500, 300);
   await card.waitFor({ state: "detached", timeout: 3000 });
   check("a click outside closes it", true);
@@ -550,6 +630,8 @@ try {
     pupils: [...el.querySelectorAll(".ask-mascot-pupil")].map((c) => c.style.transform),
   }));
   check("reduced motion: hover does not wake it and the eyes stay put", !pose.awake && pose.pupils.every((t) => t === "translate(0px, 0px)"), JSON.stringify(pose));
+  const stillBubble = await ps.locator(".web-page-ask-bubble").evaluate((el) => ({ opacity: getComputedStyle(el).opacity, transition: getComputedStyle(el).transitionDuration, transform: getComputedStyle(el).transform }));
+  check("reduced motion: the bubble still shows on hover, with no animation", stillBubble.opacity === "1" && stillBubble.transition.split(",").every((t) => parseFloat(t) < 0.01) && stillBubble.transform === "none", JSON.stringify(stillBubble));
   await still.close();
 
   // ── Phone ─────────────────────────────────────────────────────────────────
@@ -564,10 +646,18 @@ try {
   const roundPill = p2.locator(".web-page-ask-pill");
   await roundPill.waitFor();
   const rp = await roundPill.boundingBox();
-  check("phone: the pill is a round mascot button", Math.abs(rp.width - rp.height) <= 1 && rp.width <= 52 && !(await p2.locator(".web-page-ask-pill-label").isVisible()), JSON.stringify(rp));
+  const phoneBg = await roundPill.evaluate((el) => ({ bg: getComputedStyle(el).backgroundColor, border: getComputedStyle(el).borderTopWidth, shadow: getComputedStyle(el).boxShadow }));
+  check("phone: the same floating mascot, no circle", rp.width >= 44 && rp.height >= 44 && (await roundPill.innerText()).trim() === "" && phoneBg.bg === "rgba(0, 0, 0, 0)" && phoneBg.border === "0px" && phoneBg.shadow === "none", JSON.stringify({ rp, phoneBg }));
+  check("phone: 16 px or more from the screen's right and bottom edges", rp.x + rp.width <= 390 - 16 && rp.y + rp.height <= 844 - 16, JSON.stringify(rp));
+  const phoneMascot = await roundPill.locator("svg.ask-mascot").boundingBox();
+  check("phone: a 48 px mascot", Math.abs(phoneMascot.width - 48) <= 1, JSON.stringify(phoneMascot));
+  check("phone: no bubble at rest (no hover on touch)", (await p2.locator(".web-page-ask-bubble").evaluate((el) => getComputedStyle(el).opacity)) === "0");
   check("phone: …that keeps its name for screen readers", (await roundPill.getAttribute("aria-label")) === "Ask about this page");
   await p2.screenshot({ path: join(SHOTS, "phone-pill-390.png") });
   check("phone: no horizontal scroll", await noOverflow(p2));
+  const phoneEnd = await lastLineClear(p2);
+  check("phone: scrolled to the end, the note's last line is clear of the mascot", phoneEnd.clear, JSON.stringify(phoneEnd));
+  await p2.screenshot({ path: join(SHOTS, "phone-pill-end-390.png") });
   await roundPill.tap();
   const sheet = p2.locator(".web-page-ask-card");
   await sheet.waitFor();
