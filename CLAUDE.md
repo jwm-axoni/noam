@@ -1369,7 +1369,7 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   only reader/writer and checks no permissions. Who, on HTTP (`GET/POST /api/notes/:docId/comments`,
   `POST /api/comments/threads/:id/replies|resolve`, `PATCH|DELETE /api/comments/:id`): anyone who can READ the
   note (`effectivePermission` not `none`) reads, opens threads and replies, view-only readers included;
-  resolve/reopen = the thread's starter, `edit` on the note, or an owner/admin (403 `cannot_resolve`); edit =
+  resolve/reopen = the thread's starter (a person, never the minter of the agent that opened it), `edit` on the note, or an owner/admin (403 `cannot_resolve`); edit =
   the human author only, never the minter of an agent's token; delete = the author or an owner/admin, and
   deleting the opening comment deletes the thread (403 `not_author`). Every check is against the note's
   CURRENT access, so losing the note loses its comments. Every write answers with the full thread list
@@ -1377,7 +1377,9 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `list_comments`, `add_comment` (an optional `quote` must be found in the note's live text exactly once, or
   once after `prefix`/`suffix`, else `quote_not_found`/`quote_ambiguous`; the server stores the context it
   found), `reply_comment`, `resolve_comment`, each gated like `read_note` (`mcpDocPermission` +
-  `mcpReadEgress`) and every write also through `mcpWriteCheck` with the note's folder, so service-token
+  `mcpReadEgress`, and freshness governance: `hidden` refuses a stale note `stale_hidden`;
+  `approved_text_flag` withholds its quotes and refuses a `quote`, `quote_withheld`; `list_comments` is
+  read-budgeted) and every write also through `mcpWriteCheck` with the note's folder, so service-token
   approval and run taint apply as to an edit. Agents see names, never user ids. Each write publishes a
   doc-scoped `comments` pubsub frame (`PS_COMMENTS`, `vault-channel.ts publishCommentsChanged`), which the
   vault channel forwards as `{t:"comments", docId}` only to sockets whose readable set holds the doc. Proofs:
