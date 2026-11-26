@@ -334,8 +334,13 @@ try {
   check("Part of is filled from the directory", (await fx.locator("#group-part-of").inputValue()) === ops.id);
   check("Part of says it comes from the directory", (await text(partRow.locator(".web-groups-place-note"))) === "From your directory");
   check("Lead is the directory's", (await fx.locator("#group-lead option:checked").innerText()) === "Amara Okafor");
+  const reread = fx.waitForResponse((r) => /\/api\/orgs\/[^/]+\/team-spaces$/.test(new URL(r.url()).pathname), { timeout: 10000 }).then(
+    () => true,
+    () => false,
+  );
   await fx.locator("#group-lead").selectOption(other.id);
   await leadRow.locator(".web-groups-fixed").waitFor({ timeout: 10000 });
+  check("a saved fix re-reads the space switcher's team tree", await reread);
   check("a changed lead says Fixed by an admin", (await text(leadRow.locator(".web-groups-fixed"))) === "Fixed by an admin");
   const back = await text(leadRow.locator(".web-admin-link"));
   check("with the way back to the directory", back === "Use directory (Amara Okafor)", back);

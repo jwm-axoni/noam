@@ -1519,6 +1519,7 @@ function WebWorkspace({
                     vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)}
                     routeGroupId={settingsGroupId}
                     onOpenGroup={(id) => navigate(settingsHref(vaultKey(vault), "groups", id))}
+                    onTeamTreeChanged={vault.organizationId === orgId ? sidebarData.refreshTeamSpaces : undefined}
                   />
                 ) : settingsTab === "managed" ? (
                   <ManagedPage

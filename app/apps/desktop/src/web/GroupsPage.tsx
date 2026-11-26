@@ -51,12 +51,15 @@ export function GroupsPage({
   vaultIds,
   routeGroupId,
   onOpenGroup,
+  onTeamTreeChanged,
 }: {
   api: ApiClient;
   orgId: string;
   vaultIds: readonly string[];
   routeGroupId: string | null;
   onOpenGroup: (groupId: string | null) => void;
+  /** A Part of / Lead fix was saved: the space switcher's team tree is stale. */
+  onTeamTreeChanged?: () => void;
 }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [picker, setPicker] = useState(false);
@@ -137,6 +140,7 @@ export function GroupsPage({
     setPending(picked ? { groupId, ...picked } : null);
     try {
       const view = await api.setGroupPlacement(orgId, groupId, change);
+      onTeamTreeChanged?.();
       if (openRef.current === groupId) setPlacement({ groupId, view });
     } catch (e) {
       if (openRef.current === groupId) setPlaceError(placementErrorText(e, teamName, pickedName));

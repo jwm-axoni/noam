@@ -89,7 +89,7 @@ export function useSidebarData(
   orgId: string | null,
   vaultId: string | null,
   canListSources = false,
-): SidebarData {
+): SidebarData & { refreshTeamSpaces: () => void } {
   const [data, setData] = useState<SidebarData & { key: string }>({
     key: "",
     types: null,
@@ -143,7 +143,17 @@ export function useSidebarData(
       cancelled = true;
     };
   }, [api, orgId, vaultId, canListSources]);
-  return data;
+  // An admin's fix to the team tree (Settings › Groups) re-reads the team
+  // spaces in place, keeping the rest of the sidebar's lists.
+  const refreshTeamSpaces = useCallback(() => {
+    if (!orgId || !vaultId) return;
+    const key = `${orgId}/${vaultId}`;
+    api.listTeamSpaces(orgId).then(
+      (v) => setData((d) => (d.key === key ? { ...d, teamSpaces: v, teamSpacesSettled: true } : d)),
+      () => {},
+    );
+  }, [api, orgId, vaultId]);
+  return { ...data, refreshTeamSpaces };
 }
 
 /**
