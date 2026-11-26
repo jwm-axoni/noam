@@ -252,7 +252,15 @@ async function listDocsInVault(
   // authorship no longer keeps a doc, so the "reaches it personally" set is
   // per-user shares ONLY. The normal call keeps it — a member still reads the
   // notes they wrote.
+  //
+  // The rescue call also stops its folder walk at SOMEONE ELSE's personal
+  // space ("My notes"): a per-user grant above a space does not lift its deny
+  // for anyone but its owner (`resolver.ts`, `personal-spaces.ts`). A grant
+  // on the space itself, or below it, still seeds the walk there. The vault
+  // resource never seeds this set, so a per-user vault grant does not rescue
+  // a space either.
   const scopedDocs = async (orgGrants: boolean, creatorCounts = true): Promise<Set<string>> => {
+    const stopAtForeignSpaces = !orgGrants;
     const { rows } = await db.query<{ id: string }>(
       `WITH RECURSIVE shared_folders AS (
           SELECT resource_id AS id FROM shares
@@ -268,6 +276,7 @@ async function listDocsInVault(
           SELECT id FROM folders WHERE id IN (SELECT id FROM shared_folders)
           UNION ALL
           SELECT f.id FROM folders f JOIN subtree s ON f.parent_id = s.id
+           WHERE NOT ($7 AND f.id IN (SELECT folder_id FROM personal_spaces WHERE user_id <> $1))
        ),
        shared_files AS (
           SELECT resource_id AS id FROM shares
@@ -288,7 +297,7 @@ async function listDocsInVault(
              ${deadFolderPredicate}
            )
        ${filesUnion}`,
-      [userId, vaultId, organizationId, isMember, orgGrants, creatorCounts],
+      [userId, vaultId, organizationId, isMember, orgGrants, creatorCounts, stopAtForeignSpaces],
     );
     return new Set(rows.map((r) => r.id));
   };

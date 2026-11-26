@@ -17,20 +17,32 @@ import { canCreateIn } from "../permissions/http-gates.js";
  * note in it, whatever the vault posture. The owner can share a NOTE they wrote by
  * name (`shares.ts canManage` lets a note's creator), and moving a note out
  * with the ordinary move route is how it reaches a team. Sharing the FOLDER
- * itself is an owner/admin action (`canManage` has no folder creator rule).
+ * itself needs an owner/admin who is also the space's owner (`canManage` has
+ * no folder creator rule, and refuses everyone else inside a space).
+ *
+ * Two rules keep everyone else out, admins and the vault owner included
+ * (`permissions/personal-spaces.ts`):
+ *   - nobody but the space's owner MANAGES anything inside it: `shares.ts
+ *     canManage` and the public-link gate refuse owners, admins, stewards and
+ *     a note's creator alike on a resource whose chain holds someone else's
+ *     space, so nobody can grant themselves in, publish a note from it or
+ *     delete its deny; the managed-folders PUT refuses a folder that is, or
+ *     is inside, a space;
+ *   - a per-user grant ABOVE the space (on the vault resource, or on a folder
+ *     that holds it) does not lift its deny for anyone but its owner, in the
+ *     resolver and the readable set alike. Only a grant on the space or
+ *     inside it does, and only its owner can write one.
+ * If the owner has left the org the space keeps both rules: no admin can
+ * manage shares in it, by design (nobody else may open it either).
  *
  * Known limits, all from the existing ACL rather than this module:
- *   - an owner/admin can MANAGE shares on any resource (role-based
- *     `canManage`), so one can grant themselves access or delete the deny. That
- *     is a visible, deliberate act on the share list, not a read path;
- *   - a per-USER vault-scoped grant survives item-Private in the resolver, so
- *     someone given one by name reads personal spaces too;
  *   - an org-denied folder is left out of everyone's folder tree
  *     (`vault-docs.ts listVisibleFolders`), its owner's included, until a note
  *     in it is listed; the client places it from the `path` returned here.
  *   - `PUT /orgs/:orgId/team-access` leaves these deny rows alone
- *     (`shares.ts itemOverrides`), but the per-item Access control can still
- *     clear one like any other item row.
+ *     (`shares.ts itemOverrides`); the per-item Access control could clear
+ *     one like any other item row, and only the space's owner passes its gate
+ *     there (as an admin, since a folder has no creator rule).
  */
 
 export type PersonalSpaceResult =

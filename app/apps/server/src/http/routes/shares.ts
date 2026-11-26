@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import type pg from "pg";
 import { pool } from "../../db/pool.js";
 import {
@@ -15,6 +15,7 @@ import {
 } from "../../permissions/resolver.js";
 import { getSession } from "../session.js";
 import { stewardCapFor } from "../../groups/store.js";
+import { personalSpaceOwner } from "../../permissions/personal-spaces.js";
 import { userGroupIdsSql } from "../../permissions/groups.js";
 import { grantCovering, type AgentGrant } from "../../permissions/agent-grants.js";
 import { serviceFolderPermission, servicePermission } from "../../permissions/service-scope.js";
@@ -289,6 +290,17 @@ export interface ShareDeps {
   onAclChanged?: (vaultId: string) => void;
 }
 
+/** A failed `canManage` as a response: its message, its code when it has one. */
+function refuseGate(
+  c: Context,
+  gate: { status?: number; error?: string; code?: string },
+): Response {
+  return c.json(
+    { error: gate.error, ...(gate.code ? { code: gate.code } : {}) },
+    (gate.status ?? 403) as 403 | 404,
+  );
+}
+
 export function createShareRoutes(deps: ShareDeps): Hono {
   const app = new Hono();
 
@@ -306,6 +318,8 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     vaultIds?: string[];
     status?: number;
     error?: string;
+    /** Machine-readable refusal, when there is one (`personal_space`). */
+    code?: string;
     /**
      * Set when the caller manages this resource ONLY as a department steward:
      * the highest permission their department holds on it. Everything a
@@ -318,6 +332,22 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     if (!info) return { ok: false, status: 404, error: "Unknown resource" };
     const role = await orgRole(info.organizationId, userId);
     const isAdmin = role === "owner" || role === "admin";
+    // Someone else's personal space ("My notes") is theirs alone: no role, no
+    // authorship and no department steward manages anything inside it, so
+    // nobody can grant themselves in or lift its deny. The space's owner keeps
+    // whatever they could do before (an admin owner manages it as an admin).
+    const ctx = resourceType !== "vault" ? await buildAccessContext(resourceType, resourceId) : null;
+    if (ctx) {
+      const spaceOwner = await personalSpaceOwner(ctx.folderIds);
+      if (spaceOwner !== null && spaceOwner !== userId) {
+        return {
+          ok: false,
+          status: 403,
+          code: "personal_space",
+          error: "This is in someone's personal space; only they can share it",
+        };
+      }
+    }
     // Vault posture (Open/Read-only/Private) is an owner/admin decision;
     // the per-resource "creator can manage" escape hatch doesn't apply.
     const isCreator =
@@ -331,7 +361,6 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     let isSteward = false;
     let stewardCap: "view" | "edit" | undefined;
     if (!isAdmin && !isCreator && resourceType !== "vault" && role !== null) {
-      const ctx = await buildAccessContext(resourceType, resourceId);
       const cap = ctx
         ? await stewardCapFor(userId, info.organizationId, ctx.docId, ctx.folderIds)
         : "none";
@@ -424,7 +453,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     }
 
     const gate = await canManage(session.userId, resourceType, resourceId);
-    if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
+    if (!gate.ok) return refuseGate(c, gate);
 
     const principalId =
       principalType === "org" ? gate.organizationId : body.principalId;
@@ -775,7 +804,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     const orgId = c.req.param("orgId");
 
     const gate = await canManage(session.userId, "vault", orgId);
-    if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
+    if (!gate.ok) return refuseGate(c, gate);
 
     // view/edit/denied all declare a posture — `vaultBaseline` reads the same
     // three. Anything else on that key (a stray `locked`) is inert and reads as
@@ -806,7 +835,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     }
 
     const gate = await canManage(session.userId, "vault", orgId);
-    if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
+    if (!gate.ok) return refuseGate(c, gate);
 
     const vaultIds = gate.vaultIds ?? [];
     const permission = MODE_PERMISSION[mode];
@@ -968,7 +997,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       return c.json({ error: "resourceType and resourceId query params required" }, 400);
     }
     const gate = await canManage(session.userId, resourceType, resourceId);
-    if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
+    if (!gate.ok) return refuseGate(c, gate);
 
     const { rows } = await pool.query(
       `SELECT id, resource_type, resource_id, principal_type, principal_id, permission, created_by, created_at
@@ -991,7 +1020,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       return c.json({ error: "resourceType and resourceId query params required" }, 400);
     }
     const gate = await canManage(session.userId, resourceType, resourceId);
-    if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
+    if (!gate.ok) return refuseGate(c, gate);
 
     const ctx = await buildAccessContext(resourceType, resourceId);
     if (!ctx) return c.json({ error: "Unknown resource" }, 404);
@@ -1420,7 +1449,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     if (!share) return c.json({ error: "Share not found" }, 404);
 
     const gate = await canManage(session.userId, share.resource_type, share.resource_id);
-    if (!gate.ok) return c.json({ error: gate.error }, (gate.status ?? 403) as 403 | 404);
+    if (!gate.ok) return refuseGate(c, gate);
     // An agent grant is created by an owner/admin only, so only an owner/admin
     // removes one: a note's creator or a steward managing the item cannot.
     if (share.principal_type === "agent") {
