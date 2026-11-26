@@ -74,7 +74,7 @@ export function createKnowledgeBaseSettingsRoutes(deps: KnowledgeBaseSettingsDep
       if (err instanceof PolicyValidationError) return c.json({ error: err.message, code: err.code }, 400);
       throw err;
     }
-    return c.json(await applyKbSettings(g.kb, before, next, g.userId, deps, g.manage));
+    return c.json(await applyKbSettings(g.kb, next, g.userId, deps, g.manage));
   });
 
   return routes;

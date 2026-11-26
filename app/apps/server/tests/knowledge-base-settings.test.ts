@@ -5,6 +5,8 @@ import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
 import { sweepOrg } from "../src/governance/sweep.js";
 import { canEditFolder } from "../src/permissions/http-gates.js";
 import { buildAccessContext, effectivePermission, publishedReadPermission, resolveAccessForUser } from "../src/permissions/resolver.js";
+import { applyKbSettings } from "../src/knowledge/base-settings-api.js";
+import { defaultKbSettings, readKnowledgeBase, writeKbSettings } from "../src/knowledge/base-settings.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
@@ -359,6 +361,25 @@ describe("knowledge base settings", () => {
     expect(again.status).toBe(200);
     expect(rec.disconnected).toEqual([]);
     expect(rec.aclBroadcasts).toEqual([]);
+  });
+
+  it("an overlapping save that undoes another's widening still closes sockets", async () => {
+    const f = await fixture();
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { draftWriters: "reviewers" });
+    const kb = (await readKnowledgeBase(f.kb))!;
+    // Save A opens drafts to the team while save B, which read "reviewers",
+    // is still on its way; B then writes "reviewers" back with another change.
+    await writeKbSettings(kb, { ...defaultKbSettings(), draftWriters: "team" }, f.admin.userId);
+    rec.reset();
+    await applyKbSettings(
+      kb,
+      { ...defaultKbSettings(), draftWriters: "reviewers", recheckDays: 30 },
+      f.admin.userId,
+      { disconnectDoc: rec.deps.disconnectDoc, onAclChanged: rec.deps.onAclChanged },
+      "admin",
+    );
+    expect(rec.disconnected).toContainEqual({ vaultId: f.vault, docId: f.page });
+    expect(rec.aclBroadcasts).toContain(f.vault);
   });
 
   it("adding or removing a rule for a kind of page closes the knowledge base's sockets", async () => {

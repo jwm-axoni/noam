@@ -143,14 +143,15 @@ export type KbSettingsView = Awaited<ReturnType<typeof kbSettingsView>>;
 /** Store `next` (a full, validated settings object), re-sweep, kick editors when who may edit changed. */
 export async function applyKbSettings(
   kb: KnowledgeBaseRow,
-  before: KbSettings,
   next: KbSettings,
   userId: string,
   effects: KbSettingsEffects,
   manage: "admin" | "lead",
   viewOpts: { livePaths?: boolean } = {},
 ) {
-  await writeKbSettings(kb, next, userId);
+  // Compare against what the write actually replaced, read under its lock,
+  // not an earlier read of the caller's, which an overlapping save may have outdated.
+  const replaced = await writeKbSettings(kb, next, userId);
   await ensureKnowledgeBasePolicy(kb.orgId);
   const sweep = await sweepOrg(kb.orgId);
 
@@ -162,9 +163,9 @@ export async function applyKbSettings(
   // live draft), so a change to which types have a rule counts too.
   const ruledTypes = (s: KbSettings) => s.typeRules.map((r) => r.type).sort().join("|");
   const writersChanged =
-    before.draftWriters !== next.draftWriters ||
-    !sameReviewers(before.reviewers, next.reviewers) ||
-    ruledTypes(before) !== ruledTypes(next);
+    replaced.draftWriters !== next.draftWriters ||
+    !sameReviewers(replaced.reviewers, next.reviewers) ||
+    ruledTypes(replaced) !== ruledTypes(next);
   if (writersChanged) {
     const { rows } = await pool.query<{ id: string }>(
       `WITH RECURSIVE sub AS (

@@ -94,7 +94,6 @@ export async function updateKnowledgeBaseSettingsTool(
   }
   const view = await applyKbSettings(
     kb,
-    before,
     next,
     ctx.auth.userId,
     { disconnectDoc: ctx.disconnectDoc, onAclChanged: ctx.onAclChanged },

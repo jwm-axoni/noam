@@ -269,16 +269,24 @@ export async function readKbSettings(folderId: string, db: Queryable = defaultPo
   };
 }
 
-/** Replace a knowledge base's settings and type rules in one transaction. */
+/**
+ * Replace a knowledge base's settings and type rules in one transaction, and
+ * answer the settings it REPLACED. Saves are serialized on the knowledge base
+ * row, so that answer is the true prior state even when two saves overlap:
+ * a caller's own earlier read can be stale, and deciding who to disconnect
+ * from it could miss a narrowing the other save undid.
+ */
 export async function writeKbSettings(
   kb: KnowledgeBaseRow,
   s: KbSettings,
   userId: string,
   db: pg.Pool = defaultPool,
-): Promise<void> {
+): Promise<StoredKbSettings> {
   const client = await db.connect();
   try {
     await client.query("BEGIN");
+    await client.query("SELECT 1 FROM knowledge_bases WHERE folder_id = $1 FOR UPDATE", [kb.folderId]);
+    const replaced = await readKbSettings(kb.folderId, client);
     await client.query(
       `INSERT INTO knowledge_base_settings
          (folder_id, org_id, reviewers, draft_writers, recheck_days, reviewers_required, overdue_mode, updated_by, updated_at)
@@ -307,6 +315,7 @@ export async function writeKbSettings(
       );
     }
     await client.query("COMMIT");
+    return replaced;
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     throw err;
