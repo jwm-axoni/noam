@@ -146,9 +146,9 @@ try {
   check("Inbox shows the Needs review count", /^6/.test((await row(page, "Inbox").locator(".web-sec-count").innerText()).trim()));
   await row(page, "All notes").locator(".web-sec-count").waitFor({ timeout: 15000 });
   check("All notes shows the readable total", (await row(page, "All notes").locator(".web-sec-count").innerText()).trim() === String(seed.notes.length), `${seed.notes.length} notes`);
-  await sec(page, "Factories").waitFor({ timeout: 15000 });
+  await sec(page, "Automations").waitFor({ timeout: 15000 });
   const heads = await page.locator(".web-sec-head").allInnerTexts();
-  check("sections are drawn in the mockup's order", heads.map((h) => h.trim().toLowerCase()).join(",") === "factories,types,folders", heads.join(","));
+  check("sections are drawn in the mockup's order", heads.map((h) => h.trim().toLowerCase()).join(",") === "automations,types,folders", heads.join(","));
   const expanded = await page.locator(".web-sec-head").evaluateAll((els) => els.map((e) => e.getAttribute("aria-expanded")));
   check("every section starts collapsed", expanded.every((v) => v === "false"), expanded.join(","));
   await page.screenshot({ path: join(SHOTS, "sidebar-collapsed.png") });
@@ -166,7 +166,7 @@ try {
   check("the switcher lists the vault and the team I'm in, never one I'm not in", spaceCards.includes("Legal team") && !spaceCards.includes("People Ops"), spaceCards.join(" | "));
   await page.keyboard.press("Escape");
 
-  await expand(page, "Factories");
+  await expand(page, "Automations");
   await row(page, "Weekly project update").waitFor({ timeout: 10000 });
   check("a paused factory says so", (await row(page, "Policy digest").innerText()).includes("paused"));
 

@@ -121,7 +121,7 @@ function attemptStep(a: FactoryAttempt & { sources?: FactorySource[] }, isLast: 
   if (a.status === "running") {
     return { key: `a${n}`, state: "current", number: n, label, detail: a.step === "sources_read" ? "writing the draft" : "reading sources" };
   }
-  if (a.status === "paused") return { key: `a${n}`, state: isLast ? "current" : "failed", number: n, label, detail: "paused with the factory" };
+  if (a.status === "paused") return { key: `a${n}`, state: isLast ? "current" : "failed", number: n, label, detail: "paused with the automation" };
   const where = a.step === "sources_read" ? " after sources read" : "";
   const why = a.error === "lease expired" || !a.error ? `lease expired${where}` : a.error;
   return { key: `a${n}`, state: "failed", number: n, label, detail: `${a.status === "abandoned" ? "abandoned" : "failed"}: ${why}` };
@@ -165,7 +165,7 @@ export function sourceTitle(s: FactorySource): string {
 
 /** The source's status line: what it was, and which text the draft used. */
 export function sourceLine(s: FactorySource): { text: string; tone: "approved" | "drift" | "plain" } {
-  if (s.restricted) return { text: "Hidden from you · the factory owner can read it", tone: "plain" };
+  if (s.restricted) return { text: "Hidden from you · the automation owner can read it", tone: "plain" };
   if (s.approvalStatus === "approved") return { text: `Approved · ${folderLabel(s.relPath)}`, tone: "approved" };
   if (s.approvalStatus === "draft") {
     return { text: `Edited since approval · used ${s.usedText === "approved" ? "approved" : "live"} text`, tone: "drift" };
@@ -216,7 +216,7 @@ export function reviewError(e: unknown): string {
   if (code === "revision_conflict") return "The draft changed while you were reading it. It has been reloaded; look again before deciding.";
   if (code === "already_reviewed") return "Someone already reviewed this draft.";
   if (code === "sources_restricted") return "You can't open every source behind this draft, so you can't review it.";
-  if (code === "no_write_access" || err?.status === 403) return "You can't publish into this factory's output folder.";
+  if (code === "no_write_access" || err?.status === 403) return "You can't publish into this automation's output folder.";
   return "Couldn't save your review. Try again.";
 }
 

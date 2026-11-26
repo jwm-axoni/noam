@@ -132,13 +132,13 @@ function restricted(what: string) {
   return new FactoryError(
     403,
     "sources_restricted",
-    `You cannot read every source this factory reads, so you cannot ${what}`,
+    `You cannot read every source this automation reads, so you cannot ${what}`,
   );
 }
 
 async function requireReviewer(userId: string, factory: FactoryRow) {
   if (!(await isReviewer(userId, factory))) {
-    throw new FactoryError(403, "not_reviewer", "Only the factory owner or a workspace owner/admin can do this");
+    throw new FactoryError(403, "not_reviewer", "Only the automation owner or a workspace owner/admin can do this");
   }
 }
 

@@ -98,7 +98,7 @@ export async function reviewRequest(
 ) {
   const factory = await requireFactory(input.factoryId);
   if (!(await isReviewer(input.reviewerId, factory))) {
-    throw new FactoryError(403, "not_reviewer", "Only the factory owner or a workspace owner/admin can review");
+    throw new FactoryError(403, "not_reviewer", "Only the automation owner or a workspace owner/admin can review");
   }
   if (input.decision !== "approve" && input.decision !== "reject") {
     throw new FactoryError(400, "invalid_decision", "decision must be approve or reject");
@@ -200,10 +200,10 @@ export async function reviewRequest(
     );
     const folder = folders[0];
     if (!folder) {
-      throw new FactoryError(409, "output_folder_missing", "This factory's output folder no longer exists");
+      throw new FactoryError(409, "output_folder_missing", "This automation's output folder no longer exists");
     }
     if (!(await canCreateIn(input.reviewerId, factory.vault_id, folder.id, client))) {
-      throw new FactoryError(403, "no_write_access", "You cannot create notes in this factory's output folder");
+      throw new FactoryError(403, "no_write_access", "You cannot create notes in this automation's output folder");
     }
     const stem = fileStem(factory, req.inputs, req.created_at, req.id, req.trigger_doc_id !== null);
     let relPath = `${folder.path}/${stem}.md`;

@@ -428,7 +428,7 @@ note inside it (a PATCH to a top-level folder; never another `My notes - …`). 
 Better Auth `change-password` and keeps other sessions. Every decision is in the pure
 `mySettingsModel.ts`. Browser proof: `scripts/web-e2e-settings.mjs` (review seed).
 **The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note) replaces the old
-bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Factories, Agents, Sources,
+bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Automations (factories), Agents, Sources,
 Types and Folders as groups that start collapsed and remember a click per device
 (`noam.web.sidebar.collapsed`). Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
 Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
@@ -457,7 +457,7 @@ and a generated `HR/_Index.md`). The folder tree asks `GET /api/notes?flags=hidd
 folder companions, by `noam_kind`, never by filename) stay in the tree data so links and URLs still
 resolve to them, but the folder tree, quick open and the note counts leave them out.
 **Factory review** (`/v/:vault/factories/:id[/r/:rid]`, picked option B "Draft as a document") opens from a
-factory row in the sidebar's Factories section; the sidebar then shows that factory's requests in three
+factory row in the sidebar's Automations section; the sidebar then shows that factory's requests in three
 groups (To review, In progress, Done) with Retry on a failed one and a New request form (title only,
 `submittedVia: "ui"`, a fresh idempotency key per submit). The page shows one request's trace
 (`GET …/requests/:rid`): the trail (submitted → each attempt → the review), the draft rendered read-only
@@ -1574,6 +1574,14 @@ agent presence UI is picked) ·
   `'vault'`); that wire/DB naming is deliberately left alone. When you add copy, write "workspace"; when
   you add a wire name, keep `vault`. Client code must never compare against server wording (map the
   `code` instead); the one legacy compare in `web/billingModel.ts` accepts both spellings.
+- **Terminology — "Automations" on screen, `factory` in code (2026-11-26).** The repeatable jobs that
+  draft a page from source notes for review (the server's `factory/`) are called *Automations* everywhere a
+  person reads them: the sidebar section, the Features label, the review page and the server's
+  human-readable error text on the HTTP routes. Everything a machine reads keeps `factory`: identifiers,
+  routes (`/api/factories`), tables, the `factories_section` feature id, error codes, CSS classes
+  (`web-factory-*`), log tags, and the whole MCP surface (`list_factories`, `submit_factory_request`,
+  `get_factory_request` and their descriptions and errors). "Agents" was not used because the sidebar
+  already has an Agents section for agent participants.
 
 ## Build state (see `docs/STATUS.md`)
 

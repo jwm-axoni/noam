@@ -675,7 +675,7 @@ export function GovernancePage({
             <div className="web-gov-row">
               <span>
                 Stale notes and AI / MCP reads
-                <span className="web-features-muted"> Also applies to factory sources.</span>
+                <span className="web-features-muted"> Also applies to automation sources.</span>
               </span>
               <select
                 aria-label="Stale notes and AI reads"
