@@ -170,10 +170,13 @@ export async function readTypeRules(orgId: string, db: Queryable = defaultPool):
 }
 
 /**
- * The type value the sweep matches each note on: the first frontmatter `type`
- * value that has a rule. Only notes whose frontmatter mentions `type` are
- * parsed (`scanHeads`). Empty map when the org has no type rules (its own or
- * any knowledge base's).
+ * The type value the sweep matches each note on. A note inside a knowledge
+ * base takes the first frontmatter `type` value its OWN knowledge base has a
+ * rule for (those outrank the workspace's), else the first value with a
+ * workspace type rule; a rule in another knowledge base never counts, so one
+ * knowledge base's settings cannot change how a note elsewhere is matched.
+ * Only notes whose frontmatter mentions `type` are parsed (`scanHeads`).
+ * Empty map when the org has no type rules (its own or any knowledge base's).
  */
 export async function noteTypesForSweep(
   orgId: string,
@@ -181,15 +184,21 @@ export async function noteTypesForSweep(
   db: Queryable = defaultPool,
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  // A knowledge base's own type rules (migration 047) count too: the sweep
-  // matches both on the same value.
-  const { rows: ruleRows } = await db.query<{ type_value: string }>(
-    `SELECT type_value FROM governance_type_rules WHERE org_id = $1
-     UNION SELECT type_value FROM knowledge_base_type_rules WHERE org_id = $1`,
+  const { rows: wsRows } = await db.query<{ type_value: string }>(
+    "SELECT type_value FROM governance_type_rules WHERE org_id = $1",
     [orgId],
   );
-  if (ruleRows.length === 0) return out;
-  const ruled = new Set(ruleRows.map((r) => r.type_value));
+  const { rows: kbRows } = await db.query<{ folder_id: string; type_value: string }>(
+    "SELECT folder_id, type_value FROM knowledge_base_type_rules WHERE org_id = $1",
+    [orgId],
+  );
+  if (wsRows.length === 0 && kbRows.length === 0) return out;
+  const workspace = new Set(wsRows.map((r) => r.type_value));
+  const byKb = new Map<string, Set<string>>();
+  for (const r of kbRows) {
+    if (!byKb.has(r.folder_id)) byKb.set(r.folder_id, new Set());
+    byKb.get(r.folder_id)!.add(r.type_value);
+  }
   const ids =
     docIds ??
     (
@@ -200,18 +209,32 @@ export async function noteTypesForSweep(
       )
     ).rows.map((r) => r.id);
   if (ids.length === 0) return out;
+  // Each note's closest knowledge base, only when some knowledge base has type rules.
+  const kbOf = new Map<string, string>();
+  if (byKb.size > 0) {
+    const { rows } = await db.query<{ doc_id: string; folder_id: string }>(
+      `WITH RECURSIVE chain AS (
+         SELECT n.id AS doc_id, f.id, f.parent_id, 0 AS depth
+           FROM notes n JOIN folders f ON f.id = n.folder_id WHERE n.id = ANY($1::text[])
+         UNION ALL
+         SELECT c.doc_id, p.id, p.parent_id, c.depth + 1
+           FROM chain c JOIN folders p ON p.id = c.parent_id WHERE c.depth < 256
+       )
+       SELECT DISTINCT ON (c.doc_id) c.doc_id, k.folder_id
+         FROM chain c JOIN knowledge_bases k ON k.folder_id = c.id AND k.org_id = $2
+        ORDER BY c.doc_id, c.depth`,
+      [ids, orgId],
+    );
+    for (const r of rows) kbOf.set(r.doc_id, r.folder_id);
+  }
   await scanHeads(
     ids,
     "type",
     (id, head) => {
-      const values = frontmatterEntries(head).find((e) => e.key === "type")?.values ?? [];
-      for (const v of values) {
-        const t = normalizeType(v);
-        if (ruled.has(t)) {
-          out.set(id, t);
-          return;
-        }
-      }
+      const values = (frontmatterEntries(head).find((e) => e.key === "type")?.values ?? []).map(normalizeType);
+      const own = byKb.get(kbOf.get(id) ?? "");
+      const pick = (own && values.find((t) => own.has(t))) ?? values.find((t) => workspace.has(t));
+      if (pick) out.set(id, pick);
     },
     null,
     db,

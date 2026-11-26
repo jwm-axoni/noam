@@ -157,8 +157,14 @@ export async function applyKbSettings(
   // "Who can write drafts" and the reviewers decide who may edit, and an open
   // socket keeps the permission it connected with: when either changed, close
   // the knowledge base's sockets so every editor reconnects under the new rule.
+  // A rule for a kind of page swaps in the knowledge base's reviewers for
+  // that type's (a workspace type rule may name other verifiers, who read the
+  // live draft), so a change to which types have a rule counts too.
+  const ruledTypes = (s: KbSettings) => s.typeRules.map((r) => r.type).sort().join("|");
   const writersChanged =
-    before.draftWriters !== next.draftWriters || !sameReviewers(before.reviewers, next.reviewers);
+    before.draftWriters !== next.draftWriters ||
+    !sameReviewers(before.reviewers, next.reviewers) ||
+    ruledTypes(before) !== ruledTypes(next);
   if (writersChanged) {
     const { rows } = await pool.query<{ id: string }>(
       `WITH RECURSIVE sub AS (

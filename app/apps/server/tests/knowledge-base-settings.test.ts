@@ -361,6 +361,33 @@ describe("knowledge base settings", () => {
     expect(rec.aclBroadcasts).toEqual([]);
   });
 
+  it("adding or removing a rule for a kind of page closes the knowledge base's sockets", async () => {
+    const f = await fixture();
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { typeRules: [{ type: "policy", recheckDays: 90 }] });
+    expect(rec.disconnected).toContainEqual({ vaultId: f.vault, docId: f.page });
+    expect(rec.aclBroadcasts).toContain(f.vault);
+    rec.reset();
+    // Only its interval changed: the same reviewers, nobody kicked.
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { typeRules: [{ type: "policy", recheckDays: 30 }] });
+    expect(rec.disconnected).toEqual([]);
+  });
+
+  it("a rule in one knowledge base never changes how a note elsewhere is matched", async () => {
+    const f = await fixture();
+    const elsewhere = await seedNote(f.vault, f.space, "Deal desk/Both kinds.md");
+    await pool.query(`INSERT INTO note_index (doc_id, vault_id, title, content)
+                      SELECT id, vault_id, title, $2 FROM notes WHERE id = $1`, [
+      elsewhere,
+      "---\ntype: [template, policy]\n---\n# Page\n",
+    ]);
+    await pool.query(
+      "INSERT INTO governance_type_rules (org_id, type_value, mode, review_interval_days) VALUES ($1, 'policy', 'recurring', 365)",
+      [f.org],
+    );
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { typeRules: [{ type: "template", recheckDays: 30 }] });
+    expect(await fresh(elsewhere)).toMatchObject({ rule_source: "type", review_interval_days: 365 });
+  });
+
   it("a reviewer who left never blocks saving; a new unknown one is refused in plain words", async () => {
     const f = await fixture();
     const reviewers = [
