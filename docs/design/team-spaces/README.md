@@ -76,3 +76,8 @@ well to pin it.
   `team-spaces.ts`). A team or roll-up with more than that can drop an older project,
   meeting or knowledge base page from its section, and that section's count. All notes
   still lists every page. The fix is to count and pick each section on its own query.
+- Admin fix: a save that is still out keeps every team's pickers disabled until it
+  answers, and there is no timeout for one that hangs. If you go back to a team while
+  its own save is still out, the team's fresh read can show the old answer until the
+  team is reopened. Fixing one team's Lead can move another team's derived Part of;
+  that team shows the new answer the next time it opens.

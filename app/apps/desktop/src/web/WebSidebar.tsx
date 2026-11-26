@@ -101,10 +101,14 @@ export function useSidebarData(
     sources: null,
     prefs: null,
   });
+  // Only the newest team-spaces read lands: the first load and every refresh
+  // after a saved fix share this counter, so an older answer cannot win.
+  const teamSpacesGen = useRef(0);
   useEffect(() => {
     if (!orgId || !vaultId) return;
     let cancelled = false;
     const key = `${orgId}/${vaultId}`;
+    const gen = ++teamSpacesGen.current;
     setData({
       key,
       types: null,
@@ -120,8 +124,14 @@ export function useSidebarData(
       !cancelled && setData((d) => (d.key === key ? { ...d, [k]: v } : d));
     api.listTeams(orgId).then((v) => set("teams", v), () => set("teams", null));
     api.listTeamSpaces(orgId).then(
-      (v) => !cancelled && setData((d) => (d.key === key ? { ...d, teamSpaces: v, teamSpacesSettled: true } : d)),
-      () => !cancelled && setData((d) => (d.key === key ? { ...d, teamSpaces: null, teamSpacesSettled: true } : d)),
+      (v) =>
+        !cancelled &&
+        gen === teamSpacesGen.current &&
+        setData((d) => (d.key === key ? { ...d, teamSpaces: v, teamSpacesSettled: true } : d)),
+      () =>
+        !cancelled &&
+        gen === teamSpacesGen.current &&
+        setData((d) => (d.key === key ? { ...d, teamSpaces: null, teamSpacesSettled: true } : d)),
     );
     api.listFactories(vaultId).then((v) => set("factories", v), () => set("factories", null));
     api.listParticipants(orgId).then((v) => set("participants", v.participants), () => set("participants", null));
@@ -148,9 +158,12 @@ export function useSidebarData(
   const refreshTeamSpaces = useCallback(() => {
     if (!orgId || !vaultId) return;
     const key = `${orgId}/${vaultId}`;
+    const gen = ++teamSpacesGen.current;
+    // A failed refresh keeps the tree it has (the save itself succeeded), and
+    // still settles the read, since it may have replaced the first load's.
     api.listTeamSpaces(orgId).then(
-      (v) => setData((d) => (d.key === key ? { ...d, teamSpaces: v, teamSpacesSettled: true } : d)),
-      () => {},
+      (v) => gen === teamSpacesGen.current && setData((d) => (d.key === key ? { ...d, teamSpaces: v, teamSpacesSettled: true } : d)),
+      () => gen === teamSpacesGen.current && setData((d) => (d.key === key ? { ...d, teamSpacesSettled: true } : d)),
     );
   }, [api, orgId, vaultId]);
   return { ...data, refreshTeamSpaces };
