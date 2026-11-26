@@ -67,8 +67,20 @@ export function useSidebarData(
     api.listTeams(orgId).then((v) => set("teams", v), () => set("teams", null));
     api.listFactories(vaultId).then((v) => set("factories", v), () => set("factories", null));
     api.listParticipants(orgId).then((v) => set("participants", v.participants), () => set("participants", null));
-    if (canListSources) api.listSources(orgId).then((v) => set("sources", v), () => set("sources", null));
     api.getSidebarPrefs(orgId).then((v) => set("prefs", v), () => set("prefs", null));
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId, vaultId]);
+  // Its own effect: the role arrives after first paint, and flipping it must
+  // not clear and refetch every other list.
+  useEffect(() => {
+    if (!orgId || !vaultId || !canListSources) return;
+    let cancelled = false;
+    const key = `${orgId}/${vaultId}`;
+    const set = (v: SourceSummary[] | null) =>
+      !cancelled && setData((d) => (d.key === key ? { ...d, sources: v } : d));
+    api.listSources(orgId).then(set, () => set(null));
     return () => {
       cancelled = true;
     };
