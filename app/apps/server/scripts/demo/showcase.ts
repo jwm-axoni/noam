@@ -24,6 +24,7 @@ import { pool } from "../../src/db/pool.js";
 import { appendUpdate } from "../../src/yjs/persistence.js";
 import { recordApproval } from "../../src/approvals/store.js";
 import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
+import { ensureFeatureDefaults } from "../../src/features/store.js";
 import { seedGroup, seedGroupMember, seedGroupShare } from "../../tests/helpers/seed.js";
 
 const DAY = 86_400_000;
@@ -58,12 +59,18 @@ interface Planned {
 }
 
 /** Folders the showcase owns, and which team edits (or only views) each. */
-const TEAM_FOLDERS: Array<{ team: string; folder: string; permission: "edit" | "view" }> = [
-  { team: "HR", folder: "HR", permission: "edit" },
-  { team: "Sales", folder: "Sales", permission: "edit" },
-  { team: "Legal", folder: "Legal", permission: "view" },
-  { team: "Engineering", folder: "Engineering", permission: "edit" },
-  { team: "IT", folder: "IT", permission: "edit" },
+/** `preset` is the built-in feature preset the team gets (Vault settings → Features). */
+const TEAM_FOLDERS: Array<{
+  team: string;
+  folder: string;
+  permission: "edit" | "view";
+  preset: "simple" | "standard" | "power";
+}> = [
+  { team: "HR", folder: "HR", permission: "edit", preset: "simple" },
+  { team: "Sales", folder: "Sales", permission: "edit", preset: "simple" },
+  { team: "Legal", folder: "Legal", permission: "view", preset: "simple" },
+  { team: "Engineering", folder: "Engineering", permission: "edit", preset: "power" },
+  { team: "IT", folder: "IT", permission: "edit", preset: "standard" },
 ];
 
 const PLAN: Planned[] = [
@@ -329,12 +336,28 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
   }
 
   // --- teams: one group per area, granted on its folder ---------------------
+  await ensureFeatureDefaults(orgId);
   for (const [i, t] of TEAM_FOLDERS.entries()) {
     const gid = await seedGroup(orgId, t.team, "group");
+    await pool.query("INSERT INTO feature_group_presets (org_id, group_id, preset_id) VALUES ($1, $2, $3)", [
+      orgId,
+      gid,
+      t.preset,
+    ]);
     // The owner sits in HR and Sales, so "My teams" and the member-first order show.
     if (t.team === "HR" || t.team === "Sales") await seedGroupMember(gid, ownerId);
     for (let k = 1; k <= 3; k++) await seedGroupMember(gid, who(i * 3 + k));
     await seedGroupShare(orgId, "folder", await ensureFolder(t.folder), gid, t.permission);
+  }
+  // Two people with a personal exception to their team's preset.
+  for (const [user, feature] of [
+    [who(4), "graph_view"],
+    [who(7), "markdown_source_view"],
+  ] as const) {
+    await pool.query(
+      "INSERT INTO feature_user_overrides (org_id, user_id, feature, enabled) VALUES ($1, $2, $3, true)",
+      [orgId, user, feature],
+    );
   }
 
   // --- factories --------------------------------------------------------------
