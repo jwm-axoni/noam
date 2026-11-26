@@ -21,7 +21,7 @@ import {
 /**
  * Knowledge bases (migration 046, `knowledge/base.ts`): inside one, people who
  * neither write drafts there nor review a page read only its PUBLISHED text,
- * and a page never verified does not exist for them (John, 2026-11-26).
+ * and a page never verified does not exist for them (product decision, 2026-11-26).
  *
  * Fixture: a Read-only workspace (org-wide `view`), so every member reads
  * everything; the editor gets `edit` on the knowledge base folder by name.
@@ -299,6 +299,70 @@ describe("readers get the published version only", () => {
   });
 });
 
+describe("links and moves never reopen the draft", () => {
+  it("a public link on a knowledge base page shows the published text, and a page never verified is a miss", async () => {
+    const f = await fixture();
+    const { page } = await makeKb(f);
+    const minted = await http(f.owner, "POST", `/api/notes/${page}/public-link`);
+    expect(minted.status).toBe(201);
+    const token = minted.body.token as string;
+    const show = async () => {
+      const res = await app.fetch(new Request(`http://local/p/${token}`));
+      return { status: res.status, html: await res.text() };
+    };
+    // Never verified: nobody outside sees it.
+    expect((await show()).status).toBe(404);
+    expect((await approve(f.owner, page)).status).toBe(201);
+    docWriter.store.set(page, DRAFT);
+    const after = await show();
+    expect(after.status).toBe(200);
+    expect(after.html).toContain("2 working days");
+    expect(after.html).not.toContain("1 working day");
+    expect(after.html).not.toContain("partner manager");
+  });
+
+  it("a link minted before the folder became a knowledge base switches to the published text", async () => {
+    const f = await fixture();
+    const folder = await seedFolder(f.vault, null, "Knowledge base", "Knowledge base");
+    const page = await seedNote(f.vault, folder, "Knowledge base/Rules.md", f.editor.userId);
+    docWriter.store.set(page, DRAFT);
+    const minted = await http(f.owner, "POST", `/api/notes/${page}/public-link`);
+    expect(minted.status).toBe(201);
+    expect((await app.fetch(new Request(`http://local/p/${minted.body.token}`))).status).toBe(200);
+    expect((await http(f.owner, "POST", `/api/vaults/${f.vault}/knowledge-base`, {})).status).toBe(201);
+    expect((await app.fetch(new Request(`http://local/p/${minted.body.token}`))).status).toBe(404);
+  });
+
+  it("a folder move that nests one knowledge base in another keeps the point and set forms equal", async () => {
+    const f = await fixture();
+    const team = crypto.randomUUID();
+    await pool.query("INSERT INTO groups (id, org_id, name, kind) VALUES ($1, $2, 'Deal desk', 'group')", [team, f.org]);
+    const teamFolder = await seedFolder(f.vault, null, "Deal desk", "Deal desk");
+    await seedShare(f.org, "folder", teamFolder, f.reader.userId, "edit");
+    await pool.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission)
+       VALUES ($1, $2, 'folder', $3, 'group', $4, 'edit')`,
+      [crypto.randomUUID(), f.org, teamFolder, team],
+    );
+    const teamKb = await http(f.owner, "POST", `/api/vaults/${f.vault}/knowledge-base`, { groupId: team });
+    expect(teamKb.status).toBe(201);
+    const teamPage = await seedNote(f.vault, teamKb.body.folderId, "Deal desk/Knowledge base/Desk.md", f.editor.userId);
+    docWriter.store.set(teamPage, "desk\n");
+    const { kbFolder, page } = await makeKb(f);
+    // The editor writes drafts in the company's knowledge base, the reader only
+    // in the team's; the closest knowledge base decides for both forms.
+    const mover = await signUp(`mover-${crypto.randomUUID()}@kb.test`, undefined, "Max Mover");
+    await seedMember(f.org, mover.userId, "member");
+    await seedShare(f.org, "folder", teamFolder, mover.userId, "edit");
+    await seedShare(f.org, "folder", kbFolder, mover.userId, "edit");
+    const moved = await http(mover, "PATCH", `/api/folders/${teamFolder}`, { parentId: kbFolder, path: "Knowledge base/Deal desk" });
+    expect(moved.status).toBe(200);
+    await expectLockstep([f.owner, f.editor, f.reader], f.vault, [page, teamPage, f.plain]);
+    expect(await effectivePermission(f.reader.userId, teamPage)).toBe("edit");
+    expect(await effectivePermission(f.reader.userId, page)).toBe("none");
+  });
+});
+
 describe("agents read the knowledge base's verified text, never its drafts", () => {
   it("an editor's agent token reads published only and cannot submit", async () => {
     const f = await fixture();
@@ -339,5 +403,56 @@ describe("agents read the knowledge base's verified text, never its drafts", () 
     const notes = await mcp(agent.token, "list_notes", { vaultId: f.vault });
     expect(JSON.stringify(notes.data)).not.toContain(page);
     expect(JSON.stringify(notes.data)).toContain(f.plain);
+  });
+
+  it("an agent scoped elsewhere learns no knowledge base folder, team or path", async () => {
+    const f = await fixture();
+    await makeKb(f);
+    const outside = (await pool.query("SELECT folder_id FROM notes WHERE id = $1", [f.plain])).rows[0].folder_id;
+    const participantId = await seedAgentParticipant(f.org, "Scoped agent", f.owner.userId);
+    const agent = await createAgentToken({
+      organizationId: f.org,
+      mintedBy: f.owner.userId,
+      participantId,
+      name: "scoped",
+      scopes: [{ resourceType: "folder", resourceId: outside, permission: "view" }],
+    });
+    const listed = await mcp(agent.token, "list_knowledge_base", { vaultId: f.vault });
+    expect(listed.isError).toBe(false);
+    expect(listed.data).toEqual({ knowledgeBases: [], pages: [] });
+  });
+});
+
+describe("a rename after publishing waits for the next verification", () => {
+  it("readers see the name that was verified, on the tree, the page and MCP", async () => {
+    const f = await fixture();
+    const { page, kbFolder } = await makeKb(f);
+    expect((await approve(f.owner, page)).status).toBe(201);
+    // The editor renames the page (as move_note does: path and title, no new approval).
+    await pool.query("UPDATE notes SET rel_path = $2, title = $3 WHERE id = $1", [
+      page,
+      "Knowledge base/Pricing/Secret new pricing.md",
+      "Secret new pricing",
+    ]);
+    const tree = await http(f.reader, "GET", `/api/vaults/${f.vault}/knowledge-base/${kbFolder}/tree`);
+    expect(tree.body.pages.map((p: any) => p.relPath)).toEqual(["Knowledge base/Pricing/Pricing approval rules.md"]);
+    const kb = await http(f.reader, "GET", `/api/notes/${page}/kb`);
+    expect(kb.body.relPath).toBe("Knowledge base/Pricing/Pricing approval rules.md");
+    const editorKb = await http(f.editor, "GET", `/api/notes/${page}/kb`);
+    expect(editorKb.body.relPath).toBe("Knowledge base/Pricing/Secret new pricing.md");
+
+    const participantId = await seedAgentParticipant(f.org, "Docs agent", f.editor.userId);
+    const agent = await createAgentToken({
+      organizationId: f.org,
+      mintedBy: f.editor.userId,
+      participantId,
+      name: "docs",
+      scopes: [{ resourceType: "vault", resourceId: f.org, permission: "edit" }],
+    });
+    const read = await mcp(agent.token, "read_approved_note", { docId: page });
+    expect(read.data).toMatchObject({ title: "Pricing approval rules", relPath: "Knowledge base/Pricing/Pricing approval rules.md" });
+    const listed = await mcp(agent.token, "list_knowledge_base", { vaultId: f.vault });
+    expect(JSON.stringify(listed.data)).not.toContain("Secret new pricing");
+    expect(listed.data.pages[0]).toMatchObject({ title: "Pricing approval rules" });
   });
 });

@@ -1516,11 +1516,17 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   (`writesKnowledgeBase`: owner/admin or `canEditFolder` on the knowledge base folder, decided per knowledge
   base, never per page) and for the page's named verifiers; PUBLISHED (its current `note_approvals` row,
   nothing else) for everyone else whose grants reach it, and a page never approved does not exist for them
-  (John, 2026-11-26). The rule is a CAP that only lowers: `resolver.ts effectivePermission` turns such a
+  (product decision, 2026-11-26). The rule is a CAP that only lowers: `resolver.ts effectivePermission` turns such a
   reader's `view` into `none` (`hasLiveKbAccess`) and `vault-docs.ts listDocsInVault` drops the same notes
   (`kbReaderOnlyDocs`, same folder check, same `note_freshness.verifiers` rows as `isNamedVerifier`), so
-  sync, search, export, public links, comments, feeds, the Ask and MCP stop serving the draft with no code
-  of their own (pinned point ⇔ set in `tests/knowledge-base.test.ts`). The uncapped forms
+  sync, search, export, comments, feeds, the Ask and MCP stop serving the draft with no code of their own
+  (pinned point ⇔ set in `tests/knowledge-base.test.ts`). A folder belongs to its CLOSEST knowledge base in
+  both forms: setup refuses nesting, but a folder move can still nest one. Public links are the one surface
+  with a line of their own: `/p/:token` (page and assets) shows a knowledge base page's PUBLISHED text, and a
+  page never verified is a miss, whenever the link was minted. A published-only reader sees the page's NAME as
+  it was approved (`note_approvals.rel_path`, `knowledge/base.ts publishedRelPath`: live folder, approved
+  file name), so a rename after publishing waits for the next verification; MCP `list_knowledge_base` passes
+  knowledge base folders through `list_folders`' gates (`mcpVisibleFolders` + `mcpFilterFolders`). The uncapped forms
   (`publishedReadPermission`, `listPublishedReadableDocsInVault`, MCP `mcpPublishedPermission`) gate ONLY
   approved text. Agent and service tokens are capped on every knowledge base note whoever minted them
   (`mcp-access.ts`): agents read the verified text (`read_approved_note`, which for a published-only caller
@@ -1539,8 +1545,13 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   answers a published-only page with 403 `published_only`. MCP: `list_knowledge_base`, `submit_for_review`.
   Known gaps: readers' search and Ask do not reach published knowledge base pages yet (they are outside the
   live readable set); moving a note INTO a knowledge base does not close a reader's open socket (it is
-  re-resolved at the next connect, ≤ `SYNC_TOKEN_TTL_SECONDS`); the share panel still lists grants, not the
-  published-only reading. Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`.
+  re-resolved at the next connect, ≤ `SYNC_TOKEN_TTL_SECONDS`), and neither does removing a page's verifier or
+  demoting an admin; the share panel still lists grants, not the published-only reading; draft writers are
+  decided at the knowledge base's own folder, so someone with edit only on a subfolder reads published text
+  (their own new page included); subfolder names still reach readers through the folder listings; marking an
+  existing folder removes its pages from readers' desktop apps (no published-only path there); an attachment
+  embedded only by a published page a reader reads as published is refused to them (`canReadAttachment` reads
+  the live readable set and the live index). Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`.
 - `knowledge/base-settings*.ts` + `http/routes/knowledge-base-settings.ts` — **knowledge base settings**
   (migration 047; the web's Space settings › Knowledge base and MCP `get_knowledge_base_settings` /
   `update_knowledge_base_settings` are its clients). `knowledge_base_settings` (one row per knowledge base, no

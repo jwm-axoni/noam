@@ -15,8 +15,8 @@ import { orgRole } from "../permissions/lookup.js";
  *     page's named verifiers (they review) get it.
  *   - PUBLISHED: the page's current approval (`note_approvals`), nothing else.
  *     Everyone else who could otherwise read the page gets only this, and a
- *     page that was never approved is not there for them at all (John's pick,
- *     2026-11-26: hidden until first verified).
+ *     page that was never approved is not there for them at all (the product
+ *     decision of 2026-11-26: hidden until first verified).
  *
  * The rule is a CAP on top of the ordinary grants and never grants anything:
  * `effectivePermission` turns a would-be reader's `view` into `none`, and the
@@ -154,15 +154,20 @@ export async function kbReaderOnlyDocs(
     if (!(await writesKnowledgeBase(userId, fromRow(r), db))) readerOf.push(r.folder_id);
   }
   if (readerOf.length === 0) return out;
+  // Each folder belongs to its CLOSEST knowledge base, as in
+  // `knowledgeBaseOfChain`: the walk down from a knowledge base stops at any
+  // other marked folder. Setup refuses nesting, but a folder move can still
+  // nest one, and the point and set forms must agree then too.
   const { rows: capped } = await db.query<{ id: string }>(
     `WITH RECURSIVE subtree AS (
-        SELECT id FROM folders WHERE id = ANY($2::text[])
+        SELECT id, id AS kb FROM folders WHERE id = ANY($5::text[])
         UNION ALL
-        SELECT f.id FROM folders f JOIN subtree s ON f.parent_id = s.id
+        SELECT f.id, s.kb FROM folders f JOIN subtree s ON f.parent_id = s.id
+         WHERE NOT (f.id = ANY($5::text[]))
      )
      SELECT n.id FROM notes n
       WHERE n.vault_id = $1
-        AND n.folder_id IN (SELECT id FROM subtree)
+        AND n.folder_id IN (SELECT id FROM subtree WHERE kb = ANY($2::text[]))
         AND n.id = ANY($3::text[])
         AND NOT EXISTS (
           SELECT 1 FROM note_freshness f
@@ -173,8 +178,22 @@ export async function kbReaderOnlyDocs(
                      SELECT 1 FROM group_members gm JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
                       WHERE gm.group_id = v->>'id' AND gm.user_id = $4)))
         )`,
-    [vaultId, readerOf, [...docs], userId],
+    [vaultId, readerOf, [...docs], userId, rows.map((r) => r.folder_id)],
   );
   for (const r of capped) out.add(r.id);
   return out;
+}
+
+/**
+ * The path a published-only reader sees: the page's live folder with the NAME
+ * it had when it was approved. A rename after publishing is draft metadata and
+ * waits for the next verification like the text; a move between folders is
+ * not hidden (folder names reach readers anyway). Null `approvedRelPath` (an
+ * approval older than the column) falls back to the live path.
+ */
+export function publishedRelPath(liveRelPath: string, approvedRelPath: string | null): string {
+  if (!approvedRelPath) return liveRelPath;
+  const slash = liveRelPath.lastIndexOf("/");
+  const name = approvedRelPath.slice(approvedRelPath.lastIndexOf("/") + 1);
+  return slash < 0 ? name : `${liveRelPath.slice(0, slash + 1)}${name}`;
 }

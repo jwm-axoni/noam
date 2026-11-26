@@ -25,3 +25,9 @@ CREATE TABLE knowledge_bases (
 CREATE UNIQUE INDEX knowledge_bases_company_uq ON knowledge_bases (vault_id) WHERE group_id IS NULL;
 CREATE UNIQUE INDEX knowledge_bases_team_uq ON knowledge_bases (vault_id, group_id) WHERE group_id IS NOT NULL;
 CREATE INDEX knowledge_bases_org_idx ON knowledge_bases (org_id);
+
+-- The page's path when it was approved. A reader of a published page sees the
+-- name that was verified: a rename after publishing (`move_note` retitles
+-- without a new approval) waits for the next verification like the text does.
+-- NULL on approvals recorded before this column (the live name is used).
+ALTER TABLE note_approvals ADD COLUMN rel_path TEXT;
