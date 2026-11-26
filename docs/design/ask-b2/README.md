@@ -67,7 +67,7 @@ tests in `selectionAsk.test.ts`), the toolbar button is in `src/lib/editor/comme
 ## Proof
 
 - Unit: `src/web/__tests__/selectionAskModel.test.ts` and `src/lib/editor/selectionAsk.test.ts` (41 tests,
-  with `pageAskModel.test.ts` 46).
+  with `pageAskModel.test.ts` 47).
 - Browser: `scripts/web-e2e-select-ask.mjs`, 82 checks (demo seed; the browser answers the two Ask routes).
   It covers Keep, Discard, Esc, a click outside, Try again (also after a teammate's edit inside the
   selection, and with the selection deleted), the stale refusals, the rail's Apply on a pending change, the
