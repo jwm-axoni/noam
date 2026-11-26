@@ -68,6 +68,8 @@ export interface NoteListQuery {
   teamGroupId?: string;
   cursor?: string;
   limit?: number;
+  /** `1` adds each row's frontmatter, `canEdit` and `approvedAt` (the table and board views). */
+  properties?: 1;
 }
 
 export interface SidebarPrefs {

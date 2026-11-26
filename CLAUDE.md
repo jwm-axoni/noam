@@ -536,6 +536,22 @@ source, like the ⋯ menu item) and + Add property. Which notes are expanded is 
 button with "in 10 days" (portalled month grid, Monday first, Today / +1 week / +30 days / Clear), writing
 `YYYY-MM-DD` through the panel's usual span edit; the desktop's table keeps its native date input. Dates are
 calendar days, never instants (`datePickerModel.ts`). Browser proof: `scripts/web-e2e-props.mjs` (review seed).
+**Table and board views** (picked option A, mockups + parity list in `docs/design/table-board/`): the middle
+list's header has a List · Table · Board switch (`ListViews.tsx`, `NoteListColumn` in `WebSidebar.tsx`); Table
+and Board widen the list over the note (`list-wide`, the note column hidden ≥701 px) until a note opens. Both
+read `notes-list?properties=1&sort=title&limit=200`. Table: the pages' properties as sortable columns (picked
+under Columns), plus Team, Verified and Updated. Board: lanes are the values of one single-valued property
+(Status first), in workflow order; a lane a move empties, or one made with "+ Add a status", stays for the
+visit. Dragging a card, `[`/`]` or Shift+Arrow, or the phone's long-press "Move to…" sends ONE
+`PUT /api/notes/:docId/property`: a card's writes are chained in order, and each move is drawn over the
+fetched rows (`pending`) until a row shows it or 10 s after its answer (the server index lags), so a re-read or
+"Load more" never paints it back; a refusal returns the card to the last value the server took, with the
+server's reason. Only keys that write accepts are offered as Group by. A card the caller can't edit has a
+padlock and never moves. The list is re-read each time the table or board opens. "+ New page" / a lane's "+ New" create an empty note in the
+list's commonest folder and then type the list's `type` (and the lane's value) into the bound editor once it is
+empty and editable, never on the server first. Mode, columns and group-by are device-local per list
+(`noam.web.view.<vaultId>.<listKey>`). Every decision is in the pure `viewsModel.ts`. Browser proof:
+`scripts/web-e2e-views.mjs` (demo seed; the run puts an org lock on one project).
 **Page covers** (picked option A, a full-width banner, mockups + parity list in `docs/design/cover/`,
 `PageCover.tsx`): the banner runs edge to edge across the note column, 220 px, under the top bar; editors get
 Change cover / Reposition / Remove on hover (one "Cover" button and a bottom sheet below 700 px) and "Add
@@ -688,7 +704,22 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,
   `locked` when every such grant is `view`, never a member list; counted per group in SQL; the caller's OWN
   teams also carry `memberCount` and `folders: [{ id, vaultId }]`, the folders it holds view/edit on that
-  the caller can see, which is what a team space is made of). A group
+  the caller can see, which is what a team space is made of).
+  `notes-list?properties=1` (only `1`/`0`, else 400 `invalid_param`) adds per row `properties` (flat
+  frontmatter from a 32 KB index prefix, `PROPERTIES_SOURCE_CHARS`, `noam_*` dropped, capped; `null` when
+  the text never reached the server), `canEdit` (`effectivePermission === "edit"`) and `approvedAt` (only while the live text is the
+  approved text); without it the shape is unchanged. `PUT /api/notes/:docId/property { key, value: string |
+  null, expectedRevision? }` (`http/routes/note-properties.ts`, session, `effectivePermission` edit else 403
+  `no_write_access`, none → 404) sets or clears ONE flat frontmatter key as a minimal span edit planned by
+  `knowledge/frontmatter-set.ts planSetProperty` under the doc writer's per-doc lock (`durable`): only a plain
+  `key: scalar` line is touched (comments, CRLF and everything else byte for byte), a missing block is
+  created, `noam_*` keys and multi-line/control-character values are 400, and a list, block scalar, mapping,
+  anchor or duplicate key is 409 with nothing written, for a clear (`null`) as much as a set; a block list
+  is seen past blank and comment lines, and a `key:value` with no space, a quoted value or a `{…}`/`[…]`
+  spanning lines, an indented root mapping and any column-0 line that is no key refuse the whole block (a
+  plain `null`/`~`/`true` is rewritten quoted when that string is asked for); 409 `content_not_on_server` / `revision_conflict` like
+  the approvals route; answers `{ revision, changed }`. Proofs: `tests/note-properties.test.ts`,
+  `tests/frontmatter-set.test.ts`. A group
   grant reaches nothing under an item set Private, as in the resolver.
   `http/routes/search.ts` — `GET /api/vaults/:vaultId/search?q=&cursor=&limit=` (member; default 20, max 50;
   q ≤ 200, blank 400 `query_required`): full-text over the readable set minus hidden kinds and deleted notes, on
