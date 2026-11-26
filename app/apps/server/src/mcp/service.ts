@@ -881,7 +881,9 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
   if (gov?.mode === "hidden" && gov.isStale(docId)) {
     throw new McpToolError(
       "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
-      { code: "forbidden", data: { code: "stale_hidden", freshness: gov.freshness(docId) } },
+      // A published-only caller gets no freshness: its reasons (approval
+      // drift, edits since review) would describe the draft they cannot read.
+      { code: "forbidden", data: publishedOnly ? { code: "stale_hidden" } : { code: "stale_hidden", freshness: gov.freshness(docId) } },
     );
   }
   const liveRevision = revisionOf(await ctx.docWriter.readContent(note.vault_id, docId));

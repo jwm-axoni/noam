@@ -18,7 +18,7 @@ import { knowledgeBaseOfDoc } from "./base.js";
  *              owner/admin.
  *
  * "Verify and publish" is the existing approval (`POST /api/notes/:id/approvals`)
- * and has no MCP twin on purpose: agents never verify (John, 2026-11-26).
+ * and has no MCP twin on purpose: agents never verify (product decision, 2026-11-26).
  *
  * Unlike the governance lifecycle route this needs no governance policy:
  * every knowledge base has review built in. It refuses a page outside a

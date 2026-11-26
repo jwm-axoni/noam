@@ -339,8 +339,9 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
       created_by: string | null;
       last_edited_by: string | null;
       last_edited_at: Date | null;
+      rel_path: string;
     }>(
-      `SELECT n.vault_id, v.organization_id, n.created_by, n.last_edited_by, n.last_edited_at
+      `SELECT n.vault_id, v.organization_id, n.created_by, n.last_edited_by, n.last_edited_at, n.rel_path
          FROM notes n JOIN vaults v ON v.id = n.vault_id
         WHERE n.id = $1 AND n.deleted_at IS NULL`,
       [docId],
@@ -358,6 +359,8 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
       }
       return c.json({
         knowledgeBase: { folderId: kb.folderId, groupId: kb.groupId },
+        vaultId: note.vault_id,
+        relPath: note.rel_path,
         access: "published",
         status: "verified",
         author: await personOf(note.created_by),
@@ -413,6 +416,8 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
 
     return c.json({
       knowledgeBase: kb ? { folderId: kb.folderId, groupId: kb.groupId } : null,
+      vaultId: note.vault_id,
+      relPath: note.rel_path,
       access: "live",
       status: statusOf(approval?.revision ?? null, liveRevision, inReview),
       author: await personOf(note.created_by),
