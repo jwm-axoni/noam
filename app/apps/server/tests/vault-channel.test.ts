@@ -199,6 +199,19 @@ describe("VaultChannel relay (spec 05 §3.1)", () => {
     ]);
   });
 
+  it("tells only readers of a note that its comments changed", async () => {
+    const { channel } = channelWith(() => new Set(["A"]));
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+
+    await channel.publishCommentsChanged("v1", "Z"); // not readable
+    await channel.publishCommentsChanged("v1", "A");
+    await waitFor(() => ws.controls().some((c) => c.t === "comments"));
+    expect(ws.controls().filter((c) => c.t === "comments")).toEqual([{ t: "comments", docId: "A" }]);
+  });
+
   it("forwards a teammate's presence to subscribers that can read the doc (gone always passes)", async () => {
     const { channel } = channelWith(() => new Set(["A"]));
     const a = new FakeWs();

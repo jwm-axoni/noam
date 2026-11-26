@@ -16,6 +16,7 @@ import {
   encodePubsubUpdate,
   encodePubsubAclChanged,
   encodePubsubRegistryChanged,
+  encodePubsubComments,
   encodePubsubMemberJoined,
   encodePubsubPresence,
   encodePubsubPresenceQuery,
@@ -190,6 +191,11 @@ export class VaultChannel {
    */
   async publishAgentPresence(vaultId: string, frame: PresenceState): Promise<void> {
     await this.pubsub.publish(vaultTopic(vaultId), encodePubsubPresence(frame));
+  }
+
+  /** A note's inline comments changed; subscribers who can read it re-read them. */
+  async publishCommentsChanged(vaultId: string, docId: string): Promise<void> {
+    await this.pubsub.publish(vaultTopic(vaultId), encodePubsubComments(docId));
   }
 
   /** Signal that shares changed in a vault; subscribers re-evaluate their ACL set. */
@@ -913,6 +919,12 @@ class VaultConnection {
       // means here.
       if (this.bufferedBytes() >= this.deps.sendCapBytes) return;
       this.sendBinary(msg.frame);
+      return;
+    }
+    if (msg.type === "comments") {
+      // Doc-scoped like presence: only a client that may read the note hears
+      // that its comments moved. The frame carries the id, never the text.
+      if (this.readable.has(msg.docId)) this.send({ t: "comments", docId: msg.docId });
       return;
     }
     if (msg.type === "presence-query") {
