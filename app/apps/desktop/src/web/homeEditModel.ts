@@ -165,7 +165,7 @@ export function resolveTarget(
   if (matches.length > 1) {
     return { ok: false, message: `More than one note is called "${text}". Type its folder too, like "${matches[0].path.replace(/\.md$/i, "")}".` };
   }
-  return { ok: false, message: `No note called "${text}" in this vault. Pick one from the list, or paste an https:// address.` };
+  return { ok: false, message: `No note called "${text}" in this workspace. Pick one from the list, or paste an https:// address.` };
 }
 
 type Fail = Extract<DraftResult, { ok: false }>;
@@ -218,7 +218,7 @@ export function saveErrorText(e: unknown): { tab: EditTab | null; message: strin
   const status = typeof e === "object" && e !== null && "status" in e ? (e as { status: unknown }).status : null;
   const body = typeof e === "object" && e !== null && "body" in e ? (e as { body: unknown }).body : null;
   const code = typeof body === "object" && body !== null && "code" in body ? String((body as { code: unknown }).code) : null;
-  if (status === 403) return { tab: null, message: "Only vault owners and admins can edit Home." };
+  if (status === 403) return { tab: null, message: "Only workspace owners and admins can edit Home." };
   if (status === 413 || code === "body_too_large") return { tab: null, message: "That's too much to save at once. Trim some links or text." };
   switch (code) {
     case "invalid_characters":
@@ -226,7 +226,7 @@ export function saveErrorText(e: unknown): { tab: EditTab | null; message: strin
     case "unknown_note":
       return { tab: "links", message: "A link points at a note that no longer exists. Pick another note." };
     case "unknown_vault":
-      return { tab: "links", message: "A link points at a vault that isn't part of this one any more." };
+      return { tab: "links", message: "A link points at a workspace that isn't part of this one any more." };
     case "invalid_url":
       return { tab: "links", message: "A web link isn't a valid https:// address." };
     case "invalid_icon":

@@ -17,7 +17,7 @@ export const ACCESS_CHOICES: readonly AccessChoice[] = [
   {
     mode: "open",
     label: "Shared",
-    body: "Everyone in the vault can open and edit notes, unless a folder or note says otherwise.",
+    body: "Everyone in the workspace can open and edit notes, unless a folder or note says otherwise.",
   },
   {
     mode: "readonly",
@@ -106,14 +106,14 @@ export function planModeChange(access: TeamAccess, next: TeamAccessMode): ModeCh
   if (next === access.mode && !own && groupCount === 0) return { kind: "none" };
   if (!own && groupCount === 0) return { kind: "apply", mode: next, clearGroupGrants: false };
   const lines: string[] = [];
-  if (own) lines.push(`${own} lose${countOf(access.overrides) === 1 ? "s" : ""} their own team setting and follow the vault again.`);
+  if (own) lines.push(`${own} lose${countOf(access.overrides) === 1 ? "s" : ""} their own team setting and follow the workspace again.`);
   if (groupCount) lines.push(`${plural(groupCount, "group or department grant is", "group or department grants are")} removed.`);
   lines.push("People shared with by name keep their access.");
   return {
     kind: "confirm",
     mode: next,
     clearGroupGrants,
-    title: next === access.mode ? `Apply ${accessLabel(next)} to the entire vault again?` : `Make the entire vault ${accessLabel(next)}?`,
+    title: next === access.mode ? `Apply ${accessLabel(next)} to the entire workspace again?` : `Make the entire workspace ${accessLabel(next)}?`,
     body: lines.join(" "),
     action: `Make it ${accessLabel(next)}`,
     clears: clearKeys(access),
@@ -223,7 +223,7 @@ export function generalErrorText(error: unknown): string {
   if (body?.error === "subscription_cancel_failed") {
     return "The subscription couldn't be cancelled, so nothing was deleted. Try again in a minute.";
   }
-  if (status === 403) return "Only the vault owner can do that.";
+  if (status === 403) return "Only the workspace owner can do that.";
   if (body && typeof body.error === "string") return body.error;
   return error instanceof Error ? error.message : String(error);
 }

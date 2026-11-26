@@ -75,7 +75,7 @@ export function MoveToDialog({
                   onClick={() => onPick(dir)}
                 >
                   <span className="move-to-name" style={{ paddingLeft: depth(dir) * 14 }}>
-                    {dir === "" ? "Vault root" : dir.slice(dir.lastIndexOf("/") + 1)}
+                    {dir === "" ? "Workspace root" : dir.slice(dir.lastIndexOf("/") + 1)}
                   </span>
                   {dir === parent && <span className="move-to-here">Current</span>}
                 </button>

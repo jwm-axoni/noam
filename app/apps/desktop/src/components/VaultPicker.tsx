@@ -601,17 +601,17 @@ export function VaultPicker() {
     <div className={`vault-picker${phone ? " is-touch" : ""}${oneColumn ? " is-phone" : ""}`} style={shellStyle}>
       <div className="titlebar-drag" data-tauri-drag-region />
 
-      <aside className="welcome-sidebar" aria-label="Your vaults">
+      <aside className="welcome-sidebar" aria-label="Your workspaces">
         <div className="welcome-brand">
           <Wordmark />
         </div>
-        <p className="welcome-eyebrow">Your vaults</p>
+        <p className="welcome-eyebrow">Your workspaces</p>
         <div className="welcome-vault-list">
           {entries.length > 0 ? (
             entries.map(renderEntry)
           ) : (
             <div className="welcome-vault-empty">
-              <strong>No vaults yet.</strong> Create one {phone ? "below" : "on the right"}, or open a folder of <code>.md</code> files you already
+              <strong>No workspaces yet.</strong> Create one {phone ? "below" : "on the right"}, or open a folder of <code>.md</code> files you already
               have.
             </div>
           )}
@@ -658,8 +658,8 @@ export function VaultPicker() {
               {entries.length > 0
                 ? "Pick up where you left off, or start somewhere new."
                 : phone
-                  ? "A vault is a folder of Markdown notes on this device. Create one, or join a team with a code."
-                  : "A vault is any folder of Markdown files on this Mac. Create one, open a folder you already have, or join a team with a code."}
+                  ? "A workspace is a folder of Markdown notes on this device. Create one, or join a team with a code."
+                  : "A workspace is any folder of Markdown files on this Mac. Create one, open a folder you already have, or join a team with a code."}
             </p>
           </div>
 
@@ -716,7 +716,7 @@ export function VaultPicker() {
               >
                 <Spinner size="sm" tone="accent" />
                 <p className="picker-landing-label" role="status">
-                  Opening your vault…
+                  Opening your workspace…
                 </p>
               </motion.div>
             ) : joining ? (
@@ -754,7 +754,7 @@ export function VaultPicker() {
                   autoComplete="off"
                 />
                 <p className="new-vault-loc">
-                  Ask a teammate for it: Vault settings → Members.
+                  Ask a teammate for it: Workspace settings → Members.
                 </p>
                 {joinError && <p className="error join-error">{joinError}</p>}
                 <div className="new-vault-buttons">
@@ -798,7 +798,7 @@ export function VaultPicker() {
                   void confirmNewVault();
                 }}
               >
-                <label className="new-vault-label">Name your vault</label>
+                <label className="new-vault-label">Name your workspace</label>
                 {/* eslint-disable-next-line jsx-a11y/no-autofocus */}
                 <input
                   className="new-vault-input"
@@ -809,7 +809,7 @@ export function VaultPicker() {
                   onKeyDown={(e) => {
                     if (e.key === "Escape") cancelNewVault();
                   }}
-                  placeholder="Untitled Vault"
+                  placeholder="Untitled Workspace"
                   spellCheck={false}
                 />
                 <p className="new-vault-loc" title={newParent ?? undefined}>
@@ -834,7 +834,7 @@ export function VaultPicker() {
                         ~20 starter notes — comfortably past the point where a
                         static label reads as a stuck button. */}
                     <span className="async-btn-label">
-                      {busy ? "Creating…" : "Create vault"}
+                      {busy ? "Creating…" : "Create workspace"}
                     </span>
                     {busy && <Spinner size="xs" tone="on-accent" />}
                   </button>
@@ -854,7 +854,7 @@ export function VaultPicker() {
                     <PlusGlyph />
                   </span>
                   <span className="welcome-action-copy">
-                    <span className="welcome-action-title">New vault</span>
+                    <span className="welcome-action-title">New workspace</span>
                     <span className="welcome-action-hint">
                       A fresh folder seeded with a few starter notes.
                     </span>
@@ -871,7 +871,7 @@ export function VaultPicker() {
                     <span className="welcome-action-title">Open existing</span>
                     <span className="welcome-action-hint">
                       {phone
-                        ? "A vault folder that's already on this device."
+                        ? "A workspace folder that's already on this device."
                         : "Any folder of Markdown files on this device. It stays where it is."}
                     </span>
                   </span>
@@ -894,7 +894,7 @@ export function VaultPicker() {
                   <span className="welcome-action-copy">
                     <span className="welcome-action-title">Join a team</span>
                     <span className="welcome-action-hint">
-                      Redeem a join code from a teammate and land in their vault.
+                      Redeem a join code from a teammate and land in their workspace.
                     </span>
                   </span>
                   <button className="ghost-pill" disabled={busy} onClick={startJoin}>
@@ -909,7 +909,7 @@ export function VaultPicker() {
           {/* A phone has no paths to type: every vault lives in the app's own folder. */}
           {!inFlow && !phone && (
             <p className="hint welcome-hint">
-              A vault is any folder of <code>.md</code> files.{" "}
+              A workspace is any folder of <code>.md</code> files.{" "}
               <button
                 type="button"
                 className="linkish"

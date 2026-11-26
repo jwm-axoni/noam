@@ -98,7 +98,7 @@ describe("HomeScreen", () => {
       "New note",
       "Search notes",
       "Run a workflow",
-      "Ask about this vault",
+      "Ask about this workspace",
     ]);
     for (const a of actions) act(() => a.click());
     expect(createNoteIn).toHaveBeenCalledWith("");

@@ -809,7 +809,7 @@ export class VaultRegistry {
     if (f.code === "root_frozen" && !frozenRootNotified.has(f.path)) {
       frozenRootNotified.add(f.path);
       toast(
-        `"${f.path}" can't sync — this vault's root is frozen. Move it into a folder to sync it.`,
+        `"${f.path}" can't sync — this workspace's root is frozen. Move it into a folder to sync it.`,
         "error",
       );
     }
@@ -1557,7 +1557,7 @@ export class VaultRegistry {
           // reconcile, so sync never came on and the only visible remedy made
           // them a brand-new vault of their own. Report it and stop instead.
           throw new Error(
-            `No accessible note collection in this vault yet. ${
+            `No accessible note collection in this workspace yet. ${
               e instanceof Error ? e.message : String(e)
             }`,
           );

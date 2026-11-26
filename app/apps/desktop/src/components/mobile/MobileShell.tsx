@@ -109,14 +109,14 @@ function ProfileButton() {
   const switching = useStore((s) => s.switchingVault);
   const session = useStore((s) => s.session);
   const signedIn = useStore((s) => s.authStatus === "signed-in") && session != null;
-  const vaultName = switching?.name ?? vault?.name ?? "No vault open";
+  const vaultName = switching?.name ?? vault?.name ?? "No workspace open";
   const who = signedIn ? session.user.name || session.user.email : "Not signed in";
   return (
     <button
       type="button"
       className="identity-bar mobile-vault-button"
       aria-haspopup="dialog"
-      aria-label={`Profile and vaults. ${who}, vault ${vaultName}`}
+      aria-label={`Profile and workspaces. ${who}, workspace ${vaultName}`}
       onClick={() => openVaultSheet()}
     >
       {signedIn ? (

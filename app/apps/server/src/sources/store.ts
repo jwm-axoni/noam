@@ -200,7 +200,7 @@ async function checkTarget(userId: string, vaultId: string, folderId: unknown): 
     throw new SourceError(400, "invalid_target", "targetFolderId is required");
   }
   const { rows } = await pool.query("SELECT 1 FROM folders WHERE id = $1 AND vault_id = $2", [folderId, vaultId]);
-  if (!rows[0]) throw new SourceError(400, "invalid_target", "targetFolderId must be a folder of this vault");
+  if (!rows[0]) throw new SourceError(400, "invalid_target", "targetFolderId must be a folder of this workspace");
   if (!(await canCreateIn(userId, vaultId, folderId))) {
     throw new SourceError(403, "no_write_access", "You cannot create notes in the target folder");
   }

@@ -36,7 +36,7 @@ export const SOURCE_LABEL: Record<RuleSource, string> = {
   page: "Page rule",
   type: "Type rule",
   folder: "Folder rule",
-  vault: "Vault default",
+  vault: "Workspace default",
 };
 
 // ---- Intervals ---------------------------------------------------------------
@@ -183,8 +183,8 @@ export function inheritedVerifiersText(
 ): string {
   const inherited = inheritedRule(view).verifiers;
   if (inherited.length > 0) return `From the rule it follows: ${verifiersLine(inherited)}.`;
-  const owner = "The note's owner checks it, plus vault owners and admins.";
-  const admins = "Vault owners and admins check it.";
+  const owner = "The note's owner checks it, plus workspace owners and admins.";
+  const admins = "Workspace owners and admins check it.";
   if (view.typeRule) return owner;
   // A page rule with no named verifiers keeps the folder or vault reviewer underneath (the sweep
   // stores it); only a "verifiers" reviewer names nobody this line can use.
@@ -193,7 +193,7 @@ export function inheritedVerifiersText(
   if (r?.kind === "group") {
     if (r.name === null) return admins;
     const name = r.name ?? groups.find((g) => g.id === r.groupId)?.name;
-    return `${name ?? "A group"} checks it, plus vault owners and admins.`;
+    return `${name ?? "A group"} checks it, plus workspace owners and admins.`;
   }
   return owner;
 }
@@ -305,7 +305,7 @@ export function bannerFor(view: NoteVerification, knownTypes: readonly string[] 
     : null;
   if (view.pageRule) {
     return {
-      text: inherited ? `Custom for this page. ${inherited}` : "Custom for this page. Without it, the page follows its folder or the vault default.",
+      text: inherited ? `Custom for this page. ${inherited}` : "Custom for this page. Without it, the page follows its folder or the workspace default.",
       action: view.canEditRule && !(view.pageRule.adminSet && !view.canTurnOff) ? (t ? "Use type default" : "Use the default") : null,
     };
   }
@@ -313,7 +313,7 @@ export function bannerFor(view: NoteVerification, knownTypes: readonly string[] 
   if (t) return { text: `This page follows its type. ${inherited}`, action: null };
   if (!e || e.mode === null) return { text: "No rule covers this page yet. Choose one below.", action: null };
   if (e.mode === "off") return { text: "This page's folder is exempt from checks.", action: null };
-  const from = e.source === "folder" ? "its folder's rule" : "the vault default";
+  const from = e.source === "folder" ? "its folder's rule" : "the workspace default";
   return {
     text: `This page follows ${from}: ${MODE_LABEL[e.mode].toLowerCase()}${e.reviewIntervalDays !== null ? `, every ${everyLabel(e.reviewIntervalDays)}` : ""}.`,
     action: null,
@@ -327,15 +327,15 @@ export function canNameVerifiers(view: NoteVerification): boolean {
 
 /** Why the rule controls are locked, in plain words, or null when they are not. */
 export function ruleLockReason(view: NoteVerification): string | null {
-  if (!view.governed) return "Governance isn't on for this vault. An owner or admin can turn it on in Settings → Governance.";
-  if (!view.canEditRule) return "Only a vault owner or admin, or the page's author, can change how it is verified.";
+  if (!view.governed) return "Governance isn't on for this workspace. An owner or admin can turn it on in Settings → Governance.";
+  if (!view.canEditRule) return "Only a workspace owner or admin, or the page's author, can change how it is verified.";
   return null;
 }
 
 export function verifierLockReason(view: NoteVerification): string | null {
   if (canNameVerifiers(view)) return null;
   if (!view.canEditRule) return null;
-  return "Only a vault owner or admin can name verifiers. You can make the check stricter.";
+  return "Only a workspace owner or admin can name verifiers. You can make the check stricter.";
 }
 
 /** "Next due Mar 8." from today when confirming now, else from the last check. */
@@ -417,7 +417,7 @@ export function verificationErrorText(e: unknown): string {
     case "content_not_on_server":
       return "This page hasn't finished saving to the server yet. Try again in a moment.";
     case "governance_off":
-      return "Governance isn't on for this vault yet.";
+      return "Governance isn't on for this workspace yet.";
     case "page_not_loaded":
       return "Wait for the page to finish loading, then approve again.";
   }

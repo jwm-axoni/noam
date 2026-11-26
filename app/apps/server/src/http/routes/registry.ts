@@ -111,7 +111,7 @@ const ROOT_FOLDER_ADMIN_ONLY_ERROR = {
 
 /** The 403 body every frozen-root refusal shares, so clients can match on a code. */
 const ROOT_FROZEN_ERROR = {
-  error: "This vault's root is frozen — create this inside a folder instead.",
+  error: "This workspace's root is frozen — create this inside a folder instead.",
   code: "root_frozen",
 } as const;
 
@@ -185,7 +185,7 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
 
     const role = await orgRole(organizationId, session.userId);
     if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only vault owner/admin can create vaults" }, 403);
+      return c.json({ error: "Only workspace owner/admin can create workspaces" }, 403);
     }
 
     // Is this the org's FIRST note collection? Asked before the insert, because
@@ -256,10 +256,10 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
     const role = await orgRole(org, session.userId);
     if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only a vault owner or admin can change vault settings" }, 403);
+      return c.json({ error: "Only a workspace owner or admin can change workspace settings" }, 403);
     }
     const body = await c.req.json().catch(() => ({}));
     if (typeof body.rootFrozen !== "boolean") {
@@ -296,10 +296,10 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
     const role = await orgRole(org, session.userId);
     if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only a vault owner or admin can manage access" }, 403);
+      return c.json({ error: "Only a workspace owner or admin can manage access" }, 403);
     }
     // Someone ELSE's personal space ("My notes", migration 037) shows as its
     // folder row only: no note or subfolder inside it, because even a filename
@@ -375,9 +375,9 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const vaultId = c.req.param("vaultId");
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
     if (!(await orgRole(org, session.userId))) {
-      return c.json({ error: "Not a member of this vault" }, 403);
+      return c.json({ error: "Not a member of this workspace" }, 403);
     }
     const body = await c.req.json().catch(() => ({}));
     const docIds: unknown = (body as { docIds?: unknown }).docIds;
@@ -423,9 +423,9 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
       return c.json({ error: "vaultId, name, path are required" }, 400);
     }
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
     if (!(await orgRole(org, session.userId))) {
-      return c.json({ error: "Not a member of this vault" }, 403);
+      return c.json({ error: "Not a member of this workspace" }, 403);
     }
 
     // A given path maps to one folder per vault — adopt an existing row rather
@@ -519,7 +519,7 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (!vaultId) return c.json({ error: "vaultId query param required" }, 400);
     const org = await vaultOrg(vaultId);
     if (!org || !(await orgRole(org, session.userId))) {
-      return c.json({ error: "Not a member of this vault" }, 403);
+      return c.json({ error: "Not a member of this workspace" }, 403);
     }
     // Private-by-default: only folders the caller may see (created / shared /
     // path-to-a-shared-note). Owner/admin + Open vaults see everything.
@@ -669,9 +669,9 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
       return c.json({ error: "vaultId and relPath are required" }, 400);
     }
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
     if (!(await orgRole(org, session.userId))) {
-      return c.json({ error: "Not a member of this vault" }, 403);
+      return c.json({ error: "Not a member of this workspace" }, 403);
     }
 
     // Client may supply a stable doc_id (generated locally); else we mint one.
@@ -822,7 +822,7 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
       if (row && row.vault_id !== vaultId) {
         return c.json(
           {
-            error: "doc_id already belongs to another vault",
+            error: "doc_id already belongs to another workspace",
             code: "doc_id_conflict",
             docId: id,
           },
@@ -868,7 +868,7 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (!vaultId) return c.json({ error: "vaultId query param required" }, 400);
     const org = await vaultOrg(vaultId);
     if (!org || !(await orgRole(org, session.userId))) {
-      return c.json({ error: "Not a member of this vault" }, 403);
+      return c.json({ error: "Not a member of this workspace" }, 403);
     }
     // last_edited_* rides this pull deliberately: the file rows that show
     // "edited by X" are already re-fetched on every `registry` frame, so
@@ -1049,9 +1049,9 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
       return c.json({ error: "vaultId and path are required" }, 400);
     }
     const org = await vaultOrg(vaultId);
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
     if (!(await orgRole(org, session.userId))) {
-      return c.json({ error: "Not a member of this vault" }, 403);
+      return c.json({ error: "Not a member of this workspace" }, 403);
     }
     if (typeof body.docId === "string" && body.docId.length > MAX_CLIENT_DOC_ID) {
       return c.json({ error: `docId must be at most ${MAX_CLIENT_DOC_ID} characters`, code: "invalid_doc_id" }, 400);

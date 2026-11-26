@@ -109,7 +109,7 @@ describe("SettingsDialog navigation", () => {
 
     mocks.localVaults = [{ name: "Local vault", path: "/local-vault" }];
     await renderDialog();
-    expect(document.querySelector(".settings-section-title")?.textContent).toBe("Vaults");
+    expect(document.querySelector(".settings-section-title")?.textContent).toBe("Workspaces");
   });
 
   it("moves focus from a search result to its interactive control", async () => {

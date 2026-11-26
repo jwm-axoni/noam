@@ -1556,19 +1556,24 @@ agent presence UI is picked) ·
   the spec's contentless one) because `snippet()` needs content; `SearchPanel` renders the Rust FTS snippet
   via `dangerouslySetInnerHTML`, relying on Rust emitting only sanitized `<mark>` tags.
 - Product identifier: `com.noam.app`; Tauri `productName` is "Noam".
-- **Terminology — "vault" (the workspace→vault rename).** *Vault* is the single user-facing name for the
-  unified entity (Local / Synced / Remote states). It maps to two internal things that are 1:1 in practice:
-  (1) the **user-facing vault = the Better Auth `organization`** — its data key stays `organizationId`; only
-  the *concept name* changed (identifiers like `refreshVault`/`joinVault`, UI copy, docs); and (2) the
-  **note collection = the Postgres `vaults` table row** (`vaultId`), the storage child that keeps all its
-  `vault*` wire/DB names. The rename went all the way down (pre-launch, no compat window): migration 013
-  renamed `shares`/`blobs.workspace_id` → `org_id` (org-id columns; `vault_id` already means the
-  collection), rewrote the org-wide grant value `resource_type = 'workspace'` → `'vault'` (+ CHECK), and
-  renamed `mcp_oauth_workspace` → `mcp_oauth_vault`; the 402 tokens are `vault_limit_reached` /
-  `member_limit_reached`, the billing JSON fields `vaultsPerUser` / `membersPerVault`, and the env var
-  `FREE_MAX_VAULTS`. The word *workspace* now survives only as pnpm's `pnpm-workspace.yaml` tooling
-  term plus the Rust `#[serde(alias = "workspace_root")]` that keeps pre-rename desktop config files
-  loadable.
+- **Terminology — "Workspace" on screen, `vault` in code (2026-11-26).** *Workspace* is the single
+  user-facing name for the unified entity (Local / Synced / Remote states): UI copy, toasts, emails, the
+  server's human-readable error text, the public README and the in-app Ask prompts all say "workspace"
+  (capitalised only where a label is title-like, e.g. "Workspace settings"). People already know the word
+  from Notion, Slack and Confluence; "vault" read as jargon. **Everything a machine reads keeps `vault`:**
+  identifiers (`vaultId`, `refreshVault`), routes (`/api/vaults/...`, `/vault-sync`), tables and columns
+  (`vaults`, `vault_id`), grant values (`resource_type = 'vault'`), doc names (`vault:<id>/note:<id>`),
+  error codes (`vault_limit_reached`, `same_vault`), CSS classes (`web-vault-*`), log tags (`[vault]`),
+  the env var `FREE_MAX_VAULTS`, the on-disk default folder `Noam Vaults`, Rust error strings, and the
+  **whole MCP surface** (tool names like `list_vaults`, their descriptions and `vaultId` params, since
+  agents depend on them; renaming those is an open product question). The word "Obsidian vault" stays
+  where the UI talks about Obsidian. Under the hood the two internal things are still 1:1: (1) the
+  **user-facing workspace = the Better Auth `organization`** (data key `organizationId`), and (2) the
+  **note collection = the Postgres `vaults` table row** (`vaultId`). History: an earlier pre-launch
+  rename went the other way (workspace→vault, migration 013 rewrote `resource_type = 'workspace'` →
+  `'vault'`); that wire/DB naming is deliberately left alone. When you add copy, write "workspace"; when
+  you add a wire name, keep `vault`. Client code must never compare against server wording (map the
+  `code` instead); the one legacy compare in `web/billingModel.ts` accepts both spellings.
 
 ## Build state (see `docs/STATUS.md`)
 

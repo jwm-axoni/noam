@@ -70,7 +70,7 @@ export function accessChips(groupId: string, overrides: readonly GroupAccessOver
   const out: AccessChip[] = [];
   for (const o of overrides) {
     if (o.groupId !== groupId) continue;
-    if (o.resourceType === "vault") out.push({ key: o.id, kind: "vault", label: "Entire vault", permission: o.permission });
+    if (o.resourceType === "vault") out.push({ key: o.id, kind: "vault", label: "Entire workspace", permission: o.permission });
     else if (o.resourceType === "folder") {
       const label = names.folders.get(o.resourceId);
       if (label) out.push({ key: o.id, kind: "folder", label, permission: o.permission });

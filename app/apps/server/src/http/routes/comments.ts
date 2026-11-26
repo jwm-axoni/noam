@@ -193,7 +193,7 @@ export function createCommentRoutes(deps: CommentRouteDeps = {}): Hono {
     if (!canResolve(g.viewer, thread)) {
       return c.json(
         {
-          error: "Only the person who started this thread, someone who can edit the page, or a vault admin can resolve it",
+          error: "Only the person who started this thread, someone who can edit the page, or a workspace admin can resolve it",
           code: "cannot_resolve",
         },
         403,
@@ -243,7 +243,7 @@ export function createCommentRoutes(deps: CommentRouteDeps = {}): Hono {
     if ("res" in g) return g.res;
     const mine = !row.authorIsAgent && row.authorUserId === g.viewer.userId;
     if (!mine && !g.viewer.admin) {
-      return c.json({ error: "Only the comment's author or a vault admin can delete it", code: "not_author" }, 403);
+      return c.json({ error: "Only the comment's author or a workspace admin can delete it", code: "not_author" }, 403);
     }
     const { threadDeleted } = await deleteComment(row);
     changed(g.note);

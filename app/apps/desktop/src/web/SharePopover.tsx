@@ -283,7 +283,7 @@ function PeopleTab({
     return (
       <div className="web-share-body">
         <p className="web-share-quiet">
-          Only this note's owner, vault owners and admins, and the stewards of a department it's shared with can see and change
+          Only this note's owner, workspace owners and admins, and the stewards of a department it's shared with can see and change
           who has access. Copy link gives the note's address; it opens only for people who already have access.
         </p>
       </div>

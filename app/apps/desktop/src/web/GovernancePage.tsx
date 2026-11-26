@@ -423,19 +423,19 @@ export function GovernancePage({
               <tbody>
                 <tr>
                   <th scope="row" className="web-features-muted">
-                    Whole vault (default)
+                    Whole workspace (default)
                   </th>
                   <td>
                     {intervalCells(
                       policy.default.reviewIntervalDays,
-                      "Whole vault",
+                      "Whole workspace",
                       "No periodic review",
                       (d) => void save(setDefault(policy, { reviewIntervalDays: d })),
                     )}
                   </td>
                   <td>
                     <select
-                      aria-label="Whole vault: reviewed by"
+                      aria-label="Whole workspace: reviewed by"
                       value={reviewerKey(policy.default.reviewer)}
                       disabled={busy}
                       onChange={(e) =>

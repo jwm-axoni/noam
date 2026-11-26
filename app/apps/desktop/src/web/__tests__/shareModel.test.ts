@@ -116,7 +116,7 @@ describe("summary label", () => {
   it("says Everyone in the vault when every member can open it", () => {
     const s = hrNote();
     s.members = s.members.map((m) => ({ ...m, permission: "view" as const }));
-    expect(summaryLabel(s, "me")).toBe("Everyone in the vault");
+    expect(summaryLabel(s, "me")).toBe("Everyone in the workspace");
   });
   it("says Only you, and counts people with no group", () => {
     const s = { ...hrNote(), grants: [], summary: { groups: [], others: 1 } };
@@ -159,7 +159,7 @@ describe("people rows", () => {
     expect(rows[0].sub).toBe("Department · 6 people · from the folder HR");
     expect(rows[0].grant?.id).toBe("hr");
     expect(rows[1]).toMatchObject({ sub: "Owner of this note · HR steward", right: "Owner", grant: null });
-    expect(rows[2]).toMatchObject({ you: true, sub: "Vault owner", right: "Can edit", grant: null });
+    expect(rows[2]).toMatchObject({ you: true, sub: "Workspace owner", right: "Can edit", grant: null });
     expect(rows[3]).toMatchObject({ sub: "Shared by Priya Nair", value: "view" });
   });
   it("offers a control only where the server says the caller may change the row", () => {
@@ -174,8 +174,8 @@ describe("people rows", () => {
     const s = hrNote();
     s.grants.push(grant({ id: "v", resourceType: "vault", inherited: true, principalType: "org", permission: "edit", canChange: true }));
     const row = peopleRows(s, "me").find((r) => r.key === "v")!;
-    expect(row).toMatchObject({ title: "Everyone in the vault", grant: null });
-    expect(row.sub).toContain("vault setting");
+    expect(row).toMatchObject({ title: "Everyone in the workspace", grant: null });
+    expect(row.sub).toContain("workspace setting");
   });
   it("says when the person gets more, or less, than the row grants", () => {
     const s = hrNote();

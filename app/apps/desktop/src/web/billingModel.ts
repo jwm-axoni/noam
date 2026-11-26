@@ -58,7 +58,7 @@ export function billingView(
       ? `${price} per ${per}, billed ${billing.interval === "year" ? "yearly" : "monthly"}`
       : "Paid plan"
     : config.freeLimits
-      ? `Free: up to ${config.freeLimits.membersPerVault} members per vault`
+      ? `Free: up to ${config.freeLimits.membersPerVault} members per workspace`
       : "Free";
   const status: BillingView["status"] =
     billing.status === "past_due"
@@ -96,7 +96,7 @@ export function billingView(
     cancel: role === "owner" && billing.status === "active" && !billing.cancelAtPeriodEnd,
     transfer: mine?.canTransfer ?? false,
     owner: mine?.billingOwner?.name || mine?.billingOwner?.email || null,
-    ownerOnlyNote: role === "admin" && billing.status === "active" ? "Only the vault owner can cancel or move the subscription." : null,
+    ownerOnlyNote: role === "admin" && billing.status === "active" ? "Only the workspace owner can cancel or move the subscription." : null,
   };
 }
 
@@ -121,18 +121,18 @@ export function billingErrorText(error: unknown): string {
   const body = (error as { body?: unknown } | null)?.body as { error?: unknown; message?: unknown } | undefined;
   const code = typeof body?.error === "string" ? body.error : null;
   const words: Record<string, string> = {
-    already_subscribed: "This vault already has a subscription. Change it in the billing portal.",
-    no_subscription: "This vault has no subscription to change.",
+    already_subscribed: "This workspace already has a subscription. Change it in the billing portal.",
+    no_subscription: "This workspace has no subscription to change.",
     subscription_cancel_failed: "The payment provider didn't confirm the cancellation. Nothing changed; try again in a minute.",
     subscription_resume_failed: "The payment provider couldn't restart the subscription, so it wasn't moved.",
     subscription_not_active: "Only a live subscription can be moved.",
-    same_vault: "Pick a different vault.",
-    unknown_vault: "That vault no longer exists.",
-    target_already_subscribed: "That vault already has its own subscription.",
+    same_vault: "Pick a different workspace.",
+    unknown_vault: "That workspace no longer exists.",
+    target_already_subscribed: "That workspace already has its own subscription.",
   };
   if (code && words[code]) return words[code];
-  if (code === "No billing customer for this vault") return "This vault has never had a subscription, so there's no billing portal yet.";
-  if (status === 403) return code ?? "Only the vault owner or an admin can do that.";
+  if (code === "No billing customer for this vault" || code === "No billing customer for this workspace") return "This workspace has never had a subscription, so there's no billing portal yet.";
+  if (status === 403) return code ?? "Only the workspace owner or an admin can do that.";
   if (status === 502) return "The payment provider didn't answer. Try again in a minute.";
   if (code) return code;
   return error instanceof Error ? error.message : String(error);

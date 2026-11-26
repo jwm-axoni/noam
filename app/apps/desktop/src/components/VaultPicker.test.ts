@@ -125,7 +125,7 @@ describe("VaultPicker", () => {
 
     expect(container.querySelector(".welcome-sidebar")).not.toBeNull();
     expect(container.querySelector(".welcome-document h1")?.textContent).toBe("Welcome to Noam.");
-    expect(container.querySelector(".welcome-vault-empty")?.textContent).toContain("No vaults yet");
+    expect(container.querySelector(".welcome-vault-empty")?.textContent).toContain("No workspaces yet");
     expect(container.querySelectorAll(".welcome-action-card")).toHaveLength(3);
     expect(container.textContent).toContain("Choose folder");
     expect(container.querySelector(".welcome-document")?.classList.contains("is-centered")).toBe(
@@ -196,7 +196,7 @@ describe("VaultPicker", () => {
     expect(container.querySelector(".welcome-document")?.classList.contains("is-centered")).toBe(
       true,
     );
-    expect(container.textContent).toContain("Opening your vault…");
+    expect(container.textContent).toContain("Opening your workspace…");
   });
 
   it("continues the newest local vault instead of the first synced vault", async () => {

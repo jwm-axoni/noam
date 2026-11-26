@@ -84,7 +84,7 @@ function isObject(v: unknown): v is Record<string, unknown> {
 export function unsafePathReason(path: string): string | null {
   if (path.trim() === "") return "is empty";
   if (path.includes("\\")) return "must use / as its separator";
-  if (path.startsWith("/") || /^[A-Za-z]:/.test(path)) return "must be vault-relative, not absolute";
+  if (path.startsWith("/") || /^[A-Za-z]:/.test(path)) return "must be workspace-relative, not absolute";
   const segments = path.split("/");
   if (segments.some((s) => s === ".." )) return "must not contain ..";
   if (segments.some((s) => s.startsWith("."))) return "must not start a segment with .";
@@ -147,7 +147,7 @@ function checkRefs(
       continue;
     }
     if (name === "link" && !arg) {
-      out.push(error("bad-builtin-arg", "{{link:…}} needs a vault-relative note path.", where));
+      out.push(error("bad-builtin-arg", "{{link:…}} needs a workspace-relative note path.", where));
       continue;
     }
     if (name === "link" && arg) {
@@ -602,7 +602,7 @@ export function validateDefinition(
       }
       if (!byId.has(target)) {
         out.push(
-          error("unknown-workflow", `No workflow in this vault has the id "${target}".`, {
+          error("unknown-workflow", `No workflow in this workspace has the id "${target}".`, {
             field: `steps.${index}.id`,
             step: index,
           }),

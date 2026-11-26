@@ -202,7 +202,7 @@ export async function validateMentions(orgId: string, value: unknown, db: Querya
     [orgId, ids],
   );
   if (rows.length !== ids.length) {
-    throw new CommentInputError("invalid_mentions", "Only members of this vault can be mentioned.");
+    throw new CommentInputError("invalid_mentions", "Only members of this workspace can be mentioned.");
   }
   return ids;
 }

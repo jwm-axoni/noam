@@ -253,7 +253,7 @@ describe("joining with a code (the no-vault screen)", () => {
   it("shows the server's message, and words the seat cap for people", () => {
     expect(joinErrorText(new ApiError(404, "Unknown join code", { error: "Unknown join code" }))).toBe("Unknown join code");
     expect(joinErrorText(new ApiError(402, "member_limit_reached", { error: "member_limit_reached", limit: 3 }))).toBe(
-      "This vault has no free seat left. Ask its owner to make room.",
+      "This workspace has no free seat left. Ask its owner to make room.",
     );
     expect(joinErrorText(new Error("Failed to fetch"))).toBe("Failed to fetch");
     expect(joinErrorText("offline")).toBe("offline");

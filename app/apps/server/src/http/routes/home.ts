@@ -45,7 +45,7 @@ export function createHomeRoutes(deps: HomeRouteDeps): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const orgId = c.req.param("orgId") ?? "";
     const role = await orgRole(orgId, session.userId);
-    if (!role) return c.json({ error: "Not a member of this vault" }, 403);
+    if (!role) return c.json({ error: "Not a member of this workspace" }, 403);
     return { userId: session.userId, orgId, role };
   }
 
@@ -67,7 +67,7 @@ export function createHomeRoutes(deps: HomeRouteDeps): Hono {
       const gate = await memberGate(c);
       if (gate instanceof Response) return gate;
       if (!isAdmin(gate.role)) {
-        return c.json({ error: "Only a vault owner or admin can edit Home", code: "not_admin" }, 403);
+        return c.json({ error: "Only a workspace owner or admin can edit Home", code: "not_admin" }, 403);
       }
       const body = await c.req.json().catch(() => undefined);
       try {

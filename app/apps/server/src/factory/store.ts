@@ -122,13 +122,13 @@ export async function createFactory(input: {
     "SELECT organization_id FROM vaults WHERE id = $1",
     [input.vaultId],
   );
-  if (!v[0]) throw new FactoryError(404, "not_found", "Unknown vault");
+  if (!v[0]) throw new FactoryError(404, "not_found", "Unknown workspace");
   const { rows: f } = await pool.query<{ id: string }>(
     "SELECT id FROM folders WHERE id = $1 AND vault_id = $2",
     [input.outputFolderId, input.vaultId],
   );
   if (!f[0]) {
-    throw new FactoryError(400, "invalid_output_folder", "outputFolderId must be a folder in this vault");
+    throw new FactoryError(400, "invalid_output_folder", "outputFolderId must be a folder in this workspace");
   }
   const id = randomUUID();
   try {
@@ -140,7 +140,7 @@ export async function createFactory(input: {
     return rows[0];
   } catch (err) {
     if ((err as { code?: string }).code === "23505") {
-      throw new FactoryError(409, "name_taken", "A factory with this name already exists in this vault");
+      throw new FactoryError(409, "name_taken", "A factory with this name already exists in this workspace");
     }
     throw err;
   }
@@ -159,7 +159,7 @@ export async function setFactoryRunAs(f: FactoryRow, participantId: string | nul
         WHERE id = $1 AND organization_id = $2 AND kind = 'agent' AND deactivated_at IS NULL`,
       [participantId, f.organization_id],
     );
-    if (!a[0]) throw new FactoryError(400, "invalid_run_as", "runAsParticipantId must be a live agent of this vault");
+    if (!a[0]) throw new FactoryError(400, "invalid_run_as", "runAsParticipantId must be a live agent of this workspace");
   }
   const { rows } = await pool.query<FactoryRow>(
     "UPDATE factories SET run_as_participant_id = $2, updated_at = now() WHERE id = $1 RETURNING *",

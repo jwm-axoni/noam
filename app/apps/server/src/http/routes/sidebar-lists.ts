@@ -640,7 +640,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     const session = await getSession(c);
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const orgId = c.req.param("orgId");
-    if (!(await orgRole(orgId, session.userId))) return c.json({ error: "Not a member of this vault" }, 403);
+    if (!(await orgRole(orgId, session.userId))) return c.json({ error: "Not a member of this workspace" }, 403);
 
     const { rows: vaults } = await pool.query<{ id: string }>(
       "SELECT id FROM vaults WHERE organization_id = $1",

@@ -558,7 +558,7 @@ function CoverPicker({
             ))}
           {tab === "gallery" && recent && recent.length > 0 && (
             <section className="web-cover-group">
-              <h3>Used in this vault</h3>
+              <h3>Used in this workspace</h3>
               <div className="web-cover-grid is-recent">
                 {recent.map((path) => {
                   const url = actions.imageUrl(path);

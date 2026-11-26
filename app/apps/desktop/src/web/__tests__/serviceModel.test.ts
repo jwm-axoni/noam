@@ -87,7 +87,7 @@ describe("what Access gives an agent", () => {
   it("draws each agent grant as a chip, saying where it came from", () => {
     expect(grantChip({ resourceType: "file", resourceId: "n1", permission: "view", name: "HR/Handbook.md" })).toMatchObject({ kind: "note", label: "Handbook", access: "Given in Access · View" });
     expect(grantChip({ resourceType: "folder", resourceId: "f1", permission: "edit", name: "HR/Policies" })).toMatchObject({ kind: "folder", label: "HR / Policies", access: "Given in Access · Edit" });
-    expect(grantChip({ resourceType: "vault", resourceId: "o", permission: "view", name: "Sample Co" })).toMatchObject({ kind: "vault", label: "Whole vault" });
+    expect(grantChip({ resourceType: "vault", resourceId: "o", permission: "view", name: "Sample Co" })).toMatchObject({ kind: "vault", label: "Whole workspace" });
     expect(grantChip({ resourceType: "file", resourceId: "nx", permission: "view", name: null }).label).toBe("A removed note");
     expect(grantChip({ resourceType: "folder", resourceId: "fx", permission: "view", name: null }).label).toBe("A removed folder");
   });

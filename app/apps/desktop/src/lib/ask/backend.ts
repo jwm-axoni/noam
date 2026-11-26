@@ -75,7 +75,7 @@ export class AskKeyMissingError extends Error {
 /** The vault changed while context was being gathered; nothing was sent. */
 export class AskVaultChangedError extends Error {
   constructor() {
-    super("The vault changed while gathering context, so nothing was sent. Ask again.");
+    super("The workspace changed while gathering context, so nothing was sent. Ask again.");
   }
 }
 

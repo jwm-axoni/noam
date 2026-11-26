@@ -52,7 +52,7 @@ describe("billingView", () => {
   it("shows a free vault with an upgrade for owners", () => {
     const v = billingView(config, free, mine({}));
     expect(v).toMatchObject({ planName: "Free", status: { label: "Free" }, planAction: "checkout", portal: false, cancel: false, next: null });
-    expect(v.priceLine).toBe("Free: up to 5 members per vault");
+    expect(v.priceLine).toBe("Free: up to 5 members per workspace");
     expect(v.seats).toMatchObject({ label: "3 of 5", sub: "Members · 1 invited", ratio: 0.8 });
     expect(v.owner).toBe("Dana Owner");
   });
@@ -76,7 +76,7 @@ describe("billingView", () => {
   it("an admin manages but cannot cancel; a member does nothing", () => {
     const a = billingView(config, paid, mine({ role: "admin" }));
     expect(a).toMatchObject({ cancel: false, planAction: "portal" });
-    expect(a.ownerOnlyNote).toMatch(/Only the vault owner/);
+    expect(a.ownerOnlyNote).toMatch(/Only the workspace owner/);
     const m = billingView(config, paid, mine({ role: "member", canManage: false }));
     expect(m).toMatchObject({ planAction: null, portal: false, cancel: false });
   });

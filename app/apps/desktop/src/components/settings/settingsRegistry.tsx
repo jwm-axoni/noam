@@ -54,7 +54,7 @@ export interface SettingsGroupDefinition {
 
 export const SETTINGS_GROUPS: readonly SettingsGroupDefinition[] = [
   { id: "options", label: "Options" },
-  { id: "vault", label: "Vault" },
+  { id: "vault", label: "Workspace" },
   { id: "account", label: "Account" },
   { id: "team", label: "Team" },
   { id: "application", label: "Application" },
@@ -66,9 +66,9 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     group: "options",
     label: "General",
     settings: [
-      { id: "vault-name", label: "Vault name", description: "The name and folder of this vault." },
-      { id: "vault-sync", label: "Vault sync", description: "Turn sync on or inspect its current state." },
-      { id: "freeze-root", label: "Freeze vault root", description: "Protect items at the vault root." },
+      { id: "vault-name", label: "Workspace name", description: "The name and folder of this workspace." },
+      { id: "vault-sync", label: "Workspace sync", description: "Turn sync on or inspect its current state." },
+      { id: "freeze-root", label: "Freeze workspace root", description: "Protect items at the workspace root." },
     ],
   },
   {
@@ -152,13 +152,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
   {
     id: "vaults",
     group: "vault",
-    label: "Vaults",
+    label: "Workspaces",
     settings: [
-      { id: "vault-list", label: "Vaults", description: "Switch, create, and manage local and synced vaults." },
+      { id: "vault-list", label: "Workspaces", description: "Switch, create, and manage local and synced workspaces." },
       {
         id: "vault-add",
-        label: "Add a vault",
-        description: "Create a vault, open a folder from Files or iCloud Drive, or clone one from GitHub.",
+        label: "Add a workspace",
+        description: "Create a workspace, open a folder from Files or iCloud Drive, or clone one from GitHub.",
         keywords: ["new", "open", "folder", "icloud", "github", "clone", "obsidian"],
       },
     ],
@@ -168,8 +168,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     group: "vault",
     label: "Import / Export",
     settings: [
-      { id: "import-files", label: "Import files", description: "Import Markdown and supported files into this vault." },
-      { id: "export-vault", label: "Export vault", description: "Copy the entire vault to another folder." },
+      { id: "import-files", label: "Import files", description: "Import Markdown and supported files into this workspace." },
+      { id: "export-vault", label: "Export workspace", description: "Copy the entire workspace to another folder." },
     ],
   },
   {
@@ -180,7 +180,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
       {
         id: "mcp-endpoint",
         label: "Endpoint URL",
-        description: "MCP endpoint URL for this vault.",
+        description: "MCP endpoint URL for this workspace.",
         keywords: ["url"],
       },
       {
@@ -196,7 +196,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     group: "vault",
     label: "Versioning",
     settings: [
-      { id: "checkpoints", label: "Vault checkpoints", description: "Create, inspect, and restore saved vault versions." },
+      { id: "checkpoints", label: "Workspace checkpoints", description: "Create, inspect, and restore saved workspace versions." },
     ],
   },
   {
@@ -207,13 +207,13 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
       {
         id: "github-account",
         label: "GitHub account",
-        description: "Sign in with GitHub to keep this vault in a repository.",
+        description: "Sign in with GitHub to keep this workspace in a repository.",
         keywords: ["git", "repo", "repository", "backup", "sign in"],
       },
       {
         id: "github-repo",
         label: "GitHub repository",
-        description: "Link this vault to a GitHub repo and sync it.",
+        description: "Link this workspace to a GitHub repo and sync it.",
         keywords: ["git", "repo", "push", "pull", "commit", "sync"],
       },
     ],
@@ -262,11 +262,11 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     group: "team",
     label: "Members",
     settings: [
-      { id: "team-members", label: "Team members", description: "Invite people and manage vault membership." },
+      { id: "team-members", label: "Team members", description: "Invite people and manage workspace membership." },
       {
         id: "join-code",
         label: "Join code",
-        description: "Shareable code teammates use to join this vault.",
+        description: "Shareable code teammates use to join this workspace.",
         keywords: ["invite code", "share"],
       },
     ],
@@ -276,7 +276,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     group: "team",
     label: "Access",
     settings: [
-      { id: "vault-access", label: "Vault access", description: "Control which members can access folders and notes." },
+      { id: "vault-access", label: "Workspace access", description: "Control which members can access folders and notes." },
     ],
   },
   {
@@ -284,7 +284,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSectionDefinition[] = [
     group: "team",
     label: "Billing",
     settings: [
-      { id: "billing-plan", label: "Billing and subscriptions", description: "Manage plans, seats, and vault subscriptions." },
+      { id: "billing-plan", label: "Billing and subscriptions", description: "Manage plans, seats, and workspace subscriptions." },
     ],
   },
   {

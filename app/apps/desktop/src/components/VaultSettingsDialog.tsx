@@ -141,7 +141,7 @@ export function VaultSettingsSection({
   if (SYNC_LOCKED_SECTIONS.has(section) && !isSynced) {
     const labels: Record<VaultSettingsSectionId, string> = {
       general: "General",
-      vaults: "Vaults",
+      vaults: "Workspaces",
       members: "Members",
       billing: "Billing",
       access: "Access",
@@ -262,7 +262,7 @@ function GeneralTab({
       {isSynced ? (
         <>
           <div className="muted">
-            This vault syncs to your team. Its notes stay as plain files on
+            This workspace syncs to your team. Its notes stay as plain files on
             disk and live-sync to everyone with access.
           </div>
           <div className="menu-row" data-setting-id="vault-sync" tabIndex={-1}>
@@ -286,8 +286,8 @@ function GeneralTab({
         <>
           <div className="muted">
             {activeOrgName
-              ? "You're viewing a local folder. Turn on sync to keep this vault on your account and across devices."
-              : "This vault lives only on this device. Turn on sync to reach it from other devices — or invite people to it."}
+              ? "You're viewing a local folder. Turn on sync to keep this workspace on your account and across devices."
+              : "This workspace lives only on this device. Turn on sync to reach it from other devices — or invite people to it."}
           </div>
 
           <div className="sync-promo" data-setting-id="vault-sync" tabIndex={-1}>
@@ -299,7 +299,7 @@ function GeneralTab({
             </p>
             <div className="row invite-bar" data-setting-id="vault-name" tabIndex={-1}>
               <input
-                placeholder="Vault name"
+                placeholder="Workspace name"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 onKeyDown={(e) => {
@@ -390,12 +390,12 @@ function FreezeRootRow({ canManage }: { canManage: boolean }) {
   return (
     <>
       <div className="menu-sep" />
-      <div className="subhead">Vault structure</div>
+      <div className="subhead">Workspace structure</div>
       <label className="menu-row toggle-row" data-setting-id="freeze-root" tabIndex={-1}>
         <span className="menu-row-label">
-          Freeze vault root
+          Freeze workspace root
           <span className="field-hint">
-            Stops anything new being created at the top level of this vault —
+            Stops anything new being created at the top level of this workspace —
             new notes and folders have to go inside an existing folder. Applies
             to everyone, including you; only an owner or admin can turn it off.
             Nothing already at the root is moved, renamed, or hidden.
@@ -404,7 +404,7 @@ function FreezeRootRow({ canManage }: { canManage: boolean }) {
         <Switch
           checked={rootFrozen}
           disabled={!canManage || busy}
-          ariaLabel="Freeze vault root"
+          ariaLabel="Freeze workspace root"
           title={canManage ? undefined : "Only an owner or admin can change this"}
           onChange={(next) => void flip(next)}
         />
@@ -412,8 +412,8 @@ function FreezeRootRow({ canManage }: { canManage: boolean }) {
       {!canManage && (
         <div className="muted">
           {rootFrozen
-            ? "This vault's root is frozen. Ask an owner or admin to unfreeze it."
-            : "Only an owner or admin can freeze this vault's root."}
+            ? "This workspace's root is frozen. Ask an owner or admin to unfreeze it."
+            : "Only an owner or admin can freeze this workspace's root."}
         </div>
       )}
       {error && <div className="auth-error">{error}</div>}
@@ -440,7 +440,7 @@ function SyncGate({ label, onGoToSync }: { label: string; onGoToSync: () => void
       </svg>
       <h3>{label} unlocks with sync</h3>
       <p className="muted">
-        Turn on sync for this vault to invite people, set sharing and
+        Turn on sync for this workspace to invite people, set sharing and
         permissions, and connect AI clients.
       </p>
       <button className="primary" onClick={onGoToSync}>
@@ -620,8 +620,8 @@ function VaultsTab() {
         const ends = result.subscription.currentPeriodEnd;
         toast(
           ends
-            ? `Vault deleted. Pro ends on ${formatDate(ends)} — move it from Billing if you want to keep it.`
-            : "Vault deleted. Pro ends when the current period does — move it from Billing if you want to keep it.",
+            ? `Workspace deleted. Pro ends on ${formatDate(ends)} — move it from Billing if you want to keep it.`
+            : "Workspace deleted. Pro ends when the current period does — move it from Billing if you want to keep it.",
           "neutral",
         );
       }
@@ -632,7 +632,7 @@ function VaultsTab() {
       // open (only success clears it) so the error has somewhere to show.
       setActionError(message);
       // Destructive path: a failure here must never look like a success (#85).
-      toast(`Couldn't delete the vault — ${message}`, "error");
+      toast(`Couldn't delete the workspace — ${message}`, "error");
     } finally {
       setBusy(false);
     }
@@ -653,7 +653,7 @@ function VaultsTab() {
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       setActionError(message);
-      toast(`Couldn't leave the vault — ${message}`, "error");
+      toast(`Couldn't leave the workspace — ${message}`, "error");
     } finally {
       setBusy(false);
     }
@@ -812,7 +812,7 @@ function VaultsTab() {
                   <AsyncButton
                     className="link-btn"
                     disabled={busy}
-                    title="Stop syncing this vault here; server data is kept"
+                    title="Stop syncing this workspace here; server data is kept"
                     onClick={() => removeLocal(o.id)}
                   >
                     Remove from device
@@ -821,7 +821,7 @@ function VaultsTab() {
                     <button
                       className="link-btn danger"
                       disabled={busy}
-                      title="Leave this vault — you lose access and it is removed from this device"
+                      title="Leave this workspace — you lose access and it is removed from this device"
                       onClick={() => {
                         setActionError(null);
                         setConfirmLeave({ orgId: o.id, name: o.name });
@@ -834,7 +834,7 @@ function VaultsTab() {
                     <AsyncButton
                       className="link-btn danger"
                       disabled={busy}
-                      title="Permanently delete this vault and all its notes for everyone"
+                      title="Permanently delete this workspace and all its notes for everyone"
                       onClick={() => askDelete(o.id, o.name)}
                     >
                       Delete
@@ -858,7 +858,7 @@ function VaultsTab() {
           >
             <input
               autoFocus
-              placeholder="Vault name"
+              placeholder="Workspace name"
               value={orgName}
               onChange={(e) => setOrgName(e.target.value)}
               onKeyDown={(e) => {
@@ -927,7 +927,7 @@ function VaultsTab() {
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M12 5v14M5 12h14" />
               </svg>
-              <span>New vault</span>
+              <span>New workspace</span>
             </button>
             <button
               type="button"
@@ -960,7 +960,7 @@ function VaultsTab() {
           <div className="subhead">On this device ({localsOrdered.length})</div>
           <div className="muted">
             Folders on this device. They aren't on your account —
-            turn on sync from a vault's settings to reach it elsewhere.
+            turn on sync from a workspace's settings to reach it elsewhere.
           </div>
           <ul className="member-list vault-list">
             {localsOrdered.map((r) => {
@@ -976,7 +976,7 @@ function VaultsTab() {
                       className="muted vault-folder"
                       title={
                         orphanBinding(r.path)
-                          ? `${r.path} — this folder was synced to a vault that isn't in this account`
+                          ? `${r.path} — this folder was synced to a workspace that isn't in this account`
                           : r.path
                       }
                     >
@@ -989,7 +989,7 @@ function VaultsTab() {
                   </span>
                   {confirmDeleteLocal === r.path ? (
                     <span className="vault-row-actions">
-                      <span className="muted">Delete this vault?</span>
+                      <span className="muted">Delete this workspace?</span>
                       <button
                         className="link-btn"
                         disabled={busy}
@@ -1035,7 +1035,7 @@ function VaultsTab() {
                         <button
                           className="link-btn danger"
                           disabled={busy}
-                          title="Delete this vault — moves its folder and all its notes to the Trash"
+                          title="Delete this workspace — moves its folder and all its notes to the Trash"
                           onClick={() => {
                             setActionError(null);
                             setConfirmDeleteLocal(r.path);
@@ -1055,7 +1055,7 @@ function VaultsTab() {
 
       <div className="menu-sep" />
       <div className="vault-add-section" data-setting-id="vault-add" tabIndex={-1}>
-        <div className="subhead">{session ? "Add a vault on this device" : "Add a vault"}</div>
+        <div className="subhead">{session ? "Add a workspace on this device" : "Add a workspace"}</div>
         {/* The account's own New vault / Join with code sit above; these are
             the ways to bring in a folder, an iCloud Drive vault or a repo. */}
         <AddVault
@@ -1072,9 +1072,9 @@ function VaultsTab() {
       {session && (
         <>
           <div className="menu-sep" />
-          <div className="subhead">Vault folder location</div>
+          <div className="subhead">Workspace folder location</div>
           <div className="muted">
-            New vaults get their own folder here. The active vault is also
+            New workspaces get their own folder here. The active workspace is also
             linked at <code>current</code> so tools like Claude Desktop can point at
             one fixed path.
           </div>
@@ -1094,12 +1094,12 @@ function VaultsTab() {
       {confirmLeave && (
         <ConfirmDialog
           title={`Leave ${confirmLeave.name}?`}
-          confirmLabel="Leave vault"
+          confirmLabel="Leave workspace"
           onCancel={() => setConfirmLeave(null)}
           onConfirm={() => leaveVault(confirmLeave.orgId, confirmLeave.name)}
         >
           <p>
-            You lose access to this vault on all your devices right away, and the
+            You lose access to this workspace on all your devices right away, and the
             owner is told that you left.
           </p>
           <p>
@@ -1111,7 +1111,7 @@ function VaultsTab() {
             ) : (
               "Nothing from it is stored on this device."
             )}{" "}
-            The vault itself and everyone else's access are unchanged.
+            The workspace itself and everyone else's access are unchanged.
           </p>
           <p>To come back later, you'll need a new invitation or join code.</p>
           {actionError && <div className="auth-error">{actionError}</div>}
@@ -1121,12 +1121,12 @@ function VaultsTab() {
       {subDelete && (
         <ConfirmDialog
           title={`Delete ${subDelete.name}?`}
-          confirmLabel="Delete vault"
+          confirmLabel="Delete workspace"
           onCancel={() => setSubDelete(null)}
           onConfirm={() => deletePermanently(subDelete.orgId)}
         >
           <p>
-            This vault is on <strong>Pro</strong>
+            This workspace is on <strong>Pro</strong>
             {subDelete.billing.currentPeriodEnd
               ? subDelete.billing.cancelAtPeriodEnd
                 ? `, ending ${formatDate(subDelete.billing.currentPeriodEnd)}`
@@ -1137,10 +1137,10 @@ function VaultsTab() {
           <p>
             Deleting it stops the subscription at the end of the current period.
             You won't be charged again, and until then you can move the
-            subscription to another vault from <strong>Billing</strong>.
+            subscription to another workspace from <strong>Billing</strong>.
           </p>
           <p>
-            Every note, folder and attachment in this vault is deleted for
+            Every note, folder and attachment in this workspace is deleted for
             everyone. That part can't be undone.
           </p>
           {actionError && <div className="auth-error">{actionError}</div>}
@@ -1381,7 +1381,7 @@ function MembersTab({ canManage }: { canManage: boolean }) {
         />
       )}
 
-      <div className="subhead">In this vault ({members.length})</div>
+      <div className="subhead">In this workspace ({members.length})</div>
       <ul className="member-list">
         {members.map((m) => {
           const label = m.user?.name || m.user?.email || m.userId;
@@ -1571,7 +1571,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
   const runTransfer = async () => {
     if (!transfer || !transfer.targetOrgId) return;
     const { sourceOrgId, targetOrgId } = transfer;
-    const targetName = vaults.find((v) => v.orgId === targetOrgId)?.name ?? "the vault";
+    const targetName = vaults.find((v) => v.orgId === targetOrgId)?.name ?? "the workspace";
     setError(null);
     try {
       await authManager.api.transferSubscription(sourceOrgId, targetOrgId);
@@ -1627,7 +1627,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
         <button
           className="link-btn"
           disabled
-          title="Nowhere to move it — you need another vault you own that isn't already on Pro."
+          title="Nowhere to move it — you need another workspace you own that isn't already on Pro."
         >
           Transfer
         </button>
@@ -1638,7 +1638,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
         type="button"
         className="link-btn"
         disabled={busy}
-        aria-label={`Move ${sourceLabel}'s subscription to another vault`}
+        aria-label={`Move ${sourceLabel}'s subscription to another workspace`}
         onClick={() => {
           setError(null);
           setTransfer({
@@ -1676,11 +1676,11 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
         onConfirm={runTransfer}
       >
         <p>
-          Choose the vault that becomes Pro. It keeps the same billing period and
+          Choose the workspace that becomes Pro. It keeps the same billing period and
           price. <strong>{transfer.sourceLabel}</strong> drops to Free — its members
           and notes stay, but free-plan limits apply to it again.
         </p>
-        <div className="transfer-targets" role="radiogroup" aria-label="Destination vault">
+        <div className="transfer-targets" role="radiogroup" aria-label="Destination workspace">
           {targets.map((t) => {
             const used = t.seats.members + t.seats.pendingInvitations;
             const selected = t.orgId === transfer.targetOrgId;
@@ -1703,7 +1703,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
         </div>
         {skipped > 0 && (
           <p className="transfer-targets-note">
-            Only vaults you own that aren't already on Pro are listed.
+            Only workspaces you own that aren't already on Pro are listed.
           </p>
         )}
         {error && <div className="auth-error">{error}</div>}
@@ -1722,7 +1722,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
       return (
         <div className="billing-card">
           <div className="muted">
-            This vault isn't synced, so it has no plan of its own. The vaults on
+            This workspace isn't synced, so it has no plan of its own. The workspaces on
             your account are listed below.
           </div>
         </div>
@@ -1743,7 +1743,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
                   : "Active"}
             </span>
           </div>
-          <div className="muted">Everything unlimited on this vault.</div>
+          <div className="muted">Everything unlimited on this workspace.</div>
           {orgBilling.currentPeriodEnd && (
             <div className="menu-row">
               <span className="menu-row-label">
@@ -1804,7 +1804,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
         <ul className="upgrade-features">
           <li>Unlimited team members</li>
           <li>Unlimited notes, devices &amp; AI edits</li>
-          <li>Doesn't count toward your free vaults</li>
+          <li>Doesn't count toward your free workspaces</li>
           <li>Priority support</li>
         </ul>
 
@@ -1813,7 +1813,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
             Upgrade to Pro
           </button>
         ) : (
-          <div className="muted">Ask an owner or admin to upgrade this vault.</div>
+          <div className="muted">Ask an owner or admin to upgrade this workspace.</div>
         )}
       </div>
     );
@@ -1881,7 +1881,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
       <div className="subhead">Subscriptions</div>
       {vaults.length === 0 ? (
         <div className="muted perm-empty">
-          {myBilling ? "No vaults on this account yet." : "Loading…"}
+          {myBilling ? "No workspaces on this account yet." : "Loading…"}
         </div>
       ) : (
         <ul className="member-list">{vaults.map(renderVaultRow)}</ul>
@@ -1890,15 +1890,15 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
       {/* ---- 3. Tombstones: paid time that outlived its vault ---- */}
       {orphaned.length > 0 && (
         <>
-          <div className="subhead">From deleted vaults</div>
+          <div className="subhead">From deleted workspaces</div>
           <div className="billing-section-note">
-            These subscriptions belonged to vaults that were deleted. They still
-            bill until they end — move one to a vault to use the time you've paid
+            These subscriptions belonged to workspaces that were deleted. They still
+            bill until they end — move one to a workspace to use the time you've paid
             for, or cancel it now.
           </div>
           <ul className="member-list">
             {orphaned.map((o) => {
-              const label = o.orgName ?? "Deleted vault";
+              const label = o.orgName ?? "Deleted workspace";
               // Same two-line shape as a live vault row: the name leads, and
               // when it was deleted is a fact on the meta line, not a
               // parenthetical that competes with the name for the ellipsis.
@@ -1949,7 +1949,7 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
       {/* ---- 4. What the free tier allows ---- */}
       {freeLimits && (
         <div className="menu-row settings-footer-row">
-          <span className="menu-row-label">Free vaults</span>
+          <span className="menu-row-label">Free workspaces</span>
           <span>
             {freeLimits.freeVaultsUsed} of {freeLimits.vaultsPerUser} used
           </span>
@@ -1974,10 +1974,10 @@ function BillingTab({ canManage, isSynced }: { canManage: boolean; isSynced: boo
         >
           <p>
             Billing stops now and the rest of the period is given up. There is no
-            vault left to use it on, so nothing else is lost.
+            workspace left to use it on, so nothing else is lost.
           </p>
           <p>
-            If you'd rather keep the time you've paid for, move it to another vault
+            If you'd rather keep the time you've paid for, move it to another workspace
             instead.
           </p>
           {error && <div className="auth-error">{error}</div>}
@@ -2031,10 +2031,10 @@ function LimitNudge({
       : (freeLimits?.vaultsPerUser ?? 3));
   const message =
     kind === "member_limit"
-      ? `Free plan limit reached — this vault allows ${n} member${n === 1 ? "" : "s"}.`
+      ? `Free plan limit reached — this workspace allows ${n} member${n === 1 ? "" : "s"}.`
       : // The cap counts FREE vaults only: a Pro vault leaves the count, so
         // upgrading one of them opens a slot for another free vault.
-        `You're using all ${n} free vault${n === 1 ? "" : "s"}. Upgrade one to Pro — Pro vaults don't count toward that limit — and you can create another.`;
+        `You're using all ${n} free workspace${n === 1 ? "" : "s"}. Upgrade one to Pro — Pro workspaces don't count toward that limit — and you can create another.`;
   return (
     <div className="limit-nudge">
       <span>{message}</span>
@@ -2095,7 +2095,7 @@ function VersioningTab({ canManage }: { canManage: boolean }) {
       const result = await useStore.getState().revertVaultToCheckpoint(cp.id);
       setConfirming(null);
       toast(
-        `Vault reverted — ${result.docsChanged} notes changed, ` +
+        `Workspace reverted — ${result.docsChanged} notes changed, ` +
           `${result.docsRestored} restored, ${result.docsDeleted} removed`,
         "success",
       );
@@ -2107,7 +2107,7 @@ function VersioningTab({ canManage }: { canManage: boolean }) {
   if (!vault) {
     return (
       <div className="muted perm-empty" data-setting-id="versioning" tabIndex={-1}>
-        Checkpoints need an active vault — create or switch to one first.
+        Checkpoints need an active workspace — create or switch to one first.
       </div>
     );
   }
@@ -2115,9 +2115,9 @@ function VersioningTab({ canManage }: { canManage: boolean }) {
   return (
     <div className="versioning-tab" data-setting-id="checkpoints" tabIndex={-1}>
       <div className="muted">
-        A checkpoint captures every note in this vault — content and folder
-        structure. One is taken automatically each day the vault changes; the
-        vault keeps its 5 most recent. Reverting rolls every member's vault back
+        A checkpoint captures every note in this workspace — content and folder
+        structure. One is taken automatically each day the workspace changes; the
+        workspace keeps its 5 most recent. Reverting rolls every member's workspace back
         and broadcasts live.
       </div>
       <div className="menu-sep" />
@@ -2145,7 +2145,7 @@ function VersioningTab({ canManage }: { canManage: boolean }) {
       ) : checkpoints.length === 0 ? (
         <div className="muted perm-empty">
           No checkpoints yet. One is captured automatically within a day of the
-          vault changing{canManage ? ", or create one above" : ""}.
+          workspace changing{canManage ? ", or create one above" : ""}.
         </div>
       ) : (
         <ul className="checkpoint-list">
@@ -2182,13 +2182,13 @@ function VersioningTab({ canManage }: { canManage: boolean }) {
       )}
       {!canManage && (
         <div className="muted checkpoint-note">
-          Only a vault owner or admin can revert to a checkpoint.
+          Only a workspace owner or admin can revert to a checkpoint.
         </div>
       )}
       {confirming && (
         <ConfirmDialog
-          title="Revert the entire vault?"
-          confirmLabel="Revert vault"
+          title="Revert the entire workspace?"
+          confirmLabel="Revert workspace"
           onCancel={() => setConfirming(null)}
           onConfirm={() => revert(confirming)}
         >
@@ -2350,7 +2350,7 @@ function McpTab({ canManage }: { canManage: boolean }) {
   };
 
   const createAgent = async (displayName: string, harness: AgentHarness) => {
-    if (!orgId) throw new Error("No active vault");
+    if (!orgId) throw new Error("No active workspace");
     const p = await authManager.api.createAgentParticipant(orgId, displayName, harness);
     setCreatedAgents((prev) => [...prev, p]);
     return p;
@@ -2398,7 +2398,7 @@ function McpTab({ canManage }: { canManage: boolean }) {
   if (!hasVault) {
     return (
       <div className="muted perm-empty" data-setting-id="mcp-connections" tabIndex={-1}>
-        MCP needs an active vault — create or switch to one first.
+        MCP needs an active workspace — create or switch to one first.
       </div>
     );
   }
@@ -2413,7 +2413,7 @@ function McpTab({ canManage }: { canManage: boolean }) {
   return (
     <div className="legacy-settings-section">
       <div className="muted">
-        Connect any MCP-compatible AI client to this vault. An agent token acts as a
+        Connect any MCP-compatible AI client to this workspace. An agent token acts as a
         named agent with a limited scope — never more than the person who minted it —
         and can be revoked per agent.
       </div>
@@ -2483,7 +2483,7 @@ function McpTab({ canManage }: { canManage: boolean }) {
       <div className="menu-sep" />
       <div className="subhead">Connections</div>
       <div className="muted">
-        Every token is a connection into this vault. Each reaches the same{" "}
+        Every token is a connection into this workspace. Each reaches the same{" "}
         {tools.length || ""} tools, gated by its scope — expand one to see them,
         how active it is, and how much it's been used.
       </div>
@@ -2788,7 +2788,7 @@ function AgentTokenForm({
 
       {preset === "drafter" &&
         (folders.length === 0 ? (
-          <div className="muted">This vault has no folders to draft in yet.</div>
+          <div className="muted">This workspace has no folders to draft in yet.</div>
         ) : (
           <MenuSelect
             value={folderId}
@@ -3080,13 +3080,13 @@ function ImportExportTab() {
       const dest = await ipc.pickFolder();
       if (!dest) return null;
       await ipc.exportPath("", dest, epoch);
-      return "Exported the vault.";
+      return "Exported the workspace.";
     });
 
   if (!vault) {
     return (
       <div className="muted perm-empty" data-setting-id="import-export" tabIndex={-1}>
-        Import and export need an active vault — create or switch to one first.
+        Import and export need an active workspace — create or switch to one first.
       </div>
     );
   }
@@ -3096,7 +3096,7 @@ function ImportExportTab() {
       <section className="io-section" data-setting-id="import-files" tabIndex={-1}>
         <h3 className="io-heading">Import</h3>
         <p className="io-desc">
-          Bring existing files and folders into this vault — any format. Markdown and text
+          Bring existing files and folders into this workspace — any format. Markdown and text
           become notes; everything else is kept as-is, with its folder structure. Existing
           names are never overwritten.
         </p>
@@ -3116,12 +3116,12 @@ function ImportExportTab() {
       <section className="io-section" data-setting-id="export-vault" tabIndex={-1}>
         <h3 className="io-heading">Export</h3>
         <p className="io-desc">
-          Save a copy of this whole vault to a folder on your computer. The hidden{" "}
+          Save a copy of this whole workspace to a folder on your computer. The hidden{" "}
           <code>.context</code> index is skipped.
         </p>
         <div className="io-actions">
           <button className="primary" disabled={busy !== null} onClick={() => void exportVault()}>
-            {busy === "export" ? "Exporting…" : "Export entire vault…"}
+            {busy === "export" ? "Exporting…" : "Export entire workspace…"}
           </button>
         </div>
       </section>

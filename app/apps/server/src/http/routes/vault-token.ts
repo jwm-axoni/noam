@@ -28,10 +28,10 @@ vaultTokenRoutes.post("/vault-sync-token", async (c) => {
   }
 
   const organizationId = await vaultOrg(vaultId);
-  if (!organizationId) return c.json({ error: "Unknown vault" }, 404);
+  if (!organizationId) return c.json({ error: "Unknown workspace" }, 404);
 
   const role = await orgRole(organizationId, session.userId);
-  if (!role) return c.json({ error: "No access to this vault" }, 403);
+  if (!role) return c.json({ error: "No access to this workspace" }, 403);
 
   const token = await mintVaultToken({ userId: session.userId, vaultId });
   return c.json({ token, vaultId });

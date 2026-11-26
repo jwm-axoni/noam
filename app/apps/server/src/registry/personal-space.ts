@@ -129,7 +129,7 @@ export async function ensurePersonalSpace(
         ok: false,
         status: 403,
         code: "no_write_access",
-        error: "You do not have permission to create a folder at this vault's root.",
+        error: "You do not have permission to create a folder at this workspace's root.",
       };
     }
     const frozen = await client.query<{ root_frozen: boolean }>(
@@ -142,7 +142,7 @@ export async function ensurePersonalSpace(
         ok: false,
         status: 403,
         code: "root_frozen",
-        error: "This vault's root is frozen, so a personal space cannot be added.",
+        error: "This workspace's root is frozen, so a personal space cannot be added.",
       };
     }
 

@@ -224,7 +224,7 @@ try {
   check("a duplicate type is refused in place", (await page.locator(".web-gov-add-type [role=alert]").innerText()).includes("already has a rule"));
   await page.locator(".web-gov-add-type").getByRole("button", { name: "Cancel" }).click();
   // An unrelated edit (the vault default) keeps the type rules (one full PUT carrying them).
-  const def = page.getByLabel("Whole vault: re-review every");
+  const def = page.getByLabel("Whole workspace: re-review every");
   await def.fill("120");
   await governancePut(page, () => def.press("Enter"));
   rules = await typeRules();
@@ -267,13 +267,13 @@ try {
   // A server refusal shows inline, in the server's words.
   await page.route(`**/api/notes/${expenseId}/verification`, (route) =>
     route.request().method() === "PUT"
-      ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "Only a vault owner or admin can turn verification off", code: "not_allowed" }) })
+      ? route.fulfill({ status: 403, contentType: "application/json", body: JSON.stringify({ error: "Only a workspace owner or admin can turn verification off", code: "not_allowed" }) })
       : route.fallback(),
   );
   failingOnPurpose = true;
   await dlg.getByRole("button", { name: "Verify" }).click();
   await dlg.locator(".web-verify-error").waitFor();
-  check("a refusal shows inline", (await dlg.locator(".web-verify-error").innerText()) === "Only a vault owner or admin can turn verification off.");
+  check("a refusal shows inline", (await dlg.locator(".web-verify-error").innerText()) === "Only a workspace owner or admin can turn verification off.");
   check("…and stores nothing", (await pageRule()) === null);
   await page.unroute(`**/api/notes/${expenseId}/verification`);
   failingOnPurpose = false;
@@ -381,7 +381,7 @@ try {
   await p3.getByRole("button", { name: "Verification" }).click();
   const mdlg = dialog(p3);
   await mdlg.locator(".web-verify-lock").waitFor({ timeout: 10000 });
-  check("a member sees why the rule is locked", (await mdlg.locator(".web-verify-lock").innerText()).includes("Only a vault owner or admin, or the page's author"));
+  check("a member sees why the rule is locked", (await mdlg.locator(".web-verify-lock").innerText()).includes("Only a workspace owner or admin, or the page's author"));
   check("…the mode cards are disabled", await mdlg.getByRole("radio", { name: /Recurring check/ }).isDisabled());
   check("…and there is no verifier picker", (await mdlg.getByLabel("Add a person or group").count()) === 0);
   await p3.screenshot({ path: join(SHOTS, "verify-window-member.png") });

@@ -57,7 +57,7 @@ export function GithubSettings({ isSynced }: { isSynced: boolean }) {
   if (!vault) {
     return (
       <div className="muted perm-empty" data-setting-id="github-account" tabIndex={-1}>
-        GitHub sync needs an open vault. Create or switch to one first.
+        GitHub sync needs an open workspace. Create or switch to one first.
       </div>
     );
   }
@@ -82,7 +82,7 @@ export function GithubSettings({ isSynced }: { isSynced: boolean }) {
         ) : (
           <>
             <p className="io-desc">
-              Keep this vault in a GitHub repository. You approve Noam on github.com, and the
+              Keep this workspace in a GitHub repository. You approve Noam on github.com, and the
               sign-in is saved in this device's keychain.
             </p>
             <div className="io-actions">
@@ -214,8 +214,8 @@ function LinkedRepo({
         </p>
       )}
       <p className="io-hint">
-        Syncs when the vault opens, about a minute after changes, and every 5 minutes. Deleted
-        files go to the vault's trash, never straight to nowhere.
+        Syncs when the workspace opens, about a minute after changes, and every 5 minutes. Deleted
+        files go to the workspace's trash, never straight to nowhere.
       </p>
       {isSynced && <TeamNote />}
     </>
@@ -225,7 +225,7 @@ function LinkedRepo({
 function TeamNote() {
   return (
     <p className="io-hint github-team-note">
-      This vault also syncs through your Noam server. Link GitHub on one device only, so the
+      This workspace also syncs through your Noam server. Link GitHub on one device only, so the
       same change isn't pulled in twice.
     </p>
   );
@@ -274,7 +274,7 @@ function RepoPicker({ vaultName, isSynced }: { vaultName: string; isSynced: bool
   return (
     <>
       <p className="io-desc">
-        Pick the repo this vault lives in. The first sync combines both sides: files only on
+        Pick the repo this workspace lives in. The first sync combines both sides: files only on
         GitHub come down, files only here go up, and nothing is deleted.
       </p>
       <div className="github-create">

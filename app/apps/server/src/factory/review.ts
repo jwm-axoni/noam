@@ -98,7 +98,7 @@ export async function reviewRequest(
 ) {
   const factory = await requireFactory(input.factoryId);
   if (!(await isReviewer(input.reviewerId, factory))) {
-    throw new FactoryError(403, "not_reviewer", "Only the factory owner or a vault owner/admin can review");
+    throw new FactoryError(403, "not_reviewer", "Only the factory owner or a workspace owner/admin can review");
   }
   if (input.decision !== "approve" && input.decision !== "reject") {
     throw new FactoryError(400, "invalid_decision", "decision must be approve or reject");

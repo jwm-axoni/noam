@@ -134,7 +134,7 @@ export const useAskStore = create<AskStore>((set, get) => ({
   proposals: [],
   actions: [],
   applying: [],
-  actionRunner: async () => "Vault actions aren't available here.",
+  actionRunner: async () => "Workspace actions aren't available here.",
   mode: "ask",
   busy: false,
   draft: "",

@@ -163,7 +163,7 @@ export function AddVault({ onDone, accountActions = true, step, onStep }: AddVau
     <div className="vh-choices">
       <ChoiceRow
         icon={<Glyph>{ICON_PLUS}</Glyph>}
-        title="Create a vault"
+        title="Create a workspace"
         detail={
           mobile
             ? accountActions && signedIn ? `On this ${device}, in iCloud Drive, or synced` : `On this ${device} or in iCloud Drive`
@@ -182,14 +182,14 @@ export function AddVault({ onDone, accountActions = true, step, onStep }: AddVau
       <ChoiceRow
         icon={<Glyph>{ICON_GITHUB}</Glyph>}
         title="Clone from GitHub"
-        detail="Bring a repo's notes in as a new vault that stays in sync"
+        detail="Bring a repo's notes in as a new workspace that stays in sync"
         onClick={() => onStep("github")}
       />
       {accountActions && signedIn && (
         <ChoiceRow
           icon={<Glyph>{ICON_HASH}</Glyph>}
           title="Join with a code"
-          detail="A teammate's vault, from the code they shared"
+          detail="A teammate's workspace, from the code they shared"
           onClick={() => onStep("join")}
         />
       )}
@@ -234,7 +234,7 @@ function NewVaultStep({ onBack, onDone, synced }: { onBack: () => void; onDone: 
 
   return (
     <div className="vh-step">
-      <StepHead title="Create a vault" onBack={onBack} />
+      <StepHead title="Create a workspace" onBack={onBack} />
       <form
         className="vh-form"
         onSubmit={(e) => {
@@ -259,7 +259,7 @@ function NewVaultStep({ onBack, onDone, synced }: { onBack: () => void; onDone: 
           <ChoiceRow
             icon={<Glyph>{ICON_DEVICE}</Glyph>}
             title={`On this ${device}`}
-            detail={mobile ? `In Files under On My ${device} › Noam` : "In your Noam vaults folder"}
+            detail={mobile ? `In Files under On My ${device} › Noam` : "In your Noam workspaces folder"}
             selected={place === "device"}
             onClick={() => setPlace("device")}
             trailing={<span className="vh-radio" aria-hidden="true" />}
@@ -287,7 +287,7 @@ function NewVaultStep({ onBack, onDone, synced }: { onBack: () => void; onDone: 
         </div>
         {error && <div className="auth-error">{error}</div>}
         <button type="submit" className="primary vh-submit" disabled={busy || !name.trim()}>
-          {busy ? "Creating…" : place === "files" ? "Choose where…" : "Create vault"}
+          {busy ? "Creating…" : place === "files" ? "Choose where…" : "Create workspace"}
         </button>
       </form>
     </div>
@@ -400,7 +400,7 @@ function JoinStep({ onBack, onDone }: { onBack: () => void; onDone: () => void }
         />
         {error && <div className="auth-error">{error}</div>}
         <button type="submit" className="primary vh-submit" disabled={busy || !code.trim()}>
-          {busy ? "Joining…" : "Join vault"}
+          {busy ? "Joining…" : "Join workspace"}
         </button>
       </form>
     </div>
@@ -519,7 +519,7 @@ function GithubCloneStep({ onBack, onDone }: { onBack: () => void; onDone: () =>
           </button>
         </div>
         <label className="vh-label" htmlFor="vh-clone-name">
-          Vault name
+          Workspace name
         </label>
         <input
           id="vh-clone-name"

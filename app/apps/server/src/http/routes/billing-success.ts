@@ -232,7 +232,7 @@ export function successPageHtml({ deepLink }: { deepLink: string }): string {
     </span>
     <p class="eyebrow reveal d3">Payment confirmed</p>
     <h1 class="reveal d4">You&rsquo;re on Pro</h1>
-    <p class="sub reveal d5">Your vault is now unlimited. Taking you back to Noam&hellip;</p>
+    <p class="sub reveal d5">Your workspace is now unlimited. Taking you back to Noam&hellip;</p>
     <a class="cta reveal d5" href="${attr(deepLink)}">Open Noam</a>
     <div class="foot reveal d6">
       Didn&rsquo;t open? Use the button above, or switch to Noam &mdash; your subscription is already there.
