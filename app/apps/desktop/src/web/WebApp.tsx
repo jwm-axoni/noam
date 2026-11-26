@@ -487,8 +487,14 @@ function WebWorkspace({
         /* private window: the choice lasts this visit */
       }
     }
-    chooseList(upgrade.list);
-    setListUp(false);
+    // Not chooseList: this is a restore, not a pick, so a Table/Board view must not open wide over the page.
+    setListSel({ vaultId: openVaultId, list: upgrade.list });
+    try {
+      if (upgrade.list) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(upgrade.list));
+      else localStorage.removeItem(`noam.web.list.${openVaultId}`);
+    } catch {
+      /* private window: the choice lasts this visit */
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upgrade?.spaceKey, upgrade?.list?.kind, openVaultId]);
   const scoped = !!currentSpace && currentSpace.kind !== "company";

@@ -275,9 +275,19 @@ try {
   const tones = await page.evaluate(() => {
     const row = document.querySelector(".web-sections .web-side-nav-row.is-active");
     const pill = row?.querySelector(".web-sec-count");
-    return { row: row && getComputedStyle(row).backgroundColor, pill: pill && getComputedStyle(pill).backgroundColor };
+    // The accent as the browser resolves it, to compare the pill's fill against.
+    const probe = document.createElement("span");
+    probe.style.background = "var(--accent)";
+    document.body.append(probe);
+    const accent = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return { row: row && getComputedStyle(row).backgroundColor, pill: pill && getComputedStyle(pill).backgroundColor, accent };
   });
-  check("the active row is tinted and its pill filled", !!tones.row && tones.row !== "rgba(0, 0, 0, 0)" && !!tones.pill, JSON.stringify(tones));
+  check(
+    "the active row is tinted and its pill filled with the accent",
+    !!tones.row && tones.row !== "rgba(0, 0, 0, 0)" && tones.pill === tones.accent,
+    JSON.stringify(tones),
+  );
   await page.screenshot({ path: join(SHOTS, "spaces-company-active.png"), clip: { x: 0, y: 0, width: 300, height: 860 } });
 
   // ── Phone ─────────────────────────────────────────────────────────────────
