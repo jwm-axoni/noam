@@ -310,9 +310,72 @@ export async function setLifecycle(
   );
 }
 
-/** An approval ends a pending review request. */
-export async function clearInReview(docId: string, db: Queryable = defaultPool): Promise<void> {
-  await db.query("DELETE FROM note_lifecycle WHERE doc_id = $1 AND state = 'in_review'", [docId]);
+/**
+ * Run one lifecycle transition atomically: `fn` sees the note's lifecycle as it
+ * is NOW and writes through the same client, all inside one transaction that
+ * holds the note's `notes` row lock (`FOR NO KEY UPDATE`: it serialises every
+ * transition of one note but still lets other rows reference the note). The
+ * lifecycle row itself cannot be locked when there is none yet, which is why
+ * the note row is. Without it a check made before an await (`peekContent`)
+ * can be stale by the time the write lands — an editor's `request_review`
+ * overwrote an admin's `obsolete`, and a `withdraw` deleted one. Returns
+ * `null` when the note row is gone.
+ */
+export async function withLifecycleLock<T>(
+  docId: string,
+  fn: (current: Lifecycle | null, db: pg.PoolClient) => Promise<T>,
+): Promise<T | null> {
+  const client = await defaultPool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rowCount } = await client.query("SELECT 1 FROM notes WHERE id = $1 FOR NO KEY UPDATE", [docId]);
+    if (!rowCount) {
+      await client.query("ROLLBACK");
+      return null;
+    }
+    const result = await fn(await readLifecycle(docId, client), client);
+    await client.query("COMMIT");
+    return result;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+}
+
+/**
+ * An approval ends a pending review request — but only one it has SEEN.
+ *
+ * Rule: the request is cleared when it asked about exactly the approved
+ * revision, or when it was made before the approver's text was read
+ * (`textReadAt`, the database clock just before that read). A request made
+ * after the read is for text the approver never saw (an approval of A whose
+ * read raced a request for a newer B), so it stays. Comparing revisions alone
+ * would keep a request open after the approver approved a later fix of the
+ * very text the request was about; comparing times alone is the order the two
+ * actually happened in, and both come from the one database clock.
+ */
+export async function clearInReview(
+  docId: string,
+  seen: { approvedRevision: string; textReadAt: string },
+  db: Queryable = defaultPool,
+): Promise<void> {
+  await db.query(
+    `DELETE FROM note_lifecycle
+      WHERE doc_id = $1 AND state = 'in_review'
+        AND (revision IS NOT DISTINCT FROM $2 OR set_at <= $3::timestamptz)`,
+    [docId, seen.approvedRevision, seen.textReadAt],
+  );
+}
+
+/**
+ * The database clock now, for `clearInReview`'s `textReadAt`. Kept as text so
+ * the microseconds survive (a JS Date would cut them to milliseconds).
+ */
+export async function dbNow(db: Queryable = defaultPool): Promise<string> {
+  const { rows } = await db.query<{ now: string }>("SELECT clock_timestamp()::text AS now");
+  return rows[0]!.now;
 }
 
 /**

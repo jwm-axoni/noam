@@ -6,6 +6,7 @@ import {
   canNameVerifiers,
   confirmKind,
   everyLabel,
+  inheritedVerifiersText,
   initialDraft,
   initials,
   intervalText,
@@ -56,6 +57,37 @@ function view(over: Partial<NoteVerification> = {}): NoteVerification {
 }
 const withEffective = (e: Partial<NonNullable<NoteVerification["effective"]>>, over: Partial<NoteVerification> = {}) =>
   view({ ...over, effective: { ...view().effective!, ...e } });
+
+describe("inheritedVerifiersText", () => {
+  const folderRule = (reviewer: NonNullable<NoteVerification["effective"]>["reviewer"]) =>
+    withEffective({ source: "folder", mode: "recurring", verifiers: [], reviewer }, { typeRule: null });
+
+  it("names the verifiers of the rule the page follows", () => {
+    expect(inheritedVerifiersText(view())).toBe("From the rule it follows: Legal stewards.");
+  });
+  it("a type rule with no verifiers is the note's owner", () => {
+    const v = view({ typeRule: { type: "policies", mode: "approval", reviewIntervalDays: 360, verifiers: [] } });
+    expect(inheritedVerifiersText(withEffective({ verifiers: [], reviewer: { kind: "owner" } }, { typeRule: v.typeRule }))).toBe(
+      "The note's owner checks it, plus vault owners and admins.",
+    );
+  });
+  it("a folder or vault rule says who actually gets the review", () => {
+    expect(inheritedVerifiersText(folderRule({ kind: "owner" }))).toBe("The note's owner checks it, plus vault owners and admins.");
+    expect(inheritedVerifiersText(folderRule({ kind: "admins" }))).toBe("Vault owners and admins check it.");
+    expect(inheritedVerifiersText(folderRule({ kind: "group", groupId: "g1", name: "Finance" }))).toBe(
+      "Finance checks it, plus vault owners and admins.",
+    );
+    expect(inheritedVerifiersText(withEffective({ source: "vault", verifiers: [], reviewer: { kind: "admins" } }, { typeRule: null }))).toBe(
+      "Vault owners and admins check it.",
+    );
+  });
+  it("a group's name falls back to the loaded groups, and a gone group to admins", () => {
+    const noName = folderRule({ kind: "group", groupId: "g1" });
+    expect(inheritedVerifiersText(noName, [{ id: "g1", name: "Ops" }])).toBe("Ops checks it, plus vault owners and admins.");
+    expect(inheritedVerifiersText(noName)).toBe("A group checks it, plus vault owners and admins.");
+    expect(inheritedVerifiersText(folderRule({ kind: "group", groupId: "g1", name: null }))).toBe("Vault owners and admins check it.");
+  });
+});
 
 describe("intervals", () => {
   it("reads whole months from half a year up, days below", () => {

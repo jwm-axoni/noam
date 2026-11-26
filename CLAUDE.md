@@ -378,7 +378,9 @@ per open note draws the byline badge under the title ("Verified · <date>", or I
 and the rail's check-shield (⋯ "Verification…" at phone width) or the badge opens one setup window, portalled to
 `<body>`, a bottom sheet below 700 px. Verify PUTs a page rule ONLY when it differs from what applies now (never
 pinning an inherited rule), then confirms: approval steps approve (sha256 of the editor text) when allowed, else
-"Still accurate". "Use type default" PUTs `rule: null`; only owners/admins get the verifier picker (non-admins
+"Still accurate". An empty verifier list says who actually gets the review (`inheritedVerifiersText`: the
+inherited rule's people, else the note's owner, the folder/vault rule's group by name, or vault owners and
+admins). "Use type default" PUTs `rule: null`; only owners/admins get the verifier picker (non-admins
 send none, the server keeps an admin's list); server refusals show inline in its own words. Needs review gains
 an In review pill/chip and a rule line ("HR · Approval steps"). Every decision is in the pure
 `verificationModel.ts`. Browser proof: `scripts/web-e2e-verify.mjs` (review + sidebar seeds, a group, a member).
@@ -1109,15 +1111,20 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   note's type with `noteTypesForSweep` (`scanHeads` over `note_index`, only when the org has type
   rules) and stores `rule_source`, `mode`, `review_interval_days` and `verifiers` on `note_freshness`
   (reviewer_kind `verifiers` when the list is non-empty). `note_lifecycle` adds `in_review` (state
-  `in_review` tops the feed; an approval clears it) and `obsolete` (exempt; dropped from MCP search
+  `in_review` tops the feed; an approval clears only a request it has SEEN — one for exactly the approved
+  revision, or one made before the approver's text read (`clearInReview`, `textReadAt` from the DB clock) —
+  so approving A never ends a request for a newer B) and `obsolete` (exempt; dropped from MCP search
   and query, so the Ask too, in every AI mode of a governed org; `read_note` still answers with
   `freshness.lifecycle`). A NAMED verifier of the note's effective rule may approve it (on top of
   owner/admin), confirm it "Still accurate" without edit access, retire/restore it and withdraw a
   request, always only while they can read it. Routes: `GET/PUT /api/notes/:docId/verification`
   (`{ rule | null }`; owner/admin, or the note's creator with edit; only owner/admin may choose `off`;
   409 `governance_off` without a policy) and `POST /api/notes/:docId/lifecycle { action:
-  request_review | withdraw | obsolete | restore, message? }` (request needs edit). Proofs:
-  `tests/verification.test.ts`.
+  request_review | withdraw | obsolete | restore, message? }` (request needs edit; every check on the
+  current lifecycle and its write run in one transaction under the note's `notes` row lock,
+  `withLifecycleLock`, so a request whose text read raced an `obsolete` is 409 `note_obsolete` instead of
+  un-retiring it). `effective.reviewer` of a group carries its `name` (null once the group is gone). Proofs:
+  `tests/verification.test.ts`, `tests/verification-races.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
   → `{ answer, model, citations: [{ docId, title, revision, approved }], suggestions?, suggestionsWithheld? }` and

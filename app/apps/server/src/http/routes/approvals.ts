@@ -7,7 +7,7 @@ import {
 } from "../../approvals/store.js";
 import { pool } from "../../db/pool.js";
 import { resweepNotes } from "../../governance/sweep.js";
-import { clearInReview, isNamedVerifier } from "../../governance/verification.js";
+import { clearInReview, dbNow, isNamedVerifier } from "../../governance/verification.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
@@ -85,6 +85,9 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
       return c.json({ error: "expectedRevision is required", code: "expected_revision_required" }, 400);
     }
 
+    // Taken BEFORE the read: a review request made after it is for text this
+    // approval never saw, and survives it (`clearInReview`).
+    const textReadAt = await dbNow();
     const content = await deps.docWriter.peekContent(note.vault_id, docId);
     if (content === null) {
       return c.json(
@@ -114,8 +117,8 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
         approvedBy: session.userId,
       });
       // An approval resets the note's freshness clocks (src/governance/sweep.ts)
-      // and ends a pending review request.
-      await clearInReview(docId);
+      // and ends a pending review request it has seen.
+      await clearInReview(docId, { approvedRevision: approval.revision, textReadAt });
       await resweepNotes(note.organization_id, [docId]);
       return c.json(
         {
