@@ -83,6 +83,7 @@ import { MoveToTeamDialog } from "./MoveToTeam";
 import { ExportDialog } from "./ExportDialog";
 import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
+import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
 import { Avatar } from "../components/Avatar";
 
 function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
@@ -577,6 +578,7 @@ function WebWorkspace({
     return () => document.removeEventListener("keydown", onKey);
   }, [drawer]);
   const versionPreview = useStore((s) => s.versionPreview);
+  const pageWidth = usePageWidth();
   const noteVersions = useStore((s) => s.noteVersions);
   const preview = versionPreview
     ? {
@@ -1018,6 +1020,7 @@ function WebWorkspace({
                 />
               ) : null
             }
+            width={!isPage && note ? { full: pageWidth === "full", onToggle: () => setPageWidth(togglePageWidth(pageWidth)) } : null}
           />
           {shareOpen && !isPage && note && (
             <SharePopover
