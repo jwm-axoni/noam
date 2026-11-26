@@ -9,6 +9,15 @@ import type { LifecycleAction, NoteVerification, VerificationRule } from "./veri
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
+import type {
+  AgentGrantInfo,
+  EgressAllowlist,
+  EgressAuditEntry,
+  MintedScimToken,
+  MintedServiceToken,
+  ServiceIdentity,
+  ServiceToken,
+} from "./egressTypes";
 import type { FactoryInfo, FactoryRequest, FactoryTrace } from "./factoryTypes";
 
 // The ONE typed HTTP boundary to the Noam server. Every `fetch`
@@ -1406,6 +1415,136 @@ export class ApiClient {
     return Array.isArray(data?.tokens) ? data.tokens : [];
   }
 
+  /** Owner/admin: mint a SCIM token. The plaintext comes back here once and never again. */
+  async mintScimToken(organizationId: string, name: string): Promise<MintedScimToken> {
+    const { data } = await this.request<MintedScimToken>("POST", `/api/orgs/${encodeURIComponent(organizationId)}/scim-tokens`, {
+      body: { name },
+    });
+    return data;
+  }
+
+  /** Owner/admin: revoke (delete) a SCIM token; the identity provider stops syncing with it at once. */
+  async revokeScimToken(organizationId: string, tokenId: string): Promise<void> {
+    await this.request<unknown>(
+      "DELETE",
+      `/api/orgs/${encodeURIComponent(organizationId)}/scim-tokens/${encodeURIComponent(tokenId)}`,
+    );
+  }
+
+  /** Owner/admin: mark a folder managed, or replace its owner and lists. `null` lists follow the vault's allowlist. */
+  async putManagedFolder(
+    organizationId: string,
+    folderId: string,
+    body: { ownerGroupId: string | null; allowedModels: string[] | null; allowedTools: string[] | null },
+  ): Promise<void> {
+    await this.request<unknown>(
+      "PUT",
+      `/api/orgs/${encodeURIComponent(organizationId)}/managed-folders/${encodeURIComponent(folderId)}`,
+      { body },
+    );
+  }
+
+  /** Owner/admin: stop managing a folder. */
+  async deleteManagedFolder(organizationId: string, folderId: string): Promise<void> {
+    await this.request<unknown>(
+      "DELETE",
+      `/api/orgs/${encodeURIComponent(organizationId)}/managed-folders/${encodeURIComponent(folderId)}`,
+    );
+  }
+
+  /** Owner/admin: the models and tools managed content may reach. */
+  async getEgressAllowlist(organizationId: string): Promise<EgressAllowlist> {
+    const { data } = await this.request<EgressAllowlist>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/egress-allowlist`);
+    return { models: Array.isArray(data?.models) ? data.models : [], tools: Array.isArray(data?.tools) ? data.tools : [] };
+  }
+
+  /** Owner/admin: replace the allowlist in full; the answer is the stored list. */
+  async putEgressAllowlist(organizationId: string, list: EgressAllowlist): Promise<EgressAllowlist> {
+    const { data } = await this.request<EgressAllowlist>("PUT", `/api/orgs/${encodeURIComponent(organizationId)}/egress-allowlist`, {
+      body: list,
+    });
+    return { models: Array.isArray(data?.models) ? data.models : [], tools: Array.isArray(data?.tools) ? data.tools : [] };
+  }
+
+  /** Owner/admin: the newest egress audit rows (allowed and refused), at most `limit` (1–500). */
+  async listEgressAudit(organizationId: string, limit = 200): Promise<EgressAuditEntry[]> {
+    const { data } = await this.request<{ entries?: EgressAuditEntry[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/egress-audit?limit=${limit}`,
+    );
+    return Array.isArray(data?.entries) ? data.entries : [];
+  }
+
+  /** Owner/admin: service identities, revoked ones included. */
+  async listServiceIdentities(organizationId: string): Promise<ServiceIdentity[]> {
+    const { data } = await this.request<{ identities?: ServiceIdentity[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/service-identities`,
+    );
+    return Array.isArray(data?.identities) ? data.identities : [];
+  }
+
+  /** Owner/admin: a new service identity (and its agent participant). 409 `duplicate_agent_name`. */
+  async createServiceIdentity(
+    organizationId: string,
+    body: { name: string; maxPermission: "view" | "edit"; groupId: string | null; folderIds: string[] },
+  ): Promise<ServiceIdentity> {
+    const { data } = await this.request<ServiceIdentity>(
+      "POST",
+      `/api/orgs/${encodeURIComponent(organizationId)}/service-identities`,
+      { body },
+    );
+    return data;
+  }
+
+  /** Owner/admin: revoke an identity, its tokens and its participant. One-way. */
+  async revokeServiceIdentity(organizationId: string, identityId: string): Promise<void> {
+    await this.request<unknown>(
+      "DELETE",
+      `/api/orgs/${encodeURIComponent(organizationId)}/service-identities/${encodeURIComponent(identityId)}`,
+    );
+  }
+
+  /** Owner/admin: a service identity's agent Access grants, named. */
+  async listServiceIdentityGrants(organizationId: string, identityId: string): Promise<AgentGrantInfo[]> {
+    const { data } = await this.request<{ grants?: AgentGrantInfo[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/service-identities/${encodeURIComponent(identityId)}/grants`,
+    );
+    return Array.isArray(data?.grants) ? data.grants : [];
+  }
+
+  /** Owner/admin: an identity's tokens (metadata only). */
+  async listServiceTokens(organizationId: string, identityId: string): Promise<ServiceToken[]> {
+    const { data } = await this.request<{ tokens?: ServiceToken[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/service-identities/${encodeURIComponent(identityId)}/tokens`,
+    );
+    return Array.isArray(data?.tokens) ? data.tokens : [];
+  }
+
+  /** Owner/admin: mint a `svc_` token declaring a model (and optionally a tool). Plaintext once. */
+  async mintServiceToken(
+    organizationId: string,
+    identityId: string,
+    body: { model: string; tool: string | null },
+  ): Promise<MintedServiceToken> {
+    const { data } = await this.request<MintedServiceToken>(
+      "POST",
+      `/api/orgs/${encodeURIComponent(organizationId)}/service-identities/${encodeURIComponent(identityId)}/tokens`,
+      { body },
+    );
+    return data;
+  }
+
+  /** Owner/admin: revoke one service token. */
+  async revokeServiceToken(organizationId: string, identityId: string, tokenId: string): Promise<void> {
+    await this.request<unknown>(
+      "DELETE",
+      `/api/orgs/${encodeURIComponent(organizationId)}/service-identities/${encodeURIComponent(identityId)}/tokens/${encodeURIComponent(tokenId)}`,
+    );
+  }
+
   /** Owner/admin: members with an unexpired session and when it last moved. */
   async listSignedInMembers(organizationId: string): Promise<SignedInMember[]> {
     const { data } = await this.request<{ signedInSessions?: SignedInMember[] }>(
@@ -1594,6 +1733,12 @@ export class ApiClient {
   /** The active vault's shareable join code (owner/admin; lazily created). */
   async getJoinCode(): Promise<string> {
     const { data } = await this.request<{ code: string }>("GET", "/api/orgs/join-code");
+    return data.code;
+  }
+
+  /** A named vault's join code (owner/admin; lazily created). Independent of the session's active vault. */
+  async getOrgJoinCode(organizationId: string): Promise<string> {
+    const { data } = await this.request<{ code: string }>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/join-code`);
     return data.code;
   }
 

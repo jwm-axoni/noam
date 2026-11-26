@@ -68,6 +68,11 @@ import { MySettingsPage } from "./MySettingsPage";
 import { GeneralPage } from "./GeneralPage";
 import { MembersPage } from "./MembersPage";
 import { GroupsPage } from "./GroupsPage";
+import { ManagedPage } from "./ManagedPage";
+import { ServicePage } from "./ServicePage";
+import { EgressPage } from "./EgressPage";
+import { BillingPage } from "./BillingPage";
+import { parseEgressTab } from "./egressModel";
 import { MoveToTeamDialog } from "./MoveToTeam";
 import { ExportDialog } from "./ExportDialog";
 import { parentFolder } from "./exportModel";
@@ -184,8 +189,12 @@ const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
   general: ICON.gear,
   members: ICON.users,
   groups: ICON.grid,
+  managed: ICON.folderLock,
+  service: ICON.agent,
+  egress: ICON.check,
   governance: ICON.shield,
   features: ICON.sliders,
+  billing: ICON.card,
 };
 
 type Landing =
@@ -955,6 +964,28 @@ function WebWorkspace({
                     routeGroupId={settingsGroupId}
                     onOpenGroup={(id) => navigate(settingsHref(vaultKey(vault), "groups", id))}
                   />
+                ) : settingsTab === "managed" ? (
+                  <ManagedPage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)}
+                    onOpenLog={() => navigate(`${settingsHref(vaultKey(vault), "egress")}?tab=log`)}
+                    onOpenAllowlist={() => navigate(settingsHref(vaultKey(vault), "egress"))}
+                  />
+                ) : settingsTab === "service" ? (
+                  <ServicePage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)} />
+                ) : settingsTab === "egress" ? (
+                  <EgressPage
+                    key={`${vault.organizationId}:${window.location.search}`}
+                    api={api}
+                    orgId={vault.organizationId}
+                    vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)}
+                    initialTab={parseEgressTab(window.location.search)}
+                    onOpenManaged={() => navigate(settingsHref(vaultKey(vault), "managed"))}
+                  />
+                ) : settingsTab === "billing" ? (
+                  <BillingPage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultName={vault.name} />
                 ) : settingsTab === "governance" ? (
                   <GovernancePage
                     key={vault.organizationId}

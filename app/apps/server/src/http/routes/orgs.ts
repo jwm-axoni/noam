@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { Hono } from "hono";
+import type { Context } from "hono";
 import { pool } from "../../db/pool.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { getSession } from "../session.js";
@@ -21,6 +22,8 @@ import type { BillingProvider } from "../../billing/provider.js";
  *
  *  - GET    /api/orgs/join-code → owner/admin fetch (lazily generates) the code
  *    for their active vault, so they can share it.
+ *  - GET    /api/orgs/:orgId/join-code → the same, for the vault in the path
+ *    (owner/admin; 404 for a non-member). The web uses this one.
  *  - POST   /api/orgs/join {code} → any signed-in user redeems a code and becomes
  *    a 'member' of that vault (idempotent if already a member). A pending email
  *    invitation for the same address is consumed on the way in — same role,
@@ -201,47 +204,25 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
   const orgRoutes = new Hono();
 
   // Fetch (or lazily generate) the join code for the caller's active vault.
+  // Kept for the desktop; the web uses the org-scoped route below, which does
+  // not depend on (or race with) the session's active vault.
   orgRoutes.get("/orgs/join-code", async (c) => {
     const session = await getSession(c);
     if (!session) return c.json({ error: "Authentication required" }, 401);
 
     const org = await resolveActiveOrg(session.userId, session.activeOrganizationId);
     if (!org) return c.json({ error: "No active vault" }, 400);
+    return joinCodeResponse(c, org, session.userId);
+  });
 
-    const role = await orgRole(org, session.userId);
-    if (role !== "owner" && role !== "admin") {
-      return c.json({ error: "Only vault owner/admin can view the join code" }, 403);
-    }
-
-    const existing = await pool.query<{ code: string }>(
-      "SELECT code FROM org_join_codes WHERE organization_id = $1",
-      [org],
-    );
-    if (existing.rows[0]) return c.json({ code: existing.rows[0].code });
-
-    // Lazily generate + persist. Retry on the (unlikely) unique-code collision.
-    for (let attempt = 0; attempt < 5; attempt++) {
-      const code = generateCode();
-      try {
-        const { rows } = await pool.query<{ code: string }>(
-          `INSERT INTO org_join_codes (organization_id, code) VALUES ($1, $2)
-           ON CONFLICT (organization_id) DO NOTHING
-           RETURNING code`,
-          [org, code],
-        );
-        if (rows[0]) return c.json({ code: rows[0].code });
-        // Another request generated the code first — read it back.
-        const raced = await pool.query<{ code: string }>(
-          "SELECT code FROM org_join_codes WHERE organization_id = $1",
-          [org],
-        );
-        if (raced.rows[0]) return c.json({ code: raced.rows[0].code });
-      } catch (err) {
-        // Unique violation on `code` (23505): loop and try a fresh code.
-        if ((err as { code?: string }).code !== "23505") throw err;
-      }
-    }
-    return c.json({ error: "Could not generate a join code" }, 500);
+  // The same code for a vault named in the path (owner/admin; 404 for a
+  // non-member, like the other org-scoped admin routes).
+  orgRoutes.get("/orgs/:orgId/join-code", async (c) => {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: "Authentication required" }, 401);
+    const org = c.req.param("orgId");
+    if (!(await orgRole(org, session.userId))) return c.json({ error: "Unknown vault" }, 404);
+    return joinCodeResponse(c, org, session.userId);
   });
 
   // Redeem a join code: join the vault as a 'member' (idempotent).
@@ -665,4 +646,50 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
   });
 
   return orgRoutes;
+}
+
+/**
+ * The owner/admin answer for a vault's join code, generating it lazily on the
+ * first ask. Shared by `GET /orgs/join-code` (active vault) and
+ * `GET /orgs/:orgId/join-code`.
+ */
+async function joinCodeResponse(c: Context, org: string, userId: string): Promise<Response> {
+  const role = await orgRole(org, userId);
+  if (role !== "owner" && role !== "admin") {
+    return c.json({ error: "Only vault owner/admin can view the join code" }, 403);
+  }
+  const code = await getOrCreateJoinCode(org);
+  if (!code) return c.json({ error: "Could not generate a join code" }, 500);
+  return c.json({ code });
+}
+
+/** Read the vault's join code, or create one. Retries a (rare) code collision. */
+export async function getOrCreateJoinCode(org: string): Promise<string | null> {
+  const existing = await pool.query<{ code: string }>(
+    "SELECT code FROM org_join_codes WHERE organization_id = $1",
+    [org],
+  );
+  if (existing.rows[0]) return existing.rows[0].code;
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const code = generateCode();
+    try {
+      const { rows } = await pool.query<{ code: string }>(
+        `INSERT INTO org_join_codes (organization_id, code) VALUES ($1, $2)
+         ON CONFLICT (organization_id) DO NOTHING
+         RETURNING code`,
+        [org, code],
+      );
+      if (rows[0]) return rows[0].code;
+      // Another request generated the code first — read it back.
+      const raced = await pool.query<{ code: string }>(
+        "SELECT code FROM org_join_codes WHERE organization_id = $1",
+        [org],
+      );
+      if (raced.rows[0]) return raced.rows[0].code;
+    } catch (err) {
+      // Unique violation on `code` (23505): loop and try a fresh code.
+      if ((err as { code?: string }).code !== "23505") throw err;
+    }
+  }
+  return null;
 }

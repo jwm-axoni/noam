@@ -4,6 +4,7 @@ import type { OrgGroup } from "../lib/featureTypes";
 import { colorForUser } from "../lib/presence/color";
 import { Initials } from "./MembersPage";
 import { ICON } from "./WebChrome";
+import { OnceToken } from "./AdminBits";
 import {
   accessChips,
   addSteward,
@@ -15,6 +16,8 @@ import {
   pickGroup,
   possessive,
   removeSteward,
+  scimTokenName,
+  scimTokenRows,
   stewardErrorText,
   syncBanner,
   type NameIndex,
@@ -80,7 +83,7 @@ export function GroupsPage({
   const ready = load.status === "ready" ? load : null;
   const lists = useMemo(() => groupLists(ready?.groups ?? []), [ready]);
   const people = useMemo(() => peopleById(ready?.members ?? []), [ready]);
-  const openId = ready ? pickGroup(ready.groups, routeGroupId) : null;
+  const openId = ready ? pickGroup(ready.groups, routeGroupId, ready.overrides) : null;
   const group = ready?.groups.find((g) => g.id === openId) ?? null;
   const detail = group ? groupDetail(group, people) : null;
   const chips = group && ready ? chipsShown(accessChips(group.id, ready.overrides, ready.names)) : { shown: [], more: 0 };
@@ -148,7 +151,10 @@ export function GroupsPage({
               <span className="web-admin-ic">{ICON.source}</span>
               <span>
                 <b>Synced with your identity provider</b> · {banner}. Departments and their members come from there, so they're read-only
-                here.
+                here.{" "}
+                <a className="web-admin-link" href="#sync-tokens">
+                  Sync tokens
+                </a>
               </span>
             </div>
           )}
@@ -287,7 +293,159 @@ export function GroupsPage({
             )}
           </div>
         )}
+
+        {ready.tokens !== null && (
+          <SyncTokens
+            api={api}
+            orgId={orgId}
+            tokens={ready.tokens}
+            now={now}
+            onChange={(tokens) => setLoad({ ...ready, tokens })}
+          />
+        )}
       </div>
     </div>
+  );
+}
+
+/**
+ * The identity provider's SCIM tokens (`/api/orgs/:orgId/scim-tokens`): mint
+ * (the plaintext is shown once, in this component's state only), list by
+ * prefix and revoke. Revoking stops account sync with that token at once.
+ */
+function SyncTokens({
+  api,
+  orgId,
+  tokens,
+  now,
+  onChange,
+}: {
+  api: ApiClient;
+  orgId: string;
+  tokens: ScimTokenInfo[];
+  now: number;
+  onChange: (tokens: ScimTokenInfo[]) => void;
+}) {
+  const [name, setName] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [minted, setMinted] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const rows = scimTokenRows(tokens, now);
+
+  const mint = async () => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const made = await api.mintScimToken(orgId, scimTokenName(name));
+      setMinted(made.token);
+      setName("");
+      onChange(await api.listScimTokens(orgId));
+    } catch (e) {
+      setError(stewardErrorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const revoke = async (id: string) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.revokeScimToken(orgId, id);
+      setConfirm(null);
+      onChange(await api.listScimTokens(orgId));
+    } catch (e) {
+      setError(stewardErrorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <section className="web-admin-card" id="sync-tokens" aria-labelledby="sync-tokens-title">
+      <div className="web-admin-head">
+        <h2 id="sync-tokens-title">Sync tokens</h2>
+        <span className="web-features-muted">What your identity provider signs in with to keep people and departments in step.</span>
+      </div>
+      <div className="web-admin-body">
+        {minted && (
+          <OnceToken token={minted} onDone={() => setMinted(null)}>
+            Paste it into your identity provider's account sync (SCIM) settings, with this server's <code>/scim/v2</code> address.
+          </OnceToken>
+        )}
+        <form
+          className="web-admin-row"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void mint();
+          }}
+        >
+          <input
+            className="web-admin-input"
+            aria-label="Name for a new sync token"
+            placeholder="Identity provider"
+            value={name}
+            maxLength={100}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button type="submit" className="web-btn" disabled={busy}>
+            {ICON.key}
+            Create token
+          </button>
+        </form>
+        {error && (
+          <p className="web-features-error" role="alert">
+            {error}
+          </p>
+        )}
+      </div>
+      {rows.length === 0 ? (
+        <p className="web-admin-body web-features-muted">No sync tokens. Account sync is off until you create one.</p>
+      ) : (
+        <table className="web-admin-table web-admin-tokens">
+          <thead>
+            <tr>
+              <th scope="col">Token</th>
+              <th scope="col">Name</th>
+              <th scope="col">Created</th>
+              <th scope="col">Last used</th>
+              <th scope="col">
+                <span className="web-sr-only">Actions</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.id}>
+                <td>
+                  <code>{r.label}</code>
+                </td>
+                <td data-label="Name">{r.name}</td>
+                <td data-label="Created" className="web-features-muted">{r.created}</td>
+                <td data-label="Last used" className="web-features-muted">{r.lastUsed}</td>
+                <td className="web-admin-actions">
+                  {confirm === r.id ? (
+                    <>
+                      <button type="button" className="web-btn is-sm web-admin-danger" disabled={busy} onClick={() => void revoke(r.id)}>
+                        Yes, revoke
+                      </button>
+                      <button type="button" className="web-btn is-sm" disabled={busy} onClick={() => setConfirm(null)}>
+                        Keep
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" className="web-btn is-sm web-admin-danger" aria-label={`Revoke ${r.label}`} onClick={() => setConfirm(r.id)}>
+                      Revoke
+                    </button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </section>
   );
 }

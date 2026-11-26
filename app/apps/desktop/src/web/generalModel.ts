@@ -48,17 +48,18 @@ function itemCount(rows: readonly { resourceType: string }[]): string | null {
 }
 
 /**
- * The line under the three cards: how many items carry a team setting of
- * their own. Only folder and note rows count (the vault row is the mode).
+ * The line under the three cards: how many folders and notes carry a team
+ * setting of their own, and how many group or department grants exist. The
+ * units match the confirm's (`planModeChange`) exactly: items for the team
+ * settings, grants for groups and departments, so the two never disagree.
  */
 export function overrideLine(access: Pick<TeamAccess, "overrides" | "groupOverrides">): string | null {
   const own = itemCount(access.overrides);
-  const groups = (access.groupOverrides ?? []).filter((g) => g.resourceType !== "vault");
-  const groupItems = new Set(groups.map((g) => `${g.resourceType}:${g.resourceId}`)).size;
-  if (!own && groupItems === 0) return null;
+  const grants = (access.groupOverrides ?? []).length;
+  if (!own && grants === 0) return null;
   const parts: string[] = [];
   if (own) parts.push(`${own} ${countOf(access.overrides) === 1 ? "has" : "have"} their own access.`);
-  if (groupItems) parts.push(`${plural(groupItems, "item is", "items are")} shared with a group or department.`);
+  if (grants) parts.push(`${plural(grants, "group or department grant", "group or department grants")} also ${grants === 1 ? "applies" : "apply"}.`);
   return parts.join(" ");
 }
 
@@ -96,6 +97,27 @@ export function planModeChange(access: TeamAccess, next: TeamAccessMode): ModeCh
     body: lines.join(" "),
     action: `Make it ${accessLabel(next)}`,
   };
+}
+
+export type Recheck =
+  | { kind: "none" }
+  | { kind: "go"; change: Exclude<ModeChange, { kind: "none" }> }
+  | { kind: "reconfirm"; change: Extract<ModeChange, { kind: "confirm" }> };
+
+/**
+ * Right before saving, the page re-reads `team-access` and plans the same
+ * mode again. Saving goes ahead only when nothing would now be cleared that
+ * the person did not see: unchanged counts, or nothing to clear at all.
+ * Otherwise the fresh confirm is shown instead, with the new counts.
+ */
+export function recheckChange(previous: Exclude<ModeChange, { kind: "none" }>, fresh: TeamAccess): Recheck {
+  const next = planModeChange(fresh, previous.mode);
+  if (next.kind === "none") return { kind: "none" };
+  if (next.kind === "apply") return { kind: "go", change: next };
+  if (previous.kind === "confirm" && previous.body === next.body && previous.clearGroupGrants === next.clearGroupGrants) {
+    return { kind: "go", change: next };
+  }
+  return { kind: "reconfirm", change: { ...next, title: `The counts changed. ${next.title}` } };
 }
 
 export function modeSavedText(mode: TeamAccessMode, cleared: number): string {
@@ -172,6 +194,9 @@ export function deleteAllowed(name: string, typed: string): boolean {
 export function generalErrorText(error: unknown): string {
   const status = (error as { status?: number } | null)?.status;
   const body = (error as { body?: unknown } | null)?.body as { error?: unknown; code?: unknown } | undefined;
+  if (body?.error === "group_overrides_present") {
+    return "Someone gave a group or department access just now, so nothing was changed. Check the new counts and confirm again.";
+  }
   if (body?.error === "subscription_cancel_failed") {
     return "The subscription couldn't be cancelled, so nothing was deleted. Try again in a minute.";
   }

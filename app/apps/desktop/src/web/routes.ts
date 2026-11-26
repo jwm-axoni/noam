@@ -7,7 +7,11 @@
 //   /v/:vault/settings/me        your own settings: profile, appearance, My notes, password (everyone)
 //   /v/:vault/settings/general   vault settings: General (owners/admins; `/settings` lands here)
 //   /v/:vault/settings/members   vault settings: Members (people, invitations, join code)
-//   /v/:vault/settings/groups[/:groupId]  vault settings: Groups & departments
+//   /v/:vault/settings/groups[/:groupId]  vault settings: Groups & departments (and sync tokens)
+//   /v/:vault/settings/managed   vault settings: Managed spaces
+//   /v/:vault/settings/service   vault settings: Service identities
+//   /v/:vault/settings/egress[?tab=models|tools|log]  vault settings: Egress allowlist
+//   /v/:vault/settings/billing   vault settings: Billing
 //   /v/:vault/settings/governance  vault settings: Governance (review rules)
 //   /v/:vault/settings/features  vault settings: Features
 //   /v/:vault/factories/:id[/r/:requestId]  a factory's requests, one draft as a document (factory review)
@@ -27,20 +31,41 @@ export type WebRoute =
   | { kind: "factory"; vault: string; factoryId: string; requestId: string | null }
   | { kind: "unknown" };
 
-export type SettingsTab = "me" | "general" | "members" | "groups" | "governance" | "features";
-const SETTINGS_TABS: readonly SettingsTab[] = ["me", "general", "members", "groups", "governance", "features"];
+export type SettingsTab =
+  | "me"
+  | "general"
+  | "members"
+  | "groups"
+  | "managed"
+  | "service"
+  | "egress"
+  | "governance"
+  | "features"
+  | "billing";
+const SETTINGS_TABS: readonly SettingsTab[] = [
+  "me",
+  "general",
+  "members",
+  "groups",
+  "managed",
+  "service",
+  "egress",
+  "governance",
+  "features",
+  "billing",
+];
 
-/**
- * The Vault settings rows, in the picked mockup's order (option A). Rows whose
- * page isn't built yet (Managed spaces, Service identities, Egress allowlist,
- * Billing) are left out rather than drawn as dead links.
- */
+/** The Vault settings rows, in the picked mockup's order (option A). */
 export const VAULT_SETTINGS_ROWS: readonly { tab: Exclude<SettingsTab, "me">; label: string }[] = [
   { tab: "general", label: "General" },
   { tab: "members", label: "Members" },
   { tab: "groups", label: "Groups & departments" },
+  { tab: "managed", label: "Managed spaces" },
+  { tab: "service", label: "Service identities" },
+  { tab: "egress", label: "Egress allowlist" },
   { tab: "governance", label: "Governance" },
   { tab: "features", label: "Features" },
+  { tab: "billing", label: "Billing" },
 ];
 
 function decodeSegment(raw: string): string | null {

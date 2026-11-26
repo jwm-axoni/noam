@@ -11,6 +11,8 @@ import {
   peopleById,
   pickGroup,
   possessive,
+  scimTokenName,
+  scimTokenRows,
   removeSteward,
   stewardErrorText,
   syncBanner,
@@ -41,6 +43,19 @@ describe("the two lists", () => {
     expect(pickGroup(groups, "missing")).toBe("d-hr");
     expect(pickGroup([groups[0]], null)).toBe("g-hb");
     expect(pickGroup([], null)).toBeNull();
+  });
+
+  it("opens the first department that has access rows or stewards, not simply the first by name", () => {
+    const depts: OrgGroup[] = [
+      { id: "d-a", name: "Accounts", kind: "department", members: [], externalId: "x", stewards: [] },
+      { id: "d-o", name: "Operations", kind: "department", members: [], externalId: "y", stewards: [] },
+      { id: "d-p", name: "People", kind: "department", members: ["u"], externalId: "z", stewards: ["u"] },
+    ];
+    const row = (groupId: string) => ({ id: `s-${groupId}`, groupId, vaultId: "v", resourceType: "folder" as const, resourceId: "f", permission: "edit" as const });
+    expect(pickGroup(depts, null)).toBe("d-p");
+    expect(pickGroup(depts, null, [row("d-o")])).toBe("d-o");
+    expect(pickGroup(depts.map((d) => ({ ...d, stewards: [] })), null)).toBe("d-a");
+    expect(pickGroup(depts, "d-a", [row("d-o")])).toBe("d-a");
   });
 });
 
@@ -108,5 +123,23 @@ describe("the identity-provider banner", () => {
 
   it("puts a steward refusal in plain words", () => {
     expect(stewardErrorText({ body: { code: "not_in_department", error: "x" } })).toBe("A steward has to be in the department.");
+  });
+});
+
+describe("sync tokens", () => {
+  it("lists tokens newest first by prefix and names a new one", () => {
+    const rows = scimTokenRows(
+      [
+        { id: "a", name: "Old", tokenPrefix: "scim_aaaaaaa", createdAt: "2026-10-02T09:00:00Z", lastUsedAt: null },
+        { id: "b", name: "Identity provider", tokenPrefix: "scim_bbbbbbb", createdAt: "2026-11-26T11:58:00Z", lastUsedAt: "2026-11-26T11:56:00Z" },
+      ],
+      NOW,
+    );
+    expect(rows.map((r) => [r.id, r.label, r.created, r.lastUsed])).toEqual([
+      ["b", "scim_bbbbbbb…", "2 min ago", "4 min ago"],
+      ["a", "scim_aaaaaaa…", "Oct 2", "Never"],
+    ]);
+    expect(scimTokenName("  ")).toBe("Identity provider");
+    expect(scimTokenName(" Directory sync ")).toBe("Directory sync");
   });
 });

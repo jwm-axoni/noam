@@ -8,6 +8,7 @@ import {
   modeSavedText,
   overrideLine,
   planModeChange,
+  recheckChange,
   signInRows,
   vaultLetter,
   type ModeChange,
@@ -70,14 +71,45 @@ export function GeneralPage({
     if (!ready || inFlight.current) return;
     inFlight.current = true;
     setStatus({ kind: "saving", text: "Saving…" });
+    // What would be cleared may have changed since the counts were drawn:
+    // re-read and re-plan, and ask again rather than clear something unseen.
+    const reconfirm = (access: TeamAccess, change: Extract<ModeChange, { kind: "confirm" }>) => {
+      setLoad({ ...ready, access });
+      setPending(change);
+      setStatus({ kind: "idle", text: "" });
+    };
     try {
-      const result = await api.setTeamAccess(orgId, change.mode, { clearGroupGrants: change.clearGroupGrants });
+      const fresh = await api.getTeamAccess(orgId);
+      const check = recheckChange(change, fresh);
+      if (check.kind === "none") {
+        setLoad({ ...ready, access: fresh });
+        setPending(null);
+        setStatus({ kind: "idle", text: "" });
+        return;
+      }
+      if (check.kind === "reconfirm") return reconfirm(fresh, check.change);
+      const result = await api.setTeamAccess(orgId, check.change.mode, { clearGroupGrants: check.change.clearGroupGrants });
       // The answer counts what went; the GET is what is there now.
       const access = await api.getTeamAccess(orgId);
       setLoad({ ...ready, access });
       setPending(null);
       setStatus({ kind: "saved", text: modeSavedText(result.mode, result.cleared) });
     } catch (e) {
+      const code = ((e as { body?: { error?: unknown } } | null)?.body ?? {}).error;
+      if (code === "group_overrides_present") {
+        // A group grant landed between the re-read and the save: show its confirm.
+        try {
+          const access = await api.getTeamAccess(orgId);
+          const next = planModeChange(access, change.mode);
+          if (next.kind === "confirm") {
+            reconfirm(access, next);
+            setStatus({ kind: "error", text: generalErrorText(e) });
+            return;
+          }
+        } catch {
+          /* fall through to the plain error */
+        }
+      }
       setStatus({ kind: "error", text: generalErrorText(e) });
     } finally {
       inFlight.current = false;
