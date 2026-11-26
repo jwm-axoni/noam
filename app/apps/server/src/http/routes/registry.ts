@@ -92,7 +92,6 @@ export async function isRootFrozen(vaultId: string): Promise<boolean> {
   return rows[0]?.root_frozen === true;
 }
 
-/** The 403 body every frozen-root refusal shares, so clients can match on a code. */
 /**
  * The 403 body for a member adding a TOP-LEVEL folder. Top-level folders are the
  * company's shared spaces (a team's folder, a department's), and only owners and
@@ -110,6 +109,7 @@ const ROOT_FOLDER_ADMIN_ONLY_ERROR = {
   code: "root_folder_admin_only",
 } as const;
 
+/** The 403 body every frozen-root refusal shares, so clients can match on a code. */
 const ROOT_FROZEN_ERROR = {
   error: "This vault's root is frozen — create this inside a folder instead.",
   code: "root_frozen",

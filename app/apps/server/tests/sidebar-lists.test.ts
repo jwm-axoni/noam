@@ -420,6 +420,31 @@ describe("sidebar lists", () => {
       expect(eng.folders.map((x: any) => x.id)).toEqual([f.folders.eng]);
     });
 
+    it("lists the caller's own team over an empty folder, so its space exists before its first note", async () => {
+      const g = await seedGroup(f.org, "Marketing");
+      const mkt = await seedFolder(f.vault, null, "Marketing", "Marketing");
+      await seedGroupShare(f.org, "folder", mkt, g, "view");
+      // Not a member yet: nothing to list.
+      expect((await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.map((t: any) => t.name)).not.toContain("Marketing");
+      await seedGroupMember(g, f.alice.userId);
+      const teams = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams;
+      expect(teams.find((t: any) => t.name === "Marketing")).toEqual({
+        groupId: g,
+        name: "Marketing",
+        kind: "group",
+        noteCount: 0,
+        locked: true,
+        isMember: true,
+        memberCount: 1,
+        folders: [{ id: mkt, vaultId: f.vault }],
+      });
+      // Still ordered by name with the teams that reach notes.
+      expect(teams.map((t: any) => t.name)).toEqual(["Engineers", "Marketing", "Sales team"]);
+      // A folder the caller cannot see gives no space, so the team stays out.
+      await seedItemPrivate(f.org, "folder", mkt);
+      expect((await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.map((t: any) => t.name)).not.toContain("Marketing");
+    });
+
     it("hides a team whose only content is deleted", async () => {
       const g = await seedGroup(f.org, "Leftovers");
       await seedGroupShare(f.org, "file", f.notes.gone, g, "edit");

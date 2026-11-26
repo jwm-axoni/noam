@@ -704,7 +704,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,
   `locked` when every such grant is `view`, never a member list; counted per group in SQL; the caller's OWN
   teams also carry `memberCount` and `folders: [{ id, vaultId }]`, the folders it holds view/edit on that
-  the caller can see, which is what a team space is made of).
+  the caller can see, which is what a team space is made of; an own team whose visible folders hold no readable note yet is listed too, `noteCount: 0`, so its space exists before its first note).
   `notes-list?properties=1` (only `1`/`0`, else 400 `invalid_param`) adds per row `properties` (flat
   frontmatter from a 32 KB index prefix, `PROPERTIES_SOURCE_CHARS`, `noam_*` dropped, capped; `null` when
   the text never reached the server), `canEdit` (`effectivePermission === "edit"`) and `approvedAt` (only while the live text is the

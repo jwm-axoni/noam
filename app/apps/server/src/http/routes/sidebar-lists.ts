@@ -396,8 +396,8 @@ async function ownTeamDetails(
   userId: string,
   groupIds: string[],
   db: Queryable = pool,
-): Promise<Map<string, { memberCount: number; folders: Array<{ id: string; vaultId: string }> }>> {
-  const out = new Map<string, { memberCount: number; folders: Array<{ id: string; vaultId: string }> }>();
+): Promise<Map<string, OwnTeam>> {
+  const out = new Map<string, OwnTeam>();
   if (groupIds.length === 0) return out;
   const { rows: counts } = await db.query<{ gid: string; n: number }>(
     `SELECT gm.group_id AS gid, count(*)::int AS n
@@ -409,8 +409,8 @@ async function ownTeamDetails(
     [orgId, groupIds, userId],
   );
   for (const r of counts) out.set(r.gid, { memberCount: r.n, folders: [] });
-  const { rows: folders } = await db.query<{ gid: string; id: string; vault_id: string }>(
-    `SELECT s.principal_id AS gid, f.id, f.vault_id
+  const { rows: folders } = await db.query<{ gid: string; id: string; vault_id: string; permission: string }>(
+    `SELECT s.principal_id AS gid, f.id, f.vault_id, s.permission
        FROM shares s
        JOIN folders f ON f.id = s.resource_id
        JOIN vaults v ON v.id = f.vault_id AND v.organization_id = $1
@@ -419,8 +419,35 @@ async function ownTeamDetails(
       ORDER BY lower(f.path), f.id`,
     [orgId, [...out.keys()]],
   );
-  for (const f of folders) out.get(f.gid)?.folders.push({ id: f.id, vaultId: f.vault_id });
+  for (const f of folders) out.get(f.gid)?.folders.push({ id: f.id, vaultId: f.vault_id, view: f.permission === "view" });
   return out;
+}
+
+type OwnTeam = { memberCount: number; folders: Array<{ id: string; vaultId: string; view: boolean }> };
+
+/**
+ * The caller's own live groups of the org that hold a view/edit FOLDER grant
+ * but reach no readable note yet (a team space an admin just set up over an
+ * empty folder). `teamCounts` leaves them out, and without them the team has
+ * no card in the switcher until someone writes its first note.
+ */
+async function ownEmptyTeams(
+  orgId: string,
+  userId: string,
+  exclude: string[],
+  db: Queryable = pool,
+): Promise<Array<{ id: string; name: string; kind: string }>> {
+  const { rows } = await db.query<{ id: string; name: string; kind: string }>(
+    `SELECT DISTINCT gr.id, gr.name, gr.kind
+       FROM groups gr
+       JOIN group_members me ON me.group_id = gr.id AND me.user_id = $2
+       JOIN shares s ON s.org_id = $1 AND s.principal_type = 'group' AND s.principal_id = gr.id
+                    AND s.resource_type = 'folder' AND s.permission IN ('view', 'edit')
+      WHERE gr.org_id = $1 AND gr.deleted_at IS NULL AND NOT (gr.id = ANY($3::text[]))
+      ORDER BY gr.name, gr.id`,
+    [orgId, userId, exclude],
+  );
+  return rows;
 }
 
 export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
@@ -630,32 +657,50 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
 
     // Names, kinds, counts and the CALLER's membership only; never a member list.
     const rows = await teamCounts(orgId, session.userId, readable);
+    // The caller's own teams whose folders hold nothing readable yet still get a space.
+    const empty = await ownEmptyTeams(orgId, session.userId, rows.map((g) => g.id));
     // A team space (the switcher) needs its size and its folders, for the caller's own teams only.
-    const own = await ownTeamDetails(
-      orgId,
-      session.userId,
-      rows.filter((g) => g.is_member).map((g) => g.id),
-    );
+    const own = await ownTeamDetails(orgId, session.userId, [
+      ...rows.filter((g) => g.is_member).map((g) => g.id),
+      ...empty.map((g) => g.id),
+    ]);
     const visible = new Set<string>();
     if (own.size > 0) {
       for (const v of vaults) for (const f of await listVisibleFolders(session.userId, v.id)) visible.add(f.id);
     }
-    return c.json({
-      teams: rows.map((g) => {
-        const mine = g.is_member ? own.get(g.id) : undefined;
-        return {
-          groupId: g.id,
-          name: g.name,
-          kind: g.kind,
-          noteCount: g.note_count,
-          ...(g.all_view ? { locked: true } : {}),
-          isMember: g.is_member,
-          ...(mine
-            ? { memberCount: mine.memberCount, folders: mine.folders.filter((f) => visible.has(f.id)) }
-            : {}),
-        };
-      }),
+    const details = (mine: OwnTeam) => ({
+      memberCount: mine.memberCount,
+      folders: mine.folders.filter((f) => visible.has(f.id)).map(({ id, vaultId }) => ({ id, vaultId })),
     });
+    const teams = rows.map((g) => {
+      const mine = g.is_member ? own.get(g.id) : undefined;
+      return {
+        groupId: g.id,
+        name: g.name,
+        kind: g.kind,
+        noteCount: g.note_count,
+        ...(g.all_view ? { locked: true } : {}),
+        isMember: g.is_member,
+        ...(mine ? details(mine) : {}),
+      };
+    });
+    // An empty team is listed only when the caller can see one of its folders (its space).
+    for (const g of empty) {
+      const mine = own.get(g.id);
+      const seen = mine?.folders.filter((f) => visible.has(f.id)) ?? [];
+      if (!mine || seen.length === 0) continue;
+      teams.push({
+        groupId: g.id,
+        name: g.name,
+        kind: g.kind,
+        noteCount: 0,
+        ...(seen.every((f) => f.view) ? { locked: true } : {}),
+        isMember: true,
+        ...details(mine),
+      });
+    }
+    if (teams.length > rows.length) teams.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || (a.groupId < b.groupId ? -1 : 1));
+    return c.json({ teams });
   });
 
   return routes;

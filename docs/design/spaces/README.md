@@ -39,7 +39,7 @@ picked), `built-member-1280.png` (a plain member's menu).
 | Menu as wide as the mockup (wider than the sidebar) | 220 px on desktop, 300 px in the phone sheet | the sidebar clips its content, so the menu fits its column |
 | Company sidebar has no Teams section | same | |
 | A2: Home, Inbox, All notes (active, filled pill), Types, Folders; no Settings, Teams, Factories, Agents | same | |
-| A2: All notes list "HR · 5 pages" | same | |
+| A2: All notes list "HR · 5 pages" | same, plus the List · Table · Board switch | the switch came with table and board views |
 | A2: Types Policies 4, Docs 1 | same | |
 | A2: Folders collapsed, with pills | Folders with pills, folders open | the folder tree's existing open-by-default behaviour is kept |
 | A2: new notes land in HR | same (the space's first folder) | |
@@ -55,3 +55,8 @@ picked), `built-member-1280.png` (a plain member's menu).
   and row counts are the pages under its folders in the tree; a note-level grant to the team inside
   another folder would show in the list but not the count.
 - Stars and My notes rows are drawn in the company space only.
+- A team that holds a vault-wide group grant lists the whole vault in its space's All notes and Types
+  (server reach) while its tree shows only its folders.
+- The desktop app still offers New folder at the root to members; the server refuses it and the app says
+  so once per path.
+- A list picked as "team" before spaces existed still opens in the company space.

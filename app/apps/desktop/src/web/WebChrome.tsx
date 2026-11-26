@@ -169,6 +169,7 @@ export function MenuButton({
   header,
   align = "end",
   menuClassName = "",
+  onClosed,
 }: {
   /** The button's accessible name. */
   label: string;
@@ -180,15 +181,22 @@ export function MenuButton({
   align?: "start" | "end";
   /** Extra class on the menu panel. */
   menuClassName?: string;
+  /** Told each time the menu closes (to fold anything a keepOpen item revealed). */
+  onClosed?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const onClosedRef = useRef(onClosed);
+  onClosedRef.current = onClosed;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      onClosedRef.current?.();
+      return;
+    }
     menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
     const onDown = (e: PointerEvent) => {
       if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
@@ -293,7 +301,15 @@ export function MenuButton({
                 tabIndex={-1}
                 onClick={() => {
                   if (item.keepOpen) {
+                    // The pressed item goes away (e.g. "Show more"): keep focus in the
+                    // menu on whatever now sits in its place, so arrows and Esc still work.
+                    const all = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+                    const at = all.findIndex((el) => el === document.activeElement);
                     item.onSelect();
+                    requestAnimationFrame(() => {
+                      const now = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
+                      (now[Math.max(0, Math.min(at, now.length - 1))] ?? now[0])?.focus();
+                    });
                     return;
                   }
                   close(true);
@@ -418,6 +434,7 @@ export function SidebarTop({
           className={`web-vault-switch${current ? " has-sub" : ""}`}
           align="start"
           menuClassName={current ? "web-space-menu" : ""}
+          onClosed={() => setExpanded(false)}
           content={
             <>
               {current ? (
