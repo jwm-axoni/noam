@@ -169,6 +169,35 @@ export function inheritedRule(view: NoteVerification): { mode: VerificationMode 
   return { mode: e.mode, reviewIntervalDays: e.reviewIntervalDays, verifiers: e.verifiers };
 }
 
+/**
+ * The line under an empty verifier list: who checks the note when the page
+ * names nobody. The rule it follows names people → those; a type rule with none
+ * → the note's owner; otherwise the sweep's reviewer for the folder or vault
+ * rule — a group (by the server's name, else `groups`), the vault's owners and
+ * admins, or the note's owner. A group the server reports gone (`name: null`)
+ * falls to owners and admins, as the Needs review feed does.
+ */
+export function inheritedVerifiersText(
+  view: NoteVerification,
+  groups: readonly { id: string; name: string }[] = [],
+): string {
+  const inherited = inheritedRule(view).verifiers;
+  if (inherited.length > 0) return `From the rule it follows: ${verifiersLine(inherited)}.`;
+  const owner = "The note's owner checks it, plus vault owners and admins.";
+  const admins = "Vault owners and admins check it.";
+  if (view.typeRule) return owner;
+  // A page rule with no named verifiers keeps the folder or vault reviewer underneath (the sweep
+  // stores it); only a "verifiers" reviewer names nobody this line can use.
+  const r = view.effective?.reviewer;
+  if (r?.kind === "admins") return admins;
+  if (r?.kind === "group") {
+    if (r.name === null) return admins;
+    const name = r.name ?? groups.find((g) => g.id === r.groupId)?.name;
+    return `${name ?? "A group"} checks it, plus vault owners and admins.`;
+  }
+  return owner;
+}
+
 /** The window opens on the page's own rule, else what it inherits, else a 90-day check. */
 export function initialDraft(view: NoteVerification): Draft {
   const page = view.pageRule && view.pageRule.mode !== "off" ? view.pageRule : null;

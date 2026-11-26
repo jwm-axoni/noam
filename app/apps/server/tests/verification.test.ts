@@ -180,6 +180,23 @@ describe("verification rules", () => {
     expect(reset.body.pageRule).toBeNull();
   });
 
+  it("the view names a folder's group reviewer, and null once the group is gone", async () => {
+    const f = await fixture();
+    const g = await group(f.org, [f.verifier.userId]);
+    const doc = await seedNote(f.vault, f.hr, "HR/plain.md", f.author.userId);
+    await body(doc, "# Plain\n");
+    await setPolicy(
+      f.admin,
+      f.org,
+      policy({ folders: [{ folderId: f.hr, reviewIntervalDays: 60, reviewer: { kind: "group", groupId: g } }] }),
+    );
+    const view = await req(f.author, "GET", `/notes/${doc}/verification`);
+    expect(view.body.effective.reviewer).toEqual({ kind: "group", groupId: g, name: `g-${g}` });
+    await pool.query("UPDATE groups SET deleted_at = now() WHERE id = $1", [g]);
+    const gone = await req(f.author, "GET", `/notes/${doc}/verification`);
+    expect(gone.body.effective.reviewer).toEqual({ kind: "group", groupId: g, name: null });
+  });
+
   it("who may set a page rule, and only admins turn it off", async () => {
     const f = await fixture();
     const doc = await seedNote(f.vault, null, "doc.md", f.author.userId);

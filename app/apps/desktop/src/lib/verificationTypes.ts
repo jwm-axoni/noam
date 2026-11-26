@@ -38,7 +38,12 @@ export interface NoteVerification {
     mode: VerificationMode | null;
     reviewIntervalDays: number | null;
     verifiers: NamedVerifier[];
-    reviewer: { kind: string | null; groupId?: string | null };
+    /**
+     * Who gets the review when no verifiers are named: `owner`, `admins`,
+     * `group` (with the group's `name`, null once the group is gone, when the
+     * review falls to admins) or `verifiers` (the named list above).
+     */
+    reviewer: { kind: string | null; groupId?: string | null; name?: string | null };
     state: string;
     reasons: string[];
     lastReviewedAt: string | null;

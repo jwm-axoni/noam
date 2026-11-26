@@ -20,6 +20,7 @@ import {
   readPageRule,
   readTypeRules,
   setLifecycle,
+  withLifecycleLock,
   writePageRule,
   type Verifier,
 } from "../../governance/verification.js";
@@ -373,7 +374,13 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
             mode: f.mode,
             reviewIntervalDays: f.review_interval_days,
             verifiers: await verifierNames(g.note.organization_id, f.verifiers),
-            reviewer: f.reviewer_kind === "group" ? { kind: "group", groupId: f.reviewer_group_id } : { kind: f.reviewer_kind },
+            // A group reviewer carries its name (null once the group is gone,
+            // when the feed falls back to admins), so the window can say who
+            // actually gets the review.
+            reviewer:
+              f.reviewer_kind === "group"
+                ? { kind: "group", groupId: f.reviewer_group_id, name: await groupName(g.note.organization_id, f.reviewer_group_id) }
+                : { kind: f.reviewer_kind },
             state: f.state,
             reasons: f.reasons,
             lastReviewedAt: iso(f.last_reviewed_at),
@@ -470,48 +477,68 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     if (message !== null && (typeof message !== "string" || message.length > MAX_LIFECYCLE_MESSAGE)) {
       return c.json({ error: `message must be a string of at most ${MAX_LIFECYCLE_MESSAGE} characters`, code: "invalid_message" }, 400);
     }
-    const current = await readLifecycle(g.docId);
-    const named = await isNamedVerifier(g.userId, g.docId);
-    const org = g.note.organization_id;
-    if (action === "request_review") {
-      if (g.perm !== "edit") {
-        return c.json({ error: "Asking for a review needs edit access to the note", code: "no_write_access" }, 403);
-      }
-      if (current?.state === "obsolete") {
-        return c.json({ error: "Restore the note before asking for a review", code: "note_obsolete" }, 409);
-      }
-      const live = await deps.docWriter.peekContent(g.note.vault_id, g.docId);
-      if (live === null) {
-        return c.json({ error: "This note's content has not reached the server yet", code: "content_not_on_server" }, 409);
-      }
-      await setLifecycle(g.docId, org, "in_review", { revision: revisionOf(live), message, userId: g.userId });
-    } else if (action === "withdraw") {
-      if (current?.state !== "in_review") return c.json({ error: "No review is pending", code: "not_in_review" }, 409);
-      if (!(g.isAdmin || named || current.setBy === g.userId)) {
-        return c.json({ error: "Only the requester, a verifier or an admin can withdraw it", code: "not_allowed" }, 403);
-      }
-      await setLifecycle(g.docId, org, null, { userId: g.userId });
-    } else if (action === "obsolete" || action === "restore") {
-      if (!(g.isAdmin || named)) {
-        return c.json({ error: "Only a verifier or an admin can retire or restore a note", code: "not_allowed" }, 403);
-      }
-      if (action === "obsolete") {
-        await setLifecycle(g.docId, org, "obsolete", { message, userId: g.userId });
-      } else {
-        if (current?.state !== "obsolete") return c.json({ error: "The note is not obsolete", code: "not_obsolete" }, 409);
-        await setLifecycle(g.docId, org, null, { userId: g.userId });
-      }
-    } else {
+    if (!["request_review", "withdraw", "obsolete", "restore"].includes(action)) {
       return c.json(
         { error: "action must be request_review, withdraw, obsolete or restore", code: "invalid_action" },
         400,
       );
     }
+    const named = await isNamedVerifier(g.userId, g.docId);
+    const org = g.note.organization_id;
+    let live: string | null = null;
+    if (action === "request_review") {
+      if (g.perm !== "edit") {
+        return c.json({ error: "Asking for a review needs edit access to the note", code: "no_write_access" }, 403);
+      }
+      if ((await readLifecycle(g.docId))?.state === "obsolete") {
+        return c.json({ error: "Restore the note before asking for a review", code: "note_obsolete" }, 409);
+      }
+      live = await deps.docWriter.peekContent(g.note.vault_id, g.docId);
+      if (live === null) {
+        return c.json({ error: "This note's content has not reached the server yet", code: "content_not_on_server" }, 409);
+      }
+    } else if ((action === "obsolete" || action === "restore") && !(g.isAdmin || named)) {
+      return c.json({ error: "Only a verifier or an admin can retire or restore a note", code: "not_allowed" }, 403);
+    }
+    // Every check on the CURRENT lifecycle and its write happen under the
+    // note's row lock (`withLifecycleLock`), so a transition decided on a read
+    // made before an await can never land over one that committed meanwhile.
+    const refusal = await withLifecycleLock(g.docId, async (current, db) => {
+      if (action === "request_review") {
+        if (current?.state === "obsolete") {
+          return c.json({ error: "Restore the note before asking for a review", code: "note_obsolete" }, 409);
+        }
+        await setLifecycle(g.docId, org, "in_review", { revision: revisionOf(live!), message, userId: g.userId }, db);
+      } else if (action === "withdraw") {
+        if (current?.state !== "in_review") return c.json({ error: "No review is pending", code: "not_in_review" }, 409);
+        if (!(g.isAdmin || named || current.setBy === g.userId)) {
+          return c.json({ error: "Only the requester, a verifier or an admin can withdraw it", code: "not_allowed" }, 403);
+        }
+        await setLifecycle(g.docId, org, null, { userId: g.userId }, db);
+      } else if (action === "obsolete") {
+        await setLifecycle(g.docId, org, "obsolete", { message, userId: g.userId }, db);
+      } else {
+        if (current?.state !== "obsolete") return c.json({ error: "The note is not obsolete", code: "not_obsolete" }, 409);
+        await setLifecycle(g.docId, org, null, { userId: g.userId }, db);
+      }
+      return undefined;
+    });
+    if (refusal === null) return c.json({ error: "Unknown note" }, 404);
+    if (refusal) return refusal;
     await resweepNotes(org, [g.docId]);
     return c.json(await verificationView(g));
   });
 
   return routes;
+}
+
+async function groupName(orgId: string, groupId: string | null): Promise<string | null> {
+  if (!groupId) return null;
+  const { rows } = await pool.query<{ name: string }>(
+    "SELECT name FROM groups WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL",
+    [groupId, orgId],
+  );
+  return rows[0]?.name ?? null;
 }
 
 async function freshnessRow(docId: string) {

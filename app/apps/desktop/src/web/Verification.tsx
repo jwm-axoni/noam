@@ -17,6 +17,7 @@ import {
   bannerFor,
   canNameVerifiers,
   confirmKind,
+  inheritedVerifiersText,
   initialDraft,
   initials,
   lifecycleActions,
@@ -33,7 +34,6 @@ import {
   verifierKey,
   verifierLockReason,
   verifierName,
-  verifiersLine,
   type Draft,
 } from "./verificationModel";
 
@@ -297,7 +297,6 @@ export function VerificationDialog({
     const vLock = verifierLockReason(view);
     const confirm = confirmKind(view, draft.mode);
     const due = nextDueText(view, draft, Date.now());
-    const inherited = view.typeRule?.verifiers ?? (view.effective?.source !== "page" ? view.effective?.verifiers : []) ?? [];
     const actions = lifecycleActions(view, view.canVerify);
     body = (
       <>
@@ -362,9 +361,7 @@ export function VerificationDialog({
           ))}
           {draft.verifiers.length === 0 && (
             <li className="web-verify-inherited">
-              {inherited.length > 0
-                ? `From the rule it follows: ${verifiersLine(inherited)}.`
-                : "The page's owner checks it, plus vault owners and admins."}
+              {inheritedVerifiersText(view, people?.groups ?? [])}
             </li>
           )}
         </ul>
