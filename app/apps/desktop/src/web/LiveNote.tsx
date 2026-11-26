@@ -25,7 +25,20 @@ import type { DocSync } from "../lib/sync/syncManager";
 import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
 import { refreshRelatedRecords, type RelatedQuery } from "../lib/editor/relatedRecords";
-import { importWebImage, uploadWebAttachment, WebAssetIndex } from "./blobAssets";
+import { importWebImage, uploadCoverImage, uploadWebAttachment, WebAssetIndex } from "./blobAssets";
+import {
+  PRESENTATION_PROPERTY_KEYS,
+  planRemoveCover,
+  planSetCover,
+  planSetCoverPosition,
+  readCover,
+  recentCoverImages,
+  textOf,
+  coverImageSrc,
+  type Cover,
+  type CoverPlan,
+} from "./coverModel";
+import { PageCover, type CoverActions } from "./PageCover";
 import { DocCacheBinding, docCacheKey, type DocCacheBackend } from "./docCache";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
 import {
@@ -180,10 +193,15 @@ export function LiveNote({
   const refreshTitles = useRef<() => void>(() => {});
   useEffect(() => refreshTitles.current(), [notes]);
   const [assets, setAssets] = useState<WebAssetIndex | null>(null);
+  // Bumped when the blob list answers, so the cover's image URL re-resolves.
+  const [, setAssetsVersion] = useState(0);
   useEffect(() => {
     const index = new WebAssetIndex({
       list: () => api.listVaultBlobs(vaultId),
-      onChange: () => redrawEmbeds.current(),
+      onChange: () => {
+        redrawEmbeds.current();
+        setAssetsVersion((v) => v + 1);
+      },
     });
     setAssets(index);
     void index.load();
@@ -242,6 +260,28 @@ export function LiveNote({
       doc.destroy();
     };
   }, [api, cache, userId, vaultId, docId]);
+
+  // The page's cover, read from its frontmatter in the live text (so a
+  // teammate's change, an agent's edit or the YAML source all redraw it).
+  const [cover, setCover] = useState<Cover | null>(null);
+  useEffect(() => {
+    if (!session) {
+      setCover(null);
+      return;
+    }
+    let last = "";
+    const read = () => {
+      // The frontmatter is at the top: a long body never needs splitting.
+      const next = readCover(textOf(session.text.toString().slice(0, COVER_SCAN_CHARS)));
+      const key = JSON.stringify(next);
+      if (key === last) return;
+      last = key;
+      setCover(next);
+    };
+    read();
+    session.text.observe(read);
+    return () => session.text.unobserve(read);
+  }, [session]);
 
   // Publish who we are on this note (cursor name + registry colour).
   useEffect(() => {
@@ -304,6 +344,9 @@ export function LiveNote({
       modeCompartment: propsCompartment.current,
       title: false,
       propertiesLayout: "expandable",
+      // The cover and icon have their own UI above the title, so their
+      // presentation keys never show as properties here.
+      hiddenKeys: PRESENTATION_PROPERTY_KEYS,
       onShowSource: () => showSourceRef.current?.(),
     };
     let current: EditorView | null = null;
@@ -453,13 +496,26 @@ export function LiveNote({
     };
   }, [session, shape, assets, api, vaultId, docId]);
 
+  const coverEditable = grantEditable(grant) && shape === "bound";
+  const coverActions: CoverActions = {
+    set: (value) => applyCoverPlan(liveView.current?.view ?? null, (doc) => planSetCover(doc, value)),
+    position: (y) => applyCoverPlan(liveView.current?.view ?? null, (doc) => planSetCoverPosition(doc, y)),
+    remove: () => applyCoverPlan(liveView.current?.view ?? null, planRemoveCover),
+    upload: (bytes, ext) => uploadCoverImage(api, vaultId, bytes, ext),
+    importLink: (url) => importWebImage(api, vaultId, url),
+    recent: async () => recentCoverImages(await api.listVaultBlobs(vaultId)),
+    imageUrl: (p) => (assets ? assets.resolve(context.current.path, coverImageSrc(p)) : ""),
+  };
+
   return (
     <div
       className="editor-column web-note"
       style={WEB_NOTE_STYLE}
       data-readonly={grantEditable(grant) ? undefined : "true"}
     >
+      {state !== "no-access" && <PageCover slot="banner" cover={cover} editable={coverEditable} actions={coverActions} />}
       <div className="web-note-head">
+        {state !== "no-access" && <PageCover slot="add" cover={cover} editable={coverEditable} actions={coverActions} />}
         <h1 className="web-note-title">{title}</h1>
         {byline}
       </div>
@@ -541,4 +597,29 @@ export interface LiveEditHandle {
   editable: () => boolean;
   /** Apply sequential ops (each relative to the text after the previous) as one transaction. */
   apply: (ops: readonly { index: number; deleteLength: number; insert: string }[]) => void;
+}
+
+/** How much of the note's start `readCover` looks at (frontmatter longer than this has no cover here). */
+const COVER_SCAN_CHARS = 64 * 1024;
+
+/**
+ * Write one cover change to the bound editor as ONE transaction (Yjs undo,
+ * live sync, the `.md`), planned against the editor's text right now.
+ * Returns the refusal in plain words, or null.
+ */
+function applyCoverPlan(view: EditorView | null, plan: (doc: EditorView["state"]["doc"]) => CoverPlan): string | null {
+  if (!view || view.state.readOnly || !view.state.facet(EditorView.editable)) return "You can't edit this page right now.";
+  const result = plan(view.state.doc);
+  if (!result.ok) {
+    return "This page's properties use YAML Noam won't rewrite, so the cover can't change here. Edit it in the YAML source instead.";
+  }
+  if (result.ops.length === 0) return null;
+  let changes = ChangeSet.empty(view.state.doc.length);
+  for (const op of result.ops) {
+    changes = changes.compose(
+      ChangeSet.of({ from: op.index, to: op.index + op.deleteLength, insert: op.insert }, changes.newLength, "\n"),
+    );
+  }
+  view.dispatch({ changes, userEvent: "input.cover" });
+  return null;
 }

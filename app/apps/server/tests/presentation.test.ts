@@ -133,10 +133,11 @@ describe("public note presentation", () => {
   });
 
   it("renders only bundled cover presets without requesting an asset", () => {
-    for (const preset of ['linen', 'graphite', 'moss', 'dusk']) {
+    for (const preset of ['linen', 'graphite', 'moss', 'dusk', 'sand', 'mist', 'dots']) {
       const result = renderPresentation(note(`noam_cover: preset:${preset}`), { assetUrl: () => { throw new Error('Preset must stay offline'); } });
       expect(result.coverHtml).toContain(`note-cover-${preset}`);
       expect(result.coverHtml).not.toContain('src=');
+      expect(result.coverHtml).toMatch(/style="height:\d+px;background:[^"<>]+"/);
     }
   });
 });

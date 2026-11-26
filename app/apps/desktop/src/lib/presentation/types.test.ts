@@ -3,6 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { findFrontmatter } from "../editor/frontmatter";
 import { parseFrontmatter } from "../frontmatter/parse";
 import {
+  DEFAULT_COVER_HEIGHT,
   folderPathForCompanion,
   folderPresentationPath,
   parsePresentationIcon,
@@ -59,6 +60,19 @@ describe("presentation values", () => {
     };
     expect(read("preset:linen")).toBe("preset:linen");
     expect(read("preset:untrusted")).toBeNull();
+    // The web gallery's presets draw everywhere, not only where they were chosen.
+    expect(read("preset:sand")).toBe("preset:sand");
+    expect(read("preset:dots")).toBe("preset:dots");
+  });
+
+  it("reads a missing cover position as centred, not as 0", () => {
+    const doc = EditorState.create({ doc: "---\nnoam_cover: preset:sand\nnoam_cover_y: 0\n---\n" }).doc;
+    const parsed = parseFrontmatter(doc, findFrontmatter(doc)!);
+    if (!parsed.ok) throw new Error(parsed.reason);
+    const p = presentationFromEntries(parsed.entries);
+    expect(p.coverX).toBe(50);
+    expect(p.coverY).toBe(0);
+    expect(p.coverHeight).toBe(DEFAULT_COVER_HEIGHT);
   });
 
   it("keeps folder presentation inside the folder across moves", () => {

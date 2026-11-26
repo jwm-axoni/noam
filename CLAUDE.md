@@ -513,6 +513,19 @@ source, like the ⋯ menu item) and + Add property. Which notes are expanded is 
 button with "in 10 days" (portalled month grid, Monday first, Today / +1 week / +30 days / Clear), writing
 `YYYY-MM-DD` through the panel's usual span edit; the desktop's table keeps its native date input. Dates are
 calendar days, never instants (`datePickerModel.ts`). Browser proof: `scripts/web-e2e-props.mjs` (review seed).
+**Page covers** (picked option A, a full-width banner, mockups + parity list in `docs/design/cover/`,
+`PageCover.tsx`): the banner runs edge to edge across the note column, 220 px, under the top bar; editors get
+Change cover / Reposition / Remove on hover (one "Cover" button and a bottom sheet below 700 px) and "Add
+cover" above the title of a page without one. A cover is the page's own frontmatter, the desktop's existing
+presentation keys (`noam_cover: preset:<id>` or an `attachments/…` path, `noam_cover_y` 0–100), so agents set
+it with `edit_note`; every write is `planPresentationPatch` dispatched as ONE editor transaction (Yjs undo),
+unsupported YAML is refused, and the `noam_*` keys are hidden from Properties (`NoteHeaderOptions.hiddenKeys`).
+A web URL is never drawn: Link stores the server's copy through `import-url`, uploads are named
+`attachments/cover-<hash>.<ext>` (that is how "Used in this vault" finds them). The built-in covers are ONE
+catalog, `@noam/contracts/covers` (plain CSS, drawn by the web, the desktop's `InlineTitle` and the public page;
+the desktop's original four are `legacy`, drawn but not offered on the web). Every decision is in the pure
+`coverModel.ts`. Browser proof: `scripts/web-e2e-cover.mjs` (demo seed, whose showcase gives seven notes a
+cover from `server/scripts/demo/assets/`, original drawings).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
