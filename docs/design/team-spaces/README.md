@@ -24,7 +24,8 @@ Each person's manager arrives over SCIM (the enterprise extension's `manager`),
 and the server works out each team's lead and the team it is part of
 (`app/apps/server/src/groups/tree.ts`, migration 048). An owner or admin can fix one
 team's Part of or Lead (`PUT /api/orgs/:orgId/groups/:groupId/placement`, MCP
-`set_team_placement`); agents read the tree with MCP `list_teams`.
+`set_team_placement`); agents read the tree with MCP `list_teams`. The admin screen for
+that fix (option A, Part of and Lead pickers in place in Settings › Groups) is a follow-up.
 
 ## Parity list
 
@@ -33,7 +34,7 @@ team's Part of or Lead (`PUT /api/orgs/:orgId/groups/:groupId/placement`, MCP
 | Dropdown: "Your spaces" with the person's own teams as cards | Built |
 | Card second line "All your teams · N people" / "Your team · N people", same line on the switcher | Built |
 | "Teams under you" rows, "N teams ›" fold opens the teams inside in place | Built (the fold label counts every team under it) |
-| "Teams above yours" rows for a member, nearest first | Built as option A; pick pending |
+| "Teams above yours" rows for a member, nearest first | Built (option A, picked by the owner) |
 | Company and My notes cards below the team rows | Built |
 | Checkmark on the current card | Not built: the current card is highlighted, as the picked space cards (#129) draw it |
 | Count pills on cards and rows | Kept from the picked space cards (#129); the mockup's rows show plain numbers |
