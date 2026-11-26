@@ -4,6 +4,7 @@ import {
   decideEntry,
   decideLanding,
   settingsHref,
+  spaceSettingsHref,
   VAULT_SETTINGS_ROWS,
   findVault,
   joinErrorText,
@@ -24,6 +25,23 @@ import {
 
 const handbook: WebVault = { id: "vault-1", organizationId: "org-1", name: "Team Handbook", slug: "team-handbook" };
 const eng: WebVault = { id: "vault-2", organizationId: "org-2", name: "Engineering", slug: null };
+
+describe("Space settings route", () => {
+  const vault = { id: "v1", organizationId: "o1", name: "Demo", slug: "demo" };
+  it("parses, builds and lands on a knowledge base's settings", () => {
+    expect(parseRoute("/v/demo/kb/f%2F1/settings")).toEqual({ kind: "space-settings", vault: "demo", folderId: "f/1" });
+    expect(parseRoute("/v/demo/kb/f1")).toEqual({ kind: "unknown" });
+    expect(parseRoute("/v/demo/kb/f1/settings/x")).toEqual({ kind: "unknown" });
+    expect(spaceSettingsHref("demo", "f/1")).toBe("/v/demo/kb/f%2F1/settings");
+    const route = parseRoute(spaceSettingsHref("demo", "f1"));
+    expect(decideLanding(route, [vault], null)).toEqual({ action: "space-settings", vault, folderId: "f1" });
+    expect(decideLanding(parseRoute("/v/nope/kb/f1/settings"), [vault], null)).toEqual({ action: "not-found" });
+    expect(decideEntry(route, false, "/v/demo/kb/f1/settings")).toEqual({
+      action: "redirect",
+      to: "/sign-in?next=%2Fv%2Fdemo%2Fkb%2Ff1%2Fsettings",
+    });
+  });
+});
 
 describe("parseRoute", () => {
   it("recognises the app routes", () => {

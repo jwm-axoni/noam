@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { userGroupIdsSql } from "./groups.js";
+import { kbDraftWriteAllowed } from "./kb-drafts.js";
 import { foreignSpaceAbove } from "./personal-spaces.js";
 import { hasLiveKbAccess, knowledgeBaseOfChain } from "../knowledge/base.js";
 
@@ -484,6 +485,10 @@ async function grantedPermission(
   if (granted !== "none" && (await isLocked(db, userId, docId, folderIds))) {
     return "view";
   }
+  // A knowledge base's "Who can write drafts" caps edit the same way.
+  if (granted === "edit" && !(await kbDraftWriteAllowed(db, userId, loc.organizationId, folderIds, role))) {
+    return "view";
+  }
   return granted;
 }
 
@@ -613,5 +618,9 @@ export async function resolveAccessForUser(
   const locked = await isLocked(db, userId, ctx.docId, ctx.folderIds);
   if (locked && granted === "edit") return { permission: "view", capped: true };
   if (locked) return { permission: "view", capped: false };
+  // Mirrors `effectivePermission`: a knowledge base's "Who can write drafts".
+  if (granted === "edit" && !(await kbDraftWriteAllowed(db, userId, ctx.organizationId, ctx.folderIds, role))) {
+    return { permission: "view", capped: true };
+  }
   return { permission: granted, capped: false };
 }

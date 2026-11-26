@@ -12,6 +12,7 @@ import {
 } from "./resolver.js";
 import { listReadableDocsInVault, vaultAccess } from "./vault-docs.js";
 import { userGroupIdsSql } from "./groups.js";
+import { kbDraftWriteAllowed } from "./kb-drafts.js";
 
 type Queryable = Pick<pg.Pool, "query">;
 
@@ -177,6 +178,8 @@ export async function canEditFolder(
   const chain = await ancestorFolderIds(db, folderId);
   if (await isDenied(db, "user", userId, null, chain)) return false;
   if (await isLocked(db, userId, null, chain)) return false;
+  // A knowledge base's "Who can write drafts" (it never applies to owners/admins).
+  if (!(await kbDraftWriteAllowed(db, userId, row.organization_id, chain, role))) return false;
   const itemPrivate = await isDenied(db, "org", row.organization_id, null, chain);
   const baseline = await vaultBaseline(db, row.organization_id);
   const readOnlyVault = baseline === "view";

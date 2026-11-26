@@ -29,6 +29,7 @@ import { createKnowledgeBaseRoutes } from "./routes/knowledge-base.js";
 import { createNotePropertyRoutes } from "./routes/note-properties.js";
 import { createCommentRoutes } from "./routes/comments.js";
 import { createGovernanceRoutes } from "./routes/governance.js";
+import { createKnowledgeBaseSettingsRoutes } from "./routes/knowledge-base-settings.js";
 import { createHomeRoutes } from "./routes/home.js";
 import { createSidebarListRoutes } from "./routes/sidebar-lists.js";
 import { createSearchRoutes } from "./routes/search.js";
@@ -317,6 +318,11 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createExportRoutes({ docWriter: deps.docWriter }));
   // Freshness governance + the Needs review feed (migration 035).
   app.route("/api", createGovernanceRoutes({ docWriter: deps.docWriter }));
+  // A knowledge base's settings: reviewers, who can write drafts, re-check (migration 047).
+  app.route(
+    "/api",
+    createKnowledgeBaseSettingsRoutes({ disconnectDoc: deps.disconnectDoc, onAclChanged: deps.onAclChanged }),
+  );
   // The Home portal page: org banner/links/announcement + the What's new feed (migration 039).
   app.route("/api", createHomeRoutes({ docWriter: deps.docWriter }));
   // Sidebar lists for the web client: types, notes-list, teams (over the readable set).

@@ -809,7 +809,7 @@ export async function readNote(ctx: McpContext, docId: string) {
   // Freshness governance (src/governance/ai.ts): null when the org has no policy.
   const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
   const freshness = gov?.freshness(docId) ?? null;
-  if (gov?.mode === "hidden" && gov.isStale(docId)) {
+  if (gov?.isHidden(docId)) {
     throw new McpToolError(
       "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
       { code: "forbidden", data: { code: "stale_hidden", freshness } },
@@ -878,7 +878,7 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
   // `hidden` keeps a stale note from every AI read until it is reviewed, its
   // approved text included (`approved_text_flag` serves that text on purpose).
   const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
-  if (gov?.mode === "hidden" && gov.isStale(docId)) {
+  if (gov?.isHidden(docId)) {
     throw new McpToolError(
       "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
       { code: "forbidden", data: { code: "stale_hidden", freshness: gov.freshness(docId) } },
@@ -1524,8 +1524,8 @@ export async function listBlocks(ctx: McpContext, docId: string) {
   // offsets, so a stale note under `hidden` refuses, and under
   // `approved_text_flag` refuses too (its approved text is `read_note`'s to serve).
   const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
-  if (gov && gov.mode !== "normal" && gov.isStale(docId)) {
-    const code = gov.mode === "hidden" ? "stale_hidden" : "stale_approved_only";
+  if (gov && (gov.isHidden(docId) || (gov.mode === "approved_text_flag" && gov.isStale(docId)))) {
+    const code = gov.isHidden(docId) ? "stale_hidden" : "stale_approved_only";
     throw new McpToolError(
       code === "stale_hidden"
         ? "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed"

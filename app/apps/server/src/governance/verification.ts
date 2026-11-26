@@ -171,7 +171,8 @@ export async function readTypeRules(orgId: string, db: Queryable = defaultPool):
 /**
  * The type value the sweep matches each note on: the first frontmatter `type`
  * value that has a rule. Only notes whose frontmatter mentions `type` are
- * parsed (`scanHeads`). Empty map when the org has no type rules.
+ * parsed (`scanHeads`). Empty map when the org has no type rules (its own or
+ * any knowledge base's).
  */
 export async function noteTypesForSweep(
   orgId: string,
@@ -179,8 +180,11 @@ export async function noteTypesForSweep(
   db: Queryable = defaultPool,
 ): Promise<Map<string, string>> {
   const out = new Map<string, string>();
+  // A knowledge base's own type rules (migration 047) count too: the sweep
+  // matches both on the same value.
   const { rows: ruleRows } = await db.query<{ type_value: string }>(
-    "SELECT type_value FROM governance_type_rules WHERE org_id = $1",
+    `SELECT type_value FROM governance_type_rules WHERE org_id = $1
+     UNION SELECT type_value FROM knowledge_base_type_rules WHERE org_id = $1`,
     [orgId],
   );
   if (ruleRows.length === 0) return out;

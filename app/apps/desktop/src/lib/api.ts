@@ -9,6 +9,7 @@ import type { LifecycleAction, NoteVerification, VerificationRule } from "./veri
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
+import type { KbSettings, KbSettingsView, KnowledgeBaseListItem } from "./knowledgeBaseTypes";
 import type {
   AgentGrantInfo,
   EgressAllowlist,
@@ -1317,6 +1318,34 @@ export class ApiClient {
     const { data } = await this.request<ResolvedFeatures>(
       "GET",
       `/api/orgs/${encodeURIComponent(organizationId)}/features/preview?userId=${encodeURIComponent(userId)}`,
+    );
+    return data;
+  }
+
+  /** The workspace's knowledge bases (any member); `canManage` marks the ones whose settings the caller can change. */
+  async listKnowledgeBases(organizationId: string): Promise<KnowledgeBaseListItem[]> {
+    const { data } = await this.request<{ knowledgeBases: KnowledgeBaseListItem[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/knowledge-bases`,
+    );
+    return data.knowledgeBases;
+  }
+
+  /** A knowledge base's settings (owners/admins and the team's leads). */
+  async getKnowledgeBaseSettings(folderId: string): Promise<KbSettingsView> {
+    const { data } = await this.request<KbSettingsView>(
+      "GET",
+      `/api/knowledge-bases/${encodeURIComponent(folderId)}/settings`,
+    );
+    return data;
+  }
+
+  /** Replace a knowledge base's settings in full; the answer is the new view (plus the sweep's counts). */
+  async putKnowledgeBaseSettings(folderId: string, settings: KbSettings): Promise<KbSettingsView> {
+    const { data } = await this.request<KbSettingsView>(
+      "PUT",
+      `/api/knowledge-bases/${encodeURIComponent(folderId)}/settings`,
+      { body: settings },
     );
     return data;
   }

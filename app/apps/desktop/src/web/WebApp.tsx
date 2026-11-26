@@ -47,6 +47,7 @@ import {
   reviewHref,
   factoryHref,
   settingsHref,
+  spaceSettingsHref,
   VAULT_SETTINGS_ROWS,
   vaultHref,
   vaultKey,
@@ -91,6 +92,9 @@ import { isAdminRole } from "./featuresModel";
 import { FactoryReviewPage, FactorySidebar, useFactoryData } from "./FactoryReview";
 import { defaultRequest } from "./factoryReviewModel";
 import { MySettingsPage } from "./MySettingsPage";
+import { KnowledgeBaseSettingsPage } from "./KnowledgeBaseSettingsPage";
+import { spaceSettingsTarget } from "./kbSettingsModel";
+import type { KnowledgeBaseListItem } from "../lib/knowledgeBaseTypes";
 import { GeneralPage } from "./GeneralPage";
 import { MembersPage } from "./MembersPage";
 import { GroupsPage } from "./GroupsPage";
@@ -271,7 +275,8 @@ function WebWorkspace({
     decision?.action === "review" ||
     decision?.action === "home" ||
     decision?.action === "settings" ||
-    decision?.action === "factory";
+    decision?.action === "factory" ||
+    decision?.action === "space-settings";
   const openVaultId = vaultOpen ? decision.vault.id : null;
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
   const showReview = decision?.action === "review";
@@ -279,8 +284,10 @@ function WebWorkspace({
   const showSettings = decision?.action === "settings";
   const factoryRoute = decision?.action === "factory" ? decision : null;
   const showFactory = factoryRoute !== null;
+  const spaceSettingsFolder = decision?.action === "space-settings" ? decision.folderId : null;
+  const showSpaceSettings = spaceSettingsFolder !== null;
   /** A page that isn't a note: no note rail, no ⋯ note tools. */
-  const isPage = showReview || showHome || showSettings || showFactory;
+  const isPage = showReview || showHome || showSettings || showFactory || showSpaceSettings;
   const landingKind = decision ? (vaultOpen ? "vault" : decision.action) : null;
 
   // Load the tree whenever the vault changes (not on every note click).
@@ -291,7 +298,8 @@ function WebWorkspace({
       decision.action !== "review" &&
       decision.action !== "home" &&
       decision.action !== "settings" &&
-      decision.action !== "factory"
+      decision.action !== "factory" &&
+      decision.action !== "space-settings"
     ) {
       setLanding({ status: decision.action });
       return;
@@ -436,7 +444,7 @@ function WebWorkspace({
     }
   };
   // Review and settings have their own list; everywhere else the column sits beside the page.
-  const showList = rawList !== null && !showSettings && !showReview && !showFactory;
+  const showList = rawList !== null && !showSettings && !showReview && !showFactory && !showSpaceSettings;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -477,6 +485,23 @@ function WebWorkspace({
   }, [open, sidebarData.teams, myNotesOn, mySpace]);
   const currentSpace = spaces
     ? resolveSpace(spaces, spacePick && spacePick.vaultId === openVaultId ? spacePick.key : null)
+    : null;
+  // Knowledge bases, for the space menu's "Space settings" (only the ones this person manages).
+  const [kbList, setKbList] = useState<{ orgId: string; items: KnowledgeBaseListItem[] } | null>(null);
+  useEffect(() => {
+    if (!orgId) return;
+    let cancelled = false;
+    api.listKnowledgeBases(orgId).then(
+      (items) => !cancelled && setKbList({ orgId, items }),
+      // An older server has no list: the menu just leaves the item out.
+      () => !cancelled && setKbList({ orgId, items: [] }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId]);
+  const spaceSettingsFor = openVaultId
+    ? spaceSettingsTarget(kbList && kbList.orgId === orgId ? kbList.items : null, currentSpace, openVaultId)
     : null;
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null);
   // A company-only list (another team, My notes) reads as All notes inside a team or personal space.
@@ -889,7 +914,7 @@ function WebWorkspace({
   const pickList = (next: ListSelection | null) => {
     setSheetOpen(false);
     chooseList(next);
-    if (next && (showReview || showSettings)) {
+    if (next && (showReview || showSettings || showSpaceSettings)) {
       keepListUp.current = true;
       navigate(vaultHref(vaultKey(vault)));
     }
@@ -1042,6 +1067,17 @@ function WebWorkspace({
         navigate(vaultHref(vaultKey(v)));
       }}
       onSignOut={() => void onSignOut()}
+      spaceSettings={
+        spaceSettingsFor
+          ? {
+              label: "Space settings",
+              onSelect: () => {
+                setSheetOpen(false);
+                navigate(spaceSettingsHref(vaultKey(vault), spaceSettingsFor));
+              },
+            }
+          : null
+      }
       settings={{
         label: notAdmin ? "Your settings" : "Settings",
         onSelect: () => {
@@ -1230,6 +1266,8 @@ function WebWorkspace({
                 ? { label: "Needs review", icon: INBOX_ICON }
                 : showHome
                   ? { label: "Home", icon: ICON.home }
+                  : showSpaceSettings
+                    ? { label: "Space settings", icon: ICON.gear }
                   : showFactory
                     ? { label: factoryData.factory.status === "ready" ? factoryData.factory.value.name : "Automation", icon: ICON.sparkle }
                     : showSettings
@@ -1286,6 +1324,8 @@ function WebWorkspace({
                 onOpenNote={openNote}
                 onPublished={() => void reloadTree(vault)}
               />
+            ) : showSpaceSettings ? (
+              <KnowledgeBaseSettingsPage api={api} folderId={spaceSettingsFolder} onOpenNote={openNote} />
             ) : showSettings && settingsTab === "me" ? (
               <MySettingsPage
                 api={api}
@@ -1446,7 +1486,7 @@ function WebWorkspace({
               />
             ) : null}
           </div>
-          {showPageAsk && note && !showReview && !showSettings && !showFactory && (
+          {showPageAsk && note && !showReview && !showSettings && !showFactory && !showSpaceSettings && (
             <PageAsk
               open={askCardOpen}
               onOpenChange={setAskCardOpen}
@@ -1491,7 +1531,7 @@ function WebWorkspace({
               commentCount={commentThreads ? threadCounts(commentThreads).open : 0}
             />
           )}
-          {drawer && !showReview && !showSettings && !showFactory && (
+          {drawer && !showReview && !showSettings && !showFactory && !showSpaceSettings && (
             <NoteDrawer
               ready={panelsReady}
               tab={drawer}
