@@ -8,7 +8,7 @@
 //    two factories).
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium as the owner: Inbox and All notes rows with
-//    counts; Teams, Factories, Types and Folders start collapsed and remember
+//    counts; Factories, Types and Folders start collapsed and remember
 //    a click across a reload; a type and a team each open the middle list
 //    with the server's total, pills and team tags; a row opens its note with
 //    the list kept; the chosen list survives a reload; closing it gives the
@@ -148,7 +148,7 @@ try {
   check("All notes shows the readable total", (await row(page, "All notes").locator(".web-sec-count").innerText()).trim() === String(seed.notes.length), `${seed.notes.length} notes`);
   await sec(page, "Factories").waitFor({ timeout: 15000 });
   const heads = await page.locator(".web-sec-head").allInnerTexts();
-  check("sections are drawn in the mockup's order", heads.map((h) => h.trim().toLowerCase()).join(",") === "teams,factories,types,folders", heads.join(","));
+  check("sections are drawn in the mockup's order", heads.map((h) => h.trim().toLowerCase()).join(",") === "factories,types,folders", heads.join(","));
   const expanded = await page.locator(".web-sec-head").evaluateAll((els) => els.map((e) => e.getAttribute("aria-expanded")));
   check("every section starts collapsed", expanded.every((v) => v === "false"), expanded.join(","));
   await page.screenshot({ path: join(SHOTS, "sidebar-collapsed.png") });
@@ -158,11 +158,13 @@ try {
   check("Types lists Policies with its count", (await row(page, "Policies").innerText()).includes("4"));
   check("Types lists Runbooks with its count", (await row(page, "Runbooks").innerText()).includes("2"));
 
-  await expand(page, "Teams");
-  await row(page, "Legal team").waitFor({ timeout: 10000 });
-  const teamRows = await page.locator(".web-sec", { has: sec(page, "Teams") }).locator(".web-side-nav-row").allInnerTexts();
-  check("the team I'm in comes first", teamRows[0]?.includes("Legal team") && teamRows[1]?.includes("People Ops"), teamRows.join(" | "));
-  check("a view-only team shows a padlock", (await row(page, "People Ops").locator(".web-sec-lock").count()) === 1);
+  // Teams moved into the space switcher (picked spaces B1): only the teams I'm IN are spaces.
+  await page.locator(".web-side-top .web-vault-switch").click();
+  await page.locator(".web-space-menu .web-space-card").first().waitFor({ timeout: 10000 });
+  await page.waitForFunction(() => document.querySelectorAll(".web-space-menu .web-space-card").length >= 2, null, { timeout: 10000 });
+  const spaceCards = await page.locator(".web-space-menu .web-space-card strong").allInnerTexts();
+  check("the switcher lists the vault and the team I'm in, never one I'm not in", spaceCards.includes("Legal team") && !spaceCards.includes("People Ops"), spaceCards.join(" | "));
+  await page.keyboard.press("Escape");
 
   await expand(page, "Factories");
   await row(page, "Weekly project update").waitFor({ timeout: 10000 });
@@ -191,14 +193,18 @@ try {
   check("the open note is marked in the list", (await page.locator(".web-list-item.is-selected", { hasText: "Expense reimbursement" }).count()) === 1);
   await page.screenshot({ path: join(SHOTS, "sidebar-list-and-note.png") });
 
-  // ── Middle list: a team ───────────────────────────────────────────────────
-  await row(page, "Legal team").click();
-  await page.locator(".web-list-col h2", { hasText: "Legal team" }).waitFor({ timeout: 10000 });
+  // ── A team space: its All notes is what its grant reaches ─────────────────
+  await page.locator(".web-side-top .web-vault-switch").click();
+  await page.locator(".web-space-menu .web-space-card", { hasText: "Legal team" }).click();
+  await page.locator(".web-list-col .web-list-heading", { hasText: "Legal team" }).waitFor({ timeout: 10000 });
   await page.locator(".web-list-item").first().waitFor({ timeout: 10000 });
   const legalTitles = await listTitles(page);
   check("a team lists what its grant reaches", legalTitles.length === 1 && legalTitles[0].includes("Acceptable use of AI tools"), legalTitles.join(" | "));
   check("its items carry the team tag", (await page.locator(".web-list-item .web-list-tag").first().innerText()).trim() === "Legal team");
-  check("the chosen row is marked", (await row(page, "Legal team").getAttribute("aria-pressed")) === "true");
+  // Back to the company space for the rest of the run.
+  await page.locator(".web-side-top .web-vault-switch").click();
+  await page.locator(".web-space-menu .web-space-card").first().click();
+  await page.waitForFunction(() => document.querySelector(".web-vault-sub")?.textContent === "Company space", null, { timeout: 10000 });
 
   // ── All notes ─────────────────────────────────────────────────────────────
   await row(page, "All notes").click();

@@ -63,7 +63,19 @@ import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
 import { HomePage } from "./HomePage";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
-import { NoteListColumn, SidebarSections, useSidebarData } from "./WebSidebar";
+import { NoteListColumn, SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
+import {
+  buildSpaces,
+  folderNoteCount,
+  listInSpace,
+  newNoteFolder,
+  parseSpaceKey,
+  resolveSpace,
+  scopedTree,
+  scopeFeed,
+  spaceScope,
+  type Space,
+} from "./spacesModel";
 import { DRAWN_SECTIONS, parseSelection, type ListSelection } from "./sidebarModel";
 import type { SidebarPrefs } from "../lib/sidebarTypes";
 import { ShareButton, SharePopover, useNoteSharing } from "./SharePopover";
@@ -323,7 +335,6 @@ function WebWorkspace({
   useEffect(() => {
     if (showReview) reloadReview();
   }, [showReview, reloadReview]);
-  const reviewCount = review.feed.status === "ready" ? review.feed.counts.total : null;
   // The caller's role in this org, from what they see (any member may ask):
   // owners and admins get the Settings link.
   const [myRole, setMyRole] = useState<{ orgId: string; role: string; enabled: string[] | null } | null>(null);
@@ -391,7 +402,7 @@ function WebWorkspace({
     }
     setListSel({ vaultId: openVaultId, list: stored });
   }, [openVaultId]);
-  const list = listSel && listSel.vaultId === openVaultId ? listSel.list : null;
+  const rawList = listSel && listSel.vaultId === openVaultId ? listSel.list : null;
   // On a phone the list and the page share one screen: the list is in front
   // right after it is chosen, and steps behind once anything else opens.
   const [listUp, setListUp] = useState(false);
@@ -418,7 +429,7 @@ function WebWorkspace({
     }
   };
   // Review and settings have their own list; everywhere else the column sits beside the page.
-  const showList = list !== null && !showSettings && !showReview && !showFactory;
+  const showList = rawList !== null && !showSettings && !showReview && !showFactory;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -430,6 +441,43 @@ function WebWorkspace({
   // A star is a sidebar pin; the PUT answer replaces what the sidebar draws.
   const [prefsOverride, setPrefsOverride] = useState<{ orgId: string; prefs: SidebarPrefs } | null>(null);
   const sidebarPrefs = prefsOverride && prefsOverride.orgId === orgId ? prefsOverride.prefs : sidebarData.prefs;
+
+  // ---- Spaces (picked B1 cards, switching like A2) ---------------------------
+  // Three kinds only: the company (this vault), the teams the person is in, and
+  // My notes. The picked one scopes the sidebar and the list, remembered per vault.
+  const [spacePick, setSpacePick] = useState<{ vaultId: string; key: string | null } | null>(null);
+  useEffect(() => {
+    if (!openVaultId) return;
+    let stored: string | null = null;
+    try {
+      stored = parseSpaceKey(JSON.parse(localStorage.getItem(`noam.web.space.${openVaultId}`) ?? "null"));
+    } catch {
+      stored = null;
+    }
+    setSpacePick({ vaultId: openVaultId, key: stored });
+  }, [openVaultId]);
+  const spaces = useMemo(() => {
+    if (!open) return null;
+    const all = flattenNotes(open.tree).filter((n) => !n.hidden).length;
+    return buildSpaces({
+      vaultId: open.vault.id,
+      vaultName: open.vault.name,
+      companyCount: all,
+      teams: sidebarData.teams,
+      personal: myNotesOn && mySpace ? { folderId: mySpace.folderId, path: mySpace.path } : null,
+      tree: open.tree,
+    });
+  }, [open, sidebarData.teams, myNotesOn, mySpace]);
+  const currentSpace = spaces
+    ? resolveSpace(spaces, spacePick && spacePick.vaultId === openVaultId ? spacePick.key : null)
+    : null;
+  const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null);
+  // A company-only list (another team, My notes) reads as All notes inside a team or personal space.
+  const list = currentSpace ? listInSpace(currentSpace, rawList) : rawList;
+  const scoped = !!currentSpace && currentSpace.kind !== "company";
+  const reviewFeed =
+    currentSpace && open && review.feed.status === "ready" ? scopeFeed(review.feed, currentSpace, open.vault.id) : review.feed;
+  const spaceReviewCount = reviewFeed.status === "ready" ? reviewFeed.counts.total : null;
   const [starBusy, setStarBusy] = useState(false);
   const { state: sharingState, reload: reloadSharing } = useNoteSharing(api, note?.docId ?? null);
   const [shareOpen, setShareOpen] = useState(false);
@@ -778,22 +826,37 @@ function WebWorkspace({
       setSpaceBusy(false);
     }
   };
+  // Picking a space scopes the sidebar to it; a team or My notes opens its All notes beside the page (A2).
+  const pickSpace = (sp: Space) => {
+    setSheetOpen(false);
+    setSpacePick({ vaultId: vault.id, key: sp.key });
+    try {
+      localStorage.setItem(`noam.web.space.${vault.id}`, JSON.stringify(sp.key));
+    } catch {
+      /* private window: the choice lasts this visit */
+    }
+    if (sp.kind !== "company") pickList({ kind: "all" });
+  };
   const factoryOutputLabel = (() => {
     const id = factoryData.factory.status === "ready" ? factoryData.factory.value.outputFolderId : null;
     const path = id ? folderPathById(tree, id) : null;
     return path ? path.split("/").join(" / ") : "its output folder";
   })();
   const noteInMySpace = !!(note && mySpace && inSpace(note.path, mySpace.path));
-  // A new, empty note at the vault root, then open it. The server decides
+  // A new, empty note in the picked space (the vault root for the company), then open it. The server decides
   // whether this person may create there; a refusal is reported, not hidden.
   const newNote = async () => {
     if (creating) return;
     setCreating(true);
     try {
+      // Inside a team or My notes the page lands in that space's folder.
+      const target = currentSpace ? newNoteFolder(currentSpace) : null;
       const docId = await createUntitledNote(
-        (relPath, id) => api.createNote({ vaultId: vault.id, relPath, folderId: null, docId: id }),
+        (relPath, id) => api.createNote({ vaultId: vault.id, relPath, folderId: target?.id ?? null, docId: id }),
         notes.map((n) => n.path),
         () => crypto.randomUUID(),
+        5,
+        target?.path ?? "",
       );
       await reloadTree(vault);
       openNote(docId);
@@ -862,6 +925,21 @@ function WebWorkspace({
       vault={vault}
       vaults={vaults ?? [vault]}
       user={user}
+      spaces={
+        spaces && currentSpace
+          ? {
+              all: spaces,
+              current: currentSpace,
+              onPick: pickSpace,
+              onAddSpace: isVaultAdmin
+                ? () => {
+                    setSheetOpen(false);
+                    navigate(settingsHref(vaultKey(vault), "groups"));
+                  }
+                : null,
+            }
+          : null
+      }
       onSwitchVault={(v) => {
         setSheetOpen(false);
         navigate(vaultHref(vaultKey(v)));
@@ -965,7 +1043,7 @@ function WebWorkspace({
               {ICON.home}
               <span>Home</span>
             </a>
-            <a
+            {!scoped && <a
               href={settingsHref(vaultKey(vault), notAdmin ? "me" : "general")}
               className="web-side-nav-row"
               onClick={(e) => {
@@ -977,7 +1055,7 @@ function WebWorkspace({
             >
               {ICON.sliders}
               <span>Settings</span>
-            </a>
+            </a>}
           </nav>
           )}
           {!showSettings && !showFactory && (
@@ -987,11 +1065,14 @@ function WebWorkspace({
                 navigate(factoryHref(vaultKey(vault), id));
               }}
               activeFactoryId={null}
-              data={{ ...sidebarData, prefs: sidebarPrefs }}
-              starred={{ rows: starredRows(sidebarPrefs, notes), activeDocId: note?.docId ?? null, onOpen: openNote }}
+              space={currentSpace}
+              data={{ ...sidebarData, types: scopedTypes, prefs: sidebarPrefs }}
+              starred={
+                scoped ? null : { rows: starredRows(sidebarPrefs, notes), activeDocId: note?.docId ?? null, onOpen: openNote }
+              }
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
-              noteCount={shownNotes.length}
-              reviewCount={reviewCount}
+              noteCount={scoped && currentSpace?.count != null ? currentSpace.count : shownNotes.length}
+              reviewCount={spaceReviewCount}
               inboxHref={reviewHref(vaultKey(vault))}
               inboxActive={showReview}
               onInbox={() => {
@@ -1002,11 +1083,17 @@ function WebWorkspace({
               list={list}
               onList={pickList}
               myNotes={
-                myNotesOn
+                myNotesOn && !scoped
                   ? { count: myNotesCount, active: list?.kind === "mine", onOpen: () => void openMyNotes() }
                   : null
               }
-              folders={<WebTree nodes={tree} selectedDocId={note?.docId ?? null} onOpen={openNote} />}
+              folders={
+                <WebTree
+                  nodes={currentSpace ? scopedTree(tree, currentSpace) : tree}
+                  selectedDocId={note?.docId ?? null}
+                  onOpen={openNote}
+                />
+              }
             />
           )}
           <a
@@ -1030,6 +1117,7 @@ function WebWorkspace({
             api={api}
             vaultId={vault.id}
             list={list}
+            space={currentSpace}
             selectedDocId={note?.docId ?? null}
             onOpen={openNote}
             onClose={() => chooseList(null)}
@@ -1196,7 +1284,7 @@ function WebWorkspace({
             ) : showReview ? (
               <ReviewPage
                 api={api}
-                feed={review.feed}
+                feed={reviewFeed}
                 reload={review.reload}
                 remove={review.remove}
                 onOpenNote={(item) => {
@@ -1548,6 +1636,7 @@ function WebTree({
               {ICON.chevron}
             </span>
             <span className="tree-label">{node.label}</span>
+            <span className="web-sec-count web-tree-count">{folderNoteCount(node)}</span>
           </div>,
         );
         if (isOpen) walk(node.children, depth + 1);

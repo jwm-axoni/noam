@@ -100,14 +100,14 @@ export async function moveFileTreeItem(
       ok: false,
       reason,
       diskChanged: false,
-      alreadyNotified: recorded.code === "root_frozen",
+      alreadyNotified: recorded.code === "root_frozen" || recorded.code === "root_folder_admin_only",
     };
   } catch (rollbackError) {
     return {
       ok: false,
       reason: `${reason}. Couldn't restore the local item: ${fileTreeErrorReason(rollbackError)}`,
       diskChanged: true,
-      alreadyNotified: recorded.code === "root_frozen",
+      alreadyNotified: recorded.code === "root_frozen" || recorded.code === "root_folder_admin_only",
     };
   }
 }

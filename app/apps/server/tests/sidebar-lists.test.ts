@@ -164,6 +164,21 @@ describe("sidebar lists", () => {
       expect(asBob.body.types).toEqual([{ value: "spec", count: 4 }, { value: "deal", count: 1 }]);
     });
 
+    it("narrows to a team's space or a folder subtree, never wider than the readable set", async () => {
+      const team = await get(f.alice, `/vaults/${f.vault}/types?teamGroupId=${f.groups.engineers}`);
+      expect(team.status).toBe(200);
+      // Engineers reaches Eng (spec + deep); the Private secret stays out.
+      expect(team.body.types).toEqual([{ value: "spec", count: 2 }]);
+      const folder = await get(f.bob, `/vaults/${f.vault}/types?folderId=${f.folders.personal}`);
+      expect(folder.body.types).toEqual([{ value: "spec", count: 1 }]);
+      // Someone else's My notes: nothing, not a 403 that says it exists.
+      const other = await get(f.alice, `/vaults/${f.vault}/types?folderId=${f.folders.personal}`);
+      expect(other.body.types).toEqual([]);
+      const bad = await get(f.alice, `/vaults/${f.vault}/types?teamGroupId=a%00b`);
+      expect(bad.status).toBe(400);
+      expect(bad.body.code).toBe("invalid_param");
+    });
+
     it("sorts by count, then value", async () => {
       for (const t of ["beta", "alpha"]) {
         const id = await seedNote(f.vault, null, `${t}.md`, f.alice.userId);
@@ -343,7 +358,17 @@ describe("sidebar lists", () => {
       expect(res.status).toBe(200);
       expect(res.body).toEqual({
         teams: [
-          { groupId: f.groups.engineers, name: "Engineers", kind: "group", noteCount: 2, locked: true, isMember: true },
+          {
+            groupId: f.groups.engineers,
+            name: "Engineers",
+            kind: "group",
+            noteCount: 2,
+            locked: true,
+            isMember: true,
+            // Only the caller's OWN teams carry the space details.
+            memberCount: 1,
+            folders: [{ id: f.folders.eng, vaultId: f.vault }],
+          },
           { groupId: f.groups.salesDept, name: "Sales team", kind: "department", noteCount: 1, isMember: false },
         ],
       });
@@ -364,6 +389,60 @@ describe("sidebar lists", () => {
         ["Secret only", 1],
       ]);
       for (const t of asBob.body.teams) expect(Object.keys(t).sort()).not.toContain("members");
+    });
+
+    it("gives the caller's own teams their size and folders, never another team's", async () => {
+      // A second Engineers grant, on Sales, and a second member.
+      await seedGroupShare(f.org, "folder", f.folders.sales, f.groups.engineers, "view");
+      await seedGroupMember(f.groups.engineers, f.owner.userId);
+      const eng = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.find((t: any) => t.name === "Engineers");
+      expect(eng.memberCount).toBe(2);
+      // Ordered by path; both are folders alice can see.
+      expect(eng.folders).toEqual([
+        { id: f.folders.eng, vaultId: f.vault },
+        { id: f.folders.sales, vaultId: f.vault },
+      ]);
+      const sales = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.find((t: any) => t.name === "Sales team");
+      expect(sales).not.toHaveProperty("memberCount");
+      expect(sales).not.toHaveProperty("folders");
+    });
+
+    it("leaves a team folder the caller cannot see out of its folders", async () => {
+      // Ghost's only grant is bob's personal space, which alice cannot see:
+      // the team is not listed at all, so its folder never leaks.
+      const names = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.map((t: any) => t.name);
+      expect(names).not.toContain("Ghost");
+      // Engineers gains a grant on a folder Private to alice.
+      const hidden = await seedFolder(f.vault, null, "Hidden", "Hidden");
+      await seedItemPrivate(f.org, "folder", hidden);
+      await seedGroupShare(f.org, "folder", hidden, f.groups.engineers, "view");
+      const eng = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.find((t: any) => t.name === "Engineers");
+      expect(eng.folders.map((x: any) => x.id)).toEqual([f.folders.eng]);
+    });
+
+    it("lists the caller's own team over an empty folder, so its space exists before its first note", async () => {
+      const g = await seedGroup(f.org, "Marketing");
+      const mkt = await seedFolder(f.vault, null, "Marketing", "Marketing");
+      await seedGroupShare(f.org, "folder", mkt, g, "view");
+      // Not a member yet: nothing to list.
+      expect((await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.map((t: any) => t.name)).not.toContain("Marketing");
+      await seedGroupMember(g, f.alice.userId);
+      const teams = (await get(f.alice, `/orgs/${f.org}/teams`)).body.teams;
+      expect(teams.find((t: any) => t.name === "Marketing")).toEqual({
+        groupId: g,
+        name: "Marketing",
+        kind: "group",
+        noteCount: 0,
+        locked: true,
+        isMember: true,
+        memberCount: 1,
+        folders: [{ id: mkt, vaultId: f.vault }],
+      });
+      // Still ordered by name with the teams that reach notes.
+      expect(teams.map((t: any) => t.name)).toEqual(["Engineers", "Marketing", "Sales team"]);
+      // A folder the caller cannot see gives no space, so the team stays out.
+      await seedItemPrivate(f.org, "folder", mkt);
+      expect((await get(f.alice, `/orgs/${f.org}/teams`)).body.teams.map((t: any) => t.name)).not.toContain("Marketing");
     });
 
     it("hides a team whose only content is deleted", async () => {

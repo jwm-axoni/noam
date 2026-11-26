@@ -14,6 +14,7 @@ import type { VaultSearchItem } from "../lib/api";
 import { noteLabel } from "../lib/notePath";
 import type { WebVault } from "./routes";
 import type { WebTreeNote } from "./tree";
+import { cardCount, menuSpaces, moreLabel, switcherSub, type Space } from "./spacesModel";
 
 // The browser shell's chrome: the sidebar's vault switcher, New note and
 // Search, the slim bar over the note (breadcrumb and the ⋯ menu), and the
@@ -136,7 +137,24 @@ export interface MenuItem {
   disabled?: boolean;
   /** A short secondary line or hint at the end of the row. */
   hint?: string;
+  /** Drawn as a space card (picked B1): a monogram, a second line and a count pill. */
+  card?: { mono: ReactNode; sub: string; count?: string | null };
+  /** Selecting it does not close the menu ("Show 1 more team"). */
+  keepOpen?: boolean;
   onSelect: () => void;
+}
+
+/** A line in a menu that is read, not chosen: a group label or a hint. */
+export interface MenuNote {
+  key: string;
+  note: ReactNode;
+  className?: string;
+}
+
+export type MenuEntry = MenuItem | MenuNote | "separator";
+
+function isNote(entry: MenuEntry): entry is MenuNote {
+  return typeof entry === "object" && "note" in entry;
 }
 
 /**
@@ -151,24 +169,35 @@ export function MenuButton({
   items,
   header,
   align = "end",
+  menuClassName = "",
+  onClosed,
 }: {
   /** The button's accessible name. */
   label: string;
   className: string;
   content: ReactNode;
-  items: readonly (MenuItem | "separator")[];
+  items: readonly MenuEntry[];
   /** Non-interactive lines above the items (who is signed in). */
   header?: ReactNode;
   align?: "start" | "end";
+  /** Extra class on the menu panel. */
+  menuClassName?: string;
+  /** Told each time the menu closes (to fold anything a keepOpen item revealed). */
+  onClosed?: () => void;
 }) {
   const [open, setOpen] = useState(false);
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const onClosedRef = useRef(onClosed);
+  onClosedRef.current = onClosed;
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      onClosedRef.current?.();
+      return;
+    }
     menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
     const onDown = (e: PointerEvent) => {
       if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
@@ -223,11 +252,45 @@ export function MenuButton({
         {content}
       </button>
       {open && (
-        <div className={`web-menu align-${align}`} role="menu" id={menuId} aria-label={label} ref={menuRef} onKeyDown={onMenuKey}>
+        <div
+          className={`web-menu align-${align}${menuClassName ? ` ${menuClassName}` : ""}`}
+          role="menu"
+          id={menuId}
+          aria-label={label}
+          ref={menuRef}
+          onKeyDown={onMenuKey}
+        >
           {header}
           {items.map((item, i) =>
             item === "separator" ? (
               <div key={`sep-${i}`} className="web-menu-sep" role="separator" />
+            ) : isNote(item) ? (
+              <div key={item.key} className={`web-menu-note${item.className ? ` ${item.className}` : ""}`} role="presentation">
+                {item.note}
+              </div>
+            ) : item.card ? (
+              <button
+                key={item.key}
+                type="button"
+                role="menuitemradio"
+                aria-checked={item.checked ?? false}
+                className={`web-space-card${item.checked ? " is-current" : ""}`}
+                disabled={item.disabled}
+                tabIndex={-1}
+                onClick={() => {
+                  close(true);
+                  item.onSelect();
+                }}
+              >
+                <span className="web-space-mono" aria-hidden="true">
+                  {item.card.mono}
+                </span>
+                <span className="web-space-text">
+                  <strong>{item.label}</strong>
+                  <span>{item.card.sub}</span>
+                </span>
+                {item.card.count != null && <span className="web-count-pill">{item.card.count}</span>}
+              </button>
             ) : (
               <button
                 key={item.key}
@@ -238,6 +301,18 @@ export function MenuButton({
                 disabled={item.disabled}
                 tabIndex={-1}
                 onClick={() => {
+                  if (item.keepOpen) {
+                    // The pressed item goes away (e.g. "Show more"): keep focus in the
+                    // menu on whatever now sits in its place, so arrows and Esc still work.
+                    const all = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+                    const at = all.findIndex((el) => el === document.activeElement);
+                    item.onSelect();
+                    requestAnimationFrame(() => {
+                      const now = [...(menuRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])];
+                      (now[Math.max(0, Math.min(at, now.length - 1))] ?? now[0])?.focus();
+                    });
+                    return;
+                  }
                   close(true);
                   item.onSelect();
                 }}
@@ -258,14 +333,30 @@ export function MenuButton({
 
 const platform = typeof navigator !== "undefined" ? navigator.platform || navigator.userAgent : "";
 
+/** The switcher's spaces (picked B1): the cards, which one is current, and how to pick. */
+export interface SwitcherSpaces {
+  all: readonly Space[];
+  current: Space;
+  onPick: (space: Space) => void;
+  /** Owners and admins add shared spaces (a team and its folder) in Settings, Groups. */
+  onAddSpace?: (() => void) | null;
+}
+
+function SpaceMono({ space }: { space: Space }) {
+  if (space.kind === "personal") return <span className="web-space-glyph is-personal">{ICON.lock}</span>;
+  return <span className={`web-space-glyph is-${space.kind} c${space.color}`}>{space.initial}</span>;
+}
+
 /**
- * The top of the sidebar: the vault switcher (badge, name, caret: the other
- * vaults, who is signed in and Sign out), New note, and Search.
+ * The top of the sidebar: the space switcher (picked B1: the vault, the
+ * person's teams and My notes as cards, three then "Show more"; plus the
+ * other vaults, who is signed in and Sign out), New note, and Search.
  */
 export function SidebarTop({
   vault,
   vaults,
   user,
+  spaces = null,
   onSwitchVault,
   onSignOut,
   onNewNote,
@@ -276,6 +367,7 @@ export function SidebarTop({
   vault: WebVault;
   vaults: readonly WebVault[];
   user: { name: string; email: string };
+  spaces?: SwitcherSpaces | null;
   onSwitchVault: (vault: WebVault) => void;
   onSignOut: () => void;
   onNewNote: () => void;
@@ -284,31 +376,81 @@ export function SidebarTop({
   /** Phone width: the sidebar is a sheet, and this closes it. */
   onCloseSheet: () => void;
 }) {
-  const items: (MenuItem | "separator")[] = [
-    ...vaults.map((v) => ({
-      key: `vault:${v.id}`,
-      label: v.name,
-      checked: v.id === vault.id,
-      onSelect: () => {
-        if (v.id !== vault.id) onSwitchVault(v);
-      },
-    })),
-    "separator",
-    { key: "sign-out", label: "Sign out", onSelect: onSignOut },
-  ];
+  const [expanded, setExpanded] = useState(false);
+  const current = spaces?.current ?? null;
+  const cards = spaces ? menuSpaces(spaces.all, spaces.current.key, expanded) : null;
+  const otherVaults = vaults.filter((v) => v.id !== vault.id);
+  const items: MenuEntry[] = cards
+    ? [
+        { key: "spaces-label", note: "Your spaces", className: "web-menu-group" },
+        ...cards.shown.map(
+          (sp): MenuItem => ({
+            key: `space:${sp.key}`,
+            label: sp.name,
+            checked: sp.key === current!.key,
+            card: { mono: <SpaceMono space={sp} />, sub: sp.sub, count: sp.count === null ? null : cardCount(sp.count) },
+            onSelect: () => {
+              if (sp.key !== current!.key) spaces!.onPick(sp);
+            },
+          }),
+        ),
+        ...(cards.more > 0
+          ? [{ key: "spaces-more", label: moreLabel(cards.more), keepOpen: true, onSelect: () => setExpanded(true) }]
+          : []),
+        spaces!.onAddSpace
+          ? { key: "spaces-add", label: "Add a shared space…", hint: "Groups", onSelect: spaces!.onAddSpace }
+          : { key: "spaces-hint", note: "Only admins add shared spaces. Ask an admin.", className: "web-menu-hint-line" },
+        ...(otherVaults.length > 0
+          ? [
+              "separator" as const,
+              { key: "vaults-label", note: "Other vaults", className: "web-menu-group" },
+              ...otherVaults.map((v) => ({ key: `vault:${v.id}`, label: v.name, onSelect: () => onSwitchVault(v) })),
+            ]
+          : []),
+        "separator",
+        { key: "sign-out", label: "Sign out", onSelect: onSignOut },
+      ]
+    : [
+        ...vaults.map((v) => ({
+          key: `vault:${v.id}`,
+          label: v.name,
+          checked: v.id === vault.id,
+          onSelect: () => {
+            if (v.id !== vault.id) onSwitchVault(v);
+          },
+        })),
+        "separator",
+        { key: "sign-out", label: "Sign out", onSelect: onSignOut },
+      ];
+  const name = current ? current.name : vault.name;
   return (
     <div className="web-side-top">
       <div className="web-side-switch-row">
         <MenuButton
-          label={`Vault: ${vault.name}. Switch vault or sign out`}
-          className="web-vault-switch"
+          label={
+            current
+              ? `Space: ${name}. Switch space or sign out`
+              : `Vault: ${vault.name}. Switch vault or sign out`
+          }
+          className={`web-vault-switch${current ? " has-sub" : ""}`}
           align="start"
+          menuClassName={current ? "web-space-menu" : ""}
+          onClosed={() => setExpanded(false)}
           content={
             <>
-              <span className="web-vault-mono" aria-hidden="true">
-                {vaultMonogram(vault.name)}
+              {current ? (
+                <span className="web-vault-mono is-space" aria-hidden="true">
+                  <SpaceMono space={current} />
+                </span>
+              ) : (
+                <span className="web-vault-mono" aria-hidden="true">
+                  {vaultMonogram(vault.name)}
+                </span>
+              )}
+              <span className="web-vault-text">
+                <span className="web-vault-label">{name}</span>
+                {current && <span className="web-vault-sub">{switcherSub(current, vault.name)}</span>}
               </span>
-              <span className="web-vault-label">{vault.name}</span>
               <span className="web-vault-caret">{ICON.caret}</span>
             </>
           }
@@ -369,7 +511,7 @@ export function NoteTopBar({
   /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
   page?: { label: string; icon: ReactNode } | null;
   onOpenSidebar: () => void;
-  menuItems: readonly (MenuItem | "separator")[];
+  menuItems: readonly MenuEntry[];
   /** The star right after the path (a sidebar pin). */
   star?: { on: boolean; busy: boolean; onToggle: () => void } | null;
   /** The "who can see this" avatars and share button, before the ⋯ menu. */

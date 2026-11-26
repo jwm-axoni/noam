@@ -26,17 +26,18 @@ export function vaultMonogram(name: string): string {
  * `Untitled 2.md`, … Case-insensitive, like the server's unique index on
  * `lower(rel_path)`.
  */
-export function untitledPath(existing: readonly string[]): string {
+export function untitledPath(existing: readonly string[], folder = ""): string {
   const taken = new Set(existing.map((p) => p.toLowerCase()));
-  if (!taken.has("untitled.md")) return "Untitled.md";
+  const prefix = folder ? `${folder}/` : "";
+  if (!taken.has(`${prefix}untitled.md`.toLowerCase())) return `${prefix}Untitled.md`;
   for (let i = 2; ; i++) {
-    const candidate = `Untitled ${i}.md`;
+    const candidate = `${prefix}Untitled ${i}.md`;
     if (!taken.has(candidate.toLowerCase())) return candidate;
   }
 }
 
 /**
- * Create a new, empty note at the vault root under a free `Untitled` name.
+ * Create a new, empty note (at the vault root, or in `folder`) under a free `Untitled` name.
  * `POST /api/notes` deliberately ADOPTS a live note already at the path (it
  * returns that note's id), so a name another client took after this tab
  * loaded its tree would hand back someone else's note. We send our own doc id
@@ -48,10 +49,12 @@ export async function createUntitledNote(
   existing: readonly string[],
   newId: () => string,
   attempts = 5,
+  /** The folder it goes in (the picked space's); the vault root when empty. */
+  folder = "",
 ): Promise<string> {
   const taken = [...existing];
   for (let i = 0; i < attempts; i++) {
-    const relPath = untitledPath(taken);
+    const relPath = untitledPath(taken, folder);
     const docId = newId();
     const created = await create(relPath, docId);
     const returned = created.docId ?? created.doc_id ?? created.id;

@@ -5,7 +5,7 @@ import { frontmatterEntries } from "../../knowledge/markdown.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
-import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
+import { listReadableDocsInVault, listVisibleFolders } from "../../permissions/vault-docs.js";
 import { EXCERPT_CONCURRENCY, excerptOf, mapLimit } from "../../portal/excerpt.js";
 import { getSession } from "../session.js";
 import {
@@ -19,11 +19,15 @@ import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
 /**
  * Read endpoints behind the web client's sidebar (layout A):
  *
- *   GET /api/vaults/:vaultId/types        vault member: frontmatter `type` values + note counts
+ *   GET /api/vaults/:vaultId/types        vault member: frontmatter `type` values + note counts;
+ *                                         ?folderId=&teamGroupId= scope it to one space
  *   GET /api/vaults/:vaultId/notes-list   vault member: ?type=&folderId=&teamGroupId=
  *                                         &sort=updated|title&cursor=&limit= (default 50, max 200)
  *   GET /api/orgs/:orgId/teams            org member: groups/departments that reach
- *                                         something the caller can read
+ *                                         something the caller can read; the caller's
+ *                                         OWN teams also carry `memberCount` and the
+ *                                         visible `folders` their grants sit on (the
+ *                                         web's team spaces)
  *
  * All three resolve the caller's readable set FIRST (`listReadableDocsInVault`,
  * once per vault per request) and compute every row, count and name only over
@@ -346,6 +350,106 @@ interface PageRow {
   total: number;
 }
 
+/**
+ * The notes among `ids` inside one space: a folder's subtree (`folderId`) and/or
+ * what one group's grants reach (`teamGroupId`). Both narrow, never widen; the
+ * one place `/types` and `/notes-list` scope by, so a space's type counts and
+ * its lists cannot disagree.
+ */
+async function narrowToScope(
+  vaultId: string,
+  orgId: string,
+  ids: string[],
+  folderId: string | undefined,
+  teamGroupId: string | undefined,
+  db: Queryable = pool,
+): Promise<string[]> {
+  let out = ids;
+  if (folderId && out.length > 0) {
+    const { rows } = await db.query<{ id: string }>(
+      `WITH RECURSIVE sub AS (
+         SELECT id FROM folders WHERE id = $2 AND vault_id = $1
+         UNION
+         SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
+       )
+       SELECT n.id FROM notes n
+        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($3::text[])
+          AND n.folder_id IN (SELECT id FROM sub)`,
+      [vaultId, folderId, out],
+    );
+    out = rows.map((r) => r.id);
+  }
+  if (teamGroupId && out.length > 0) {
+    out = await docsReachedByGroup(orgId, teamGroupId, out, db);
+  }
+  return out;
+}
+
+/**
+ * Per group the caller is IN, its member count and the folders its view/edit
+ * grants sit on (in any vault of the org, live). A team space is drawn from
+ * these: its size on the switcher card and its folders as the space's tree.
+ * Only the caller's own groups, and only a count — never who is in them.
+ */
+async function ownTeamDetails(
+  orgId: string,
+  userId: string,
+  groupIds: string[],
+  db: Queryable = pool,
+): Promise<Map<string, OwnTeam>> {
+  const out = new Map<string, OwnTeam>();
+  if (groupIds.length === 0) return out;
+  const { rows: counts } = await db.query<{ gid: string; n: number }>(
+    `SELECT gm.group_id AS gid, count(*)::int AS n
+       FROM group_members gm
+       JOIN member m ON m."organizationId" = $1 AND m."userId" = gm.user_id
+      WHERE gm.group_id = ANY($2::text[])
+        AND EXISTS (SELECT 1 FROM group_members me WHERE me.group_id = gm.group_id AND me.user_id = $3)
+      GROUP BY gm.group_id`,
+    [orgId, groupIds, userId],
+  );
+  for (const r of counts) out.set(r.gid, { memberCount: r.n, folders: [] });
+  const { rows: folders } = await db.query<{ gid: string; id: string; vault_id: string; permission: string }>(
+    `SELECT s.principal_id AS gid, f.id, f.vault_id, s.permission
+       FROM shares s
+       JOIN folders f ON f.id = s.resource_id
+       JOIN vaults v ON v.id = f.vault_id AND v.organization_id = $1
+      WHERE s.org_id = $1 AND s.principal_type = 'group' AND s.resource_type = 'folder'
+        AND s.permission IN ('view', 'edit') AND s.principal_id = ANY($2::text[])
+      ORDER BY lower(f.path), f.id`,
+    [orgId, [...out.keys()]],
+  );
+  for (const f of folders) out.get(f.gid)?.folders.push({ id: f.id, vaultId: f.vault_id, view: f.permission === "view" });
+  return out;
+}
+
+type OwnTeam = { memberCount: number; folders: Array<{ id: string; vaultId: string; view: boolean }> };
+
+/**
+ * The caller's own live groups of the org that hold a view/edit FOLDER grant
+ * but reach no readable note yet (a team space an admin just set up over an
+ * empty folder). `teamCounts` leaves them out, and without them the team has
+ * no card in the switcher until someone writes its first note.
+ */
+async function ownEmptyTeams(
+  orgId: string,
+  userId: string,
+  exclude: string[],
+  db: Queryable = pool,
+): Promise<Array<{ id: string; name: string; kind: string }>> {
+  const { rows } = await db.query<{ id: string; name: string; kind: string }>(
+    `SELECT DISTINCT gr.id, gr.name, gr.kind
+       FROM groups gr
+       JOIN group_members me ON me.group_id = gr.id AND me.user_id = $2
+       JOIN shares s ON s.org_id = $1 AND s.principal_type = 'group' AND s.principal_id = gr.id
+                    AND s.resource_type = 'folder' AND s.permission IN ('view', 'edit')
+      WHERE gr.org_id = $1 AND gr.deleted_at IS NULL AND NOT (gr.id = ANY($3::text[]))
+      ORDER BY gr.name, gr.id`,
+    [orgId, userId, exclude],
+  );
+  return rows;
+}
+
 export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
   const routes = new Hono();
 
@@ -353,8 +457,18 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
   routes.get("/vaults/:vaultId/types", async (c) => {
     const g = await vaultGate(c);
     if (!g.ok) return g.res;
+    // Optional space scope, the same narrowing `/notes-list` applies.
+    const folderId = optionalParam(c, "folderId");
+    const teamGroupId = optionalParam(c, "teamGroupId");
+    for (const [name, v] of [["folderId", folderId], ["teamGroupId", teamGroupId]] as const) {
+      if (v === null) return badRequest(c, "invalid_param", `${name} is too long or contains a NUL character`);
+    }
+    const ids =
+      folderId || teamGroupId
+        ? await narrowToScope(g.vaultId, await vaultOrgId(g.vaultId), g.readable, folderId ?? undefined, teamGroupId ?? undefined)
+        : g.readable;
     const counts = new Map<string, number>();
-    await scanHeads(g.readable, "type", (_id, head) => {
+    await scanHeads(ids, "type", (_id, head) => {
       for (const value of typesOf(head) ?? []) counts.set(value, (counts.get(value) ?? 0) + 1);
     }, g.vaultId);
     const types = [...counts]
@@ -404,24 +518,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
 
     const orgId = await vaultOrgId(g.vaultId);
     // Narrow the readable set, never widen it: every filter intersects.
-    let ids = g.readable;
-    if (folderId && ids.length > 0) {
-      const { rows } = await pool.query<{ id: string }>(
-        `WITH RECURSIVE sub AS (
-           SELECT id FROM folders WHERE id = $2 AND vault_id = $1
-           UNION
-           SELECT f.id FROM folders f JOIN sub ON f.parent_id = sub.id
-         )
-         SELECT n.id FROM notes n
-          WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($3::text[])
-            AND n.folder_id IN (SELECT id FROM sub)`,
-        [g.vaultId, folderId, ids],
-      );
-      ids = rows.map((r) => r.id);
-    }
-    if (teamGroupId && ids.length > 0) {
-      ids = await docsReachedByGroup(orgId, teamGroupId, ids);
-    }
+    let ids = await narrowToScope(g.vaultId, orgId, g.readable, folderId ?? undefined, teamGroupId ?? undefined);
     if (ids.length > 0) {
       if (type) {
         const keep: string[] = [];
@@ -560,16 +657,50 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
 
     // Names, kinds, counts and the CALLER's membership only; never a member list.
     const rows = await teamCounts(orgId, session.userId, readable);
-    return c.json({
-      teams: rows.map((g) => ({
+    // The caller's own teams whose folders hold nothing readable yet still get a space.
+    const empty = await ownEmptyTeams(orgId, session.userId, rows.map((g) => g.id));
+    // A team space (the switcher) needs its size and its folders, for the caller's own teams only.
+    const own = await ownTeamDetails(orgId, session.userId, [
+      ...rows.filter((g) => g.is_member).map((g) => g.id),
+      ...empty.map((g) => g.id),
+    ]);
+    const visible = new Set<string>();
+    if (own.size > 0) {
+      for (const v of vaults) for (const f of await listVisibleFolders(session.userId, v.id)) visible.add(f.id);
+    }
+    const details = (mine: OwnTeam) => ({
+      memberCount: mine.memberCount,
+      folders: mine.folders.filter((f) => visible.has(f.id)).map(({ id, vaultId }) => ({ id, vaultId })),
+    });
+    const teams = rows.map((g) => {
+      const mine = g.is_member ? own.get(g.id) : undefined;
+      return {
         groupId: g.id,
         name: g.name,
         kind: g.kind,
         noteCount: g.note_count,
         ...(g.all_view ? { locked: true } : {}),
         isMember: g.is_member,
-      })),
+        ...(mine ? details(mine) : {}),
+      };
     });
+    // An empty team is listed only when the caller can see one of its folders (its space).
+    for (const g of empty) {
+      const mine = own.get(g.id);
+      const seen = mine?.folders.filter((f) => visible.has(f.id)) ?? [];
+      if (!mine || seen.length === 0) continue;
+      teams.push({
+        groupId: g.id,
+        name: g.name,
+        kind: g.kind,
+        noteCount: 0,
+        ...(seen.every((f) => f.view) ? { locked: true } : {}),
+        isMember: true,
+        ...details(mine),
+      });
+    }
+    if (teams.length > rows.length) teams.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()) || (a.groupId < b.groupId ? -1 : 1));
+    return c.json({ teams });
   });
 
   return routes;

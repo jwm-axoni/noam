@@ -428,7 +428,7 @@ note inside it (a PATCH to a top-level folder; never another `My notes - …`). 
 Better Auth `change-password` and keeps other sessions. Every decision is in the pure
 `mySettingsModel.ts`. Browser proof: `scripts/web-e2e-settings.mjs` (review seed).
 **The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note) replaces the old
-bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Teams, Factories, Agents, Sources,
+bare tree. `WebSidebar.tsx` draws Inbox and All notes as rows, then Factories, Agents, Sources,
 Types and Folders as groups that start collapsed and remember a click per device
 (`noam.web.sidebar.collapsed`). Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
 Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
@@ -442,7 +442,16 @@ below 700 px the list takes the screen only right after it is chosen (`list-up`)
 whatever opens next. Picking a list from the Inbox or Settings goes to Home, where the column shows.
 Every browser run checks the layout before each screenshot (`scripts/web-e2e-layout.mjs`: a select's
 chevron needs 24 px of room, no cut-off control text, nothing past the right edge). Features decide what shows, never what
-opens. Every decision is in the pure `sidebarModel.ts`. Browser proof: `scripts/web-e2e-sidebar.mjs`
+opens. Every decision is in the pure `sidebarModel.ts`. **Spaces** (picked B1 cards + A2 scoping, mockups +
+parity list in `docs/design/spaces/`): the top switcher (`WebChrome.tsx SidebarTop`) lists the person's
+spaces as cards, three then "Show N more teams". There are exactly three kinds: the company (the vault),
+each team the person is IN whose `/teams` row names folders in this vault (`memberCount`, `folders`, own
+teams only), and My notes. The pick is remembered per vault (`noam.web.space.<vaultId>`); a team or My
+notes scopes the sidebar to Home, Inbox, All notes, Types and Folders (`notes-list` and `/types` take
+`teamGroupId`/`folderId`, the inbox feed is filtered to the space's paths, the tree to its folders) and
+New note lands in its first folder; the company space drops the Teams section. Every row's count is a
+pill. Every decision is in the pure `spacesModel.ts`. Browser proof: `scripts/web-e2e-spaces.mjs` (demo
+seed). Browser proof for the sections: `scripts/web-e2e-sidebar.mjs`
 (review seed + server `scripts/web-e2e-sidebar-seed.ts`: types, a group, a department, two factories,
 and a generated `HR/_Index.md`). The folder tree asks `GET /api/notes?flags=hidden`; rows flagged `hidden` (index pages and
 folder companions, by `noam_kind`, never by filename) stay in the tree data so links and URLs still
@@ -691,7 +700,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
 - `http/routes/sidebar-lists.ts` — the web sidebar's lists, each over `listReadableDocsInVault` FIRST
   (so personal spaces, item-Private and deleted notes never surface): `GET /api/vaults/:vaultId/types`
   (member; frontmatter `type` values read like `/properties/:key/values`, `{ types: [{ value, count }] }`
-  by count then value), `GET /api/vaults/:vaultId/notes-list?type=&folderId=&teamGroupId=&sort=updated|title
+  by count then value; optional `folderId`/`teamGroupId` narrow it exactly like `/notes-list`), `GET /api/vaults/:vaultId/notes-list?type=&folderId=&teamGroupId=&sort=updated|title
   &cursor=&limit=` (member; default 50, max 200; folder = subtree; keyset cursor validated like the feed's,
   400 `invalid_cursor` — `sort=title` keys on `left(title, 512)` + id in ORDER BY, keyset and cursor
   alike, so a long title cannot outgrow the decoder; a NUL byte in a param is 400 `invalid_param`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
@@ -699,7 +708,9 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `note_knowledge_state.source_revision` like the sweep, `team` = the group whose grant reaches the note
   most closely) and `GET /api/orgs/:orgId/teams` (member, 403 otherwise; `{ teams: [{ groupId, name, kind,
   noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,
-  `locked` when every such grant is `view`, never a member list; counted per group in SQL).
+  `locked` when every such grant is `view`, never a member list; counted per group in SQL; the caller's OWN
+  teams also carry `memberCount` and `folders: [{ id, vaultId }]`, the folders it holds view/edit on that
+  the caller can see, which is what a team space is made of; an own team whose visible folders hold no readable note yet is listed too, `noteCount: 0`, so its space exists before its first note).
   `notes-list?properties=1` (only `1`/`0`, else 400 `invalid_param`) adds per row `properties` (flat
   frontmatter from a 32 KB index prefix, `PROPERTIES_SOURCE_CHARS`, `noam_*` dropped, capped; `null` when
   the text never reached the server), `canEdit` (`effectivePermission === "edit"`) and `approvedAt` (only while the live text is the
@@ -1478,6 +1489,12 @@ agent presence UI is picked) ·
 ## Conventions & gotchas
 
 - **`doc_id` is identity.** Never resolve or store a note by path across layers.
+- **Top-level folders are admin-only** (the spaces rule: company, team and personal are the only
+  spaces, and only owners/admins add a shared one). `POST /api/folders` at the root and a `PATCH` that
+  moves a folder to the root answer 403 `root_folder_admin_only` to a member (after the write gate and
+  the frozen root; adopting an existing root folder still works), and MCP `create_folder`/`move_folder`
+  at the root refuse the same way. Members create folders inside any folder they can edit; My notes is
+  made by the server. The desktop toasts the refusal once per path, like `root_frozen`.
 - **`rel_path` and `folder_id` must agree.** A note/file/folder's location is stored twice; the server
   derives or validates the parent from the path on every create and move
   (`registry/tree-ops.ts` `resolveParentFolder` / `planNoteMove` / `planFolderMove`; mismatch → 400
