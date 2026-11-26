@@ -95,6 +95,7 @@ Both edit the same saved prefs: a name, a card colour, an accessory and how the 
 | `your-own-page-1280.png` | Your own with a picked page |
 | `helper-page-1280.png` | B: the Your helper page |
 | `accessories-strip.png` | every accessory on the live mascot |
+| `accessories-before-after.png` | each accessory before and after the alignment fix: the headphones sat over the right eye, and the beanie band and the bow touched the eyes; now every one clears both eyes in every pose |
 | `colours-strip.png` | every colour on the live mascot |
 | `swatches-all-presets.png` | every colour on every theme preset, light and dark |
 | `dark-window-1280.png` | the window in dark mode |

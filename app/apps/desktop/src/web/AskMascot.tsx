@@ -54,17 +54,17 @@ export function MascotAccessory({ id }: { id: HelperAccessory }) {
     case "beanie":
       return (
         <g data-accessory-part="beanie">
-          <path d="M24 9.5Q36-3 48 9.5Z" style={{ ...INK, fill: "#e2574c" }} />
-          <rect x="23" y="7.6" width="26" height="3.6" rx="1.6" style={{ ...INK, fill: "#f2f0ea" }} />
-          <circle cx="36" cy="0.8" r="2.4" style={{ ...INK, fill: "#f2f0ea" }} />
+          <path d="M24 7.5Q36-5 48 7.5Z" style={{ ...INK, fill: "#e2574c" }} />
+          <rect x="23" y="5.8" width="26" height="3.4" rx="1.6" style={{ ...INK, fill: "#f2f0ea" }} />
+          <circle cx="36" cy="-1.2" r="2.4" style={{ ...INK, fill: "#f2f0ea" }} />
         </g>
       );
     case "headphones":
       return (
         <g data-accessory-part="headphones">
-          <path d="M24 13Q24 0 36 0Q48 0 48 13" style={inkLine(2)} />
-          <rect x="21.5" y="10" width="4.6" height="7" rx="2" style={{ ...INK, fill: "#4f8fd6" }} />
-          <rect x="46" y="10" width="4.6" height="7" rx="2" style={{ ...INK, fill: "#4f8fd6" }} />
+          <path d="M21 12.5Q21 0 36 0Q51 0 51 12.5" style={inkLine(2)} />
+          <rect x="18.8" y="10" width="4.4" height="7.5" rx="2" style={{ ...INK, fill: "#4f8fd6" }} />
+          <rect x="48.8" y="10" width="4.4" height="7.5" rx="2" style={{ ...INK, fill: "#4f8fd6" }} />
         </g>
       );
     case "glasses":
@@ -101,8 +101,8 @@ export function MascotAccessory({ id }: { id: HelperAccessory }) {
     case "bow":
       return (
         <g data-accessory-part="bow">
-          <path d="M44 7.5L39.5 4.2L39.5 10.8ZM44 7.5L48.5 4.2L48.5 10.8Z" style={{ ...INK, fill: "#ec7fb0" }} />
-          <circle cx="44" cy="7.5" r="1.4" style={{ ...INK, fill: "#d9558f" }} />
+          <path d="M46 6L41.5 3L41.5 9ZM46 6L50.5 3L50.5 9Z" style={{ ...INK, fill: "#ec7fb0" }} />
+          <circle cx="46" cy="6" r="1.4" style={{ ...INK, fill: "#d9558f" }} />
         </g>
       );
     default:
