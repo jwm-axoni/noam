@@ -15,6 +15,8 @@ import {
   moveFolderTool,
   moveNoteTool,
   readApprovedNote,
+  listKnowledgeBase,
+  submitForReview,
   readNote,
   queryKnowledgeTool,
   searchNotes,
@@ -291,7 +293,7 @@ export const TOOLS: McpTool[] = [
   {
     name: "read_approved_note",
     description:
-      "Read a note's APPROVED text: the exact content a vault owner/admin approved, with its `revision`, when and by whom, plus `liveRevision` and `liveChanged` (the live note has been edited since). Returns status \"none\" with no content when the note has never been approved; it never falls back to the live text (use read_note for that).",
+      "Read a note's APPROVED text: the exact content a vault owner/admin or reviewer approved, with its `revision`, when and by whom, plus `liveRevision` and `liveChanged` (the live note has been edited since). Returns status \"none\" with no content when the note has never been approved; it never falls back to the live text (use read_note for that). This is how a knowledge base page is read by anyone who reads it as published (see list_knowledge_base): they get the verified text and no draft details.",
     inputSchema: {
       type: "object",
       properties: { docId: S("Note docId from list_notes, search_notes or query_knowledge") },
@@ -300,6 +302,34 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { readOnlyHint: true },
     handler: (ctx, a) => readApprovedNote(ctx, reqStr(a, "docId")),
+  },
+  {
+    name: "list_knowledge_base",
+    description:
+      "List the knowledge base pages of a vault (each space's trusted area) and how you read each one. `access: \"published\"` pages are read as their verified text with read_approved_note; `access: \"live\"` pages are drafts you work on with read_note and the edit tools. `status` is draft, in_review or verified. A page nobody has verified yet is not listed for published-only readers, and agents always read published.",
+    inputSchema: {
+      type: "object",
+      properties: { vaultId: S("Vault (note collection) id from list_vaults") },
+      required: ["vaultId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listKnowledgeBase(ctx, reqStr(a, "vaultId")),
+  },
+  {
+    name: "submit_for_review",
+    description:
+      "Submit a knowledge base draft for review (Draft -> In review), exactly like the web's Submit for review. Needs edit access to the draft. Readers keep seeing the published version until a reviewer, a person, verifies it: there is no tool to verify or publish.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId of a knowledge base page"),
+        message: S("Optional note for the reviewer (at most 1000 characters)"),
+      },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) => submitForReview(ctx, reqStr(a, "docId"), optStr(a, "message") ?? null),
   },
   {
     name: "search_notes",

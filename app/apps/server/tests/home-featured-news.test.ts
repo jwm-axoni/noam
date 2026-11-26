@@ -314,8 +314,17 @@ describe("Home writes after review", () => {
       if (res.isError) refused = res;
     }
     expect(refused?.text).toContain("home_too_large");
-    // A full Home can still be trimmed over MCP.
+    // A Home already past the line (filled by the panel) can still be trimmed over MCP,
+    // but not grown.
+    // Fill it through the panel to between the MCP line and the PUT limit.
+    const news: any[] = Array.from({ length: 31 }, (_, i) => ({ id: null, title: `Panel ${i}`, body: "\u00e9".repeat(1000), groupId: null, target: null }));
+    const put = () => ({ banner: null, linkGroups: [], featured: [], news });
+    while (Buffer.byteLength(JSON.stringify(put())) > 64_500) news[0].body = news[0].body.slice(0, -10);
+    const filled = await req(f.admin, "PUT", `/orgs/${f.org}/home`, put());
+    expect(filled.status, JSON.stringify(filled.body)).toBe(200);
+    expect((await call(token, "post_news", { title: "One more" })).text).toContain("home_too_large");
     const first = (await call(token, "read_home")).data.news[0].id;
+    expect((await call(token, "edit_news", { id: first, title: "Panel X" })).isError).toBe(false);
     expect((await call(token, "edit_news", { id: first, body: "short" })).isError).toBe(false);
     expect((await call(token, "remove_news", { id: first })).isError).toBe(false);
     const got = await req(f.admin, "GET", `/orgs/${f.org}/home`);

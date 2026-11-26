@@ -13,6 +13,8 @@ import { orgRole } from "../permissions/lookup.js";
 import type { Permission } from "../permissions/resolver.js";
 import {
   mcpDocPermission,
+  mcpPublishedPermission,
+  mcpPublishedReadableDocsInVault,
   mcpFolderScope,
   mcpReadableDocsInVault,
   mcpScopeIsVaultWide,
@@ -46,6 +48,8 @@ import {
   type KnowledgeQuery,
 } from "../knowledge/query.js";
 import { currentApproval, currentApprovalRevision } from "../approvals/store.js";
+import { listKnowledgeBases, publishedRelPath } from "../knowledge/base.js";
+import { reviewAction } from "../knowledge/review.js";
 import { aiGovernance, hiddenStaleDocs } from "../governance/ai.js";
 import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
@@ -861,7 +865,13 @@ export async function readNote(ctx: McpContext, docId: string) {
 export async function readApprovedNote(ctx: McpContext, docId: string) {
   const note = await locateNote(ctx.auth, docId);
   const perm = await mcpDocPermission(ctx.auth, docId);
-  if (perm === "none") {
+  // A knowledge base page is readable here as PUBLISHED text by anyone whose
+  // grants reach it, even though its live draft is capped away from them
+  // (`knowledge/base.ts`). One that was never published does not exist for
+  // them, so it answers exactly like no access, never `status: "none"`.
+  const publishedOnly =
+    perm === "none" && (await mcpPublishedPermission(ctx.auth, docId)) !== "none" && (await currentApprovalRevision(docId)) !== null;
+  if (perm === "none" && !publishedOnly) {
     throw new McpToolError("You do not have access to this note", { code: "forbidden" });
   }
   await egressGate(() => mcpReadEgress(ctx.auth, [docId], "read_approved_note"));
@@ -871,25 +881,37 @@ export async function readApprovedNote(ctx: McpContext, docId: string) {
   if (gov?.mode === "hidden" && gov.isStale(docId)) {
     throw new McpToolError(
       "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
-      { code: "forbidden", data: { code: "stale_hidden", freshness: gov.freshness(docId) } },
+      // A published-only caller gets no freshness: its reasons (approval
+      // drift, edits since review) would describe the draft they cannot read.
+      { code: "forbidden", data: publishedOnly ? { code: "stale_hidden" } : { code: "stale_hidden", freshness: gov.freshness(docId) } },
     );
   }
   const liveRevision = revisionOf(await ctx.docWriter.readContent(note.vault_id, docId));
   const approval = await currentApproval(docId);
+  // A published-only reader gets the name the page had when it was verified.
+  const shownPath = publishedOnly && approval ? publishedRelPath(note.rel_path, approval.relPath) : note.rel_path;
   const base = {
     docId,
     vaultId: note.vault_id,
-    title: note.title ?? relPathStem(note.rel_path),
-    relPath: note.rel_path,
+    title: publishedOnly ? relPathStem(shownPath) : (note.title ?? relPathStem(note.rel_path)),
+    relPath: shownPath,
   };
-  if (!approval) return { ...base, status: "none" as const, liveRevision };
-  return {
+  if (!approval) {
+    if (publishedOnly) throw new McpToolError("You do not have access to this note", { code: "forbidden" });
+    return { ...base, status: "none" as const, liveRevision };
+  }
+  const published = {
     ...base,
     status: "approved" as const,
     content: approval.content,
     revision: approval.revision,
     approvedAt: approval.approvedAt,
     approvedBy: approval.approvedBy,
+  };
+  // A published-only reader learns nothing about the draft, not even its hash.
+  if (publishedOnly) return { ...published, knowledgeBase: true };
+  return {
+    ...published,
     liveRevision,
     // True when the live note has been edited since this approval.
     liveChanged: liveRevision !== approval.revision,
@@ -1786,4 +1808,130 @@ function returnedDocIds(value: unknown, out: Set<string> = new Set()): string[] 
     }
   }
   return [...out];
+}
+
+/**
+ * `list_knowledge_base`: every knowledge base page of one vault the caller can
+ * reach, and HOW they read it. `access: "live"` pages are drafts this caller
+ * works on (read_note); `access: "published"` pages are read as their verified
+ * text only (read_approved_note), and a page never verified is not listed for
+ * them. Agent and service tokens always get "published": agents read the
+ * knowledge base's verified text, never its drafts.
+ */
+export async function listKnowledgeBase(ctx: McpContext, vaultId: string) {
+  await requireVaultInScope(ctx.auth, vaultId);
+  // Only the knowledge bases whose folder this caller may see, through the
+  // same gates as `list_folders` (an agent token's scopes, a service token's
+  // approved models): folder names and team ids are content too.
+  const visibleFolders = await mcpVisibleFolders(ctx.auth, vaultId);
+  const candidates = (await listKnowledgeBases(ctx.auth.organizationId)).filter(
+    (k) => k.vaultId === vaultId && visibleFolders.has(k.folderId),
+  );
+  const allowedFolders = await mcpFilterFolders(
+    ctx.auth,
+    vaultId,
+    new Set(candidates.map((k) => k.folderId)),
+    "list_knowledge_base",
+  );
+  const kbs = candidates.filter((k) => allowedFolders.has(k.folderId));
+  if (kbs.length === 0) return { knowledgeBases: [], pages: [] };
+  const { rows: folders } = await pool.query<{ id: string; path: string }>(
+    "SELECT id, path FROM folders WHERE id = ANY($1::text[])",
+    [kbs.map((k) => k.folderId)],
+  );
+  const pathOf = new Map(folders.map((f) => [f.id, f.path]));
+  const live = await mcpReadableDocsInVault(ctx.auth, vaultId);
+  const published = await mcpPublishedReadableDocsInVault(ctx.auth, vaultId);
+  const { rows } = await pool.query<{
+    id: string;
+    title: string | null;
+    rel_path: string;
+    kb_folder: string;
+    approval_revision: string | null;
+    approved_at: Date | null;
+    approved_rel_path: string | null;
+    live_revision: string | null;
+    lifecycle: string | null;
+  }>(
+    `WITH RECURSIVE sub AS (
+        SELECT folder_id AS id, folder_id AS kb FROM knowledge_bases WHERE folder_id = ANY($2::text[])
+        UNION ALL
+        SELECT f.id, sub.kb FROM folders f JOIN sub ON f.parent_id = sub.id
+         WHERE NOT EXISTS (SELECT 1 FROM knowledge_bases k WHERE k.folder_id = f.id)
+     )
+     SELECT n.id, n.title, n.rel_path, sub.kb AS kb_folder, ap.revision AS approval_revision, ap.approved_at,
+            ap.rel_path AS approved_rel_path,
+            ks.source_revision AS live_revision, lc.state AS lifecycle
+       FROM notes n JOIN sub ON sub.id = n.folder_id
+       LEFT JOIN note_knowledge_state ks ON ks.doc_id = n.id
+       LEFT JOIN note_lifecycle lc ON lc.doc_id = n.id
+       LEFT JOIN LATERAL (
+         SELECT a.revision, a.approved_at, a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+       ) ap ON true
+      WHERE n.vault_id = $1 AND n.deleted_at IS NULL
+      ORDER BY lower(n.rel_path)`,
+    [vaultId, kbs.map((k) => k.folderId)],
+  );
+  const pages: Array<{
+    docId: string;
+    title: string;
+    relPath: string;
+    knowledgeBaseFolderId: string;
+    access: "live" | "published";
+    status: "draft" | "in_review" | "verified";
+    publishedAt: string | null;
+  }> = [];
+  for (const r of rows) {
+    const publishedAt = r.approved_at ? new Date(r.approved_at).toISOString() : null;
+    const base = { docId: r.id, title: r.title ?? relPathStem(r.rel_path), relPath: r.rel_path, knowledgeBaseFolderId: r.kb_folder };
+    if (live.has(r.id)) {
+      const status =
+        r.lifecycle === "in_review"
+          ? ("in_review" as const)
+          : r.approval_revision !== null && r.approval_revision === r.live_revision
+            ? ("verified" as const)
+            : ("draft" as const);
+      pages.push({ ...base, access: "live", status, publishedAt });
+    } else if (published.has(r.id) && r.approval_revision !== null) {
+      // The name it had when it was verified, never a rename made since.
+      const shown = publishedRelPath(r.rel_path, r.approved_rel_path);
+      pages.push({ ...base, title: relPathStem(shown), relPath: shown, access: "published", status: "verified", publishedAt });
+    }
+  }
+  const allowed = await mcpFilterReadable(ctx.auth, vaultId, new Set(pages.map((p) => p.docId)), "list_knowledge_base");
+  const listed = pages.filter((p) => allowed.has(p.docId));
+  await mcpRecordListed(ctx.auth, listed.map((p) => p.docId), "list_knowledge_base");
+  await mcpRecordReturnedFolders(ctx.auth, vaultId, kbs.map((k) => k.folderId), "list_knowledge_base");
+  return {
+    knowledgeBases: kbs.map((k) => ({ folderId: k.folderId, groupId: k.groupId, path: pathOf.get(k.folderId) ?? null })),
+    pages: listed,
+  };
+}
+
+/**
+ * `submit_for_review`: move a knowledge base draft to In review, exactly like
+ * the web's "Submit for review" (`knowledge/review.ts`). Needs live edit access,
+ * so agent and service tokens (which never get a knowledge base draft) are
+ * refused. There is no tool to verify: a person does that.
+ */
+export async function submitForReview(ctx: McpContext, docId: string, message: string | null) {
+  const note = await locateNote(ctx.auth, docId);
+  const permission = await mcpDocPermission(ctx.auth, docId);
+  if (permission === "none") throw new McpToolError("You do not have access to this note", { code: "forbidden" });
+  await egressGate(() => mcpWriteCheck(ctx.auth, note.folder_id, [docId], "submit_for_review"));
+  const result = await reviewAction({
+    userId: ctx.auth.userId,
+    docId,
+    action: "submit",
+    message,
+    permission,
+    docWriter: ctx.docWriter,
+  });
+  if (!result.ok) {
+    throw new McpToolError(`${result.code}: ${result.error}`, {
+      code: result.status === 404 ? "not_found" : result.status === 403 ? "forbidden" : "invalid",
+      data: { code: result.code },
+    });
+  }
+  return { docId, state: result.state, revision: result.revision };
 }

@@ -1025,7 +1025,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (32; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (34; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1526,6 +1526,49 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `SOURCES_UPLOAD_MAX_MB`, 413 `upload_too_large`), `GET …/:id/runs`. Schedules (`schedule_minutes`
   15–10080, pulling providers only) run from `runSourcesTick` (`SOURCES_POLL_SECONDS`, 0 = off; tick
   advisory lock, 5 runs per tick). Proofs: `tests/sources.test.ts`, `tests/sources-convert.test.ts`.
+- `knowledge/` + `http/routes/knowledge-base.ts` — **knowledge bases** (migration 046; server only, the web
+  knowledge base page is its client). A `knowledge_bases` row marks ONE folder and its subtree as a space's
+  trusted area (`group_id` = the team's space, NULL = the company's; one per space, never nested, never in a
+  personal space). Inside it a page has two readings: LIVE (the draft) for people who write drafts there
+  (`writesKnowledgeBase`: owner/admin or `canEditFolder` on the knowledge base folder, decided per knowledge
+  base, never per page) and for the page's named verifiers; PUBLISHED (its current `note_approvals` row,
+  nothing else) for everyone else whose grants reach it, and a page never approved does not exist for them
+  (product decision, 2026-11-26). The rule is a CAP that only lowers: `resolver.ts effectivePermission` turns such a
+  reader's `view` into `none` (`hasLiveKbAccess`) and `vault-docs.ts listDocsInVault` drops the same notes
+  (`kbReaderOnlyDocs`, same folder check, same `note_freshness.verifiers` rows as `isNamedVerifier`), so
+  sync, search, export, comments, feeds, the Ask and MCP stop serving the draft with no code of their own
+  (pinned point ⇔ set in `tests/knowledge-base.test.ts`). A folder belongs to its CLOSEST knowledge base in
+  both forms: setup refuses nesting, but a folder move can still nest one. Public links are the one surface
+  with a line of their own: `/p/:token` (page and assets) shows a knowledge base page's PUBLISHED text, and a
+  page never verified is a miss, whenever the link was minted. A published-only reader sees the page's NAME as
+  it was approved (`note_approvals.rel_path`, `knowledge/base.ts publishedRelPath`: live folder, approved
+  file name), so a rename after publishing waits for the next verification; MCP `list_knowledge_base` passes
+  knowledge base folders through `list_folders`' gates (`mcpVisibleFolders` + `mcpFilterFolders`). The uncapped forms
+  (`publishedReadPermission`, `listPublishedReadableDocsInVault`, MCP `mcpPublishedPermission`) gate ONLY
+  approved text. Agent and service tokens are capped on every knowledge base note whoever minted them
+  (`mcp-access.ts`): agents read the verified text (`read_approved_note`, which for a published-only caller
+  omits `liveRevision`/`liveChanged` and refuses a never-approved page like no access) and never verify.
+  Routes: `GET /api/orgs/:orgId/knowledge-bases` (`{ folderId, vaultId, groupId, path, writes }`, folders the
+  caller can see), `POST /api/vaults/:vaultId/knowledge-base { groupId? }` (owner/admin, idempotent; "Knowledge
+  base" at the root or inside the team's shallowest granted folder, adopting a folder already there; marking
+  an existing folder closes its pages' sockets and fires `onAclChanged`), `GET …/knowledge-base/:folderId/tree`
+  (folders + pages as this caller reads them; a reader gets only folders leading to a published page),
+  `GET /api/notes/:docId/kb` (access, status draft | in_review | verified, author, published text, and for
+  live readers the review request and `changes`: the published text against the draft word by word, each
+  change credited to the saver of the first `note_versions` row since the approval that carried it, the
+  newest edits to `last_edited_by`, `knowledge/changes.ts`), `POST /api/notes/:docId/kb/review { action:
+  submit | send_back }` (`knowledge/review.ts`, no governance policy needed; "Verify and publish" is the
+  existing approvals POST) and `POST /api/orgs/:orgId/kb-status { docIds }` (≤ 500). The sync-token mint
+  answers a published-only page with 403 `published_only`. MCP: `list_knowledge_base`, `submit_for_review`.
+  Known gaps: readers' search and Ask do not reach published knowledge base pages yet (they are outside the
+  live readable set); moving a note INTO a knowledge base does not close a reader's open socket (it is
+  re-resolved at the next connect, ≤ `SYNC_TOKEN_TTL_SECONDS`), and neither does removing a page's verifier or
+  demoting an admin; the share panel still lists grants, not the published-only reading; draft writers are
+  decided at the knowledge base's own folder, so someone with edit only on a subfolder reads published text
+  (their own new page included); subfolder names still reach readers through the folder listings; marking an
+  existing folder removes its pages from readers' desktop apps (no published-only path there); an attachment
+  embedded only by a published page a reader reads as published is refused to them (`canReadAttachment` reads
+  the live readable set and the live index). Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`.
 - `comments/` + `http/routes/comments.ts` — **inline comments** (migration 044; the web's Comments panel and
   four MCP tools are its clients). `comment_threads` (anchor = `quote` ≤ 1000 chars, NULL for the whole page,
   plus `prefix`/`suffix` ≤ 64 and the web's opaque Yjs relative positions `anchor_rel` ≤ 2048, which the
@@ -1568,7 +1611,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
