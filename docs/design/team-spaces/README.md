@@ -47,3 +47,10 @@ team's Part of or Lead (`PUT /api/orgs/:orgId/groups/:groupId/placement`, MCP
 | Roll-up: rows name their team, "What changed this week" with published / new / draft / edited | Built |
 | Sidebar: Home, Inbox, Knowledge base, then Projects / Meetings / Documents / People under the team name, "Space settings" at the foot | Deferred: the sidebar stays the picked banded sidebar (#129) scoped to the space; the knowledge base row comes from the knowledge base page thread |
 | Phone width | Built: one column, no horizontal scroll |
+
+## Known gaps
+
+- A team home reads at most 5,000 pages, newest change first (`HOME_SCAN_MAX` in
+  `team-spaces.ts`). A team or roll-up with more than that can drop an older project,
+  meeting or knowledge base page from its section, and that section's count. All notes
+  still lists every page. The fix is to count and pick each section on its own query.
