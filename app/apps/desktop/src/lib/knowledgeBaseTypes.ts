@@ -34,7 +34,8 @@ export interface KbSettingsView {
   defaultReviewers: { kind: "leads"; teamName: string; people: { id: string; name: string }[] } | { kind: "admins" };
   directory: {
     people: { id: string; name: string }[];
-    groups: { id: string; name: string; kind: string; memberCount: number }[];
+    /** `memberCount` is null for a group a lead may not count (only their own team's). */
+    groups: { id: string; name: string; kind: string; memberCount: number | null }[];
   };
   pageRules: { count: number; pages: { docId: string; relPath: string }[] };
   manage: "admin" | "lead";

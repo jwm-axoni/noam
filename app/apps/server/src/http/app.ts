@@ -406,6 +406,7 @@ export function createApp(deps: AppDeps): Hono {
       disconnectDoc: deps.disconnectDoc,
       onRegistryChanged: deps.onRegistryChanged,
       onCommentsChanged: deps.onCommentsChanged,
+      onAclChanged: deps.onAclChanged,
       disconnectParticipant: deps.disconnectParticipant,
       onParticipantGone: deps.onParticipantGone,
       audit: deps.mcpAudit ?? createMcpAudit(),

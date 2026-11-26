@@ -1573,7 +1573,11 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   so a capped teammate also stops being a draft writer and reads the published version only. `overdue_mode:
   hide` takes an overdue or stale knowledge base page out of MCP search/query and refuses `read_note`,
   `read_approved_note`, `list_blocks` and comments with `stale_hidden` (`governance/ai.ts kbHiddenOverdue`,
-  `AiGovernance.isHidden`). Known gaps: "Team only" reading and two reviewers to publish are not built
+  `AiGovernance.isHidden`; the web's own search is a person's read and keeps them). A stored reviewer who left
+  the workspace (or a deleted group) is dropped quietly on the next save (`checkKbRefs`), so it never blocks
+  one; only a newly added unknown reviewer is refused. A lead's directory counts the members of their own
+  team only (`memberCount: null` for other groups), and an agent token gets no live `relPath` in `pageRules`.
+  Known gaps: "Team only" reading and two reviewers to publish are not built
   (`readScope` accepts `company` only). Proofs: `tests/knowledge-base-settings.test.ts`.
 - `comments/` + `http/routes/comments.ts` — **inline comments** (migration 044; the web's Comments panel and
   four MCP tools are its clients). `comment_threads` (anchor = `quote` ≤ 1000 chars, NULL for the whole page,

@@ -126,7 +126,7 @@ ruled AS (
               WHEN fr.folder_id IS NOT NULL THEN 'folder'
               ELSE 'vault' END AS rule_source,
          pv.doc_id AS pv_doc, pv.mode AS pv_mode, pv.review_interval_days AS pv_days, pv.verifiers AS pv_verifiers,
-         kt.recheck_days AS kt_days,
+         kt.recheck_days AS kt_days, kt.type_value AS kt_type,
          tr.mode AS tr_mode, tr.review_interval_days AS tr_days, tr.verifiers AS tr_verifiers,
          kr.kb_id, kr.kb_days, kr.kb_verifiers,
          fr.review_interval_days AS fr_days, fr.reviewer_kind AS fr_kind, fr.reviewer_group_id AS fr_group,
@@ -165,9 +165,14 @@ named AS (
          -- means the note's owner and folder/vault rules name a reviewer kind.
          COALESCE(
            NULLIF(r.pv_verifiers, '[]'::jsonb),
-           CASE WHEN r.rule_source = 'knowledge_base_type' THEN NULLIF(r.kb_verifiers, '[]'::jsonb) END,
-           NULLIF(r.tr_verifiers, '[]'::jsonb),
-           CASE WHEN r.kb_id IS NOT NULL THEN NULLIF(r.kb_verifiers, '[]'::jsonb) END
+           -- the knowledge base's rule for its type outranks the workspace's
+           -- type rule here as in the rule itself (also under a page rule
+           -- that names nobody); a team with no leads then means admins
+           CASE WHEN r.kt_type IS NOT NULL THEN NULLIF(r.kb_verifiers, '[]'::jsonb)
+                ELSE COALESCE(
+                       NULLIF(r.tr_verifiers, '[]'::jsonb),
+                       CASE WHEN r.kb_id IS NOT NULL THEN NULLIF(r.kb_verifiers, '[]'::jsonb) END)
+           END
          ) AS named_verifiers
     FROM ruled r
 ),

@@ -22,7 +22,7 @@ knowledge base, signed in as its steward). The screenshots in `built/` come from
 | Re-check pages every: 6 months | Built | Count + days / weeks / months / years, 1 day to 10 years. A bad number says why and blocks Save. |
 | Advanced (closed by default) | Built | Closed summary reads "overdue pages, rules for one page type or one page", since two reviewers are not offered yet. |
 | Reviewers needed to publish | Deferred | Stored by the server (`reviewersRequired`) but not offered until publishing enforces it (follow-up PR, in the approvals route). |
-| When a page is overdue for a re-check | Built | "Show it with an Overdue label" or "Hide it from search, Ask and agents". |
+| When a page is overdue for a re-check | Built | "Show it with an Overdue label" or "Hide it from Ask and agents" (web search is a person's own read and keeps it). |
 | Different rules for a kind of page (Page type · Re-check · To publish · Edit) | Built without "To publish" | Add, edit, remove inline. A page's kind is its `type` property. The "To publish" column comes with two reviewers. |
 | Rules for a single page: "2 pages have their own rule" + View pages | Built | Counts and lists the pages with their own rule that you can open; set from the page's own Verification window. |
 | Save | Built | Explicit Save sends the whole settings; disabled until something changed. Shows "Saved." or the server's refusal, and who last changed them. |

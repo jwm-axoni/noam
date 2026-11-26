@@ -98,6 +98,12 @@ export interface McpContext {
   /** A note's comments changed (src/comments/mcp.ts): open Comments panels re-read. */
   onCommentsChanged?: (vaultId: string, docId: string) => void;
   /**
+   * Who may read what changed (knowledge base settings): open vault channels
+   * re-read their readable set, or a socket that lost the live draft keeps
+   * receiving its updates. `disconnectDoc` only closes the doc's own sockets.
+   */
+  onAclChanged?: (vaultId: string) => void;
+  /**
    * Records one `tools/call` (ADR 0003 item 4): every tool, reads included,
    * with its outcome and result size. Injected by the HTTP route from
    * `src/audit/mcp-audit.ts`; absent only in focused unit tests. The tool

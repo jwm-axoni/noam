@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/http/app.js";
-import { createMcpToken } from "../src/mcp/tokens.js";
+import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
 import { sweepOrg } from "../src/governance/sweep.js";
 import { canEditFolder } from "../src/permissions/http-gates.js";
 import { buildAccessContext, effectivePermission, publishedReadPermission, resolveAccessForUser } from "../src/permissions/resolver.js";
@@ -9,6 +9,7 @@ import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
 import {
+  seedAgentParticipant,
   seedFolder,
   seedGroup,
   seedGroupMember,
@@ -107,7 +108,7 @@ async function setType(docId: string, type: string) {
 describe("knowledge base settings", () => {
   beforeEach(async () => {
     await resetDb();
-    rec.disconnected.length = 0;
+    rec.reset();
   });
   afterAll(async () => {
     await pool.end();
@@ -141,6 +142,14 @@ describe("knowledge base settings", () => {
     const asLead = await req(f.lead, "GET", `/knowledge-bases/${f.kb}/settings`);
     expect(asLead.status).toBe(200);
     expect(asLead.body.manage).toBe("lead");
+    // Who is in a group is an admin's to read: a lead counts their own team only.
+    const other = await seedGroup(f.org, "Legal", "department");
+    const groupsAs = async (u: TestUser) =>
+      (await req(u, "GET", `/knowledge-bases/${f.kb}/settings`)).body.directory.groups as { id: string; memberCount: number | null }[];
+    const leadGroups = await groupsAs(f.lead);
+    expect(leadGroups.find((g) => g.id === f.team)?.memberCount).toBe(2);
+    expect(leadGroups.find((g) => g.id === other)?.memberCount).toBeNull();
+    expect((await groupsAs(f.admin)).find((g) => g.id === other)?.memberCount).toBe(0);
     expect((await req(f.teammate, "GET", `/knowledge-bases/${f.kb}/settings`)).status).toBe(403);
     expect((await req(f.teammate, "PUT", `/knowledge-bases/${f.kb}/settings`, {})).status).toBe(403);
     expect((await req(f.stranger, "GET", `/knowledge-bases/${f.kb}/settings`)).status).toBe(404);
@@ -244,6 +253,20 @@ describe("knowledge base settings", () => {
     expect(await fresh(template)).toMatchObject({ rule_source: "knowledge_base_type", review_interval_days: null, review_due_at: null });
     // Outside the knowledge base the workspace's rule still applies.
     expect(await fresh(elsewhere)).toMatchObject({ rule_source: "type", mode: "recurring", review_interval_days: 365 });
+
+    // A page rule that names nobody takes the knowledge base's reviewers for
+    // its kind of page, never the workspace type rule's named verifiers.
+    await pool.query("UPDATE governance_type_rules SET verifiers = $2 WHERE org_id = $1", [
+      f.org,
+      JSON.stringify([{ kind: "user", id: f.outsider.userId }]),
+    ]);
+    await pool.query(
+      `INSERT INTO page_verification (doc_id, org_id, mode, review_interval_days, verifiers, updated_by)
+       VALUES ($1, $2, 'approval', 30, '[]'::jsonb, $3)`,
+      [policyDoc, f.org, f.admin.userId],
+    );
+    await sweepOrg(f.org);
+    expect(await fresh(policyDoc)).toMatchObject({ rule_source: "page", verifiers: [{ kind: "user", id: f.lead.userId }] });
   });
 
   it("a closer folder rule inside the knowledge base still wins; a page rule beats everything", async () => {
@@ -300,6 +323,8 @@ describe("knowledge base settings", () => {
     // Changing who may edit closes the knowledge base's live sockets.
     expect(rec.disconnected).toContainEqual({ vaultId: f.vault, docId: f.page });
     expect(rec.disconnected).not.toContainEqual({ vaultId: f.vault, docId: f.outside });
+    // …and open vault channels re-read what each person may read.
+    expect(rec.aclBroadcasts).toContain(f.vault);
 
     await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, {
       draftWriters: "reviewers",
@@ -323,6 +348,43 @@ describe("knowledge base settings", () => {
     const f = await fixture();
     await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { recheckDays: 30 });
     expect(rec.disconnected).toEqual([]);
+    // A stored list, sent back in another order, is the same reviewers.
+    const two = [
+      { kind: "user", id: f.lead.userId },
+      { kind: "group", id: f.team },
+    ];
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { reviewers: two });
+    rec.reset();
+    const again = await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { reviewers: [...two].reverse(), recheckDays: 60 });
+    expect(again.status).toBe(200);
+    expect(rec.disconnected).toEqual([]);
+    expect(rec.aclBroadcasts).toEqual([]);
+  });
+
+  it("a reviewer who left never blocks saving; a new unknown one is refused in plain words", async () => {
+    const f = await fixture();
+    const reviewers = [
+      { kind: "user", id: f.outsider.userId },
+      { kind: "user", id: f.lead.userId },
+    ];
+    expect((await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { reviewers })).status).toBe(200);
+    await pool.query(`DELETE FROM member WHERE "userId" = $1`, [f.outsider.userId]);
+    // The web sends the stored list back with the change: it saves, without them.
+    const saved = await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { reviewers, recheckDays: 30 });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect(saved.body.settings.reviewers).toEqual([{ kind: "user", id: f.lead.userId }]);
+    // An agent's update merges the stored list too, and still works.
+    await pool.query(`DELETE FROM member WHERE "userId" = $1`, [f.lead.userId]);
+    const adminToken = (await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "a")).token;
+    const upd = await call(adminToken, "update_knowledge_base_settings", { folderId: f.kb, changes: { recheckDays: 90 } });
+    expect(upd.isError, upd.text).toBe(false);
+    expect(upd.data.settings.reviewers).toBeNull(); // nobody left: back to the default
+    const unknown = await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, {
+      reviewers: [{ kind: "user", id: "nobody-here" }],
+    });
+    expect(unknown.status).toBe(400);
+    expect(unknown.body.error).toBe("One of the reviewers isn't in this workspace");
+    expect(unknown.body.error).not.toMatch(/nobody-here|verifier/i);
   });
 
   it("an overdue page is hidden from AI reads only when the knowledge base says so", async () => {
@@ -378,10 +440,66 @@ describe("knowledge base settings", () => {
     const { rows } = await pool.query("SELECT updated_by FROM knowledge_base_settings WHERE folder_id = $1", [f.kb]);
     expect(rows[0].updated_by).toBe(f.admin.userId);
 
+    // Changing who writes drafts over MCP closes sockets AND refreshes the
+    // vault channels' readable sets, exactly like the HTTP route.
+    rec.reset();
+    const writers = await call(adminToken, "update_knowledge_base_settings", {
+      folderId: f.kb,
+      changes: { draftWriters: "reviewers" },
+    });
+    expect(writers.isError, writers.text).toBe(false);
+    expect(rec.disconnected).toContainEqual({ vaultId: f.vault, docId: f.page });
+    expect(rec.aclBroadcasts).toContain(f.vault);
+
+    // An agent token reads published text only in a knowledge base, so it
+    // gets no live path for the pages with a rule of their own.
+    await pool.query(
+      `INSERT INTO page_verification (doc_id, org_id, mode, review_interval_days, verifiers, updated_by)
+       VALUES ($1, $2, 'approval', 30, '[]'::jsonb, $3)`,
+      [f.page, f.org, f.admin.userId],
+    );
+    const participantId = await seedAgentParticipant(f.org, "Docs agent", f.admin.userId);
+    const agentToken = (
+      await createAgentToken({
+        organizationId: f.org,
+        mintedBy: f.admin.userId,
+        participantId,
+        name: "docs",
+        scopes: [{ resourceType: "vault", resourceId: f.org, permission: "edit" }],
+      })
+    ).token;
+    const asAgent = await call(agentToken, "get_knowledge_base_settings", { folderId: f.kb });
+    expect(asAgent.isError, asAgent.text).toBe(false);
+    expect(asAgent.data.pageRules.pages).toEqual([{ docId: f.page, relPath: null }]);
+    const asPerson = await call(adminToken, "get_knowledge_base_settings", { folderId: f.kb });
+    expect(asPerson.data.pageRules.pages[0].relPath).toBe("Deal desk/Knowledge base/Pricing.md");
+
     const unknown = await call(adminToken, "update_knowledge_base_settings", { folderId: f.kb, changes: { color: "red" } });
     expect(unknown.isError).toBe(true);
     const bad = await call(adminToken, "update_knowledge_base_settings", { folderId: f.kb, changes: { recheckDays: 0 } });
     expect(bad.isError).toBe(true);
+  });
+
+  it("a page's author can't loosen the knowledge base's rule with a page rule", async () => {
+    const f = await fixture();
+    await pool.query("UPDATE notes SET created_by = $2 WHERE id = $1", [f.page, f.teammate.userId]);
+    await sweepOrg(f.org); // the knowledge base gives the workspace its policy row
+    const put = (rule: unknown) => req(f.teammate, "PUT", `/notes/${f.page}/verification`, { rule });
+    // No interval at all would switch the 180-day re-check off.
+    const never = await put({ mode: "approval", reviewIntervalDays: null, verifiers: [] });
+    expect(never.status, JSON.stringify(never.body)).toBe(403);
+    expect((await put({ mode: "approval", reviewIntervalDays: 365, verifiers: [] })).status).toBe(403);
+    expect((await put({ mode: "recurring", reviewIntervalDays: 30, verifiers: [] })).status).toBe(403);
+    // Stricter is fine.
+    const tighter = await put({ mode: "approval", reviewIntervalDays: 30, verifiers: [] });
+    expect(tighter.status, JSON.stringify(tighter.body)).toBe(200);
+
+    // A rule for its kind of page is what it inherits first.
+    await pool.query("DELETE FROM page_verification WHERE doc_id = $1", [f.page]);
+    await setType(f.page, "policy");
+    await req(f.admin, "PUT", `/knowledge-bases/${f.kb}/settings`, { typeRules: [{ type: "policy", recheckDays: 60 }] });
+    expect((await put({ mode: "approval", reviewIntervalDays: 90, verifiers: [] })).status).toBe(403);
+    expect((await put({ mode: "approval", reviewIntervalDays: 60, verifiers: [] })).status).toBe(200);
   });
 
   it("deleting the knowledge base's folder deletes its settings", async () => {

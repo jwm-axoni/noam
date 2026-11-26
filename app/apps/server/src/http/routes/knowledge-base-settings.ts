@@ -69,8 +69,7 @@ export function createKnowledgeBaseSettingsRoutes(deps: KnowledgeBaseSettingsDep
     const before = await readKbSettings(g.kb.folderId);
     let next;
     try {
-      next = parseKbSettings(body);
-      await checkKbRefs(g.kb.orgId, next);
+      next = await checkKbRefs(g.kb.orgId, parseKbSettings(body), before.reviewers);
     } catch (err) {
       if (err instanceof PolicyValidationError) return c.json({ error: err.message, code: err.code }, 400);
       throw err;

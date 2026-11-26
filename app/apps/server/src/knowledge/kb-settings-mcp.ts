@@ -60,7 +60,10 @@ function forAgents<T extends { directory: unknown }>(view: T, includeDirectory: 
 
 export async function getKnowledgeBaseSettingsTool(ctx: McpContext, folderId: string, includeDirectory: boolean) {
   const { kb, manage } = await gate(ctx, folderId, "view");
-  return forAgents(await kbSettingsView(kb, ctx.auth.userId, manage), includeDirectory);
+  return forAgents(
+    await kbSettingsView(kb, ctx.auth.userId, manage, { livePaths: ctx.auth.kind !== "agent" }),
+    includeDirectory,
+  );
 }
 
 /**
@@ -78,8 +81,7 @@ export async function updateKnowledgeBaseSettingsTool(
   const { updatedBy: _by, updatedAt: _at, ...stored } = before;
   let next;
   try {
-    next = parseKbSettings({ ...stored, ...changes });
-    await checkKbRefs(kb.orgId, next);
+    next = await checkKbRefs(kb.orgId, parseKbSettings({ ...stored, ...changes }), before.reviewers);
   } catch (err) {
     if (err instanceof PolicyValidationError) {
       throw new McpToolError(err.message, { code: "invalid", data: { code: err.code } });
@@ -91,8 +93,9 @@ export async function updateKnowledgeBaseSettingsTool(
     before,
     next,
     ctx.auth.userId,
-    { disconnectDoc: ctx.disconnectDoc },
+    { disconnectDoc: ctx.disconnectDoc, onAclChanged: ctx.onAclChanged },
     manage,
+    { livePaths: ctx.auth.kind !== "agent" },
   );
   return forAgents(view, false);
 }

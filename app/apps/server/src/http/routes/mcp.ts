@@ -92,6 +92,8 @@ export interface McpDeps {
   onRegistryChanged?: (vaultId: string, originId: string | null) => void;
   /** A note's comments changed (comment tools); see `AppDeps.onCommentsChanged`. */
   onCommentsChanged?: (vaultId: string, docId: string) => void;
+  /** Access changed (knowledge base settings tool); see `AppDeps.onAclChanged`. */
+  onAclChanged?: (vaultId: string) => void;
   /** Agent-token revocation hooks — see `AppDeps` in `../app.ts`. */
   disconnectParticipant?: (participantId: string) => void;
   onParticipantGone?: (organizationId: string, participantId: string) => void;
@@ -251,6 +253,7 @@ export function createMcpRoutes(deps: McpDeps): Hono {
       // every connected app should hear about this write.
       onRegistryChanged: (vaultId) => deps.onRegistryChanged?.(vaultId, null),
       onCommentsChanged: deps.onCommentsChanged,
+      onAclChanged: deps.onAclChanged,
       audit: deps.audit,
       readBudget: deps.audit,
     };

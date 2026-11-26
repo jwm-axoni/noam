@@ -251,3 +251,31 @@ describe("the space menu's entry", () => {
     expect(spaceSettingsTarget([{ ...kbs[0], canManage: undefined }], { kind: "team", groupId: "g1" }, "v")).toBeNull();
   });
 });
+
+describe("round 1 review fixes", () => {
+  it("the same reviewers in another order are not a change", async () => {
+    const { isDirty } = await import("../kbSettingsModel");
+    const base = {
+      reviewers: [
+        { kind: "user" as const, id: "u1" },
+        { kind: "group" as const, id: "g1" },
+      ],
+      readScope: "company" as const,
+      draftWriters: "team" as const,
+      recheckDays: 180,
+      reviewersRequired: 1,
+      overdueMode: "label" as const,
+      typeRules: [],
+    };
+    const reordered = { ...base, reviewers: [{ id: "g1", kind: "group" as const }, { id: "u1", kind: "user" as const }] };
+    expect(isDirty(base as any, reordered as any)).toBe(false);
+  });
+
+  it("a group a lead may not count shows no count", async () => {
+    const { reviewerOptions } = await import("../kbSettingsModel");
+    const view = {
+      directory: { people: [], groups: [{ id: "g2", name: "Legal", kind: "department", memberCount: null }] },
+    } as any;
+    expect(reviewerOptions(view, null, "")[0].sub).toBe("Department");
+  });
+});

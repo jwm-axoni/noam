@@ -26,7 +26,28 @@ export interface KbSettingsEffects {
 /** Pages a "Rules for a single page" list shows at most. */
 export const KB_PAGE_RULES_LIMIT = 100;
 
-export async function kbSettingsView(kb: KnowledgeBaseRow, userId: string, manage: "admin" | "lead") {
+/**
+ * Two reviewer lists name the same people and groups, whatever their order or
+ * key order (a stored jsonb list comes back as `{id, kind}`, a parsed one as
+ * `{kind, id}`).
+ */
+export function sameReviewers(a: KbSettings["reviewers"], b: KbSettings["reviewers"]): boolean {
+  if (a === null || b === null) return a === b;
+  const key = (l: NonNullable<KbSettings["reviewers"]>) => [...new Set(l.map((v) => `${v.kind}:${v.id}`))].sort().join("|");
+  return key(a) === key(b);
+}
+
+/**
+ * `opts.livePaths: false` (an agent token: it reads a knowledge base's
+ * published text only) leaves out the live path of each page with a rule of
+ * its own, which may be a draft's or a rename since publishing.
+ */
+export async function kbSettingsView(
+  kb: KnowledgeBaseRow,
+  userId: string,
+  manage: "admin" | "lead",
+  opts: { livePaths?: boolean } = {},
+) {
   const settings = await readKbSettings(kb.folderId);
   const { rows: org } = await pool.query<{ name: string }>("SELECT name FROM organization WHERE id = $1", [kb.orgId]);
   const companyName = org[0]?.name ?? "";
@@ -69,7 +90,10 @@ export async function kbSettingsView(kb: KnowledgeBaseRow, userId: string, manag
       ORDER BY n.rel_path`,
     [kb.folderId],
   );
-  const pages = pageRows.filter((p) => readable.has(p.doc_id)).map((p) => ({ docId: p.doc_id, relPath: p.rel_path }));
+  const livePaths = opts.livePaths ?? true;
+  const pages = pageRows
+    .filter((p) => readable.has(p.doc_id))
+    .map((p) => ({ docId: p.doc_id, relPath: livePaths ? p.rel_path : null }));
 
   let updatedByName: string | null = null;
   if (settings.updatedBy) {
@@ -98,7 +122,14 @@ export async function kbSettingsView(kb: KnowledgeBaseRow, userId: string, manag
         : { kind: "admins" as const },
     directory: {
       people,
-      groups: groups.map((g) => ({ id: g.id, name: g.name, kind: g.kind, memberCount: g.n })),
+      // Who is in a group is an admin's to read: a lead gets the count of
+      // their own team only (CLAUDE.md, "membership is an admin's to read").
+      groups: groups.map((g) => ({
+        id: g.id,
+        name: g.name,
+        kind: g.kind,
+        memberCount: manage === "admin" || g.id === kb.groupId ? g.n : null,
+      })),
     },
     pageRules: { count: pages.length, pages: pages.slice(0, KB_PAGE_RULES_LIMIT) },
     manage,
@@ -117,6 +148,7 @@ export async function applyKbSettings(
   userId: string,
   effects: KbSettingsEffects,
   manage: "admin" | "lead",
+  viewOpts: { livePaths?: boolean } = {},
 ) {
   await writeKbSettings(kb, next, userId);
   await ensureKnowledgeBasePolicy(kb.orgId);
@@ -126,7 +158,7 @@ export async function applyKbSettings(
   // socket keeps the permission it connected with: when either changed, close
   // the knowledge base's sockets so every editor reconnects under the new rule.
   const writersChanged =
-    before.draftWriters !== next.draftWriters || JSON.stringify(before.reviewers) !== JSON.stringify(next.reviewers);
+    before.draftWriters !== next.draftWriters || !sameReviewers(before.reviewers, next.reviewers);
   if (writersChanged) {
     const { rows } = await pool.query<{ id: string }>(
       `WITH RECURSIVE sub AS (
@@ -140,5 +172,5 @@ export async function applyKbSettings(
     for (const r of rows) effects.disconnectDoc(kb.vaultId, r.id);
     effects.onAclChanged?.(kb.vaultId);
   }
-  return { ...(await kbSettingsView(kb, userId, manage)), sweep };
+  return { ...(await kbSettingsView(kb, userId, manage, viewOpts)), sweep };
 }

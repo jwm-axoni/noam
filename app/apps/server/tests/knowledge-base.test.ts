@@ -10,6 +10,7 @@ import { pool, resetDb } from "./helpers/db.js";
 import {
   seedAgentParticipant,
   seedFolder,
+  seedGroupMember,
   seedMember,
   seedNote,
   seedOrg,
@@ -344,6 +345,9 @@ describe("links and moves never reopen the draft", () => {
        VALUES ($1, $2, 'folder', $3, 'group', $4, 'edit')`,
       [crypto.randomUUID(), f.org, teamFolder, team],
     );
+    // On the team: its knowledge base's drafts are written by the team by
+    // default (knowledge base settings, "Who can write drafts").
+    await seedGroupMember(team, f.reader.userId);
     const teamKb = await http(f.owner, "POST", `/api/vaults/${f.vault}/knowledge-base`, { groupId: team });
     expect(teamKb.status).toBe(201);
     const teamPage = await seedNote(f.vault, teamKb.body.folderId, "Deal desk/Knowledge base/Desk.md", f.editor.userId);

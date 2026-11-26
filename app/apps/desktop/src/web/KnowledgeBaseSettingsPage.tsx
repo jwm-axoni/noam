@@ -462,6 +462,8 @@ function TypeRules({
   // `editing`: the type of the row being changed, "" for a new row, null for none.
   const [editing, setEditing] = useState<string | null>(null);
   useEffect(() => onEditing(editing !== null), [editing, onEditing]);
+  // Closing Advanced unmounts this with a rule open: Save must not stay blocked.
+  useEffect(() => () => onEditing(false), [onEditing]);
   const finish = () => setEditing(null);
   return (
     <div className="web-kbs-types">

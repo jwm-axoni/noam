@@ -133,7 +133,7 @@ export function writerValue(view: KbSettingsView, writers: KbDraftWriters): KbDr
 
 export const OVERDUE_CHOICES: readonly Choice<KbOverdueMode>[] = [
   { value: "label", label: "Show it with an Overdue label" },
-  { value: "hide", label: "Hide it from search, Ask and agents" },
+  { value: "hide", label: "Hide it from Ask and agents" },
 ];
 
 // ---- Reviewers -----------------------------------------------------------------
@@ -182,7 +182,7 @@ export function reviewerChips(view: KbSettingsView, reviewers: KbReviewer[] | nu
     const name = g?.name ?? "A removed group";
     return {
       key: reviewerKey(r),
-      label: g ? `${name} · ${g.memberCount}` : name,
+      label: g && g.memberCount !== null ? `${name} · ${g.memberCount}` : name,
       initials: initials(name),
       removable: true,
       reviewer: r,
@@ -206,7 +206,9 @@ export function reviewerOptions(view: KbSettingsView, reviewers: KbReviewer[] | 
     .map((g) => ({
       reviewer: { kind: "group" as const, id: g.id },
       label: g.name,
-      sub: `${g.kind === "department" ? "Department" : "Group"} · ${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`,
+      sub:
+        (g.kind === "department" ? "Department" : "Group") +
+        (g.memberCount === null ? "" : ` · ${g.memberCount} ${g.memberCount === 1 ? "person" : "people"}`),
     }));
   const people = view.directory.people
     .filter((p) => !taken.has(`user:${p.id}`) && match(p.name))
@@ -308,7 +310,13 @@ export function pageStem(relPath: string): string {
 /** The settings with a stable key order, so two equal drafts compare equal. */
 function canonical(s: KbSettings): string {
   return JSON.stringify({
-    reviewers: s.reviewers,
+    // The same people and groups in any order are the same reviewers.
+    reviewers:
+      s.reviewers === null
+        ? null
+        : s.reviewers
+            .map((r) => ({ kind: r.kind, id: r.id }))
+            .sort((a, b) => reviewerKey(a).localeCompare(reviewerKey(b))),
     readScope: s.readScope,
     draftWriters: s.draftWriters,
     recheckDays: s.recheckDays,

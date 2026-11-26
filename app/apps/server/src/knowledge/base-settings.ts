@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
-import { checkVerifierRefs, MAX_TYPE_CHARS, MAX_VERIFIERS, normalizeType, type Verifier } from "../governance/verification.js";
+import { MAX_TYPE_CHARS, MAX_VERIFIERS, normalizeType, type Verifier } from "../governance/verification.js";
 import { PolicyValidationError } from "../governance/policy.js";
 import { KB_DEFAULT_RECHECK_DAYS } from "./base-defaults.js";
 import type { KnowledgeBase } from "./base.js";
@@ -159,8 +159,48 @@ export function parseKbSettings(body: unknown): KbSettings {
 }
 
 /** Every reviewer must be a member of the org or one of its live groups. */
-export async function checkKbRefs(orgId: string, s: KbSettings, db: Queryable = defaultPool): Promise<void> {
-  if (s.reviewers) await checkVerifierRefs(orgId, s.reviewers, db);
+/**
+ * Checks the reviewers name people and live groups of the workspace, and
+ * returns the settings to store. A reviewer who was ALREADY stored and has
+ * since left (or whose group was deleted) is dropped quietly, so their leaving
+ * never blocks saving the other settings; the list falls back to the default
+ * when nobody is left. Only a newly added unknown reviewer is refused.
+ */
+export async function checkKbRefs(
+  orgId: string,
+  s: KbSettings,
+  stored: KbSettings["reviewers"] = null,
+  db: Queryable = defaultPool,
+): Promise<KbSettings> {
+  if (!s.reviewers) return s;
+  const users = s.reviewers.filter((v) => v.kind === "user").map((v) => v.id);
+  const groups = s.reviewers.filter((v) => v.kind === "group").map((v) => v.id);
+  const { rows: u } = await db.query<{ id: string }>(
+    `SELECT "userId" AS id FROM member WHERE "organizationId" = $1 AND "userId" = ANY($2::text[])`,
+    [orgId, users],
+  );
+  const { rows: g } = await db.query<{ id: string }>(
+    "SELECT id FROM groups WHERE org_id = $1 AND deleted_at IS NULL AND id = ANY($2::text[])",
+    [orgId, groups],
+  );
+  const live = new Set([...u.map((r) => `user:${r.id}`), ...g.map((r) => `group:${r.id}`)]);
+  const was = new Set((stored ?? []).map((v) => `${v.kind}:${v.id}`));
+  const kept: Verifier[] = [];
+  let unknown = 0;
+  for (const v of s.reviewers) {
+    const k = `${v.kind}:${v.id}`;
+    if (live.has(k)) kept.push(v);
+    else if (!was.has(k)) unknown++;
+  }
+  if (unknown > 0) {
+    throw new PolicyValidationError(
+      unknown === 1
+        ? "One of the reviewers isn't in this workspace"
+        : `${unknown} of the reviewers aren't in this workspace`,
+      "unknown_reviewer",
+    );
+  }
+  return { ...s, reviewers: kept.length > 0 ? kept : null };
 }
 
 export async function readKnowledgeBase(folderId: string, db: Queryable = defaultPool): Promise<KnowledgeBaseRow | null> {
