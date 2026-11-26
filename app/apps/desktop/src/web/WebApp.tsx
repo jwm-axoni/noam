@@ -60,7 +60,10 @@ import { HomePage } from "./HomePage";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
 import { NoteListColumn, SidebarSections, useSidebarData } from "./WebSidebar";
-import { parseSelection, type ListSelection } from "./sidebarModel";
+import { DRAWN_SECTIONS, parseSelection, type ListSelection } from "./sidebarModel";
+import type { SidebarPrefs } from "../lib/sidebarTypes";
+import { ShareButton, SharePopover, useNoteSharing } from "./SharePopover";
+import { isStarred, planStar, starredRows } from "./shareModel";
 import { isAdminRole } from "./featuresModel";
 import { FactoryReviewPage, FactorySidebar, useFactoryData } from "./FactoryReview";
 import { defaultRequest } from "./factoryReviewModel";
@@ -412,6 +415,16 @@ function WebWorkspace({
   }, [registry, orgId]);
   const note = open && wantedDocId ? findNote(open.tree, wantedDocId) : null;
 
+  // ---- Star + Share (picked option B) ---------------------------------------
+  // A star is a sidebar pin; the PUT answer replaces what the sidebar draws.
+  const [prefsOverride, setPrefsOverride] = useState<{ orgId: string; prefs: SidebarPrefs } | null>(null);
+  const sidebarPrefs = prefsOverride && prefsOverride.orgId === orgId ? prefsOverride.prefs : sidebarData.prefs;
+  const [starBusy, setStarBusy] = useState(false);
+  const { state: sharingState, reload: reloadSharing } = useNoteSharing(api, note?.docId ?? null);
+  const [shareOpen, setShareOpen] = useState(false);
+  const shareButton = useRef<HTMLButtonElement>(null);
+  useEffect(() => setShareOpen(false), [note?.docId]);
+
   // ---- The note drawer (W5b, Option B) ------------------------------------
   const panelApi = useMemo(() => webPanelApi(api), [api]);
   const [drawer, dispatchDrawer] = useReducer(drawerReducer, null);
@@ -650,6 +663,22 @@ function WebWorkspace({
       navigate(vaultHref(vaultKey(vault)));
     }
   };
+  const toggleStar = async (docId: string) => {
+    if (!orgId || starBusy) return;
+    setStarBusy(true);
+    try {
+      // Read fresh and apply only this one change, so another tab's is kept.
+      const fresh = await api.getSidebarPrefs(orgId);
+      const plan = planStar(fresh, docId, !isStarred(sidebarPrefs, docId), DRAWN_SECTIONS);
+      if (plan && "error" in plan) toast(plan.error, "error");
+      const saved = plan && "prefs" in plan ? await api.putSidebarPrefs(orgId, plan.prefs) : fresh;
+      setPrefsOverride({ orgId, prefs: saved });
+    } catch (e) {
+      toast(`Couldn't change the star: ${e instanceof Error ? e.message : String(e)}`, "error");
+    } finally {
+      setStarBusy(false);
+    }
+  };
   const myNotesCount = mySpace ? shownNotes.filter((n) => inSpace(n.path, mySpace.path)).length : null;
   const openMyNotes = async () => {
     if (spaceBusy) return;
@@ -842,7 +871,8 @@ function WebWorkspace({
                 navigate(factoryHref(vaultKey(vault), id));
               }}
               activeFactoryId={null}
-              data={sidebarData}
+              data={{ ...sidebarData, prefs: sidebarPrefs }}
+              starred={{ rows: starredRows(sidebarPrefs, notes), activeDocId: note?.docId ?? null, onOpen: openNote }}
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
               noteCount={shownNotes.length}
               reviewCount={reviewCount}
@@ -912,7 +942,36 @@ function WebWorkspace({
             }
             onOpenSidebar={() => setSheetOpen(true)}
             menuItems={menuItems}
+            star={
+              !isPage && note && sidebarPrefs
+                ? { on: isStarred(sidebarPrefs, note.docId), busy: starBusy, onToggle: () => void toggleStar(note.docId) }
+                : null
+            }
+            share={
+              !isPage && note ? (
+                <ShareButton
+                  state={sharingState}
+                  selfId={userId}
+                  open={shareOpen}
+                  onToggle={() => setShareOpen((o) => !o)}
+                  buttonRef={shareButton}
+                />
+              ) : null
+            }
           />
+          {shareOpen && !isPage && note && (
+            <SharePopover
+              api={api}
+              docId={note.docId}
+              state={sharingState}
+              reload={reloadSharing}
+              selfId={userId}
+              noteUrl={`${window.location.origin}${noteHref(vaultKey(vault), note.docId)}`}
+              anchor={shareButton.current}
+              enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
+              onClose={() => setShareOpen(false)}
+            />
+          )}
           <div className="editor-wrap">
             {showFactory ? (
               <FactoryReviewPage

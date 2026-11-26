@@ -471,6 +471,35 @@ sha256 still equals every suggestion's `revision` and the edits still plan (`pla
 page while the panel is mounted. Every decision is in the pure `askModel.ts`. Browser proof:
 `scripts/web-e2e-ask.mjs` (review seed; the browser answers the two Ask routes itself because the run has
 no model key, with suggestions planned against the note's real live revision).
+**Share + star** (picked option B, mockups + parity list in `docs/design/share-star/`) sit on the note top
+bar (`NoteTopBar` `star` / `share` slots). The star right after the path is a sidebar pin `{kind:"note", id}`
+in the caller's own `sidebar-prefs`: each toggle re-reads prefs and applies only its one add/remove
+(`shareModel.ts planStar`; a never-saved layout is saved in the order the sidebar draws, so nothing
+reshuffles), and the sidebar's **Starred** group (above Teams, open by default, hidden when empty) lists only
+pins whose note is in the reader's tree. On the right, avatars (3, then "+N") and a button labelled by the
+access summary ("HR + 2 people", "Everyone in the vault", "Only you") open `SharePopover.tsx`, portalled to
+`<body>` (a bottom sheet below 700 px): People (the managed-space notice, "Add someone…" — inside a managed
+space only its owning department and its members — the count, and rows for groups/departments, the note's
+owner, vault owners/admins and people shared by name) and Publish (`/api/notes/:docId/public-link`; none in
+a managed space, and only while `features/me` enables `public_links`, visibility only). It reads ONE route,
+`GET /api/resolve-access?resourceType=file`, which also returns `grants` (view/edit rows on the note, its
+folders and the vault), `itemPrivate`, `summary`, `ownerStewardOf`, `managed`, `groups`, `createdBy` and
+`viewer`, same gate. Three server rules (proof `tests/resolve-access-sharing.test.ts`): **membership is an
+admin's to read** — `memberIds`/`stewardIds`/`managed.ownerMemberIds`/`groups` go to owners/admins, a
+steward gets their own departments only, a note's creator gets counts (`memberCount`, `reach`) and the
+server-computed `summary` ("HR + 2 people"), never who is in a group nor a group not on the chain;
+**`canChange`/`canRemove` are the write routes' decisions** — `canManage`, the steward rules of `POST`/`DELETE
+/shares`, and for a team row the same `egressCheck` `POST /shares` runs (dry, `audit: false`), so a non-owning
+group's row in a managed space is remove-only for a non-admin; **a grant that lets nobody in says so** —
+an org deny on the chain (item-Private, every My notes note) makes every org/group row `effective: "none"`,
+`reach: 0` as the resolver does, an org lock caps an edit row at `view`. The People tab draws a team/group row
+only when its `reach` > 0 (plus a "Private" line), draws each changeable grant of a person (the note's own
+first), and confirms before changing or removing a folder's row from one note. The vault posture row is
+never changed from a note. A caller the manage gate refuses (403) sees "Share", no avatars and a plain
+explanation. Writes are `POST /api/shares` / `DELETE /api/shares/:id`, refusals shown
+in the server's words. Every decision is in the pure `shareModel.ts`. Browser proof:
+`scripts/web-e2e-share.mjs` (demo seed; the showcase shares the managed HR "Remote work" by name and stars
+three notes for the owner; it also checks a My notes note and the folder-row confirm).
 **Page info** is the rail's fifth tool (`PageInfoPanel.tsx`, from the picked properties/page-info mockup;
 needs a note): "On this page" is the editor's own outline (`lib/editor/outline.ts` `extractOutline`, which
 `LiveNote` publishes for its bound AND reading views, so a fenced `#` is not a heading; a click moves the

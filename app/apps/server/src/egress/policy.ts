@@ -399,6 +399,13 @@ export async function egressCheck(
      * See {@link managedFoldersForResource}.
      */
     managedFolderIds?: string[];
+    /**
+     * False = decide only, write no audit row. For a READ that reports what a
+     * write would be allowed to do (the Share popover's per-row `canChange`),
+     * so the answer is this same function's and looking is not logged as an
+     * attempt. Every real egress keeps the default.
+     */
+    audit?: boolean;
     db?: Queryable;
   } = {},
 ): Promise<EgressDecision> {
@@ -444,7 +451,7 @@ export async function egressCheck(
   const action: EgressAction =
     opts.action ??
     (destination.type === "model" || destination.type === "tool" ? "read" : destination.type);
-  await recordEgress(
+  if (opts.audit !== false) await recordEgress(
     {
       principal,
       action,

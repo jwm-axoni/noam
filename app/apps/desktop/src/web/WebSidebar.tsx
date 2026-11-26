@@ -188,6 +188,7 @@ export function SidebarSections({
   myNotes = null,
   onFactory,
   activeFactoryId = null,
+  starred = null,
 }: {
   data: SidebarData;
   enabledFeatures: readonly string[] | null;
@@ -204,11 +205,14 @@ export function SidebarSections({
   /** Opens a factory's review page; without it factory rows are static. */
   onFactory?: (factoryId: string) => void;
   activeFactoryId?: string | null;
+  /** Starred notes the reader can open, drawn above Teams; none = no section. */
+  starred?: { rows: readonly { docId: string; label: string }[]; activeDocId: string | null; onOpen: (docId: string) => void } | null;
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
-  const toggle = (s: DrawnSection) =>
+  const toggle = (s: DrawnSection | "starred") =>
     setCollapsed((c) => {
-      const next = toggleCollapsed(c, s);
+      // Starred starts open (the mockup); every other group starts collapsed.
+      const next = s === "starred" ? { ...c, starred: !(c.starred ?? false) } : toggleCollapsed(c, s);
       try {
         localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
       } catch {
@@ -340,6 +344,33 @@ export function SidebarSections({
                   active={myNotes.active}
                   onClick={myNotes.onOpen}
                 />
+              )}
+              {starred && starred.rows.length > 0 && (
+                <div className="web-sec web-sec-starred">
+                  <button
+                    type="button"
+                    className="web-sec-head"
+                    aria-expanded={!(collapsed.starred ?? false)}
+                    aria-controls="web-sec-starred"
+                    onClick={() => toggle("starred")}
+                  >
+                    <span className={`web-sec-caret${collapsed.starred ?? false ? "" : " is-open"}`}>{ICON.chevron}</span>
+                    Starred
+                  </button>
+                  {!(collapsed.starred ?? false) && (
+                    <div id="web-sec-starred" className="web-sec-body">
+                      {starred.rows.map((r) => (
+                        <Row
+                          key={r.docId}
+                          icon={<span className="web-sec-icon web-sec-star">{ICON.star}</span>}
+                          label={r.label}
+                          active={starred.activeDocId === r.docId}
+                          onClick={() => starred.onOpen(r.docId)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
             </Fragment>
           );
