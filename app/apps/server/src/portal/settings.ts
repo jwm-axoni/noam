@@ -301,7 +301,7 @@ function id(v: unknown, field: string, code: string): string {
 }
 
 /** Resolved fields a GET returns on a featured item; sent back verbatim, they are dropped. */
-const FEATURED_RESOLVED = ["restricted", "title", "relPath", "excerpt", "team", "owner", "verified", "cover"];
+const FEATURED_RESOLVED = ["restricted", "title", "relPath", "excerpt", "team", "owner", "verified", "stale", "cover"];
 
 function featuredList(raw: unknown): FeaturedInput[] {
   if (!Array.isArray(raw)) throw new HomeValidationError("featured must be an array", "invalid_field");
@@ -359,9 +359,12 @@ export async function checkNoteLinks(
   orgId: string,
   input: HomeSettingsInput,
   db: Queryable = defaultPool,
+  /** What is stored already: only references not in it are checked (an MCP edit). */
+  known: HomeSettingsInput | null = null,
 ): Promise<void> {
-  await checkNewsGroups(orgId, input, db);
-  const links = noteLinks(input);
+  await checkNewsGroups(orgId, input, db, known);
+  const seen = new Set(known ? noteLinks(known).map((l) => `${l.vaultId}\u0000${l.docId}`) : []);
+  const links = noteLinks(input).filter((l) => !seen.has(`${l.vaultId}\u0000${l.docId}`));
   if (links.length === 0) return;
   const vaultIds = [...new Set(links.map((l) => l.vaultId))];
   const { rows: vaults } = await db.query<{ id: string }>(
@@ -370,7 +373,7 @@ export async function checkNoteLinks(
   );
   const orgVaults = new Set(vaults.map((r) => r.id));
   const badVault = vaultIds.find((id) => !orgVaults.has(id));
-  if (badVault) throw new HomeValidationError(`Vault ${badVault} does not belong to this vault's org`, "unknown_vault");
+  if (badVault) throw new HomeValidationError(`Workspace ${badVault} is not part of this workspace`, "unknown_vault");
   const { rows } = await db.query<{ id: string; vault_id: string }>(
     `SELECT n.id, n.vault_id FROM notes n
       WHERE n.id = ANY($1::text[]) AND n.vault_id = ANY($2::text[]) AND n.deleted_at IS NULL`,
@@ -388,8 +391,14 @@ export async function checkNoteLinks(
 }
 
 /** Every News post's team must be a live group of this org. */
-async function checkNewsGroups(orgId: string, input: HomeSettingsInput, db: Queryable): Promise<void> {
-  const groupIds = [...new Set(input.news.map((n) => n.groupId).filter((x): x is string => !!x))];
+async function checkNewsGroups(
+  orgId: string,
+  input: HomeSettingsInput,
+  db: Queryable,
+  known: HomeSettingsInput | null,
+): Promise<void> {
+  const seen = new Set(known ? known.news.map((n) => n.groupId) : []);
+  const groupIds = [...new Set(input.news.map((n) => n.groupId).filter((x): x is string => !!x && !seen.has(x)))];
   if (groupIds.length === 0) return;
   const { rows } = await db.query<{ id: string }>(
     "SELECT id FROM groups WHERE id = ANY($1::text[]) AND org_id = $2 AND deleted_at IS NULL",
@@ -459,6 +468,13 @@ export async function updateHome<T>(
   orgId: string,
   userId: string,
   fn: (row: HomeRow | null) => Promise<{ input: HomeSettingsInput; result: T } | null>,
+  /**
+   * Check only the pages and teams this write adds (an MCP one-item edit): a
+   * team or page deleted since it was stored is already hidden on read, and
+   * must not stop every later edit. The panel's full PUT checks everything,
+   * because it can show what died and let the admin remove it.
+   */
+  opts: { checkOnlyNew?: boolean } = {},
 ): Promise<T | null> {
   const client = await defaultPool.connect();
   try {
@@ -467,7 +483,7 @@ export async function updateHome<T>(
     const prev = await readRow(orgId, client);
     const next = await fn(prev);
     if (next) {
-      await checkNoteLinks(orgId, next.input, client);
+      await checkNoteLinks(orgId, next.input, client, opts.checkOnlyNew ? storedAsInput(prev) : null);
       await writeRow(orgId, prev, next.input, userId, client);
     }
     await client.query("COMMIT");
@@ -539,7 +555,10 @@ async function writeRow(
      ON CONFLICT (org_id) DO UPDATE
        SET banner = EXCLUDED.banner, link_groups = EXCLUDED.link_groups,
            featured = EXCLUDED.featured, news = EXCLUDED.news,
-           updated_by = EXCLUDED.updated_by, updated_at = EXCLUDED.updated_at`,
+           updated_by = EXCLUDED.updated_by,
+           -- Strictly later than the last save even within one millisecond, so the
+           -- millisecond \`updatedAt\` a panel sends back as \`ifUpdatedAt\` always tells saves apart.
+           updated_at = GREATEST(EXCLUDED.updated_at, org_home.updated_at + interval '1 millisecond')`,
     [
       orgId,
       banner === null ? null : JSON.stringify(banner),

@@ -1450,7 +1450,10 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   lock. Reading is any member's token; writing is a person's own token/OAuth whose role is owner/admin or an
   agent token one minted; a service identity or the Ask is refused (`forbidden`); every page is resolved for
   the TOKEN (`mcpDocPermission`), so an agent features or links only what it can read, and featured excerpts
-  pass `mcpReadEgress`. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
+  pass `mcpReadEgress`; `post_news`/`edit_news` run `mcpWriteCheck` at the root, so a run tainted by a
+  managed read cannot put that text on Home (`managed_taint`). MCP edits check only the pages and teams they
+  ADD (`updateHome` `checkOnlyNew`), so a stored team or page deleted since never blocks them; the PUT checks
+  everything. Each save stamps `updated_at` strictly after the last one. `GET /api/orgs/:orgId/whats-new?filter=everything|approved|
   my-teams&cursor=&limit=` (default 20, max 50; keyset cursor over `(event time in µs, doc_id)`) is
   ONE item per note — its newest event of `approved | factory_output | updated | created` — over
   `listReadableDocsInVault` for every vault of the org, computed FIRST; deleted notes never appear.

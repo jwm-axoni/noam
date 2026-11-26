@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { pool } from "../db/pool.js";
-import { mcpReadEgress } from "../egress/policy.js";
+import { mcpReadEgress, mcpWriteCheck } from "../egress/policy.js";
 import { McpToolError, egressGate, type McpContext } from "../mcp/service.js";
 import { mcpDocPermission } from "../permissions/mcp-access.js";
 import { orgRole } from "../permissions/lookup.js";
@@ -52,6 +52,17 @@ async function adminGate(ctx: McpContext): Promise<void> {
       code: "forbidden",
     });
   }
+}
+
+const ONLY_NEW = { checkOnlyNew: true };
+
+/**
+ * News text is the agent's own words, shown to every member. A run that has
+ * read a managed space may not write outside it (`managed_taint`), and Home
+ * is outside every space, so a tainted run cannot post or edit news.
+ */
+async function textWriteGate(ctx: McpContext, tool: string): Promise<void> {
+  await egressGate(() => mcpWriteCheck(ctx.auth, null, [], tool));
 }
 
 const canRead = (ctx: McpContext) => async (docId: string) => (await mcpDocPermission(ctx.auth, docId)) !== "none";
@@ -164,7 +175,7 @@ export async function featurePageTool(ctx: McpContext, docId: string, position: 
       const at = position === undefined ? rest.length : Math.min(Math.max(1, Math.floor(position)), rest.length + 1) - 1;
       const featured = [...rest.slice(0, at), note, ...rest.slice(at)];
       return { input: validated({ ...home, featured }), result: { docId, position: at + 1, featured: featured.map((f) => f.docId) } };
-    }))!,
+    }, ONLY_NEW))!,
   );
 }
 
@@ -178,7 +189,7 @@ export async function unfeaturePageTool(ctx: McpContext, docId: string) {
       }
       const featured = home.featured.filter((f) => f.docId !== docId);
       return { input: validated({ ...home, featured }), result: { docId, featured: featured.map((f) => f.docId) } };
-    }))!,
+    }, ONLY_NEW))!,
   );
 }
 
@@ -187,6 +198,7 @@ export async function postNewsTool(
   a: { title: string; body: string; team: string | null; docId?: string; url?: string },
 ) {
   await adminGate(ctx);
+  await textWriteGate(ctx, "post_news");
   const groupId = await teamId(ctx, a.team);
   const target = await linkOf(ctx, a.docId, a.url);
   const id = randomUUID();
@@ -197,7 +209,7 @@ export async function postNewsTool(
       const input = validated({ ...home, news: [post, ...home.news] });
       input.news[0] = { ...input.news[0], assignId: id };
       return { input, result: { id, title: input.news[0].title } };
-    }))!,
+    }, ONLY_NEW))!,
   );
 }
 
@@ -206,6 +218,7 @@ export async function editNewsTool(
   a: { id: string; title?: string; body?: string; team?: string | null; docId?: string; url?: string; removeLink?: boolean },
 ) {
   await adminGate(ctx);
+  await textWriteGate(ctx, "edit_news");
   const groupId = a.team === undefined ? undefined : await teamId(ctx, a.team);
   if (a.removeLink && (a.docId || a.url)) {
     throw new McpToolError("Pass removeLink, or a new docId/url, not both", { code: "invalid" });
@@ -226,7 +239,7 @@ export async function editNewsTool(
         target: target === undefined ? old.target : target,
       };
       return { input: validated({ ...home, news }), result: { id: a.id, title: news[i].title } };
-    }))!,
+    }, ONLY_NEW))!,
   );
 }
 
@@ -237,6 +250,6 @@ export async function removeNewsTool(ctx: McpContext, id: string) {
       const home = storedAsInput(row);
       if (!home.news.some((n) => n.id === id)) throw new McpToolError(`No news post with id ${id}`, { code: "not_found" });
       return { input: validated({ ...home, news: home.news.filter((n) => n.id !== id) }), result: { id, removed: true } };
-    }))!,
+    }, ONLY_NEW))!,
   );
 }

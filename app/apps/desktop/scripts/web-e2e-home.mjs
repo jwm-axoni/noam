@@ -280,6 +280,14 @@ try {
   await panel.getByRole("button", { name: "Cancel" }).click();
   await panel.getByRole("button", { name: "Discard" }).click();
   await panel.waitFor({ state: "detached", timeout: 5000 });
+  // As the message says: closing reads Home again, so the next save goes through.
+  await page.getByRole("button", { name: "Edit home" }).click();
+  await panel.waitFor();
+  await panel.getByLabel("Title").fill("Welcome to Sample Org, again");
+  await panel.getByRole("button", { name: "Save" }).click();
+  await panel.waitFor({ state: "detached", timeout: 10000 });
+  await page.locator(".web-home-banner h1", { hasText: "Welcome to Sample Org, again" }).waitFor({ timeout: 10000 });
+  check("…and after closing, reopening and saving again it goes through", (await page.locator(".web-home-banner h1").innerText()).includes("again"));
 
   // See all, All news and Recent changes are Home's own pages.
   await page.locator(".web-home-more", { hasText: "See all" }).click();

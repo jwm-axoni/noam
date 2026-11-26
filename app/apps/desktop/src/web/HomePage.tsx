@@ -327,7 +327,12 @@ export function HomePage({
           notes={notes}
           initialTab={editing}
           iconFor={(icon) => TILE_ICON[tileIcon(icon)]}
-          onClose={() => setEditing(null)}
+          onClose={() => {
+            setEditing(null);
+            // Read Home again, so reopening after a refused save (someone changed
+            // it meanwhile) starts from their change, not the copy that was refused.
+            setHomeVersion((v) => v + 1);
+          }}
           onSaved={() => setHomeVersion((v) => v + 1)}
         />
       )}

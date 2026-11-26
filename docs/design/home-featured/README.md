@@ -8,9 +8,10 @@ and one Save. News replaces the old Announcement tab.
 
 Agents can make the same changes. The server has six MCP tools (`read_home`, `feature_page`,
 `unfeature_page`, `post_news`, `edit_news`, `remove_news`) for owners/admins and the agent tokens they mint.
-A service identity and the Ask can't use them. Each MCP write and each panel Save carries the Home's last
-`updatedAt`, so a panel Save never silently undoes an agent's post: it gets a 409 `home_changed` and says so
-in plain words.
+A service identity and the Ask can't use them, and a run that has read a managed space can't post or edit
+news. MCP writes and the panel's Save take the same per-workspace lock, and each Save carries the `updatedAt`
+the panel opened with, so a Save never silently undoes an agent's post: it gets a 409 `home_changed`, says so
+in plain words, and closing the panel reads Home again.
 
 The on-screen decisions are in pure models: `app/apps/desktop/src/web/homeModel.ts` (cards, news rows,
 Recent changes rows) and `homeEditModel.ts` (the panel's draft and its PUT). The components are

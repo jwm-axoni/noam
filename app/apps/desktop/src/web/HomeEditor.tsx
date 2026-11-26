@@ -64,6 +64,9 @@ export function HomeEditor({
 }) {
   const loaded = useMemo(() => homeToDraft(home), [home]);
   const [draft, setDraft] = useState<HomeDraft>(loaded);
+  // The Home the draft was made from: a save says it was based on this one, even
+  // if the page reads a newer Home while the panel is open.
+  const [baseUpdatedAt] = useState<string | null>(home?.updatedAt ?? null);
   const [tab, setTab] = useState<EditTab>(initialTab);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -169,7 +172,7 @@ export function HomeEditor({
     }
     setSaving(true);
     try {
-      await api.putOrgHome(orgId, result.home, home?.updatedAt ?? null);
+      await api.putOrgHome(orgId, result.home, baseUpdatedAt);
       onSaved();
       onClose();
     } catch (e) {

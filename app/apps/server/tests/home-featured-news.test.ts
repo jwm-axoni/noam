@@ -6,7 +6,7 @@ import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
 import { memoryDocWriter, testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
-import { seedAgentParticipant, seedDeny, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+import { seedAgentParticipant, seedDeny, seedFolder, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
 /**
  * The company Home page's Featured cards and News posts (migration 049): what
@@ -262,5 +262,69 @@ describe("Home over MCP", () => {
     expect(blocked.text).toContain("Unknown note");
     const posted = await call(token, "post_news", { title: "Linked", docId: f.secret });
     expect(posted.isError).toBe(true);
+  });
+});
+
+describe("Home writes after review", () => {
+  it("takes a GET of a Home with a readable featured page back verbatim", async () => {
+    const f = await fixture();
+    await req(f.admin, "PUT", `/orgs/${f.org}/home`, { ...emptyHome, featured: [{ docId: f.policy, vaultId: f.vault }] });
+    const got = await req(f.admin, "GET", `/orgs/${f.org}/home`);
+    expect(got.body.featured[0]).toHaveProperty("stale");
+    const back = await req(f.admin, "PUT", `/orgs/${f.org}/home`, { ...got.body, ifUpdatedAt: got.body.updatedAt });
+    expect(back.status, JSON.stringify(back.body)).toBe(200);
+  });
+
+  it("stamps every save strictly later, so two quick saves never share an updatedAt", async () => {
+    const f = await fixture();
+    const a = await req(f.admin, "PUT", `/orgs/${f.org}/home`, emptyHome);
+    const b = await req(f.admin, "PUT", `/orgs/${f.org}/home`, emptyHome);
+    expect(Date.parse(b.body.updatedAt)).toBeGreaterThan(Date.parse(a.body.updatedAt));
+  });
+
+  it("refuses news from a run that read a managed space", async () => {
+    const f = await fixture();
+    const hr = await seedFolder(f.vault, null, "Pay", "Pay", f.admin.userId);
+    const bands = await seedNote(f.vault, hr, "Pay/Bands.md", f.admin.userId);
+    docWriter.store.set(bands, "# Bands\n\nConfidential salary bands.\n");
+    await pool.query("INSERT INTO managed_folders (folder_id, org_id, created_by) VALUES ($1, $2, $3)", [hr, f.org, f.owner.userId]);
+    const { token } = await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "admin");
+    const before = await call(token, "post_news", { title: "Before" });
+    expect(before.isError, before.text).toBe(false);
+    expect((await call(token, "read_note", { docId: bands })).isError).toBe(false);
+    for (const [tool, args] of [
+      ["post_news", { title: "Pay", body: "Confidential salary bands." }],
+      ["edit_news", { id: before.data.id, body: "Confidential salary bands." }],
+    ] as const) {
+      const res = await call(token, tool, args);
+      expect(res.isError, tool).toBe(true);
+      expect(res.data, tool).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+    }
+    const web = await req(f.member, "GET", `/orgs/${f.org}/home`);
+    expect(web.body.news.map((n: any) => n.body)).toEqual([""]);
+  });
+
+  it("keeps MCP edits working after a stored team or page is deleted", async () => {
+    const f = await fixture();
+    const gid = randomUUID();
+    await pool.query("INSERT INTO groups (id, org_id, name, kind) VALUES ($1, $2, 'People', 'group')", [gid, f.org]);
+    const gone = await seedNote(f.vault, null, "IT/Old.md", f.admin.userId);
+    docWriter.store.set(gone, "# Old\n");
+    const { token } = await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "admin");
+    expect((await call(token, "feature_page", { docId: gone })).isError).toBe(false);
+    const posted = await call(token, "post_news", { title: "From People", team: "People" });
+    expect(posted.isError, posted.text).toBe(false);
+    await pool.query("UPDATE groups SET deleted_at = now() WHERE id = $1", [gid]);
+    await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [gone]);
+    for (const [tool, args] of [
+      ["post_news", { title: "Still works" }],
+      ["feature_page", { docId: f.policy }],
+      ["remove_news", { id: posted.data.id }],
+    ] as const) {
+      const res = await call(token, tool, args);
+      expect(res.isError, `${tool}: ${res.text}`).toBe(false);
+    }
+    // A new reference is still checked.
+    expect((await call(token, "feature_page", { docId: gone })).isError).toBe(true);
   });
 });
