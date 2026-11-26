@@ -31,6 +31,7 @@ import * as Y from "yjs";
 import { pool } from "../../src/db/pool.js";
 import { appendUpdate } from "../../src/yjs/persistence.js";
 import { recordApproval } from "../../src/approvals/store.js";
+import { seedKnowledgeBase } from "./kbShowcase.js";
 import { contextAround, findQuote } from "../../src/comments/store.js";
 import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
 import { ensureFeatureDefaults } from "../../src/features/store.js";
@@ -668,6 +669,12 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     if (t.team === "HR" || t.team === "Sales") await seedGroupMember(gid, ownerId);
     for (let k = 1; k <= 3; k++) await seedGroupMember(gid, who(i * 3 + k));
     await seedGroupShare(orgId, "folder", await ensureFolder(t.folder), gid, t.permission);
+  }
+  // --- the Sales team's knowledge base (kbShowcase.ts) --------------------------
+  const salesGroupId = groupIdByTeam.get("Sales");
+  if (salesGroupId) {
+    const kbIds = await seedKnowledgeBase({ orgId, vaultId, ownerId, salesGroupId, who, ensureFolder, writeBody });
+    for (const [p, id] of kbIds) docIdByPath.set(p, id);
   }
   // --- departments, as an identity provider would sync them over SCIM ------------
   // Every teammate in at most one department (the server's rule); each carries an

@@ -106,6 +106,25 @@ import { ExportDialog } from "./ExportDialog";
 import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
+import { noteLabel } from "../lib/notePath";
+import {
+  KbActions,
+  KbByline,
+  KbChangesDialog,
+  KbOutline,
+  KbPublishedDoc,
+  KbSteps,
+  KbSwitch,
+  KnowledgeBaseSection,
+  markSpecs,
+  useEditorOutlineSource,
+  useKbChangesRefresh,
+  useKbTree,
+  useKnowledgeBases,
+  useNoteKb,
+  type OutlineSource,
+} from "./KnowledgeBase";
+import { actionsFor, kbCrumbs, kbForSpace, linkableNotes, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
 
 function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
@@ -553,6 +572,42 @@ function WebWorkspace({
   const [verifyOpen, setVerifyOpen] = useState(false);
   const verifyDocId = note?.docId ?? null;
   useEffect(() => setVerifyOpen(false), [verifyDocId]);
+
+  // ---- The knowledge base page (picked mockups, docs/design/kb-page/) -------
+  const knowledgeBases = useKnowledgeBases(api, orgId);
+  const spaceKb = knowledgeBases && openVaultId ? kbForSpace(knowledgeBases, openVaultId, currentSpace) : null;
+  const [kbTick, setKbTick] = useState(0);
+  useEffect(() => setKbTick((n) => n + 1), [open?.tree]);
+  // Every opened page is asked once: inside a knowledge base it gets the switch and the steps, and a
+  // reader's page (not in their tree at all) is drawn from its published text.
+  const { load: kbLoad, reload: reloadKbState } = useNoteKb(api, !isPage ? wantedDocId : null);
+  const kbNote = kbLoad.status === "ready" ? kbLoad.value : null;
+  // The sidebar's KNOWLEDGE BASE is the picked space's. Someone outside that team (a reader of
+  // another team's knowledge base) gets the one the open page sits in, kept while they move
+  // between its pages and dropped when they open a page outside every knowledge base.
+  const pageKbFolder = kbNote?.knowledgeBase?.folderId ?? null;
+  const [stickyKbFolder, setStickyKbFolder] = useState<string | null>(null);
+  useEffect(() => {
+    if (pageKbFolder) setStickyKbFolder(pageKbFolder);
+    else if (kbLoad.status === "none") setStickyKbFolder(null);
+  }, [pageKbFolder, kbLoad.status]);
+  const sidebarKb =
+    spaceKb ?? (stickyKbFolder ? ((knowledgeBases ?? []).find((r) => r.folderId === stickyKbFolder) ?? null) : null);
+  const kbTree = useKbTree(api, sidebarKb, String(kbTick));
+  const [kbPick, setKbPick] = useState<{ docId: string; side: KbSide } | null>(null);
+  const kbSide: KbSide = kbNote ? sideFor(kbNote, kbPick && kbPick.docId === wantedDocId ? kbPick.side : null) : "draft";
+  // One object per answer, so the editor redraws its marks only when they change.
+  const kbMarks = useMemo(() => (kbNote ? markSpecs(kbNote) : null), [kbNote]);
+  useKbChangesRefresh(kbLoad, kbSide, editHandle, reloadKbState);
+  const [kbPublishedOutline, setKbPublishedOutline] = useState<OutlineSource | null>(null);
+  const editorOutline = useEditorOutlineSource();
+  const [kbChangesOpen, setKbChangesOpen] = useState(false);
+  useEffect(() => setKbChangesOpen(false), [wantedDocId]);
+  const kbRow = kbNote?.knowledgeBase ? (knowledgeBases ?? []).find((r) => r.folderId === kbNote.knowledgeBase!.folderId) ?? null : null;
+  const reloadKb = () => {
+    reloadKbState();
+    setKbTick((n) => n + 1);
+  };
   // Opening the window always re-reads, so it never shows a verdict another person has since
   // changed. `refresh` marks the read pending in the same update that opens the window, so its
   // first render is "Loading…" and the draft is built from the fresh answer, never the cached one.
@@ -708,9 +763,13 @@ function WebWorkspace({
   // this tree loaded (Home's feed lists it); only if it is still missing,
   // land on the vault's Home instead.
   const refreshedFor = useRef<string | null>(null);
+  const kbAnswer = kbLoad.status === "ready" ? kbLoad.value.access : kbLoad.status;
   useEffect(() => {
     if (!open || open.vault.id !== openVaultId) return;
     if (!wantedDocId || note) return;
+    // A reader's knowledge base page is never in their tree: it is drawn from its published text.
+    // Wait for that answer, and stay when it says the page is there for them.
+    if (kbAnswer === "loading" || kbAnswer === "published") return;
     const home = vaultHref(vaultKey(open.vault));
     if (refreshedFor.current !== wantedDocId) {
       refreshedFor.current = wantedDocId;
@@ -726,7 +785,7 @@ function WebWorkspace({
     navigate(home, true);
     // reloadTree is a fresh closure each render; the inputs above decide.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open, openVaultId, wantedDocId, note, navigate]);
+  }, [open, openVaultId, wantedDocId, note, navigate, kbAnswer]);
 
   // The inbox URL names the vault the way links do (its slug when known).
   useEffect(() => {
@@ -891,8 +950,14 @@ function WebWorkspace({
 
   const { vault, tree } = landing;
   const notes = flattenNotes(tree);
+  // Links on a knowledge base page also reach its published pages a reader cannot list.
+  const kbLinkNotes = linkableNotes(notes, kbTree);
   // Index pages and folder companions resolve (links, URLs) but are not counted or listed.
   const shownNotes = notes.filter((n) => !n.hidden);
+  // A knowledge base page a reader may only read published is in nobody's tree but theirs to open.
+  const kbOnly = !note && !isPage && kbNote && kbNote.access === "published" && wantedDocId ? kbNote : null;
+  const topNote = note ?? (kbOnly && wantedDocId ? { docId: wantedDocId, path: kbOnly.relPath, label: noteLabel(kbOnly.relPath) } : null);
+  const kbShowsPublished = !!kbNote && !!kbNote.published && (kbOnly !== null || kbSide === "published");
   const openNote = (docId: string) => {
     setSheetOpen(false);
     setListUp(false);
@@ -1177,6 +1242,16 @@ function WebWorkspace({
               }}
               activeFactoryId={null}
               space={currentSpace}
+              knowledgeBase={
+                kbTree && sidebarKb ? (
+                  <KnowledgeBaseSection
+                    tree={kbTree}
+                    activeDocId={wantedDocId}
+                    onOpen={openNote}
+                    onNewPage={sidebarKb.writes ? () => void newPageWith(sidebarKb.path, {}) : null}
+                  />
+                ) : null
+              }
               data={{ ...sidebarData, types: scopedTypes, prefs: sidebarPrefs }}
               starred={
                 scoped ? null : { rows: starredRows(sidebarPrefs, notes), activeDocId: note?.docId ?? null, onOpen: openNote }
@@ -1245,7 +1320,16 @@ function WebWorkspace({
         )}
         <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}${showPageAsk ? " has-page-ask" : ""}`}>
           <NoteTopBar
-            note={!isPage && note ? { path: note.path, label: note.label } : null}
+            note={!isPage && topNote ? { path: topNote.path, label: topNote.label } : null}
+            crumbs={!isPage && topNote && kbRow ? kbCrumbs(kbRow.path, topNote.path) : null}
+            kb={
+              !isPage && kbNote && topNote ? (
+                <>
+                  <KbSwitch kb={kbNote} side={kbSide} onSide={(side) => setKbPick({ docId: topNote.docId, side })} />
+                  <KbActions api={api} docId={topNote.docId} kb={kbNote} side={kbSide} editHandle={editHandle} onDone={reloadKb} />
+                </>
+              ) : null
+            }
             page={
               showReview
                 ? { label: "Needs review", icon: INBOX_ICON }
@@ -1433,7 +1517,24 @@ function WebWorkspace({
                 onInvite={() => openTool("people")}
                 navigate={navigate}
               />
+            ) : kbShowsPublished && kbNote?.published && topNote ? (
+              <>
+                <KbPublishedDoc
+                  key={`${topNote.docId}:${kbNote.published.revision}`}
+                  api={api}
+                  vaultId={vault.id}
+                  path={topNote.path}
+                  title={topNote.label}
+                  content={kbNote.published.content}
+                  notes={kbLinkNotes}
+                  onOpenNote={openNote}
+                  byline={<KbByline kb={kbNote} side="published" />}
+                  onOutline={setKbPublishedOutline}
+                />
+                <KbOutline source={kbPublishedOutline} revision={0} />
+              </>
             ) : note ? (
+              <>
               <LiveNote
                 key={note.docId}
                 api={api}
@@ -1456,7 +1557,17 @@ function WebWorkspace({
                 versionPreview={drawer === "history" ? preview : null}
                 editHandle={editHandle}
                 selectionAsk={selectionAsk}
-                byline={<VerificationByline state={verification.state} onOpen={openVerify} />}
+                byline={
+                  kbNote ? (
+                    <>
+                      <KbByline kb={kbNote} side="draft" onChanges={() => setKbChangesOpen(true)} />
+                      <KbSteps kb={kbNote} />
+                    </>
+                  ) : (
+                    <VerificationByline state={verification.state} onOpen={openVerify} />
+                  )
+                }
+                changeMarks={kbSide === "draft" ? kbMarks : null}
                 comments={
                   commentThreads
                     ? {
@@ -1481,6 +1592,8 @@ function WebWorkspace({
                     : undefined
                 }
               />
+              {kbNote && <KbOutline source={editorOutline.source} revision={editorOutline.revision} />}
+              </>
             ) : null}
           </div>
           {showPageAsk && note && !showReview && !showSettings && !showFactory && (
@@ -1601,6 +1714,28 @@ function WebWorkspace({
           onOpen={openNote}
           onClose={() => setSearchOpen(false)}
           search={vault ? (q) => api.searchVault(vault.id, q, { limit: 10 }).then((p) => p.items) : undefined}
+        />
+      )}
+      {kbChangesOpen && kbNote && kbNote.changes && topNote && (
+        <KbChangesDialog
+          kb={kbNote}
+          title={topNote.label}
+          onClose={() => setKbChangesOpen(false)}
+          actions={
+            actionsFor(kbNote).length > 0 ? (
+              <KbActions
+                api={api}
+                docId={topNote.docId}
+                kb={kbNote}
+                side={kbSide}
+                editHandle={editHandle}
+                onDone={() => {
+                  setKbChangesOpen(false);
+                  reloadKb();
+                }}
+              />
+            ) : null
+          }
         />
       )}
       {verifyOpen && note && !isPage && (

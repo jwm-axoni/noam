@@ -617,6 +617,8 @@ export function NoteTopBar({
   star = null,
   share = null,
   width = null,
+  kb = null,
+  crumbs = null,
 }: {
   note: { path: string; label: string } | null;
   /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
@@ -635,8 +637,17 @@ export function NoteTopBar({
   /** The page width button (picked option A), right before the ⋯ menu. Hidden
    *  below 700 px, where the text already fills the screen. */
   width?: { full: boolean; onToggle: () => void } | null;
+  /** A knowledge base page's Published / Draft switch and review buttons, before the avatars. */
+  kb?: ReactNode;
+  /** The breadcrumb to draw instead of the note's folders ("Knowledge base / Pricing / …"). */
+  crumbs?: readonly string[] | null;
 }) {
-  const crumb = note ? breadcrumbFor(note.path, note.label) : null;
+  const crumb =
+    note && crumbs && crumbs.length > 0
+      ? { folders: crumbs.slice(0, -1), name: crumbs[crumbs.length - 1] }
+      : note
+        ? breadcrumbFor(note.path, note.label)
+        : null;
   return (
     <div className="web-topbar">
       <button
@@ -700,6 +711,7 @@ export function NoteTopBar({
         </button>
       )}
       <span className="web-topbar-space" />
+      {!page && kb}
       {!page && share}
       {!page && width && (
         <button
