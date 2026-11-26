@@ -11,13 +11,17 @@
 //   "3" Little bot  — the front card turns violet, with an antenna and rosy cheeks.
 //
 // States: `idle`, `think` (typing dots on the front card, the peeker darts and
-// looks up), `happy` (both smile). Colours are custom properties set on the
-// mascot in web.css (--mascot-front / -back / -gap / -eye / -pupil), from the
-// theme preset in light and dark, so a later "personalize" setting only has to
-// override them; the front card's outline is the surface colour, which is what
-// separates the two cards at any size.
+// looks up), `happy` (both smile). Colours are custom properties set ON the
+// mascot (--mascot-front / -back / -gap / -eye / -pupil / -ink) from the
+// person's helper colour and the theme preset in light and dark
+// (`helperModel.ts mascotVars`, the one authority; web.css keeps a fallback);
+// the front card's outline is the surface colour, which is what separates the
+// two cards at any size. The person's accessory (Your helper) is drawn on the
+// back card, inside its own group, so it ducks and peeks with it.
 
 import { useEffect, useRef, useState, type CSSProperties, type ReactElement } from "react";
+import { useHelperPrefs, useMascotTheme } from "./HelperPrefs";
+import { mascotVars, type HelperAccessory, type HelperColor } from "./helperModel";
 import { MascotMotion, RESTING_POSE, lookToward, subscribeMascotHub, type MascotPose } from "./mascotMotion";
 import type { MascotState } from "./pageAskModel";
 
@@ -37,10 +41,80 @@ function stroke(color: string, width: number, opacity = 1): CSSProperties {
   return { stroke: color, strokeWidth: width, fill: "none", strokeLinecap: "round", opacity };
 }
 
-function BackCard() {
+/** The accessories' outline: the mascot's ink, so a hat reads on a light and a dark surface. */
+const INK: CSSProperties = { stroke: "var(--mascot-ink)", strokeWidth: 1.1, strokeLinejoin: "round" };
+const inkLine = (width: number, color = "var(--mascot-ink)"): CSSProperties => ({ stroke: color, strokeWidth: width, fill: "none", strokeLinecap: "round" });
+
+/**
+ * The seven accessories, original drawings in the back card's own (rotated)
+ * coordinates: its top edge is y = 7, its eyes sit at (37.2, 13) and (45.2, 13).
+ */
+export function MascotAccessory({ id }: { id: HelperAccessory }) {
+  switch (id) {
+    case "beanie":
+      return (
+        <g data-accessory-part="beanie">
+          <path d="M24 9.5Q36-3 48 9.5Z" style={{ ...INK, fill: "#e2574c" }} />
+          <rect x="23" y="7.6" width="26" height="3.6" rx="1.6" style={{ ...INK, fill: "#f2f0ea" }} />
+          <circle cx="36" cy="0.8" r="2.4" style={{ ...INK, fill: "#f2f0ea" }} />
+        </g>
+      );
+    case "headphones":
+      return (
+        <g data-accessory-part="headphones">
+          <path d="M24 13Q24 0 36 0Q48 0 48 13" style={inkLine(2)} />
+          <rect x="21.5" y="10" width="4.6" height="7" rx="2" style={{ ...INK, fill: "#4f8fd6" }} />
+          <rect x="46" y="10" width="4.6" height="7" rx="2" style={{ ...INK, fill: "#4f8fd6" }} />
+        </g>
+      );
+    case "glasses":
+      return (
+        <g data-accessory-part="glasses">
+          <circle cx="37.2" cy="13" r="3.9" style={inkLine(1.3)} />
+          <circle cx="45.2" cy="13" r="3.9" style={inkLine(1.3)} />
+          <path d="M41.1 13h0.2" style={inkLine(1.3)} />
+        </g>
+      );
+    case "party":
+      return (
+        <g data-accessory-part="party">
+          <path d="M31 8.5L36.5-6L42 8.5Z" style={{ ...INK, fill: "#f3c74b" }} />
+          <path d="M33 3.5l6 1.8M34.6-1l3.6 1.1" style={inkLine(1.3, "#e2574c")} />
+          <circle cx="36.5" cy="-6.6" r="1.7" style={{ ...INK, fill: "#e2574c" }} />
+        </g>
+      );
+    case "sprout":
+      return (
+        <g data-accessory-part="sprout">
+          <path d="M36 8V1.5" style={inkLine(1.5, "#3e8d52")} />
+          <path d="M36 3Q30 3 29.5-2Q35-2.5 36 3Z" style={{ ...INK, fill: "#6cc07c" }} />
+          <path d="M36 2Q42 2.5 43-3Q37-3.5 36 2Z" style={{ ...INK, fill: "#6cc07c" }} />
+        </g>
+      );
+    case "crown":
+      return (
+        <g data-accessory-part="crown">
+          <path d="M27 8.5L27.5 0.5L31.5 4.5L36 -1.5L40.5 4.5L44.5 0.5L45 8.5Z" style={{ ...INK, fill: "#f3c74b" }} />
+          <circle cx="36" cy="4.8" r="1.2" style={{ fill: "#4f8fd6" }} />
+        </g>
+      );
+    case "bow":
+      return (
+        <g data-accessory-part="bow">
+          <path d="M44 7.5L39.5 4.2L39.5 10.8ZM44 7.5L48.5 4.2L48.5 10.8Z" style={{ ...INK, fill: "#ec7fb0" }} />
+          <circle cx="44" cy="7.5" r="1.4" style={{ ...INK, fill: "#d9558f" }} />
+        </g>
+      );
+    default:
+      return null;
+  }
+}
+
+function BackCard({ accessory }: { accessory: HelperAccessory }) {
   return (
     <g transform="rotate(12 36 28)">
       <rect x="21" y="7" width="30" height="42" rx="8" style={BACK} />
+      <MascotAccessory id={accessory} />
     </g>
   );
 }
@@ -60,7 +134,7 @@ function FrontCard({ fill = FRONT }: { fill?: string }) {
 }
 
 /** Design 2, alive: drawn from the motion's pose and the Ask's mood. */
-function Peekaboo({ state, pose }: { state: MascotState; pose: MascotPose }) {
+function Peekaboo({ state, pose, accessory }: { state: MascotState; pose: MascotPose; accessory: HelperAccessory }) {
   const happy = state === "happy";
   const think = state === "think";
   const faceOn = state === "idle" && pose.awake;
@@ -79,6 +153,7 @@ function Peekaboo({ state, pose }: { state: MascotState; pose: MascotPose }) {
             </g>
           ))}
           <path d="M35 13.5q2.2-2.6 4.4 0M43 13.5q2.2-2.6 4.4 0" style={stroke(FRONT, 1.7, happy ? 1 : 0)} />
+          <MascotAccessory id={accessory} />
         </g>
       </g>
       <FrontCard />
@@ -109,12 +184,12 @@ function Peekaboo({ state, pose }: { state: MascotState; pose: MascotPose }) {
 }
 
 /** Design 1, still: eyes and a mouth on the front card. */
-function CardBuddy({ state }: { state: MascotState }) {
+function CardBuddy({ state, accessory }: { state: MascotState; accessory: HelperAccessory }) {
   const px = state === "think" ? 1.2 : 0;
   const py = state === "think" ? -1.4 : 0;
   return (
     <>
-      <BackCard />
+      <BackCard accessory={accessory} />
       <FrontCard />
       {state === "happy" ? (
         <path d="M18 35.5q2.6-3 5.2 0M28.8 35.5q2.6-3 5.2 0" style={stroke("var(--mascot-gap)", 1.9)} />
@@ -132,12 +207,12 @@ function CardBuddy({ state }: { state: MascotState }) {
 }
 
 /** Design 3, still: a violet bot with an antenna, round eyes and rosy cheeks. */
-function LittleBot({ state }: { state: MascotState }) {
+function LittleBot({ state, accessory }: { state: MascotState; accessory: HelperAccessory }) {
   const px = state === "think" ? 1.2 : 0;
   const py = state === "think" ? -1.4 : 0;
   return (
     <>
-      <BackCard />
+      <BackCard accessory={accessory} />
       <FrontCard fill="var(--mascot-violet)" />
       <path d="M26 16V9.5" style={stroke("var(--mascot-violet)", 2.2)} />
       <circle cx="26" cy="8" r="2.8" style={{ fill: state === "think" ? "#ffd36b" : "var(--mascot-violet)" }} />
@@ -158,7 +233,7 @@ function LittleBot({ state }: { state: MascotState }) {
   );
 }
 
-const STILL: Record<"1" | "3", (p: { state: MascotState }) => ReactElement> = { "1": CardBuddy, "3": LittleBot };
+const STILL: Record<"1" | "3", (p: { state: MascotState; accessory: HelperAccessory }) => ReactElement> = { "1": CardBuddy, "3": LittleBot };
 
 function prefersReducedMotion(): boolean {
   try {
@@ -174,10 +249,19 @@ export function AskMascot({
   design = ASK_MASCOT_DESIGN,
   wakeKey = 0,
   wakeOnMount = false,
+  color,
+  accessory,
+  still = false,
 }: {
   size: number;
   state?: MascotState;
   design?: MascotDesign;
+  /** The card colour; the person's saved one when left out. */
+  color?: HelperColor;
+  /** The accessory; the person's saved one when left out. */
+  accessory?: HelperAccessory;
+  /** A still drawing (the picker's tiles): no motion, no pointer following. */
+  still?: boolean;
   /** Bump to wake the front card (the pill does on hover). */
   wakeKey?: number;
   /** Wake the front card as soon as the mascot appears (the card does on open). */
@@ -188,9 +272,13 @@ export function AskMascot({
   const [pose, setPose] = useState<MascotPose>(RESTING_POSE);
   const stateRef = useRef(state);
   stateRef.current = state;
+  const { saved } = useHelperPrefs();
+  const theme = useMascotTheme();
+  const shownColor = color ?? saved.color;
+  const shownAccessory = accessory ?? saved.accessory;
 
   useEffect(() => {
-    if (design !== "2") return;
+    if (design !== "2" || still) return;
     let alive = true;
     const m = new MascotMotion(
       (p) => alive && setPose(p),
@@ -217,7 +305,7 @@ export function AskMascot({
     };
     // wakeOnMount is read once, at mount.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [design]);
+  }, [design, still]);
   useEffect(() => motion.current?.setState(state), [state]);
   useEffect(() => {
     if (wakeKey) motion.current?.wake();
@@ -231,13 +319,16 @@ export function AskMascot({
       data-mascot={design}
       data-state={state}
       data-awake={design === "2" && pose.awake ? "" : undefined}
+      data-color={shownColor}
+      data-accessory={shownAccessory}
+      style={mascotVars(shownColor, theme) as CSSProperties}
       width={size}
       height={size}
       viewBox="2 0 56 62"
       aria-hidden="true"
       focusable="false"
     >
-      {Still ? <Still state={state} /> : <Peekaboo state={state} pose={pose} />}
+      {Still ? <Still state={state} accessory={shownAccessory} /> : <Peekaboo state={state} pose={still ? RESTING_POSE : pose} accessory={shownAccessory} />}
     </svg>
   );
 }

@@ -24,6 +24,8 @@ export interface AskAuditEntry {
   model: string;
   outcome: AskOutcome;
   reason?: string | null;
+  /** The "Your helper" style the ask was answered in (migration 046); never its text. */
+  style?: string | null;
   questionChars: number;
   contextChars?: number;
   suggestions?: number;
@@ -37,8 +39,8 @@ export async function recordAsk(entry: AskAuditEntry, db: Queryable = defaultPoo
   await db.query(
     `INSERT INTO ask_audit
        (org_id, user_id, vault_id, doc_id, doc_ids, model, outcome, reason,
-        question_chars, context_chars, suggestions, input_tokens, output_tokens)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
+        question_chars, context_chars, suggestions, input_tokens, output_tokens, style)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)`,
     [
       entry.orgId,
       entry.userId,
@@ -53,6 +55,7 @@ export async function recordAsk(entry: AskAuditEntry, db: Queryable = defaultPoo
       Math.max(0, Math.floor(entry.suggestions ?? 0)),
       entry.inputTokens ?? null,
       entry.outputTokens ?? null,
+      entry.style ?? null,
     ],
   );
 }

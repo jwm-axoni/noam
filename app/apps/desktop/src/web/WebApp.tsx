@@ -52,6 +52,7 @@ import {
   vaultKey,
   writeLastLocation,
   type SettingsTab,
+  isPersonalSettingsTab,
   type WebRoute,
   type WebVault,
 } from "./routes";
@@ -91,6 +92,8 @@ import { isAdminRole } from "./featuresModel";
 import { FactoryReviewPage, FactorySidebar, useFactoryData } from "./FactoryReview";
 import { defaultRequest } from "./factoryReviewModel";
 import { MySettingsPage } from "./MySettingsPage";
+import { HelperPrefsProvider } from "./HelperPrefs";
+import { HelperSettingsPage, HelperWindow } from "./HelperEditor";
 import { GeneralPage } from "./GeneralPage";
 import { MembersPage } from "./MembersPage";
 import { GroupsPage } from "./GroupsPage";
@@ -205,7 +208,12 @@ export function WebApp() {
     unbindWebPanelStore();
     window.location.replace("/sign-in");
   };
-  return <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} onSignOut={signOut} />;
+  // Your helper's prefs load once per signed-in person and are shared by every surface that draws or edits it.
+  return (
+    <HelperPrefsProvider api={api} userId={session!.user.id}>
+      <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} onSignOut={signOut} />
+    </HelperPrefsProvider>
+  );
 }
 
 const NO_PARTICIPANTS: Participant[] = [];
@@ -213,6 +221,7 @@ const NO_PARTICIPANTS: Participant[] = [];
 /** The Vault settings rows' icons, as the picked mockup draws them. */
 const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
   me: ICON.person,
+  helper: ICON.sparkle,
   general: ICON.gear,
   members: ICON.users,
   groups: ICON.grid,
@@ -733,7 +742,7 @@ function WebWorkspace({
   // Vault settings are for owners and admins; anyone else on `/settings` gets their own.
   const notAdmin = myRole !== null && myRole.orgId === orgId && myRole.role !== "unknown" && !isAdminRole(myRole.role);
   useEffect(() => {
-    if (!open || !showSettings || settingsTab === "me" || !notAdmin) return;
+    if (!open || !showSettings || isPersonalSettingsTab(settingsTab) || !notAdmin) return;
     navigate(settingsHref(vaultKey(open.vault), "me"), true);
   }, [open, showSettings, settingsTab, notAdmin, navigate]);
 
@@ -795,6 +804,8 @@ function WebWorkspace({
   const noteReads = useNoteReads(api, !isPage && note ? note.docId : null);
   const showPageAsk = pageAskVisible({ hasNote: !!note, isPage, drawer });
   const [askCardOpen, setAskCardOpen] = useState(false);
+  // The Personalize window (Your helper, option A), opened from the card's mascot.
+  const [helperWindowOpen, setHelperWindowOpen] = useState(false);
   // Ask on a selection (picked B2): the in-page box, or (below 700 px) the
   // card's bottom sheet with the selection pinned. Closing the card unpins it.
   const [pinnedQuote, setPinnedQuote] = useState<string | null>(null);
@@ -844,6 +855,8 @@ function WebWorkspace({
       const target = e.target as Element | null;
       const dialog = target?.closest?.('[role="dialog"], [aria-modal="true"]');
       if (dialog && !dialog.classList.contains("web-page-ask-card")) return;
+      // The Personalize window is modal, wherever focus has wandered.
+      if (document.querySelector(".web-helper-window")) return;
       e.preventDefault();
       if (drawer === "ask") {
         document.querySelector<HTMLTextAreaElement>(".web-drawer .web-ask-input")?.focus();
@@ -1110,6 +1123,20 @@ function WebWorkspace({
                 {ICON.person}
                 <span>Profile and appearance</span>
               </a>
+              <a
+                href={settingsHref(vaultKey(vault), "helper")}
+                className={`web-side-nav-row${settingsTab === "helper" ? " is-active" : ""}`}
+                aria-current={settingsTab === "helper" ? "page" : undefined}
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setSheetOpen(false);
+                  navigate(settingsHref(vaultKey(vault), "helper"));
+                }}
+              >
+                {SETTINGS_ICON.helper}
+                <span>Your helper</span>
+              </a>
               {isVaultAdmin && <div className="web-side-label">Workspace settings</div>}
               {isVaultAdmin && VAULT_SETTINGS_ROWS.map(({ tab, label }) => (
                 <a
@@ -1235,7 +1262,9 @@ function WebWorkspace({
                     : showSettings
                     ? settingsTab === "me"
                       ? { label: "Your settings", icon: ICON.person }
-                      : {
+                      : settingsTab === "helper"
+                        ? { label: "Your helper", icon: SETTINGS_ICON.helper }
+                        : {
                           label: VAULT_SETTINGS_ROWS.find((r) => r.tab === settingsTab)?.label ?? "Settings",
                           icon: SETTINGS_ICON[settingsTab],
                         }
@@ -1286,6 +1315,8 @@ function WebWorkspace({
                 onOpenNote={openNote}
                 onPublished={() => void reloadTree(vault)}
               />
+            ) : showSettings && settingsTab === "helper" ? (
+              <HelperSettingsPage notes={shownNotes} />
             ) : showSettings && settingsTab === "me" ? (
               <MySettingsPage
                 api={api}
@@ -1464,6 +1495,17 @@ function WebWorkspace({
               readsSettled={noteReads.flush}
               quote={pinnedQuote}
               onUnpin={() => setPinnedQuote(null)}
+              onPersonalize={() => setHelperWindowOpen(true)}
+            />
+          )}
+          {helperWindowOpen && (
+            <HelperWindow
+              notes={shownNotes}
+              onClose={() => {
+                setHelperWindowOpen(false);
+                // Back to where it was opened from: the floating mascot.
+                document.querySelector<HTMLElement>(".web-page-ask-pill")?.focus();
+              }}
             />
           )}
           {selAsk && note && selAsk.docId === note.docId && (

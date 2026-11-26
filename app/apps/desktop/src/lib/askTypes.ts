@@ -57,3 +57,26 @@ export interface AskHistoryTurn {
   role: "user" | "assistant";
   content: string;
 }
+
+/**
+ * "Your helper" (`GET/PUT /api/me/helper`): how the person's Ask mascot looks
+ * and talks. Per user, not per workspace. The web's pure `helperModel.ts`
+ * owns every decision about these values; this is only the wire shape.
+ */
+export interface HelperPrefsWire {
+  name: string;
+  color: string;
+  accessory: string;
+  tone: string;
+  customInstructions: string | null;
+  instructionsDocId: string | null;
+}
+
+export interface HelperPrefsResponse extends HelperPrefsWire {
+  /** The style page as the caller may see it now (null when none is picked). */
+  instructionsPage:
+    | { docId: string; restricted: false; title: string; relPath: string; vaultId: string }
+    | { docId: string; restricted: true }
+    | null;
+  updatedAt: string | null;
+}
