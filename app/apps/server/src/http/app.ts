@@ -25,6 +25,7 @@ import { createRepairRoutes } from "./routes/repair.js";
 import { createVersionRoutes } from "./routes/versions.js";
 import { createExportRoutes } from "./routes/export.js";
 import { createApprovalRoutes } from "./routes/approvals.js";
+import { createCommentRoutes } from "./routes/comments.js";
 import { createGovernanceRoutes } from "./routes/governance.js";
 import { createHomeRoutes } from "./routes/home.js";
 import { createSidebarListRoutes } from "./routes/sidebar-lists.js";
@@ -90,6 +91,12 @@ export interface AppDeps extends ShareDeps {
    * token expires. Inner routers keep it optional for focused unit tests.
    */
   onAclChanged: (vaultId: string) => void;
+  /**
+   * A note's inline comments changed (src/comments/) → subscribers who can read
+   * the note re-read its threads (`comments` vault-channel frame). Optional: a
+   * missing broadcast only delays a teammate's panel until it is next opened.
+   */
+  onCommentsChanged?: (vaultId: string, docId: string) => void;
   /**
    * Agent-token revocation (ADR 0003 item 5). Both fire from
    * `DELETE /api/mcp/tokens/:id` when the token was an agent token:
@@ -289,6 +296,7 @@ export function createApp(deps: AppDeps): Hono {
     }),
   );
   app.route("/api", createApprovalRoutes({ docWriter: deps.docWriter }));
+  app.route("/api", createCommentRoutes({ onCommentsChanged: deps.onCommentsChanged }));
   app.route("/api", createExportRoutes({ docWriter: deps.docWriter }));
   // Freshness governance + the Needs review feed (migration 035).
   app.route("/api", createGovernanceRoutes({ docWriter: deps.docWriter }));
@@ -374,6 +382,7 @@ export function createApp(deps: AppDeps): Hono {
       docWriter: deps.docWriter,
       disconnectDoc: deps.disconnectDoc,
       onRegistryChanged: deps.onRegistryChanged,
+      onCommentsChanged: deps.onCommentsChanged,
       disconnectParticipant: deps.disconnectParticipant,
       onParticipantGone: deps.onParticipantGone,
       audit: deps.mcpAudit ?? createMcpAudit(),

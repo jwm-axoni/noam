@@ -90,6 +90,8 @@ export interface McpDeps {
    *  registry routes use, so an AI's structural edit lands live exactly like a
    *  teammate's. */
   onRegistryChanged?: (vaultId: string, originId: string | null) => void;
+  /** A note's comments changed (comment tools); see `AppDeps.onCommentsChanged`. */
+  onCommentsChanged?: (vaultId: string, docId: string) => void;
   /** Agent-token revocation hooks — see `AppDeps` in `../app.ts`. */
   disconnectParticipant?: (participantId: string) => void;
   onParticipantGone?: (organizationId: string, participantId: string) => void;
@@ -248,6 +250,7 @@ export function createMcpRoutes(deps: McpDeps): Hono {
       // No origin to skip: an MCP client isn't a vault-channel subscriber, so
       // every connected app should hear about this write.
       onRegistryChanged: (vaultId) => deps.onRegistryChanged?.(vaultId, null),
+      onCommentsChanged: deps.onCommentsChanged,
       audit: deps.audit,
       readBudget: deps.audit,
     };

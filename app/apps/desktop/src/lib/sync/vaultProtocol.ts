@@ -110,6 +110,7 @@ export type ServerControl =
   | { t: "registry" }
   | { t: "member"; name: string }
   | ({ t: "presence" } & PresenceState)
+  | { t: "comments"; docId: string } // a readable note's inline comments changed
   | { t: "err"; message: string };
 
 export function encodeHello(frame: Omit<HelloFrame, "t">): string {
@@ -188,6 +189,9 @@ export function parseServerControl(text: string): ServerControl | null {
   }
   if (t === "drop" && typeof (v as { docId?: unknown }).docId === "string") {
     return { t: "drop", docId: (v as { docId: string }).docId };
+  }
+  if (t === "comments" && typeof (v as { docId?: unknown }).docId === "string") {
+    return { t: "comments", docId: (v as { docId: string }).docId };
   }
   if (t === "err" && typeof (v as { message?: unknown }).message === "string") {
     return { t: "err", message: (v as { message: string }).message };

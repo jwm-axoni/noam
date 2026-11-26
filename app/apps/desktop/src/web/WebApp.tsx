@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { ApiClient, type SessionInfo } from "../lib/api";
+import { ApiClient, type CommentAnchor, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
 import "./web.css";
@@ -14,6 +14,9 @@ import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./Note
 import { AskPanel } from "./AskPanel";
 import { useNoteVerification, VerificationByline, VerificationDialog } from "./Verification";
 import { PageInfoPanel } from "./PageInfoPanel";
+import { CommentsPanel, useNoteComments } from "./CommentsPanel";
+import { threadCounts, type MentionCandidate, type Placement, type ThreadTab } from "./commentsModel";
+import { resolveWikilink } from "./links";
 import { NoteTopBar, QuickOpen, SidebarTop, ICON, type MenuItem } from "./WebChrome";
 import { isSearchShortcut, createUntitledNote } from "./shell";
 import { readPropertiesMode, writePropertiesMode } from "../lib/prefs";
@@ -443,6 +446,26 @@ function WebWorkspace({
     refreshVerification();
     setVerifyOpen(true);
   }, [refreshVerification]);
+  // ---- Inline comments (picked option B: the rail's Comments panel) --------
+  const comments = useNoteComments(api, !isPage && note ? note.docId : null);
+  const commentThreads = comments.load?.status === "ready" ? comments.load.data.threads : null;
+  const [commentActive, setCommentActive] = useState<string | null>(null);
+  const [commentDraft, setCommentDraft] = useState<CommentAnchor | null>(null);
+  const [commentTab, setCommentTab] = useState<ThreadTab>("open");
+  const [placements, setPlacements] = useState<ReadonlyMap<string, Placement>>(() => new Map());
+  useEffect(() => {
+    setCommentActive(null);
+    setCommentDraft(null);
+    setCommentTab("open");
+    setPlacements(new Map());
+  }, [verifyDocId]);
+  // The vault channel says this note's threads changed (someone else, or an agent over MCP).
+  const commentsDocRef = useRef<string | null>(null);
+  commentsDocRef.current = verifyDocId;
+  const reloadComments = useRef(comments.reload);
+  reloadComments.current = comments.reload;
+  // Who "@" can name: the vault's members, read the first time the panel opens.
+  const [mentionPeople, setMentionPeople] = useState<{ orgId: string; people: MentionCandidate[] } | null>(null);
   const [role, setRole] = useState<{ orgId: string; role: string | null } | null>(null);
   const vaultForPanels = open ? { id: open.vault.id, organizationId: open.vault.organizationId } : null;
   // Bound on first open of the drawer (per vault), not on load: a person who
@@ -474,6 +497,9 @@ function WebWorkspace({
   const [presence, setPresence] = useState<WebVaultPresence | null>(null);
   useEffect(() => {
     if (!open) return;
+    // A comments frame sent while the channel was down is never replayed, so
+    // every return to `synced` after the first re-reads the open note's.
+    let syncedOnce = false;
     const p = startWebVaultPresence({
       api,
       vaultId: open.vault.id,
@@ -481,6 +507,14 @@ function WebWorkspace({
       name: session.user.name || session.user.email,
       color: presenceUser(userId, session.user.name).color,
       onPeers: (peers) => setWebPresence(peers),
+      onComments: (docId) => {
+        if (docId === commentsDocRef.current) reloadComments.current();
+      },
+      onStatus: (status) => {
+        if (status !== "synced") return;
+        if (syncedOnce && commentsDocRef.current) reloadComments.current();
+        syncedOnce = true;
+      },
     });
     setPresence(p);
     return () => {
@@ -503,6 +537,32 @@ function WebWorkspace({
     if (!noteDocId && drawer && drawerTabNeedsNote(drawer)) dispatchDrawer({ type: "close" });
   }, [noteDocId, drawer]);
   const accessEntries = useMemo(() => (open ? webTreeAccessEntries(open.tree) : []), [open]);
+  // Closing the panel ends the draft and lets go of the open card.
+  const commentsOpen = drawer === "comments";
+  useEffect(() => {
+    if (commentsOpen) return;
+    setCommentDraft(null);
+    setCommentActive(null);
+  }, [commentsOpen]);
+  useEffect(() => {
+    if (!commentsOpen || !orgId || mentionPeople?.orgId === orgId) return;
+    let cancelled = false;
+    api.listMembers(orgId).then(
+      (ms) =>
+        !cancelled &&
+        setMentionPeople({
+          orgId,
+          people: ms
+            .filter((m) => m.userId !== userId && m.user?.name)
+            .map((m) => ({ userId: m.userId, name: m.user!.name }))
+            .sort((a, b) => a.name.localeCompare(b.name)),
+        }),
+      () => !cancelled && setMentionPeople({ orgId, people: [] }),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, commentsOpen, orgId, userId, mentionPeople?.orgId]);
   useEffect(() => {
     if (!drawer) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1117,6 +1177,29 @@ function WebWorkspace({
                 versionPreview={drawer === "history" ? preview : null}
                 editHandle={editHandle}
                 byline={<VerificationByline state={verification.state} onOpen={openVerify} />}
+                comments={
+                  commentThreads
+                    ? {
+                        threads: commentThreads,
+                        active: commentActive,
+                        draft: commentDraft,
+                        onComment: (anchor) => {
+                          setCommentDraft(anchor);
+                          setCommentActive(null);
+                          setCommentTab("open");
+                          openTool("comments");
+                        },
+                        onOpenThread: (id) => {
+                          const t = commentThreads.find((x) => x.id === id);
+                          setCommentTab(t?.resolved ? "resolved" : "open");
+                          setCommentDraft(null);
+                          setCommentActive(id);
+                          openTool("comments");
+                        },
+                        onPlacements: setPlacements,
+                      }
+                    : undefined
+                }
               />
             ) : null}
           </div>
@@ -1127,6 +1210,7 @@ function WebWorkspace({
               onToggle={toggleTool}
               onVerify={note ? openVerify : undefined}
               verifyOpen={verifyOpen}
+              commentCount={commentThreads ? threadCounts(commentThreads).open : 0}
             />
           )}
           {drawer && !showReview && !showSettings && !showFactory && (
@@ -1154,6 +1238,35 @@ function WebWorkspace({
                     notes={shownNotes}
                     editHandle={editHandle}
                     onOpenNote={openNote}
+                  />
+                ) : null
+              }
+              comments={
+                drawer === "comments" && note ? (
+                  <CommentsPanel
+                    load={comments.load}
+                    api={api}
+                    placements={placements}
+                    active={commentActive}
+                    onActivate={(id) => {
+                      setCommentDraft(null);
+                      setCommentActive(id);
+                    }}
+                    draft={commentDraft}
+                    onDraftDone={() => setCommentDraft(null)}
+                    self={{
+                      name: session.user.name || session.user.email,
+                      color: identity?.color ?? presenceUser(userId, session.user.name).color,
+                    }}
+                    people={mentionPeople && mentionPeople.orgId === vault.organizationId ? mentionPeople.people : []}
+                    onChanged={comments.set}
+                    onOpenLink={(target) => {
+                      const hit = resolveWikilink(notes, target);
+                      if (hit) openNote(hit.docId);
+                      else toast(`No note named “${target}” in this vault.`, "error");
+                    }}
+                    tab={commentTab}
+                    onTab={setCommentTab}
                   />
                 ) : null
               }

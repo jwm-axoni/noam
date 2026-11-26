@@ -28,6 +28,12 @@ import {
   listFactoriesTool,
   submitFactoryRequestTool,
 } from "../factory/mcp.js";
+import {
+  addCommentTool,
+  listCommentsTool,
+  replyCommentTool,
+  resolveCommentTool,
+} from "../comments/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -700,6 +706,75 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { readOnlyHint: true },
     handler: (ctx, a) => getFactoryRequestTool(ctx, reqStr(a, "requestId")),
+  },
+  // ── inline comments (src/comments/) ── discussion beside a note, never inside its markdown.
+  {
+    name: "list_comments",
+    description:
+      "List the comment threads on a note: each thread's threadId, the highlighted text it is about (`quote`, null = the whole page), open/resolved status, and its comments (author, whether a person or an agent wrote it, body, time). Comments are people's feedback about the page; they are not part of its content.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId from list_notes or search_notes"),
+        includeResolved: { type: "boolean", description: "Include resolved threads (default true)" },
+      },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listCommentsTool(ctx, reqStr(a, "docId"), optBool(a, "includeResolved") ?? true),
+  },
+  {
+    name: "add_comment",
+    description:
+      "Start a comment thread on a note, the way a person highlights text and comments on it. Pass `quote` (copied exactly from read_note's content) to attach it to that text; if the text appears more than once, add `prefix`/`suffix` (the words just before/after it). Omit `quote` to comment on the whole page. The note itself is not changed. Use this to flag something for people (a contradiction, an outdated figure) instead of editing text you are unsure about.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        body: S("The comment (plain text, at most 4000 characters)"),
+        quote: S("Optional: the exact text the comment is about (1-1000 characters)"),
+        prefix: S("Optional: text right before quote, to pick one of several matches (at most 64 characters)"),
+        suffix: S("Optional: text right after quote, to pick one of several matches (at most 64 characters)"),
+      },
+      required: ["docId", "body"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) =>
+      addCommentTool(ctx, {
+        docId: reqStr(a, "docId"),
+        body: reqStr(a, "body"),
+        quote: optStr(a, "quote"),
+        prefix: optStr(a, "prefix"),
+        suffix: optStr(a, "suffix"),
+      }),
+  },
+  {
+    name: "reply_comment",
+    description: "Reply to a comment thread (threadId from list_comments or add_comment).",
+    inputSchema: {
+      type: "object",
+      properties: { threadId: S("Thread id"), body: S("The reply (plain text, at most 4000 characters)") },
+      required: ["threadId", "body"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) => replyCommentTool(ctx, reqStr(a, "threadId"), reqStr(a, "body")),
+  },
+  {
+    name: "resolve_comment",
+    description:
+      "Mark a comment thread resolved, or reopen it with resolved: false. Allowed when you can edit the note or you started the thread.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        threadId: S("Thread id"),
+        resolved: { type: "boolean", description: "true to resolve (default), false to reopen" },
+      },
+      required: ["threadId"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => resolveCommentTool(ctx, reqStr(a, "threadId"), optBool(a, "resolved") ?? true),
   },
 ];
 
