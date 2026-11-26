@@ -44,7 +44,8 @@ picked), `built-member-1280.png` (a plain member's menu).
 | A2: Folders collapsed, with pills | Folders with pills, folders open | the folder tree's existing open-by-default behaviour is kept |
 | A2: new notes land in HR | same (the space's first folder) | |
 | Inbox counts only the space's reviews | same (and the Needs review page shows only them) | counted from the loaded feed |
-| Count pills: grey, filled accent on the active row | same, light and dark | |
+| Count pills: grey, filled accent on the active row | same, light and dark (`built-company-active-sidebar.png`) | pills 20 px tall at 10% ink, the active row tinted 17% with an accent icon, closer to the Tolaria reference |
+| (not drawn) | a team list saved from the old Teams section opens as that team's space | before, it stayed open in the company space with no row highlighted |
 | Phone mockup (drawn for option A's grouped list) | B1 cards in the phone sheet | the picked option is B1 |
 
 ## Known gaps

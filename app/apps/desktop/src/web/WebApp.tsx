@@ -68,6 +68,7 @@ import {
   buildSpaces,
   folderNoteCount,
   listInSpace,
+  upgradeTeamList,
   newNoteFolder,
   parseSpaceKey,
   resolveSpace,
@@ -474,6 +475,28 @@ function WebWorkspace({
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null);
   // A company-only list (another team, My notes) reads as All notes inside a team or personal space.
   const list = currentSpace ? listInSpace(currentSpace, rawList) : rawList;
+  // A team list left over from the old Teams section opens as that team's space.
+  const upgrade = spaces && currentSpace && sidebarData.teams !== null ? upgradeTeamList(spaces, currentSpace, rawList) : null;
+  useEffect(() => {
+    if (!upgrade || !openVaultId) return;
+    if (upgrade.spaceKey) {
+      setSpacePick({ vaultId: openVaultId, key: upgrade.spaceKey });
+      try {
+        localStorage.setItem(`noam.web.space.${openVaultId}`, JSON.stringify(upgrade.spaceKey));
+      } catch {
+        /* private window: the choice lasts this visit */
+      }
+    }
+    // Not chooseList: this is a restore, not a pick, so a Table/Board view must not open wide over the page.
+    setListSel({ vaultId: openVaultId, list: upgrade.list });
+    try {
+      if (upgrade.list) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(upgrade.list));
+      else localStorage.removeItem(`noam.web.list.${openVaultId}`);
+    } catch {
+      /* private window: the choice lasts this visit */
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [upgrade?.spaceKey, upgrade?.list?.kind, openVaultId]);
   const scoped = !!currentSpace && currentSpace.kind !== "company";
   const reviewFeed =
     currentSpace && open && review.feed.status === "ready" ? scopeFeed(review.feed, currentSpace, open.vault.id) : review.feed;

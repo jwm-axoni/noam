@@ -250,6 +250,46 @@ try {
   await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Vault" }).click();
   await page.waitForFunction(() => document.querySelector(".web-vault-sub")?.textContent === "Company space", null, { timeout: 15000 });
 
+  // ── A team list left over from the old Teams section ─────────────────────
+  // It opens as that team's space (its All notes, highlighted), not as a list
+  // with no row in the company sidebar.
+  const sales = await one(`SELECT id FROM groups WHERE org_id = $1 AND name = 'Sales' AND deleted_at IS NULL`, [org.id]);
+  await page.evaluate(
+    ([vid, gid]) => {
+      localStorage.setItem(`noam.web.list.${vid}`, JSON.stringify({ kind: "team", groupId: gid, name: "Sales" }));
+      localStorage.setItem(`noam.web.space.${vid}`, JSON.stringify("company"));
+    },
+    [vault.id, sales.id],
+  );
+  await page.goto(`${ORIGIN}/v/demo-vault`, { waitUntil: "load" });
+  await page.waitForFunction(() => document.querySelector(".web-vault-label")?.textContent === "Sales", null, { timeout: 20000 }).catch(() => {});
+  check("an old team list opens as that team's space", (await text(page.locator(".web-vault-label"))) === "Sales", await text(page.locator(".web-vault-label")));
+  const activeRow = page.locator(".web-sections .web-side-nav-row.is-active", { hasText: "All notes" });
+  check("…with All notes highlighted", (await activeRow.count()) === 1);
+  // Back to the company, All notes open: the Tolaria-style highlighted row and pills.
+  await openMenu(page);
+  await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Vault" }).click();
+  await page.waitForFunction(() => document.querySelector(".web-vault-sub")?.textContent === "Company space", null, { timeout: 15000 });
+  await page.locator(".web-sections .web-side-nav-row", { hasText: "All notes" }).click();
+  await page.locator(".web-sections .web-side-nav-row.is-active", { hasText: "All notes" }).waitFor({ timeout: 15000 });
+  const tones = await page.evaluate(() => {
+    const row = document.querySelector(".web-sections .web-side-nav-row.is-active");
+    const pill = row?.querySelector(".web-sec-count");
+    // The accent as the browser resolves it, to compare the pill's fill against.
+    const probe = document.createElement("span");
+    probe.style.background = "var(--accent)";
+    document.body.append(probe);
+    const accent = getComputedStyle(probe).backgroundColor;
+    probe.remove();
+    return { row: row && getComputedStyle(row).backgroundColor, pill: pill && getComputedStyle(pill).backgroundColor, accent };
+  });
+  check(
+    "the active row is tinted and its pill filled with the accent",
+    !!tones.row && tones.row !== "rgba(0, 0, 0, 0)" && tones.pill === tones.accent,
+    JSON.stringify(tones),
+  );
+  await page.screenshot({ path: join(SHOTS, "spaces-company-active.png"), clip: { x: 0, y: 0, width: 300, height: 860 } });
+
   // ── Phone ─────────────────────────────────────────────────────────────────
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light" });
   const ph = await signIn(phone, OWNER);

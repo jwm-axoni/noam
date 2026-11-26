@@ -17,6 +17,7 @@ import {
   scopeFeed,
   sectionsFor,
   switcherSub,
+  upgradeTeamList,
 } from "../spacesModel";
 import { DRAWN_SECTIONS } from "../sidebarModel";
 import type { WebTreeFolder, WebTreeNode } from "../tree";
@@ -155,6 +156,20 @@ describe("scoping", () => {
     expect(scopedListQuery(spaces[0], { kind: "team", groupId: "g-hr", name: "HR" })).toEqual({ teamGroupId: "g-hr" });
     expect(listInSpace(hr, { kind: "team", groupId: "g-it", name: "IT" })).toEqual({ kind: "all" });
     expect(listInSpace(hr, null)).toBeNull();
+  });
+
+  it("opens a team list left over from the old Teams section as that team's space", () => {
+    const sales = { kind: "team", groupId: "g-sales", name: "Sales" } as const;
+    expect(upgradeTeamList(spaces, spaces[0], sales)).toEqual({ spaceKey: "team:g-sales", list: { kind: "all" } });
+    // Not one of the person's spaces: the list closes.
+    expect(upgradeTeamList(spaces, spaces[0], { kind: "team", groupId: "g-legal", name: "Legal" })).toEqual({
+      spaceKey: null,
+      list: null,
+    });
+    // Anything else is left alone.
+    expect(upgradeTeamList(spaces, spaces[0], { kind: "all" })).toBeNull();
+    expect(upgradeTeamList(spaces, spaces[0], null)).toBeNull();
+    expect(upgradeTeamList(spaces, hr, sales)).toBeNull();
   });
 
   it("draws one root's contents, or several roots, and finds a folder with no id by path", () => {
