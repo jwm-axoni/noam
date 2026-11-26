@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { EgressAuditEntry } from "../../lib/egressTypes";
 import type { ManagedFolder } from "../../lib/governanceTypes";
 import {
+  addFormTab,
   addName,
   allowRows,
   applyDelta,
@@ -32,6 +33,12 @@ describe("the models and tools tables", () => {
     expect(parseEgressTab("?tab=log")).toBe("log");
     expect(parseEgressTab("?tab=tools")).toBe("tools");
     expect(parseEgressTab("")).toBe("models");
+  });
+
+  it("opens the add form on Models from the Log, and in place on Models or Tools", () => {
+    expect(addFormTab("log")).toBe("models");
+    expect(addFormTab("tools")).toBe("tools");
+    expect(addFormTab("models")).toBe("models");
   });
 
   it("lists names with who uses them and which spaces let them through", () => {

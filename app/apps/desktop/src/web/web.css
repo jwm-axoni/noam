@@ -2389,6 +2389,15 @@ a.web-home-tile:focus-visible,
   font: inherit;
   cursor: pointer;
 }
+/* A cited link and its number never part: the button is an atomic inline, so
+   without this the number could wrap onto a line of its own. The label itself
+   still wraps inside the button. */
+.web-home-ask-linkcite {
+  white-space: nowrap;
+}
+.web-home-ask-linkcite .web-home-ask-link {
+  white-space: normal;
+}
 .web-home-ask-cite {
   margin-left: 1px;
   color: #6b5bc4;
@@ -2471,12 +2480,18 @@ a.web-home-tile:focus-visible,
   flex: 1;
   min-width: 0;
 }
+/* Two lines at most, then an ellipsis: a long note name reads whole more often
+   than a one-line cut, and the badge keeps its place beside it. */
 .web-home-ask-card-title {
+  display: -webkit-box;
   overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
   font-size: 13.5px;
   font-weight: 500;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
 }
 .web-home-ask-card-place {
   overflow: hidden;

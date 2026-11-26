@@ -194,6 +194,7 @@ describe("web Ask", () => {
     expect(plan).toEqual({
       docId: f.plan,
       title: expect.any(String),
+      relPath: expect.stringMatching(/\.md$/),
       revision: revisionOf("# Plan\n\nThe launch budget is forty thousand.\n"),
       approved: false,
     });
@@ -395,7 +396,7 @@ describe("web Ask", () => {
       },
     ]);
     expect(res.body.citations).toEqual([
-      { docId: f.plan, title: expect.any(String), revision: revisionOf(live), approved: false },
+      { docId: f.plan, title: expect.any(String), relPath: expect.any(String), revision: revisionOf(live), approved: false },
     ]);
     expect(fake.requests[0].messages.at(-1)!.content).toMatch(
       /<selection-([0-9a-f]+)>\nforty thousand\n<\/selection-\1>/,
@@ -749,7 +750,7 @@ describe("web Ask", () => {
       expect(sourceBodies(msg).some((b) => b.includes("draft-ninety"))).toBe(false);
       expect(fake.requests[0].system).toContain("It is NOT an answer source");
       expect(res.body.citations).toEqual([
-        { docId: f.plan, title: expect.any(String), revision: revisionOf(PLAN), approved: true },
+        { docId: f.plan, title: expect.any(String), relPath: expect.any(String), revision: revisionOf(PLAN), approved: true },
       ]);
       expect(res.body.suggestions).toEqual([
         {

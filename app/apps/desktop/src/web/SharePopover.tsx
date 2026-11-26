@@ -369,7 +369,10 @@ function PeopleTab({
                 {r.title}
                 {r.you && <span className="web-share-you"> (you)</span>}
               </span>
-              <span className="web-share-sub">{r.sub}</span>
+              {/* Ellipsized when narrow (the 390 px sheet): the tooltip carries the whole line. */}
+              <span className="web-share-sub" title={r.sub}>
+                {r.sub}
+              </span>
             </span>
             {r.grant ? (
               <select
@@ -454,7 +457,11 @@ function AddField({ sharing, disabled, onPick }: { sharing: NoteSharing; disable
               onClick={() => pick(c)}
             >
               <span className="web-share-name">{c.label}</span>
-              {c.sub && <span className="web-share-sub">{c.sub}</span>}
+              {c.sub && (
+                <span className="web-share-sub" title={c.sub}>
+                  {c.sub}
+                </span>
+              )}
             </li>
           ))}
         </ul>

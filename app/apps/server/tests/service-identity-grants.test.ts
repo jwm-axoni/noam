@@ -5,6 +5,7 @@ import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
 import { seedFolder, seedMember, seedNote, seedOrg, seedVault } from "./helpers/seed.js";
+import { ensurePersonalSpace } from "../src/registry/personal-space.js";
 
 /**
  * `GET /api/orgs/:orgId/service-identities/:id/grants`: what a service
@@ -102,5 +103,44 @@ describe("service identity grants", () => {
       grants: Array<{ name: string | null }>;
     };
     expect(body.grants.map((g) => g.name)).toEqual([null]);
+  });
+  it("labels a grant inside someone's My notes as private for every admin but that space's owner", async () => {
+    const owner = await signUp("owner@example.com");
+    const admin = await signUp("admin@example.com");
+    const org = await seedOrg("Sample Co", "sample-co-private");
+    await seedMember(org, owner.userId, "owner");
+    await seedMember(org, admin.userId, "admin");
+    const vault = await seedVault(org);
+    const space = await ensurePersonalSpace(vault, org, admin.userId);
+    if (!space.ok) throw new Error("no personal space");
+    const sub = await seedFolder(vault, space.folderId, "Plans", `${space.path}/Plans`);
+    const note = await seedNote(vault, sub, `${space.path}/Plans/Salary review.md`);
+    const created = await req(owner, "POST", `/api/orgs/${org}/service-identities`, { name: "Helper", maxPermission: "view" });
+    const svc = (await created.json()) as { id: string; participantId: string };
+    await agentShare(org, svc.participantId, "file", note, "view");
+    await agentShare(org, svc.participantId, "folder", sub, "view");
+    await agentShare(org, svc.participantId, "folder", space.folderId, "view");
+    const path = `/api/orgs/${org}/service-identities/${svc.id}/grants`;
+
+    const theirs = await (await req(owner, "GET", path)).text();
+    expect(theirs).not.toContain("Salary");
+    expect(theirs).not.toContain("Plans");
+    const seen = (JSON.parse(theirs) as { grants: Array<Record<string, unknown>> }).grants;
+    expect(seen).toEqual(
+      expect.arrayContaining([
+        { resourceType: "file", resourceId: note, permission: "view", name: null, private: true },
+        { resourceType: "folder", resourceId: sub, permission: "view", name: null, private: true },
+        // The space folder itself is listed to admins anyway (access-tree), so it keeps its name.
+        { resourceType: "folder", resourceId: space.folderId, permission: "view", name: space.path },
+      ]),
+    );
+
+    const mine = (await (await req(admin, "GET", path)).json()) as { grants: Array<Record<string, unknown>> };
+    expect(mine.grants).toEqual(
+      expect.arrayContaining([
+        { resourceType: "file", resourceId: note, permission: "view", name: `${space.path}/Plans/Salary review.md` },
+        { resourceType: "folder", resourceId: sub, permission: "view", name: `${space.path}/Plans` },
+      ]),
+    );
   });
 });

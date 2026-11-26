@@ -16,6 +16,7 @@ import {
   canSend,
   homeAskAvailability,
   homeAskPlaceholder,
+  latestAnswerId,
   latestCitations,
   showSuggestions,
   sourceCards,
@@ -25,6 +26,8 @@ import {
   type SourceCard,
 } from "./homeAskModel";
 import { ICON } from "./WebChrome";
+
+const NO_STATUSES: Record<string, LiveApproval> = {};
 
 type StatusLoad = { orgId: string; value: AskStatus | null; failed?: boolean };
 
@@ -95,6 +98,8 @@ export function HomeAsk({
 
   const close = () => {
     generation.current++;
+    asked.current = { answerId: null, ids: new Set() };
+    setLive({ answerId: null, statuses: {} });
     setTurns([]);
     setQuestion("");
     setFollowUp("");
@@ -111,13 +116,21 @@ export function HomeAsk({
     }
   };
 
-  // Which approved sources have moved on since their approval (one GET each, capped).
-  const [live, setLive] = useState<Record<string, LiveApproval>>({});
+  // Which approved sources have moved on since their approval (one GET each,
+  // at most APPROVAL_LOOKUP_CAP per answer). Scoped to the answer whose sources
+  // show: a new answer starts from nothing (a note may have been approved or
+  // edited since), and closing the conversation forgets it all.
+  const answerId = latestAnswerId(turns);
+  const [live, setLive] = useState<{ answerId: number | null; statuses: Record<string, LiveApproval> }>({ answerId: null, statuses: {} });
+  const asked = useRef<{ answerId: number | null; ids: Set<string> }>({ answerId: null, ids: new Set() });
   const baseCards = useMemo(() => sourceCards(latestCitations(turns), notes), [turns, notes]);
   useEffect(() => {
-    const ids = approvalLookups(baseCards, live);
+    if (asked.current.answerId !== answerId) asked.current = { answerId, ids: new Set() };
+    if (answerId === null) return;
+    const scope = asked.current;
+    const ids = approvalLookups(baseCards, scope.ids);
     if (ids.length === 0) return;
-    let cancelled = false;
+    for (const id of ids) scope.ids.add(id);
     void Promise.all(
       ids.map((id) =>
         api.getNoteApproval(id).then(
@@ -126,13 +139,13 @@ export function HomeAsk({
         ),
       ),
     ).then((rows) => {
-      if (!cancelled) setLive((prev) => ({ ...prev, ...Object.fromEntries(rows) }));
+      // Lands only on the answer it was asked for.
+      if (asked.current !== scope) return;
+      setLive((prev) => ({ answerId, statuses: { ...(prev.answerId === answerId ? prev.statuses : {}), ...Object.fromEntries(rows) } }));
     });
-    return () => {
-      cancelled = true;
-    };
-  }, [api, baseCards, live]);
-  const cards = useMemo(() => sourceCards(latestCitations(turns), notes, live), [turns, notes, live]);
+  }, [api, baseCards, answerId]);
+  const statuses = live.answerId === answerId ? live.statuses : NO_STATUSES;
+  const cards = useMemo(() => sourceCards(latestCitations(turns), notes, statuses), [turns, notes, statuses]);
   const busy = turns.some((t) => t.state === "asking");
   const blocked = availability.kind === "blocked" ? availability.notice : null;
 
@@ -250,7 +263,7 @@ function AnswerText({
             if (!p.docId) return <span key={i}>{p.label}</span>;
             const docId = p.docId;
             return (
-              <span key={i}>
+              <span key={i} className="web-home-ask-linkcite">
                 <button type="button" className="web-home-ask-link" onClick={() => onOpen(docId)}>
                   {p.label}
                 </button>
@@ -276,7 +289,9 @@ function Sources({ cards, onOpen }: { cards: readonly SourceCard[]; onOpen: (doc
                 {c.n}
               </span>
               <span className="web-home-ask-card-body">
-                <span className="web-home-ask-card-title">{c.title}</span>
+                <span className="web-home-ask-card-title" title={c.title}>
+                  {c.title}
+                </span>
                 {c.place && <span className="web-home-ask-card-place">{c.place}</span>}
               </span>
               <span className={`web-home-ask-card-badge is-${c.badge.tone}`}>{c.badge.label}</span>

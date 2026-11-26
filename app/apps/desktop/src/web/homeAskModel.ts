@@ -92,19 +92,35 @@ export type LiveApproval = "approved" | "draft" | "none";
 export const APPROVAL_LOOKUP_CAP = 8;
 
 /**
- * Which cards need their live approval looked up: approved ones not yet
- * known, in order, capped. A card read as live text needs none.
+ * Which cards need their live approval looked up for THIS answer: approved
+ * ones not already asked about for it, in order, and never more than the cap
+ * across the whole answer (`asked` is every id already looked up for it, so a
+ * second pass fills only what room is left). A card read as live text needs
+ * none. Statuses never carry over from an earlier answer: the note may have
+ * been approved or edited since.
  */
-export function approvalLookups(cards: readonly SourceCard[], known: Readonly<Record<string, LiveApproval>>): string[] {
+export function approvalLookups(cards: readonly SourceCard[], asked: ReadonlySet<string>): string[] {
+  const room = APPROVAL_LOOKUP_CAP - asked.size;
+  if (room <= 0) return [];
   return cards
-    .filter((c) => c.badge.tone !== "live" && !(c.docId in known))
-    .slice(0, APPROVAL_LOOKUP_CAP)
+    .filter((c) => c.badge.tone !== "live" && !asked.has(c.docId))
+    .slice(0, room)
     .map((c) => c.docId);
+}
+
+/** The id of the turn whose sources are shown (the newest answered one), or null. */
+export function latestAnswerId(turns: readonly AskTurn[]): number | null {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const t = turns[i];
+    if (t.state === "answered" && t.reply) return t.id;
+  }
+  return null;
 }
 
 /**
  * The cards, numbered in the server's order. A page shows by its filename
- * stem, as everywhere in the UI; its folders come from the vault's tree.
+ * stem, as everywhere in the UI (from the vault's tree, else the citation's
+ * `relPath`; never the server's `title`); its folders come from the same path.
  * Approved text read → "Approved", or "Approved text used" once the note's
  * own approval says its live text has moved on since (`draft`), so the
  * answer came from the older approved version; a note with no approval was
@@ -120,12 +136,12 @@ export function sourceCards(
   for (const c of citations) {
     if (!c || typeof c.docId !== "string" || seen.has(c.docId)) continue;
     seen.add(c.docId);
-    const note = notes.find((n) => n.docId === c.docId);
-    const folders = note ? note.path.split("/").slice(0, -1).filter((s) => s !== "") : [];
+    const path = notes.find((n) => n.docId === c.docId)?.path ?? (typeof c.relPath === "string" ? c.relPath : "");
+    const folders = path.split("/").slice(0, -1).filter((s) => s !== "");
     out.push({
       n: out.length + 1,
       docId: c.docId,
-      title: note ? noteLabel(note.path) : c.title,
+      title: noteLabel(path) || "A note",
       place: folders.length ? folders.join(" · ") : null,
       badge: !c.approved
         ? { label: "Not approved", tone: "live" }

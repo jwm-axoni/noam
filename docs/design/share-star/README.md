@@ -90,4 +90,6 @@ Every element of the mockup, and whether it is built.
   gate. Who is in a group goes only to owners/admins (a steward: their own departments); everyone else gets
   counts. The client invents no server rule. Proof: `app/apps/server/tests/resolve-access-sharing.test.ts`.
 
-Nothing is deferred and nothing is missing.
+Everything in the mockup is built. One built state has no screenshot: the "HR + 2 people" label, because the
+demo vault is shared with the whole team, so no demo note is reached only by groups and a few people. It is
+covered by `shareModel.test.ts` and the server's `summary` tests in `tests/resolve-access-sharing.test.ts`.

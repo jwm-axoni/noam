@@ -4,6 +4,7 @@ import type { EgressAllowlist, EgressAuditEntry } from "../lib/egressTypes";
 import { AdminTop } from "./AdminBits";
 import { loadEgressContext, type EgressContext } from "./egressData";
 import {
+  addFormTab,
   addName,
   allowRows,
   applyDelta,
@@ -91,11 +92,16 @@ export function EgressPage({
     };
   }, [reload]);
 
-  useEffect(() => {
+  // Switching tabs by hand drops a half-typed add and any open confirm. "Add
+  // model or tool" moves tabs itself (the Log has no form), so it must not go
+  // through here, or the form it just opened would close again.
+  const switchTab = (next: EgressTab) => {
+    if (next === tab) return;
+    setTab(next);
     setAdding(null);
     setConfirm(null);
     setError(null);
-  }, [tab]);
+  };
 
   const ctx = load.status === "ready" ? load.ctx : null;
   const used = useMemo(() => (ctx ? usedBy(ctx.identities, ctx.tokens, ctx.ask) : null), [ctx]);
@@ -161,7 +167,9 @@ export function EgressPage({
               type="button"
               className="web-btn primary-dark"
               onClick={() => {
-                if (tab === "log") setTab("models");
+                setTab(addFormTab(tab));
+                setConfirm(null);
+                setError(null);
                 setAdding("");
               }}
             >
@@ -183,7 +191,7 @@ export function EgressPage({
               ["log", "Log", ctx.audit.length],
             ] as const
           ).map(([key, label, n]) => (
-            <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "is-on" : ""} onClick={() => setTab(key)}>
+            <button key={key} type="button" role="tab" aria-selected={tab === key} className={tab === key ? "is-on" : ""} onClick={() => switchTab(key)}>
               {label}
               <span className="n">{n}</span>
             </button>

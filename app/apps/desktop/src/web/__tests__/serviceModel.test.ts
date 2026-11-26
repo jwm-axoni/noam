@@ -106,6 +106,18 @@ describe("what Access gives an agent", () => {
       ["folder", "HR / Policies"],
       ["note", "Handbook"],
     ]);
+    expect(r.reachIncomplete).toBe(false);
+  });
+
+  it("labels a grant inside someone's My notes without its name", () => {
+    expect(grantChip({ resourceType: "file", resourceId: "n9", permission: "view", name: null, private: true })).toMatchObject({ kind: "note", label: "A private note" });
+    expect(grantChip({ resourceType: "folder", resourceId: "f9", permission: "edit", name: null, private: true })).toMatchObject({ kind: "folder", label: "A private folder" });
+  });
+
+  it("marks only the reach as incomplete when an identity's grants failed to load", () => {
+    const [r] = identityRows([ident({ groupId: "g1" })], new Map(), groups, new Map(), NOW, new Map([["si1", null]]));
+    expect(r.reachIncomplete).toBe(true);
+    expect(r.reach.map((c) => c.label)).toEqual(["People team"]);
   });
 });
 

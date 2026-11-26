@@ -119,7 +119,7 @@ export function ManagedPage({
     setConfirmStop(false);
   };
   const openRow = draft ? rows.find((r) => r.folderId === draft.folderId) ?? null : null;
-  const owners = ownerOptions(ctx.groups);
+  const owners = ownerOptions(ctx.groups, draft?.ownerGroupId ?? "");
   const ownerName = draft?.ownerGroupId ? (ctx.groups.find((g) => g.id === draft.ownerGroupId)?.name ?? null) : null;
 
   return (

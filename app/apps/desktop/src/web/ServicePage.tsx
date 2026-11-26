@@ -112,8 +112,8 @@ export function ServicePage({ api, orgId, vaultIds }: { api: ApiClient; orgId: s
         />
         <h1>Service identities</h1>
         <p className="web-features-lede">
-          Agents that work for the company rather than for one person. Each has its own tokens, reaches only the folders you give it, and shows up
-          by name in history.
+          Agents that work for the company rather than for one person. Each has its own tokens, reaches only the folders you give it and what it is given in a page's Access
+          panel, and shows up by name in history.
         </p>
 
         {creating && (
@@ -294,7 +294,8 @@ export function ServicePage({ api, orgId, vaultIds }: { api: ApiClient; orgId: s
                             {c.access && <span className="web-sr-only"> ({c.access})</span>}
                           </span>
                         ))}
-                        {r.reach.length === 0 && <span className="web-features-muted">Nothing yet</span>}
+                        {r.reachIncomplete && <span className="web-features-muted">Couldn't load its Access grants</span>}
+                        {r.reach.length === 0 && !r.reachIncomplete && <span className="web-features-muted">Nothing yet</span>}
                       </span>
                     </td>
                     <td data-label="At most">

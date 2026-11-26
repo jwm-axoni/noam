@@ -109,6 +109,25 @@ describe("who can open notes by default", () => {
     expect(recheckChange(first, access({ mode: "readonly" }))).toEqual({ kind: "none" });
   });
 
+  it("asks again when different items would be cleared, even at the same counts", () => {
+    const shown = planModeChange(access({ overrides: [folder("a"), note("n1")] }), "private");
+    if (shown.kind !== "confirm") throw new Error("expected a confirm");
+    expect(shown.clears).toHaveLength(2);
+    // Same rows (in another order): go ahead.
+    expect(recheckChange(shown, access({ overrides: [note("n1"), folder("a")] })).kind).toBe("go");
+    // Folder "a" was replaced by folder "b": the sentence reads the same, the set does not.
+    const swapped = recheckChange(shown, access({ overrides: [folder("b"), note("n1")] }));
+    expect(swapped.kind).toBe("reconfirm");
+    if (swapped.kind !== "reconfirm") throw new Error("expected a reconfirm");
+    expect(swapped.change.body).toBe(shown.body);
+    expect(swapped.change.title).toMatch(/^What would be cleared changed\./);
+    // A group grant swapped for another one of the same count: ask again too.
+    const g = { id: "x", groupId: "g", vaultId: "v", resourceType: "folder" as const, resourceId: "f", permission: "view" as const };
+    const withGrant = planModeChange(access({ groupOverrides: [g] }), "private");
+    if (withGrant.kind !== "confirm") throw new Error("expected a confirm");
+    expect(recheckChange(withGrant, access({ groupOverrides: [{ ...g, id: "y", groupId: "h" }] })).kind).toBe("reconfirm");
+  });
+
   it("puts a 409 group_overrides_present in plain words", () => {
     expect(generalErrorText({ status: 409, body: { error: "group_overrides_present" } })).toMatch(/nothing was changed/);
   });

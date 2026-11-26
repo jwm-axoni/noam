@@ -134,7 +134,10 @@ describe("a managed space inside another", () => {
 
 describe("the edit drawer", () => {
   it("offers departments first, then groups", () => {
-    expect(ownerOptions(groups).map((o) => o.label)).toEqual(["No owning department", "HR", "Legal", "Leadership (group)"]);
+    expect(ownerOptions(groups).map((o) => o.label)).toEqual(["No owning department", "HR", "Legal"]);
+    // A plain group that already owns the space stays listed, so the select shows it.
+    expect(ownerOptions(groups, "g-lead").map((o) => o.label)).toEqual(["No owning department", "HR", "Legal", "Leadership (group)"]);
+    expect(ownerOptions(groups, "d-hr").map((o) => o.label)).toEqual(["No owning department", "HR", "Legal"]);
     expect(ownerNote("HR")).toBe("Teams other than HR can't be given access to this folder, except by an owner or admin.");
     expect(ownerNote(null)).toMatch(/only owners and admins/);
   });
