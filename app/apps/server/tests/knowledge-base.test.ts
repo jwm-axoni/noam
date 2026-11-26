@@ -457,6 +457,11 @@ describe("a rename after publishing waits for the next verification", () => {
     expect(read.data).toMatchObject({ title: "Pricing approval rules", relPath: "Knowledge base/Pricing/Pricing approval rules.md" });
     const listed = await mcp(agent.token, "list_knowledge_base", { vaultId: f.vault });
     expect(JSON.stringify(listed.data)).not.toContain("Secret new pricing");
+    const link = await http(f.owner, "POST", `/api/notes/${page}/public-link`);
+    expect(link.status).toBe(201);
+    const html = await (await app.fetch(new Request(`http://local/p/${link.body.token}`))).text();
+    expect(html).toContain("Pricing approval rules");
+    expect(html).not.toContain("Secret new pricing");
     expect(listed.data.pages[0]).toMatchObject({ title: "Pricing approval rules" });
   });
 });
