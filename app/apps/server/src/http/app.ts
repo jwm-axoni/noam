@@ -25,6 +25,7 @@ import { createRepairRoutes } from "./routes/repair.js";
 import { createVersionRoutes } from "./routes/versions.js";
 import { createExportRoutes } from "./routes/export.js";
 import { createApprovalRoutes } from "./routes/approvals.js";
+import { createKnowledgeBaseRoutes } from "./routes/knowledge-base.js";
 import { createNotePropertyRoutes } from "./routes/note-properties.js";
 import { createCommentRoutes } from "./routes/comments.js";
 import { createGovernanceRoutes } from "./routes/governance.js";
@@ -298,6 +299,16 @@ export function createApp(deps: AppDeps): Hono {
     }),
   );
   app.route("/api", createApprovalRoutes({ docWriter: deps.docWriter }));
+  // Knowledge bases: each space's trusted area, read as published by its readers (migration 046).
+  app.route(
+    "/api",
+    createKnowledgeBaseRoutes({
+      docWriter: deps.docWriter,
+      onRegistryChanged: deps.onRegistryChanged,
+      onAclChanged: deps.onAclChanged,
+      disconnectDoc: deps.disconnectDoc,
+    }),
+  );
   // Who last read a note and what it said then: the Ask's "what changed since I last read it" (migration 045).
   app.route("/api", createReadRoutes({ docWriter: deps.docWriter }));
   // One frontmatter property per call: the web board/table write (a minimal span edit).
