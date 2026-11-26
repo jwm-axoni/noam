@@ -5,8 +5,11 @@
 //   /v/:vault/n/:docId  one note (`:vault` is the vault's slug, or its id)
 //   /v/:vault/review    the Needs review inbox (pages this person looks after)
 //   /v/:vault/settings/me        your own settings: profile, appearance, My notes, password (everyone)
-//   /v/:vault/settings/features  vault settings: Features (owners/admins; `/settings` lands here)
+//   /v/:vault/settings/general   vault settings: General (owners/admins; `/settings` lands here)
+//   /v/:vault/settings/members   vault settings: Members (people, invitations, join code)
+//   /v/:vault/settings/groups[/:groupId]  vault settings: Groups & departments
 //   /v/:vault/settings/governance  vault settings: Governance (review rules)
+//   /v/:vault/settings/features  vault settings: Features
 //   /v/:vault/factories/:id[/r/:requestId]  a factory's requests, one draft as a document (factory review)
 //   /v/:vault           a vault's Home page (banner, What's new, Find your way)
 //   /                   the last vault + note this person had open, else the first vault's Home
@@ -20,12 +23,25 @@ export type WebRoute =
   | { kind: "vault"; vault: string }
   | { kind: "note"; vault: string; docId: string }
   | { kind: "review"; vault: string }
-  | { kind: "settings"; vault: string; tab: SettingsTab }
+  | { kind: "settings"; vault: string; tab: SettingsTab; groupId?: string | null }
   | { kind: "factory"; vault: string; factoryId: string; requestId: string | null }
   | { kind: "unknown" };
 
-export type SettingsTab = "me" | "features" | "governance";
-const SETTINGS_TABS: readonly SettingsTab[] = ["me", "features", "governance"];
+export type SettingsTab = "me" | "general" | "members" | "groups" | "governance" | "features";
+const SETTINGS_TABS: readonly SettingsTab[] = ["me", "general", "members", "groups", "governance", "features"];
+
+/**
+ * The Vault settings rows, in the picked mockup's order (option A). Rows whose
+ * page isn't built yet (Managed spaces, Service identities, Egress allowlist,
+ * Billing) are left out rather than drawn as dead links.
+ */
+export const VAULT_SETTINGS_ROWS: readonly { tab: Exclude<SettingsTab, "me">; label: string }[] = [
+  { tab: "general", label: "General" },
+  { tab: "members", label: "Members" },
+  { tab: "groups", label: "Groups & departments" },
+  { tab: "governance", label: "Governance" },
+  { tab: "features", label: "Features" },
+];
 
 function decodeSegment(raw: string): string | null {
   try {
@@ -48,7 +64,11 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
   if (!vault) return { kind: "unknown" };
   if (parts.length === 2) return { kind: "vault", vault };
   if (parts.length === 3 && parts[2] === "review") return { kind: "review", vault };
-  if (parts[2] === "settings" && parts.length === 3) return { kind: "settings", vault, tab: "features" };
+  if (parts[2] === "settings" && parts.length === 3) return { kind: "settings", vault, tab: "general" };
+  if (parts[2] === "settings" && parts.length === 5 && parts[3] === "groups") {
+    const groupId = decodeSegment(parts[4]);
+    if (groupId) return { kind: "settings", vault, tab: "groups", groupId };
+  }
   if (parts[2] === "settings" && parts.length === 4 && (SETTINGS_TABS as readonly string[]).includes(parts[3])) {
     return { kind: "settings", vault, tab: parts[3] as SettingsTab };
   }
@@ -121,8 +141,9 @@ export function factoryHref(vaultKey: string, factoryId: string, requestId?: str
   return requestId ? `${base}/r/${encodeURIComponent(requestId)}` : base;
 }
 
-export function settingsHref(vaultKey: string, tab: SettingsTab = "features"): string {
-  return `/v/${encodeURIComponent(vaultKey)}/settings/${tab}`;
+export function settingsHref(vaultKey: string, tab: SettingsTab = "general", groupId?: string | null): string {
+  const base = `/v/${encodeURIComponent(vaultKey)}/settings/${tab}`;
+  return tab === "groups" && groupId ? `${base}/${encodeURIComponent(groupId)}` : base;
 }
 
 /**
@@ -183,7 +204,7 @@ export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string
 export type LandingDecision =
   | { action: "open"; vault: WebVault; docId: string | null }
   | { action: "review"; vault: WebVault }
-  | { action: "settings"; vault: WebVault; tab: SettingsTab }
+  | { action: "settings"; vault: WebVault; tab: SettingsTab; groupId: string | null }
   | { action: "factory"; vault: WebVault; factoryId: string; requestId: string | null }
   | { action: "home"; vault: WebVault }
   | { action: "no-vaults" }
@@ -199,7 +220,7 @@ export function decideLanding(
     const vault = findVault(vaults, route.vault);
     if (!vault) return { action: "not-found" };
     if (route.kind === "review") return { action: "review", vault };
-    if (route.kind === "settings") return { action: "settings", vault, tab: route.tab };
+    if (route.kind === "settings") return { action: "settings", vault, tab: route.tab, groupId: route.groupId ?? null };
     if (route.kind === "factory") return { action: "factory", vault, factoryId: route.factoryId, requestId: route.requestId };
     return route.kind === "note" ? { action: "open", vault, docId: route.docId } : { action: "home", vault };
   }

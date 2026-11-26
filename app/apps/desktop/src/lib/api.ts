@@ -135,6 +135,34 @@ export interface AuthMethods {
   passwordReset: boolean;
   /** Server delivers invitations by email (otherwise the admin shares a link). */
   invitationEmail: boolean;
+  /** Workforce single sign-on, present only when the server is configured for it. */
+  oidc?: { id: string; name: string } | null;
+}
+
+/** One SCIM bearer an org's identity provider syncs accounts with (never the token itself). */
+export interface ScimTokenInfo {
+  id: string;
+  name: string;
+  tokenPrefix: string;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+/** One member with an unexpired session, from the owner/admin activity view. */
+export interface SignedInMember {
+  userId: string;
+  sessions: number;
+  lastSeenAt: string;
+}
+
+/** A group/department-principal share row, as `GET …/team-access` reports it. */
+export interface GroupAccessOverride {
+  id: string;
+  groupId: string;
+  vaultId: string | null;
+  resourceType: "folder" | "file" | "vault";
+  resourceId: string;
+  permission: "edit" | "view";
 }
 
 export interface Vault {
@@ -274,6 +302,8 @@ export interface TeamAccess {
   mode: TeamAccessMode;
   grantId: string | null;
   overrides: TeamAccessOverride[];
+  /** Group and department rows a whole-vault change would also clear (only with `clearGroupGrants`). */
+  groupOverrides?: GroupAccessOverride[];
 }
 
 /** What a whole-vault mode change actually did. */
@@ -956,6 +986,10 @@ export class ApiClient {
         google: !!data.google,
         passwordReset: !!data.passwordReset,
         invitationEmail: !!data.invitationEmail,
+        oidc:
+          data.oidc && typeof data.oidc === "object" && typeof data.oidc.name === "string"
+            ? { id: String(data.oidc.id ?? "oidc"), name: data.oidc.name }
+            : null,
       };
     } catch {
       // Fails CLOSED, and deliberately so: an older/self-hosted server without
@@ -1351,6 +1385,34 @@ export class ApiClient {
   async listOrgGroups(organizationId: string): Promise<OrgGroup[]> {
     const { data } = await this.request<{ groups: OrgGroup[] }>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/groups`);
     return Array.isArray(data?.groups) ? data.groups : [];
+  }
+
+  /** Owner/admin: replace a department's stewards. 400 `not_in_department` for anyone outside it. */
+  async setGroupStewards(organizationId: string, groupId: string, userIds: string[]): Promise<string[]> {
+    const { data } = await this.request<{ stewards?: string[] }>(
+      "PUT",
+      `/api/orgs/${encodeURIComponent(organizationId)}/groups/${encodeURIComponent(groupId)}/stewards`,
+      { body: { userIds } },
+    );
+    return Array.isArray(data?.stewards) ? data.stewards : userIds;
+  }
+
+  /** Owner/admin: the org's SCIM tokens (prefix and last use only). */
+  async listScimTokens(organizationId: string): Promise<ScimTokenInfo[]> {
+    const { data } = await this.request<{ tokens?: ScimTokenInfo[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/scim-tokens`,
+    );
+    return Array.isArray(data?.tokens) ? data.tokens : [];
+  }
+
+  /** Owner/admin: members with an unexpired session and when it last moved. */
+  async listSignedInMembers(organizationId: string): Promise<SignedInMember[]> {
+    const { data } = await this.request<{ signedInSessions?: SignedInMember[] }>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/activity`,
+    );
+    return Array.isArray(data?.signedInSessions) ? data.signedInSessions : [];
   }
 
   /** One page of the "What's new" feed. 400 `filter_unsupported` / `invalid_cursor` on a bad ask. */
@@ -2206,6 +2268,7 @@ export class ApiClient {
       mode: data.mode ?? "private",
       grantId: data.grantId ?? null,
       overrides: data.overrides ?? [],
+      groupOverrides: data.groupOverrides ?? [],
     };
   }
 
@@ -2219,11 +2282,15 @@ export class ApiClient {
    * overridden. Per-user rows are untouched: people shared with by name keep
    * their access.
    */
-  async setTeamAccess(orgId: string, mode: TeamAccessMode): Promise<TeamAccessResult> {
+  async setTeamAccess(
+    orgId: string,
+    mode: TeamAccessMode,
+    opts: { clearGroupGrants?: boolean } = {},
+  ): Promise<TeamAccessResult> {
     const { data } = await this.request<TeamAccessResult>(
       "PUT",
       `/api/orgs/${encodeURIComponent(orgId)}/team-access`,
-      { body: { mode } },
+      { body: opts.clearGroupGrants ? { mode, clearGroupGrants: true } : { mode } },
     );
     return {
       mode: data.mode ?? mode,

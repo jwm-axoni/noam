@@ -1,0 +1,136 @@
+import { describe, expect, it } from "vitest";
+import type { TeamAccess } from "../../lib/api";
+import {
+  ACCESS_CHOICES,
+  deleteAllowed,
+  generalErrorText,
+  modeSavedText,
+  overrideLine,
+  planModeChange,
+  signInRows,
+  vaultLetter,
+} from "../generalModel";
+
+const NOW = Date.parse("2026-11-26T12:00:00Z");
+const folder = (id: string) => ({ id, vaultId: "v", resourceType: "folder" as const, resourceId: id, permission: "view" as const });
+const note = (id: string) => ({ id, vaultId: "v", resourceType: "file" as const, resourceId: id, permission: "edit" as const });
+const access = (over: Partial<TeamAccess> = {}): TeamAccess => ({ mode: "open", grantId: "g", overrides: [], groupOverrides: [], ...over });
+
+describe("who can open notes by default", () => {
+  it("offers the three modes in the mockup's order", () => {
+    expect(ACCESS_CHOICES.map((c) => [c.mode, c.label])).toEqual([
+      ["open", "Shared"],
+      ["readonly", "Read-only"],
+      ["private", "Private"],
+    ]);
+  });
+
+  it("counts folders and notes with their own access", () => {
+    expect(overrideLine(access())).toBeNull();
+    expect(overrideLine(access({ overrides: [folder("a"), folder("b"), folder("c"), note("n1"), note("n2")] }))).toBe(
+      "3 folders and 2 notes have their own access.",
+    );
+    expect(overrideLine(access({ overrides: [note("n1")] }))).toBe("1 note has their own access.");
+    expect(
+      overrideLine(
+        access({
+          groupOverrides: [
+            { id: "x", groupId: "g", vaultId: "v", resourceType: "folder", resourceId: "f", permission: "view" },
+            { id: "y", groupId: "h", vaultId: "v", resourceType: "folder", resourceId: "f", permission: "edit" },
+            { id: "z", groupId: "h", vaultId: null, resourceType: "vault", resourceId: "o", permission: "edit" },
+          ],
+        }),
+      ),
+    ).toBe("1 item is shared with a group or department.");
+  });
+
+  it("does nothing for the current mode when nothing would be cleared", () => {
+    expect(planModeChange(access(), "open")).toEqual({ kind: "none" });
+  });
+
+  it("applies at once when nothing would be cleared", () => {
+    expect(planModeChange(access(), "readonly")).toEqual({ kind: "apply", mode: "readonly", clearGroupGrants: false });
+  });
+
+  it("confirms with exact counts before clearing item settings or group grants", () => {
+    const plan = planModeChange(
+      access({
+        overrides: [folder("a"), note("n")],
+        groupOverrides: [{ id: "x", groupId: "g", vaultId: "v", resourceType: "folder", resourceId: "f", permission: "view" }],
+      }),
+      "private",
+    );
+    expect(plan).toMatchObject({ kind: "confirm", mode: "private", clearGroupGrants: true, title: "Make the entire vault Private?" });
+    if (plan.kind !== "confirm") throw new Error("expected a confirm");
+    expect(plan.body).toContain("1 folder and 1 note lose their own team setting");
+    expect(plan.body).toContain("1 group or department grant is removed.");
+    expect(plan.body).toContain("People shared with by name keep their access.");
+    expect(planModeChange(access({ overrides: [folder("a")] }), "open")).toMatchObject({
+      kind: "confirm",
+      clearGroupGrants: false,
+      title: "Apply Shared to the entire vault again?",
+    });
+  });
+
+  it("says what a save did", () => {
+    expect(modeSavedText("readonly", 0)).toBe("Saved · Read-only");
+    expect(modeSavedText("private", 3)).toBe("Saved · Private, 3 item settings cleared");
+  });
+});
+
+describe("sign-in methods", () => {
+  const base = { emailPassword: true, google: false, passwordReset: false, invitationEmail: false, oidc: null };
+
+  it("reads every row from the server's answer", () => {
+    const rows = signInRows(base, [], NOW);
+    expect(rows.map((r) => [r.key, r.state])).toEqual([
+      ["password", "On"],
+      ["sso", "Not set up"],
+      ["google", "Not set up"],
+      ["scim", "Not set up"],
+    ]);
+    expect(rows[0].detail).toBe("Password reset emails are off: this server has no mail service.");
+    expect(rows[3].linksToGroups).toBe(false);
+  });
+
+  it("shows single sign-on, Google and account sync when they are on", () => {
+    const rows = signInRows(
+      { ...base, google: true, passwordReset: true, oidc: { id: "oidc", name: "Company sign-in" } },
+      [
+        { id: "t1", name: "IdP", tokenPrefix: "scim_x", createdAt: "2026-11-01T00:00:00Z", lastUsedAt: "2026-11-26T11:56:00Z" },
+        { id: "t2", name: "Old", tokenPrefix: "scim_y", createdAt: "2026-10-01T00:00:00Z", lastUsedAt: null },
+      ],
+      NOW,
+    );
+    expect(rows[0].detail).toBe("People can reset a forgotten password by email.");
+    expect(rows[1]).toMatchObject({ state: "On", tone: "green", detail: "The sign-in button reads “Company sign-in”." });
+    expect(rows[2]).toMatchObject({ state: "On", tone: "green" });
+    expect(rows[3]).toMatchObject({ state: "Connected", detail: "Last change 4 min ago", linksToGroups: true });
+  });
+
+  it("says Unknown when the token list could not be read", () => {
+    expect(signInRows(base, null, NOW)[3].state).toBe("Unknown");
+    expect(signInRows(null, [{ id: "t", name: "n", tokenPrefix: "p", createdAt: "", lastUsedAt: null }], NOW)[3].detail).toBe("No changes yet");
+  });
+});
+
+describe("name, icon and delete", () => {
+  it("draws the first letter as the sidebar does", () => {
+    expect(vaultLetter("Demo Vault")).toBe("D");
+    expect(vaultLetter("  ébène")).toBe("É");
+    expect(vaultLetter("— 2026 plan")).toBe("2");
+    expect(vaultLetter("")).toBe("?");
+  });
+
+  it("deletes only once the exact name is typed", () => {
+    expect(deleteAllowed("Demo Vault", "")).toBe(false);
+    expect(deleteAllowed("Demo Vault", "demo vault")).toBe(false);
+    expect(deleteAllowed("Demo Vault", " Demo Vault ")).toBe(true);
+  });
+
+  it("puts refusals in plain words", () => {
+    expect(generalErrorText({ status: 502, body: { error: "subscription_cancel_failed" } })).toMatch(/nothing was deleted/);
+    expect(generalErrorText({ status: 403, body: { error: "x" } })).toBe("Only the vault owner can do that.");
+    expect(generalErrorText(new Error("boom"))).toBe("boom");
+  });
+});

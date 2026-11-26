@@ -9,6 +9,8 @@
 //
 //    • typed notes (policy, project, decision, meeting, person) in team folders
 //    • teams (groups) with folder grants, one of them view-only (padlocked)
+//    • identity-provider departments (one with a steward and a folder grant), a
+//      SCIM token, a pending invitation and sign-ins spread over the past weeks
 //    • approvals and backdated edits, then a real governance sweep, so the
 //      inbox shows overdue / stale / never-approved notes on its own data
 //    • two factories, two agent participants and two connected sources
@@ -26,6 +28,7 @@ import { recordApproval } from "../../src/approvals/store.js";
 import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
 import { ensureFeatureDefaults } from "../../src/features/store.js";
 import { seedGroup, seedGroupMember, seedGroupShare } from "../../tests/helpers/seed.js";
+import { mintScimToken } from "../../src/scim/tokens.js";
 
 const DAY = 86_400_000;
 
@@ -351,6 +354,51 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     for (let k = 1; k <= 3; k++) await seedGroupMember(gid, who(i * 3 + k));
     await seedGroupShare(orgId, "folder", await ensureFolder(t.folder), gid, t.permission);
   }
+  // --- departments, as an identity provider would sync them over SCIM ------------
+  // Every teammate in at most one department (the server's rule); each carries an
+  // `external_id`, which is what marks it "Provisioned from your identity provider".
+  // People holds the HR folder and one onboarding note, and has a steward.
+  const departments: Array<{ name: string; members: number[]; steward?: number }> = [
+    { name: "People", members: [1, 2, 3], steward: 1 },
+    { name: "Revenue", members: [4, 5, 6, 7] },
+    { name: "Product", members: [8, 9, 10, 11, 12] },
+    { name: "Operations", members: [13] },
+  ];
+  for (const d of departments) {
+    const gid = await seedGroup(orgId, d.name, "department");
+    await pool.query("UPDATE groups SET external_id = $2 WHERE id = $1", [gid, `idp-${d.name.toLowerCase()}`]);
+    const ids = [...new Set(d.members.map(who))].filter((u) => u !== ownerId);
+    for (const u of ids) await seedGroupMember(gid, u);
+    if (d.steward !== undefined && ids.includes(who(d.steward))) {
+      await pool.query("INSERT INTO group_stewards (group_id, org_id, user_id) VALUES ($1, $2, $3)", [gid, orgId, who(d.steward)]);
+    }
+    if (d.name === "People") {
+      await seedGroupShare(orgId, "folder", await ensureFolder("HR"), gid, "edit");
+      const onboarding = docIdByPath.get("HR/Onboarding/Your first week.md");
+      if (onboarding) await seedGroupShare(orgId, "file", onboarding, gid, "view");
+    }
+  }
+  // The identity provider's SCIM token, last used a few minutes ago. The
+  // plaintext is thrown away: nothing can sync with it, it only shows the state.
+  const scim = await mintScimToken(orgId, ownerId, "Identity provider");
+  await pool.query("UPDATE scim_tokens SET last_used_at = now() - interval '4 minutes' WHERE id = $1", [scim.id]);
+  // Sign-ins spread over the past weeks, so Members' "Last active" reads like a
+  // real team rather than everyone "Active now" from the seed's own sign-ups.
+  const lastSeenHours = [2, 4, 26, 30, 75, 190, 340, 5, 50, 120, 9, 400, 600, 14];
+  for (const [i, u] of userIds.entries()) {
+    if (u === ownerId) continue;
+    await pool.query(`UPDATE session SET "updatedAt" = now() - make_interval(hours => $2) WHERE "userId" = $1`, [
+      u,
+      lastSeenHours[i % lastSeenHours.length],
+    ]);
+  }
+  // One invitation still waiting to be accepted.
+  await pool.query(
+    `INSERT INTO invitation (id, "organizationId", email, role, status, "expiresAt", "inviterId")
+     VALUES ($1, $2, 'new.hire@example.com', 'member', 'pending', now() + interval '40 hours', $3)`,
+    [randomUUID(), orgId, ownerId],
+  );
+
   // Two people with a personal exception to their team's preset.
   for (const [user, feature] of [
     [who(4), "graph_view"],
