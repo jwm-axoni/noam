@@ -8,6 +8,7 @@
 // decides who may see and do what. A reader is only ever sent the published text.
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Compartment } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { ApiClient, KbPerson, KnowledgeBaseRow, KnowledgeBaseTree, NoteKnowledgeBase } from "../lib/api";
@@ -31,8 +32,11 @@ import {
   draftText,
   foldersTo,
   kbErrorText,
+  kbPlaceLabel,
   kbTreeNodes,
   personName,
+  publishReadersNote,
+  reviewersLine,
   showSwitch,
   stepsFor,
   type KbAction,
@@ -40,6 +44,7 @@ import {
   type KbTreeNode,
 } from "./kbModel";
 import { WebAssetIndex } from "./blobAssets";
+import { moveError, movedPath } from "./mySettingsModel";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
 import { outlineRows } from "./pageInfoModel";
 import { shortDate } from "./reviewModel";
@@ -694,4 +699,174 @@ export function KnowledgeBaseSection({
 /** Verify and publish from the changes view needs the same revision as the top bar's. */
 export async function revisionOfText(text: string): Promise<string> {
   return sha256Text(text);
+}
+
+// ---- Publish to knowledge base ----------------------------------------------------
+
+/**
+ * Moves an ordinary page into a knowledge base and submits it for review (the shared
+ * mockup's right half). It's the same page: the move keeps its doc id, so links and history
+ * come along. Readers see nothing of it until a reviewer verifies it. The move is the
+ * ordinary note PATCH (the server decides who may write there); if the move lands and the
+ * submit is refused, the page sits in the knowledge base as a Draft and the person is told.
+ */
+export function PublishToKbDialog({
+  api,
+  orgId,
+  note,
+  targets,
+  onDone,
+  onClose,
+}: {
+  api: ApiClient;
+  orgId: string;
+  note: { docId: string; path: string; label: string };
+  targets: readonly KnowledgeBaseRow[];
+  onDone: (submitted: boolean) => void;
+  onClose: () => void;
+}) {
+  const [target, setTarget] = useState(targets[0]?.folderId ?? "");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [members, setMembers] = useState<{ role: string }[] | null>(null);
+  // undefined while loading; null = never approved.
+  const [approvedAt, setApprovedAt] = useState<string | null | undefined>(undefined);
+  const firstRef = useRef<HTMLSelectElement | HTMLButtonElement | null>(null);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  useEffect(() => {
+    let cancelled = false;
+    api.listMembers(orgId).then(
+      (ms) => !cancelled && setMembers(ms),
+      () => undefined,
+    );
+    api.getNoteApproval(note.docId).then(
+      (a) => !cancelled && setApprovedAt(a.approvedAt),
+      () => !cancelled && setApprovedAt(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, orgId, note.docId]);
+  useEffect(() => {
+    const back = document.activeElement as HTMLElement | null;
+    firstRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeRef.current();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      back?.focus?.();
+    };
+  }, []);
+
+  const chosen = targets.find((t) => t.folderId === target) ?? null;
+  const send = async () => {
+    if (!chosen || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.updateNote(note.docId, { relPath: movedPath(note.path, chosen.path), folderId: chosen.folderId });
+    } catch (e) {
+      setError(moveError(e));
+      setBusy(false);
+      return;
+    }
+    try {
+      await api.knowledgeBaseReview(note.docId, "submit");
+      onDone(true);
+    } catch {
+      // Moved but not submitted: it waits in the knowledge base as a Draft.
+      onDone(false);
+    }
+  };
+
+  return createPortal(
+    <div className="web-quick-backdrop" onPointerDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
+      <div className="web-move web-kb-publish" role="dialog" aria-modal="true" aria-labelledby="web-kb-publish-title">
+        <h2 id="web-kb-publish-title">Publish to knowledge base</h2>
+        <p className="web-features-muted">
+          The page moves from the space's pages into the knowledge base. It's the same page, so links and history come
+          along.
+        </p>
+        <label className="web-kb-publish-label" htmlFor="web-kb-publish-to">
+          Goes to
+        </label>
+        {targets.length > 1 ? (
+          <div className="web-kb-publish-field">
+            {ICON.shield}
+            <select
+              id="web-kb-publish-to"
+              ref={(el) => {
+                firstRef.current = el;
+              }}
+              value={target}
+              disabled={busy}
+              onChange={(e) => setTarget(e.target.value)}
+            >
+              {targets.map((t) => (
+                <option key={t.folderId} value={t.folderId}>
+                  {kbPlaceLabel(t.path)}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : (
+          <div className="web-kb-publish-field" id="web-kb-publish-to">
+            {ICON.shield}
+            <span>{chosen ? kbPlaceLabel(chosen.path) : ""}</span>
+          </div>
+        )}
+        <span className="web-kb-publish-label">Approved by</span>
+        <div className="web-kb-publish-field is-static">{reviewersLine(members)}</div>
+        <div className="web-kb-steps web-kb-publish-steps">
+          <ol aria-label="Steps to publish">
+            <li className="web-kb-step is-current">
+              <span>Draft</span>
+            </li>
+            <li className="web-kb-step-arrow" aria-hidden="true">
+              →
+            </li>
+            <li className="web-kb-step">
+              <span>In review</span>
+            </li>
+            <li className="web-kb-step-arrow" aria-hidden="true">
+              →
+            </li>
+            <li className="web-kb-step">
+              <span>Verified</span>
+            </li>
+          </ol>
+          {approvedAt !== undefined && <span className="web-kb-steps-note">{publishReadersNote(approvedAt, Date.now())}</span>}
+        </div>
+        {error && (
+          <p className="web-me-status is-error" role="alert">
+            {error}
+          </p>
+        )}
+        <div className="web-me-actions">
+          <button type="button" className="web-btn" disabled={busy} onClick={onClose}>
+            Cancel
+          </button>
+          <button
+            type="button"
+            className="web-btn primary-dark"
+            ref={
+              targets.length > 1
+                ? undefined
+                : (el) => {
+                    firstRef.current = el;
+                  }
+            }
+            disabled={busy || !chosen}
+            onClick={() => void send()}
+          >
+            {busy ? "Submitting…" : "Submit for review"}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
 }

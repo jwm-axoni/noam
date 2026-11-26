@@ -9,7 +9,11 @@ import {
   kbCrumbs,
   kbErrorText,
   kbForSpace,
+  kbPlaceLabel,
   linkableNotes,
+  publishReadersNote,
+  publishTargets,
+  reviewersLine,
   sideFor,
 } from "../kbModel";
 
@@ -145,5 +149,32 @@ describe("publishing and links", () => {
     expect(out.map((n) => n.docId)).toEqual(["d1", "d2"]);
     expect(out[1]).toMatchObject({ path: "Sales/Knowledge base/Rules.md", label: "Rules" });
     expect(linkableNotes(notes, null)).toEqual(notes);
+  });
+});
+
+describe("publish to knowledge base", () => {
+  const rows: KnowledgeBaseRow[] = [
+    { folderId: "f-co", vaultId: "v1", groupId: null, path: "Knowledge base", writes: true },
+    { folderId: "f-kb", vaultId: "v1", groupId: "g-sales", path: "Sales/Knowledge base", writes: true },
+    { folderId: "f-hr", vaultId: "v1", groupId: "g-hr", path: "HR/Knowledge base", writes: false },
+    { folderId: "f-x", vaultId: "v2", groupId: null, path: "Knowledge base", writes: true },
+  ];
+
+  it("offers the knowledge bases this person writes in this workspace, the space's first", () => {
+    expect(publishTargets(rows, "v1", rows[1]).map((r) => r.folderId)).toEqual(["f-kb", "f-co"]);
+    expect(publishTargets(rows, "v1", null).map((r) => r.folderId)).toEqual(["f-co", "f-kb"]);
+    expect(publishTargets(rows, "v3", null)).toEqual([]);
+  });
+
+  it("names the place and who verifies in plain words", () => {
+    expect(kbPlaceLabel("Sales/Knowledge base")).toBe("Sales / Knowledge base");
+    expect(reviewersLine([{ role: "owner" }, { role: "admin" }, { role: "member" }])).toBe("Workspace owners and admins · 2 people");
+    expect(reviewersLine([{ role: "owner" }])).toBe("Workspace owners and admins · 1 person");
+    expect(reviewersLine(null)).toBe("Workspace owners and admins");
+  });
+
+  it("says what readers get meanwhile: nothing, or the page's last approved version", () => {
+    expect(publishReadersNote(null, Date.now())).toBe("Readers see it once it's verified");
+    expect(publishReadersNote("2026-11-12T10:00:00.000Z", Date.parse("2026-11-26T10:00:00.000Z"))).toMatch(/^Readers see the .+ approved version until then$/);
   });
 });

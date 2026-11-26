@@ -107,6 +107,7 @@ import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
 import { noteLabel } from "../lib/notePath";
 import {
   KbActions,
+  PublishToKbDialog,
   KbByline,
   KbChangesDialog,
   KbOutline,
@@ -122,7 +123,7 @@ import {
   useNoteKb,
   type OutlineSource,
 } from "./KnowledgeBase";
-import { actionsFor, kbCrumbs, kbForSpace, linkableNotes, sideFor, type KbSide } from "./kbModel";
+import { actionsFor, kbCrumbs, kbForSpace, linkableNotes, publishTargets, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
 
 function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
@@ -404,6 +405,7 @@ function WebWorkspace({
   // A name saved on Your settings shows everywhere at once, before the next session read.
   const [savedName, setSavedName] = useState<string | null>(null);
   const [moving, setMoving] = useState(false);
+  const [publishingToKb, setPublishingToKb] = useState(false);
   const [exporting, setExporting] = useState(false);
   const sidebarData = useSidebarData(api, orgId, openVaultId, isVaultAdmin);
   const factoryData = useFactoryData(api, openVaultId, orgId, factoryRoute?.factoryId ?? null);
@@ -1005,6 +1007,11 @@ function WebWorkspace({
     return path ? path.split("/").join(" / ") : "its output folder";
   })();
   const noteInMySpace = !!(note && mySpace && inSpace(note.path, mySpace.path));
+  // A page outside every knowledge base can be published into one this person writes drafts in.
+  const kbPublishTargets =
+    note && !isPage && kbLoad.status === "none" && knowledgeBases && openVaultId
+      ? publishTargets(knowledgeBases, openVaultId, spaceKb)
+      : [];
   // A new, empty note in the picked space (the vault root for the company), then open it. The server decides
   // whether this person may create there; a refusal is reported, not hidden.
   const newNote = async () => {
@@ -1079,6 +1086,9 @@ function WebWorkspace({
     },
     ...(noteInMySpace
       ? (["separator", { key: "move-to-team", label: "Move to a team…", onSelect: () => setMoving(true) }] as const)
+      : []),
+    ...(kbPublishTargets.length > 0
+      ? ([{ key: "publish-to-kb", label: "Publish to knowledge base…", onSelect: () => setPublishingToKb(true) }] as const)
       : []),
     ...(note ? (["separator", { key: "export", label: "Export…", onSelect: () => setExporting(true) }] as const) : []),
   ];
@@ -1730,6 +1740,25 @@ function WebWorkspace({
           onDone={(name) => {
             setExporting(false);
             toast(`Exported ${name}`);
+          }}
+        />
+      )}
+      {publishingToKb && note && orgId && kbPublishTargets.length > 0 && (
+        <PublishToKbDialog
+          api={api}
+          orgId={orgId}
+          note={{ docId: note.docId, path: note.path, label: note.label }}
+          targets={kbPublishTargets}
+          onClose={() => setPublishingToKb(false)}
+          onDone={(submitted) => {
+            setPublishingToKb(false);
+            toast(
+              submitted
+                ? `"${note.label}" is in the knowledge base and waiting for review.`
+                : `Moved "${note.label}" into the knowledge base. Submit it for review from the page.`,
+            );
+            void reloadTree(vault);
+            reloadKb();
           }}
         />
       )}

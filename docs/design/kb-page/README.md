@@ -70,18 +70,20 @@ Taken from the real built web app (`pnpm --filter desktop build:web`, served by 
 | Changes since published, 1440 px | [built-changes-1440.png](built-changes-1440.png) |
 | Reviewer, In review, 1440 px | [built-reviewer-1440.png](built-reviewer-1440.png) |
 | Editor, 390 px | [built-editor-390.png](built-editor-390.png) |
+| Publish to knowledge base, 1440 px | [built-publish-1440.png](built-publish-1440.png) |
 
 ## Parity with the mockups
 
 **Built:** the reader view (links between published pages work for readers too); the Published / Draft switch with the change count; the Draft / In review /
 Verified byline; the step strip; Submit for review, Send back, Verify and publish; the nested KNOWLEDGE
 BASE tree (published pages only for readers); the outline that follows the scroll; inline change marks
-with initials; Changes since published (the left of the shared mockup); the phone layout.
+with initials; Changes since published (the left of the shared mockup); Publish to knowledge base (the
+right of the shared mockup: the ⋯ menu's "Publish to knowledge base…" on a page outside every knowledge base,
+when this person writes drafts in one of the workspace's; Goes to, Approved by, the steps, then Submit for
+review); the phone layout.
 
 **Deferred:**
 
-- **Publish to knowledge base** (the right of the shared mockup): moving a page from the space into its
-  knowledge base and submitting it. Next PR.
 - Change marks inside tables. The table is drawn as one block widget, which hides the marks the mockup
   shows on the "2 working days" cell. The change is still counted and listed in Changes since published.
 - The "Approved by" field on the reviewer mockup, and a note box on Send back.
@@ -89,6 +91,13 @@ with initials; Changes since published (the left of the shared mockup); the phon
   lists grants, not the published-only reading).
 - The tree is sorted by name, not by a hand-set order.
 - Block spacing follows the house editor style, a little looser than the mockups.
+
+**Publish to knowledge base** is the ordinary note move (the server decides who may write there) followed by
+Submit for review; if the move lands and the submit is refused, the page waits in the knowledge base as a Draft
+and a toast says so. A page approved before it moved in already has a published version, so its readers see that
+approved version until the new draft is verified, and the dialog says so; a page never approved stays hidden.
+"Approved by" names who can always verify (workspace owners and admins); people a page's own review rule names
+can too, and the line does not list them. Agents do the same with MCP `move_note` and `submit_for_review`.
 
 **Wording:** the shared mockup says "Send for approval", "Approve and publish" and "Published". The page
 uses the knowledge base mockups' words ("Submit for review", "Verify and publish", "Verified"), which the

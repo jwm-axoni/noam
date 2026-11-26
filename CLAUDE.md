@@ -642,7 +642,10 @@ The Draft side is the live editor with inline change marks (`lib/editor/changeMa
 added words underlined, removed ones struck, initials at each change); "View changes" opens Changes since
 published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's KNOWLEDGE BASE section is the space's tree
 (`…/knowledge-base/:folderId/tree`), and on a page opened from elsewhere it stays the page's own knowledge
-base. On this page follows the scroll on both sides. A published-only page never redirects to Home while
+base. On this page follows the scroll on both sides. **Publish to knowledge base…** (⋯ menu, on a page outside every
+knowledge base when `GET …/knowledge-bases` says this person `writes` one of the workspace's; `PublishToKbDialog`)
+is the ordinary note PATCH into that knowledge base's folder, then `kb/review submit`; a page approved before the
+move shows readers that approved version meanwhile, which the dialog says. A published-only page never redirects to Home while
 its answer loads. Every decision is in the pure `kbModel.ts`. Browser proof: `scripts/web-e2e-kb.mjs` (demo
 seed; it WIPES its scratch db unless `WEB_E2E_SKIP_SEED=1`, and submits and publishes the showcase page).
 

@@ -10325,3 +10325,55 @@ button.web-view-th:hover {
 .web-topbar:has(.web-kb-actions) .web-crumb li[aria-current="page"] {
   flex: none;
 }
+
+/* Publish to knowledge base: the shared mockup's dialog. */
+.web-kb-publish {
+  width: min(520px, 100%);
+}
+.web-kb-publish-label {
+  display: block;
+  margin: 14px 0 6px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.web-kb-publish-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  font-size: 14px;
+}
+.web-kb-publish-field > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-secondary);
+}
+.web-kb-publish-field select {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  padding-right: 28px;
+  border: 0;
+  outline: none;
+  background-color: transparent;
+  color: var(--text-primary);
+  font: inherit;
+}
+.web-kb-publish-field.is-static {
+  border-color: var(--border);
+  color: var(--text-secondary);
+}
+.web-kb-publish-steps {
+  margin: 16px 0;
+}
+.web-kb-publish .web-me-actions {
+  justify-content: flex-end;
+}
