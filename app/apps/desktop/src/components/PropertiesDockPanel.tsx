@@ -479,7 +479,7 @@ function RelationshipComposer({
         currentActive.editorView !== view ||
         (currentEpoch != null && currentEpoch !== vaultEpoch)
       ) {
-        throw new Error("The active note or vault changed before the relationship was added.");
+        throw new Error("The active note or workspace changed before the relationship was added.");
       }
       const latestCatalog = getKnowledgeCatalogSnapshot().catalog;
       if (!latestCatalog?.relationships.some((definition) => definition.id === relationshipId)) {

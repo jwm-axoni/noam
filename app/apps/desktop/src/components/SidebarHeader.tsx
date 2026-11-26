@@ -75,7 +75,7 @@ export function SidebarHeader() {
         <button
           className="icon-btn vault-reveal"
           title={`Open ${vault.path} in your file manager`}
-          aria-label="Open vault folder"
+          aria-label="Open workspace folder"
           onClick={() =>
             void ipc.openInFileManager(vault.path).catch((e) => {
               console.error("open vault folder failed", e);

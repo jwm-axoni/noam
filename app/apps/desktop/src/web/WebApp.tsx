@@ -864,17 +864,17 @@ function WebWorkspace({
     const joined = await api.joinVault(code);
     const fresh = await loadVaults(api);
     const href = joinedVaultHref(fresh, joined.organizationId);
-    if (!href) throw new Error(`You joined ${joined.name ?? "the vault"}, but it isn't available yet. Try again in a moment.`);
+    if (!href) throw new Error(`You joined ${joined.name ?? "the workspace"}, but it isn't available yet. Try again in a moment.`);
     setVaults(fresh);
     navigate(href);
   };
-  if (vaultsError) return message(`Couldn't load your vaults: ${vaultsError}`);
+  if (vaultsError) return message(`Couldn't load your workspaces: ${vaultsError}`);
   if (landing.status === "loading") return <div className="booting">Loading…</div>;
   if (landing.status === "no-vaults") {
-    return message("You're not a member of any vault yet. Ask a teammate to invite you.", joinWithCode);
+    return message("You're not a member of any workspace yet. Ask a teammate to invite you.", joinWithCode);
   }
-  if (landing.status === "not-found") return message("That vault isn't one of yours.");
-  if (landing.status === "error") return message(`Couldn't load this vault: ${landing.message}`);
+  if (landing.status === "not-found") return message("That workspace isn't one of yours.");
+  if (landing.status === "error") return message(`Couldn't load this workspace: ${landing.message}`);
 
   const { vault, tree } = landing;
   const notes = flattenNotes(tree);
@@ -1074,7 +1074,7 @@ function WebWorkspace({
               }}
             />
           ) : showSettings ? (
-            <nav className="web-side-nav web-settings-nav" aria-label="Vault settings">
+            <nav className="web-side-nav web-settings-nav" aria-label="Workspace settings">
               <a
                 href={vaultHref(vaultKey(vault))}
                 className="web-side-nav-row"
@@ -1103,7 +1103,7 @@ function WebWorkspace({
                 {ICON.person}
                 <span>Profile and appearance</span>
               </a>
-              {isVaultAdmin && <div className="web-side-label">Vault settings</div>}
+              {isVaultAdmin && <div className="web-side-label">Workspace settings</div>}
               {isVaultAdmin && VAULT_SETTINGS_ROWS.map(({ tab, label }) => (
                 <a
                   key={tab}
@@ -1374,8 +1374,8 @@ function WebWorkspace({
                   {!myRole || myRole.orgId !== orgId
                     ? "Loading…"
                     : myRole.role === "unknown"
-                      ? "Couldn't check your role in this vault. Reload to try again."
-                      : "Only vault owners and admins can change settings."}
+                      ? "Couldn't check your role in this workspace. Reload to try again."
+                      : "Only workspace owners and admins can change settings."}
                 </div>
               )
             ) : showReview ? (
@@ -1548,7 +1548,7 @@ function WebWorkspace({
                     onOpenLink={(target) => {
                       const hit = resolveWikilink(notes, target);
                       if (hit) openNote(hit.docId);
-                      else toast(`No note named “${target}” in this vault.`, "error");
+                      else toast(`No note named “${target}” in this workspace.`, "error");
                     }}
                     tab={commentTab}
                     onTab={setCommentTab}
@@ -1698,7 +1698,7 @@ function JoinCodeForm({ onJoin }: { onJoin: (code: string) => Promise<void> }) {
           }}
         />
         <button type="submit" className="primary web-join-submit" disabled={busy || !trimmed}>
-          {busy ? "Joining…" : "Join vault"}
+          {busy ? "Joining…" : "Join workspace"}
         </button>
       </div>
       {error && (
@@ -1707,7 +1707,7 @@ function JoinCodeForm({ onJoin }: { onJoin: (code: string) => Promise<void> }) {
         </p>
       )}
       <p className="web-join-hint" id={`${id}-hint`}>
-        Vault owners and admins find the code in Vault settings, Members.
+        Workspace owners and admins find the code in Workspace settings, Members.
       </p>
     </form>
   );

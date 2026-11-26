@@ -100,20 +100,20 @@ describe("MobileShell, compact (iPhone, folded Duo)", () => {
     const profile = document.body.querySelector('[role="dialog"][aria-label="Profile"]');
     expect(profile).not.toBeNull();
     // The first page is short: account, current vault, Vaults.
-    expect(profile!.textContent).toContain("Current vault");
+    expect(profile!.textContent).toContain("Current workspace");
     expect(profile!.textContent).toContain("Noam Team");
-    expect(profile!.textContent).not.toContain("Create a vault");
+    expect(profile!.textContent).not.toContain("Create a workspace");
     const vaultsRow = [...profile!.querySelectorAll<HTMLButtonElement>("button")].find((b) =>
-      b.textContent?.startsWith("Vaults"),
+      b.textContent?.startsWith("Workspaces"),
     )!;
     await act(async () => vaultsRow.click());
-    const vaults = document.body.querySelector('[role="dialog"][aria-label="Vaults"]');
+    const vaults = document.body.querySelector('[role="dialog"][aria-label="Workspaces"]');
     expect(vaults).not.toBeNull();
     // Every way in: new, an existing folder, a GitHub repo, and Settings.
-    expect(vaults!.textContent).toContain("Create a vault");
+    expect(vaults!.textContent).toContain("Create a workspace");
     expect(vaults!.textContent).toContain("Open a folder");
     expect(vaults!.textContent).toContain("Clone from GitHub");
-    expect(vaults!.textContent).toContain("Manage vaults");
+    expect(vaults!.textContent).toContain("Manage workspaces");
     await act(async () => vaults!.querySelector<HTMLButtonElement>('[aria-label="Back to profile"]')!.click());
     expect(document.body.querySelector('[role="dialog"][aria-label="Profile"]')).not.toBeNull();
     await act(async () => document.body.querySelector<HTMLButtonElement>('[role="dialog"] [aria-label="Close"]')!.click());

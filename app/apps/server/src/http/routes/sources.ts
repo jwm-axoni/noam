@@ -127,7 +127,7 @@ export function createSourceRoutes(deps: SourceRouteDeps): Hono {
       return c.json({ error: "vaultId is required", code: "invalid_body" }, 400);
     }
     const orgId = await vaultOrg(body.vaultId);
-    if (!orgId) return c.json({ error: "Unknown vault", code: "not_found" }, 404);
+    if (!orgId) return c.json({ error: "Unknown workspace", code: "not_found" }, 404);
     const gate = await requireManager(c, orgId);
     if (gate instanceof Response) return gate;
     try {

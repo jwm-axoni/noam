@@ -229,7 +229,7 @@ export function MembersPage({
         </div>
         <h1>Members</h1>
         <p className="web-features-lede">
-          Everyone who can sign in to {vaultName}. Owners and admins manage settings; members just use the vault.
+          Everyone who can sign in to {vaultName}. Owners and admins manage settings; members just use the workspace.
         </p>
 
         <div className="web-admin-grid2">
@@ -457,7 +457,7 @@ export function MembersPage({
                                       className="is-danger"
                                       onClick={() => setMenu({ userId: r.userId, confirmRemove: true })}
                                     >
-                                      Remove from vault
+                                      Remove from workspace
                                     </button>
                                   </>
                                 )}

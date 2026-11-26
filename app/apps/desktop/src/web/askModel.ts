@@ -187,7 +187,7 @@ export function askErrorMessage(status: number, code: string | undefined, reason
     case "ask_provider_error":
       return "Claude couldn't be reached. Try again in a moment.";
     case "not_a_member":
-      return "You're not a member of this vault.";
+      return "You're not a member of this workspace.";
     case "selection_not_in_note":
       return "The selected text isn't in the copy of this page Claude reads yet. Wait a moment and try again, or select other text.";
     case "selection_too_long":

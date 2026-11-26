@@ -221,7 +221,7 @@ function RemovedBanner() {
     <Banner show={!!noteRemoved && !!openNote}>
       <span>
         <strong>{openNote ? noteLabel(openNote.path) : ""}</strong> was deleted on disk
-        {synced ? " and removed for the team. A copy is kept in the vault's trash." : "."}
+        {synced ? " and removed for the team. A copy is kept in the workspace's trash." : "."}
       </span>
       <div className="banner-actions">
         <button
@@ -297,7 +297,7 @@ function MemberJoinedBanner() {
       )}
       <Banner show={!!memberJoined} className="celebrate-banner" role="status">
         <span>
-          🎉 <strong>{memberJoined?.name}</strong> joined the vault
+          🎉 <strong>{memberJoined?.name}</strong> joined the workspace
         </span>
         <div className="banner-actions">
           <button
@@ -404,8 +404,8 @@ function VaultFolderPrompt() {
           </div>
         ) : (
           <p className="wf-desc">
-            Choose the local folder this vault syncs to. Each vault keeps its
-            own folder — separate from your other vaults.
+            Choose the local folder this workspace syncs to. Each workspace keeps its
+            own folder — separate from your other workspaces.
           </p>
         )}
         <div className="vault-folder-actions">
@@ -1116,7 +1116,7 @@ export default function App() {
         const vault = useStore.getState().vault;
         if (!vault || vault.epoch !== e.epoch) return;
         perf.mark("index-ready");
-        if (!e.ok) toast("Couldn't finish indexing this vault — search and backlinks may be incomplete.", "error");
+        if (!e.ok) toast("Couldn't finish indexing this workspace — search and backlinks may be incomplete.", "error");
         void useStore.getState().refreshTitles();
         void useStore.getState().refreshBacklinks();
       });

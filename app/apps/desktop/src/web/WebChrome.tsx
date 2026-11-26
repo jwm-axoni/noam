@@ -403,7 +403,7 @@ export function SidebarTop({
         ...(otherVaults.length > 0
           ? [
               "separator" as const,
-              { key: "vaults-label", note: "Other vaults", className: "web-menu-group" },
+              { key: "vaults-label", note: "Other workspaces", className: "web-menu-group" },
               ...otherVaults.map((v) => ({ key: `vault:${v.id}`, label: v.name, onSelect: () => onSwitchVault(v) })),
             ]
           : []),
@@ -430,7 +430,7 @@ export function SidebarTop({
           label={
             current
               ? `Space: ${name}. Switch space or sign out`
-              : `Vault: ${vault.name}. Switch vault or sign out`
+              : `Workspace: ${vault.name}. Switch workspace or sign out`
           }
           className={`web-vault-switch${current ? " has-sub" : ""}`}
           align="start"

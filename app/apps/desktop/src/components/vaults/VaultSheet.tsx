@@ -81,7 +81,7 @@ export function VaultSheet({ onSwitched }: { onSwitched?: () => void }) {
     onSwitched?.();
   };
   const goTo = (next: VaultSheetPage) => useVaultSheet.setState({ page: next });
-  const title = page === "home" ? "Profile" : "Vaults";
+  const title = page === "home" ? "Profile" : "Workspaces";
 
   return createPortal(
     <div className="vh-scrim" onClick={closeVaultSheet}>
@@ -113,9 +113,9 @@ export function VaultSheet({ onSwitched }: { onSwitched?: () => void }) {
             <ProfilePage onVaults={() => goTo("vaults")} />
           ) : (
             <>
-              {step === "menu" && <div className="vh-section first">Switch vault</div>}
+              {step === "menu" && <div className="vh-section first">Switch workspace</div>}
               {step === "menu" && <VaultList onSwitched={done} />}
-              {step === "menu" && <div className="vh-section">Add a vault</div>}
+              {step === "menu" && <div className="vh-section">Add a workspace</div>}
               <AddVault step={step} onStep={setStep} onDone={done} />
               {step === "menu" && <ManageRow />}
             </>
@@ -181,13 +181,13 @@ function VaultList({ onSwitched }: { onSwitched: () => void }) {
             </span>
           </span>
           {row.current ? (
-            <svg className="vh-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-label="Current vault">
+            <svg className="vh-check" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-label="Current workspace">
               <path d="M20 6 9 17l-5-5" />
             </svg>
           ) : null}
         </button>
       ))}
-      {rows.length === 0 && <p className="vh-hint">No vaults on this {device} yet. Add one below.</p>}
+      {rows.length === 0 && <p className="vh-hint">No workspaces on this {device} yet. Add one below.</p>}
     </div>
   );
 }
@@ -239,7 +239,7 @@ function ProfilePage({ onVaults }: { onVaults: () => void }) {
           <ChoiceRow
             icon={ICON_SIGN_IN}
             title="Sign in"
-            detail="Sync your vaults and work with your team"
+            detail="Sync your workspaces and work with your team"
             disabled={authStatus === "unknown"}
             onClick={() => {
               closeVaultSheet();
@@ -249,11 +249,11 @@ function ProfilePage({ onVaults }: { onVaults: () => void }) {
         )}
       </div>
 
-      <div className="vh-section">Current vault</div>
+      <div className="vh-section">Current workspace</div>
       <CurrentVault />
 
       <div className="vh-choices vh-gap">
-        <ChoiceRow icon={ICON_STACK} title="Vaults" detail="Switch, open, create or clone from GitHub" onClick={onVaults} />
+        <ChoiceRow icon={ICON_STACK} title="Workspaces" detail="Switch, open, create or clone from GitHub" onClick={onVaults} />
         <ChoiceRow
           icon={ICON_GEAR}
           title="Settings"
@@ -274,7 +274,7 @@ function CurrentVault() {
   const switching = useStore((s) => s.switchingVault);
   const link = useGithub((s) => s.link);
   const name = switching?.name ?? vault?.name ?? null;
-  if (!name) return <p className="vh-hint">No vault open. Tap Vaults to pick or add one.</p>;
+  if (!name) return <p className="vh-hint">No workspace open. Tap Workspaces to pick or add one.</p>;
   const parts: string[] = [];
   if (switching) parts.push("Switching…");
   else if (syncEnabled) parts.push("Synced");
@@ -284,7 +284,7 @@ function CurrentVault() {
   }
   if (!switching && link) parts.push(`GitHub ${link.owner}/${link.repo}`);
   return (
-    <div className="vh-vault current vh-static" aria-label={`Current vault: ${name}`}>
+    <div className="vh-vault current vh-static" aria-label={`Current workspace: ${name}`}>
       <span className={`vh-swatch${syncEnabled ? " synced" : ""}`} aria-hidden="true">
         {name[0]?.toUpperCase() ?? "?"}
       </span>
@@ -307,7 +307,7 @@ function ManageRow() {
       <div className="vh-choices">
         <ChoiceRow
           icon={ICON_GEAR}
-          title="Manage vaults"
+          title="Manage workspaces"
           detail="Rename, remove, members and sync"
           onClick={() => {
             closeVaultSheet();

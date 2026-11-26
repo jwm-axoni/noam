@@ -23,7 +23,7 @@ describe("settings registry", () => {
 
     expect(mapping).toEqual({
       Options: ["General", "Appearance", "Interface", "Editor"],
-      Vault: ["Vaults", "Import / Export", "MCP", "Versioning", "GitHub"],
+      Workspace: ["Workspaces", "Import / Export", "MCP", "Versioning", "GitHub"],
       Account: ["Profile", "Activity status", "Notifications", "Connection"],
       Team: ["Members", "Access", "Billing"],
       Application: ["Updates", "About"],

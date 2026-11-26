@@ -83,7 +83,7 @@ export class BulkDeleteError extends Error {
     super(
       side === "local"
         ? `GitHub sync stopped: it would delete ${count} files from this device. Check the repo, then use Sync anyway if that's right.`
-        : `GitHub sync stopped: it would delete ${count} files from GitHub. Check the vault folder, then use Sync anyway if that's right.`,
+        : `GitHub sync stopped: it would delete ${count} files from GitHub. Check the workspace folder, then use Sync anyway if that's right.`,
     );
     this.name = "BulkDeleteError";
   }
@@ -204,7 +204,7 @@ export async function syncOnce(
     if (!first) {
       return { link: { ...link, lastSyncAt: Date.now() }, summary };
     }
-    await gh.putFirstFile(owner, repo, first.path, await io.readFile(first.path), "Start vault from Noam");
+    await gh.putFirstFile(owner, repo, first.path, await io.readFile(first.path), "Start workspace from Noam");
     head = await gh.branchHead(owner, repo, branch);
     if (head === null) throw new Error(`GitHub branch "${branch}" wasn't created`);
     localFiles = await io.listFiles();

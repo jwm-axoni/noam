@@ -84,7 +84,7 @@ export function AskPanel({
           <p className="muted web-ask-note">
             {docId
               ? "Ask about this page, or ask for an edit. Answers come from approved pages first."
-              : "Ask about anything in this vault. Answers come from approved pages first."}
+              : "Ask about anything in this workspace. Answers come from approved pages first."}
           </p>
         )}
         {turns.map((t) => (
@@ -104,8 +104,8 @@ export function AskPanel({
       <form className="web-ask-compose" onSubmit={send}>
         <textarea
           className="web-ask-input"
-          aria-label={docId ? "Ask about this page" : "Ask about this vault"}
-          placeholder={docId ? "Ask about this page or ask for an edit…" : "Ask about this vault…"}
+          aria-label={docId ? "Ask about this page" : "Ask about this workspace"}
+          placeholder={docId ? "Ask about this page or ask for an edit…" : "Ask about this workspace…"}
           value={question}
           maxLength={ASK_MAX_QUESTION_CHARS}
           rows={2}

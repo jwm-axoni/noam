@@ -30,9 +30,9 @@ async function gateVaultMember(
   userId: string,
 ): Promise<{ ok: true } | { ok: false; status: 403 | 404; error: string }> {
   const org = await vaultOrg(vaultId);
-  if (!org) return { ok: false, status: 404, error: "Unknown vault" };
+  if (!org) return { ok: false, status: 404, error: "Unknown workspace" };
   if (!(await orgRole(org, userId))) {
-    return { ok: false, status: 403, error: "Not a member of this vault" };
+    return { ok: false, status: 403, error: "Not a member of this workspace" };
   }
   return { ok: true };
 }

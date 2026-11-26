@@ -213,7 +213,7 @@ export function UpgradeDialog({
                     <span className="upgrade-amount">{formatPrice(monthly)}</span>
                     <span className="upgrade-per">{perLabel("month")}</span>
                   </span>
-                  <span className="upgrade-plan-note">per vault</span>
+                  <span className="upgrade-plan-note">per workspace</span>
                 </button>
               )}
               {yearly && (
@@ -234,7 +234,7 @@ export function UpgradeDialog({
                     <span className="upgrade-amount">{formatPrice(yearly)}</span>
                     <span className="upgrade-per">{perLabel("year")}</span>
                   </span>
-                  <span className="upgrade-plan-note">per vault</span>
+                  <span className="upgrade-plan-note">per workspace</span>
                 </button>
               )}
             </div>
@@ -242,7 +242,7 @@ export function UpgradeDialog({
             <ul className="upgrade-features">
               <li>Unlimited team members</li>
               <li>Unlimited notes, devices &amp; AI edits</li>
-              <li>Doesn't count toward your free vaults</li>
+              <li>Doesn't count toward your free workspaces</li>
               <li>Priority support</li>
             </ul>
 
@@ -300,7 +300,7 @@ export function UpgradeDialog({
             </div>
             <div className="subhead">You're on Pro</div>
             <div className="muted">
-              This vault is now unlimited — invite your whole team.
+              This workspace is now unlimited — invite your whole team.
             </div>
             <button className="primary sm" onClick={onClose}>
               Done

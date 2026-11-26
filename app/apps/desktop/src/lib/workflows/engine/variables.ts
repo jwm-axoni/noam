@@ -198,7 +198,7 @@ function resolve(ref: VariableRef, scope: VariableScope): { text: string } | { i
     case "time":
       return { text: formatDate(scope.now, arg || DEFAULT_TIME_FORMAT) };
     case "link": {
-      if (!arg) return { issue: issue("bad-builtin-arg", "{{link:…}} needs a vault-relative note path.") };
+      if (!arg) return { issue: issue("bad-builtin-arg", "{{link:…}} needs a workspace-relative note path.") };
       // Only spaces are encoded: the rest of a vault path is already legal in a
       // Markdown destination, and encoding more would stop the link resolving
       // against the file name people see in the sidebar.

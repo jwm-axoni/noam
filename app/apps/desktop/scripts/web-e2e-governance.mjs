@@ -175,12 +175,12 @@ try {
     "the Governance row is the current settings page",
     (await page.locator(".web-settings-nav [aria-current=page]").innerText()).includes("Governance"),
   );
-  check("the stored default interval shows", (await page.getByLabel("Whole vault: re-review every").inputValue()) === "90");
+  check("the stored default interval shows", (await page.getByLabel("Whole workspace: re-review every").inputValue()) === "90");
   check("the stored no-edit days show", (await page.getByLabel("Stale after no edit for").inputValue()) === "180");
   check("the stored drift days show", (await page.getByLabel("Stale after edited since approval for").inputValue()) === "14");
 
   // Default interval: a bad number is refused in place, a good one saves.
-  const def = page.getByLabel("Whole vault: re-review every");
+  const def = page.getByLabel("Whole workspace: re-review every");
   await def.fill("0");
   await def.press("Enter");
   check("a bad number is refused in place", (await page.locator(".web-gov-days [role=alert]").first().innerText()).includes("1 to 3650"));

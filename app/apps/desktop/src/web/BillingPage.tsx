@@ -73,7 +73,7 @@ export function BillingPage({ api, orgId, vaultName }: { api: ApiClient; orgId: 
     <>
       <AdminTop page="Billing" status={status ? <span className="web-features-status is-saved" role="status">{status}</span> : undefined} />
       <h1>Billing</h1>
-      <p className="web-features-lede">One subscription for the whole vault.</p>
+      <p className="web-features-lede">One subscription for the whole workspace.</p>
     </>
   );
 
@@ -170,7 +170,7 @@ export function BillingPage({ api, orgId, vaultName }: { api: ApiClient; orgId: 
                 Open billing portal
               </button>
             ) : (
-              <span className="web-features-muted">Available once the vault has a subscription.</span>
+              <span className="web-features-muted">Available once the workspace has a subscription.</span>
             )}
           </div>
         </section>
@@ -182,10 +182,10 @@ export function BillingPage({ api, orgId, vaultName }: { api: ApiClient; orgId: 
         )}
 
         <div className="web-admin-row web-admin-foot">
-          <span className="web-features-muted">Billing owner: {v.owner ?? "the vault owner"}.</span>
+          <span className="web-features-muted">Billing owner: {v.owner ?? "the workspace owner"}.</span>
           {v.transfer && (
             <button type="button" className="web-admin-link" onClick={() => setStep(step === "transfer" ? null : "transfer")}>
-              Transfer to another vault
+              Transfer to another workspace
             </button>
           )}
           <span className="web-admin-sp" />
@@ -218,13 +218,13 @@ export function BillingPage({ api, orgId, vaultName }: { api: ApiClient; orgId: 
         )}
         {step === "transfer" && (
           <div className="web-admin-confirm" role="alertdialog" aria-labelledby="billing-transfer">
-            <b id="billing-transfer">Move this subscription to another vault you own</b>
+            <b id="billing-transfer">Move this subscription to another workspace you own</b>
             {targets.length === 0 ? (
-              <p>You don't own another vault without a subscription of its own.</p>
+              <p>You don't own another workspace without a subscription of its own.</p>
             ) : (
               <div className="web-admin-row">
-                <select aria-label="Vault to move it to" value={target} onChange={(e) => setTarget(e.target.value)}>
-                  <option value="">Pick a vault…</option>
+                <select aria-label="Workspace to move it to" value={target} onChange={(e) => setTarget(e.target.value)}>
+                  <option value="">Pick a workspace…</option>
                   {targets.map((t) => (
                     <option key={t.orgId} value={t.orgId}>
                       {t.name}
@@ -244,7 +244,7 @@ export function BillingPage({ api, orgId, vaultName }: { api: ApiClient; orgId: 
                 </button>
               </div>
             )}
-            <p>{vaultName} moves to Free; the other vault keeps the paid plan and its renewal date.</p>
+            <p>{vaultName} moves to Free; the other workspace keeps the paid plan and its renewal date.</p>
           </div>
         )}
       </div>

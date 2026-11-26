@@ -28,14 +28,14 @@ export function MySettingsPage({
       <div className="web-features-main">
         <div className="web-me-col">
           <h1>Your settings</h1>
-          <p className="web-features-lede">Only you see these. They follow you to every vault.</p>
+          <p className="web-features-lede">Only you see these. They follow you to every workspace.</p>
           <ProfileCard api={api} user={user} onNameSaved={onNameSaved} />
           <AppearanceCard />
           {myNotes && (
             <section className="web-me-card" aria-labelledby="me-notes">
               <h2 id="me-notes">My notes</h2>
               <p className="web-features-muted">
-                A private folder in each vault that only you can open. Admins can't see it either.
+                A private folder in each workspace that only you can open. Admins can't see it either.
                 {myNotes.count !== null && myNotes.count > 0 && ` You have ${myNotes.count} ${myNotes.count === 1 ? "note" : "notes"} here.`}
               </p>
               <button type="button" className="web-btn" disabled={myNotes.busy} onClick={myNotes.onOpen}>

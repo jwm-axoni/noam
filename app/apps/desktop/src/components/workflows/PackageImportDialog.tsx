@@ -145,7 +145,7 @@ export function PackageImportDialog({
             )}
             {preview.idempotent && (
               <p className="workflow-dialog-note" data-idempotent="true">
-                Already installed — every file in this package is already in the vault, byte for
+                Already installed — every file in this package is already in the workspace, byte for
                 byte. There is nothing to do.
               </p>
             )}
@@ -217,8 +217,8 @@ export function PackageImportDialog({
                 <p className="workflow-result-message">{outcome.message}</p>
                 <p className="workflow-result-where">
                   {outcome.rolledBack
-                    ? "Everything it had written was put back; the vault is unchanged."
-                    : "The rollback did NOT complete — the vault may be part-written."}
+                    ? "Everything it had written was put back; the workspace is unchanged."
+                    : "The rollback did NOT complete — the workspace may be part-written."}
                   {outcome.failedAt ? ` Failed at ${outcome.failedAt}.` : ""}
                 </p>
                 {outcome.recoveryRecord && (

@@ -59,7 +59,7 @@ Noam does not reproduce Obsidian's plugin catalog. It focuses on something Obsid
 
 ![Diagram showing a teammate and an MCP client passing through the same Noam access resolver](docs/assets/noam-permissions.png)
 
-The same access resolver protects live sync and remote MCP calls. Vault posture, roles, direct and inherited grants, locks, and explicit person denies resolve to view, edit, or no access before note data moves.
+The same access resolver protects live sync and remote MCP calls. Workspace posture, roles, direct and inherited grants, locks, and explicit person denies resolve to view, edit, or no access before note data moves.
 
 ## Architecture
 
@@ -77,10 +77,10 @@ On the server, Hocuspocus authenticates each document connection. Postgres store
 
 ## What works today
 
-- Open an existing Markdown folder or create a new vault.
+- Open an existing Markdown folder or create a new workspace.
 - Edit raw Markdown with autosave, file watching, search, backlinks, and tags.
 - Reconcile external file edits with the Yjs document without echo loops.
-- Sign in, create a team vault, invite members, and share a vault, folder, or note.
+- Sign in, create a team workspace, invite members, and share a workspace, folder, or note.
 - Assign view, edit, private, and per-person deny rules.
 - Sync note content, structure, presence, item colors, and attachments.
 - Create MCP tokens for remote agents; local agents can work directly on disk.
@@ -112,7 +112,7 @@ Noam is local-first in the strict sense. Notes are plain files on your disk, and
 - **No telemetry, analytics, or crash reporting.** Noam does not send usage data. Its update check contacts GitHub, and note sync contacts the server you choose only when enabled.
 - **You run your own server.** Noam is free and self-hosted only: there is no managed instance to opt into. Settings → Connection points at the server you deploy, and the whole stack (Node and Postgres) self-hosts with the included Docker setup, free and unlimited.
 - **Your Markdown never travels as files.** When you do sync, only opaque binary CRDT updates cross the wire over TLS, and each device re-derives its own `.md` files and index. Sync is not yet end-to-end encrypted, so a server you trust can reconstruct content; at-rest encryption is planned, and self-hosting closes the gap today.
-- **AI access is opt-in and governed.** A local agent reaches only the notes you point it at on disk. A remote agent needs an MCP token you mint, scoped to one vault and constrained by the same per-file permissions as people. Reads return a revision, so a stale write fails instead of overwriting newer work.
+- **AI access is opt-in and governed.** A local agent reaches only the notes you point it at on disk. A remote agent needs an MCP token you mint, scoped to one workspace and constrained by the same per-file permissions as people. Reads return a revision, so a stale write fails instead of overwriting newer work.
 - **Rendering is sandboxed.** Live preview and inline HTML strip scripts, styles, iframes, and event handlers, so a note cannot run code.
 - **Signed and notarized.** macOS builds are signed with a Developer ID certificate and notarized by Apple, so a downloaded release opens normally instead of triggering the unidentified-developer warning an unsigned app shows.
 
@@ -183,11 +183,11 @@ See [`deploy/compose/README.md`](deploy/compose/README.md) for TLS, backups, and
 
 ## Connect an AI through MCP
 
-A local agent needs no Noam-specific integration. Give it access to the vault folder and the file watcher will carry its edits into the live document.
+A local agent needs no Noam-specific integration. Give it access to the workspace folder and the file watcher will carry its edits into the live document.
 
 For an agent that cannot reach the disk:
 
-1. Open **Vault settings → MCP** and create a token.
+1. Open **Workspace settings → MCP** and create a token.
 2. Point an MCP client at `https://<your-server>/api/mcp`.
 3. Send the token as `Authorization: Bearer mcp_…`.
 

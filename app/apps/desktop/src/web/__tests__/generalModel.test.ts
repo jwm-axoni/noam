@@ -74,7 +74,7 @@ describe("who can open notes by default", () => {
       }),
       "private",
     );
-    expect(plan).toMatchObject({ kind: "confirm", mode: "private", clearGroupGrants: true, title: "Make the entire vault Private?" });
+    expect(plan).toMatchObject({ kind: "confirm", mode: "private", clearGroupGrants: true, title: "Make the entire workspace Private?" });
     if (plan.kind !== "confirm") throw new Error("expected a confirm");
     expect(plan.body).toContain("1 folder and 1 note lose their own team setting");
     expect(plan.body).toContain("1 group or department grant is removed.");
@@ -82,7 +82,7 @@ describe("who can open notes by default", () => {
     expect(planModeChange(access({ overrides: [folder("a")] }), "open")).toMatchObject({
       kind: "confirm",
       clearGroupGrants: false,
-      title: "Apply Shared to the entire vault again?",
+      title: "Apply Shared to the entire workspace again?",
     });
   });
 
@@ -176,21 +176,21 @@ describe("sign-in methods", () => {
 
 describe("name, icon and delete", () => {
   it("draws the first letter as the sidebar does", () => {
-    expect(vaultLetter("Demo Vault")).toBe("D");
+    expect(vaultLetter("Demo Workspace")).toBe("D");
     expect(vaultLetter("  ébène")).toBe("É");
     expect(vaultLetter("— 2026 plan")).toBe("2");
     expect(vaultLetter("")).toBe("?");
   });
 
   it("deletes only once the exact name is typed", () => {
-    expect(deleteAllowed("Demo Vault", "")).toBe(false);
-    expect(deleteAllowed("Demo Vault", "demo vault")).toBe(false);
-    expect(deleteAllowed("Demo Vault", " Demo Vault ")).toBe(true);
+    expect(deleteAllowed("Demo Workspace", "")).toBe(false);
+    expect(deleteAllowed("Demo Workspace", "demo workspace")).toBe(false);
+    expect(deleteAllowed("Demo Workspace", " Demo Workspace ")).toBe(true);
   });
 
   it("puts refusals in plain words", () => {
     expect(generalErrorText({ status: 502, body: { error: "subscription_cancel_failed" } })).toMatch(/nothing was deleted/);
-    expect(generalErrorText({ status: 403, body: { error: "x" } })).toBe("Only the vault owner can do that.");
+    expect(generalErrorText({ status: 403, body: { error: "x" } })).toBe("Only the workspace owner can do that.");
     expect(generalErrorText(new Error("boom"))).toBe("boom");
   });
 });

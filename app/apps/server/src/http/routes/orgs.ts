@@ -211,7 +211,7 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     if (!session) return c.json({ error: "Authentication required" }, 401);
 
     const org = await resolveActiveOrg(session.userId, session.activeOrganizationId);
-    if (!org) return c.json({ error: "No active vault" }, 400);
+    if (!org) return c.json({ error: "No active workspace" }, 400);
     return joinCodeResponse(c, org, session.userId);
   });
 
@@ -221,7 +221,7 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     const session = await getSession(c);
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const org = c.req.param("orgId");
-    if (!(await orgRole(org, session.userId))) return c.json({ error: "Unknown vault" }, 404);
+    if (!(await orgRole(org, session.userId))) return c.json({ error: "Unknown workspace" }, 404);
     return joinCodeResponse(c, org, session.userId);
   });
 
@@ -324,9 +324,9 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
 
     const orgId = c.req.param("orgId");
     const role = await orgRole(orgId, session.userId);
-    if (!role) return c.json({ error: "Unknown vault" }, 404);
+    if (!role) return c.json({ error: "Unknown workspace" }, 404);
     if (role !== "owner") {
-      return c.json({ error: "Only the vault owner can delete it" }, 403);
+      return c.json({ error: "Only the workspace owner can delete it" }, 403);
     }
 
     // Stop the money BEFORE anything is destroyed. `period_end` keeps the paid
@@ -483,18 +483,18 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     const targetUserId = c.req.param("userId");
 
     const callerRole = await orgRole(orgId, session.userId);
-    if (!callerRole) return c.json({ error: "Unknown vault" }, 404);
+    if (!callerRole) return c.json({ error: "Unknown workspace" }, 404);
     if (callerRole !== "owner" && callerRole !== "admin") {
-      return c.json({ error: "Only the vault owner or an admin can remove members" }, 403);
+      return c.json({ error: "Only the workspace owner or an admin can remove members" }, 403);
     }
     if (targetUserId === session.userId) {
-      return c.json({ error: "You can't remove yourself from the vault" }, 400);
+      return c.json({ error: "You can't remove yourself from the workspace" }, 400);
     }
 
     const targetRole = await orgRole(orgId, targetUserId);
-    if (!targetRole) return c.json({ error: "That person isn't a member of this vault" }, 404);
+    if (!targetRole) return c.json({ error: "That person isn't a member of this workspace" }, 404);
     if (targetRole === "owner") {
-      return c.json({ error: "The vault owner can't be removed" }, 403);
+      return c.json({ error: "The workspace owner can't be removed" }, 403);
     }
     if (targetRole === "admin" && callerRole !== "owner") {
       return c.json({ error: "Only the owner can remove an admin" }, 403);
@@ -515,13 +515,13 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     const orgId = c.req.param("orgId");
 
     const role = await orgRole(orgId, session.userId);
-    if (!role) return c.json({ error: "Unknown vault" }, 404);
+    if (!role) return c.json({ error: "Unknown workspace" }, 404);
     if (role === "owner") {
       return c.json(
         {
           error: "owner_cannot_leave",
           message:
-            "You own this vault, so you can't leave it. Delete the vault instead, or hand it to someone else first.",
+            "You own this workspace, so you can't leave it. Delete the workspace instead, or hand it to someone else first.",
         },
         409,
       );
@@ -546,7 +546,7 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     );
     const owner = people.find((p) => p.role === "owner") ?? null;
     const me = people.find((p) => p.email === session.email) ?? people.find((p) => p.role !== "owner") ?? null;
-    const orgName = people[0]?.org_name ?? "your vault";
+    const orgName = people[0]?.org_name ?? "your workspace";
 
     await revokeMembership(deps, orgId, session.userId);
 
@@ -586,18 +586,18 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     const targetUserId = c.req.param("userId");
 
     const callerRole = await orgRole(orgId, session.userId);
-    if (!callerRole) return c.json({ error: "Unknown vault" }, 404);
+    if (!callerRole) return c.json({ error: "Unknown workspace" }, 404);
     if (callerRole !== "owner" && callerRole !== "admin") {
-      return c.json({ error: "Only the vault owner or an admin can change roles" }, 403);
+      return c.json({ error: "Only the workspace owner or an admin can change roles" }, 403);
     }
     if (targetUserId === session.userId) {
       return c.json({ error: "You can't change your own role" }, 400);
     }
 
     const targetRole = await orgRole(orgId, targetUserId);
-    if (!targetRole) return c.json({ error: "That person isn't a member of this vault" }, 404);
+    if (!targetRole) return c.json({ error: "That person isn't a member of this workspace" }, 404);
     if (targetRole === "owner") {
-      return c.json({ error: "The vault owner's role can't be changed" }, 403);
+      return c.json({ error: "The workspace owner's role can't be changed" }, 403);
     }
     if (targetRole === "admin" && callerRole !== "owner") {
       return c.json({ error: "Only the owner can change an admin's role" }, 403);
@@ -656,7 +656,7 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
 async function joinCodeResponse(c: Context, org: string, userId: string): Promise<Response> {
   const role = await orgRole(org, userId);
   if (role !== "owner" && role !== "admin") {
-    return c.json({ error: "Only vault owner/admin can view the join code" }, 403);
+    return c.json({ error: "Only workspace owner/admin can view the join code" }, 403);
   }
   const code = await getOrCreateJoinCode(org);
   if (!code) return c.json({ error: "Could not generate a join code" }, 500);

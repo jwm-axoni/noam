@@ -1395,7 +1395,7 @@ function sameVault(get: () => AppStore, epoch: number | null | undefined): boole
 function rootCreateBlocked(get: () => AppStore, dir: string): boolean {
   if (dir !== "" || !get().rootFrozen) return false;
   toast(
-    "This vault's root is frozen — create this inside a folder instead.",
+    "This workspace's root is frozen — create this inside a folder instead.",
     "error",
   );
   return true;
@@ -2020,7 +2020,7 @@ export const useStore = create<AppStore>((set, get) => ({
       // Deliberately the same message whether the vault doesn't exist or the
       // user simply isn't in it — a link must not be a way to probe which
       // vaults exist.
-      toast("That note is in a vault you don't have access to", "error");
+      toast("That note is in a workspace you don't have access to", "error");
       return;
     }
     if (get().session?.activeOrganizationId !== target.orgId) {
@@ -2047,7 +2047,7 @@ export const useStore = create<AppStore>((set, get) => ({
     let progressToastId: number | null = null;
     const progressTimer = setTimeout(() => {
       const name =
-        get().organizations.find((o) => o.id === target.orgId)?.name ?? "the vault";
+        get().organizations.find((o) => o.id === target.orgId)?.name ?? "the workspace";
       progressToastId = toast(`Opening shared note — syncing “${name}”…`, "neutral");
     }, 1_000);
     const path = await waitForDocPath(target.docId, {
@@ -2913,7 +2913,7 @@ export const useStore = create<AppStore>((set, get) => ({
 
   turnOnSyncForCurrentVault: async (name) => {
     const vault = get().vault;
-    if (!vault) throw new Error("Open a vault first.");
+    if (!vault) throw new Error("Open a workspace first.");
     // Which vault this folder belongs to (if any) decides what happens — NOT
     // whether the account happens to have an active vault. See `planTurnOnSync`
     // for why: `activeOrganizationId` survives opening a plain local folder, so
@@ -2933,7 +2933,7 @@ export const useStore = create<AppStore>((set, get) => ({
       // fresh vault under the WRONG account — the exact duplication this plan
       // exists to prevent. The dialog surfaces this message as-is.
       throw new Error(
-        "This folder already belongs to a synced vault that this account can't access. " +
+        "This folder already belongs to a synced workspace that this account can't access. " +
           "Sign in with the account it was synced with to open it.",
       );
     }
@@ -2941,7 +2941,7 @@ export const useStore = create<AppStore>((set, get) => ({
       await get().enableSyncForVault();
       if (!get().syncEnabled) {
         throw new Error(
-          "Couldn't connect to this vault. Check your connection and try again.",
+          "Couldn't connect to this workspace. Check your connection and try again.",
         );
       }
       return;
@@ -3125,7 +3125,7 @@ export const useStore = create<AppStore>((set, get) => ({
       // No local folder opened above. Do NOT reuse the folder that's currently
       // open — rediscover this vault's existing folder, or mint one.
       const org = get().organizations.find((o) => o.id === organizationId);
-      const orgName = org?.name ?? "New vault";
+      const orgName = org?.name ?? "New workspace";
       const askForFolder = (reason: PendingVaultFolder["reason"]) => {
         set({
           syncEnabled: false,
@@ -3147,7 +3147,7 @@ export const useStore = create<AppStore>((set, get) => ({
         // Ask instead; the binding stays on the user's real folder.
         console.warn("[vault] bound folder failed to open", openError);
         askForFolder({
-          text: `This vault's folder couldn't be opened: ${
+          text: `This workspace's folder couldn't be opened: ${
             openError instanceof Error ? openError.message : String(openError)
           }`,
           path: bound,
@@ -3176,7 +3176,7 @@ export const useStore = create<AppStore>((set, get) => ({
           console.warn("[vault] rediscovered folder failed to open", e);
           if (superseded()) return;
           askForFolder({
-            text: `This vault's folder couldn't be opened: ${e instanceof Error ? e.message : String(e)}`,
+            text: `This workspace's folder couldn't be opened: ${e instanceof Error ? e.message : String(e)}`,
             path: found,
           });
           return;
@@ -3191,7 +3191,7 @@ export const useStore = create<AppStore>((set, get) => ({
       // surprise-duplicate this flow used to produce. Ask for the new location.
       if (bound) {
         askForFolder({
-          text: "This vault's folder is no longer there — it may have been moved or renamed.",
+          text: "This workspace's folder is no longer there — it may have been moved or renamed.",
           path: bound,
         });
         return;
@@ -3291,7 +3291,7 @@ export const useStore = create<AppStore>((set, get) => ({
 
   handleBillingLink: async (orgId) => {
     if (get().authStatus !== "signed-in") {
-      toast("Payment received. Sign in to see your Pro vault.", "neutral");
+      toast("Payment received. Sign in to see your Pro workspace.", "neutral");
       return;
     }
     // Both readers of the fact: the active vault's badge/limits and the
@@ -3307,7 +3307,7 @@ export const useStore = create<AppStore>((set, get) => ({
     if (isPro) {
       const name = row?.name;
       toast(
-        name ? `${name} is now on Pro — unlimited team members.` : "You're on Pro — this vault is now unlimited.",
+        name ? `${name} is now on Pro — unlimited team members.` : "You're on Pro — this workspace is now unlimited.",
         "success",
       );
       return;
@@ -3320,14 +3320,14 @@ export const useStore = create<AppStore>((set, get) => ({
 
   removeMember: async (userId) => {
     const activeOrgId = get().session?.activeOrganizationId;
-    if (!activeOrgId) throw new Error("No active vault");
+    if (!activeOrgId) throw new Error("No active workspace");
     await authManager.api.removeMember(activeOrgId, userId);
     await get().refreshVault();
   },
 
   updateMemberRole: async (userId, role) => {
     const activeOrgId = get().session?.activeOrganizationId;
-    if (!activeOrgId) throw new Error("No active vault");
+    if (!activeOrgId) throw new Error("No active workspace");
     await authManager.api.updateMemberRole(activeOrgId, userId, role);
     await get().refreshVault();
   },
@@ -3708,7 +3708,7 @@ export const useStore = create<AppStore>((set, get) => ({
 
   setRootFrozen: async (frozen) => {
     const vaultId = syncManager.registry.vaultId;
-    if (!vaultId) throw new Error("This vault isn't synced yet.");
+    if (!vaultId) throw new Error("This workspace isn't synced yet.");
     const { rootFrozen } = await authManager.api.updateVaultSettings(vaultId, {
       rootFrozen: frozen,
     });
@@ -4105,7 +4105,7 @@ export const useStore = create<AppStore>((set, get) => ({
 function requireSyncedVaultId(get: () => AppStore): string {
   const vaultId = syncManager.registry.vaultId;
   if (!vaultId || !get().syncEnabled) {
-    throw new Error("Turn on sync for this vault to use checkpoints.");
+    throw new Error("Turn on sync for this workspace to use checkpoints.");
   }
   return vaultId;
 }

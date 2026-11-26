@@ -113,7 +113,7 @@ describe("the page", () => {
     expect(sourceLine({ ...base, approvalStatus: "draft", usedText: "approved" }).text).toBe("Edited since approval · used approved text");
     expect(sourceLine({ ...base, approvalStatus: "none", usedText: "live" }).text).toBe("Not approved · used live text");
     expect(sourceTitle({ ...base, approvalStatus: "none", usedText: "live", restricted: true })).toBe("A source you can't open");
-    expect(folderLabel("Root.md")).toBe("Vault root");
+    expect(folderLabel("Root.md")).toBe("Workspace root");
   });
   it("counts what the owner could not read", () => {
     expect(skippedLine(trace())).toBe("1 match skipped: the owner cannot read it.");

@@ -35,13 +35,13 @@ const obj = (properties: Record<string, unknown>, required: string[] = []) => ({
 export const VAULT_TOOLS: BetaToolUnion[] = [
   {
     name: "search_notes",
-    description: "Full-text search across every note in the vault. Returns matching notes with a short snippet. Use one or two distinctive words; every word must match.",
+    description: "Full-text search across every note in the workspace. Returns matching notes with a short snippet. Use one or two distinctive words; every word must match.",
     input_schema: obj({ query: { type: "string" } }, ["query"]),
   },
   {
     name: "read_note",
-    description: "Read a note's full markdown by its vault-relative path (as returned by the other tools) or by its title.",
-    input_schema: obj({ path: { type: "string", description: "Vault-relative path like 'Projects/Launch.md', or a note title." } }, ["path"]),
+    description: "Read a note's full markdown by its workspace-relative path (as returned by the other tools) or by its title.",
+    input_schema: obj({ path: { type: "string", description: "Workspace-relative path like 'Projects/Launch.md', or a note title." } }, ["path"]),
   },
   {
     name: "list_backlinks",
@@ -50,7 +50,7 @@ export const VAULT_TOOLS: BetaToolUnion[] = [
   },
   {
     name: "find_tasks",
-    description: "Find checklist tasks across the vault. All filters are optional. Dates are YYYY-MM-DD.",
+    description: "Find checklist tasks across the workspace. All filters are optional. Dates are YYYY-MM-DD.",
     input_schema: obj({
       status: { type: "string", enum: ["open", "done", "any"], description: "Defaults to open." },
       due_before: { type: "string" },
@@ -62,17 +62,17 @@ export const VAULT_TOOLS: BetaToolUnion[] = [
   },
   {
     name: "recent_notes",
-    description: "The most recently changed notes in the vault, newest first.",
+    description: "The most recently changed notes in the workspace, newest first.",
     input_schema: obj({ limit: { type: "integer", description: "1 to 40, defaults to 15." } }),
   },
   {
     name: "list_tags",
-    description: "Every #tag in the vault with how many notes use it.",
+    description: "Every #tag in the workspace with how many notes use it.",
     input_schema: obj({}),
   },
 ];
 
-export const VAULT_TOOLS_PROMPT = `You can look things up across the whole vault with these read-only tools: search_notes, read_note, list_backlinks, find_tasks, recent_notes and list_tags. Use them whenever the notes you were given don't answer the question, and keep going until you have what you need, but don't look up what you already have. Cite what you found as [[Note name]] wikilinks.`;
+export const VAULT_TOOLS_PROMPT = `You can look things up across the whole workspace with these read-only tools: search_notes, read_note, list_backlinks, find_tasks, recent_notes and list_tags. Use them whenever the notes you were given don't answer the question, and keep going until you have what you need, but don't look up what you already have. Cite what you found as [[Note name]] wikilinks.`;
 
 /** The vault reads the tools need. Injected so tests run without Tauri. */
 export interface VaultToolHost {

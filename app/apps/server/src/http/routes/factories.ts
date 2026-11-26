@@ -112,7 +112,7 @@ async function body(c: Context): Promise<Record<string, unknown>> {
 
 async function requireManager(userId: string, f: FactoryRow) {
   if (!(await isManager(userId, f.organization_id))) {
-    throw new FactoryError(403, "not_manager", "Only a vault owner or admin can manage factories");
+    throw new FactoryError(403, "not_manager", "Only a workspace owner or admin can manage factories");
   }
 }
 
@@ -175,9 +175,9 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
         [vaultId],
       );
       const org = rows[0]?.organization_id;
-      if (!org || !(await orgRole(org, s.userId))) throw new FactoryError(404, "not_found", "Unknown vault");
+      if (!org || !(await orgRole(org, s.userId))) throw new FactoryError(404, "not_found", "Unknown workspace");
       if (!(await isManager(s.userId, org))) {
-        throw new FactoryError(403, "not_manager", "Only a vault owner or admin can create factories");
+        throw new FactoryError(403, "not_manager", "Only a workspace owner or admin can create factories");
       }
       // The factory reads as its owner, so the owner is always the person who
       // creates it: naming someone else would borrow their access.
@@ -203,7 +203,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
             WHERE id = $1 AND organization_id = $2 AND kind = 'agent' AND deactivated_at IS NULL`,
           [b.runAsParticipantId, org],
         );
-        if (!a[0]) throw new FactoryError(400, "invalid_run_as", "runAsParticipantId must be a live agent of this vault");
+        if (!a[0]) throw new FactoryError(400, "invalid_run_as", "runAsParticipantId must be a live agent of this workspace");
       }
       let factory = await createFactory({
         vaultId,
@@ -231,7 +231,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
         [vaultId],
       );
       const org = rows[0]?.organization_id;
-      if (!org || !(await orgRole(org, s.userId))) throw new FactoryError(404, "not_found", "Unknown vault");
+      if (!org || !(await orgRole(org, s.userId))) throw new FactoryError(404, "not_found", "Unknown workspace");
       const out = [];
       for (const f of await listFactoriesInOrg(org, vaultId)) {
         if (!(await canViewRequests(s.userId, f))) continue;
@@ -395,7 +395,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
         await requireViewer(s.userId, f);
         const req = await requireRequestOf(f.id, param(c, "rid"));
         if (req.submitted_by !== s.userId && !(await isManager(s.userId, f.organization_id))) {
-          throw new FactoryError(403, "not_allowed", "Only the submitter or a vault owner/admin can do this");
+          throw new FactoryError(403, "not_allowed", "Only the submitter or a workspace owner/admin can do this");
         }
         const out = await run(req.id);
         return c.json({
@@ -427,7 +427,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
       const f = await requireFactory(param(c, "id"));
       await requireViewer(s.userId, f);
       if (!(await isReviewer(s.userId, f))) {
-        throw new FactoryError(403, "not_reviewer", "Only the factory owner or a vault owner/admin can do this");
+        throw new FactoryError(403, "not_reviewer", "Only the factory owner or a workspace owner/admin can do this");
       }
       return c.json({ cases: await listEvalCases(f.id, s.userId) });
     }),
@@ -453,7 +453,7 @@ export function createFactoryRoutes(deps: FactoryRouteDeps): Hono {
 
   async function requireTriggerManager(userId: string, f: FactoryRow) {
     if (!(await isReviewer(userId, f))) {
-      throw new FactoryError(403, "not_trigger_manager", "Only the factory owner or a vault owner/admin can manage triggers");
+      throw new FactoryError(403, "not_trigger_manager", "Only the factory owner or a workspace owner/admin can manage triggers");
     }
   }
 

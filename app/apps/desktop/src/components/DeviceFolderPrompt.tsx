@@ -37,17 +37,17 @@ export function DeviceFolderPrompt() {
       <div
         className="modal vault-folder-prompt"
         role="dialog"
-        aria-label="Open a vault on this device"
+        aria-label="Open a workspace on this device"
         onClick={(e) => e.stopPropagation()}
       >
         <button className="icon-btn wf-close" aria-label="Close" onClick={() => answerDeviceFolder(null)}>
           ✕
         </button>
-        <h2 className="wf-title">Open a vault</h2>
+        <h2 className="wf-title">Open a workspace</h2>
         <p className="wf-desc">
           {folders && folders.length === 0
-            ? "There are no vault folders on this device yet. Pick one from Files, or create a new vault."
-            : "Vault folders already on this device."}
+            ? "There are no workspace folders on this device yet. Pick one from Files, or create a new workspace."
+            : "Workspace folders already on this device."}
         </p>
         {folders === null && !error && <p className="wf-desc">Looking…</p>}
         {folders && folders.length > 0 && (

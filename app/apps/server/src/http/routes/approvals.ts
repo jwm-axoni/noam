@@ -74,7 +74,7 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
       role === "owner" || role === "admin" || (role !== null && (await isNamedVerifier(session.userId, docId)));
     if (!mayApprove || (await effectivePermission(session.userId, docId)) === "none") {
       return c.json(
-        { error: "Only a vault owner or admin, or one of the note's verifiers, who can read this note can approve it" },
+        { error: "Only a workspace owner or admin, or one of the note's verifiers, who can read this note can approve it" },
         403,
       );
     }

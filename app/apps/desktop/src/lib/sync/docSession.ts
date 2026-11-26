@@ -1353,7 +1353,7 @@ export class SyncManager implements InboundHost {
         );
         toast(
           `${deletes.length} notes disappeared from disk at once — they were NOT removed from the server. ` +
-            `If the folder was unmounted or checked out, reopening the vault restores them.`,
+            `If the folder was unmounted or checked out, reopening the workspace restores them.`,
           "error",
         );
         for (const d of deletes) {
@@ -2373,7 +2373,7 @@ export class SyncManager implements InboundHost {
   async resetNoteHistory(docId: string): Promise<{ bytesFreed: number }> {
     const scope = this.scope;
     if (!this.enabled || !scope || !scope.isCurrent()) {
-      throw new Error("sync is not enabled for this vault");
+      throw new Error("sync is not enabled for this workspace");
     }
     const relPath = this.registry.pathForDocId(docId);
     if (!relPath) throw new Error(`no note is mapped to ${docId}`);

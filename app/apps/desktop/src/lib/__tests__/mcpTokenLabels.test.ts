@@ -20,13 +20,13 @@ describe("summarizeScopes", () => {
   it("reader: whole vault, read", () => {
     expect(
       summarizeScopes([{ resourceType: "vault", resourceId: ORG, permission: "view" }], names),
-    ).toBe("Whole vault · read");
+    ).toBe("Whole workspace · read");
   });
 
   it("editor: whole vault, edit", () => {
     expect(
       summarizeScopes([{ resourceType: "vault", resourceId: ORG, permission: "edit" }], names),
-    ).toBe("Whole vault · edit");
+    ).toBe("Whole workspace · edit");
   });
 
   it("drafter: whole vault read plus one folder edit, vault first", () => {
@@ -38,7 +38,7 @@ describe("summarizeScopes", () => {
         ],
         names,
       ),
-    ).toBe("Whole vault · read · Projects/ · edit");
+    ).toBe("Whole workspace · read · Projects/ · edit");
   });
 
   it("a folder this device cannot name is counted, not dropped", () => {
@@ -50,7 +50,7 @@ describe("summarizeScopes", () => {
         ],
         names,
       ),
-    ).toBe("Whole vault · read · 1 folder · edit");
+    ).toBe("Whole workspace · read · 1 folder · edit");
   });
 
   it("a single file scope reads as one note", () => {
@@ -73,7 +73,7 @@ describe("summarizeScopes", () => {
   });
 
   it("no scope rows: the token can only list vaults", () => {
-    expect(summarizeScopes([], names)).toBe("No access — lists vaults only");
+    expect(summarizeScopes([], names)).toBe("No access — lists workspaces only");
   });
 });
 

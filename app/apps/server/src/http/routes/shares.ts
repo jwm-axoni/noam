@@ -502,7 +502,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
           `SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`,
           [gate.organizationId, principalId],
         );
-        if (!m[0]) return c.json({ error: "A steward can only share with members of this vault" }, 403);
+        if (!m[0]) return c.json({ error: "A steward can only share with members of this workspace" }, 403);
       }
     }
 
@@ -716,9 +716,9 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       [vaultId],
     );
     const org = vrows[0]?.organization_id;
-    if (!org) return c.json({ error: "Unknown vault" }, 404);
+    if (!org) return c.json({ error: "Unknown workspace" }, 404);
     const role = await orgRole(org, session.userId);
-    if (!role) return c.json({ error: "Not a member of this vault" }, 403);
+    if (!role) return c.json({ error: "Not a member of this workspace" }, 403);
 
     const { rows } = await pool.query(
       `SELECT s.id, s.resource_type, s.resource_id, s.principal_type, s.principal_id,

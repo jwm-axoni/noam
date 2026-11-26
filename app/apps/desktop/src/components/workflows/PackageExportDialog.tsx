@@ -231,7 +231,7 @@ export function PackageExportDialog({
 
         <h3 className="workflow-dialog-subhead">Workflows</h3>
         {workflows.length === 0 ? (
-          <p className="workflow-dialog-note">This vault has no workflow notes yet.</p>
+          <p className="workflow-dialog-note">This workspace has no workflow notes yet.</p>
         ) : (
           <ul className="workflow-pick-list">
             {workflows.map((workflow) => {
@@ -286,7 +286,7 @@ export function PackageExportDialog({
           <div className="workflow-result" role="status">
             <p className="workflow-result-title">Package ready — {fileName}</p>
             <p className="workflow-result-message">
-              Noam cannot yet write a file outside the vault, so copy this and save it as{" "}
+              Noam cannot yet write a file outside the workspace, so copy this and save it as{" "}
               <code>{fileName}</code>.
             </p>
             <textarea className="workflow-package-json" readOnly rows={8} value={built} />

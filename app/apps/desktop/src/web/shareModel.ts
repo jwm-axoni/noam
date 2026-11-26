@@ -33,7 +33,7 @@ export function summaryLabel(s: NoteSharing | null, selfId: string): string {
   if (!s) return "Share";
   const can = readers(s);
   if (can.length === 0) return "No one yet";
-  if (s.members.length > 1 && can.length === s.members.length) return "Everyone in the vault";
+  if (s.members.length > 1 && can.length === s.members.length) return "Everyone in the workspace";
   if (can.length === 1 && can[0].userId === selfId) return "Only you";
   const groups = s.summary.groups;
   if (groups.length === 0) return plural(can.length, "person", "people");
@@ -103,7 +103,7 @@ export interface ShareRow {
 
 function fromWhere(g: SharingGrant): string {
   if (!g.inherited) return "";
-  if (g.resourceType === "vault") return " · vault setting";
+  if (g.resourceType === "vault") return " · workspace setting";
   return g.folderName ? ` · from the folder ${g.folderName}` : " · from the folder";
 }
 
@@ -149,7 +149,7 @@ export function peopleRows(s: NoteSharing, selfId: string): ShareRow[] {
       rows.push({
         key: g.id,
         kind: "everyone",
-        title: "Everyone in the vault",
+        title: "Everyone in the workspace",
         you: false,
         sub: `${plural(s.members.length, "member", "members")}${fromWhere(g) || " · on this note"}${teamCap(g)}`,
         face: null,
@@ -189,7 +189,7 @@ export function peopleRows(s: NoteSharing, selfId: string): ShareRow[] {
       kind: "person",
       title: displayName(m),
       you: m.userId === selfId,
-      sub: m.role === "owner" ? "Vault owner" : "Vault admin",
+      sub: m.role === "owner" ? "Workspace owner" : "Workspace admin",
       face: face(m),
       initial: "",
       grant: null,

@@ -48,7 +48,7 @@ Most tools give you one of these. Noam is the bridge between all three.
 
 ## Start here
 
-- 🧭 [[Map of Content]] — a hand-made index of everything in this vault.
+- 🧭 [[Map of Content]] — a hand-made index of everything in this workspace.
 - 🚀 [[How Noam works]] — a two-minute tour of the essentials.
 - 🕸️ [[The graph view]] — see how these notes connect.
 
@@ -60,7 +60,7 @@ Happy writing. ✍️
 
   {
     path: "Map of Content.md",
-    body: `A **Map of Content** (MOC) is a note whose only job is to link to other notes. It's how you navigate a vault by hand instead of by folders. This one indexes your starter set — see [[Maps of Content]] for the idea behind it.
+    body: `A **Map of Content** (MOC) is a note whose only job is to link to other notes. It's how you navigate a workspace by hand instead of by folders. This one indexes your starter set — see [[Maps of Content]] for the idea behind it.
 
 ## Getting started
 
@@ -104,11 +104,11 @@ Want tags, a status or a date on a note? Press **⌘;** to add a **property** �
 
 ## 2. Work together in real time
 
-This vault starts out **local** — just files on this computer. Sign in and turn on sync to keep it updated across your own devices, or accept a teammate's invite to collaborate on theirs — more in [[Collaborating with your team]].
+This workspace starts out **local** — just files on this computer. Sign in and turn on sync to keep it updated across your own devices, or accept a teammate's invite to collaborate on theirs — more in [[Collaborating with your team]].
 
 ## 3. Bring in your AI
 
-Noam speaks **MCP**, so an assistant like Claude can work in your vault directly — see [[Working with your AI]].
+Noam speaks **MCP**, so an assistant like Claude can work in your workspace directly — see [[Working with your AI]].
 
 When you're ready, the [[Map of Content]] links to everything else.
 `,
@@ -142,9 +142,9 @@ That's the core move behind [[Wikilinks and backlinks]]. Back to [[How Noam work
   },
   {
     path: "Getting Started/Working with your AI.md",
-    body: `Noam exposes your vault over **MCP**, so an assistant like **Claude** (in Claude Desktop or Cowork) can read and write these notes directly.
+    body: `Noam exposes your workspace over **MCP**, so an assistant like **Claude** (in Claude Desktop or Cowork) can read and write these notes directly.
 
-1. Open **Vault Settings → MCP** and create a connection token.
+1. Open **Workspace settings → MCP** and create a connection token.
 2. Add it to Claude as an MCP server.
 3. Ask Claude to search, summarise, and write notes — its edits appear here live, exactly the way a teammate's would (see [[Collaborating with your team]]).
 
@@ -155,11 +155,11 @@ Good first tasks: turn your [[Ideas inbox]] into [[Atomic notes]], or draft a [[
   },
   {
     path: "Getting Started/Collaborating with your team.md",
-    body: `Turn on sync and this vault stops being local-only — it stays updated across your own devices and with everyone you invite, live.
+    body: `Turn on sync and this workspace stops being local-only — it stays updated across your own devices and with everyone you invite, live.
 
 - Open the same note as a teammate and you'll see each other's cursors.
 - Edits **merge** in real time — nothing gets overwritten.
-- Share a single folder or the whole vault; permissions are per-folder.
+- Share a single folder or the whole workspace; permissions are per-folder.
 
 Try it on [[Meeting notes]] or a [[Website launch]] plan. Your AI joins the same way — see [[Working with your AI]]. Back to [[How Noam works]].
 `,
@@ -177,14 +177,14 @@ Syncing is additive, not a dependency: turn it on for [[Collaborating with your 
     path: "Concepts/Wikilinks and backlinks.md",
     body: `A **wikilink** connects one note to another: write \`[[Atomic notes]]\` and it becomes a link. The note you link *to* automatically gains a **backlink** — a list of everything pointing at it.
 
-Links are the real structure of a vault (folders are secondary). Enough of them and you get [[The graph view]], and you can curate them by hand with [[Maps of Content]]. This idea powers [[Atomic notes]] and [[Daily notes]].
+Links are the real structure of a workspace (folders are secondary). Enough of them and you get [[The graph view]], and you can curate them by hand with [[Maps of Content]]. This idea powers [[Atomic notes]] and [[Daily notes]].
 `,
   },
   {
     path: "Concepts/Maps of Content.md",
     body: `A **Map of Content** (MOC) is a note that links to a cluster of related notes — a table of contents you write by hand. Use one whenever a topic grows past a few notes.
 
-They pair naturally with [[Wikilinks and backlinks]]: the MOC links out, the backlinks point home. Your vault's top-level MOC is the [[Map of Content]]. See also [[Atomic notes]].
+They pair naturally with [[Wikilinks and backlinks]]: the MOC links out, the backlinks point home. Your workspace's top-level MOC is the [[Map of Content]]. See also [[Atomic notes]].
 `,
   },
   {
@@ -205,7 +205,7 @@ Daily notes feed two rhythms: drop half-formed thoughts into your [[Ideas inbox]
     path: "Concepts/The graph view.md",
     body: `The **graph** draws every note as a node and every [[Wikilinks and backlinks]] connection as an edge. Press **⌘G** (see [[Keyboard shortcuts]]) to open it.
 
-It's a fast way to *see* your thinking: clusters are topics, hubs are your [[Maps of Content]], and lonely nodes are notes worth linking. The vault you're reading now is why your graph isn't empty. Back to the [[Map of Content]].
+It's a fast way to *see* your thinking: clusters are topics, hubs are your [[Maps of Content]], and lonely nodes are notes worth linking. The workspace you're reading now is why your graph isn't empty. Back to the [[Map of Content]].
 `,
   },
 
@@ -236,7 +236,7 @@ Part of the [[Reading list]].
   },
   {
     path: "Examples/Website launch.md",
-    body: `A tiny project note, to show how work lives in the vault.
+    body: `A tiny project note, to show how work lives in the workspace.
 
 ## Milestones
 
@@ -277,7 +277,7 @@ Empty this out during your [[Weekly review]]; it often fills from your [[Daily n
   },
   {
     path: "Examples/Weekly review.md",
-    body: `A five-minute ritual to keep the vault (and your head) tidy.
+    body: `A five-minute ritual to keep the workspace (and your head) tidy.
 
 ## Checklist
 

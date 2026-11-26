@@ -125,7 +125,7 @@ try {
   await foot.click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/settings/me`, { timeout: 10000 });
   await page.getByRole("heading", { name: "Your settings" }).waitFor({ timeout: 10000 });
-  check("an owner also gets the Vault settings group", (await page.locator(".web-settings-nav").getByText("Vault settings").count()) === 1);
+  check("an owner also gets the Vault settings group", (await page.locator(".web-settings-nav").getByText("Workspace settings").count()) === 1);
   check("email is shown read-only", (await page.getByLabel("Email").inputValue()) === seed.email && (await page.getByLabel("Email").getAttribute("readonly")) !== null);
   await page.screenshot({ path: join(SHOTS, "settings-light.png"), fullPage: true });
 

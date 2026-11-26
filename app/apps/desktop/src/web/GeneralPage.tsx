@@ -162,14 +162,14 @@ export function GeneralPage({
           <div className="web-admin-form">
             <div className="web-admin-lab">
               <label htmlFor="general-name">
-                <b>Vault name</b>
+                <b>Workspace name</b>
               </label>
               <small>Shown in the sidebar, on Home and in invitations.</small>
             </div>
             <div>
               <input id="general-name" className="web-admin-input" value={vaultName} readOnly aria-describedby="general-name-note" />
               <small id="general-name-note" className="web-features-muted">
-                Renaming a vault isn't available yet.
+                Renaming a workspace isn't available yet.
               </small>
             </div>
             <div className="web-admin-lab">
@@ -188,7 +188,7 @@ export function GeneralPage({
         <section className="web-admin-card" aria-labelledby="general-access">
           <div className="web-admin-head">
             <h2 id="general-access">Who can open notes by default</h2>
-            <span className="web-features-muted">Applies to the entire vault. Folders and notes can still differ.</span>
+            <span className="web-features-muted">Applies to the entire workspace. Folders and notes can still differ.</span>
           </div>
           <div className="web-admin-body">
             <div className="web-admin-radios" role="radiogroup" aria-labelledby="general-access">
@@ -267,7 +267,7 @@ export function GeneralPage({
 
         <section className="web-admin-card is-danger" aria-labelledby="general-delete">
           <div className="web-admin-head">
-            <h2 id="general-delete">Delete vault</h2>
+            <h2 id="general-delete">Delete workspace</h2>
           </div>
           <div className="web-admin-body">
             <div className="web-admin-row web-admin-danger-row">
@@ -281,7 +281,7 @@ export function GeneralPage({
                   </button>
                 )
               ) : (
-                <span className="web-features-muted">Only the vault owner can delete it.</span>
+                <span className="web-features-muted">Only the workspace owner can delete it.</span>
               )}
             </div>
             {isOwner && deleting && (

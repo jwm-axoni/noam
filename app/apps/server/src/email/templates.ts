@@ -111,19 +111,19 @@ export function invitationEmail(input: {
   const roleNote = input.role === "admin" ? " as an admin" : "";
   const expires = input.expiresAt.toUTCString();
   const text = [
-    `${who} invited you to join the vault "${input.organizationName}" on ${BRAND_NAME}${roleNote}.`,
+    `${who} invited you to join the workspace "${input.organizationName}" on ${BRAND_NAME}${roleNote}.`,
     ``,
     `Accept the invitation:`,
     input.url,
     ``,
-    `Sign in with ${input.to} — or create an account with that address — and you'll land in the vault.`,
+    `Sign in with ${input.to} — or create an account with that address — and you'll land in the workspace.`,
     `This invitation expires ${expires}.`,
     ``,
     `Don't have ${BRAND_NAME} yet? Get it at https://noamapp.io and then open the link again.`,
   ].join("\n");
   const html = layout({
     title: `Join ${esc(input.organizationName)}`,
-    intro: `<b>${esc(who)}</b> invited you to join the vault <b>${esc(input.organizationName)}</b> on ${esc(BRAND_NAME)}${esc(roleNote)}. Sign in with <b>${esc(input.to)}</b> — or create an account with that address — and you'll land in the vault.`,
+    intro: `<b>${esc(who)}</b> invited you to join the workspace <b>${esc(input.organizationName)}</b> on ${esc(BRAND_NAME)}${esc(roleNote)}. Sign in with <b>${esc(input.to)}</b> — or create an account with that address — and you'll land in the workspace.`,
     cta: "Accept invitation",
     url: input.url,
     outro: `This invitation expires ${esc(expires)}. Don't have ${esc(BRAND_NAME)} yet? <a href="https://noamapp.io" style="color:#6b6b66;">Get it</a>, then open the link again.`,
@@ -146,16 +146,16 @@ export function memberLeftEmail(input: {
   const who = input.memberName?.trim() || input.memberEmail;
   const subject = `${who} left ${input.organizationName}`;
   const text = [
-    `${who} (${input.memberEmail}) left the vault "${input.organizationName}" on ${BRAND_NAME}.`,
+    `${who} (${input.memberEmail}) left the workspace "${input.organizationName}" on ${BRAND_NAME}.`,
     ``,
     `They no longer have access to any of its notes. Any folders or files that were shared with them directly have been un-shared.`,
     ``,
-    `If this wasn't expected, you can invite them again from the vault's Members page.`,
+    `If this wasn't expected, you can invite them again from the workspace's Members page.`,
   ].join("\n");
   const html = layout({
     title: `${esc(who)} left ${esc(input.organizationName)}`,
-    intro: `<b>${esc(who)}</b> (${esc(input.memberEmail)}) left the vault <b>${esc(input.organizationName)}</b> on ${esc(BRAND_NAME)}. They no longer have access to any of its notes, and any folders or files that were shared with them directly have been un-shared.`,
-    outro: `If this wasn't expected, you can invite them again from the vault's Members page.`,
+    intro: `<b>${esc(who)}</b> (${esc(input.memberEmail)}) left the workspace <b>${esc(input.organizationName)}</b> on ${esc(BRAND_NAME)}. They no longer have access to any of its notes, and any folders or files that were shared with them directly have been un-shared.`,
+    outro: `If this wasn't expected, you can invite them again from the workspace's Members page.`,
   });
   return { to: input.to, subject, text, html };
 }
@@ -167,16 +167,16 @@ export function memberLeftEmail(input: {
 export function youLeftVaultEmail(input: { to: string; organizationName: string }): MailMessage {
   const subject = `You left ${input.organizationName}`;
   const text = [
-    `You left the vault "${input.organizationName}" on ${BRAND_NAME}.`,
+    `You left the workspace "${input.organizationName}" on ${BRAND_NAME}.`,
     ``,
     `It has been removed from your devices and you no longer have access to its notes.`,
-    `To rejoin, ask the vault's owner for a new invitation or join code.`,
+    `To rejoin, ask the workspace's owner for a new invitation or join code.`,
     ``,
     `If you didn't do this, change your password right away — someone else may have access to your account.`,
   ].join("\n");
   const html = layout({
     title: `You left ${esc(input.organizationName)}`,
-    intro: `You left the vault <b>${esc(input.organizationName)}</b> on ${esc(BRAND_NAME)}. It has been removed from your devices and you no longer have access to its notes. To rejoin, ask the vault's owner for a new invitation or join code.`,
+    intro: `You left the workspace <b>${esc(input.organizationName)}</b> on ${esc(BRAND_NAME)}. It has been removed from your devices and you no longer have access to its notes. To rejoin, ask the workspace's owner for a new invitation or join code.`,
     outro: `If you didn't do this, change your password right away — someone else may have access to your account.`,
   });
   return { to: input.to, subject, text, html };
