@@ -1,7 +1,9 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/http/app.js";
 import { pool } from "../src/db/pool.js";
-import { effectivePermission } from "../src/permissions/resolver.js";
+import { buildAccessContext, effectivePermission, resolveAccessForUser } from "../src/permissions/resolver.js";
+import { listReadableDocsInVault } from "../src/permissions/vault-docs.js";
+import { canCreateIn } from "../src/permissions/http-gates.js";
 import { resetDb } from "./helpers/db.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
@@ -225,5 +227,77 @@ describe("personal space: managed by its owner only", () => {
       expect(await effectivePermission(admin.userId, doc)).toBe("none");
       expect(await effectivePermission(alice.userId, doc)).toBe("edit");
     }
+  });
+
+  /** Resolver, who-can-access and the readable set, which must agree. */
+  async function reads(u: TestUser, docId: string) {
+    const ctx = await buildAccessContext("file", docId);
+    const role = (
+      await pool.query<{ role: string }>(`SELECT role FROM member WHERE "organizationId" = $1 AND "userId" = $2`, [
+        org,
+        u.userId,
+      ])
+    ).rows[0]?.role ?? null;
+    return {
+      resolver: await effectivePermission(u.userId, docId),
+      list: (await resolveAccessForUser(ctx!, u.userId, role)).permission,
+      readable: (await listReadableDocsInVault(u.userId, vault)).has(docId),
+    };
+  }
+
+  const publish = (u: TestUser, docId: string) => req("POST", u, `/api/notes/${docId}/public-link`);
+
+  it("never lets anyone but the owner publish a note in a space, even one shared to them", async () => {
+    expect((await share(alice, "file", doc, { principalType: "user", principalId: admin.userId, permission: "view" })).status).toBe(201);
+    expect(await effectivePermission(admin.userId, doc)).toBe("view");
+    for (const u of [admin, owner]) {
+      const res = await publish(u, doc);
+      expect(res.status).toBe(403);
+      expect(await codeOf(res)).toBe("personal_space");
+      expect((await req("GET", u, `/api/notes/${doc}/public-link`)).status).toBe(403);
+      expect((await req("DELETE", u, `/api/notes/${doc}/public-link`)).status).toBe(403);
+    }
+    const { rows } = await pool.query("SELECT 1 FROM public_links WHERE doc_id = $1", [doc]);
+    expect(rows).toHaveLength(0);
+    // The space's owner still publishes their own note.
+    expect((await publish(alice, doc)).status).toBe(201);
+  });
+
+  it("does not let a per-user vault grant into someone else's space", async () => {
+    const team = await seedNote(vault, null, "team.md");
+    for (const u of [admin, owner]) {
+      const self = await req("POST", u, "/api/shares", {
+        resourceType: "vault",
+        resourceId: org,
+        principalType: "user",
+        principalId: u.userId,
+        permission: "edit",
+      });
+      expect(self.status).toBe(201);
+      expect(await reads(u, doc)).toEqual({ resolver: "none", list: "none", readable: false });
+      expect(await reads(u, team)).toEqual({ resolver: "edit", list: "edit", readable: true });
+      expect(await canCreateIn(u.userId, vault, inner)).toBe(false);
+      expect((await publish(u, doc)).status).toBe(403);
+    }
+    expect(await reads(alice, doc)).toEqual({ resolver: "edit", list: "edit", readable: true });
+  });
+
+  it("does not let a per-user grant on a folder above a space reach inside it", async () => {
+    const team = await seedFolder(vault, null, "Team", "Team");
+    await pool.query("UPDATE folders SET parent_id = $2, path = 'Team/' || path WHERE id = $1", [space, team]);
+    await pool.query("UPDATE folders SET path = 'Team/' || path WHERE id = $1", [inner]);
+    await pool.query("UPDATE notes SET rel_path = 'Team/' || rel_path WHERE id = $1", [doc]);
+    const teamDoc = await seedNote(vault, team, "Team/open.md");
+    expect((await share(owner, "folder", team, { principalType: "user", principalId: admin.userId, permission: "edit" })).status).toBe(201);
+    expect(await reads(admin, teamDoc)).toMatchObject({ resolver: "edit", readable: true });
+    expect(await reads(admin, doc)).toEqual({ resolver: "none", list: "none", readable: false });
+    expect(await canCreateIn(admin.userId, vault, inner)).toBe(false);
+
+    // The owner's own shares inside the space still work.
+    expect((await share(alice, "file", doc, { principalType: "user", principalId: admin.userId, permission: "view" })).status).toBe(201);
+    expect(await reads(admin, doc)).toEqual({ resolver: "view", list: "view", readable: true });
+    expect((await share(alice, "file", doc, { principalType: "user", principalId: bob.userId, permission: "edit" })).status).toBe(201);
+    expect(await reads(bob, doc)).toEqual({ resolver: "edit", list: "edit", readable: true });
+    expect(await reads(alice, doc)).toEqual({ resolver: "edit", list: "edit", readable: true });
   });
 });

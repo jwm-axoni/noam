@@ -15,7 +15,7 @@ import {
 } from "../../permissions/resolver.js";
 import { getSession } from "../session.js";
 import { stewardCapFor } from "../../groups/store.js";
-import { personalSpaceOwner } from "../../registry/personal-space.js";
+import { personalSpaceOwner } from "../../permissions/personal-spaces.js";
 import { userGroupIdsSql } from "../../permissions/groups.js";
 import { grantCovering, type AgentGrant } from "../../permissions/agent-grants.js";
 import { serviceFolderPermission, servicePermission } from "../../permissions/service-scope.js";

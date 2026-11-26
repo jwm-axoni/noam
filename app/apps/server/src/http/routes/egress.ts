@@ -19,7 +19,7 @@ import {
 import type { LiveConnection } from "../../sync/hocuspocus.js";
 import { loadAgentGrants } from "../../permissions/agent-grants.js";
 import { ancestorFolderIds } from "../../permissions/resolver.js";
-import { personalSpaceOwner } from "../../registry/personal-space.js";
+import { personalSpaceOwner } from "../../permissions/personal-spaces.js";
 
 /**
  * Owner/admin routes for managed spaces, the egress allowlist, the egress

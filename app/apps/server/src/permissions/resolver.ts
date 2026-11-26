@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { userGroupIdsSql } from "./groups.js";
+import { foreignSpaceAbove } from "./personal-spaces.js";
 
 /**
  * Effective-permission resolver (spec 04 §3, plus locks).
@@ -144,6 +145,13 @@ async function sharePermission(
   isMember: boolean,
   /** False when an org deny covers this resource — see {@link isDenied}. */
   orgGrantsApply = true,
+  /**
+   * Set when the resource sits in SOMEONE ELSE's personal space
+   * (`personal-spaces.ts foreignSpaceAbove`): the folders above that space.
+   * A per-user grant on one of them, or on the vault resource, does not reach
+   * inside; only one on the space or below it does.
+   */
+  foreignAbove: string[] | null = null,
 ): Promise<Permission> {
   // Team (org-wide) grants apply ONLY to actual vault members — never to
   // outsiders who merely know a doc id. They can target a specific folder/file
@@ -178,12 +186,13 @@ async function sharePermission(
         AND (
           (principal_type = 'user' AND principal_id = $1 AND (
             ($2::text IS NOT NULL AND resource_type = 'file' AND resource_id = $2)
-            OR (resource_type = 'folder' AND resource_id = ANY($3::text[]))
-            OR (resource_type = 'vault' AND resource_id = $4)
+            OR (resource_type = 'folder' AND resource_id = ANY($3::text[])
+                AND NOT (resource_id = ANY($5::text[])))
+            OR (NOT $6 AND resource_type = 'vault' AND resource_id = $4)
           ))
           ${orgGrantClause}
         )`,
-    [userId, docId, folderIds, organizationId],
+    [userId, docId, folderIds, organizationId, foreignAbove ?? [], foreignAbove !== null],
   );
   let best: Permission = "none";
   for (const r of rows) {
@@ -370,6 +379,10 @@ export async function effectivePermission(
     // that spares the author is a Private you can never observe, and "it works,
     // trust me" is not a thing to ship in an access panel. Naming yourself in
     // the list below is how you get back in.
+    //
+    // Inside someone else's personal space ("My notes") even a per-user grant
+    // only counts on the space or below it: one on the vault resource, or on a
+    // folder above the space, is not a way in (`personal-spaces.ts`).
     granted = await sharePermission(
       db,
       userId,
@@ -378,6 +391,7 @@ export async function effectivePermission(
       loc.organizationId,
       false,
       false,
+      await foreignSpaceAbove(db, userId, folderIds),
     );
   } else if (readOnlyVault || sealedVault) {
     // The two postures that take BOTH shortcuts away from everyone: the
@@ -519,8 +533,18 @@ export async function resolveAccessForUser(
   const ungrantedVault = baseline === null;
   const isCreator = role !== null && !!ctx.createdBy && ctx.createdBy === userId;
   const granted: Permission = itemPrivate
-    ? // Private: only explicit per-user grants survive — authorship included.
-      await sharePermission(db, userId, ctx.docId, ctx.folderIds, ctx.organizationId, false, false)
+    ? // Private: only explicit per-user grants survive — authorship included —
+      // and inside someone else's personal space only those on it or below.
+      await sharePermission(
+        db,
+        userId,
+        ctx.docId,
+        ctx.folderIds,
+        ctx.organizationId,
+        false,
+        false,
+        await foreignSpaceAbove(db, userId, ctx.folderIds),
+      )
     : readOnlyVault || sealedVault
       ? // Both postures skip the role AND authorship; only a grant reaches
         // through. Mirrors `effectivePermission` branch for branch.

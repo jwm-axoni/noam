@@ -5,7 +5,8 @@ import { pool } from "../../db/pool.js";
 import { config } from "../../config.js";
 import { BRAND_NAME } from "../../brand.js";
 import { orgRole } from "../../permissions/lookup.js";
-import { effectivePermission } from "../../permissions/resolver.js";
+import { ancestorFolderIds, effectivePermission } from "../../permissions/resolver.js";
+import { personalSpaceOwner } from "../../permissions/personal-spaces.js";
 import { getSession } from "../session.js";
 import { renderNoteHtml } from "../../render/note-html.js";
 import {
@@ -67,6 +68,7 @@ interface NoteInfo {
   vaultId: string;
   organizationId: string;
   createdBy: string | null;
+  folderId: string | null;
 }
 
 /** The note, its collection and org — deleted notes are invisible here. */
@@ -75,8 +77,9 @@ async function liveNote(docId: string): Promise<NoteInfo | null> {
     vault_id: string;
     organization_id: string;
     created_by: string | null;
+    folder_id: string | null;
   }>(
-    `SELECT n.vault_id, v.organization_id, n.created_by
+    `SELECT n.vault_id, v.organization_id, n.created_by, n.folder_id
        FROM notes n JOIN vaults v ON v.id = n.vault_id
       WHERE n.id = $1 AND n.deleted_at IS NULL`,
     [docId],
@@ -87,6 +90,7 @@ async function liveNote(docId: string): Promise<NoteInfo | null> {
     vaultId: row.vault_id,
     organizationId: row.organization_id,
     createdBy: row.created_by,
+    folderId: row.folder_id,
   };
 }
 
@@ -111,13 +115,24 @@ async function gate(
   docId: string,
 ): Promise<
   | { ok: true; note: NoteInfo }
-  | { ok: false; status: 404 | 403; error: string }
+  | { ok: false; status: 404 | 403; error: string; code?: string }
 > {
   const note = await liveNote(docId);
   if (!note) return { ok: false, status: 404, error: "Unknown note" };
   const role = await orgRole(note.organizationId, userId);
   const isAdmin = role === "owner" || role === "admin";
   const isCreator = note.createdBy !== null && note.createdBy === userId;
+  // Someone else's personal space ("My notes") is theirs alone to publish
+  // from, as it is theirs alone to share from (`shares.ts canManage`).
+  const spaceOwner = await personalSpaceOwner(await ancestorFolderIds(pool, note.folderId));
+  if (spaceOwner !== null && spaceOwner !== userId) {
+    return {
+      ok: false,
+      status: 403,
+      error: "This is in someone's personal space; only they can share it",
+      code: "personal_space",
+    };
+  }
   if (!isAdmin && !isCreator) {
     return { ok: false, status: 403, error: "Not allowed to manage sharing here" };
   }
@@ -139,7 +154,7 @@ publicLinkApiRoutes.post("/notes/:docId/public-link", async (c) => {
   if (!session) return c.json({ error: "Authentication required" }, 401);
   const docId = c.req.param("docId");
   const g = await gate(session.userId, docId);
-  if (!g.ok) return c.json({ error: g.error }, g.status);
+  if (!g.ok) return c.json({ error: g.error, ...(g.code ? { code: g.code } : {}) }, g.status);
 
   // Managed spaces (S3c): the open web is outside company control, so a
   // managed note is never published — owners and admins included. Audited.
@@ -188,7 +203,7 @@ publicLinkApiRoutes.get("/notes/:docId/public-link", async (c) => {
   if (!session) return c.json({ error: "Authentication required" }, 401);
   const docId = c.req.param("docId");
   const g = await gate(session.userId, docId);
-  if (!g.ok) return c.json({ error: g.error }, g.status);
+  if (!g.ok) return c.json({ error: g.error, ...(g.code ? { code: g.code } : {}) }, g.status);
 
   const { rows } = await pool.query<LinkRow>(
     "SELECT id, doc_id, token, created_at FROM public_links WHERE doc_id = $1",
@@ -213,7 +228,7 @@ publicLinkApiRoutes.delete("/notes/:docId/public-link", async (c) => {
   if (!session) return c.json({ error: "Authentication required" }, 401);
   const docId = c.req.param("docId");
   const g = await gate(session.userId, docId);
-  if (!g.ok) return c.json({ error: g.error }, g.status);
+  if (!g.ok) return c.json({ error: g.error, ...(g.code ? { code: g.code } : {}) }, g.status);
 
   await pool.query("DELETE FROM public_links WHERE doc_id = $1", [docId]);
   // No disconnectDoc/onAclChanged: viewers are stateless HTTP requests, and no
