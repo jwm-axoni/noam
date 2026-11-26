@@ -343,6 +343,42 @@ export interface AccessResolution {
   members: ResolvedMemberAccess[];
 }
 
+/** One view/edit grant that reaches a note (its own, an ancestor folder's, or the vault's). */
+export interface SharingGrant {
+  id: string;
+  resourceType: "folder" | "file" | "vault";
+  resourceId: string;
+  /** True when the row sits on a folder above the note (or the vault), not on the note. */
+  inherited: boolean;
+  folderName: string | null;
+  principalType: "user" | "org" | "group";
+  principalId: string;
+  principalName: string | null;
+  groupKind: "group" | "department" | null;
+  memberIds: string[];
+  stewardIds: string[];
+  permission: "view" | "edit";
+  createdBy: string | null;
+  createdByName: string | null;
+  /** Whether THIS caller may change or remove the row (the server's manage rules). */
+  canChange: boolean;
+}
+
+/** The web Share popover's read: `GET /api/resolve-access` with its sharing detail. */
+export interface NoteSharing extends AccessResolution {
+  grants: SharingGrant[];
+  managed: {
+    folderId: string;
+    name: string;
+    ownerGroupId: string | null;
+    ownerGroupName: string | null;
+    ownerMemberIds: string[];
+  } | null;
+  groups: { id: string; name: string; kind: "group" | "department"; memberCount: number }[];
+  createdBy: string | null;
+  viewer: { userId: string; stewardCap: "view" | "edit" | null };
+}
+
 /** An MCP access token (metadata only; the plaintext is shown once at creation). */
 /** A note's public browser link (server-rendered read-only page). */
 export interface PublicLink {
@@ -1390,6 +1426,14 @@ export class ApiClient {
     return data;
   }
 
+  /** Replace the caller's own sidebar layout (order, hidden sections, pins). */
+  async putSidebarPrefs(organizationId: string, prefs: SidebarPrefs): Promise<SidebarPrefs> {
+    const { data } = await this.request<SidebarPrefs>("PUT", `/api/orgs/${encodeURIComponent(organizationId)}/sidebar-prefs`, {
+      body: { order: prefs.order, hidden: prefs.hidden, pinned: prefs.pinned },
+    });
+    return data;
+  }
+
   /** Owner/admin: the org's groups and departments with their member ids. */
   async listOrgGroups(organizationId: string): Promise<OrgGroup[]> {
     const { data } = await this.request<{ groups: OrgGroup[] }>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/groups`);
@@ -2389,7 +2433,7 @@ export class ApiClient {
     resourceId: string;
     /** Required for user shares; ignored for org-wide grants/locks. */
     principalId?: string;
-    principalType?: "user" | "org";
+    principalType?: "user" | "org" | "group";
     permission: Permission | "locked" | "denied";
   }): Promise<Share> {
     const { data } = await this.request<Share>("POST", "/api/shares", { body: input });
@@ -2455,6 +2499,22 @@ export class ApiClient {
       query: { resourceType, resourceId },
     });
     return { members: data.members ?? [] };
+  }
+
+  /** Who can open one note, with the grants behind it, for the web Share
+   *  popover. Same manage-gate as {@link resolveAccess} (403 otherwise). */
+  async noteSharing(docId: string): Promise<NoteSharing> {
+    const { data } = await this.request<NoteSharing>("GET", "/api/resolve-access", {
+      query: { resourceType: "file", resourceId: docId },
+    });
+    return {
+      members: data.members ?? [],
+      grants: data.grants ?? [],
+      managed: data.managed ?? null,
+      groups: data.groups ?? [],
+      createdBy: data.createdBy ?? null,
+      viewer: data.viewer ?? { userId: "", stewardCap: null },
+    };
   }
 
   /** All locks in a vault (readable by any vault member — drives lock badges). */

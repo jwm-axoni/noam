@@ -1096,8 +1096,158 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         capped: grant === "edit" && permission === "view",
       });
     }
-    return c.json({ members, agents });
+    const sharing = await sharingDetail(session.userId, resourceType, resourceId, ctx);
+    return c.json({ members, agents, ...sharing });
   });
+
+  /**
+   * What the web Share popover needs beyond the per-member answer, behind the
+   * same gate: the view/edit grants that reach this resource (its own rows,
+   * every ancestor folder's, and the vault-wide one), each with the names it
+   * is drawn with and whether THIS caller may change it — decided by
+   * `canManage` on the row's own resource plus the steward write rule, so the
+   * client never guesses a server rule. Also the closest managed space on the
+   * chain (with its owning department's members), the org's live groups, and
+   * the note's creator. Locks, blocks and agent rows are left out: locks and
+   * blocks are already folded into each member's `permission`, and agents are
+   * reported in `agents`.
+   */
+  async function sharingDetail(
+    userId: string,
+    resourceType: "folder" | "file",
+    resourceId: string,
+    ctx: NonNullable<Awaited<ReturnType<typeof buildAccessContext>>>,
+  ) {
+    const orgId = ctx.organizationId;
+    const { rows: shareRows } = await pool.query<{
+      id: string;
+      resource_type: "folder" | "file" | "vault";
+      resource_id: string;
+      principal_type: "user" | "org" | "group";
+      principal_id: string;
+      permission: "view" | "edit";
+      created_by: string | null;
+      created_by_name: string | null;
+      folder_name: string | null;
+      user_name: string | null;
+      group_name: string | null;
+      group_kind: "group" | "department" | null;
+    }>(
+      `SELECT s.id, s.resource_type, s.resource_id, s.principal_type, s.principal_id, s.permission,
+              s.created_by, cu.name AS created_by_name, f.name AS folder_name,
+              pu.name AS user_name, g.name AS group_name, g.kind AS group_kind
+         FROM shares s
+         LEFT JOIN "user" cu ON cu.id = s.created_by
+         LEFT JOIN folders f ON s.resource_type = 'folder' AND f.id = s.resource_id
+         LEFT JOIN "user" pu ON s.principal_type = 'user' AND pu.id = s.principal_id
+         LEFT JOIN groups g ON s.principal_type = 'group' AND g.id = s.principal_id
+                           AND g.org_id = s.org_id AND g.deleted_at IS NULL
+        WHERE s.org_id = $1
+          AND s.permission IN ('view', 'edit')
+          AND s.principal_type IN ('user', 'org', 'group')
+          AND ((s.resource_type = 'file' AND s.resource_id = $2)
+            OR (s.resource_type = 'folder' AND s.resource_id = ANY($3::text[]))
+            OR (s.resource_type = 'vault' AND s.resource_id = $1))
+          AND (s.principal_type <> 'group' OR g.id IS NOT NULL)
+        ORDER BY s.created_at, s.id`,
+      [orgId, ctx.docId ?? "", ctx.folderIds],
+    );
+    const groupIds = [...new Set(shareRows.filter((r) => r.principal_type === "group").map((r) => r.principal_id))];
+
+    const { rows: managedRows } = await pool.query<{
+      folder_id: string;
+      name: string;
+      owner_group_id: string | null;
+      owner_group_name: string | null;
+    }>(
+      `SELECT m.folder_id, f.name, m.owner_group_id, g.name AS owner_group_name
+         FROM managed_folders m
+         JOIN folders f ON f.id = m.folder_id
+         LEFT JOIN groups g ON g.id = m.owner_group_id AND g.deleted_at IS NULL
+        WHERE m.org_id = $1 AND m.folder_id = ANY($2::text[])`,
+      [orgId, ctx.folderIds],
+    );
+    // `folderIds` runs from the resource's own folder up to the root, so the
+    // first hit in that order is the closest space.
+    const managedRow =
+      ctx.folderIds.map((id) => managedRows.find((m) => m.folder_id === id)).find((m) => m !== undefined) ?? null;
+    if (managedRow?.owner_group_id && managedRow.owner_group_name) groupIds.push(managedRow.owner_group_id);
+
+    const { rows: memberRows } = groupIds.length
+      ? await pool.query<{ group_id: string; user_id: string }>(
+          `SELECT gm.group_id, gm.user_id FROM group_members gm
+             JOIN member m ON m."organizationId" = gm.org_id AND m."userId" = gm.user_id
+            WHERE gm.org_id = $1 AND gm.group_id = ANY($2::text[])`,
+          [orgId, groupIds],
+        )
+      : { rows: [] as { group_id: string; user_id: string }[] };
+    const { rows: stewardRows } = groupIds.length
+      ? await pool.query<{ group_id: string; user_id: string }>(
+          `SELECT group_id, user_id FROM group_stewards WHERE org_id = $1 AND group_id = ANY($2::text[])`,
+          [orgId, groupIds],
+        )
+      : { rows: [] as { group_id: string; user_id: string }[] };
+    const idsOf = (rows: { group_id: string; user_id: string }[], g: string) =>
+      rows.filter((r) => r.group_id === g).map((r) => r.user_id);
+
+    const { rows: groupRows } = await pool.query<{ id: string; name: string; kind: "group" | "department"; n: number }>(
+      `SELECT g.id, g.name, g.kind, count(gm.user_id)::int AS n
+         FROM groups g LEFT JOIN group_members gm ON gm.group_id = g.id
+        WHERE g.org_id = $1 AND g.deleted_at IS NULL
+        GROUP BY g.id ORDER BY lower(g.name), g.id`,
+      [orgId],
+    );
+
+    // One canManage per distinct resource a row sits on.
+    const gates = new Map<string, Awaited<ReturnType<typeof canManage>>>();
+    for (const r of shareRows) {
+      const key = `${r.resource_type}:${r.resource_id}`;
+      if (r.resource_type !== "vault" && !gates.has(key)) gates.set(key, await canManage(userId, r.resource_type, r.resource_id));
+    }
+    const grants = shareRows.map((r) => {
+      const gate = gates.get(`${r.resource_type}:${r.resource_id}`);
+      // The vault-wide row is the posture: it changes through team-access,
+      // never from one note.
+      const canChange =
+        r.resource_type !== "vault" &&
+        !!gate?.ok &&
+        (!gate.stewardCap || (r.created_by === userId && grantRank(r.permission) <= grantRank(gate.stewardCap)));
+      return {
+        id: r.id,
+        resourceType: r.resource_type,
+        resourceId: r.resource_id,
+        inherited: !(r.resource_type === resourceType && r.resource_id === resourceId),
+        folderName: r.folder_name,
+        principalType: r.principal_type,
+        principalId: r.principal_id,
+        principalName: r.principal_type === "user" ? r.user_name : r.principal_type === "group" ? r.group_name : null,
+        groupKind: r.group_kind,
+        memberIds: r.principal_type === "group" ? idsOf(memberRows, r.principal_id) : [],
+        stewardIds: r.principal_type === "group" ? idsOf(stewardRows, r.principal_id) : [],
+        permission: r.permission,
+        createdBy: r.created_by,
+        createdByName: r.created_by_name,
+        canChange,
+      };
+    });
+    const selfGate = await canManage(userId, resourceType, resourceId);
+    return {
+      grants,
+      managed: managedRow
+        ? {
+            folderId: managedRow.folder_id,
+            name: managedRow.name,
+            ownerGroupId: managedRow.owner_group_name ? managedRow.owner_group_id : null,
+            ownerGroupName: managedRow.owner_group_name,
+            ownerMemberIds:
+              managedRow.owner_group_id && managedRow.owner_group_name ? idsOf(memberRows, managedRow.owner_group_id) : [],
+          }
+        : null,
+      groups: groupRows.map((g) => ({ id: g.id, name: g.name, kind: g.kind, memberCount: g.n })),
+      createdBy: ctx.createdBy,
+      viewer: { userId, stewardCap: selfGate.stewardCap ?? null },
+    };
+  }
 
   // Revoke a share, then instant-kill affected live sockets.
   app.delete("/shares/:id", async (c) => {

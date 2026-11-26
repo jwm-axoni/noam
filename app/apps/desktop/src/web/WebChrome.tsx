@@ -104,6 +104,12 @@ export const ICON = {
       <path d="M3.5 12h17M12 3.5c2.4 2.3 3.6 5.1 3.6 8.5s-1.2 6.2-3.6 8.5c-2.4-2.3-3.6-5.1-3.6-8.5s1.2-6.2 3.6-8.5z" />
     </>,
   ),
+  star: stroke(<path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7 5.4-.6z" />),
+  starFilled: (
+    <svg viewBox="0 0 24 24" fill="currentColor" stroke="currentColor" strokeWidth={1.6} strokeLinejoin="round" aria-hidden="true">
+      <path d="m12 4 2.4 5 5.4.6-4 3.7 1.1 5.3L12 16l-4.9 2.6 1.1-5.3-4-3.7 5.4-.6z" />
+    </svg>
+  ),
   copy: stroke(<path d="M8.5 8.5h11v11h-11zM15.5 8.5v-4h-11v11h4" />),
   folderLock: stroke(
     <>
@@ -354,12 +360,18 @@ export function NoteTopBar({
   page = null,
   onOpenSidebar,
   menuItems,
+  star = null,
+  share = null,
 }: {
   note: { path: string; label: string } | null;
   /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
   page?: { label: string; icon: ReactNode } | null;
   onOpenSidebar: () => void;
   menuItems: readonly (MenuItem | "separator")[];
+  /** The star right after the path (a sidebar pin). */
+  star?: { on: boolean; busy: boolean; onToggle: () => void } | null;
+  /** The "who can see this" avatars and share button, before the ⋯ menu. */
+  share?: ReactNode;
 }) {
   const crumb = note ? breadcrumbFor(note.path, note.label) : null;
   return (
@@ -389,7 +401,21 @@ export function NoteTopBar({
           </ol>
         </nav>
       )}
+      {crumb && star && (
+        <button
+          type="button"
+          className={`icon-btn web-topbar-icon web-star${star.on ? " is-on" : ""}`}
+          aria-pressed={star.on}
+          aria-label={star.on ? "Starred" : "Star"}
+          title={star.on ? "Unstar" : "Star"}
+          disabled={star.busy}
+          onClick={star.onToggle}
+        >
+          {star.on ? ICON.starFilled : ICON.star}
+        </button>
+      )}
       <span className="web-topbar-space" />
+      {!page && share}
       {!page && <MenuButton label="More" className="icon-btn web-topbar-icon" content={ICON.more} items={menuItems} />}
     </div>
   );

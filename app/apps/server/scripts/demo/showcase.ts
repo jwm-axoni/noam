@@ -594,5 +594,29 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     [orgId, JSON.stringify(groupIdByTeam.has("HR") ? [{ kind: "group", id: groupIdByTeam.get("HR") }] : [])],
   );
 
+  // The note Share popover (web, option B): the managed HR policy is shared by
+  // name with one person outside HR, by the note's author, so its People tab
+  // shows a group, a department, the owner, the admins and a "Shared by" row.
+  const remoteWork = docIdByPath.get("HR/Policies/Remote work.md");
+  if (remoteWork) {
+    await pool.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission, created_by)
+       VALUES ($1, $2, 'file', $3, 'user', $4, 'view', $5)`,
+      [randomUUID(), orgId, remoteWork, who(9), who(2)],
+    );
+  }
+  // The owner's starred notes (sidebar pins). The order saved is the one the
+  // sidebar draws, so starring did not reshuffle it.
+  const starred = ["HR/Policies/Remote work.md", "Sales/Playbook/Q1 pricing guide.md", "IT/Get a laptop.md"]
+    .map((p) => docIdByPath.get(p))
+    .filter((id): id is string => !!id)
+    .map((id) => ({ kind: "note", id }));
+  const drawn = ["inbox", "all_notes", "teams", "factories", "agents", "sources", "types", "folders", "archive", "my_notes", "views"];
+  await pool.query(
+    `INSERT INTO sidebar_prefs (org_id, user_id, prefs) VALUES ($1, $2, $3)
+     ON CONFLICT (org_id, user_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()`,
+    [orgId, ownerId, JSON.stringify({ order: drawn, hidden: [], pinned: starred })],
+  );
+
   return { docIdByPath };
 }
