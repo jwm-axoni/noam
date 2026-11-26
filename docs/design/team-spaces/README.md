@@ -10,13 +10,15 @@ Mockups (the contract):
 - `mockup-optA-1-team-home.png`: a team member's home (picked A, 1 of 2)
 - `mockup-optA-2-exec-dropdown.png`: the exec with the dropdown open (picked A, 2 of 2)
 - `mockup-member-optA-teams-above-rows.png`: a member's dropdown, "Teams above yours"
-  as rows (option A of a follow-up pick; built as the recommended option while the
-  pick is open, option B is stepped cards)
+  as rows (picked A of a follow-up pick; B was stepped cards)
+- `mockup-fix-optA-pickers-in-place.png`: an admin fixing a team's Part of and Lead in
+  Settings › Groups & departments (picked A, pickers in place; B was a "Fix…" window)
 
 Built shots come from `app/apps/desktop/scripts/web-e2e-team-spaces.mjs` on the demo
 seed, whose showcase builds Sales › GTM Ops › Deal desk and Sales › Sales Engineering
 from the directory's managers. Side by side: `sbs-exec-dropdown.png`,
-`sbs-team-home.png`, `sbs-member-dropdown.png`. Phone: `built-phone-home.png`.
+`sbs-team-home.png`, `sbs-member-dropdown.png`, `sbs-fix-pickers.png`. Phone:
+`built-phone-home.png`.
 
 ## Where the tree comes from
 
@@ -24,8 +26,14 @@ Each person's manager arrives over SCIM (the enterprise extension's `manager`),
 and the server works out each team's lead and the team it is part of
 (`app/apps/server/src/groups/tree.ts`, migration 048). An owner or admin can fix one
 team's Part of or Lead (`PUT /api/orgs/:orgId/groups/:groupId/placement`, MCP
-`set_team_placement`); agents read the tree with MCP `list_teams`. The admin screen for
-that fix (option A, Part of and Lead pickers in place in Settings › Groups) is a follow-up.
+`set_team_placement`); agents read the tree with MCP `list_teams`. On screen the fix is
+two pickers on the open team in Settings › Groups & departments (`GroupsPage.tsx`,
+decisions in the pure `groupsModel.ts placementRows`).
+
+A team's Part of follows its lead: the directory puts a team under the team its lead's
+manager leads. So fixing only the Lead can move Part of too, and Part of still says
+"From your directory" because that is where the new answer comes from. Fix Part of as
+well to pin it.
 
 ## Parity list
 
@@ -48,6 +56,19 @@ that fix (option A, Part of and Lead pickers in place in Settings › Groups) is
 | Roll-up: rows name their team, "What changed this week" with published / new / draft / edited | Built |
 | Sidebar: Home, Inbox, Knowledge base, then Projects / Meetings / Documents / People under the team name, "Space settings" at the foot | Deferred: the sidebar stays the picked banded sidebar (#129) scoped to the space; the knowledge base row comes from the knowledge base page thread |
 | Phone width | Built: one column, no horizontal scroll |
+
+### Admin fix (picked option A, pickers in place)
+
+| Mockup element | State |
+| --- | --- |
+| Lede "Teams sit inside each other the way your directory says." | Built |
+| Banner "Members, managers and who leads each team come from there." | Built, with the existing Sync tokens link |
+| Part of picker, filled from the directory, "From your directory" beside it | Built; "Top level" is the first choice |
+| Lead picker with the lead's face inside it | Built; the choices are the team's members plus "No lead" |
+| "Fixed by an admin" + "Use directory (name)" after a change | Built for each picker; "Use directory" hands that field back |
+| Members list under the pickers | Kept from the picked Groups page, with "Has access to" and Stewards between them |
+| A Part of that would put a team inside itself | Refused in plain words ("Deal desk is already inside GTM Ops, …"); the picker keeps its answer |
+| Phone width | Built: the pickers stack, no horizontal scroll |
 
 ## Known gaps
 

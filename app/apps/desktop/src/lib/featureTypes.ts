@@ -65,3 +65,29 @@ export interface OrgGroup {
   /** A department's stewards (user ids); always empty for a group. */
   stewards?: string[];
 }
+
+/** Where a fix came from: an admin's, the directory's, or nothing derived. */
+export type PlacementSource = "admin" | "directory" | null;
+
+/** `GET/PUT /api/orgs/:orgId/groups/:groupId/placement` (owner/admin): a team's Part of and Lead. */
+export interface GroupPlacement {
+  groupId: string;
+  name: string;
+  parent: {
+    current: { groupId: string; name: string | null } | null;
+    source: PlacementSource;
+    /** What the directory says, whatever an admin fixed. */
+    directory: { groupId: string; name: string | null } | null;
+  };
+  lead: {
+    current: { userId: string; name: string | null } | null;
+    source: PlacementSource;
+    directory: { userId: string; name: string | null } | null;
+  };
+}
+
+/** The PUT body: "directory" hands that field back to the directory; an id (or null) is the admin's fix. */
+export interface PlacementChangeBody {
+  parent?: "directory" | { groupId: string | null };
+  lead?: "directory" | { userId: string | null };
+}

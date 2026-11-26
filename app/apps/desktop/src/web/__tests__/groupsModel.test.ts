@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { GroupAccessOverride, Member } from "../../lib/api";
-import type { OrgGroup } from "../../lib/featureTypes";
+import type { GroupPlacement, OrgGroup } from "../../lib/featureTypes";
 import {
   accessChips,
   addSteward,
@@ -10,6 +10,10 @@ import {
   nameIndex,
   peopleById,
   pickGroup,
+  placementErrorText,
+  placementPick,
+  placementReset,
+  placementRows,
   possessive,
   scimTokenName,
   scimTokenRows,
@@ -141,5 +145,73 @@ describe("sync tokens", () => {
     ]);
     expect(scimTokenName("  ")).toBe("Identity provider");
     expect(scimTokenName(" Directory sync ")).toBe("Directory sync");
+  });
+});
+
+describe("Part of + Lead pickers (option A)", () => {
+  const groups: OrgGroup[] = [
+    { id: "g-sales", name: "Sales", kind: "department", members: [] },
+    { id: "g-ops", name: "GTM Ops", kind: "department", members: [] },
+    { id: "g-desk", name: "Deal desk", kind: "department", members: ["u-dana", "u-marcus"] },
+  ];
+  const members = [
+    { userId: "u-marcus", name: "Marcus Reed", email: "marcus@demo.example" },
+    { userId: "u-dana", name: "Dana Ruiz", email: "dana@demo.example" },
+  ];
+  const view = (over: Partial<GroupPlacement> = {}): GroupPlacement => ({
+    groupId: "g-desk",
+    name: "Deal desk",
+    parent: { current: { groupId: "g-ops", name: "GTM Ops" }, source: "directory", directory: { groupId: "g-ops", name: "GTM Ops" } },
+    lead: { current: { userId: "u-dana", name: "Dana Ruiz" }, source: "admin", directory: { userId: "u-marcus", name: "Marcus Reed" } },
+    ...over,
+  });
+
+  it("offers every other team (top level first) and the team's members (no lead first)", () => {
+    const rows = placementRows(view(), groups, members);
+    expect(rows.parent.options.map((o) => o.label)).toEqual(["Top level", "GTM Ops", "Sales"]);
+    expect(rows.parent.value).toBe("g-ops");
+    expect(rows.lead.options.map((o) => o.label)).toEqual(["No lead", "Dana Ruiz", "Marcus Reed"]);
+    expect(rows.lead.value).toBe("u-dana");
+    expect(rows.lead.leadName).toBe("Dana Ruiz");
+  });
+
+  it("says where each answer comes from, with the way back to the directory", () => {
+    const rows = placementRows(view(), groups, members);
+    expect(rows.parent.fixed).toBe(false);
+    expect(rows.parent.resetLabel).toBeNull();
+    expect(rows.lead.fixed).toBe(true);
+    expect(rows.lead.resetLabel).toBe("Use directory (Marcus Reed)");
+    const top = placementRows(
+      view({ parent: { current: { groupId: "g-sales", name: "Sales" }, source: "admin", directory: null } }),
+      groups,
+      members,
+    );
+    expect(top.parent.resetLabel).toBe("Use directory (top level)");
+  });
+
+  it("keeps a current answer the lists no longer hold", () => {
+    const rows = placementRows(
+      view({ lead: { current: { userId: "u-gone", name: "Pat Lee" }, source: "admin", directory: null } }),
+      groups,
+      members,
+    );
+    expect(rows.lead.options[rows.lead.options.length - 1]).toEqual({ value: "u-gone", label: "Pat Lee" });
+    expect(rows.lead.resetLabel).toBe("Use directory (no lead)");
+  });
+
+  it("builds the PUT bodies", () => {
+    const rows = placementRows(view(), groups, members);
+    expect(placementPick("parent", "g-ops", rows)).toBeNull();
+    expect(placementPick("parent", "", rows)).toEqual({ parent: { groupId: null } });
+    expect(placementPick("lead", "u-marcus", rows)).toEqual({ lead: { userId: "u-marcus" } });
+    expect(placementReset("lead")).toEqual({ lead: "directory" });
+    expect(placementReset("parent")).toEqual({ parent: "directory" });
+  });
+
+  it("puts refusals in plain words", () => {
+    expect(placementErrorText({ body: { code: "team_loop" } }, "GTM Ops", "Deal desk")).toBe(
+      "Deal desk is already inside GTM Ops, so it can't be the team GTM Ops is part of.",
+    );
+    expect(placementErrorText({ body: { code: "not_a_member" } }, "Deal desk", null)).toBe("The lead has to be a member of this workspace.");
   });
 });

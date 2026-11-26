@@ -7083,6 +7083,66 @@ a.web-home-tile:focus-visible,
   font-size: 12px;
   overflow-wrap: anywhere;
 }
+/* Part of + Lead pickers (picked option A: fixed in place on the team). */
+.web-groups-place {
+  margin: 0 0 14px;
+}
+.web-groups-place .web-admin-kv {
+  grid-template-columns: 130px minmax(0, 1fr);
+  row-gap: 10px;
+}
+.web-groups-place .web-admin-kv dt {
+  padding-top: 8px;
+}
+.web-groups-place .web-admin-kv dd {
+  gap: 6px 14px;
+}
+.web-groups-place select {
+  width: 220px;
+  max-width: 100%;
+  padding-right: 28px;
+}
+.web-groups-lead {
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+}
+.web-groups-lead > .web-admin-avatar {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.web-groups-lead.has-face select {
+  padding-left: 38px;
+}
+.web-groups-place-note {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 13px;
+}
+.web-groups-fixed {
+  color: color-mix(in srgb, var(--warning, #b07d00) 75%, var(--text-primary));
+}
+@media (max-width: 700px) {
+  .web-groups-place .web-admin-kv {
+    grid-template-columns: 1fr;
+    row-gap: 4px;
+  }
+  .web-groups-place .web-admin-kv dt {
+    padding-top: 6px;
+  }
+  .web-groups-place select {
+    width: 100%;
+  }
+  .web-groups-lead {
+    display: flex;
+    width: 100%;
+  }
+}
 .web-groups-members-head {
   margin: 18px 0 8px;
 }
