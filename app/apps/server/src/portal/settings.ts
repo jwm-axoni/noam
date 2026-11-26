@@ -485,8 +485,15 @@ export async function updateHome<T>(
     if (next) {
       // An MCP edit must leave a Home the panel can still save: its full PUT is
       // capped at MAX_HOME_BODY_BYTES, so keep room for the panel's own keys.
-      if (opts.checkOnlyNew && Buffer.byteLength(JSON.stringify(next.input)) > MAX_HOME_BODY_BYTES - 2048) {
-        throw new HomeValidationError("Home is full: remove or shorten some news posts first", "home_too_large");
+      // An edit that makes Home smaller always goes through, so a full Home can be trimmed.
+      if (opts.checkOnlyNew) {
+        const size = Buffer.byteLength(JSON.stringify(next.input));
+        if (size > MAX_HOME_BODY_BYTES - 2048 && size > Buffer.byteLength(JSON.stringify(storedAsInput(prev)))) {
+          throw new HomeValidationError(
+            "Home is full: remove or shorten some news posts, or ask an admin to trim its links, first",
+            "home_too_large",
+          );
+        }
       }
       await checkNoteLinks(orgId, next.input, client, opts.checkOnlyNew ? storedAsInput(prev) : null);
       await writeRow(orgId, prev, next.input, userId, client);

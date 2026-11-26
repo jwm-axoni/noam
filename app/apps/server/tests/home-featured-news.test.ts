@@ -314,6 +314,10 @@ describe("Home writes after review", () => {
       if (res.isError) refused = res;
     }
     expect(refused?.text).toContain("home_too_large");
+    // A full Home can still be trimmed over MCP.
+    const first = (await call(token, "read_home")).data.news[0].id;
+    expect((await call(token, "edit_news", { id: first, body: "short" })).isError).toBe(false);
+    expect((await call(token, "remove_news", { id: first })).isError).toBe(false);
     const got = await req(f.admin, "GET", `/orgs/${f.org}/home`);
     const back = await req(f.admin, "PUT", `/orgs/${f.org}/home`, {
       banner: { title: "Hello", body: "" },

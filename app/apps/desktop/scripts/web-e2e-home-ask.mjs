@@ -171,7 +171,8 @@ try {
           body: JSON.stringify({
             banner: { title: "Welcome to Sample Org", body: "Everything you need to do your job, in one place. Ask a question, or start with the links below." },
             linkGroups: [],
-            announcement: null,
+            featured: [],
+            news: [],
           }),
         }).then((r) => r.status),
       [seed.orgId],
@@ -189,7 +190,7 @@ try {
   check("…with suggested questions under it", chips.length === 3 && chips.every((c) => c.endsWith("?")), JSON.stringify(chips));
   check("…and no notice while Ask is on", (await page.locator(".web-home-ask-notice").count()) === 0);
   check("Send is disabled on an empty box", await page.locator(".web-home-ask-send").isDisabled());
-  await page.locator(".web-home-item").first().waitFor({ timeout: 15000 });
+  await page.locator(".web-home-main > section").first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(SHOTS, "home-ask-idle-1280.png") });
 
@@ -219,10 +220,10 @@ try {
     "the banner's message, footnote and edit button step aside",
     (await page.locator(".web-home-banner > p").count()) === 0 &&
       (await page.locator(".web-home-banner-foot").count()) === 0 &&
-      (await page.getByRole("button", { name: "Edit banner" }).count()) === 0,
+      (await page.getByRole("button", { name: "Edit home" }).count()) === 0,
   );
   check("…the suggestions too", (await page.locator(".web-home-ask-chip").count()) === 0);
-  check("…and What's new stays below", (await page.locator(".web-home-item").count()) > 0);
+  check("…and Featured and News stay below", (await page.locator(".web-home-main > section").count()) >= 2);
   const answerBox = await page.locator(".web-home-ask-answer").boundingBox();
   const sourcesBox = await page.locator(".web-home-ask-sources").boundingBox();
   check("at 1280 the sources sit on the right of the answer", sourcesBox.x > answerBox.x + answerBox.width / 2, JSON.stringify({ answerBox, sourcesBox }));
@@ -266,13 +267,13 @@ try {
   await page.locator(".web-home-ask-send").click();
   await page.locator(".web-home-ask-answer").waitFor({ timeout: 10000 });
   await page.getByRole("button", { name: "Close the answer" }).click();
-  await page.getByRole("button", { name: "Edit banner" }).waitFor({ timeout: 5000 });
+  await page.getByRole("button", { name: "Edit home" }).waitFor({ timeout: 5000 });
   check(
-    "closing the answer brings back the message, the suggestions and Edit banner",
+    "closing the answer brings back the message, the suggestions and Edit home",
     (await page.locator(".web-home-ask-answer").count()) === 0 &&
       (await page.locator(".web-home-banner > p").count()) === 1 &&
       (await page.locator(".web-home-ask-chip").count()) === 3 &&
-      (await page.getByRole("button", { name: "Edit banner" }).count()) === 1 &&
+      (await page.getByRole("button", { name: "Edit home" }).count()) === 1 &&
       (await box.inputValue()) === "",
   );
 
@@ -297,7 +298,7 @@ try {
   await p2.route("**/api/orgs/*/ask", routeAsk);
   await p2.goto(`${ORIGIN}/v/sample-org`, { waitUntil: "load" });
   await p2.locator(".web-home-ask-chip").first().waitFor({ timeout: 15000 });
-  await p2.locator(".web-home-item").first().waitFor({ timeout: 15000 });
+  await p2.locator(".web-home-main > section").first().waitFor({ timeout: 15000 });
   await p2.waitForTimeout(200);
   await p2.screenshot({ path: join(SHOTS, "home-ask-idle-390.png") });
   check("phone idle: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
@@ -320,14 +321,14 @@ try {
   check("…the box and Send are disabled", (await box.isDisabled()) && (await page.locator(".web-home-ask-send").isDisabled()));
   check("…and no suggestions are offered", (await page.locator(".web-home-ask-chip").count()) === 0);
   check("…while the banner's message stays", (await page.locator(".web-home-banner > p").count()) === 1);
-  await page.locator(".web-home-item").first().waitFor({ timeout: 15000 });
+  await page.locator(".web-home-main > section").first().waitFor({ timeout: 15000 });
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(SHOTS, "home-ask-not-set-up-1280.png") });
   await p2.unroute("**/api/orgs/*/ask/status");
   await p2.unroute("**/api/orgs/*/ask");
   await p2.reload({ waitUntil: "load" });
   await p2.locator(".web-home-ask-notice").waitFor({ timeout: 15000 });
-  await p2.locator(".web-home-item").first().waitFor({ timeout: 15000 });
+  await p2.locator(".web-home-main > section").first().waitFor({ timeout: 15000 });
   await p2.waitForTimeout(200);
   check("phone not set up: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
   await p2.screenshot({ path: join(SHOTS, "home-ask-not-set-up-390.png") });
