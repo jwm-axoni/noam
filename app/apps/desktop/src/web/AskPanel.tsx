@@ -70,6 +70,10 @@ export function AskPanel({
     if (hit) onOpenNote(hit.docId);
   };
 
+  // Apply is offered only while the open note's editor can take it (a view-only note never shows it).
+  const handle = editHandle.current;
+  const editable = !!docId && !!handle && handle.docId === docId && handle.editable();
+
   return (
     <div className="web-ask">
       <div className="web-ask-log" aria-live="polite">
@@ -90,6 +94,7 @@ export function AskPanel({
             docId={docId}
             onOpenLink={openTarget}
             onOpenNote={onOpenNote}
+            canApply={editable}
             onApply={() => void applyAskTurn(editHandle, t).then((p) => asks.patch(key, t.id, p))}
             onReject={() => asks.patch(key, t.id, { changes: "rejected", error: undefined })}
           />

@@ -10,7 +10,7 @@
 // `setCommentRanges`; between pushes the ranges follow edits by mapping.
 
 import { EditorState, StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, showTooltip, type DecorationSet, type Tooltip } from "@codemirror/view";
+import { Decoration, EditorView, showTooltip, tooltips, type DecorationSet, type Tooltip } from "@codemirror/view";
 import { insertLink, toggleInline } from "./formatting";
 
 export interface CommentRange {
@@ -96,6 +96,20 @@ const PHONE_QUERY = "(max-width: 700px)";
 
 function isPhone(): boolean {
   return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia(PHONE_QUERY).matches;
+}
+
+/** The side gutter a tooltip keeps from the window's edges at phone width (the page's own 16 px). */
+export const PHONE_TOOLTIP_GUTTER = 16;
+
+/**
+ * Where tooltips may sit: the window, as CodeMirror's default, less a 16 px
+ * gutter at each side at phone width, so the selection bar never runs flush
+ * to the screen's edge (CodeMirror clamps a tooltip into this space).
+ */
+export function phoneTooltipSpace(view: EditorView): { top: number; left: number; bottom: number; right: number } {
+  const doc = view.dom.ownerDocument.documentElement;
+  const g = isPhone() ? PHONE_TOOLTIP_GUTTER : 0;
+  return { top: 0, left: g, bottom: doc.clientHeight, right: doc.clientWidth - g };
 }
 
 const ICON_COMMENT =
@@ -207,6 +221,7 @@ export function commentsExtension(get: () => CommentCallbacks): Extension {
   return [
     commentsField,
     selectionToolbar(get),
+    tooltips({ tooltipSpace: phoneTooltipSpace }),
     EditorView.domEventHandlers({
       click(event, view) {
         const target = event.target instanceof Element ? event.target.closest(".cm-comment-hl") : null;

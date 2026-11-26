@@ -20,8 +20,10 @@ tests in `selectionAsk.test.ts`), the toolbar button is in `src/lib/editor/comme
 
 ## How it works
 
-- **Offered** only while the page's Ask is set up and its model allowed (`GET …/ask/status`), for ONE
-  non-blank selection range (`selectionAskOffered`). Otherwise the toolbar is exactly what it was.
+- **Offered** only while the page's Ask is set up and its model allowed (`GET …/ask/status`;
+  `selectionAskOffered`, which the web calls with the status alone each time the toolbar is drawn).
+  The toolbar itself only shows for ONE non-blank selection range (`comments.ts`), so Ask never does
+  either. Otherwise the toolbar is exactly what it was.
 - **The box** is a CM6 block widget placed after the line where the selection ends. Its host element is
   created once per box and React is portalled into it, so a redraw never tears down what is typed. The
   selection collapses when the box opens (so the toolbar steps aside), and the text asked about is drawn with
@@ -43,15 +45,21 @@ tests in `selectionAsk.test.ts`), the toolbar button is in `src/lib/editor/comme
   one undo takes it all back and live sync carries it. If the text moved, it is refused in plain words and
   nothing is written. A plan that no longer fits, or a revision that already moved when the answer lands, is
   never drawn: the box shows the refusal with Try again.
-- **Discard** rejects the turn and removes the drawing. **Try again** rejects it and re-asks the same request.
-  **Esc** or a **click outside** closes the box; with a change pending that is a Discard.
+- **Discard** rejects the turn and removes the drawing. **Try again** rejects it and re-asks the same request
+  about the selected range AS IT IS NOW (`retrySelectionRequest`): after a teammate's edit inside it, the edited
+  text is sent (a chip's prompt is rebuilt around it), never the first text the server no longer finds; with
+  the range deleted it asks for a new selection in plain words and sends nothing.
+  **Esc** or a **click outside** closes the box; with a change pending that is a Discard. Apply and Reject on
+  the same turn in the rail or the card are not "outside": they settle the turn, and the box closes after.
+  The box going away any other way (another note opened, its view rebuilt) also discards a pending change and
+  takes its marks out of the page.
 - **No edits:** the answer is text in the box (the shared answer rendering: `[[wikilinks]]` open notes,
   `**bold**`), with the "Used" source chips.
-- **Read-only:** Ask is offered (Comment and Ask, no Bold or Link), answers only, never Keep, with a plain
-  line saying why.
+- **Read-only:** Ask is offered (Comment and Ask, no Bold or Link), answers only, never Keep (nor Apply in
+  the rail, the card or the sheet), with a plain line saying why.
 - **The rail and the card** show each selection turn with its quote above the question; there the
   suggestions are the shared diff with Apply / Reject as before.
-- **Phone, below 700 px:** the bar is Copy | Comment | Ask. Ask collapses the selection and opens the PR 1
+- **Phone, below 700 px:** the bar is Copy | Comment | Ask, kept 16 px in from the screen's edges. Ask collapses the selection and opens the PR 1
   bottom sheet with the selection pinned as a quote above the box (× unpins it), the selection chips in place
   of the page actions, and edits as the shared diff with Apply / Reject. Inline tracked changes are desktop
   only.
@@ -100,8 +108,8 @@ conversation with the quote in the rail (built), Esc and click outside (built).
   Summarize this instead of the quick edits.
 - **One question at a time per page.** A selection ask while another question on the same page is still
   being answered says so instead of queueing it (the conversation is shared with the rail and the card).
-- **Read-only in the card and the sheet:** suggestions on a view-only note show without Apply or Reject and
-  with the read-only line. The rail is unchanged.
+- **Read-only in the rail, the card and the sheet:** suggestions on a view-only note show without Apply or
+  Reject and with the read-only line.
 
 ## Known gaps
 
@@ -111,3 +119,6 @@ conversation with the quote in the rail (built), Esc and click outside (built).
   dropped and Keep refuses; there is no automatic re-plan against the new text (Try again does it).
 - The web note's text scrolls inside the editor under the cover and title (existing layout, not changed
   here), which is why scrolled screenshots show the text passing under the title.
+- Untested in a browser: the "still answering another question on this page" notice. The too-long
+  selection and the touched-change paths are covered by unit tests only (`selectionAskModel.test.ts`,
+  `selectionAsk.test.ts`); the browser run covers a teammate's edit inside the selection through Try again.

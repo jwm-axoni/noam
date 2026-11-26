@@ -118,6 +118,8 @@ export interface SelectionAskSession {
   docId: string;
   /** The selected text, exactly as it was in the editor. */
   quote: string;
+  /** The editor's text over the selected range NOW (mapped through every edit since); null once closed. */
+  currentQuote: () => string | null;
   /** The element the box is rendered into (a block widget under the selection's line). */
   host: HTMLElement;
   /** Draw these tracked changes (null removes them); ranges are in the editor's text now. */
@@ -523,6 +525,10 @@ export function LiveNote({
           if (!entry.open || !current) return;
           current.dispatch({ effects: setAskTracked.of({ id, tracked: ranges }) });
         },
+        currentQuote: () => {
+          const b = entry.open && current ? askBox(current.state) : null;
+          return b && b.id === id && current ? current.state.sliceDoc(b.from, b.to) : null;
+        },
         status: () => {
           const b = entry.open && current ? askBox(current.state) : null;
           if (!b || b.id !== id) return { open: false, changed: false, touched: false, drawn: false };
@@ -712,7 +718,7 @@ export function LiveNote({
         endNext--;
       }
       view.dispatch({ changes: { from: start, to: endPrev, insert: next.slice(start, endNext) } });
-      // A whole-text replace drops every highlight; put them back now.
+      // Comment highlights are placed against the text, so re-place them over the new one now.
       placeComments(view, false);
     };
     text.observe(render);

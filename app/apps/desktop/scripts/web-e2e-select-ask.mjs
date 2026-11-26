@@ -20,13 +20,18 @@
 //    - Keep writes it as one transaction (one undo takes it all back) and
 //      it reaches the server; Discard and Esc leave the note untouched;
 //      Try again re-asks the same request;
+//    - after a teammate's edit INSIDE the selection, Try again asks about the
+//      text as it is now (never the old text the server no longer finds),
+//      and with the selected text deleted it asks for a new selection;
 //    - a stale revision is refused (nothing drawn), and Keep after a
 //      teammate's edit is refused in plain words with nothing written;
 //    - a plain question is answered in the box, and the rail shows the turn
-//      with its quote;
-//    - a view-only note offers Ask with answers only, and never Keep;
+//      with its quote; the rail's Apply on a pending change writes it (the
+//      click is not an outside click that discards it first);
+//    - a view-only note offers Ask with answers only, and never Keep, nor
+//      Apply in the rail;
 //    - dark mode;
-//    - at 390 px the bar is Copy | Comment | Ask, and Ask opens the bottom
+//    - at 390 px the bar is Copy | Comment | Ask, 16 px in from the edges, and Ask opens the bottom
 //      sheet with the selection pinned as a quote; its edits are the shared
 //      diff with Apply / Reject; no horizontal scroll.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
@@ -258,6 +263,24 @@ async function waitServerRevision(page, docId, want, ms = 10000) {
   return got;
 }
 
+/** A teammate's edit, made in their own editor (so it syncs like typing): `find` becomes `replace`, as a minimal change. */
+async function mateEdit(mate, find, replace) {
+  await mate.evaluate(
+    ([f, r]) => {
+      const view = document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view;
+      const i = view.state.doc.toString().indexOf(f);
+      if (i === -1) throw new Error(`not in the teammate's note: ${f}`);
+      // Only the span that differs, as typing over it would change it.
+      let head = 0;
+      while (head < f.length && head < r.length && f[head] === r[head]) head++;
+      let tail = 0;
+      while (tail < f.length - head && tail < r.length - head && f[f.length - 1 - tail] === r[r.length - 1 - tail]) tail++;
+      view.dispatch({ changes: { from: i + head, to: i + f.length - tail, insert: r.slice(head, r.length - tail) } });
+    },
+    [find, replace],
+  );
+}
+
 async function openBox(page, text = SEL) {
   await selectText(page, text);
   const toolbar = page.locator(".cm-comment-toolbar");
@@ -439,9 +462,62 @@ try {
   await mate.close();
   await b2.getByRole("button", { name: "Discard" }).click();
   await b2.waitFor({ state: "detached" });
-  // Take the teammate's words out again so later checks see the original text.
+
+  // ── Try again after a teammate edits INSIDE the selection ─────────────────
+  const SEL_45 = SEL.replace("30 days", "45 days");
+  const mate2 = watch(await context.newPage(), "teammate-2");
+  await mate2.goto(noteUrl(remote), { waitUntil: "load" });
+  await mate2.locator(".cm-content[contenteditable='true']").waitFor({ timeout: 20000 });
+  await mate2.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), SEL, { timeout: 15000 });
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  await mateEdit(mate2, SEL, SEL_45);
+  await page.waitForFunction((s) => document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view?.state.doc.toString().includes(s), SEL_45, { timeout: 15000 });
+  await b2.locator(".sel-ask-error").waitFor({ timeout: 5000 });
+  check("a teammate's edit inside the selection stops the drawn change", (await page.locator(".cm-ask-del, .cm-ask-ins").count()) === 0 && (await b2.getByRole("button", { name: "Keep" }).count()) === 0);
+  const beforeRetry = asks.length;
+  await b2.getByRole("button", { name: "Try again" }).click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  check("Try again asks about the selected text as it is now", asks.length === beforeRetry + 1 && asks.at(-1).selection === SEL_45, asks.at(-1).selection);
+  check("…with the chip's prompt rebuilt around it", asks.at(-1).question.includes("45 days") && !asks.at(-1).question.includes("30 days"));
+  check("…and its change is drawn over the edited text", (await page.locator(".cm-ask-del").allInnerTexts()).join("") === SEL_45);
+  await b2.getByRole("button", { name: "Discard" }).click();
+  await b2.waitFor({ state: "detached" });
+  // The selected text deleted outright: Try again asks for a new selection, and sends nothing.
+  b2 = await openBox(page, SEL_45);
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  await mateEdit(mate2, SEL_45, "");
+  await page.waitForFunction((s) => !document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view?.state.doc.toString().includes(s), SEL_45, { timeout: 15000 });
+  await b2.locator(".sel-ask-error").waitFor({ timeout: 5000 });
+  const beforeGone = asks.length;
+  await b2.getByRole("button", { name: "Try again" }).click();
+  await page.locator('.sel-ask[data-state="gone"]').waitFor({ timeout: 5000 });
+  check("with the selected text deleted, Try again asks for a new selection", (await b2.locator(".sel-ask-error").innerText()).includes("Select the text again") && asks.length === beforeGone);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "retry-gone-1280.png") });
+  await b2.getByRole("button", { name: "Done" }).click();
+  await b2.waitFor({ state: "detached" });
+  // Put the sentence back where it was, as the teammate.
+  await mate2.evaluate(
+    ([orig, sel]) => {
+      const view = document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view;
+      const text = view.state.doc.toString();
+      const at = orig.indexOf(sel);
+      const head = orig.slice(Math.max(0, at - 40), at);
+      const i = text.indexOf(head);
+      if (i === -1) throw new Error("the sentence's neighbour is gone");
+      view.dispatch({ changes: { from: i + head.length, insert: sel } });
+    },
+    [withMate, SEL],
+  );
+  await page.waitForFunction((s) => document.querySelector(".editor-host .cm-content")?.cmTile?.root?.view?.state.doc.toString().includes(s), SEL, { timeout: 15000 });
+  await mate2.close();
+  // The teammate's words stay; later checks compare against this baseline.
   await page.waitForTimeout(400);
   const baseline = await docText(page);
+  check("the sentence is back where it was", baseline === withMate, baseline?.slice(0, 120));
 
   // ── A plain question: the answer in the box, the quote in the rail ────────
   b2 = await openBox(page);
@@ -461,9 +537,33 @@ try {
   const panel = page.locator('.web-drawer[data-tab="ask"]');
   await panel.waitFor({ timeout: 5000 });
   const quotes = await panel.locator(".web-ask-quote").allInnerTexts();
-  check("the rail shows the selection turns, each with its quote", quotes.length >= 5 && quotes.every((t) => t.includes("Submit receipts within 30 days")), String(quotes.length));
+  check("the rail shows the selection turns, each with its quote", quotes.length >= 5 && quotes.every((t) => t.includes("Submit receipts within")), String(quotes.length));
   check("…the kept one Applied, the discarded ones Rejected", (await panel.locator(".web-ask-pill", { hasText: "Applied" }).count()) === 1 && (await panel.locator(".web-ask-pill", { hasText: "Rejected" }).count()) >= 3);
   await page.screenshot({ path: join(SHOTS, "rail-quotes-1280.png") });
+
+  // ── Apply in the rail while the change is pending in the page ─────────────
+  b2 = await openBox(page);
+  await b2.locator('[data-chip="clearer"]').click();
+  await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
+  const railIns = await page.locator(".cm-ask-ins").innerText();
+  const railApply = panel.locator(".web-ask-turn").last().locator(".web-ask-apply");
+  check("the rail offers Apply on the pending turn", (await railApply.count()) === 1);
+  await railApply.click();
+  await b2.waitFor({ state: "detached", timeout: 5000 });
+  const railKept = await docText(page);
+  // With the rail open the note column is narrower, so the drag may stop a character short: expect what was asked about.
+  const railSel = asks.at(-1).selection;
+  check("Apply in the rail writes the pending change (the click is not a Discard)", SEL.startsWith(railSel) && railKept === baseline.replace(railSel, railIns), railKept?.slice(0, 120));
+  check("…the box closes and nothing is drawn", (await page.locator(".cm-ask-del, .cm-ask-ins, .cm-ask-sel").count()) === 0);
+  check("…the turn reads Applied", (await panel.locator(".web-ask-turn").last().locator(".web-ask-pill").innerText()).includes("Applied"));
+  check("…and it reaches the server", (await waitServerRevision(page, remote, sha(railKept))) === true);
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "rail-apply-1280.png") });
+  // Back into the editor for the undo (a click at its centre lands on the drawer's focus instead).
+  await editor.focus();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  check("…and one undo takes it back", (await docText(page)) === baseline);
   await page.locator('[data-drawer-toggle="ask"]').click();
 
   // ── Dark mode ─────────────────────────────────────────────────────────────
@@ -523,6 +623,17 @@ try {
   await page.mouse.move(900, 700);
   await page.screenshot({ path: join(SHOTS, "06-read-only-1280.png") });
   await page.keyboard.press("Escape");
+  await roBox.waitFor({ state: "detached" });
+  await page.locator('[data-drawer-toggle="ask"]').click();
+  const roPanel = page.locator('.web-drawer[data-tab="ask"]');
+  await roPanel.waitFor({ timeout: 5000 });
+  const roTurn = roPanel.locator(".web-ask-turn").last();
+  await roTurn.locator(".web-ask-changes").waitFor({ timeout: 5000 });
+  check("the rail never offers Apply on a view-only note", (await roPanel.locator(".web-ask-apply").count()) === 0 && (await roPanel.locator(".web-ask-reject").count()) === 0);
+  check("…and says why in plain words", (await roTurn.locator(".web-ask-changes-note").innerText()).includes("You can read this page but not edit it"));
+  await page.mouse.move(900, 700);
+  await page.screenshot({ path: join(SHOTS, "readonly-rail-1280.png") });
+  await page.locator('[data-drawer-toggle="ask"]').click();
 
   // ── Phone: Copy | Comment | Ask, then the sheet with the pinned quote ────
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, storageState: await context.storageState() });
@@ -538,6 +649,8 @@ try {
   await pbar.waitFor({ timeout: 5000 });
   const ptools = await pbar.locator("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
   check("phone: the bar is Copy | Comment | Ask", JSON.stringify(ptools) === JSON.stringify(["Copy", "Comment", "Ask"]), ptools.join(","));
+  const pbb = await pbar.boundingBox();
+  check("phone: the bar keeps the 16 px gutter at both edges", pbb.x >= 15.5 && pbb.x + pbb.width <= 390 - 15.5, JSON.stringify(pbb));
   await p2.screenshot({ path: join(SHOTS, "phone-bar-390.png") });
   check("phone: no horizontal scroll with the bar", await noOverflow(p2));
   await pbar.getByRole("button", { name: "Ask" }).click();

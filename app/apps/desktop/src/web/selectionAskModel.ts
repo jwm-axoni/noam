@@ -51,8 +51,10 @@ export function selectionChips(editable: boolean): readonly SelectionChip[] {
 
 /**
  * Is Ask in the selection toolbar? Only while the server's Ask is on and
- * allowed for this org (the toolbar is unchanged otherwise), and for one
- * non-blank selection (the toolbar itself never shows for a blank one).
+ * allowed for this org (the toolbar is unchanged otherwise). The web calls
+ * it with the status alone when the toolbar is drawn: the toolbar itself
+ * (`lib/editor/comments.ts`) only shows for one non-blank range, which the
+ * `text` and `ranges` rule here states again for any other caller.
  */
 export function selectionAskOffered(input: { status: AskStatus | null; text: string; ranges: number }): boolean {
   if (!input.status?.configured || !input.status.allowed) return false;
@@ -118,16 +120,41 @@ export interface SelectionRequest {
   label: string;
   /** The selected text, sent as `selection` and shown as the turn's quote. */
   selection: string;
+  /** Where it came from, so Try again can rebuild it around the text as it is now. */
+  source?: { kind: "chip"; id: SelectionChipId; pageName: string } | { kind: "typed" };
 }
 
 export function selectionChipRequest(id: SelectionChipId, pageName: string, selection: string): SelectionRequest {
-  return { question: selectionChipPrompt(id, pageName, selection), label: CHIPS[id].label, selection };
+  return { question: selectionChipPrompt(id, pageName, selection), label: CHIPS[id].label, selection, source: { kind: "chip", id, pageName } };
 }
 
 /** A typed question about the selection is sent as typed. */
 export function selectionTypedRequest(question: string, selection: string): SelectionRequest {
   const q = question.trim();
-  return { question: q, label: q, selection };
+  return { question: q, label: q, selection, source: { kind: "typed" } };
+}
+
+/** Try again when the selected text is gone (a teammate deleted it, or the box closed). */
+export const RESELECT_MESSAGE = "The text you selected is no longer on the page. Select the text again and ask.";
+
+/**
+ * Try again re-asks about the selected range AS IT IS NOW, not the text first
+ * selected: a teammate's edit inside it would otherwise send a `selection`
+ * the server no longer finds in the note (400 `selection_not_in_note`), and
+ * every retry would fail the same way. `current` is the editor's text over
+ * the range the box tracks (null once the box is closed). An empty or blank
+ * range asks for a new selection instead; one now too long says so.
+ */
+export function retrySelectionRequest(
+  request: SelectionRequest,
+  current: string | null,
+): { kind: "send"; request: SelectionRequest } | { kind: "reselect"; message: string } {
+  if (current === null || !current.trim()) return { kind: "reselect", message: RESELECT_MESSAGE };
+  if (selectionTooLong(current)) return { kind: "reselect", message: SELECTION_TOO_LONG_MESSAGE };
+  if (current === request.selection) return { kind: "send", request };
+  const source = request.source;
+  if (source?.kind === "chip") return { kind: "send", request: selectionChipRequest(source.id, source.pageName, current) };
+  return { kind: "send", request: { ...request, selection: current } };
 }
 
 /** A tracked change in the editor's CURRENT text: [from, to) struck through, `insert` drawn after it. */

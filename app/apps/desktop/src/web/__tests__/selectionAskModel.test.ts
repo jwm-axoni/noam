@@ -2,9 +2,12 @@ import { describe, expect, it } from "vitest";
 import { applyOps, planAskEdits, type AskSuggestion, type AskTurn } from "../askModel";
 import {
   READ_ONLY_MESSAGE,
+  RESELECT_MESSAGE,
+  SELECTION_TOO_LONG_MESSAGE,
   SELECTION_MAX_CHARS,
   STALE_MESSAGE,
   quoteLabel,
+  retrySelectionRequest,
   selectionAskOffered,
   selectionBoxEffect,
   selectionChipPrompt,
@@ -89,7 +92,12 @@ describe("the chips and their prompts", () => {
   });
 
   it("a typed question is sent as typed", () => {
-    expect(selectionTypedRequest("  Who pays for it? ", sel)).toEqual({ question: "Who pays for it?", label: "Who pays for it?", selection: sel });
+    expect(selectionTypedRequest("  Who pays for it? ", sel)).toEqual({
+      question: "Who pays for it?",
+      label: "Who pays for it?",
+      selection: sel,
+      source: { kind: "typed" },
+    });
   });
 
   it("long selections are quoted as one cut line", () => {
@@ -216,5 +224,43 @@ describe("Keep, Discard, Try again and closing", () => {
   it("closing with a change pending is a Discard; without one it only closes", () => {
     expect(selectionBoxEffect("close", true)).toEqual(selectionBoxEffect("discard", true));
     expect(selectionBoxEffect("close", false)).toEqual({ patch: null, apply: false, resend: false, untrack: true, close: true });
+  });
+
+  describe("Try again asks about the selected range as it is now", () => {
+    const edited = "Submit receipts within 45 days through the expense tool.";
+
+    it("an untouched selection re-sends the same request", () => {
+      const r = selectionChipRequest("clearer", "Remote work", sel);
+      expect(retrySelectionRequest(r, sel)).toEqual({ kind: "send", request: r });
+    });
+
+    it("a chip is rebuilt around the edited text, so its prompt and selection match the note", () => {
+      const r = selectionChipRequest("shorter", "Remote work", sel);
+      const next = retrySelectionRequest(r, edited);
+      expect(next).toEqual({ kind: "send", request: selectionChipRequest("shorter", "Remote work", edited) });
+      if (next.kind === "send") {
+        expect(next.request.selection).toBe(edited);
+        expect(next.request.question).toContain("45 days");
+        expect(next.request.question).not.toContain("30 days");
+      }
+    });
+
+    it("a typed question keeps its words and sends the edited text", () => {
+      const r = selectionTypedRequest("Who pays for it?", sel);
+      expect(retrySelectionRequest(r, edited)).toEqual({ kind: "send", request: { ...r, selection: edited } });
+    });
+
+    it("a range a teammate deleted, or a closed box, asks for a new selection", () => {
+      const r = selectionTypedRequest("Who pays?", sel);
+      expect(retrySelectionRequest(r, "")).toEqual({ kind: "reselect", message: RESELECT_MESSAGE });
+      expect(retrySelectionRequest(r, "  \n ")).toEqual({ kind: "reselect", message: RESELECT_MESSAGE });
+      expect(retrySelectionRequest(r, null)).toEqual({ kind: "reselect", message: RESELECT_MESSAGE });
+      expect(RESELECT_MESSAGE).toMatch(/Select the text again/);
+    });
+
+    it("a range that grew past the limit says so instead of sending", () => {
+      const r = selectionTypedRequest("Who pays?", sel);
+      expect(retrySelectionRequest(r, "x".repeat(SELECTION_MAX_CHARS + 1))).toEqual({ kind: "reselect", message: SELECTION_TOO_LONG_MESSAGE });
+    });
   });
 });

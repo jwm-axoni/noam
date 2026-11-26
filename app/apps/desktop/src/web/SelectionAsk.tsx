@@ -26,6 +26,7 @@ import {
   SELECTION_BUSY_MESSAGE,
   SELECTION_TOO_LONG_MESSAGE,
   STALE_MESSAGE,
+  retrySelectionRequest,
   selectionBoxEffect,
   selectionChipRequest,
   selectionChips,
@@ -39,6 +40,9 @@ import {
 } from "./selectionAskModel";
 import type { WebTreeNote } from "./tree";
 import { ICON } from "./WebChrome";
+
+/** The shared turn's Apply / Reject (`AskShared` `Changes`), in the rail and in the card or sheet. */
+const SHARED_TURN_ACTIONS = ".web-ask-change-actions";
 
 export function SelectionAsk({
   session,
@@ -75,12 +79,17 @@ export function SelectionAsk({
   const closedRef = useRef(false);
   const onClosedRef = useRef(onClosed);
   onClosedRef.current = onClosed;
+  // Settles a change still waiting on Keep or Discard when the box goes away
+  // without either (its view rebuilt, another note opened, this box dropped):
+  // the same Discard that Esc and a click outside make. Set below each render.
+  const discardPendingRef = useRef<() => void>(() => {});
   useEffect(
     () =>
       session.subscribe(() => {
         if (!session.status().open) {
           if (!closedRef.current) {
             closedRef.current = true;
+            discardPendingRef.current();
             onClosedRef.current();
           }
           return;
@@ -89,6 +98,25 @@ export function SelectionAsk({
       }),
     [session],
   );
+  // Dropped while the editor stays (a note switch unmounts the box before the
+  // view goes): discard what is pending and take its marks out of the page.
+  // Deferred a microtask, because StrictMode's rehearsal unmounts and mounts
+  // again at once, and that is no reason to close the box.
+  const mountedRef = useRef(false);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      queueMicrotask(() => {
+        if (mountedRef.current || closedRef.current) return;
+        closedRef.current = true;
+        discardPendingRef.current();
+        session.track(null);
+        session.close();
+        onClosedRef.current();
+      });
+    };
+  }, [session]);
 
   const handle = editHandle.current;
   const editable = !!handle && handle.docId === docId && handle.editable();
@@ -98,6 +126,8 @@ export function SelectionAsk({
   const [turnId, setTurnId] = useState<number | null>(null);
   const [request, setRequest] = useState<SelectionRequest | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Try again found the selected text gone: the box only asks for a new selection.
+  const [gone, setGone] = useState<string | null>(null);
   const [question, setQuestion] = useState("");
   const turn = turnId === null ? undefined : (asks.threads[key] ?? []).find((t) => t.id === turnId);
 
@@ -137,6 +167,10 @@ export function SelectionAsk({
   const pending = !!outcome && selectionPending(outcome);
   // A drawn change an edit touched is no longer drawn: say so instead of showing wrong spans.
   const touched = outcome?.kind === "tracked" && now.touched;
+  discardPendingRef.current = () => {
+    const patch = selectionBoxEffect("close", pending).patch;
+    if (patch && turn) asks.patch(key, turn.id, patch);
+  };
 
   const closeBox = () => {
     if (closedRef.current) return;
@@ -170,7 +204,16 @@ export function SelectionAsk({
     }
     if (effect.patch && turn) asks.patch(key, turn.id, effect.patch);
     if (effect.untrack) session.track(null);
-    if (effect.resend && request) send(request);
+    if (effect.resend && request) {
+      // Re-ask about the range as it is now: a teammate's edit inside it would
+      // make the first text unknown to the server, and every retry fail alike.
+      const next = retrySelectionRequest(request, session.currentQuote());
+      if (next.kind === "send") send(next.request);
+      else {
+        setTurnId(null);
+        setGone(next.message);
+      }
+    }
     if (effect.close) closeBox();
   };
   const actRef = useRef(act);
@@ -195,6 +238,10 @@ export function SelectionAsk({
     const onDown = (e: PointerEvent) => {
       const target = e.target as Node | null;
       if (!target || session.host.contains(target)) return;
+      // Apply / Reject on this conversation's turn in the rail or the card is
+      // not "outside": its click settles the turn itself (and so the box).
+      const el = target instanceof Element ? target : target.parentElement;
+      if (el?.closest(SHARED_TURN_ACTIONS)) return;
       actRef.current("close");
     };
     document.addEventListener("keydown", onKey, true);
@@ -234,7 +281,7 @@ export function SelectionAsk({
   const label = request?.label ?? turn?.label ?? "";
   const others = turn?.reply ? turn.reply.citations.filter((c) => c.docId !== docId) : [];
   const asking = !!turn && (turn.state === "asking" || outcome === null || outcome.kind === "asking");
-  const showCompose = ready && !tooLong && (!turn || outcome?.kind === "answer" || outcome?.kind === "failed");
+  const showCompose = ready && !tooLong && !gone && (!turn || outcome?.kind === "answer" || outcome?.kind === "failed");
 
   const bar = (actions: SelectionBoxAction[]) => (
     <div className="sel-ask-bar">
@@ -268,7 +315,16 @@ export function SelectionAsk({
   );
 
   let body;
-  if (!turn) {
+  if (gone) {
+    body = (
+      <>
+        {bar(["close"])}
+        <p className="sel-ask-error" role="alert">
+          {gone}
+        </p>
+      </>
+    );
+  } else if (!turn) {
     body = (
       <>
         {blocked && (
@@ -354,7 +410,7 @@ export function SelectionAsk({
       className="sel-ask"
       role="dialog"
       aria-label="Ask about the selection"
-      data-state={!turn ? "choose" : asking ? "asking" : (outcome?.kind ?? "asking")}
+      data-state={gone ? "gone" : !turn ? "choose" : asking ? "asking" : (outcome?.kind ?? "asking")}
     >
       {body}
       {notice && (

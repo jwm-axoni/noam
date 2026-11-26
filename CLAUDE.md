@@ -508,7 +508,8 @@ without a chosen accent; `--mascot-back` a softer mix; `--mascot-gap` the surfac
 real server's, and it draws the mascot across every preset in both modes).
 **Ask on a selection** (picked option B2, mockups + parity list in `docs/design/ask-b2/`): the comments
 selection toolbar (`lib/editor/comments.ts`, `CommentCallbacks.onAsk`) gains a sparkle **Ask** after Comment,
-only while the page's Ask is set up and allowed and one non-blank range is selected (`selectionAskOffered`).
+only while the page's Ask is set up and its model allowed (`selectionAskOffered`, which the web reads with the
+status alone each time the toolbar is drawn); the toolbar itself only shows for one non-blank range (`comments.ts`).
 On a desktop it opens a box UNDER the selection: a CM6 block widget after the selection's last line
 (`lib/editor/selectionAsk.ts askBoxField`) whose persistent host element `SelectionAsk.tsx` portals React into;
 the selection itself collapses and is drawn as a mark. Chips (Rewrite clearer, Make shorter, Fix spelling and
@@ -521,10 +522,14 @@ drawn as TRACKED CHANGES, decoration only (struck red mark over what goes, green
 reaches the Markdown, Yjs or a teammate before **Keep**, which is the rail's Apply (`applyAskTurn`: ONE
 transaction through `editHandle`, revision + plan re-checked). The ranges map through edits; an edit that
 touches one drops the drawing, and any edit makes Keep refuse ("This page changed after Claude read it…").
-Discard (also Esc or a click outside while a change is pending) rejects the turn and removes the drawing; Try
-again rejects it and re-asks the same request. A no-edit answer is text in the box with the "Used" source
-chips (`CitedChips`). Read-only: answers only, never Keep, with a plain note. Below 700 px the toolbar is Copy
-| Comment | Ask and Ask opens the page card's bottom sheet with the selection pinned as a quote above the
+Discard (also Esc or a click outside while a change is pending, and the box going away with its note or
+view) rejects the turn and removes the drawing; Apply/Reject on the same turn in the rail or card is not an
+outside click (`SHARED_TURN_ACTIONS`). Try again rejects it and re-asks about the selected range AS IT IS NOW
+(`retrySelectionRequest` over `SelectionAskSession.currentQuote`), so a teammate's edit inside it never leaves
+every retry on a `selection_not_in_note`; a deleted range asks for a new selection. A no-edit answer is text in
+the box with the "Used" source chips (`CitedChips`). Read-only: answers only, never Keep nor the rail's Apply
+(`AskPanel` passes `canApply` from the editor), with a plain note. Below 700 px the toolbar is Copy
+| Comment | Ask (kept 16 px in from the edges, `comments.ts phoneTooltipSpace`) and Ask opens the page card's bottom sheet with the selection pinned as a quote above the
 box (`PageAsk` `quote`), the selection chips, and the shared diff with Apply/Reject; inline tracked changes are
 desktop only. Every decision is in the pure `selectionAskModel.ts`. Browser proof:
 `scripts/web-e2e-select-ask.mjs` (demo seed; the browser answers the two Ask routes, suggestions planned
