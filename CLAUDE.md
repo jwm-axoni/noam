@@ -453,7 +453,17 @@ notes scopes the sidebar to Home, Inbox, All notes, Types and Folders (`notes-li
 `teamGroupId`/`folderId`, the inbox feed is filtered to the space's paths, the tree to its folders) and
 New note lands in its first folder; the company space drops the Teams section. Every row's count is a
 pill. Every decision is in the pure `spacesModel.ts`. Browser proof: `scripts/web-e2e-spaces.mjs` (demo
-seed). Browser proof for the sections: `scripts/web-e2e-sidebar.mjs`
+seed). **Team spaces from the directory** (picked option A, mockups + parity list in
+`docs/design/team-spaces/`): the switcher's teams come from `GET /api/orgs/:orgId/team-spaces` (the team tree;
+the flat `/teams` list only if that read fails): own teams as cards ("All your teams · N people" for a lead
+with teams under them, "Your team · N people"), "Teams under you" rows for a lead whose "N teams ›" fold opens the
+teams inside in place (`spaceMenu`; the current team's chain is always open), "Teams above yours" rows,
+then the company and My notes. A tree team ROLLS UP its subtree (its roots are every subtree folder,
+lists pass `subteams=1`, New note lands in its OWN first folder, `Space.home`) and opens to its linked
+home (`TeamHome.tsx`, decisions in the pure `teamHomeModel.ts`) instead of a list: breadcrumb trail
+in the top bar, a Part of / Lead / People card (a roll-up: Lead / Teams / "N across M teams"), and
+Knowledge base, Projects, Meetings and Working pages ("What changed this week" for a roll-up) from
+`GET /api/vaults/:vaultId/team-spaces/:groupId/home`. Browser proof: `scripts/web-e2e-team-spaces.mjs` (demo seed). Browser proof for the sections: `scripts/web-e2e-sidebar.mjs`
 (review seed + server `scripts/web-e2e-sidebar-seed.ts`: types, a group, a department, two factories,
 and a generated `HR/_Index.md`). The folder tree asks `GET /api/notes?flags=hidden`; rows flagged `hidden` (index pages and
 folder companions, by `noam_kind`, never by filename) stay in the tree data so links and URLs still
@@ -984,7 +994,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment` (26; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_teams/set_team_placement` (28; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1254,6 +1264,22 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   space before the refusal still lists its path to admins; and for an ORDINARY item set Private (not
   a personal space) a per-user vault-scoped grant still survives in the resolver while the readable
   set drops it.
+- `groups/tree.ts` + `http/routes/team-spaces.ts` — **the team tree** (migration 048). Each person's manager
+  arrives over SCIM (enterprise `manager`: `{value}`, a bare string, the `…:manager.value` path or remove; kept
+  raw in `scim_users.manager_ref`, resolved at read time by Noam id, externalId or userName in the org). A team's
+  LEAD is the one member whose manager is outside the team (several: the most direct reports inside, else none;
+  a one-person team is its member); its PARENT is the team its lead's manager leads (department first, then
+  biggest, then name), else that manager's department. `groups.parent_override` / `lead_override` = an admin's
+  fix for that one team, NULL included; a directory cycle is cut at a directory link. VISIBILITY ONLY: nothing
+  under `src/permissions/` reads it. `GET /api/orgs/:orgId/team-spaces` (member) lists the caller's own teams
+  (member or lead), every team above them and, under a team they lead, everything below, each with its subtree's
+  folders the caller can see (own ones first, `own: true`), `memberCount` and `teamCount`;
+  `GET /api/vaults/:vaultId/team-spaces/:groupId/home` (404 `unknown_space` outside that list) is the linked
+  home over the readable set (faces only for a team the caller is in, leads, or leads above); `/types` and
+  `/notes-list` take `subteams=1` with `teamGroupId`. `GET/PUT /api/orgs/:orgId/groups/:groupId/placement`
+  (owner/admin; `{ parent?: "directory" | { groupId | null }, lead?: "directory" | { userId | null } }`, 409
+  `team_loop`, 400 `not_a_member`) and MCP `list_teams` / `set_team_placement` (owner/admin user credential)
+  are the fix (`groups/placement.ts`). Proofs: `tests/team-tree.test.ts`.
 - `governance/` + `http/routes/governance.ts` — **freshness governance and the Needs review feed**
   (migration 035). `governance_policies` (one per org: vault default `review_interval_days` + reviewer
   `owner | group | admins`; org stale criteria `stale_after_no_edit_days`, `approval_drift_days`,
@@ -1508,7 +1534,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner/links/announcement), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

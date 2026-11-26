@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
-import type { FactorySummary, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "../lib/sidebarTypes";
+import type { FactorySummary, SidebarPrefs, SourceSummary, TeamRow, TeamSpaceRow, TypeCount } from "../lib/sidebarTypes";
 import type { Participant } from "../lib/presence/participants";
 import { agoFromIso } from "../components/versionFormat";
 import { ICON } from "./WebChrome";
@@ -68,6 +68,10 @@ type Maybe<T> = T | null; // null: not loaded, or not offered by this server
 export interface SidebarData {
   types: Maybe<TypeCount[]>;
   teams: Maybe<TeamRow[]>;
+  /** The team tree's spaces (own, above, under). */
+  teamSpaces: Maybe<TeamSpaceRow[]>;
+  /** The team-spaces read has answered (or failed): until then the switcher waits rather than drawing the flat list. */
+  teamSpacesSettled: boolean;
   factories: Maybe<FactorySummary[]>;
   /** The org's participant registry (only its agents are drawn). */
   participants: Maybe<Participant[]>;
@@ -86,15 +90,39 @@ export function useSidebarData(
   vaultId: string | null,
   canListSources = false,
 ): SidebarData {
-  const [data, setData] = useState<SidebarData & { key: string }>({ key: "", types: null, teams: null, factories: null, participants: null, sources: null, prefs: null });
+  const [data, setData] = useState<SidebarData & { key: string }>({
+    key: "",
+    types: null,
+    teams: null,
+    teamSpaces: null,
+    teamSpacesSettled: false,
+    factories: null,
+    participants: null,
+    sources: null,
+    prefs: null,
+  });
   useEffect(() => {
     if (!orgId || !vaultId) return;
     let cancelled = false;
     const key = `${orgId}/${vaultId}`;
-    setData({ key, types: null, teams: null, factories: null, participants: null, sources: null, prefs: null });
+    setData({
+      key,
+      types: null,
+      teams: null,
+      teamSpaces: null,
+      teamSpacesSettled: false,
+      factories: null,
+      participants: null,
+      sources: null,
+      prefs: null,
+    });
     const set = <K extends keyof SidebarData>(k: K, v: SidebarData[K]) =>
       !cancelled && setData((d) => (d.key === key ? { ...d, [k]: v } : d));
     api.listTeams(orgId).then((v) => set("teams", v), () => set("teams", null));
+    api.listTeamSpaces(orgId).then(
+      (v) => !cancelled && setData((d) => (d.key === key ? { ...d, teamSpaces: v, teamSpacesSettled: true } : d)),
+      () => !cancelled && setData((d) => (d.key === key ? { ...d, teamSpaces: null, teamSpacesSettled: true } : d)),
+    );
     api.listFactories(vaultId).then((v) => set("factories", v), () => set("factories", null));
     api.listParticipants(orgId).then((v) => set("participants", v.participants), () => set("participants", null));
     api.getSidebarPrefs(orgId).then((v) => set("prefs", v), () => set("prefs", null));
@@ -127,7 +155,7 @@ export function useSidebarData(
 export function useScopedTypes(
   api: ApiClient,
   vaultId: string | null,
-  scope: { teamGroupId?: string; folderId?: string } | null,
+  scope: { teamGroupId?: string; folderId?: string; subteams?: 1 } | null,
 ): TypeCount[] | null {
   const scopeKey = scope ? JSON.stringify(scope) : null;
   const [state, setState] = useState<{ key: string; types: TypeCount[] | null } | null>(null);

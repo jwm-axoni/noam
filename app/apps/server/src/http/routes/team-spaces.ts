@@ -109,8 +109,12 @@ export function createTeamSpaceRoutes(): Hono {
     const spaces = [...vis.values()].map((s) => {
       const node = tree.nodes.get(s.groupId)!;
       const under = subtree(tree, s.groupId);
-      const folders = new Map<string, { id: string; vaultId: string }>();
-      for (const g of under) for (const f of grants.get(g) ?? []) if (visible.has(f.id)) folders.set(f.id, { id: f.id, vaultId: f.vaultId });
+      // The team's own folders first (and marked), so New note lands in its own, not a sub-team's.
+      const folders = new Map<string, { id: string; vaultId: string; own?: true }>();
+      for (const g of under)
+        for (const f of grants.get(g) ?? [])
+          if (visible.has(f.id) && !folders.has(f.id))
+            folders.set(f.id, g === s.groupId ? { id: f.id, vaultId: f.vaultId, own: true } : { id: f.id, vaultId: f.vaultId });
       const parent = node.parentId && vis.has(node.parentId) ? node.parentId : null;
       return {
         groupId: s.groupId,

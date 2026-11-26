@@ -261,6 +261,9 @@ describe("GET /orgs/:orgId/team-spaces", () => {
     expect(Object.keys(rs).sort()).toEqual(["Deal desk", "GTM Ops", "Sales", "Sales Engineering"]);
     expect(rs.Sales).toMatchObject({ relation: "own", isLead: true, parentId: null, memberCount: 6, teamCount: 3 });
     expect(rs.Sales.folders).toHaveLength(4);
+    // The team's own folder comes first and is marked, so New note lands there, not in a sub-team's.
+    expect(rs.Sales.folders[0]).toMatchObject({ id: o.folders.Sales, own: true });
+    expect(rs.Sales.folders.filter((f: any) => f.own)).toHaveLength(1);
     expect(rs["GTM Ops"]).toMatchObject({ relation: "under", parentId: o.groups.Sales, teamCount: 1, memberCount: 4 });
     expect(rs["GTM Ops"].childIds).toEqual([o.groups["Deal desk"]]);
 
