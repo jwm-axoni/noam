@@ -24,6 +24,7 @@ import {
   subtitle,
   verifiedCell,
   viewPrefsKey,
+  valuesOf,
   withMoved,
   DEFAULT_PREFS,
   DEFAULT_SORT,
@@ -229,6 +230,9 @@ describe("new pages", () => {
     expect(seedFrontmatter({})).toBe("");
     expect(seedFrontmatter({ type: "project", status: "In progress" })).toBe("---\ntype: project\nstatus: In progress\n---\n");
     expect(seedFrontmatter({ a: "yes", b: "12", c: "x: y", d: "#tag" })).toBe('---\na: "yes"\nb: "12"\nc: "x: y"\nd: "#tag"\n---\n');
+    expect(seedFrontmatter({ a: "0x10", b: "0o7", c: ".inf", d: "Won't fix", e: "2026-12-12", f: "2026-13-45" })).toBe(
+      '---\na: "0x10"\nb: "0o7"\nc: ".inf"\nd: "Won\'t fix"\ne: 2026-12-12\nf: "2026-13-45"\n---\n',
+    );
   });
 
   it("puts a new page where most of the list lives", () => {
@@ -264,5 +268,33 @@ describe("kept lanes", () => {
       ["QA", 0],
       ["No status", 1],
     ]);
+  });
+});
+
+describe("property names that are Object members", () => {
+  // One page has `constructor`, the other doesn't: the other must read as "no value".
+  const pages = [item("A", { constructor: ["Planned"], status: ["Done"] }), item("B", { status: ["Planned"] })];
+
+  it("reads only a page's own keys", () => {
+    expect(valuesOf(pages[1]!, "constructor")).toBeUndefined();
+    expect(valuesOf(pages[1]!, "toString")).toBeUndefined();
+    expect(valuesOf(pages[0]!, "constructor")).toEqual(["Planned"]);
+    expect(cellText(pages[1]!, "constructor")).toBeNull();
+  });
+
+  it("groups, lanes and moves without throwing", () => {
+    expect(() => groupKeys(pages)).not.toThrow();
+    expect(() => chooseGroupKey(pages, "constructor")).not.toThrow();
+    const lanes = lanesFor(pages, "constructor");
+    expect(lanes.map((l) => [l.label, l.items.length])).toEqual([
+      ["Planned", 1],
+      ["No constructor", 1],
+    ]);
+    expect(planMove(pages[1]!, "constructor", "Planned")).toEqual({ ok: true, docId: pages[1]!.docId, key: "constructor", value: "Planned" });
+  });
+
+  it("keeps a moved __proto__ key as an own key", () => {
+    const moved = withMoved([item("C", {})], item("C", {}).docId, "__proto__", "x");
+    expect(valuesOf(moved[0]!, "__proto__")).toEqual(["x"]);
   });
 });

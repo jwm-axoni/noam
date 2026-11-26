@@ -46,6 +46,7 @@ import {
   shownColumns,
   sortItems,
   subtitle,
+  valuesOf,
   viewPrefsKey,
   withMoved,
   type SortState,
@@ -588,7 +589,7 @@ export function NoteListColumn({
       for (const [docId, p] of Object.entries(all)) {
         const row = state.items.find((it) => it.docId === docId);
         if (!row?.properties || p.inFlight) continue;
-        const now = row.properties[p.key]?.[0] ?? null;
+        const now = valuesOf(row, p.key)?.[0] ?? null;
         const old = p.settledAt !== undefined && Date.now() - p.settledAt > PENDING_TRUST_MS;
         if (old || (now ?? "").toLowerCase() === (p.value ?? "").toLowerCase()) {
           delete next[docId];
@@ -669,7 +670,7 @@ export function NoteListColumn({
     }
     if (state.status !== "ready") return;
     // The lane it leaves stays, even if this was its last card.
-    const from = item.properties?.[groupKey]?.[0];
+    const from = valuesOf(item, groupKey)?.[0];
     if (from) keepLane(groupKey, from);
     const token = ++moveSeq.current;
     setPending((all) => ({ ...all, [plan.docId]: { key: plan.key, value: plan.value, token, inFlight: true } }));

@@ -61,6 +61,17 @@ export function propertyKeys(items: ViewItem[]): string[] {
   );
 }
 
+/**
+ * A page's values for `key`, read as an OWN key only: a page without
+ * `constructor` must not find `Object.prototype.constructor` instead.
+ */
+export function valuesOf(item: ViewItem, key: string): string[] | undefined {
+  const props = item.properties;
+  if (!props || !Object.prototype.hasOwnProperty.call(props, key)) return undefined;
+  const values = props[key];
+  return Array.isArray(values) ? values : undefined;
+}
+
 /** The property columns shown when the person has not chosen: the first few keys. */
 export function defaultColumns(items: ViewItem[]): string[] {
   return propertyKeys(items).slice(0, DEFAULT_PROPERTY_COLUMNS);
@@ -68,7 +79,7 @@ export function defaultColumns(items: ViewItem[]): string[] {
 
 /** A cell's text: list members joined, or null for "—". */
 export function cellText(item: ViewItem, key: string): string | null {
-  const values = item.properties?.[key];
+  const values = valuesOf(item, key);
   if (!values || values.length === 0) return null;
   return values.join(", ");
 }
@@ -136,7 +147,7 @@ function groupable(items: ViewItem[], key: string, minCarried: number): boolean 
   const seen = new Set<string>();
   let carried = 0;
   for (const it of items) {
-    const values = it.properties?.[key];
+    const values = valuesOf(it, key);
     if (!values || values.length === 0) continue;
     if (values.length > 1) return false;
     const v = values[0]!;
@@ -203,7 +214,7 @@ export function lanesFor(items: ViewItem[], key: string, keep: string[] = []): L
   const byValue = new Map<string, ViewItem[]>();
   const none: ViewItem[] = [];
   for (const it of items) {
-    const v = it.properties?.[key]?.[0];
+    const v = valuesOf(it, key)?.[0];
     if (v === undefined) {
       none.push(it);
       continue;
@@ -232,7 +243,7 @@ export type MovePlan =
 export function planMove(item: ViewItem, key: string, to: string | null): MovePlan {
   if (!item.canEdit) return { ok: false, reason: "You can read this page but not change it." };
   if (!item.properties) return { ok: false, reason: "This page hasn't finished syncing yet." };
-  const current = item.properties[key];
+  const current = valuesOf(item, key);
   if (current && current.length > 1) return { ok: false, reason: `This page has more than one ${key}.` };
   const from = current?.[0] ?? null;
   if ((from === null && to === null) || (from !== null && to !== null && lower(from) === lower(to))) {
@@ -245,9 +256,9 @@ export function planMove(item: ViewItem, key: string, to: string | null): MovePl
 export function withMoved(items: ViewItem[], docId: string, key: string, value: string | null): ViewItem[] {
   return items.map((it) => {
     if (it.docId !== docId || !it.properties) return it;
-    const next = { ...it.properties };
-    if (value === null) delete next[key];
-    else next[key] = [value];
+    // fromEntries, so even a key like `__proto__` stays an own key.
+    const kept = Object.entries(it.properties).filter(([k]) => k !== key);
+    const next = Object.fromEntries(value === null ? kept : [...kept, [key, [value]]]);
     return { ...it, properties: next };
   });
 }
@@ -345,13 +356,27 @@ export function newPageProps(opts: { type?: string | null; groupKey?: string | n
   return out;
 }
 
+const YAML_NUMBERISH =
+  /^[-+]?(?:0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
+
+function isRealDay(value: string): boolean {
+  const [y, m, d] = value.split("-").map(Number) as [number, number, number];
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
+}
+
 /** The frontmatter a new page is seeded with (values quoted only when YAML needs it). */
 export function seedFrontmatter(props: Record<string, string>): string {
   const keys = Object.keys(props);
   if (keys.length === 0) return "";
+  // The server's `serializePropertyValue` rules: plain only when YAML reads it back as that string.
   const quote = (v: string) =>
-    /^[A-Za-z0-9][A-Za-z0-9 ._/()+&'-]*$/.test(v) && !/\s$/.test(v) &&
-    !/^(?:~|null|true|false|yes|no|on|off)$/i.test(v) && !/^[-+]?[\d.]+(?:e[-+]?\d+)?$/i.test(v)
+    (/^\d{4}-\d{2}-\d{2}$/.test(v) && isRealDay(v)) ||
+    (/^[A-Za-z0-9][A-Za-z0-9 ._/()+&-]*$/.test(v) &&
+      !/\s$/.test(v) &&
+      !/^(?:~|null|true|false|yes|no|on|off)$/i.test(v) &&
+      !YAML_NUMBERISH.test(v) &&
+      !/^\d{4}-\d{2}-\d{2}$/.test(v))
       ? v
       : JSON.stringify(v);
   return `---\n${keys.map((k) => `${k}: ${quote(props[k]!)}`).join("\n")}\n---\n`;

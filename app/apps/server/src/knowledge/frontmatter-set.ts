@@ -45,7 +45,9 @@ const YAML_NUMBERISH =
   /^[-+]?(?:0x[0-9a-fA-F]+|0o[0-7]+|0b[01]+|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?|\.(?:inf|Inf|INF)|\.(?:nan|NaN|NAN))$/;
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 /** Safe to write unquoted: starts with a letter/digit, no `: ` or ` #`, no YAML indicators. */
-const PLAIN_SAFE = /^[A-Za-z0-9][A-Za-z0-9 ._/()+&'-]*$/;
+// No `'`: the list reader's comment strip treats it as an opening quote, so
+// `Won't fix # note` would read back with its comment.
+const PLAIN_SAFE = /^[A-Za-z0-9][A-Za-z0-9 ._/()+&-]*$/;
 
 /**
  * The YAML text for a value. Plain when YAML reads it back as the same
@@ -127,29 +129,30 @@ function keyOf(line: string): { key: string; valueAt: number } | null {
   return { key, valueAt: match[0].length };
 }
 
+/** End (exclusive) of the quoted string at the start of `tail`, or null if it doesn't close on this line. */
+function quotedEnd(tail: string): number | null {
+  const q = tail[0];
+  for (let i = 1; i < tail.length; i++) {
+    if (q === '"' && tail[i] === "\\") {
+      i++;
+      continue;
+    }
+    if (tail[i] !== q) continue;
+    if (q === "'" && tail[i + 1] === "'") {
+      i++;
+      continue;
+    }
+    return i + 1;
+  }
+  return null;
+}
+
 /** End (exclusive, relative to `tail`) of the scalar token at the start of `tail`, or null if unsupported. */
 function scalarEnd(tail: string): number | null {
-  if (tail.startsWith('"')) {
-    for (let i = 1; i < tail.length; i++) {
-      if (tail[i] === "\\") {
-        i++;
-        continue;
-      }
-      if (tail[i] === '"') return i + 1;
-    }
-    return null;
-  }
-  if (tail.startsWith("'")) {
-    for (let i = 1; i < tail.length; i++) {
-      if (tail[i] === "'") {
-        if (tail[i + 1] === "'") {
-          i++;
-          continue;
-        }
-        return i + 1;
-      }
-    }
-    return null;
+  if (tail.startsWith('"') || tail.startsWith("'")) {
+    const end = quotedEnd(tail);
+    // Only spaces or a ` # comment` may follow a quoted scalar; YAML rejects anything else there.
+    return end !== null && /^(?:\s*|\s+#.*)$/.test(tail.slice(end)) ? end : null;
   }
   // Plain scalar: flow collections, block scalars, anchors, aliases, tags and
   // directives are not a single flat value.
@@ -164,7 +167,7 @@ function flowClosesOnLine(tail: string): boolean {
   for (let i = 0; i < tail.length; i++) {
     const c = tail[i]!;
     if (c === '"' || c === "'") {
-      const e = scalarEnd(tail.slice(i));
+      const e = quotedEnd(tail.slice(i));
       if (e === null) return false;
       i += e - 1;
     } else if (c === "{" || c === "[") depth++;
@@ -235,7 +238,7 @@ export function planSetProperty(markdown: string, key: string, value: string | n
     // those lines look like keys they are not; nothing can be changed safely.
     const t = text.slice(k.valueAt).trimStart();
     if ((t.startsWith('"') || t.startsWith("'")) && scalarEnd(t) === null) {
-      throw new SetPropertyError("unsupported_frontmatter", "a quoted value spans more than one line");
+      throw new SetPropertyError("unsupported_frontmatter", "a quoted value spans more than one line or has text after it");
     }
     if ((t.startsWith("{") || t.startsWith("[")) && !flowClosesOnLine(t)) {
       throw new SetPropertyError("unsupported_frontmatter", "a list or mapping spans more than one line");
