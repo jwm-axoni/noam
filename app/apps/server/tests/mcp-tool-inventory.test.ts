@@ -25,7 +25,7 @@ function classify(a: { readOnlyHint?: boolean; destructiveHint?: boolean } | und
 }
 
 describe("MCP tool inventory", () => {
-  it("exposes exactly these 34 tools, classified by their annotations", () => {
+  it("exposes exactly these 36 tools, classified by their annotations", () => {
     expect(Object.fromEntries(TOOLS.map((t) => [t.name, classify(t.annotations)]))).toEqual({
       list_vaults: "read",
       list_folders: "read",
@@ -73,8 +73,12 @@ describe("MCP tool inventory", () => {
       // Verifying is deliberately NOT a tool: agents never verify.
       list_knowledge_base: "read",
       submit_for_review: "write",
+      // Knowledge base settings (migration 047): the same read and write as
+      // the web's Space settings, gated on managing the knowledge base.
+      get_knowledge_base_settings: "read",
+      update_knowledge_base_settings: "write",
     });
-    expect(TOOLS).toHaveLength(34);
+    expect(TOOLS).toHaveLength(36);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],

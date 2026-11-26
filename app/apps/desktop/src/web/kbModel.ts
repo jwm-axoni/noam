@@ -377,3 +377,44 @@ export function linkableNotes(notes: readonly WebTreeNote[], tree: KnowledgeBase
     .map((p) => ({ kind: "note", docId: p.docId, path: p.relPath, label: noteLabel(p.relPath) }));
   return [...notes, ...extra];
 }
+
+// ---- Publish to knowledge base (a page moves in from the space's ordinary pages) ----
+
+/**
+ * Where a page outside every knowledge base can be published: the knowledge bases of its
+ * workspace whose drafts this person writes, the current space's first. A page already in
+ * a knowledge base, or one nobody can move in, gets no "Publish to knowledge base".
+ */
+export function publishTargets(
+  rows: readonly KnowledgeBaseRow[],
+  vaultId: string,
+  spaceKb: KnowledgeBaseRow | null,
+): KnowledgeBaseRow[] {
+  const mine = rows.filter((r) => r.vaultId === vaultId && r.writes);
+  return [...mine].sort((a, b) => {
+    const first = (r: KnowledgeBaseRow) => (spaceKb && r.folderId === spaceKb.folderId ? 0 : 1);
+    return first(a) - first(b) || a.path.localeCompare(b.path);
+  });
+}
+
+/** A knowledge base named by its folder path: "Sales / Knowledge base". */
+export function kbPlaceLabel(path: string): string {
+  return path.split("/").filter(Boolean).join(" / ");
+}
+
+/** Who verifies it: owners and admins always can (people a page's review rule names can too). */
+export function reviewersLine(members: readonly { role: string }[] | null): string {
+  if (!members) return "Workspace owners and admins";
+  const n = members.filter((m) => m.role === "owner" || m.role === "admin").length;
+  return `Workspace owners and admins · ${n} ${n === 1 ? "person" : "people"}`;
+}
+
+/**
+ * What readers get meanwhile. A page approved before it moved in already has a published
+ * version, its last approval, and readers of the knowledge base see that until this draft is
+ * verified; a page never approved stays hidden from them.
+ */
+export function publishReadersNote(approvedAt: string | null | undefined, now: number): string {
+  if (!approvedAt) return "Readers see it once it's verified";
+  return `Readers see the ${shortDate(approvedAt, now)} approved version until then`;
+}

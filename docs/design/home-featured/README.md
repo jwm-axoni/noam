@@ -43,7 +43,7 @@ shared layout check (`app/apps/desktop/scripts/web-e2e-layout.mjs`).
 | All news | [built-shared-1-all-news-1280.png](built-shared-1-all-news-1280.png) | [home-shared-1-all-news-sbs-1280.png](home-shared-1-all-news-sbs-1280.png) |
 | Recent changes | [built-shared-2-recent-changes-1280.png](built-shared-2-recent-changes-1280.png) | [home-shared-2-recent-changes-sbs-1280.png](home-shared-2-recent-changes-sbs-1280.png) |
 | Home, 390 px | [built-shared-3-phone-390.png](built-shared-3-phone-390.png) | [home-shared-3-phone-sbs-390.png](home-shared-3-phone-sbs-390.png) |
-| All featured pages ("See all") | [built-shared-see-all-featured-1280.png](built-shared-see-all-featured-1280.png) | no mockup; same cards as Home |
+| All featured pages ("See all") | [built-shared-see-all-featured-1280.png](built-shared-see-all-featured-1280.png) | no mockup; the owner picked option A, its own page, with the same cards as Home |
 
 `app/apps/desktop/scripts/web-e2e-home.mjs` drives the whole flow on the review seed: an empty Home for an
 admin, adding and ordering Featured pages, posting news, the 409 when Home changed underneath, the three

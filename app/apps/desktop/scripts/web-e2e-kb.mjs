@@ -50,7 +50,10 @@ const WEB_APP_DIR = join(desktopDir, "dist-web");
 const OWNER = { email: "demo-owner@example.invalid", password: "demopass1234" };
 const REVIEWER = { email: "marcus@testorg.demo", password: "demopass1234" };
 const READER = { email: "zoe@testorg.demo", password: "demopass1234" };
-const RULES = "Sales/Knowledge base/Pricing/Pricing approval rules.md";
+const KB = "Sales/Knowledge base";
+const RULES = `${KB}/Pricing/Pricing approval rules.md`;
+// An ordinary Sales page, outside the knowledge base, that the run publishes into it.
+const GUIDE = "Sales/Playbook/Q1 pricing guide.md";
 
 if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
   console.error("dist-web/index.html is missing; run `pnpm build:web` first");
@@ -258,6 +261,45 @@ try {
     check("phone: no horizontal scroll", await noOverflow(p2));
     await p2.screenshot({ path: join(SHOTS, "kb-editor-390.png") });
     await phone.close();
+  }
+
+  // ---- Publish to knowledge base: an ordinary Sales page moves in ------------------
+  {
+    const guide = (await one(`SELECT id FROM notes WHERE vault_id = $1 AND rel_path = $2`, [vault.id, GUIDE])).id;
+    const ctx = await newContext();
+    const page = await signIn(ctx, OWNER, space);
+    checkLayoutOnScreenshots(page, problems, "publish ");
+    await page.goto(`${ORIGIN}/v/demo-vault/n/${guide}`, { waitUntil: "load" });
+    await page.locator(".cm-content").first().waitFor({ timeout: 20000 });
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "Publish to knowledge base…" }).click();
+    const dialog = page.getByRole("dialog", { name: "Publish to knowledge base" });
+    await dialog.waitFor({ timeout: 5000 });
+    const body = await dialog.innerText();
+    check("publish: goes to the space's knowledge base", body.includes("Sales / Knowledge base"), body);
+    await dialog.getByText(/Workspace owners and admins · \d+ people/).waitFor({ timeout: 5000 });
+    check("publish: says who verifies it", true);
+    await dialog.getByText(/approved version until then/).waitFor({ timeout: 5000 });
+    check("publish: says what readers get meanwhile", true);
+    await page.screenshot({ path: join(SHOTS, "kb-publish-1440.png") });
+    await dialog.getByRole("button", { name: "Submit for review" }).click();
+    await dialog.waitFor({ state: "detached", timeout: 10000 });
+    const moved = await one(`SELECT rel_path FROM notes WHERE id = $1`, [guide]);
+    check("publish: the same page moved in", moved.rel_path === `${KB}/Q1 pricing guide.md`, moved.rel_path);
+    const lc = await one(`SELECT state FROM note_lifecycle WHERE doc_id = $1`, [guide]);
+    check("publish: and waits for review", lc?.state === "in_review");
+    await page.locator(".web-kb-state.is-review").waitFor({ timeout: 15000 });
+    check("publish: the page now shows In review", true);
+    await page.getByRole("button", { name: "More" }).click();
+    check("publish: no second offer once it's in", (await page.getByRole("menuitem", { name: "Publish to knowledge base…" }).count()) === 0);
+    await page.keyboard.press("Escape");
+    await ctx.close();
+    // The guide was approved before it moved in: readers get that approved version, never the draft.
+    const rctx = await newContext();
+    const reader = await signIn(rctx, READER, space);
+    const res = await reader.evaluate(async (id) => (await fetch(`/api/notes/${id}/kb`)).json(), guide);
+    check("publish: readers get the last approved version only", res.access === "published" && res.changes === null, JSON.stringify(res).slice(0, 200));
+    await rctx.close();
   }
 
   check("no page errors", problems.length === 0, problems.join(" | "));
