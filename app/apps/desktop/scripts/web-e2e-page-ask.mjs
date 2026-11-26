@@ -16,13 +16,13 @@
 //      scrolled to its end keeps its last line clear of it;
 //      floating: no circle, background, border or ring, a hit area of at least
 //      44 px, named "Ask about this page"; hovering it shows a speech bubble
-//      "Ask me anything" + the shortcut beside it (and wakes the front card),
+//      "Ask Pip anything" (the helper's default name) + the shortcut beside it (and wakes the front card),
 //      so does keyboard focus, and the bubble is gone while the card is open;
 //    - the first visit records a read (POST /api/notes/:id/reads) with no
 //      count; the run then makes that read two hours old with an older text
 //      and two saved versions since, and the next visit's card says "3 edits";
 //    - Ctrl+J toggles the card from the editor, Esc and a click outside close
-//      it; the card has the greeting, the five actions and "Ask anything…";
+//      it; the card has the greeting, the five actions and "Ask Pip anything…";
 //    - each action sends its prompt with the open docId (and since: last_read
 //      for the changes one); the mascot thinks while answering and cheers after;
 //      an answer draws links and the other pages it read as chips;
@@ -373,7 +373,7 @@ try {
   check("hovering the mascot wakes its front card", true);
   await page.waitForTimeout(250);
   const hoverBubble = await bubbleState();
-  check("hovering shows the bubble: Ask me anything, with the shortcut", hoverBubble.opacity === 1 && hoverBubble.text === "Ask me anythingCtrl J" && hoverBubble.kbd === "Ctrl J", JSON.stringify(hoverBubble));
+  check("hovering shows the bubble: Ask Pip anything, with the shortcut", hoverBubble.opacity === 1 && hoverBubble.text === "Ask Pip anythingCtrl J" && hoverBubble.kbd === "Ctrl J", JSON.stringify(hoverBubble));
   check("…beside the mascot, on screen", hoverBubble.right <= pillBox.x + 1 && hoverBubble.x >= 0 && hoverBubble.bottom <= pillBox.y + pillBox.height && hoverBubble.y >= pillBox.y - 20, JSON.stringify({ hoverBubble, pillBox }));
   await page.screenshot({ path: join(SHOTS, "pill-hover-1280.png") });
   await page.mouse.move(400, 400);
@@ -386,7 +386,7 @@ try {
   const card = page.locator(".web-page-ask-card");
   await card.waitFor({ timeout: 5000 });
   check("Ctrl+J in the editor opens the card", (await card.getAttribute("role")) === "dialog");
-  check("the greeting", (await card.locator(".web-page-ask-greet").innerText()) === "What can I help with on this page?");
+  check("the greeting", (await card.locator(".web-page-ask-greet").innerText()) === "Hi, I'm Pip. What can I help with on this page?");
   const labels = await card.locator(".web-page-ask-action-label").allInnerTexts();
   check(
     "the five page actions, in order",
@@ -395,7 +395,7 @@ try {
   );
   check("…with 3 edits beside the changes", (await card.locator('[data-action="changes"] .web-page-ask-action-meta').innerText()) === "3 edits");
   const box = card.getByRole("textbox", { name: "Ask anything about this page" });
-  check("the box says Ask anything… and has focus", (await box.getAttribute("placeholder")) === "Ask anything…" && (await box.evaluate((el) => el === document.activeElement)));
+  check("the box says Ask Pip anything… and has focus", (await box.getAttribute("placeholder")) === "Ask Pip anything…" && (await box.evaluate((el) => el === document.activeElement)));
   check("Open in panel", (await card.locator(".web-page-ask-link", { hasText: "Open in panel" }).count()) === 1);
   const cardBox = await card.boundingBox();
   check("the card is about 350 px wide, above the pill", Math.abs(cardBox.width - 350) <= 2 && cardBox.y + cardBox.height <= pillBox.y + 1, JSON.stringify(cardBox));

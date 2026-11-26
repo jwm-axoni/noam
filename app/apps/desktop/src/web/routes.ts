@@ -5,6 +5,7 @@
 //   /v/:vault/n/:docId  one note (`:vault` is the vault's slug, or its id)
 //   /v/:vault/review    the Needs review inbox (pages this person looks after)
 //   /v/:vault/settings/me        your own settings: profile, appearance, My notes, password (everyone)
+//   /v/:vault/settings/me/helper your own settings: Your helper (the Ask mascot's look and tone; everyone)
 //   /v/:vault/settings/general   vault settings: General (owners/admins; `/settings` lands here)
 //   /v/:vault/settings/members   vault settings: Members (people, invitations, join code)
 //   /v/:vault/settings/groups[/:groupId]  vault settings: Groups & departments (and sync tokens)
@@ -33,6 +34,7 @@ export type WebRoute =
 
 export type SettingsTab =
   | "me"
+  | "helper"
   | "general"
   | "members"
   | "groups"
@@ -56,7 +58,14 @@ const SETTINGS_TABS: readonly SettingsTab[] = [
 ];
 
 /** The Vault settings rows, in the picked mockup's order (option A). */
-export const VAULT_SETTINGS_ROWS: readonly { tab: Exclude<SettingsTab, "me">; label: string }[] = [
+/** The Your settings rows: a person's own, open to everyone (never redirected to their own settings). */
+export const PERSONAL_SETTINGS_TABS: readonly SettingsTab[] = ["me", "helper"];
+
+export function isPersonalSettingsTab(tab: SettingsTab): boolean {
+  return PERSONAL_SETTINGS_TABS.includes(tab);
+}
+
+export const VAULT_SETTINGS_ROWS: readonly { tab: Exclude<SettingsTab, "me" | "helper">; label: string }[] = [
   { tab: "general", label: "General" },
   { tab: "members", label: "Members" },
   { tab: "groups", label: "Groups & departments" },
@@ -90,6 +99,9 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
   if (parts.length === 2) return { kind: "vault", vault };
   if (parts.length === 3 && parts[2] === "review") return { kind: "review", vault };
   if (parts[2] === "settings" && parts.length === 3) return { kind: "settings", vault, tab: "general" };
+  if (parts[2] === "settings" && parts.length === 5 && parts[3] === "me" && parts[4] === "helper") {
+    return { kind: "settings", vault, tab: "helper" };
+  }
   if (parts[2] === "settings" && parts.length === 5 && parts[3] === "groups") {
     const groupId = decodeSegment(parts[4]);
     if (groupId) return { kind: "settings", vault, tab: "groups", groupId };
@@ -167,6 +179,7 @@ export function factoryHref(vaultKey: string, factoryId: string, requestId?: str
 }
 
 export function settingsHref(vaultKey: string, tab: SettingsTab = "general", groupId?: string | null): string {
+  if (tab === "helper") return `/v/${encodeURIComponent(vaultKey)}/settings/me/helper`;
   const base = `/v/${encodeURIComponent(vaultKey)}/settings/${tab}`;
   return tab === "groups" && groupId ? `${base}/${encodeURIComponent(groupId)}` : base;
 }
