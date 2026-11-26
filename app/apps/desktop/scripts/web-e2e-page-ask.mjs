@@ -1,0 +1,609 @@
+// Browser run for the floating "Ask about this page" pill and its card
+// (picked option B1: a floating Ask button on every page, like Notion).
+//
+//   pnpm --filter desktop build:web && node scripts/web-e2e-page-ask.mjs
+//
+// 1. Seeds a scratch database (WIPES it) with the demo seed
+//    (server `scripts/demo/seed-demo-org.ts --reset`). Skip the seed with
+//    WEB_E2E_SKIP_SEED=1 on a db that has it.
+// 2. Starts the real server with WEB_APP_DIR = ./dist-web. It has no model
+//    key, so the browser answers the two Ask routes itself (status: on; each
+//    ask: a scripted answer, suggestions planned against the note's real live
+//    revision). The note, its sync, the read tracking and the Apply are real.
+// 3. As the demo owner on HR "Remote work":
+//    - the pill shows on a note (mascot, label, Ctrl J), not on Home;
+//    - the first visit records a read (POST /api/notes/:id/reads) with no
+//      count; the run then makes that read two hours old with an older text
+//      and two saved versions since, and the next visit's card says "3 edits";
+//    - Ctrl+J toggles the card from the editor, Esc and a click outside close
+//      it; the card has the greeting, the five actions and "Ask anything…";
+//    - each action sends its prompt with the open docId (and since: last_read
+//      for the changes one); the mascot thinks while answering and cheers after;
+//      an answer draws links and the other pages it read as chips;
+//    - the checklist's suggestions Apply as one undoable edit;
+//    - "Open in panel" continues the SAME conversation in the rail, the pill
+//      hides while the rail's Ask is open and Ctrl+J then focuses the panel;
+//    - dark mode; reduced motion holds the mascot still;
+//    - without the Ask routes answered, the card says Ask isn't set up;
+//    - at 390 px the pill is a round mascot button and the card a bottom
+//      sheet, with no horizontal scroll.
+// Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
+// Fails on any uncaught page error or console error.
+// Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-page-ask).
+//
+// Env: DATABASE_URL (a scratch db; it is WIPED), WEB_E2E_PORT (4410).
+
+import { spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const desktopDir = fileURLToPath(new URL("..", import.meta.url));
+const serverDir = join(desktopDir, "..", "server");
+const serverRequire = createRequire(join(serverDir, "package.json"));
+const pg = serverRequire("pg");
+
+const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_page_ask";
+const PORT = Number(process.env.WEB_E2E_PORT || 4410);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-page-ask");
+const WEB_APP_DIR = join(desktopDir, "dist-web");
+const OWNER = { email: "demo-owner@example.invalid", password: "demopass1234" };
+const MODEL = "claude-sonnet-5-5";
+
+if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
+  console.error("dist-web/index.html is missing; run `pnpm build:web` first");
+  process.exit(1);
+}
+
+function check(name, ok, detail = "") {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+  if (!ok) throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+}
+
+function run(args) {
+  const r = spawnSync("pnpm", ["exec", "tsx", ...args], {
+    cwd: serverDir,
+    env: { ...process.env, DATABASE_URL },
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.status !== 0) {
+    console.error(r.stdout, r.stderr);
+    process.exit(1);
+  }
+}
+run(["src/db/migrate.ts"]);
+if (process.env.WEB_E2E_SKIP_SEED !== "1") run(["scripts/demo/seed-demo-org.ts", "--reset"]);
+
+const db = new pg.Pool({ connectionString: DATABASE_URL });
+const server = spawn("pnpm", ["exec", "tsx", "src/index.ts"], {
+  cwd: serverDir,
+  env: {
+    ...process.env,
+    DATABASE_URL,
+    PORT: String(PORT),
+    HOCUSPOCUS_PORT: String(PORT + 1),
+    BETTER_AUTH_URL: ORIGIN,
+    WEB_APP_DIR,
+    // The real server has no model key: "not set up" below is its own answer.
+    ASK_ANTHROPIC_API_KEY: "",
+    FRESHNESS_SWEEP_MINUTES: "0",
+    FACTORY_TRIGGER_POLL_SECONDS: "0",
+    SOURCES_POLL_SECONDS: "0",
+    NODE_ENV: "development",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+  detached: true,
+});
+let serverLog = "";
+server.stdout.on("data", (d) => (serverLog += d));
+server.stderr.on("data", (d) => (serverLog += d));
+
+async function waitForHealth(ms = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    try {
+      if ((await fetch(`${ORIGIN}/health`)).ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`server did not start:\n${serverLog}`);
+}
+
+const one = async (sql, params) => (await db.query(sql, params)).rows[0];
+const sha = (s) => createHash("sha256").update(s, "utf8").digest("hex");
+const problems = [];
+let browser;
+let exitCode = 0;
+const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+function watch(page, label) {
+  page.on("pageerror", (err) => problems.push(`pageerror(${label}): ${err.stack || err.message}`));
+  page.on("console", (msg) => {
+    // The real server's "not set up" answers are 503s the browser logs on its own.
+    if (msg.type() === "error" && !/status of (403|503)/.test(msg.text())) problems.push(`console.error(${label}): ${msg.text()}`);
+  });
+  checkLayoutOnScreenshots(page, problems, `${label} `);
+  return page;
+}
+
+/** The scripted answers, keyed by what was asked. */
+function scriptedAnswer(body, ctx) {
+  const q = body.question;
+  const cite = (title) => ({ docId: ctx.ids[title], title, relPath: ctx.paths[title], revision: "r", approved: true });
+  const self = { docId: body.docId, title: "Remote work", relPath: "HR/Policies/Remote work.md", revision: ctx.live, approved: false };
+  if (/related to/.test(q)) {
+    return {
+      answer:
+        "Three pages sit close to this one:\n\n[[Working hours]]: the core hours here are its rule for remote days.\n[[Expense reimbursement]]: how the home-office stipend is claimed.\n[[Get a laptop]]: the equipment section points at it.",
+      citations: [self, cite("Working hours"), cite("Expense reimbursement"), cite("Get a laptop")],
+    };
+  }
+  if (/since I last read it/.test(q)) {
+    return {
+      answer:
+        "Since you last read it, two hours ago:\n\n**Core hours** moved from 10:00–16:00 to 11:00–15:00 in your own time zone.\n**Home-office stipend** went from a one-time $500 to $600 a year.",
+      citations: [self],
+    };
+  }
+  if (/checklist/.test(q)) {
+    return {
+      answer: "A checklist for someone starting to work remotely: core hours, the stipend and the equipment.",
+      citations: [self],
+      suggestions: [
+        {
+          id: "c1",
+          docId: body.docId,
+          revision: ctx.live,
+          description: "Core hours as a task",
+          edit: { type: "replace", find: "Core hours are 11:00 to 15:00 in your own time zone.", replace: "- [ ] Keep 11:00 to 15:00 free in your own time zone." },
+        },
+        {
+          id: "c2",
+          docId: body.docId,
+          revision: ctx.live,
+          description: "Receipts as a task",
+          edit: { type: "replace", find: "Submit receipts within 30 days through the expense tool.", replace: "\n- [ ] Submit receipts within 30 days through the expense tool." },
+        },
+        {
+          id: "c3",
+          docId: body.docId,
+          revision: ctx.live,
+          description: "Equipment as tasks",
+          edit: {
+            type: "replace",
+            find: "IT ships a laptop within five working days of your start date. Monitors and chairs are bought with the stipend.",
+            replace: "- [ ] Check your laptop arrived within five working days of your start date.\n- [ ] Buy a monitor and chair with the stipend.",
+          },
+        },
+      ],
+    };
+  }
+  if (/against the approved pages/.test(q)) {
+    return {
+      answer: "One statement conflicts with an approved page: this page says the stipend is **$600 a year**, while [[Expense reimbursement]] still caps home-office purchases at $500.",
+      citations: [self, cite("Expense reimbursement")],
+    };
+  }
+  if (/^Summarize/.test(q)) {
+    return { answer: "Who can work remotely, core hours of 11:00 to 15:00, a $600 yearly stipend, and a laptop within five working days.", citations: [self] };
+  }
+  return { answer: "Core hours are **11:00 to 15:00** in your own time zone; see [[Working hours]].", citations: [self, cite("Working hours")] };
+}
+
+/** Answer the two Ask routes in the browser (the real server has no key). */
+async function answerAskRoutes(page, ctx, asks, opts = {}) {
+  await page.route("**/api/orgs/*/ask/status", (route) => route.fulfill({ json: { configured: true, model: MODEL, allowed: true } }));
+  await page.route("**/api/orgs/*/ask", async (route) => {
+    const body = route.request().postDataJSON();
+    asks.push(body);
+    const live = await page.evaluate((id) => fetch(`/api/notes/${id}/approval`, { credentials: "include" }).then((r) => r.json()), body.docId);
+    ctx.live = live.liveRevision;
+    if (opts.delayMs) await new Promise((r) => setTimeout(r, opts.delayMs));
+    return route.fulfill({ json: { model: MODEL, ...scriptedAnswer(body, ctx) } });
+  });
+}
+
+async function signIn(context, label) {
+  const page = watch(await context.newPage(), label);
+  await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
+  await page.getByLabel("Email").fill(OWNER.email);
+  await page.getByLabel("Password").fill(OWNER.password);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(/\/v\/demo-vault/, { timeout: 20000 });
+  return page;
+}
+
+const readResponse = (page, docId, phase) =>
+  page.waitForResponse((r) => r.url().endsWith(`/api/notes/${docId}/reads`) && (r.request().postData() || "").includes(`"${phase}"`), { timeout: 15000 });
+
+try {
+  await waitForHealth();
+  const org = await one(`SELECT id FROM organization WHERE slug = 'demo-vault'`);
+  const owner = await one(`SELECT id FROM "user" WHERE email = $1`, [OWNER.email]);
+  const vault = await one(`SELECT id FROM vaults WHERE organization_id = $1`, [org.id]);
+  const paths = {
+    "Remote work": "HR/Policies/Remote work.md",
+    "Working hours": "HR/Policies/Working hours.md",
+    "Expense reimbursement": "HR/Policies/Expense reimbursement.md",
+    "Get a laptop": "IT/Get a laptop.md",
+  };
+  const ids = {};
+  for (const [title, p] of Object.entries(paths)) ids[title] = (await one(`SELECT id FROM notes WHERE vault_id = $1 AND rel_path = $2`, [vault.id, p])).id;
+  const remote = ids["Remote work"];
+  const ctx = { ids, paths, live: "" };
+  const noteUrl = `${ORIGIN}/v/demo-vault/n/${remote}`;
+
+  mkdirSync(SHOTS, { recursive: true });
+  browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2, colorScheme: "light" });
+  const page = await signIn(context, "owner");
+  const asks = [];
+  await answerAskRoutes(page, ctx, asks, { delayMs: 1200 });
+
+  // ── First visit: the read is recorded, with no count yet ──────────────────
+  check("no pill on Home", (await page.locator(".web-page-ask-pill").count()) === 0);
+  const firstOpen = readResponse(page, remote, "open");
+  await page.goto(noteUrl, { waitUntil: "load" });
+  await page.locator(".cm-content").waitFor({ timeout: 20000 });
+  const first = await (await firstOpen).json();
+  check("the first visit records a read, with no earlier one", first.lastReadAt === null && first.edits === null, JSON.stringify(first));
+  const stored = await one(`SELECT seen_sha256 FROM note_reads WHERE user_id = $1 AND doc_id = $2`, [owner.id, remote]);
+  const seenText = (await one(`SELECT content FROM note_read_texts WHERE doc_id = $1 AND sha256 = $2`, [remote, stored.seen_sha256])).content;
+  check("…with the text the server holds", seenText.includes("Core hours are 11:00 to 15:00") && sha(seenText) === stored.seen_sha256);
+  const leave = readResponse(page, remote, "leave");
+  await page.locator(".web-side-nav-row", { hasText: "Home" }).first().click();
+  await leave;
+  check("leaving the note records the view again", true);
+
+  // Two hours later, the page had moved on: the reader last saw an older text,
+  // and two saved versions came after it (the live text is a third change).
+  const older = seenText
+    .replace("Core hours are 11:00 to 15:00", "Core hours are 10:00 to 16:00")
+    .replace("The home-office stipend is $600 a year for a desk, chair or monitor.", "Every full-time employee gets a one-time stipend of $500 for a desk, chair or monitor.");
+  const v1 = seenText.replace("Core hours are 11:00 to 15:00", "Core hours are 10:00 to 16:00");
+  const v2 = seenText.replace("Core hours are 11:00 to 15:00", "Core hours are 10:30 to 15:30");
+  check("the older texts differ from the live one", new Set([older, v1, v2, seenText]).size === 4);
+  await db.query(`INSERT INTO note_read_texts (doc_id, sha256, content) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, [remote, sha(older), older]);
+  await db.query(`UPDATE note_reads SET seen_at = now() - interval '2 hours', seen_sha256 = $3 WHERE user_id = $1 AND doc_id = $2`, [owner.id, remote, sha(older)]);
+  for (const [text, ago] of [[v1, "90 minutes"], [v2, "60 minutes"]]) {
+    await db.query(
+      `INSERT INTO note_versions (doc_id, vault_id, content, sha256, cause, author_id, created_at) VALUES ($1, $2, $3, $4, 'idle', $5, now() - $6::interval)`,
+      [remote, vault.id, text, sha(text), owner.id, ago],
+    );
+  }
+
+  // ── Second visit: the pill, and the card's "3 edits" ──────────────────────
+  const secondOpen = readResponse(page, remote, "open");
+  await page.goto(noteUrl, { waitUntil: "load" });
+  const editor = page.locator(".cm-content[contenteditable='true']");
+  await editor.waitFor({ timeout: 20000 });
+  await page.waitForFunction(() => document.querySelector(".cm-content")?.textContent?.includes("Core hours are 11:00"), null, { timeout: 15000 });
+  const second = await (await secondOpen).json();
+  check("the next visit counts 3 edits since the last read", second.edits === 3 && !!second.lastReadAt, JSON.stringify(second));
+  const pill = page.locator(".web-page-ask-pill");
+  await pill.waitFor();
+  check("the pill: mascot, label and the shortcut", (await pill.locator("svg.ask-mascot").count()) === 1 && (await pill.innerText()).includes("Ask about this page") && (await pill.locator("kbd").innerText()) === "Ctrl J");
+  check("the default mascot is Peekaboo (design 2)", (await pill.locator("svg.ask-mascot").getAttribute("data-mascot")) === "2");
+  const pillBox = await pill.boundingBox();
+  check("the pill sits at the bottom right of the note", pillBox.y + pillBox.height > 860 - 40 && pillBox.x + pillBox.width > 1280 - 120, JSON.stringify(pillBox));
+  await page.mouse.move(400, 400);
+  await page.screenshot({ path: join(SHOTS, "pill-idle-1280.png") });
+
+  // Hovering the pill wakes the front card; it dozes off again on its own.
+  await pill.hover();
+  await page.waitForFunction(() => document.querySelector(".web-page-ask-pill svg.ask-mascot")?.hasAttribute("data-awake"), null, { timeout: 3000 });
+  check("hovering the pill wakes the mascot's front card", true);
+  await page.mouse.move(400, 400);
+  await page.waitForFunction(() => !document.querySelector(".web-page-ask-pill svg.ask-mascot")?.hasAttribute("data-awake"), null, { timeout: 6000 });
+  check("…and it dozes off again", true);
+
+  // ── Ctrl+J, Esc, click outside ────────────────────────────────────────────
+  await editor.click();
+  await page.keyboard.press("Control+j");
+  const card = page.locator(".web-page-ask-card");
+  await card.waitFor({ timeout: 5000 });
+  check("Ctrl+J in the editor opens the card", (await card.getAttribute("role")) === "dialog");
+  check("the greeting", (await card.locator(".web-page-ask-greet").innerText()) === "What can I help with on this page?");
+  const labels = await card.locator(".web-page-ask-action-label").allInnerTexts();
+  check(
+    "the five page actions, in order",
+    JSON.stringify(labels) === JSON.stringify(["Summarize this page", "What changed since I last read it", "Find related pages", "Turn it into a checklist", "Check it against approved pages"]),
+    labels.join(" | "),
+  );
+  check("…with 3 edits beside the changes", (await card.locator('[data-action="changes"] .web-page-ask-action-meta').innerText()) === "3 edits");
+  const box = card.getByRole("textbox", { name: "Ask anything about this page" });
+  check("the box says Ask anything… and has focus", (await box.getAttribute("placeholder")) === "Ask anything…" && (await box.evaluate((el) => el === document.activeElement)));
+  check("Open in panel", (await card.locator(".web-page-ask-link", { hasText: "Open in panel" }).count()) === 1);
+  const cardBox = await card.boundingBox();
+  check("the card is about 350 px wide, above the pill", Math.abs(cardBox.width - 350) <= 2 && cardBox.y + cardBox.height <= pillBox.y + 1, JSON.stringify(cardBox));
+  await page.mouse.move(400, 400);
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(SHOTS, "card-actions-1280.png") });
+  await page.keyboard.press("Control+j");
+  await card.waitFor({ state: "detached", timeout: 3000 });
+  check("Ctrl+J again closes it", true);
+  await page.keyboard.press("Control+j");
+  await card.waitFor();
+  await page.keyboard.press("Escape");
+  await card.waitFor({ state: "detached", timeout: 3000 });
+  check("Esc closes it and gives focus back to the pill", await pill.evaluate((el) => el === document.activeElement));
+  await pill.click();
+  await card.waitFor();
+  await page.mouse.click(500, 300);
+  await card.waitFor({ state: "detached", timeout: 3000 });
+  check("a click outside closes it", true);
+
+  // ── Find related pages: think, then happy, then chips ────────────────────
+  await pill.click();
+  await card.waitFor();
+  await card.locator('[data-action="related"]').click();
+  await page.waitForFunction(() => document.querySelector(".web-page-ask-card svg.ask-mascot")?.getAttribute("data-state") === "think", null, { timeout: 3000 });
+  check("the mascot thinks while it answers", (await card.locator(".web-ask-reply .muted", { hasText: "Thinking" }).count()) === 1);
+  await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  check("…cheers when the answer lands", (await card.locator("svg.ask-mascot").getAttribute("data-state")) === "happy");
+  check("the action sent its prompt with the open page", asks[0]?.docId === remote && asks[0]?.vaultId === vault.id && asks[0]?.question.includes('related to "Remote work"') && !asks[0]?.since);
+  check("the bubble shows the action's label", (await card.locator(".web-ask-question").innerText()) === "Find related pages");
+  check("the related pages are links in the answer", (await card.locator(".web-ask-answer .web-ask-link").allInnerTexts()).join("|") === "Working hours|Expense reimbursement|Get a laptop");
+  check("…and chips for the other pages it read", (await card.locator(".web-ask-chip").allInnerTexts()).join("|") === "Working hours|Expense reimbursement|Get a laptop");
+  await page.waitForFunction(() => document.querySelector(".web-page-ask-card svg.ask-mascot")?.getAttribute("data-state") === "idle", null, { timeout: 4000 });
+  check("…and settles back to idle", true);
+  await page.mouse.move(400, 400);
+  await page.screenshot({ path: join(SHOTS, "card-answered-1280.png") });
+
+  // ── What changed since I last read it ─────────────────────────────────────
+  await card.getByRole("button", { name: "Start over" }).click();
+  await card.locator('[data-action="changes"]').click();
+  await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  check("the changes action asks since the last read", asks[1]?.since === "last_read" && asks[1]?.question.startsWith('What changed on the page "Remote work"'));
+  await page.screenshot({ path: join(SHOTS, "card-changes-1280.png") });
+
+  // ── Turn it into a checklist: suggestions, Apply, one undo ───────────────
+  await card.getByRole("button", { name: "Start over" }).click();
+  await card.locator('[data-action="checklist"]').click();
+  await card.locator(".web-ask-changes").waitFor({ timeout: 10000 });
+  check("the checklist comes back as three numbered changes", (await card.locator(".web-ask-change").count()) === 3 && (await card.locator(".web-ask-pill").innerText()) === "Not applied yet");
+  check("nothing in the page changed before Apply", (await editor.innerText()).includes("Core hours are 11:00 to 15:00"));
+  await page.screenshot({ path: join(SHOTS, "card-checklist-1280.png") });
+  await card.getByRole("button", { name: "Apply changes" }).click();
+  await card.locator(".web-ask-pill", { hasText: "Applied" }).waitFor({ timeout: 10000 });
+  const applied = await page.evaluate(() => document.querySelector(".cm-content")?.textContent ?? "");
+  check("Apply writes the checklist into the page", applied.includes("Keep 11:00 to 15:00 free") && applied.includes("Buy a monitor and chair with the stipend"), applied.slice(0, 200));
+  await page.screenshot({ path: join(SHOTS, "card-checklist-applied-1280.png") });
+  await editor.click();
+  await page.keyboard.press("Control+z");
+  await page.waitForTimeout(300);
+  const undone = await page.evaluate(() => document.querySelector(".cm-content")?.textContent ?? "");
+  check("one undo takes the whole Apply back", undone.includes("Core hours are 11:00 to 15:00") && !undone.includes("Buy a monitor"));
+
+  // ── Open in panel continues the same conversation ─────────────────────────
+  if (!(await card.count())) await pill.click();
+  const cardTurns = await card.locator(".web-ask-question").allInnerTexts();
+  await card.locator(".web-page-ask-link", { hasText: "Open in panel" }).click();
+  const panel = page.locator('.web-drawer[data-tab="ask"]');
+  await panel.waitFor({ timeout: 5000 });
+  check("Open in panel opens the rail's Ask", (await card.count()) === 0);
+  check("…with the same conversation", JSON.stringify(await panel.locator(".web-ask-question").allInnerTexts()) === JSON.stringify(cardTurns) && (await panel.locator(".web-ask-pill", { hasText: "Applied" }).count()) === 1, cardTurns.join("|"));
+  check("the pill hides while the rail's Ask is open", (await page.locator(".web-page-ask-pill").count()) === 0);
+  await editor.click();
+  await page.keyboard.press("Control+j");
+  check("Ctrl+J then focuses the panel's box", await panel.locator(".web-ask-input").evaluate((el) => el === document.activeElement));
+  const panelInput = panel.getByRole("textbox", { name: "Ask about this page" });
+  await panelInput.fill("When are core hours?");
+  await panelInput.press("Enter");
+  await panel.locator(".web-ask-answer").nth(1).waitFor({ timeout: 10000 });
+  check("a follow-up in the panel carries the card's turn as history", asks[3]?.history?.length === 2 && asks[3].history[0].content.includes("checklist"));
+  await page.mouse.move(400, 400);
+  await page.screenshot({ path: join(SHOTS, "open-in-panel-1280.png") });
+  await page.locator('[data-drawer-toggle="ask"]').click();
+  await pill.waitFor({ timeout: 5000 });
+  await pill.click();
+  await card.waitFor();
+  check("…and back in the card, the panel's follow-up is there", (await card.locator(".web-ask-question").allInnerTexts()).at(-1) === "When are core hours?");
+
+  // ── The other two actions, and a typed question ──────────────────────────
+  for (const [id, needle] of [["check", 'against the approved pages'], ["summarize", "Summarize the page"]]) {
+    await card.getByRole("button", { name: "Start over" }).click();
+    await card.locator(`[data-action="${id}"]`).click();
+    await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+    check(`the ${id} action sends its prompt`, asks.at(-1).question.includes(needle) && asks.at(-1).docId === remote);
+    if (id === "check") check("the check's answer cites the approved page", (await card.locator(".web-ask-chip").allInnerTexts()).join("|") === "Expense reimbursement");
+  }
+  await card.getByRole("button", { name: "Start over" }).click();
+  await box.fill("Who can work remotely?");
+  await box.press("Enter");
+  await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  check("a typed question is sent as typed", asks.at(-1).question === "Who can work remotely?" && !asks.at(-1).label);
+
+  // ── Dark mode ─────────────────────────────────────────────────────────────
+  await card.getByRole("button", { name: "Start over" }).click();
+  await card.locator('[data-action="related"]').click();
+  await card.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await page.waitForTimeout(2200);
+  const darkBg = await card.evaluate((el) => getComputedStyle(el).backgroundColor);
+  check("dark mode: the card is dark", /rgb\((\d+), (\d+), (\d+)\)/.test(darkBg) && Number(darkBg.match(/\d+/)[0]) < 60, darkBg);
+  const ink = await card.locator("svg.ask-mascot").evaluate((el) => getComputedStyle(el).getPropertyValue("--mascot-front").trim());
+  check("dark mode: the mascot takes its dark tokens", ink.length > 0, ink);
+  await page.mouse.move(400, 400);
+  await page.screenshot({ path: join(SHOTS, "dark-card-answered-1280.png") });
+  await card.getByRole("button", { name: "Start over" }).click();
+  await page.screenshot({ path: join(SHOTS, "dark-card-actions-1280.png") });
+  await page.keyboard.press("Escape");
+  await page.screenshot({ path: join(SHOTS, "dark-pill-1280.png") });
+  await page.evaluate(() => document.documentElement.removeAttribute("data-theme"));
+
+  // ── The mascot across the theme presets, light and dark ──────────────────
+  // Woken (both faces showing), then drawn once per preset and mode with the
+  // colours that preset gives it, into one strip.
+  await pill.hover();
+  await page.waitForFunction(() => document.querySelector(".web-page-ask-pill svg.ask-mascot")?.hasAttribute("data-awake"), null, { timeout: 3000 });
+  await page.waitForTimeout(250);
+  const presets = await page.evaluate(() => {
+    const root = document.documentElement;
+    const saved = { preset: root.getAttribute("data-theme-preset"), theme: root.getAttribute("data-theme") };
+    const live = document.querySelector(".web-page-ask-pill svg.ask-mascot");
+    const art = live.cloneNode(true);
+    const names = ["graphite", "noam", "paper-ink", "sea", "terracotta", "moss", "minimal", "black"];
+    const keys = ["--mascot-front", "--mascot-back", "--mascot-gap", "--mascot-eye", "--mascot-pupil"];
+    const probe = document.createElement("span");
+    document.body.append(probe);
+    const rgb = (value) => {
+      probe.style.color = "";
+      probe.style.color = value;
+      const c = getComputedStyle(probe).color;
+      const n = c.match(/[\d.]+/g).map(Number);
+      return c.startsWith("color(") ? n.slice(0, 3).map((x) => x * 255) : n.slice(0, 3);
+    };
+    const lum = ([r, g, b]) => {
+      const f = (v) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+      return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+    };
+    const contrast = (a, b) => {
+      const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((p, q) => q - p);
+      return Math.round(((x + 0.05) / (y + 0.05)) * 100) / 100;
+    };
+    const rows = [];
+    for (const theme of ["light", "dark"]) {
+      for (const preset of names) {
+        root.setAttribute("data-theme-preset", preset);
+        root.setAttribute("data-theme", theme);
+        const cs = getComputedStyle(live);
+        const vars = Object.fromEntries(keys.map((k) => [k, cs.getPropertyValue(k).trim()]));
+        rows.push({
+          theme,
+          preset,
+          vars,
+          pupilOnEye: contrast(vars["--mascot-pupil"], vars["--mascot-eye"]),
+          faceOnFront: contrast(vars["--mascot-gap"], vars["--mascot-front"]),
+          backOnSurface: contrast(vars["--mascot-back"], vars["--mascot-gap"]),
+        });
+      }
+    }
+    probe.remove();
+    if (saved.preset) root.setAttribute("data-theme-preset", saved.preset);
+    else root.removeAttribute("data-theme-preset");
+    if (saved.theme) root.setAttribute("data-theme", saved.theme);
+    else root.removeAttribute("data-theme");
+    const strip = document.createElement("div");
+    strip.id = "mascot-strip";
+    strip.style.cssText = "position:fixed;left:0;top:0;z-index:99999;display:grid;grid-template-columns:repeat(8,128px);gap:0;background:#888;font:12px system-ui,sans-serif";
+    for (const r of rows) {
+      const tile = document.createElement("div");
+      tile.style.cssText = `display:flex;flex-direction:column;align-items:center;gap:6px;padding:14px 6px 10px;background:${r.vars["--mascot-gap"]};color:${r.theme === "dark" ? "#bbb" : "#555"}`;
+      const svg = art.cloneNode(true);
+      svg.setAttribute("width", "84");
+      svg.setAttribute("height", "84");
+      for (const [k, v] of Object.entries(r.vars)) svg.style.setProperty(k, v);
+      const label = document.createElement("span");
+      label.textContent = `${r.preset} · ${r.theme}`;
+      tile.append(svg, label);
+      strip.append(tile);
+    }
+    document.body.append(strip);
+    return rows;
+  });
+  await page.locator("#mascot-strip").screenshot({ path: join(SHOTS, "mascot-presets.png") });
+  await page.evaluate(() => document.getElementById("mascot-strip")?.remove());
+  for (const r of presets) console.log(`      ${r.preset}/${r.theme}: front ${r.vars["--mascot-front"]}, pupil on eye ${r.pupilOnEye}, face on front ${r.faceOnFront}, back on surface ${r.backOnSurface}`);
+  check("presets: the front card is the accent, ink on Paper & Ink and the grey palettes", presets.every((r) => r.vars["--mascot-front"].length > 0) && new Set(presets.map((r) => r.vars["--mascot-front"])).size >= 10);
+  check("presets: the pupils read on the eyes everywhere (≥ 3:1)", presets.every((r) => r.pupilOnEye >= 3), presets.filter((r) => r.pupilOnEye < 3).map((r) => `${r.preset}/${r.theme}`).join(","));
+  check("presets: the face and dots read on the front card everywhere (≥ 3:1)", presets.every((r) => r.faceOnFront >= 3));
+  check("presets: the back card stands off the surface", presets.every((r) => r.backOnSurface >= 1.4), presets.map((r) => r.backOnSurface).join(","));
+  await page.mouse.move(400, 400);
+
+  // ── Not set up (the real server's answer) ─────────────────────────────────
+  for (const [w, h, name] of [[1280, 860, "not-set-up-1280.png"], [390, 844, "not-set-up-390.png"]]) {
+    const off = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: 2, storageState: await context.storageState() });
+    const p = watch(await off.newPage(), `off-${w}`);
+    await p.goto(noteUrl, { waitUntil: "load" });
+    await p.locator(".cm-content").waitFor({ timeout: 20000 });
+    await p.locator(".web-page-ask-pill").click();
+    await p.locator(".web-page-ask-card [data-ask-blocked]").waitFor({ timeout: 10000 });
+    check(`${w}px: with no model key, the card says Ask isn't set up`, (await p.locator("[data-ask-blocked]").innerText()).includes("isn't set up"));
+    check(`${w}px: …the box is disabled and no actions are offered`, (await p.getByRole("textbox", { name: "Ask anything about this page" }).isDisabled()) && (await p.locator(".web-page-ask-action").count()) === 0);
+    await p.mouse.move(10, 10);
+    await p.screenshot({ path: join(SHOTS, name) });
+    check(`${w}px: no horizontal scroll`, await noOverflow(p));
+    await off.close();
+  }
+
+  // ── Reduced motion holds the mascot still ─────────────────────────────────
+  const still = await browser.newContext({ viewport: { width: 1280, height: 860 }, reducedMotion: "reduce", storageState: await context.storageState() });
+  const ps = watch(await still.newPage(), "still");
+  await ps.goto(noteUrl, { waitUntil: "load" });
+  await ps.locator(".web-page-ask-pill").waitFor({ timeout: 20000 });
+  await ps.locator(".web-page-ask-pill").hover();
+  await ps.waitForTimeout(1200);
+  const pose = await ps.locator(".web-page-ask-pill svg.ask-mascot").evaluate((el) => ({
+    awake: el.hasAttribute("data-awake"),
+    pupils: [...el.querySelectorAll(".ask-mascot-pupil")].map((c) => c.style.transform),
+  }));
+  check("reduced motion: hover does not wake it and the eyes stay put", !pose.awake && pose.pupils.every((t) => t === "translate(0px, 0px)"), JSON.stringify(pose));
+  await still.close();
+
+  // ── Phone ─────────────────────────────────────────────────────────────────
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, storageState: await context.storageState() });
+  const p2 = watch(await phone.newPage(), "phone");
+  const phoneAsks = [];
+  await answerAskRoutes(p2, ctx, phoneAsks);
+  const phoneRead = readResponse(p2, remote, "open");
+  await p2.goto(noteUrl, { waitUntil: "load" });
+  await p2.locator(".cm-content").waitFor({ timeout: 20000 });
+  const phoneEdits = (await (await phoneRead).json()).edits;
+  const roundPill = p2.locator(".web-page-ask-pill");
+  await roundPill.waitFor();
+  const rp = await roundPill.boundingBox();
+  check("phone: the pill is a round mascot button", Math.abs(rp.width - rp.height) <= 1 && rp.width <= 52 && !(await p2.locator(".web-page-ask-pill-label").isVisible()), JSON.stringify(rp));
+  check("phone: …that keeps its name for screen readers", (await roundPill.getAttribute("aria-label")) === "Ask about this page");
+  await p2.screenshot({ path: join(SHOTS, "phone-pill-390.png") });
+  check("phone: no horizontal scroll", await noOverflow(p2));
+  await roundPill.tap();
+  const sheet = p2.locator(".web-page-ask-card");
+  await sheet.waitFor();
+  const sb = await sheet.boundingBox();
+  check("phone: the card is a bottom sheet across the screen", Math.round(sb.x) === 0 && Math.round(sb.width) === 390 && Math.round(sb.y + sb.height) === 844, JSON.stringify(sb));
+  check("phone: the sheet has its grip and the five actions", (await p2.locator(".web-page-ask-grip").isVisible()) && (await sheet.locator(".web-page-ask-action").count()) === 5);
+  check(
+    "phone: the sheet takes focus, not its box (a keyboard would cover the actions)",
+    (await sheet.evaluate((el) => el === document.activeElement)) && !(await p2.locator(".web-page-ask-card textarea").evaluate((el) => el === document.activeElement)),
+  );
+  check("phone: the same visit keeps its count", (await sheet.locator('[data-action="changes"] .web-page-ask-action-meta').innerText()) === `${phoneEdits} edits` && phoneEdits === 3, String(phoneEdits));
+  await p2.screenshot({ path: join(SHOTS, "phone-sheet-390.png") });
+  check("phone: no horizontal scroll with the sheet open", await noOverflow(p2));
+  await sheet.locator('[data-action="related"]').tap();
+  await sheet.locator(".web-ask-answer").waitFor({ timeout: 10000 });
+  await p2.screenshot({ path: join(SHOTS, "phone-answered-390.png") });
+  check("phone: no horizontal scroll with an answer", await noOverflow(p2));
+  await p2.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+  await sheet.getByRole("button", { name: "Start over" }).tap();
+  await p2.waitForTimeout(400);
+  await p2.screenshot({ path: join(SHOTS, "phone-sheet-dark-390.png") });
+  await phone.close();
+
+  check("no page or console errors", problems.length === 0, problems.join(" | "));
+} catch (e) {
+  console.error(e);
+  if (problems.length) console.error(problems.join("\n"));
+  exitCode = 1;
+} finally {
+  await browser?.close();
+  await db.end().catch(() => {});
+  try {
+    process.kill(-server.pid, "SIGTERM");
+  } catch {
+    /* already gone */
+  }
+}
+console.log(exitCode === 0 ? `ALL PASS (shots in ${SHOTS})` : "FAILED");
+process.exit(exitCode);

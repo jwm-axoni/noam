@@ -16,7 +16,10 @@ export type { AskEdit, AskSuggestion, AskCitation, AskReply, AskStatus, AskHisto
 /** One question and what came back. */
 export interface AskTurn {
   id: number;
+  /** What was sent (and goes back as history). */
   question: string;
+  /** What the question bubble shows instead, for a page action ("Summarize this page"). */
+  label?: string;
   state: "asking" | "answered" | "failed";
   reply?: AskReply;
   error?: string;

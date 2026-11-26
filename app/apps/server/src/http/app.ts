@@ -42,6 +42,7 @@ import { createGroupAdminRoutes, createScimRoutes } from "./routes/scim.js";
 import { createEgressRoutes } from "./routes/egress.js";
 import { createSourceRoutes, type SourceRouteDeps } from "./routes/sources.js";
 import { createAskRoutes } from "./routes/ask.js";
+import { createReadRoutes } from "./routes/reads.js";
 import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
 import type { AskLimits } from "../ask/service.js";
 import { createFeatureRoutes } from "./routes/features.js";
@@ -297,6 +298,8 @@ export function createApp(deps: AppDeps): Hono {
     }),
   );
   app.route("/api", createApprovalRoutes({ docWriter: deps.docWriter }));
+  // Who last read a note and what it said then: the Ask's "what changed since I last read it" (migration 045).
+  app.route("/api", createReadRoutes({ docWriter: deps.docWriter }));
   // One frontmatter property per call: the web board/table write (a minimal span edit).
   app.route("/api", createNotePropertyRoutes({ docWriter: deps.docWriter }));
   app.route("/api", createCommentRoutes({ onCommentsChanged: deps.onCommentsChanged }));

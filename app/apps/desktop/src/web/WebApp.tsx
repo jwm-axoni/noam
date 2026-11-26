@@ -12,6 +12,10 @@ import { useStore } from "../store";
 import { canManageVault, DRAWER_TABS, drawerReducer, drawerTabNeedsNote, escClosesDrawer, type DrawerTab } from "./drawer";
 import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./NoteDrawer";
 import { AskPanel } from "./AskPanel";
+import { useAskStatus, useAskThreads } from "./AskShared";
+import { useNoteReads } from "./noteReads";
+import { PageAsk } from "./PageAsk";
+import { isAskShortcut, pageAskVisible } from "./pageAskModel";
 import { useNoteVerification, VerificationByline, VerificationDialog } from "./Verification";
 import { PageInfoPanel } from "./PageInfoPanel";
 import { CommentsPanel, useNoteComments } from "./CommentsPanel";
@@ -781,6 +785,41 @@ function WebWorkspace({
     if (drawer !== tab) dispatchDrawer({ type: "toggle", tab });
   };
 
+  // ---- Ask: the rail panel and the floating "Ask about this page" card -----
+  // One status read per org and one conversation per (vault, page), shared by
+  // both, so the card's "Open in panel" continues the same thread.
+  const asks = useAskThreads(api);
+  const askStatus = useAskStatus(api, orgId, !!note || drawer === "ask");
+  const noteReads = useNoteReads(api, !isPage && note ? note.docId : null);
+  const showPageAsk = pageAskVisible({ hasNote: !!note, isPage, drawer });
+  const [askCardOpen, setAskCardOpen] = useState(false);
+  useEffect(() => setAskCardOpen(false), [noteDocId]);
+  useEffect(() => {
+    if (!showPageAsk) setAskCardOpen(false);
+  }, [showPageAsk]);
+  // Ctrl/⌘ J on a note page, from anywhere (the editor and the card's own box
+  // included: neither gives the chord a meaning), toggles the card; with the
+  // rail's Ask open it moves focus to the panel's box instead. A dialog that
+  // owns the keyboard (Search, Share, Verification…) keeps it.
+  const pageAskOn = !!note && !isPage;
+  useEffect(() => {
+    if (!pageAskOn) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isAskShortcut(e) || e.defaultPrevented) return;
+      const target = e.target as Element | null;
+      const dialog = target?.closest?.('[role="dialog"], [aria-modal="true"]');
+      if (dialog && !dialog.classList.contains("web-page-ask-card")) return;
+      e.preventDefault();
+      if (drawer === "ask") {
+        document.querySelector<HTMLTextAreaElement>(".web-drawer .web-ask-input")?.focus();
+        return;
+      }
+      setAskCardOpen((o) => !o);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [pageAskOn, drawer]);
+
   const message = (text: string, onJoin?: (code: string) => Promise<void>) => (
     <WorkspaceMessage text={text} user={user} onSignOut={onSignOut} onJoin={onJoin} />
   );
@@ -1154,7 +1193,7 @@ function WebWorkspace({
             onError={(m) => toast(m, "error")}
           />
         )}
-        <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}`}>
+        <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}${showPageAsk ? " has-page-ask" : ""}`}>
           <NoteTopBar
             note={!isPage && note ? { path: note.path, label: note.label } : null}
             page={
@@ -1377,6 +1416,24 @@ function WebWorkspace({
               />
             ) : null}
           </div>
+          {showPageAsk && note && !showReview && !showSettings && !showFactory && (
+            <PageAsk
+              open={askCardOpen}
+              onOpenChange={setAskCardOpen}
+              orgId={vault.organizationId}
+              vaultId={vault.id}
+              docId={note.docId}
+              pageName={note.label}
+              notes={shownNotes}
+              editHandle={editHandle}
+              onOpenNote={openNote}
+              onOpenPanel={() => openTool("ask")}
+              status={askStatus}
+              asks={asks}
+              edits={noteReads.read?.edits ?? null}
+              readsSettled={noteReads.flush}
+            />
+          )}
           {!isPage && (
             <NoteRail
               open={drawer}
@@ -1404,7 +1461,6 @@ function WebWorkspace({
               ask={
                 drawer === "ask" ? (
                   <AskPanel
-                    api={api}
                     orgId={vault.organizationId}
                     vaultId={vault.id}
                     vaultName={vault.name}
@@ -1412,6 +1468,8 @@ function WebWorkspace({
                     notes={shownNotes}
                     editHandle={editHandle}
                     onOpenNote={openNote}
+                    status={askStatus}
+                    asks={asks}
                   />
                 ) : null
               }

@@ -1,4 +1,4 @@
-import type { AskHistoryTurn, AskReply, AskStatus } from "./askTypes";
+import type { AskHistoryTurn, AskReply, AskStatus, NoteReadState } from "./askTypes";
 import type { FactorySummary, NoteListPage, NoteListQuery, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "./sidebarTypes";
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
@@ -877,6 +877,8 @@ export class ApiClient {
        * that never finishes deciding whether to delete files.
        */
       timeoutMs?: number;
+      /** Let the request outlive the page (a "left this note" beacon sent while the tab closes). */
+      keepalive?: boolean;
     } = {},
   ): Promise<{ data: T; authToken: string | null }> {
     const url = new URL(this.baseUrl + path);
@@ -919,6 +921,7 @@ export class ApiClient {
         headers,
         body: bodyInit,
         ...(controller ? { signal: controller.signal } : {}),
+        ...(opts.keepalive ? { keepalive: true } : {}),
       });
     } finally {
       if (timer) clearTimeout(timer);
@@ -1489,7 +1492,7 @@ export class ApiClient {
    */
   async ask(
     organizationId: string,
-    body: { question: string; vaultId: string; docId?: string; history?: AskHistoryTurn[] },
+    body: { question: string; vaultId: string; docId?: string; history?: AskHistoryTurn[]; since?: "last_read" },
   ): Promise<AskReply> {
     const { data } = await this.request<AskReply>("POST", `/api/orgs/${encodeURIComponent(organizationId)}/ask`, {
       body,
@@ -1501,6 +1504,24 @@ export class ApiClient {
       citations: Array.isArray(data?.citations) ? data.citations : [],
       ...(Array.isArray(data?.suggestions) ? { suggestions: data.suggestions } : {}),
       ...(data?.suggestionsWithheld ? { suggestionsWithheld: data.suggestionsWithheld } : {}),
+      ...(data?.changes && typeof data.changes === "object" ? { changes: data.changes } : {}),
+    };
+  }
+
+  /**
+   * Record that the caller is viewing a note (`open`) or leaving it (`leave`),
+   * and learn when they last read it before this visit and how many edit
+   * sittings changed it since (both null when unknown). Behind the Ask's
+   * "What changed since I last read it".
+   */
+  async recordNoteRead(docId: string, phase: "open" | "leave", opts: { keepalive?: boolean } = {}): Promise<NoteReadState> {
+    const { data } = await this.request<NoteReadState>("POST", `/api/notes/${encodeURIComponent(docId)}/reads`, {
+      body: { phase },
+      ...(opts.keepalive ? { keepalive: true } : {}),
+    });
+    return {
+      lastReadAt: typeof data?.lastReadAt === "string" ? data.lastReadAt : null,
+      edits: typeof data?.edits === "number" && Number.isFinite(data.edits) ? data.edits : null,
     };
   }
 

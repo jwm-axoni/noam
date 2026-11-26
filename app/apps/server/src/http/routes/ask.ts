@@ -16,8 +16,11 @@ import { getSession } from "../session.js";
  * The web Ask (src/ask/). Session auth, members only.
  *
  *   GET  /api/orgs/:orgId/ask/status   { configured, model, allowed }
- *   POST /api/orgs/:orgId/ask          { question, vaultId, docId?, selection?, history? }
- *        → { answer, model, citations: [{ docId, title, revision, approved }], suggestions? }
+ *   POST /api/orgs/:orgId/ask          { question, vaultId, docId?, selection?, history?, since? }
+ *        → { answer, model, citations: [{ docId, title, revision, approved }], suggestions?, changes? }
+ *
+ * `since: "last_read"` (with `docId`) adds what changed in the open note since
+ * the caller last read it (`src/reads/`), measured inside the same gates.
  *
  * Refusals: 401 (no session), 403 `not_a_member`, 503 `ask_not_configured`
  * (no `ASK_ANTHROPIC_API_KEY`), 400 (input), 429 `rate_limited`, 403
