@@ -77,7 +77,7 @@ Settings sat in the top block. Two options were mocked against the Tolaria refer
 | Top band: Home, Inbox, All notes, My notes | same | Home moved into the band; it was a separate nav above it |
 | Full-width divider under Search and between every group | same, `--border` in both themes | |
 | Starred its own band | same | it used to sit under All notes with no line |
-| Factories, Agents, Sources, Types, Folders each a band | same | |
+| Automations, Agents, Sources, Types, Folders each a band | same | |
 | No Settings row in the sidebar | same | |
 | Settings in the space menu above Sign out | same; owners/admins see "Settings" (General), members "Your settings" | |
 | Name at the foot opens Your settings, with a settings icon (sliders) | same | |

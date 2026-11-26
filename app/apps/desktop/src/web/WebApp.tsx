@@ -1196,7 +1196,7 @@ function WebWorkspace({
                 : showHome
                   ? { label: "Home", icon: ICON.home }
                   : showFactory
-                    ? { label: factoryData.factory.status === "ready" ? factoryData.factory.value.name : "Factory", icon: ICON.sparkle }
+                    ? { label: factoryData.factory.status === "ready" ? factoryData.factory.value.name : "Automation", icon: ICON.sparkle }
                     : showSettings
                     ? settingsTab === "me"
                       ? { label: "Your settings", icon: ICON.person }

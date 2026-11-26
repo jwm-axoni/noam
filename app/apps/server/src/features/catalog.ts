@@ -32,7 +32,7 @@ export interface FeatureDef {
 export const FEATURE_CATALOG: readonly FeatureDef[] = [
   { id: "markdown_source_view", label: "Markdown source view", description: "Raw markdown toggle in the editor", since: 1, newDefault: true, userCanOptIn: true },
   { id: "properties_editing", label: "Properties editing", description: "Edit fields above a note", since: 1, newDefault: true, userCanOptIn: false },
-  { id: "factories_section", label: "Factories section", description: "Sidebar section and its review queue", since: 1, newDefault: true, userCanOptIn: false },
+  { id: "factories_section", label: "Automations section", description: "Sidebar section and its review queue", since: 1, newDefault: true, userCanOptIn: false },
   { id: "agents_section", label: "Agents section", description: "Sidebar section and agent settings", since: 1, newDefault: true, userCanOptIn: false },
   { id: "sources_section", label: "Sources section", description: "Synced sources in the sidebar", since: 1, newDefault: true, userCanOptIn: false },
   { id: "graph_view", label: "Graph view", description: "Link graph panel", since: 1, newDefault: true, userCanOptIn: true },

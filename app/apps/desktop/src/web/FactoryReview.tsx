@@ -60,9 +60,9 @@ export function useFactoryData(api: ApiClient, vaultId: string | null, orgId: st
       (all) => {
         if (cancelled) return;
         const f = all.find((x) => x.id === factoryId);
-        setFactory(f ? { status: "ready", value: f } : { status: "error", message: "This factory isn't one you can open." });
+        setFactory(f ? { status: "ready", value: f } : { status: "error", message: "This automation isn't one you can open." });
       },
-      () => !cancelled && setFactory({ status: "error", message: "Couldn't load this factory. Reload to try again." }),
+      () => !cancelled && setFactory({ status: "error", message: "Couldn't load this automation. Reload to try again." }),
     );
     return () => {
       cancelled = true;
@@ -158,7 +158,7 @@ export function FactorySidebar({
   };
 
   return (
-    <nav className="web-side-nav web-factory-nav" aria-label="Factory">
+    <nav className="web-side-nav web-factory-nav" aria-label="Automation">
       <a
         href="#"
         className="web-side-nav-row"
@@ -503,7 +503,7 @@ function RequestView({
               ) : r.status === "cancelled" ? (
                 <p className="web-factory-quiet">This request was cancelled.</p>
               ) : (
-                <p className="web-factory-quiet">The factory is still working on this draft. It shows here when it's ready.</p>
+                <p className="web-factory-quiet">The automation is still working on this draft. It shows here when it's ready.</p>
               )}
             </div>
             <aside className="web-factory-sources" aria-label="Sources">

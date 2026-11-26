@@ -248,7 +248,7 @@ export function previewSections(r: ResolvedFeatures): { pages: string[]; section
   const sections = [
     on.has("personal_space") ? "My notes" : null,
     "Teams",
-    on.has("factories_section") ? "Factories" : null,
+    on.has("factories_section") ? "Automations" : null,
     on.has("agents_section") ? "Agents" : null,
     on.has("sources_section") ? "Sources" : null,
   ].filter((x): x is string => x !== null);

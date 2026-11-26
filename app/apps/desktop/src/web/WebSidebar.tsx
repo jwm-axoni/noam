@@ -169,7 +169,7 @@ const SECTION_LABEL: Record<DrawnSection, string> = {
   inbox: "Inbox",
   all_notes: "All notes",
   teams: "Teams",
-  factories: "Factories",
+  factories: "Automations",
   agents: "Agents",
   sources: "Sources",
   types: "Types",
