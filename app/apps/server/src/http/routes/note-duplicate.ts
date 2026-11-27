@@ -5,6 +5,7 @@ import type { DocWriter } from "../../mcp/doc-writer.js";
 import { canCreateIn } from "../../permissions/http-gates.js";
 import { effectivePermission } from "../../permissions/resolver.js";
 import { COPY_NAME_TRIES, copyPath } from "../../registry/copy-name.js";
+import { copyFileDenies } from "../../registry/copy-privacy.js";
 import { getSession } from "../session.js";
 import { isRootFrozen, ORIGIN_HEADER } from "./registry.js";
 
@@ -17,7 +18,10 @@ import { isRootFrozen, ORIGIN_HEADER } from "./registry.js";
  * a NEW note (its own doc_id, no approval, no comments, no shares of its own)
  * beside the original: same folder, named "<name> copy", then "<name> copy 2"…
  * Its text is the original's live text, written through the doc writer like
- * any other server-side write.
+ * any other server-side write. A page that is itself Private (or blocked for
+ * someone) gives a copy that is Private the same way and opens for whoever
+ * made it (`registry/copy-privacy.ts`); everything else that decides who reads
+ * a page sits on the folder, which the copy shares.
  *
  * Gates, both the caller's own: they must be able to READ the original
  * (`effectivePermission`; `none`, unknown and deleted are all 404) and to
@@ -79,15 +83,24 @@ export function createNoteDuplicateRoutes(deps: NoteDuplicateRouteDeps): Hono {
         [note.vault_id, candidate],
       );
       if (taken.rowCount) continue;
+      // The row and the page's own Private / blocked rows land together, before
+      // any text is written: the copy is never easier to read than the page.
+      const client = await pool.connect();
       try {
-        await pool.query(
+        await client.query("BEGIN");
+        await client.query(
           `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, color)
            VALUES ($1, $2, $3, NULL, $4, $1, $5, $6)`,
           [id, note.vault_id, note.folder_id, candidate, session.userId, note.color],
         );
+        await copyFileDenies(client, { sourceId: docId, copyId: id, userId: session.userId });
+        await client.query("COMMIT");
         relPath = candidate;
       } catch (err) {
+        await client.query("ROLLBACK").catch(() => {});
         if ((err as { code?: string }).code !== "23505") throw err;
+      } finally {
+        client.release();
       }
     }
     if (relPath === null) {

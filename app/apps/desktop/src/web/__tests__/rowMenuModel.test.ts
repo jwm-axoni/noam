@@ -6,6 +6,7 @@ import {
   moveTargets,
   pageLink,
   planRename,
+  moveError,
   renameError,
   rowMenuEntries,
 } from "../rowMenuModel";
@@ -93,7 +94,9 @@ describe("moveTargets", () => {
 
 describe("refusals", () => {
   it("rename", () => {
-    expect(renameError({ status: 400, body: { error: "A note already exists at that path" } })).toMatch(/already in this folder/);
+    expect(renameError({ status: 400, body: { code: "path_taken", error: "anything" } })).toMatch(/already in this folder/);
+    // By code, never by the server's wording.
+    expect(renameError({ status: 400, body: { error: "A note already exists at that path" } })).toMatch(/Try again/);
     expect(renameError({ status: 403 })).toMatch(/not rename/);
     expect(renameError(new Error("network"))).toMatch(/Try again/);
   });
@@ -113,5 +116,17 @@ describe("pageLink", () => {
   it("joins the origin and the page's address", () => {
     expect(pageLink("https://noam.example", "/app/v/acme/n/abc")).toBe("https://noam.example/app/v/acme/n/abc");
     expect(pageLink("https://noam.example/", "/app/v/acme/n/abc")).toBe("https://noam.example/app/v/acme/n/abc");
+  });
+});
+
+describe("moveError", () => {
+  it("says which of the page, the folder or a rule said no", () => {
+    expect(moveError({ status: 403, body: { code: "cannot_modify_note" } })).toMatch(/not move it/);
+    expect(moveError({ status: 403, body: { code: "cannot_move_there" } })).toMatch(/add pages to that folder/);
+    expect(moveError({ status: 403, body: { code: "egress_blocked" } })).toMatch(/managed space/);
+    expect(moveError({ status: 403, body: { code: "root_frozen" } })).toMatch(/top level/);
+    expect(moveError({ status: 400, body: { code: "path_taken" } })).toMatch(/already in that folder/);
+    expect(moveError({ status: 404 })).toMatch(/no longer there/);
+    expect(moveError(new Error("network"))).toMatch(/Try again/);
   });
 });

@@ -8,10 +8,12 @@ import { createPortal } from "react-dom";
 import { Copy, Download, ExternalLink, FolderInput, Link2, PencilLine, Star, StarOff, Trash2 } from "lucide-react";
 import type { ApiClient } from "../lib/api";
 import { menuStep } from "./listViewModel";
-import { moveError, movedPath } from "./mySettingsModel";
+import { movedPath } from "./mySettingsModel";
 import {
+  BACKDROP_GRACE_MS,
   deleteError,
   menuPosition,
+  moveError,
   moveTargets,
   planRename,
   renameError,
@@ -57,6 +59,7 @@ export function RowMenu({
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
+  const openedAt = useRef(performance.now());
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -76,8 +79,18 @@ export function RowMenu({
     // A resize would leave the menu pointing at nothing.
     const away = () => closeRef.current();
     window.addEventListener("resize", away);
+    // On the document, not the menu: a click on a rule or the menu's padding
+    // drops focus to the body, and Esc must still close.
+    const onDocKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      e.preventDefault();
+      e.stopPropagation();
+      closeRef.current();
+    };
+    document.addEventListener("keydown", onDocKey, true);
     return () => {
       window.removeEventListener("resize", away);
+      document.removeEventListener("keydown", onDocKey, true);
       // Back to the row. A window the menu opened takes focus right after, and
       // hands it back to the row when it closes.
       back?.focus?.();
@@ -85,9 +98,8 @@ export function RowMenu({
   }, []);
 
   const onKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (e.key === "Escape" || e.key === "Tab") {
+    if (e.key === "Tab") {
       e.preventDefault();
-      e.stopPropagation();
       onClose();
       return;
     }
@@ -107,7 +119,9 @@ export function RowMenu({
       onContextMenu={(e) => {
         // A second right-click outside closes this menu instead of stacking the browser's on top.
         e.preventDefault();
-        if (e.target === e.currentTarget) onClose();
+        // Some phones fire their own long-press `contextmenu` after ours opened
+        // the sheet; that one lands here and must not close what it just opened.
+        if (e.target === e.currentTarget && performance.now() - openedAt.current > BACKDROP_GRACE_MS) onClose();
       }}
     >
       <div

@@ -2,6 +2,8 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/http/app.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
+import { effectivePermission } from "../src/permissions/resolver.js";
+import { listReadableDocsInVault } from "../src/permissions/vault-docs.js";
 import { copyPath } from "../src/registry/copy-name.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
@@ -114,6 +116,21 @@ describe("copyPath", () => {
     expect(copyPath("HR/Leave copy 3.md", 0)).toBe("HR/Leave copy 4.md");
   });
 
+  it("reads a two-digit number as its own counter, a longer one as part of the name", () => {
+    expect(copyPath("HR/Budget copy 2024.md", 0)).toBe("HR/Budget copy 2024 copy.md");
+    expect(copyPath("HR/Leave copy 49.md", 0)).toBe("HR/Leave copy 50.md");
+  });
+
+  it("cuts a long name by bytes, so a copy still fits a 255-byte filename", () => {
+    const original = `HR/${"界".repeat(83)}.md`;
+    const name = copyPath(original, 9).split("/").pop()!;
+    expect(Buffer.byteLength(name)).toBeLessThanOrEqual(255);
+    expect(name.endsWith(" copy 10.md")).toBe(true);
+    // Never through a character.
+    expect(name).not.toContain("\uFFFD");
+    expect([...name.slice(0, name.indexOf(" copy"))].every((ch) => ch === "界")).toBe(true);
+  });
+
   it("keeps a dot inside the name and cuts a very long one", () => {
     expect(copyPath("HR/v1.2 notes.md", 0)).toBe("HR/v1.2 notes copy.md");
     const long = copyPath(`HR/${"a".repeat(400)}.md`, 0);
@@ -185,6 +202,34 @@ describe("POST /api/notes/:docId/duplicate", () => {
     expect((await dup(f.owner, f.notes.leave)).status).toBe(201);
   });
 
+  it("a copy of a Private page is Private too, and opens for whoever made it", async () => {
+    // Bob's private page: he duplicates it. Alice edits HR but must not read the copy.
+    const res = await dup(f.bob, f.notes.secret);
+    expect(res.status, JSON.stringify(res.body)).toBe(201);
+    expect(res.body.relPath).toBe("HR/Secret copy.md");
+    expect(await effectivePermission(f.bob.userId, res.body.docId)).toBe("edit");
+    expect(await effectivePermission(f.alice.userId, res.body.docId)).toBe("none");
+    expect(await effectivePermission(f.owner.userId, res.body.docId)).toBe(
+      await effectivePermission(f.owner.userId, f.notes.secret),
+    );
+    const listed = await listReadableDocsInVault(f.alice.userId, f.vault);
+    expect(listed.has(res.body.docId)).toBe(false);
+    expect((await listReadableDocsInVault(f.bob.userId, f.vault)).has(res.body.docId)).toBe(true);
+  });
+
+  it("a copy of a page blocked for one person stays blocked for them", async () => {
+    await pool.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission)
+       VALUES ($1, $2, 'file', $3, 'user', $4, 'denied')`,
+      [randomUUID(), f.org, f.notes.leave, f.bob.userId],
+    );
+    expect(await effectivePermission(f.bob.userId, f.notes.leave)).toBe("none");
+    const res = await dup(f.alice, f.notes.leave);
+    expect(res.status).toBe(201);
+    expect(await effectivePermission(f.bob.userId, res.body.docId)).toBe("none");
+    expect(await effectivePermission(f.alice.userId, res.body.docId)).toBe("edit");
+  });
+
   it("copies an empty note as an empty note", async () => {
     writer.store.set(f.notes.unsynced, "");
     const res = await dup(f.alice, f.notes.unsynced);
@@ -218,5 +263,58 @@ describe("MCP duplicate_note", () => {
     expect(locked.isError).toBe(true);
     const { rows } = await pool.query("SELECT count(*)::int AS n FROM notes WHERE vault_id = $1", [f.vault]);
     expect(rows[0].n).toBe(5);
+  });
+
+  it("refuses a note whose text never reached the server instead of copying it as empty", async () => {
+    const res = await call(await tokenFor(f.alice), "duplicate_note", { docId: f.notes.unsynced });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/not reached the server/);
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM notes WHERE vault_id = $1", [f.vault]);
+    expect(rows[0].n).toBe(5);
+  });
+
+  it("refuses a Private page, whose copy an agent could not keep private", async () => {
+    const res = await call(await tokenFor(f.bob), "duplicate_note", { docId: f.notes.secret });
+    expect(res.isError).toBe(true);
+    expect(res.text).toMatch(/private/);
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM notes WHERE vault_id = $1", [f.vault]);
+    expect(rows[0].n).toBe(5);
+  });
+
+  it("never writes the copy into a note that already has the name, even an empty one", async () => {
+    // Somebody's empty page already sits at the first copy name.
+    const rival = await seedNote(f.vault, f.hr, "HR/Leave copy.md", f.alice.userId);
+    writer.store.set(rival, "");
+    const res = await call(await tokenFor(f.bob), "duplicate_note", { docId: f.notes.leave });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.data.relPath).toBe("HR/Leave copy 2.md");
+    expect(res.data.docId).not.toBe(rival);
+    expect(writer.store.get(rival) ?? "").toBe("");
+  });
+});
+
+describe("PATCH /api/notes/:id refusal codes", () => {
+  async function patch(user: TestUser, docId: string, body: unknown) {
+    const res = await app.fetch(
+      new Request(`http://local/api/notes/${docId}`, {
+        method: "PATCH",
+        headers: { "content-type": "application/json", authorization: `Bearer ${user.token}` },
+        body: JSON.stringify(body),
+      }),
+    );
+    return { status: res.status, body: (await res.json().catch(() => null)) as any };
+  }
+
+  it("names a taken path, a page the caller cannot change and a folder they cannot move into", async () => {
+    await seedNote(f.vault, f.hr, "HR/Other.md", f.alice.userId);
+    const taken = await patch(f.alice, f.notes.leave, { relPath: "HR/Other.md" });
+    expect(taken.status).toBe(400);
+    expect(taken.body.code).toBe("path_taken");
+    const locked = await patch(f.alice, f.notes.terms, { relPath: "Legal/Terms 2.md" });
+    expect(locked.status).toBe(403);
+    expect(locked.body.code).toBe("cannot_modify_note");
+    const into = await patch(f.alice, f.notes.leave, { relPath: "Legal/Leave.md", folderId: f.legal });
+    expect(into.status).toBe(403);
+    expect(into.body.code).toBe("cannot_move_there");
   });
 });

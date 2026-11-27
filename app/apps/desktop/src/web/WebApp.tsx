@@ -1066,12 +1066,22 @@ function WebWorkspace({
       setRowBusy(true);
       void (async () => {
         try {
-          const copy = await api.duplicateNote(target.docId);
-          await reloadTree(vault);
+          let copy;
+          try {
+            copy = await api.duplicateNote(target.docId);
+          } catch (e) {
+            toast(duplicateError(e), "error");
+            return;
+          }
+          // The copy is made. A failed tree read must not read as a failed
+          // duplicate, or a retry makes a second copy.
           toast(`Duplicated as "${noteLabel(copy.relPath)}"`);
+          try {
+            await reloadTree(vault);
+          } catch {
+            return; // the next read of the tree shows it
+          }
           openNote(copy.docId);
-        } catch (e) {
-          toast(duplicateError(e), "error");
         } finally {
           setRowBusy(false);
         }

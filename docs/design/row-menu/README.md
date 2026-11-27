@@ -15,6 +15,9 @@ window says why in plain words and nothing changes.
 Duplicate is new on the server: `POST /api/notes/:docId/duplicate` makes a new page beside the original, named
 "<name> copy" (then "copy 2", "copy 3"…), with the same text. It needs read access to the original and the
 right to add pages to its folder. The copy is its own page: no approval, comments or shares come with it.
+A copy is never easier to read than the page. Almost everything that decides who reads a page sits on its
+folder, which the copy shares. The one thing on the page itself, "Private" (or a block on one person), is
+carried over: the copy is private the same way and opens for whoever made it.
 
 ## What an agent can do
 
@@ -24,7 +27,7 @@ Every action that changes something has an agent tool, so an agent can make the 
 |---|---|
 | Rename | `move_note` (a new name in the same folder) |
 | Move to… | `move_note` |
-| Duplicate | `duplicate_note` (new with this change) |
+| Duplicate | `duplicate_note` (new with this change). It refuses a page that is itself Private, because an agent's create cannot keep the copy private; that copy is made in the app |
 | Delete | `delete_note` |
 | Export… | none: an agent reads the page with `read_note` |
 | Add to / Remove from Starred | none. A star is one person's own sidebar pin (`PUT /api/orgs/:orgId/sidebar-prefs`), not something an agent sets for them |
@@ -82,3 +85,6 @@ Other built states: [built-rename-1280.png](built-rename-1280.png),
   the window says so, rather than the menu hiding the action up front.
 - A deleted page has no Undo in the browser. It is the same soft delete the desktop's sidebar makes.
 - Duplicate copies the page's text only. Attachments it links to are shared with the original, not copied.
+- A copy of a read-only (locked) page is an ordinary page its maker can edit. The lock caps editing and hides
+  nothing, so the same people read both.
+- People a Private page was shared with by name are not carried to the copy: it starts private to its maker.

@@ -270,7 +270,6 @@ export function NoteListColumn({
           type="button"
           className={`web-list-item${selected ? " is-selected" : ""}${menuDocId === item.docId ? " is-menu" : ""}`}
           aria-current={selected ? "true" : undefined}
-          aria-haspopup={onRowMenu ? "menu" : undefined}
           onClick={() => {
             // The tap that ends a long press opened the menu; it does not also open the page.
             if (pressOpened.current) {

@@ -10,10 +10,27 @@ import { dirname, joinPath, basename } from "./tree-ops.js";
 /** How many names are tried before giving up. */
 export const COPY_NAME_TRIES = 50;
 
-/** A stem is cut so the suffix always fits a filename every filesystem takes. */
-const MAX_COPY_STEM = 180;
+/**
+ * A stem is cut so the suffix always fits a filename every filesystem takes:
+ * 255 BYTES is the usual limit, so the budget is in UTF-8 bytes, not characters.
+ */
+const MAX_COPY_STEM_BYTES = 180;
 
-const COPY_SUFFIX = /^(.*) copy(?: (\d{1,4}))?$/;
+/** Two digits: a number past the tries is part of the name ("Budget copy 2024"), not a counter. */
+const COPY_SUFFIX = /^(.*) copy(?: (\d{1,2}))?$/;
+
+/** `text` cut to at most `max` UTF-8 bytes, never through a character. */
+function cutBytes(text: string, max: number): string {
+  let out = "";
+  let used = 0;
+  for (const ch of text) {
+    const size = Buffer.byteLength(ch);
+    if (used + size > max) break;
+    out += ch;
+    used += size;
+  }
+  return out;
+}
 
 function splitName(name: string): { stem: string; ext: string } {
   const dot = name.lastIndexOf(".");
@@ -24,7 +41,7 @@ function splitName(name: string): { stem: string; ext: string } {
 export function copyPath(relPath: string, n: number): string {
   const { stem, ext } = splitName(basename(relPath));
   const m = COPY_SUFFIX.exec(stem);
-  const base = (m ? m[1] : stem).slice(0, MAX_COPY_STEM).trimEnd() || "Untitled";
+  const base = cutBytes(m ? m[1] : stem, MAX_COPY_STEM_BYTES).trimEnd() || "Untitled";
   // A copy of "Leave copy 3" starts at "Leave copy 4"; of "Leave copy", at 2.
   const from = m ? (m[2] ? Number(m[2]) + 1 : 2) : 1;
   const k = from + n;

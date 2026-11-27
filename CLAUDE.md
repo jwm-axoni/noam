@@ -1121,9 +1121,15 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   web row menu's Duplicate) makes a NEW note beside the original with its live text, named by
   `registry/copy-name.ts copyPath` ("<name> copy", then "copy 2"…; a copy of a copy counts on): the caller must
   read the original (HTTP 404 otherwise) and be able to create in its folder (403 `no_write_access`, a frozen
-  root 403 `root_frozen`), text that never reached the server is 409 `content_not_on_server`, and the copy
-  carries no approval, comments or shares. The MCP tool is `readNote` then `createNote`, so it inherits every
-  gate of both (scope, egress, run taint). Proofs: `tests/note-duplicate.test.ts`.
+  root 403 `root_frozen`), text that never reached the server is 409 `content_not_on_server` (a tool error on
+  MCP), and the copy carries no approval, comments or grants. A copy is never easier to read than the page:
+  the folder's rules reach it as they reach the original, and the note's OWN `denied` share rows (item-Private,
+  a per-user block) are copied in the INSERT's transaction with an `edit` row for the copier
+  (`registry/copy-privacy.ts`); `locked` and view/edit rows are not. The MCP tool is `readNote` then
+  `createNote({ insertOnly })`, so it inherits every gate of both (scope, egress, run taint), never adopts or
+  seeds a note already at the name, and refuses a source with its own `denied` rows (an agent's create cannot
+  write them). The note PATCH now names its refusals: 400 `path_taken`, 403 `cannot_modify_note`, 403
+  `cannot_move_there`. Proofs: `tests/note-duplicate.test.ts`.
   **Blocks** (`@noam/contracts/blocks`, the one pure parser, round-trips byte for byte): a block is a
   top-level Markdown block keyed by its Obsidian `^id` (inline on a paragraph/heading/image/embed, on
   its own line after a list/table/fence/etc., since a list's last-line `^id` names an ITEM like the

@@ -96,8 +96,9 @@ export function moveTargets(tree: readonly WebTreeNode[], notePath: string, filt
 
 type Refusal = { status?: number; body?: { code?: string; error?: string }; message?: string } | null;
 
+// By the server's `code`, never its wording (the note PATCH names a taken path `path_taken`).
 function taken(e: Refusal): boolean {
-  return e?.status === 409 || (e?.status === 400 && /already exists/i.test(e.body?.error ?? ""));
+  return e?.status === 409 || e?.body?.code === "path_taken";
 }
 
 /** Why a rename did not happen, in plain words. */
@@ -107,6 +108,19 @@ export function renameError(error: unknown): string {
   if (e?.status === 403) return "You can read this page but not rename it.";
   if (e?.status === 404) return "This page is no longer there.";
   return "Couldn't rename the page. Try again.";
+}
+
+/** Why a move did not happen: which of the page, the folder or a rule said no. */
+export function moveError(error: unknown): string {
+  const e = error as Refusal;
+  const code = e?.body?.code;
+  if (taken(e)) return "A page with that name is already in that folder. Rename this one first.";
+  if (code === "egress_blocked") return "This page is in a managed space and can't be moved out of it.";
+  if (code === "cannot_move_there" || code === "no_write_access") return "You can't add pages to that folder.";
+  if (code === "root_frozen") return "Pages can't be moved to the top level. Pick a folder.";
+  if (e?.status === 403) return "You can read this page but not move it.";
+  if (e?.status === 404) return "This page is no longer there.";
+  return "Couldn't move the page. Try again.";
 }
 
 /** Why a copy was not made. */
@@ -138,3 +152,9 @@ export function pageLink(origin: string, href: string): string {
 export const LONG_PRESS_MS = 500;
 /** A finger that moves further than this is scrolling, not pressing. */
 export const LONG_PRESS_SLOP_PX = 10;
+/**
+ * Some phones fire their own long-press `contextmenu` after ours has opened
+ * the sheet. One that lands on the backdrop this soon is that echo, not a
+ * person asking to close.
+ */
+export const BACKDROP_GRACE_MS = 800;
