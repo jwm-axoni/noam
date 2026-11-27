@@ -110,17 +110,27 @@ async function matching(ctx: FilterContext, ids: string[], rule: FilterRule, db:
   return hit;
 }
 
-/** The notes among `ids` that meet EVERY rule, in `ids`' order. Never adds an id. */
+/**
+ * The notes among `ids` that meet EVERY rule, in `ids`' order. Never adds an id.
+ *
+ * `textHits`, when given, collects every note a type or tag rule's value was
+ * TRUE of, whichever way the rule points: "Tag is not benefits" leaves those
+ * pages out, and leaving them out says what their frontmatter holds just as
+ * listing them would. A caller that must account for text it disclosed (an
+ * agent's `list_notes`) records them along with the pages it returns.
+ */
 export async function applyFilterRules(
   ctx: FilterContext,
   ids: string[],
   rules: readonly FilterRule[],
   db: Queryable = pool,
+  textHits?: Set<string>,
 ): Promise<string[]> {
   let out = ids;
   for (const rule of rules) {
     if (out.length === 0) break;
     const hit = await matching(ctx, out, rule, db);
+    if (textHits && (rule.field === "type" || rule.field === "tag")) for (const id of hit) textHits.add(id);
     out = out.filter((id) => hit.has(id) !== (rule.op === "is_not"));
   }
   return out;
@@ -142,32 +152,47 @@ export const FILTER_OPTION_OWNERS_MAX = 200;
  * (most used first), the teams their rows name and the people who made them
  * (by name). The New filter window's pickers, and the only teams and people a
  * rule may name (`checkFilterRules`).
+ *
+ * `nameIds` is the set teams and people are read off when it is wider than
+ * `ids`: an agent is not offered a managed page's types and tags (they are
+ * that page's text), but which team a page belongs to and who made it are not
+ * its text, so a team whose pages are all managed can still be named.
  */
-export async function filterOptions(ctx: FilterContext, ids: string[], db: Queryable = pool): Promise<FilterOptions> {
-  if (ids.length === 0) return { types: [], tags: [], teams: [], owners: [] };
+export async function filterOptions(
+  ctx: FilterContext,
+  ids: string[],
+  db: Queryable = pool,
+  nameIds: string[] = ids,
+): Promise<FilterOptions> {
+  if (ids.length === 0 && nameIds.length === 0) return { types: [], tags: [], teams: [], owners: [] };
   const types = new Map<string, number>();
-  await scanHeads(ids, "type", (_id, head) => {
-    for (const t of new Set(headTypes(head))) if (t.trim() !== "") types.set(t, (types.get(t) ?? 0) + 1);
-  }, ctx.vaultId, db);
   // Tags are one tag whatever the case; the first spelling met is the one shown.
   const tags = new Map<string, { tag: string; n: number }>();
-  await scanHeads(ids, "tags", (_id, head) => {
-    if (isHiddenHead(head)) return;
-    for (const t of frontmatterTags(head)) {
-      const key = t.toLowerCase();
-      const seen = tags.get(key);
-      if (seen) seen.n += 1;
-      else tags.set(key, { tag: t, n: 1 });
-    }
-  }, ctx.vaultId, db);
+  if (ids.length > 0) {
+    await scanHeads(ids, "type", (_id, head) => {
+      for (const t of new Set(headTypes(head))) if (t.trim() !== "") types.set(t, (types.get(t) ?? 0) + 1);
+    }, ctx.vaultId, db);
+    await scanHeads(ids, "tags", (_id, head) => {
+      if (isHiddenHead(head)) return;
+      for (const t of frontmatterTags(head)) {
+        const key = t.toLowerCase();
+        const seen = tags.get(key);
+        if (seen) seen.n += 1;
+        else tags.set(key, { tag: t, n: 1 });
+      }
+    }, ctx.vaultId, db);
+  }
   const teams = new Map<string, string>();
-  for (const team of (await noteTeams(ctx.orgId, ids, db)).values()) teams.set(team.id, team.name);
-  const { rows: owners } = await db.query<{ id: string; name: string }>(
-    `SELECT u.id, u.name FROM "user" u
-      WHERE u.id IN (SELECT DISTINCT created_by FROM notes WHERE id = ANY($1::text[]) AND created_by IS NOT NULL)
-      ORDER BY lower(u.name), u.id LIMIT $2`,
-    [ids, FILTER_OPTION_OWNERS_MAX],
-  );
+  let owners: Array<{ id: string; name: string }> = [];
+  if (nameIds.length > 0) {
+    for (const team of (await noteTeams(ctx.orgId, nameIds, db)).values()) teams.set(team.id, team.name);
+    ({ rows: owners } = await db.query<{ id: string; name: string }>(
+      `SELECT u.id, u.name FROM "user" u
+        WHERE u.id IN (SELECT DISTINCT created_by FROM notes WHERE id = ANY($1::text[]) AND created_by IS NOT NULL)
+        ORDER BY lower(u.name), u.id LIMIT $2`,
+      [nameIds, FILTER_OPTION_OWNERS_MAX],
+    ));
+  }
   const byCount = <T>(m: Map<string, T>, n: (v: T) => number, name: (k: string, v: T) => string, max: number) =>
     [...m]
       .sort((a, b) => n(b[1]) - n(a[1]) || (a[0] < b[0] ? -1 : 1))

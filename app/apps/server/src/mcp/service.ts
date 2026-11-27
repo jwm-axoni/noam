@@ -799,18 +799,23 @@ export async function listNotes(
     // reads each page as the web's list does (so no index pages either).
     // Which pages meet a rule is read from their text, so a filtered list is a
     // query, not a listing: like search it leaves out what an AI read is not
-    // served as it is, and managed pages in the answer taint the run.
+    // served as it is, and managed pages in the answer taint the run. So do
+    // managed pages a type or tag rule was true of and an "is not" left OUT:
+    // their absence says what their frontmatter holds.
     const hidden = await hiddenNotesAmong(listed.map((n) => n.docId), vaultId);
     for (const id of await hiddenStaleDocs(ctx.auth.organizationId, vaultId)) hidden.add(id);
+    const textHits = new Set<string>();
     const keep = new Set(
       await applyFilterRules(
         { vaultId, orgId: ctx.auth.organizationId, userId: ctx.auth.userId },
         listed.map((n) => n.docId).filter((id) => !hidden.has(id)),
         filter.rules,
+        pool,
+        textHits,
       ),
     );
     listed = listed.filter((n) => keep.has(n.docId));
-    await mcpRecordReturned(ctx.auth, listed.map((n) => n.docId), "list_notes");
+    await mcpRecordReturned(ctx.auth, [...new Set([...listed.map((n) => n.docId), ...textHits])], "list_notes");
   }
   // Managed titles and paths went out: that taints a service token's run
   // (`mcpRecordListed`; listings taint service tokens only).

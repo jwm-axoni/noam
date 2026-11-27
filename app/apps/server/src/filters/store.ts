@@ -71,6 +71,7 @@ function nameTaken(err: unknown): never {
 
 export async function createFilter(vaultId: string, userId: string, name: string, rules: FilterRule[]): Promise<SavedFilter> {
   const client = await pool.connect();
+  let row: Row | undefined;
   try {
     await client.query("BEGIN");
     // One create per person at a time: the count below must see every filter
@@ -84,17 +85,17 @@ export async function createFilter(vaultId: string, userId: string, name: string
       [randomUUID(), vaultId, userId, name, JSON.stringify(rules), MAX_FILTERS_PER_PERSON],
     );
     await client.query("COMMIT");
-    if (!rows[0]) {
-      throw new FilterValidationError("too_many_filters", `You can save ${MAX_FILTERS_PER_PERSON} filters at most. Delete one first.`);
-    }
-    return view(rows[0]);
+    row = rows[0];
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
-    if (err instanceof FilterValidationError) throw err;
     return nameTaken(err);
   } finally {
     client.release();
   }
+  if (!row) {
+    throw new FilterValidationError("too_many_filters", `You can save ${MAX_FILTERS_PER_PERSON} filters at most. Delete one first.`);
+  }
+  return view(row);
 }
 
 export async function updateFilter(

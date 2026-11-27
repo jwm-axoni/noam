@@ -1021,9 +1021,12 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   name and rules are the person's words about everything they read, so an agent scoped to folders or notes is
   refused (`forbidden`; to `list_notes` its `filterId` is an unknown filter), and saving or deleting also needs
   the token's vault-wide `edit`. A service identity and the Ask are refused (no person, no filters). Options are
-  computed over the TOKEN's readable set minus `hiddenStaleDocs` and managed pages (their frontmatter is managed
-  content), and `list_notes` with a filter is a query, not a listing: it drops `hiddenStaleDocs` and records what
-  it returns with `mcpRecordReturned`, so managed pages in it taint the run as a search does. A rule's `label`
+  computed over the TOKEN's readable set: types and tags minus `hiddenStaleDocs` and managed pages (their
+  frontmatter is managed content), teams and owners off every page it reads (which team a page belongs to is not
+  its text, so a team whose pages are all managed can still be named). `list_notes` with a filter is a query, not
+  a listing: it drops `hiddenStaleDocs` and records with `mcpRecordReturned` what it returns plus every page a
+  type or tag rule was true of (`applyFilterRules` `textHits`: an "is not" says as much by leaving a page out), so
+  managed pages among them taint the run as a search does. A rule's `label`
   (HTTP and MCP) is read off the pages the caller reads NOW (`ruleLabels`): a team is named only while one of them
   still belongs to it, a person only while they made one (or are the caller), so a stored rule never keeps naming
   a team or person its owner lost sight of. A filter id that could not be one (a NUL, over 64 characters) is 404

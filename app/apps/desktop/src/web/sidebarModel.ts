@@ -177,6 +177,24 @@ export function listQuery(s: ListSelection): { type?: string; teamGroupId?: stri
   return s.kind === "type" ? { type: s.value } : s.kind === "team" ? { teamGroupId: s.groupId } : {};
 }
 
+/**
+ * What is written to localStorage for a remembered selection. A saved filter is one person's own, so it
+ * is remembered with whose it is; every other list is the same for whoever signs in on this browser.
+ */
+export function rememberedSelection(list: ListSelection, userId: string): unknown {
+  return list.kind === "filter" ? { ...list, by: userId } : list;
+}
+
+/**
+ * A remembered selection read back for the person signed in now. A filter remembered by another account
+ * on this browser (or with nobody's name on it) is All notes, so its name is never shown to someone else.
+ */
+export function restoreSelection(raw: unknown, userId: string): ListSelection | null {
+  const list = parseSelection(raw);
+  if (list?.kind !== "filter") return list;
+  return (raw as { by?: unknown }).by === userId ? list : { kind: "all" };
+}
+
 /** A remembered selection, read back defensively (it lives in localStorage). */
 export function parseSelection(raw: unknown): ListSelection | null {
   if (!raw || typeof raw !== "object") return null;

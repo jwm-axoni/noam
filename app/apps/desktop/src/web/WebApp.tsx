@@ -95,7 +95,7 @@ import {
   spaceScope,
   type Space,
 } from "./spacesModel";
-import { DRAWN_SECTIONS, parseSelection, type ListSelection } from "./sidebarModel";
+import { DRAWN_SECTIONS, rememberedSelection, restoreSelection, type ListSelection } from "./sidebarModel";
 import type { NoteListIcon, SavedFilter, SidebarPrefs } from "../lib/sidebarTypes";
 import { ShareButton, SharePopover, useNoteSharing } from "./SharePopover";
 import { isStarred, planStar, starredRows } from "./shareModel";
@@ -482,12 +482,12 @@ function WebWorkspace({
     if (!openVaultId) return;
     let stored: ListSelection | null = null;
     try {
-      stored = parseSelection(JSON.parse(localStorage.getItem(`noam.web.list.${openVaultId}`) ?? "null"));
+      stored = restoreSelection(JSON.parse(localStorage.getItem(`noam.web.list.${openVaultId}`) ?? "null"), userId);
     } catch {
       stored = null;
     }
     setListSel({ vaultId: openVaultId, list: stored });
-  }, [openVaultId]);
+  }, [openVaultId, userId]);
   const rawList = listSel && listSel.vaultId === openVaultId ? listSel.list : null;
   // On a phone the list and the page share one screen: the list is in front
   // right after it is chosen, and steps behind once anything else opens.
@@ -506,7 +506,7 @@ function WebWorkspace({
     setListSel({ vaultId: openVaultId, list: next });
     setListUp(next !== null);
     try {
-      if (next) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(next));
+      if (next) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(rememberedSelection(next, userId)));
       else localStorage.removeItem(`noam.web.list.${openVaultId}`);
     } catch {
       /* private window: the choice lasts this visit */
@@ -602,7 +602,7 @@ function WebWorkspace({
     // Not chooseList: this is a restore, not a pick, so a Table/Board view must not open wide over the page.
     setListSel({ vaultId: openVaultId, list: upgrade.list });
     try {
-      if (upgrade.list) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(upgrade.list));
+      if (upgrade.list) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(rememberedSelection(upgrade.list, userId)));
       else localStorage.removeItem(`noam.web.list.${openVaultId}`);
     } catch {
       /* private window: the choice lasts this visit */
@@ -626,11 +626,11 @@ function WebWorkspace({
     if (!next) return;
     setListSel({ vaultId: openVaultId, list: next });
     try {
-      localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(next));
+      localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(rememberedSelection(next, userId)));
     } catch {
       /* private window: the choice lasts this visit */
     }
-  }, [openVaultId, savedFilters.filters, rawList, openFilter]);
+  }, [openVaultId, userId, savedFilters.filters, rawList, openFilter]);
   const reviewFeed =
     currentSpace && open && review.feed.status === "ready" ? scopeFeed(review.feed, currentSpace, open.vault.id) : review.feed;
   const spaceReviewCount = reviewFeed.status === "ready" ? reviewFeed.counts.total : null;

@@ -14,7 +14,7 @@ import {
   wireRules,
   withField,
 } from "../filtersModel";
-import { isCollapsed, listKey, listQuery, listTitle, parseSelection } from "../sidebarModel";
+import { isCollapsed, listKey, listQuery, listTitle, parseSelection, rememberedSelection, restoreSelection } from "../sidebarModel";
 import { listInSpace, scopedListQuery, type Space } from "../spacesModel";
 
 const options: FilterOptions = {
@@ -147,6 +147,16 @@ describe("a filter in the View menu and the sidebar", () => {
     expect(listQuery(list)).toEqual({ filterId: "f1" });
     expect(parseSelection(JSON.parse(JSON.stringify(list)))).toEqual(list);
     expect(parseSelection({ kind: "filter", id: "", name: "x" })).toBeNull();
+    // Remembered with whose it is: another account on this browser never sees its name.
+    const kept = JSON.parse(JSON.stringify(rememberedSelection(list, "u-priya")));
+    expect(kept).toEqual({ ...list, by: "u-priya" });
+    expect(restoreSelection(kept, "u-priya")).toEqual(list);
+    expect(restoreSelection(kept, "u-omar")).toEqual({ kind: "all" });
+    expect(restoreSelection(list, "u-priya")).toEqual({ kind: "all" });
+    // Every other list is the same for whoever signs in.
+    expect(rememberedSelection({ kind: "type", value: "Policy" }, "u-priya")).toEqual({ kind: "type", value: "Policy" });
+    expect(restoreSelection({ kind: "type", value: "Policy" }, "u-omar")).toEqual({ kind: "type", value: "Policy" });
+    expect(restoreSelection(null, "u-omar")).toBeNull();
     const team = { kind: "team", key: "team:g1", name: "HR", groupId: "g1", roots: [] } as unknown as Space;
     expect(scopedListQuery(team, list)).toEqual({ filterId: "f1", teamGroupId: "g1" });
     expect(listInSpace(team, list)).toEqual(list);

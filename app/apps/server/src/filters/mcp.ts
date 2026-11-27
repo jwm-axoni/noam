@@ -1,3 +1,4 @@
+import { pool } from "../db/pool.js";
 import { managedDocsInVault } from "../egress/policy.js";
 import { hiddenStaleDocs } from "../governance/ai.js";
 import { McpToolError, type McpContext } from "../mcp/service.js";
@@ -33,12 +34,15 @@ import { createFilter, deleteFilter, listFilters, readFilter, updateFilter, type
  * token to be allowed to change things at all (vault-wide `edit`). A service
  * identity has no person behind it and gets nothing; neither does the web Ask.
  *
- * What a rule may name is decided for the TOKEN: the types, tags, teams and
- * owners in `options` are read off the pages this token can read
- * (`mcpReadableDocsInVault`), minus the ones an AI read would not be served
- * as they are (`hiddenStaleDocs`) and minus managed pages, whose frontmatter
- * is managed content: a listing must not hand it out untainted. A stored
- * rule's team or person is named only while those same pages show the name.
+ * What a rule may name is decided for the TOKEN, off the pages this token can
+ * read (`mcpReadableDocsInVault`). Types and tags are a page's own text, so
+ * they leave out the pages an AI read would not be served as they are
+ * (`hiddenStaleDocs`) and managed pages, whose frontmatter is managed content:
+ * a listing must not hand it out untainted. Teams and owners are not a page's
+ * text (which team a page belongs to, who made it), so they are read off every
+ * page the token reads, and a team whose pages are all managed can still be
+ * named, saved and shown by name. A stored rule's team or person is named only
+ * while those pages show the name.
  */
 
 async function person(ctx: McpContext, vaultId: string): Promise<void> {
@@ -66,14 +70,19 @@ async function mayChange(ctx: McpContext): Promise<void> {
   }
 }
 
-/** The pages a token's filter options and names are read off. */
-async function optionPages(ctx: McpContext, f: FilterContext): Promise<string[]> {
+/**
+ * The pages a token's filter options are read off: `names` for teams and
+ * owners (everything it reads, minus hidden kinds), `text` for types and tags
+ * (also minus hidden-stale and managed pages).
+ */
+async function optionPages(ctx: McpContext, f: FilterContext): Promise<{ names: string[]; text: string[] }> {
   const ids = new Set(await mcpReadableDocsInVault(ctx.auth, f.vaultId));
-  if (ids.size === 0) return [];
+  if (ids.size === 0) return { names: [], text: [] };
   for (const id of await hiddenNotesAmong([...ids], f.vaultId)) ids.delete(id);
+  const names = [...ids];
   for (const id of await hiddenStaleDocs(f.orgId, f.vaultId)) ids.delete(id);
   for (const id of (await managedDocsInVault(f.vaultId)).keys()) ids.delete(id);
-  return [...ids];
+  return { names, text: [...ids] };
 }
 
 async function shown(f: FilterContext, filters: SavedFilter[], pages: readonly string[]) {
@@ -92,9 +101,9 @@ function toolError(err: unknown): never {
 export async function listFiltersTool(ctx: McpContext, vaultId: string) {
   const f = await filterContext(ctx, vaultId);
   const pages = await optionPages(ctx, f);
-  const options = await filterOptions(f, pages);
+  const options = await filterOptions(f, pages.text, pool, pages.names);
   return {
-    filters: await shown(f, await listFilters(f.vaultId, f.userId), pages),
+    filters: await shown(f, await listFilters(f.vaultId, f.userId), pages.names),
     // What a rule can be about, for save_filter.
     options: {
       type: options.types,
@@ -134,7 +143,7 @@ export async function saveFilterTool(
   const f = await filterContext(ctx, vaultId);
   await mayChange(ctx);
   const pages = await optionPages(ctx, f);
-  const options = await filterOptions(f, pages);
+  const options = await filterOptions(f, pages.text, pool, pages.names);
   const stored = args.filterId ? await readFilter(f.vaultId, f.userId, args.filterId) : null;
   if (args.filterId && !stored) throw new McpToolError(`Unknown filter: ${args.filterId}`, { code: "not_found" });
   let saved: SavedFilter | null;
@@ -149,7 +158,7 @@ export async function saveFilterTool(
     toolError(err);
   }
   if (!saved) throw new McpToolError(`Unknown filter: ${args.filterId}`, { code: "not_found" });
-  return (await shown(f, [saved], pages))[0];
+  return (await shown(f, [saved], pages.names))[0];
 }
 
 export async function deleteFilterTool(ctx: McpContext, vaultId: string, filterId: string) {

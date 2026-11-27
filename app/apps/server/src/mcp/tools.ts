@@ -910,7 +910,7 @@ export const TOOLS: McpTool[] = [
   },
   {
     name: "delete_filter",
-    description: "Delete one of this person's saved filters (id from list_filters). No page is changed: a filter is only a saved view. Needs a token that can edit across the whole vault.",
+    description: "Delete one of this person's saved filters (id from list_filters). No page is changed: a filter only chooses which pages a list shows. Needs a token that can edit across the whole vault.",
     inputSchema: {
       type: "object",
       properties: { vaultId: S("Vault id from list_vaults"), filterId: S("Filter id from list_filters") },

@@ -59,7 +59,11 @@ async function listable(ctx: FilterContext): Promise<string[]> {
 async function shown(ctx: FilterContext, filters: SavedFilter[]) {
   const rules = filters.flatMap((f) => f.rules);
   // Names come off the pages the caller reads now, so a team or person they lost sight of reads as gone.
-  const labels = rulesNeedNames(rules) ? await ruleLabels(ctx, rules, await listable(ctx)) : new Map<string, string>();
+  // The readable set as it is: a hidden kind carries no name another page does not, and skipping the
+  // hidden-kinds scan keeps the sidebar's read of the filters cheap.
+  const labels = rulesNeedNames(rules)
+    ? await ruleLabels(ctx, rules, [...(await listReadableDocsInVault(ctx.userId, ctx.vaultId))])
+    : new Map<string, string>();
   return filters.map((f) => ({
     ...f,
     rules: f.rules.map((r) => ({ ...r, label: labels.get(`${r.field}:${r.value}`) ?? null })),

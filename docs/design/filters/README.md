@@ -55,8 +55,10 @@ They work with a person's own token, or an agent token that person made **for th
 filter's name and rules are that person's words about everything they can open, so an agent token limited
 to some folders or pages gets no filters at all, and a read-only token can read them but change none. A
 service identity has no person, so it has no filters. A team or a person is named in a rule only while the
-pages the token reads still show that name, and what an agent is offered to pick from leaves out managed
-pages; asking for the pages of a filter counts as reading them, as a search does.
+pages the token reads still show that name. The types and tags an agent is offered to pick from leave out
+managed pages (teams and people do not: which team a page belongs to is not its text), and asking for the
+pages of a filter counts as reading them, as a search does, including a managed page a "Type is not" or
+"Tag is not" rule left out because it has that type or tag.
 
 Every decision is in the pure, tested `app/apps/desktop/src/web/filtersModel.ts` (the rule rows, what each
 select offers, the name check, the match line, the rule's words); `Filters.tsx` holds the window. On the
@@ -131,6 +133,8 @@ filters](built-member-1280.png).
   the plain "+".
 - The demo sidebar also shows Agents and Sources groups (the demo owner is an admin and the seed has both).
 - At 390 px the built window opens over Home, since the sidebar sheet it was opened from closes.
+- In the New filter side by sides the All notes list behind the window shows its count alone ("6,080") in
+  the narrow column, as the list header does since #143; the drawing shows the longer line.
 
 **Known gaps**
 

@@ -608,10 +608,11 @@ describe("saved filters", () => {
       const { token } = await createMcpToken({ userId: f.alice.userId, organizationId: f.org }, "alice");
       const list = await call(token, "list_filters", { vaultId: f.vault });
       expect(list.isError, list.text).toBe(false);
-      // Only the Eng pages' frontmatter: no Policy, no hr or Benefits tag, no People team.
+      // Only the Eng pages' frontmatter: no Policy, no hr or Benefits tag. Which team a page
+      // belongs to is not its text, so the team whose pages are all managed is still offered.
       expect(list.data.options.type).toEqual(["Doc", "Meeting"]);
       expect(list.data.options.tag).toEqual(["weekly"]);
-      expect(list.data.options.team).toEqual(["Engineers"]);
+      expect(list.data.options.team).toEqual(["Engineers", "People"]);
       const taints = async () => (await pool.query("SELECT count(*)::int AS n FROM egress_taint")).rows[0].n as number;
       expect(await taints()).toBe(0);
       const saved = await call(token, "save_filter", { vaultId: f.vault, name: "Policies", rules: [{ field: "type", value: "Policy" }] });
@@ -623,6 +624,26 @@ describe("saved filters", () => {
       const notes = await call(token, "list_notes", { vaultId: f.vault, filterId: saved.data.filterId });
       expect(notes.isError, notes.text).toBe(false);
       expect(JSON.stringify(notes.data)).toContain("HR/Leave.md");
+      expect(await taints()).toBeGreaterThan(0);
+    });
+
+    it("names a team whose pages are all managed, and counts a managed page an 'is not' rule leaves out as read", async () => {
+      await pool.query("INSERT INTO managed_folders (folder_id, org_id) VALUES ($1, $2)", [f.folders.hr, f.org]);
+      const { token } = await createMcpToken({ userId: f.alice.userId, organizationId: f.org }, "alice");
+      const taints = async () => (await pool.query("SELECT count(*)::int AS n FROM egress_taint")).rows[0].n as number;
+      // Saved by name, and shown by name afterwards.
+      const team = await call(token, "save_filter", { vaultId: f.vault, name: "People pages", rules: [{ field: "team", value: "People" }] });
+      expect(team.isError, team.text).toBe(false);
+      expect(team.data.summary).toContain("People");
+      const listed = await call(token, "list_filters", { vaultId: f.vault });
+      expect(listed.data.filters[0].summary).toContain("People");
+      expect(await taints()).toBe(0);
+      // "Type is not Policy" returns no managed page, yet it says which managed pages ARE policies.
+      const not = await call(token, "save_filter", { vaultId: f.vault, name: "Not policies", rules: [{ field: "type", op: "is_not", value: "Policy" }] });
+      expect(not.isError, not.text).toBe(false);
+      const notes = await call(token, "list_notes", { vaultId: f.vault, filterId: not.data.filterId });
+      expect(notes.isError, notes.text).toBe(false);
+      expect(JSON.stringify(notes.data)).not.toContain("HR/Leave.md");
       expect(await taints()).toBeGreaterThan(0);
     });
   });
