@@ -1,6 +1,7 @@
-import type { FactorySummary, NoteListItem, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "../lib/sidebarTypes";
+import type { FactorySummary, NoteListItem, PageType, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "../lib/sidebarTypes";
 import type { Participant } from "../lib/presence/participants";
 import { typeRowIcon } from "./iconModel";
+import { withEmptyTypes } from "./typesModel";
 
 // Every decision the sectioned sidebar (picked option A, three columns) and
 // its middle note list make, kept pure. Sections are what a person SEES:
@@ -76,10 +77,16 @@ export function typeLabel(value: string): string {
   return `${cap}s`;
 }
 
-export function typeRows(types: readonly TypeCount[]) {
-  return types
-    .filter((t) => t.value.trim() !== "" && t.count > 0)
-    .map((t) => ({ value: t.value, label: typeLabel(t.value), count: t.count, icon: typeRowIcon(t.value) }));
+/**
+ * The Types group's rows: every type a page has, then (with `defs`) the types
+ * the workspace set up that no page has yet, so a new type shows before its
+ * first page.
+ */
+export function typeRows(types: readonly TypeCount[], defs: readonly PageType[] | null = null) {
+  return withEmptyTypes(
+    types.filter((t) => t.value.trim() !== "" && t.count > 0),
+    defs,
+  ).map((t) => ({ value: t.value, label: typeLabel(t.value), count: t.count, icon: typeRowIcon(t.value) }));
 }
 
 export function teamRows(teams: readonly TeamRow[]) {

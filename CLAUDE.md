@@ -750,6 +750,25 @@ menu lists the filters after Types, with "New filter". Below 700 px a rule's val
 fields are 16 px. Agents: `list_filters` / `save_filter` / `delete_filter` and `list_notes` `filterId`. Every
 decision is in the pure `filtersModel.ts`. Browser proof: `scripts/web-e2e-filters.mjs` (demo seed, whose
 showcase saves three filters for the owner).
+**Page types** (picked option B "A type is its set of properties", mockup + parity list in
+`docs/design/types/`, `Types.tsx`): a type the workspace set up has a name and up to 20 properties, each with
+what it holds (text, number, date, checkbox, tags, people, pages) and whether it is required. A page that
+says `type:` is that type; a page that says none and has a value for every required property counts as it,
+without its text changing (the server's rule, see **Page types** under Server). `usePageTypes` reads
+`GET …/page-types` once per workspace (`canEdit` = owner or admin). The sidebar's Types head gets a "+" for
+owners and admins ("New type" in the slim bar's menu too), and in the company space the group also lists the
+set-up types no page has yet (`typesModel.ts withEmptyTypes`). On a type's list the header gains nothing: the
+View menu starts with a **Type** part, one line ("Filed by **date, participants**") and, for owners and
+admins, "Edit type…". Both open the window (`TypeDialog`, the filter window's frame): the type's name (typed
+only for a new one; a type is not renamed), the line that says when a page becomes one, PROPERTIES rows (name,
+what it holds, required/optional, ×), "+ Add property", two dashed lines with the server's counts
+(`POST …/page-types/preview`, 250 ms after the draft stops changing: pages it would file, and pages with only
+some of the required properties), Cancel / Save, and for a set-up type a quiet Delete behind a confirm (no
+page is changed). A new type opens as its list; "+" on a type's list seeds the page with `type:` and the
+type's properties as empty keys (`typeSeedKeys`, `viewsModel.ts seedFrontmatter`). A save or delete re-reads
+the type counts and every list. Agents: `list_types` / `save_type` / `delete_type`. Every decision is in the
+pure `typesModel.ts`. Browser proof: `scripts/web-e2e-types.mjs` (demo seed, whose showcase sets up Meeting
+and three pages that say no type).
 **Table and board views are parked** (they were a List · Table · Board switch in this header, picked option A
 in `docs/design/table-board/`; the owner then moved them to a database page type, not built yet).
 `PropertyViewsPanel.tsx` is that column, moved verbatim and mounted nowhere, with `ListViews.tsx` and the pure
@@ -1048,6 +1067,40 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `filter_not_found`, and half a surrogate pair in a name or value is 400. `createFilter` counts under a
   per-(vault, user) advisory lock in its own transaction, so concurrent saves cannot pass the cap. Known gap: a page with no indexed live
   revision counts as a draft for a status rule without peeking its CRDT. Proofs: `tests/saved-filters.test.ts`.
+  **Page types** (migration 053; `pagetypes/`, `http/routes/page-types.ts`; the web's type window is its UI).
+  `page_types` holds a workspace's set-up types per vault, keyed by the name trimmed and lowercased: a name
+  (≤ 40), ≤ 20 `properties` `{ key, kind, required }` (kinds `text | number | date | checkbox | tags | people |
+  pages`; a key is a frontmatter key as pages write it, never `type` or `noam_*`), ≤ 100 types per vault. A type
+  is never renamed (a PUT whose name's key differs from `:key` is 400 `key_mismatch`); the same name in another
+  case replaces it in place. **Typing is derived, never written** (`match.ts effectiveTypes`, pure): a page that
+  says `type:` is those types (a value naming a set-up type reads as that type's own name whatever its case, so
+  `meeting` and "Meeting" are one row; any other value is kept as written); a page that says none and has a
+  value for EVERY required property of a set-up type counts as that type, the one asking for the most
+  properties winning and a tie filing it under neither; a type with no required property claims nothing; keys
+  match exactly and an empty value is no value. No page's text, approval or revision changes. Every LIST reader of a
+  page's type goes through it (`store.ts typeReader` → `typesOf` / `is`): `/types`, `notes-list` (`type=` and the
+  row's `type`), a saved filter's Type rule and options, the governance sweep's type rules
+  (`verification.ts noteTypesForSweep`, per vault), the knowledge base tree's row face and the team home's Projects and Meetings; `scanHeads` takes
+  any-of needles (`typeNeedles`: `type` and each type's first required key) so the prefilter stays cheap. A type
+  groups and lists pages, never grants: nothing under `src/permissions/` reads the table. Routes (session; a
+  `gate` answers 401 / 404 / 403 before the 8 KB body limit's 413 `body_too_large`): `GET
+  /api/vaults/:vaultId/page-types` (any member; `{ types, canEdit }`), and for owners/admins only (403
+  `not_admin`) `POST …/page-types/preview { name, properties }` → `{ filed, partial }` over the CALLER's readable
+  pages (`filed`: pages the draft would file once saved; `partial`: pages with only some of its required
+  properties, or that another type claims as well), `PUT …/page-types/:key`, `DELETE …/page-types/:key` (404
+  `type_not_found`); a save or delete re-sweeps the org, since review rules go by type. Refusals are 400 with a
+  `code`: `invalid_name`, `invalid_characters`, `invalid_properties`, `too_many_properties`, `invalid_property`,
+  `reserved_property`, `duplicate_property` (case-insensitive), `invalid_kind`, `too_many_types`, `key_mismatch`.
+  MCP (`pagetypes/mcp.ts`): `list_types` (any credential of the workspace; definitions and what files a page,
+  no counts), `save_type`, `delete_type` (a person's own token/OAuth with the owner/admin role, or an agent
+  token one minted, AND vault-wide `edit` scope; a service identity and the Ask are refused). `save_type` also runs `mcpWriteCheck` at the root, so a run tainted by a
+  managed read cannot put that text in a type's name or property names (`managed_taint`); `delete_type` carries no words and is not gated. Known gaps: the
+  open page's heading icon on the web and the desktop app still read only the page's own `type`; a property's
+  kind is not used by the Properties panel yet; MCP `search_notes` / `query_knowledge` property filters, the Ask
+  and an Automation's source selector still read the raw frontmatter `type` (a filed page is found there through a
+  saved filter, `list_notes` `filterId`); "has a value" is `frontmatterEntries`' reading, so an unquoted
+  `[[link]]` or a block scalar does not count; with a setup deleted a value keeps its case again, so a filter saved
+  as "Type is Meeting" misses pages that write `meeting` (the window that deleted it moves its open list to the pages' spelling; another tab's remembered list does not). Proofs: `tests/page-types.test.ts`.
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
   `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts
@@ -1269,7 +1322,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (43; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (46; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1936,7 +1989,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

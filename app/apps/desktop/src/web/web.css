@@ -14061,4 +14061,184 @@ form.web-kbhome-card.is-add {
   height: calc(100% + var(--titlebar-inset));
   margin-top: calc(-1 * var(--titlebar-inset));
   padding-top: var(--titlebar-inset);
+
+/* ---- Page types (picked option B "A type is its set of properties",
+   docs/design/types/). The window borrows the filter window's frame. ---- */
+.web-move.web-type-dlg {
+  width: min(600px, 100%);
+}
+.web-type-dlg .web-type-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-size: 20px;
+}
+.web-type-title .web-page-icon svg {
+  width: 20px;
+  height: 20px;
+}
+.web-type-dlg .web-filter-name .web-page-icon svg {
+  width: 16px;
+  height: 16px;
+}
+.web-type-intro {
+  margin: 8px 0 0;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.web-type-intro code {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  /* A 40-character name still fits a phone's window. */
+  overflow-wrap: anywhere;
+}
+.web-type-h {
+  margin: 18px 0 8px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.web-type-props {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.web-type-prop {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 42px;
+  padding: 0 6px 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--bg-surface);
+}
+.web-type-prop:focus-within {
+  border-color: var(--accent);
+}
+.web-type-prop > svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--text-secondary);
+}
+.web-type-prop-name {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  margin-left: 2px;
+  border: 0;
+  outline: none;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.web-type-prop-name::placeholder {
+  color: var(--text-tertiary);
+}
+.web-type-prop select.web-type-prop-kind {
+  flex: none;
+  width: auto;
+  height: 28px;
+  padding-left: 8px;
+  border: 0;
+  border-radius: 6px;
+  background-color: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.web-type-prop select.web-type-prop-kind:hover {
+  background-color: var(--bg-hover);
+}
+.web-type-prop-req {
+  flex: none;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.web-type-prop-req:hover {
+  background: var(--bg-hover);
+}
+.web-type-prop-req.is-on {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.web-type-prop select.web-type-prop-kind:focus-visible,
+.web-type-prop-req:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -1px;
+}
+.web-type-preview {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.web-type-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  margin: 0;
+  padding: 6px 12px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 13.5px;
+}
+.web-type-line svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-secondary);
+}
+.web-type-line-text {
+  flex: 1;
+  min-width: 0;
+}
+.web-type-line-count {
+  flex: none;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.web-type-line.is-hint {
+  color: var(--text-secondary);
+}
+@media (max-width: 699px) {
+  /* 16 px, so a phone does not zoom the page when a field takes the keyboard. */
+  .web-type-prop-name,
+  .web-type-prop select.web-type-prop-kind {
+    font-size: 16px;
+  }
+  /* The name on its own line; what it holds, required and remove under it. */
+  .web-type-prop {
+    flex-wrap: wrap;
+    padding: 2px 6px 6px 12px;
+  }
+  .web-type-prop-name {
+    flex-basis: calc(100% - 32px);
+  }
+  .web-type-prop select.web-type-prop-kind {
+    margin-left: 17px;
+  }
+  .web-type-prop-req {
+    margin-left: auto;
+  }
 }

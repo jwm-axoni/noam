@@ -12,6 +12,7 @@ import { resetDb } from "./helpers/db.js";
 import { testAppDeps } from "./helpers/app.js";
 import { authHeaders, signUp, type TestUser } from "./helpers/auth.js";
 import { sealVault, seedAgentParticipant, seedFolder, seedGroupShare, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+import { saveTypeDef } from "../src/pagetypes/store.js";
 
 /**
  * Team spaces from the company directory (migration 048): managers arrive
@@ -351,6 +352,24 @@ describe("GET /vaults/:vaultId/team-spaces/:groupId/home", () => {
     expect(h.sections.meetings.items[0]).toMatchObject({ date: "2026-11-24", people: 3 });
     expect(h.sections.working.items.map((i: any) => i.relPath)).toEqual(["Deal desk/Exception log.md"]);
     expect(h.sections.changed).toBeUndefined();
+  });
+
+  it("a page its properties file under a set-up type is in the team home's Meetings", async () => {
+    const o = await setup("h1b", { sealed: false });
+    const { jordan } = o.users;
+    await saveTypeDef(o.vault, o.owner.userId, "Meeting", [
+      { key: "date", kind: "date", required: true },
+      { key: "attendees", kind: "people", required: true },
+    ]);
+    await note(o, "Deal desk", "Pipeline sync", "---\ndate: 2026-11-25\nattendees: [Dana, Jordan]\n---\nNotes", jordan);
+    await note(o, "Deal desk", "Loose notes", "---\ndate: 2026-11-25\n---\nNotes", jordan);
+
+    const res = await call(jordan, "GET", `/api/vaults/${o.vault}/team-spaces/${o.groups["Deal desk"]}/home`);
+    expect(res.status).toBe(200);
+    const h = await json(res);
+    expect(h.sections.meetings.items.map((i: any) => i.relPath)).toEqual(["Deal desk/Pipeline sync.md"]);
+    expect(h.sections.meetings.items[0]).toMatchObject({ date: "2026-11-25", people: 2 });
+    expect(h.sections.working.items.map((i: any) => i.relPath)).toEqual(["Deal desk/Loose notes.md"]);
   });
 
   it("an approved page outside a knowledge base is a working page, and a published-only reader sees only verified pages", async () => {

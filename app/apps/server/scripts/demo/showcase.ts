@@ -36,6 +36,7 @@ import { contextAround, findQuote } from "../../src/comments/store.js";
 import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
 import { ensureFeatureDefaults } from "../../src/features/store.js";
 import { createFilter } from "../../src/filters/store.js";
+import { saveTypeDef } from "../../src/pagetypes/store.js";
 import { noteTeams } from "../../src/groups/note-teams.js";
 import { seedGroup, seedGroupMember, seedGroupShare } from "../../tests/helpers/seed.js";
 import { mintScimToken } from "../../src/scim/tokens.js";
@@ -65,6 +66,7 @@ function daysAgoDate(n: number): string {
 
 interface Planned {
   path: string;
+  /** The page's `type`; "" writes none (a page a type files by its properties). */
   type: string;
   /** Index into the team for the author (and frontmatter `owner`). */
   author: number;
@@ -454,6 +456,32 @@ const PLAN: Planned[] = [
     editedDaysAgo: 1,
     cover: { preset: "sunrise" },
   },
+  // Pages that say no type. The Meeting type asks for a date and participants, so the
+  // first two are filed as meetings without anyone setting it; the third has only a date.
+  {
+    path: "Meetings/2026-11-25 Hiring sync.md",
+    type: "",
+    author: 2,
+    props: { date: daysAgoDate(2), participants: "[Priya, Marcus, Diego]" },
+    body: "Two offers out. The engineering role reopens next week.\n",
+    editedDaysAgo: 2,
+  },
+  {
+    path: "Meetings/2026-11-26 Vendor call.md",
+    type: "",
+    author: 1,
+    props: { date: daysAgoDate(1), participants: "[Marcus, Amara]" },
+    body: "Renewal terms agreed in principle. Legal reviews the data addendum.\n",
+    editedDaysAgo: 1,
+  },
+  {
+    path: "Meetings/Offsite notes.md",
+    type: "",
+    author: 4,
+    props: { date: daysAgoDate(6) },
+    body: "Loose notes from the offsite. Needs a tidy-up.\n",
+    editedDaysAgo: 6,
+  },
   // People
   { path: "People/Priya Nair.md", type: "person", author: 2, body: "Head of People. Owns HR policies and onboarding.\n", editedDaysAgo: 30 },
   { path: "People/Marcus Reed.md", type: "person", author: 1, body: "Legal and compliance lead.\n", editedDaysAgo: 30 },
@@ -507,7 +535,7 @@ function frontmatter(
   cover?: { value: string; y?: number },
   look?: { tags?: string[]; icon?: string; color?: string },
 ): string {
-  const lines = [`type: ${type}`, `owner: ${owner}`, ...Object.entries(props).map(([k, v]) => `${k}: ${v}`)];
+  const lines = [...(type ? [`type: ${type}`] : []), `owner: ${owner}`, ...Object.entries(props).map(([k, v]) => `${k}: ${v}`)];
   if (look?.tags?.length) lines.push(`tags: [${look.tags.join(", ")}]`);
   if (cover || look?.icon) lines.push("noam_presentation_version: 1");
   if (look?.icon) {
@@ -1121,6 +1149,15 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
   await createFilter(vaultId, ownerId, "Meetings this month", [
     { field: "type", op: "is", value: "meeting" },
     { field: "updated", op: "within", value: "30d" },
+  ]);
+
+  // One type set up as its properties (the type window's own example): a page with a
+  // date and participants is a meeting, whether or not it says so.
+  await saveTypeDef(vaultId, ownerId, "Meeting", [
+    { key: "date", kind: "date", required: true },
+    { key: "participants", kind: "people", required: true },
+    { key: "Related to", kind: "pages", required: false },
+    { key: "tags", kind: "tags", required: false },
   ]);
 
   return { docIdByPath };

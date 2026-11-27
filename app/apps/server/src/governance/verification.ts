@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
-import { frontmatterEntries } from "../knowledge/markdown.js";
+import { effectiveTypes, typeNeedles } from "../pagetypes/match.js";
+import { typeDefsOfOrg } from "../pagetypes/store.js";
 import { scanHeads } from "../registry/note-kinds.js";
 import { KB_DEFAULT_RECHECK_DAYS } from "../knowledge/base-defaults.js";
 import { PolicyValidationError } from "./policy.js";
@@ -175,7 +176,8 @@ export async function readTypeRules(orgId: string, db: Queryable = defaultPool):
  * rule for (those outrank the workspace's), else the first value with a
  * workspace type rule; a rule in another knowledge base never counts, so one
  * knowledge base's settings cannot change how a note elsewhere is matched.
- * Only notes whose frontmatter mentions `type` are parsed (`scanHeads`).
+ * Only notes whose frontmatter mentions `type`, or a required property of one of the
+ * workspace's type definitions, are parsed (`scanHeads`).
  * Empty map when the org has no type rules (its own or any knowledge base's).
  */
 export async function noteTypesForSweep(
@@ -227,11 +229,24 @@ export async function noteTypesForSweep(
     );
     for (const r of rows) kbOf.set(r.doc_id, r.folder_id);
   }
+  // A page's types as the lists read them: what it says, else the one type whose required
+  // properties it carries (`pagetypes/match.ts`), by its own vault's definitions.
+  const defsByVault = await typeDefsOfOrg(orgId, db);
+  const vaultOf = new Map<string, string>();
+  const needles = new Set<string>(["type"]);
+  if (defsByVault.size > 0) {
+    for (const defs of defsByVault.values()) for (const n of typeNeedles(defs)) needles.add(n);
+    const { rows } = await db.query<{ id: string; vault_id: string }>(
+      "SELECT id, vault_id FROM notes WHERE id = ANY($1::text[])",
+      [ids],
+    );
+    for (const r of rows) vaultOf.set(r.id, r.vault_id);
+  }
   await scanHeads(
     ids,
-    "type",
+    [...needles],
     (id, head) => {
-      const values = (frontmatterEntries(head).find((e) => e.key === "type")?.values ?? []).map(normalizeType);
+      const values = effectiveTypes(head, defsByVault.get(vaultOf.get(id) ?? "") ?? []).map(normalizeType);
       const own = byKb.get(kbOf.get(id) ?? "");
       const pick = (own && values.find((t) => own.has(t))) ?? values.find((t) => workspace.has(t));
       if (pick) out.set(id, pick);

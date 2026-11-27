@@ -49,6 +49,7 @@ import {
 } from "../portal/mcp.js";
 import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
 import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
+import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -919,6 +920,63 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { destructiveHint: true },
     handler: (ctx, a) => deleteFilterTool(ctx, reqStr(a, "vaultId"), reqStr(a, "filterId")),
+  },
+  // ── page types (src/pagetypes/) ── what each type is made of: its properties, and the required ones that file a page.
+  {
+    name: "list_types",
+    description:
+      "List a vault's page types: each type's name and the properties its pages carry, with the required ones marked. A page is of a type when its frontmatter says `type: <name>`, or when it says no type and has a value for every required property of a type (`filedWhen` says which; when a page fits several, the type asking for the most properties wins, and a tie files it under none). Use this before create_note to give a new page its type and the properties that type asks for, so it files itself. A type pages use that nobody has set up is not listed here.",
+    inputSchema: {
+      type: "object",
+      properties: { vaultId: S("Vault id from list_vaults") },
+      required: ["vaultId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listTypesTool(ctx, reqStr(a, "vaultId")),
+  },
+  {
+    name: "save_type",
+    description:
+      "Create a page type or replace its properties (the type named `name`, in any case; properties are replaced as a whole). Each property is { key, kind, required }: key is the frontmatter key a page writes; kind is text, number, date, checkbox, tags, people or pages; required marks the properties that make a page this type without it saying so. No page is changed. Owner or admin only (their own token, or an agent token one of them made), and the token must be able to edit across the whole vault.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        vaultId: S("Vault id from list_vaults"),
+        name: S("The type's name, 40 characters at most, e.g. \"Meeting\""),
+        properties: {
+          type: "array",
+          maxItems: 20,
+          items: {
+            type: "object",
+            properties: {
+              key: S("The frontmatter key, e.g. \"date\""),
+              kind: { type: "string", enum: ["text", "number", "date", "checkbox", "tags", "people", "pages"] },
+              required: { type: "boolean" },
+            },
+            required: ["key", "kind"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["vaultId", "name", "properties"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => saveTypeTool(ctx, reqStr(a, "vaultId"), { name: reqStr(a, "name"), properties: a.properties }),
+  },
+  {
+    name: "delete_type",
+    description:
+      "Forget a page type's properties (the type named `name`). No page is changed: pages that say `type: <name>` keep saying it, and pages that were filed only by their properties stop counting as that type. Owner or admin only, with a token that can edit across the whole vault.",
+    inputSchema: {
+      type: "object",
+      properties: { vaultId: S("Vault id from list_vaults"), name: S("The type's name from list_types") },
+      required: ["vaultId", "name"],
+      additionalProperties: false,
+    },
+    annotations: { destructiveHint: true },
+    handler: (ctx, a) => deleteTypeTool(ctx, reqStr(a, "vaultId"), reqStr(a, "name")),
   },
   // ── the company Home page (src/portal/) ── what everyone sees first: Featured pages and News.
   {

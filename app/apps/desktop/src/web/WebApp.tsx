@@ -97,7 +97,7 @@ import {
   type Space,
 } from "./spacesModel";
 import { DRAWN_SECTIONS, rememberedSelection, restoreSelection, type ListSelection } from "./sidebarModel";
-import type { NoteListIcon, SavedFilter, SidebarPrefs } from "../lib/sidebarTypes";
+import type { NoteListIcon, PageType, SavedFilter, SidebarPrefs } from "../lib/sidebarTypes";
 import { ShareButton, SharePopover, useNoteSharing } from "./SharePopover";
 import { isStarred, planStar, starredRows } from "./shareModel";
 import { isAdminRole } from "./featuresModel";
@@ -120,6 +120,8 @@ import { parseEgressTab } from "./egressModel";
 import { MoveToTeamDialog } from "./MoveToTeam";
 import { ExportDialog } from "./ExportDialog";
 import { FilterDialog, useSavedFilters } from "./Filters";
+import { TypeDialog, usePageTypes } from "./Types";
+import { typeDefOf, typeKeyOf, typeNameProblem, typeSeedKeys, typeSummary } from "./typesModel";
 import { DeletePageDialog, MovePageDialog, RenamePageDialog, RowMenu, type RowTarget } from "./RowMenu";
 import { duplicateError, pageLink, type RowAction } from "./rowMenuModel";
 import { parentFolder } from "./exportModel";
@@ -597,7 +599,35 @@ function WebWorkspace({
   const spaceSettingsFor = openVaultId
     ? spaceSettingsTarget(kbList && kbList.orgId === orgId ? kbList.items : null, currentSpace, openVaultId)
     : null;
-  const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null);
+  // Bumped a moment after a seed is typed, once the server has indexed it: the list the page was made from
+  // (a type's, say) is read again, so the new page shows there with its type.
+  const [seedTick, setSeedTick] = useState(0);
+  // Page types: what the workspace set up (a type is its set of properties). Any member reads them; owners and admins change them.
+  const pageTypes = usePageTypes(api, openVaultId);
+  const [typeDialog, setTypeDialog] = useState<{ type: PageType | null; name: string | null } | null>(null);
+  useEffect(() => setTypeDialog(null), [openVaultId]);
+  // Which pages count as a type follows its setup, so the counts are read again after a save or a delete.
+  const typesKey = (pageTypes.types ?? []).map((t) => `${t.key}:${t.updatedAt ?? ""}:${t.properties.length}`).join("|");
+  const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null, `${typesKey}#${seedTick}`);
+  // A type whose setup was just deleted: the next read of the counts decides where its open list goes.
+  // No page left (pages only filed by their properties stopped counting): All notes. Pages still say it
+  // in another case (`meeting` under a "Meeting" that is gone): the list as those pages spell it.
+  const deletedType = useRef<{ vaultId: string; key: string } | null>(null);
+  useEffect(() => {
+    const gone = deletedType.current;
+    if (!gone) return;
+    // One read decides, whatever it says: a failed read or another workspace's counts drop it.
+    deletedType.current = null;
+    if (scopedTypes === null || gone.vaultId !== openVaultId) return;
+    if (rawList?.kind !== "type" || typeKeyOf(rawList.value) !== gone.key) return;
+    // The spelling already open wins while it still has a page; only then another case of it.
+    const withPages = scopedTypes.filter((t) => t.count > 0 && typeKeyOf(t.value) === gone.key);
+    const left = withPages.find((t) => t.value === rawList.value) ?? withPages[0];
+    if (!left) chooseList({ kind: "all" });
+    else if (left.value !== rawList.value) chooseList({ kind: "type", value: left.value });
+    // Only a fresh read of the counts decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedTypes]);
   // A team space from the tree opens to its linked home.
   const teamHomeGroup = currentSpace?.kind === "team" && currentSpace.relation ? (currentSpace.groupId ?? null) : null;
   // Re-read each time Home is shown again, so a page made or edited meanwhile is on it.
@@ -680,7 +710,11 @@ function WebWorkspace({
       const h = editHandle.current;
       if (!h || h.docId !== seed.docId || !h.editable()) return;
       pendingSeed.current = null;
-      if (h.text() === "") h.apply([{ index: 0, deleteLength: 0, insert: seed.text }]);
+      if (h.text() === "") {
+        h.apply([{ index: 0, deleteLength: 0, insert: seed.text }]);
+        // The server indexes a page about two seconds after its last edit.
+        window.setTimeout(() => setSeedTick((n) => n + 1), 3500);
+      }
     }, 200);
     return () => window.clearInterval(timer);
   }, []);
@@ -1422,7 +1456,7 @@ function WebWorkspace({
   // the list's pages live in, opened, and seeded with the list's type (and the
   // board lane) as frontmatter typed into its editor once it is ready — an
   // ordinary edit, so nothing is written over text that is already there.
-  const newPageWith = async (folder: string, props: Record<string, string>) => {
+  const newPageWith = async (folder: string, props: Record<string, string>, emptyKeys: readonly string[] = []) => {
     if (creating) return;
     setCreating(true);
     try {
@@ -1435,7 +1469,7 @@ function WebWorkspace({
         inFolder,
         () => crypto.randomUUID(),
       );
-      const seed = seedFrontmatter(props);
+      const seed = seedFrontmatter(props, emptyKeys);
       if (seed) pendingSeed.current = { docId, text: seed, until: Date.now() + 20_000 };
       await reloadTree(vault);
       openNote(docId);
@@ -1678,6 +1712,21 @@ function WebWorkspace({
                     }
                   : null
               }
+              typeSetup={
+                pageTypes.types
+                  ? {
+                      // A type nobody has a page of yet is listed in the company space only: a team's list is what the team has.
+                      defs: scoped ? null : pageTypes.types,
+                      creating: typeDialog !== null && typeDialog.name === null,
+                      onNew: pageTypes.canEdit
+                        ? () => {
+                            setSheetOpen(false);
+                            setTypeDialog({ type: null, name: null });
+                          }
+                        : null,
+                    }
+                  : null
+              }
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
               reviewCount={spaceReviewCount}
               inboxHref={reviewHref(vaultKey(vault))}
@@ -1739,7 +1788,17 @@ function WebWorkspace({
             onClose={() => chooseList(null)}
             onOpenSidebar={() => setSheetOpen(true)}
             // A filter's list is read again when its rules change.
-            refreshKey={`${notes.map((n) => `${n.docId}:${n.path}`).join("\n")}${openFilter ? `\n${JSON.stringify(openFilter.rules)}` : ""}`}
+            // And every list when a type's setup changes: which pages are of a type (and so their rows' icons) follows it.
+            refreshKey={`${notes.map((n) => `${n.docId}:${n.path}`).join("\n")}${openFilter ? `\n${JSON.stringify(openFilter.rules)}` : ""}\n${typesKey}\n${seedTick}`}
+            typeSetup={(() => {
+              if (list.kind !== "type" || !pageTypes.types) return null;
+              const def = typeDefOf(list.value, pageTypes.types);
+              const summary = typeSummary(def);
+              // A value pages say that could never be a type's name ("Q/A") has nothing to set up.
+              const canSetUp = def !== null || typeNameProblem(list.value, [], false) === null;
+              const onEdit = pageTypes.canEdit && canSetUp ? () => setTypeDialog({ type: def, name: def?.name ?? list.value }) : null;
+              return summary || onEdit ? { summary, onEdit } : null;
+            })()}
             savedFilter={list.kind === "filter" && openFilter ? { rules: openFilter.rules, onEdit: () => setFilterDialog({ filter: openFilter }) } : null}
             openSignal={listSignal}
             source={list.kind === "kb" ? kbListSource : null}
@@ -1747,7 +1806,10 @@ function WebWorkspace({
             icons={iconEdits}
             jump={list.kind === "kb" ? kbJump : null}
             onJumped={() => setKbJump(null)}
-            onNewPage={(folder, props) => void newPageWith(folder, props)}
+            // A new page of a set-up type starts with the type's properties as empty fields.
+            onNewPage={(folder, props) =>
+              void newPageWith(folder, props, list.kind === "type" ? typeSeedKeys(typeDefOf(list.value, pageTypes.types), Object.keys(props)) : [])
+            }
             onRowMenu={(item, at) =>
               setRowMenu({
                 target: { docId: item.docId, path: item.relPath, label: noteLabel(item.relPath), icon: item.icon ?? null, type: item.type ?? null },
@@ -2341,6 +2403,33 @@ function WebWorkspace({
             setFilterDialog(null);
           }}
           onClose={() => setFilterDialog(null)}
+        />
+      )}
+      {typeDialog && (
+        <TypeDialog
+          // A new window per type, so one type's draft never shows under another's name.
+          key={typeDialog.name ?? "new"}
+          api={api}
+          vaultId={vault.id}
+          type={typeDialog.type}
+          name={typeDialog.name}
+          taken={(pageTypes.types ?? []).map((t) => t.name)}
+          onSaved={(saved) => {
+            const made = typeDialog.name === null;
+            // Set up again before the counts came back: its list is wanted, not left.
+            if (deletedType.current?.key === saved.key) deletedType.current = null;
+            pageTypes.upsert(saved);
+            setTypeDialog(null);
+            // A new type opens as its list; an edited one is already there.
+            if (made) pickList({ kind: "type", value: saved.name });
+          }}
+          onDeleted={(key) => {
+            // The counts are read again after this; the effect above then leaves a list no page is in any more.
+            deletedType.current = { vaultId: vault.id, key };
+            pageTypes.remove(key);
+            setTypeDialog(null);
+          }}
+          onClose={() => setTypeDialog(null)}
         />
       )}
       {rowDialog?.kind === "rename" && (
