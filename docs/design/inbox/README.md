@@ -135,8 +135,8 @@ More built screens: [the Change menu](built-change-menu-1440.png), [To approve](
 
 - Someone who never uses types sees each new page of theirs in To sort for 30 days, unless they leave it
   without a type. There is no "don't ask me to sort" switch.
-- A page shows up in To sort once its text has reached the server, a couple of seconds after it is
-  written. A page with nothing in it yet is not listed.
+- A page made a moment ago is listed at once, with no preview until its text has reached the server. A
+  page an agent makes with a type can show in To sort for a few seconds, until the list is read again.
 - The suggestion looks at properties, tags and the page's name, not at what the page says.
 - There is no "File all" for several pages at once.
 - Agents cannot approve, so there is no agent tool for To approve.

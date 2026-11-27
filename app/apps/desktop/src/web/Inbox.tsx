@@ -94,15 +94,23 @@ export function useToSort(
     load();
   }, [load, key, refreshKey]);
   const list: ToSortState = state && state.key === key ? state.list : { status: "loading" };
-  /** Apply a local change (a page filed or left) and drop any read already out, which predates it. */
-  const change = useCallback((fn: (list: ToSortList) => ToSortList) => {
-    seq.current += 1;
-    setState((prev) => {
-      if (!prev || prev.key !== keyRef.current || prev.list.status !== "ready") return prev;
-      const { status: _status, ...rest } = prev.list;
-      return { key: prev.key, list: { status: "ready", ...fn(rest) } };
-    });
-  }, []);
+  /**
+   * Apply a local change (a page filed or left) and drop any read already out, which predates it.
+   * Bound to the list it was made for: an action that finishes after a switch to another workspace
+   * or space changes nothing there, and never drops that list's own read.
+   */
+  const change = useCallback(
+    (fn: (list: ToSortList) => ToSortList) => {
+      if (key === null || keyRef.current !== key) return;
+      seq.current += 1;
+      setState((prev) => {
+        if (!prev || prev.key !== key || prev.list.status !== "ready") return prev;
+        const { status: _status, ...rest } = prev.list;
+        return { key: prev.key, list: { status: "ready", ...fn(rest) } };
+      });
+    },
+    [key],
+  );
   /** Take a page out now, and keep it out of the reads of the next few seconds. */
   const hide = useCallback(
     (docId: string, also?: (list: ToSortList) => ToSortList) => {

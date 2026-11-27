@@ -202,12 +202,10 @@ describe("the Inbox's To sort", () => {
     expect(paths(await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`))).not.toContain("Eng/Long policy.md");
   });
 
-  it("lists a page only once its text has reached the server", async () => {
-    // A page made a moment ago: nobody can say yet whether its text names a type.
-    const fresh = await seedNote(f.vault, f.eng, "Eng/Just made.md", f.alice.userId);
-    expect(paths(await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`))).not.toContain("Eng/Just made.md");
-    await body(fresh, "Now it says something.");
-    expect(paths(await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`))[0]).toBe("Eng/Just made.md");
+  it("lists a page made a moment ago, before its text has reached the server", async () => {
+    await seedNote(f.vault, f.eng, "Eng/Just made.md", f.alice.userId);
+    const res = await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`);
+    expect(res.body.items[0]).toMatchObject({ relPath: "Eng/Just made.md", excerpt: null, suggestion: null });
   });
 
   it("keeps looking past a run of newer pages that already have a type", async () => {

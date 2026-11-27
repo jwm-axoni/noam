@@ -616,8 +616,9 @@ function WebWorkspace({
   useEffect(() => {
     if (showReview) reloadToSort();
   }, [showReview, reloadToSort]);
-  // A page is listed once its text has reached the server's index, about 2 s after it is written,
-  // so a change to the pages is read once more a moment later.
+  // A page's type is read off its text, which reaches the server's index about 2 s after it is
+  // written (an agent's new page with a type, say), so a change to the pages is read once more a
+  // moment later.
   useEffect(() => {
     const again = window.setTimeout(reloadToSort, 3500);
     return () => window.clearTimeout(again);
@@ -1489,6 +1490,9 @@ function WebWorkspace({
       );
       const seed = seedFrontmatter(props, emptyKeys);
       if (seed) pendingSeed.current = { docId, text: seed, until: Date.now() + 20_000 };
+      // A page made with a type says so in text that reaches the server a moment after the page does.
+      // Until then the server lists it as having no type, so it is kept out of To sort meanwhile.
+      if (seed && props.type) toSort.hide(docId);
       await reloadTree(vault);
       openNote(docId);
     } catch (e) {
