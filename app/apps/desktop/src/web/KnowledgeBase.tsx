@@ -42,6 +42,7 @@ import {
   KB_SHOWING_DRAFT,
 } from "./kbModel";
 import { WebAssetIndex } from "./blobAssets";
+import { useWebHost } from "./host";
 import { moveError, movedPath } from "./mySettingsModel";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
 import { outlineRows } from "./pageInfoModel";
@@ -392,8 +393,10 @@ export function KbPublishedDoc({
     return () => index.destroy();
   }, [api, vaultId]);
   const resolveAsset = (src: string) => (assets ? assets.resolve(path, src) : "");
-  const ctx = useRef({ notes, path, onOpenNote, resolveAsset, onOutline });
-  ctx.current = { notes, path, onOpenNote, resolveAsset, onOutline };
+  const attachmentPath = (src: string) => (assets ? assets.attachmentPath(path, src) : null);
+  const webHost = useWebHost();
+  const ctx = useRef({ notes, path, onOpenNote, resolveAsset, attachmentPath, onOutline });
+  ctx.current = { notes, path, onOpenNote, resolveAsset, attachmentPath, onOutline };
   useEffect(() => {
     if (!host.current) return;
     const view = new EditorView({
@@ -409,13 +412,13 @@ export function KbPublishedDoc({
         // Ordinary Markdown links, as in the live editor: an attachment opens its blob, a web
         // link a new tab, a relative link the note it names.
         onOpenLink: (href: string) => {
-          const url = ctx.current.resolveAsset(href);
-          if (url.startsWith("/api/blobs/")) {
-            window.open(url, "_blank", "noopener,noreferrer");
+          const attachment = ctx.current.attachmentPath(href);
+          if (attachment) {
+            webHost.openPathInNew(attachment);
             return;
           }
           const action = decideMarkdownLink(ctx.current.notes, ctx.current.path, href);
-          if (action.kind === "external") window.open(action.url, "_blank", "noopener,noreferrer");
+          if (action.kind === "external") webHost.openExternal(action.url);
           else if (action.kind === "note") ctx.current.onOpenNote(action.docId);
         },
         viewMode: { mode: "reading", compartment: new Compartment() },

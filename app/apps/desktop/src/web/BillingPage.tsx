@@ -3,6 +3,7 @@ import type { ApiClient, BillingConfig, MyBilling, OrgBilling } from "../lib/api
 import { AdminTop } from "./AdminBits";
 import { billingErrorText, billingView, cancelText, transferTargets } from "./billingModel";
 import { ICON } from "./WebChrome";
+import { useWebHost } from "./host";
 
 // Vault settings → Billing (picked option A: one page per item). One
 // subscription per vault: the plan, members, next invoice; the payment
@@ -18,6 +19,7 @@ type Load =
 
 export function BillingPage({ api, orgId, vaultName }: { api: ApiClient; orgId: string; vaultName: string }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
+  const webHost = useWebHost();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [step, setStep] = useState<"cancel" | "transfer" | null>(null);
@@ -45,7 +47,7 @@ export function BillingPage({ api, orgId, vaultName }: { api: ApiClient; orgId: 
     setError(null);
     try {
       const { url } = await what();
-      if (/^https:\/\//i.test(url)) window.location.assign(url);
+      if (/^https:\/\//i.test(url)) webHost.leaveTo(url);
       else setError("The payment provider sent back an address that isn't https, so it wasn't opened.");
     } catch (e) {
       setError(billingErrorText(e));

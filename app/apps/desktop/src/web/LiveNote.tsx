@@ -38,6 +38,7 @@ import { EditorSkeleton } from "../components/EditorPlaceholders";
 import "../components/editor.css";
 import { refreshRelatedRecords, type RelatedQuery } from "../lib/editor/relatedRecords";
 import { importWebImage, uploadCoverImage, uploadWebAttachment, WebAssetIndex } from "./blobAssets";
+import { useWebHost } from "./host";
 import {
   PRESENTATION_PROPERTY_KEYS,
   planRemoveCover,
@@ -300,6 +301,7 @@ export function LiveNote({
   const refreshTitles = useRef<() => void>(() => {});
   useEffect(() => refreshTitles.current(), [notes]);
   const [assets, setAssets] = useState<WebAssetIndex | null>(null);
+  const webHost = useWebHost();
   // Bumped when the blob list answers, so the cover's image URL re-resolves.
   const [, setAssetsVersion] = useState(0);
   useEffect(() => {
@@ -435,13 +437,13 @@ export function LiveNote({
       onOpenLink: (href: string) => {
         const { notes: list, path: from, onOpenNote: open } = context.current;
         // An attachment (a file card's Open): its blob, in a new tab.
-        const url = assets.resolve(from, href);
-        if (url.startsWith("/api/blobs/")) {
-          window.open(url, "_blank", "noopener,noreferrer");
+        const attachment = assets.attachmentPath(from, href);
+        if (attachment) {
+          webHost.openPathInNew(attachment);
           return;
         }
         const action = decideMarkdownLink(list, from, href);
-        if (action.kind === "external") window.open(action.url, "_blank", "noopener,noreferrer");
+        if (action.kind === "external") webHost.openExternal(action.url);
         else if (action.kind === "note") open(action.docId);
       },
     };

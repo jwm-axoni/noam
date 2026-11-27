@@ -1,0 +1,135 @@
+// The Mac app running the browser shell's screens (the "web screens + Folders"
+// plan). Everything a tab gets from being served by the server, this supplies:
+//
+// - the server: the address saved on this Mac (`authManager`, the same
+//   per-device setting the classic app uses), asked for on first sign-in;
+// - the session: the bearer token in the OS keychain, never a cookie, so the
+//   same `ApiClient` (`authManager.api`) carries it on every call;
+// - the host: hash routes, links on the server's address, outside URLs in the
+//   default browser (`createHashHost`);
+// - images: fetched once with the token and drawn from object URLs, because a
+//   webview at `tauri://localhost` cannot load `/api/blobs/…` by itself.
+//
+// Local folders, saving to `.md` files and offline opening come in their own
+// changes; until they do, `desktopShell.ts` keeps the classic app the default.
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { authManager } from "../lib/auth/authManager";
+import { normalizeServerUrl } from "../lib/auth/serverChoice";
+import { writeServerChoice } from "../lib/prefs";
+import { currentPlatform } from "../lib/platform/current";
+import { serverFailureMessage } from "../components/serverFailureMessage";
+import { setBlobLoader } from "./blobAssets";
+import { createHashHost } from "./host";
+import { WebApp } from "./WebApp";
+import { WebSignIn } from "./WebSignIn";
+
+export function DesktopWebApp() {
+  const [ready, setReady] = useState(false);
+  const [serverUrl, setServerUrl] = useState("");
+  const host = useMemo(
+    () =>
+      createHashHost({
+        serverUrl: () => authManager.getServerUrl(),
+        openUrl: (url) => void currentPlatform().openUrl(url),
+      }),
+    [],
+  );
+
+  // `web.css` keys the macOS title-bar strip off this (a Mac browser tab has
+  // the same `data-platform`, but no traffic lights over its page).
+  useEffect(() => {
+    document.documentElement.setAttribute("data-host", "desktop");
+    return () => document.documentElement.removeAttribute("data-host");
+  }, []);
+
+  useEffect(() => {
+    setBlobLoader((id) => authManager.api.downloadBlob(id));
+    let cancelled = false;
+    // Restores the saved server and this Mac's token for it. A server that is
+    // down answers null here too; the shell then shows sign-in, as the token
+    // stays in the keychain for the next launch.
+    void authManager
+      .init()
+      .catch(() => null)
+      .finally(() => {
+        if (cancelled) return;
+        setServerUrl(authManager.getServerUrl());
+        setReady(true);
+      });
+    return () => {
+      cancelled = true;
+      setBlobLoader(null);
+    };
+  }, []);
+
+  // The sign-in card's `onSignedIn` for the render in flight, so "Connect"
+  // can finish a sign-in when the chosen server already has a saved token.
+  const signedIn = useRef<() => void>(() => {});
+
+  const connect = useCallback(async (raw: string) => {
+    const url = normalizeServerUrl(raw);
+    if (!url)
+      throw new Error(
+        "That doesn't look like a server address. Try https://notes.example.com",
+      );
+    try {
+      await authManager.api.health(url);
+    } catch (e) {
+      throw new Error(serverFailureMessage(e, url));
+    }
+    writeServerChoice("custom");
+    const session = await authManager.setServerUrl(url);
+    setServerUrl(authManager.getServerUrl());
+    if (session) signedIn.current();
+  }, []);
+
+  // The window has no title bar of its own (`titleBarStyle: "Overlay"`): this
+  // strip is where it is dragged from, over the room `web.css` leaves for the
+  // traffic lights.
+  const titlebar = (
+    <div
+      className="web-titlebar-drag"
+      data-tauri-drag-region
+      aria-hidden="true"
+    />
+  );
+  if (!ready) {
+    return (
+      <>
+        {titlebar}
+        <div className="booting">Loading…</div>
+      </>
+    );
+  }
+  return (
+    <>
+      {titlebar}
+      <WebApp
+        host={host}
+        api={authManager.api}
+        signOut={() => authManager.signOut()}
+        renderSignIn={({ next, onSignedIn }) => {
+          signedIn.current = onSignedIn;
+          return (
+            <WebSignIn
+              api={authManager.api}
+              next={next}
+              desktop={{
+                serverUrl,
+                connect,
+                signIn: async (input) => {
+                  await authManager.signIn(input);
+                },
+                signInWithGoogle: async () => {
+                  await authManager.signInWithGoogle();
+                },
+                onSignedIn,
+              }}
+            />
+          );
+        }}
+      />
+    </>
+  );
+}

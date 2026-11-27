@@ -4,6 +4,7 @@ import type { OrgGroup } from "../lib/featureTypes";
 import { buildInviteLink } from "../lib/inviteLink";
 import { colorForUser, textOn } from "../lib/presence/color";
 import { ICON } from "./WebChrome";
+import { useWebHost } from "./host";
 import {
   departmentOptions,
   filterRows,
@@ -65,6 +66,7 @@ export function MembersPage({
   callerRole: string;
 }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
+  const webHost = useWebHost();
   const [tab, setTab] = useState<"members" | "invitations">("members");
   const [query, setQuery] = useState("");
   const [role, setRole] = useState<RoleFilter>("all");
@@ -173,7 +175,7 @@ export function MembersPage({
             () => false,
           );
         }
-        results.push({ email, ok: true, emailed, link: emailed ? null : buildInviteLink(window.location.origin, inv.id) });
+        results.push({ email, ok: true, emailed, link: emailed ? null : buildInviteLink(webHost.publicOrigin(), inv.id) });
       } catch (e) {
         results.push({ email, ok: false, emailed: false, link: null, error: inviteErrorText(e) });
       }
@@ -500,7 +502,7 @@ export function MembersPage({
                       <button
                         type="button"
                         className="web-btn is-sm"
-                        onClick={() => void copy(buildInviteLink(window.location.origin, i.id) ?? "")}
+                        onClick={() => void copy(buildInviteLink(webHost.publicOrigin(), i.id) ?? "")}
                       >
                         {ICON.copy}
                         Copy link

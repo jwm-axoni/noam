@@ -68,6 +68,7 @@ import {
   type WebTreeNode,
 } from "./tree";
 import { WebSignIn } from "./WebSignIn";
+import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, type WebHost } from "./host";
 import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
 import { HomePage } from "./HomePage";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
@@ -178,31 +179,43 @@ function folderPathById(nodes: readonly WebTreeNode[], id: string): string | nul
  * agents, GitHub sync, the updater) are simply not part of this shell.
  */
 
-interface Location {
-  pathname: string;
-  search: string;
+/**
+ * The browser shell. In a tab served by the Noam server it needs nothing: the
+ * page's origin is the server, the session is the HttpOnly cookie and the URL
+ * path is the route. The Mac app runs these same screens (`DesktopWebApp`)
+ * and passes what differs: its host (hash routes, links on the server's
+ * address, the default browser for outside URLs), the bearer-token client
+ * from the keychain, its own sign-in card and its own sign-out.
+ */
+export interface WebAppProps {
+  host?: WebHost;
+  api?: ApiClient;
+  /** The sign-in page, given `next` and a callback that re-checks the session once signed in. */
+  renderSignIn?: (input: { next: string | null; onSignedIn: () => void }) => ReactNode;
+  /** End the session (default: Better Auth's sign-out on `api`). */
+  signOut?: () => Promise<void>;
 }
 
-function currentLocation(): Location {
-  return { pathname: window.location.pathname, search: window.location.search };
-}
-
-export function WebApp() {
-  const api = useMemo(() => new ApiClient({ baseUrl: window.location.origin, cookieSession: true }), []);
+export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: endSession }: WebAppProps = {}) {
+  const host = useMemo(() => givenHost ?? defaultBrowserHost(), [givenHost]);
+  const api = useMemo(
+    () => givenApi ?? new ApiClient({ baseUrl: window.location.origin, cookieSession: true }),
+    [givenApi],
+  );
   const [session, setSession] = useState<SessionInfo | null | undefined>(undefined);
-  const [location, setLocation] = useState<Location>(currentLocation);
+  // Bumped by a host's own sign-in (the Mac app's), so the session is read again.
+  const [sessionCheck, setSessionCheck] = useState(0);
+  const [location, setLocation] = useState<ShellLocation>(() => host.readLocation());
 
-  const navigate = useCallback((to: string, replace = false) => {
-    if (replace) window.history.replaceState(null, "", to);
-    else window.history.pushState(null, "", to);
-    setLocation(currentLocation());
-  }, []);
+  const navigate = useCallback(
+    (to: string, replace = false) => {
+      host.go(to, replace);
+      setLocation(host.readLocation());
+    },
+    [host],
+  );
 
-  useEffect(() => {
-    const onPop = () => setLocation(currentLocation());
-    window.addEventListener("popstate", onPop);
-    return () => window.removeEventListener("popstate", onPop);
-  }, []);
+  useEffect(() => host.subscribe(() => setLocation(host.readLocation())), [host]);
 
   // The browser shell's calm palette (web.css) keys off this attribute.
   useEffect(() => {
@@ -235,7 +248,7 @@ export function WebApp() {
     return () => {
       cancelled = true;
     };
-  }, [api]);
+  }, [api, sessionCheck]);
 
   const route = useMemo(() => parseRoute(location.pathname, location.search), [location]);
   const entry = session === undefined ? null : decideEntry(route, session != null, location.pathname);
@@ -245,22 +258,30 @@ export function WebApp() {
   }, [entry?.action, entry?.action === "redirect" ? entry.to : null, navigate]);
 
   if (!entry || entry.action === "redirect") return <div className="booting">Loading…</div>;
-  if (entry.action === "sign-in") return <WebSignIn api={api} next={entry.next} />;
+  if (entry.action === "sign-in") {
+    return renderSignIn ? (
+      <>{renderSignIn({ next: entry.next, onSignedIn: () => setSessionCheck((n) => n + 1) })}</>
+    ) : (
+      <WebSignIn api={api} next={entry.next} />
+    );
+  }
   // Sign-out (the vault menu, or the no-vault message): end the Better Auth session, then load the
   // sign-in card afresh. A full load, not a re-render: the open note's cache
   // binding flushes on the way out, and the new page's session check (null,
   // confirmed) is what clears the offline cache, AFTER that flush, exactly as
   // for any signed-out visit. Nothing of this person survives in memory.
   const signOut = async () => {
-    await api.signOut();
+    await (endSession ? endSession() : api.signOut());
     unbindWebPanelStore();
-    window.location.replace("/sign-in");
+    host.leaveAfterSignOut();
   };
   // Your helper's prefs load once per signed-in person and are shared by every surface that draws or edits it.
   return (
-    <HelperPrefsProvider api={api} userId={session!.user.id}>
-      <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} onSignOut={signOut} />
-    </HelperPrefsProvider>
+    <WebHostContext.Provider value={host}>
+      <HelperPrefsProvider api={api} userId={session!.user.id}>
+        <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} onSignOut={signOut} />
+      </HelperPrefsProvider>
+    </WebHostContext.Provider>
   );
 }
 
@@ -304,6 +325,7 @@ function WebWorkspace({
   onSignOut: () => Promise<void>;
 }) {
   const userId = session.user.id;
+  const webHost = useWebHost();
   const [vaults, setVaults] = useState<WebVault[] | null>(null);
   const [landing, setLanding] = useState<Landing>({ status: "loading" });
   const [vaultsError, setVaultsError] = useState<string | null>(null);
@@ -793,7 +815,7 @@ function WebWorkspace({
   useEffect(() => {
     if (!vaultForPanels || !panelsWanted) return;
     let cancelled = false;
-    void bindWebPanelStore({ panelApi, origin: window.location.origin, session, vault: vaultForPanels }).then(
+    void bindWebPanelStore({ panelApi, origin: webHost.publicOrigin(), session, vault: vaultForPanels }).then(
       (r) => !cancelled && setRole({ orgId: vaultForPanels.organizationId, role: r.role }),
     );
     return () => {
@@ -914,10 +936,10 @@ function WebWorkspace({
     const home = vaultHref(vaultKey(open.vault));
     if (refreshedFor.current !== wantedDocId) {
       refreshedFor.current = wantedDocId;
-      const here = window.location.pathname;
+      const here = webHost.readLocation().pathname;
       // A failure only redirects if the user is still on that note's URL.
       reloadTree(open.vault).catch(() => {
-        if (window.location.pathname === here) navigate(home, true);
+        if (webHost.readLocation().pathname === here) navigate(home, true);
       });
       return;
     }
@@ -932,7 +954,7 @@ function WebWorkspace({
   useEffect(() => {
     if (!open || !showReview || open.vault.id !== openVaultId) return;
     const canonical = reviewHref(vaultKey(open.vault));
-    if (window.location.pathname !== canonical) navigate(canonical, true);
+    if (webHost.readLocation().pathname !== canonical) navigate(canonical, true);
   }, [open, showReview, openVaultId, navigate]);
 
   // Settings' URL names its vault and tab the way links do.
@@ -941,7 +963,7 @@ function WebWorkspace({
   useEffect(() => {
     if (!open || !showSettings || open.vault.id !== openVaultId) return;
     const canonical = settingsHref(vaultKey(open.vault), settingsTab, settingsGroupId);
-    if (window.location.pathname !== canonical) navigate(canonical, true);
+    if (webHost.readLocation().pathname !== canonical) navigate(canonical, true);
   }, [open, showSettings, settingsTab, settingsGroupId, openVaultId, navigate]);
   // Vault settings are for owners and admins; anyone else on `/settings` gets their own.
   const notAdmin = myRole !== null && myRole.orgId === orgId && myRole.role !== "unknown" && !isAdminRole(myRole.role);
@@ -954,7 +976,7 @@ function WebWorkspace({
   useEffect(() => {
     if (!open || !showHome || open.vault.id !== openVaultId) return;
     const canonical = homeHref(vaultKey(open.vault), homePage);
-    if (window.location.pathname !== canonical) navigate(canonical, true);
+    if (webHost.readLocation().pathname !== canonical) navigate(canonical, true);
   }, [open, showHome, homePage, openVaultId, navigate]);
 
   // Remember where this person is, so `/` brings them back here next time.
@@ -967,7 +989,7 @@ function WebWorkspace({
   useEffect(() => {
     if (!open || !note) return;
     const canonical = noteHref(vaultKey(open.vault), note.docId);
-    if (window.location.pathname !== canonical) navigate(canonical, true);
+    if (webHost.readLocation().pathname !== canonical) navigate(canonical, true);
   }, [open, note, route, navigate]);
 
   const user = { name: savedName ?? session.user.name, email: session.user.email };
@@ -1181,12 +1203,12 @@ function WebWorkspace({
     if (!target) return;
     const href = noteHref(vaultKey(vault), target.docId);
     if (action === "open-tab") {
-      window.open(href, "_blank", "noopener");
+      webHost.openPathInNew(href);
     } else if (action === "star") {
       void toggleStar(target.docId);
     } else if (action === "copy-link") {
       void navigator.clipboard
-        .writeText(pageLink(window.location.origin, href))
+        .writeText(pageLink(webHost.publicOrigin(), href))
         .then(() => toast("Link copied"))
         .catch(() => toast("Couldn't copy the link. Copy it from the address bar instead.", "error"));
     } else if (action === "duplicate") {
@@ -1837,7 +1859,7 @@ function WebWorkspace({
               state={sharingState}
               reload={reloadSharing}
               selfId={userId}
-              noteUrl={`${window.location.origin}${noteHref(vaultKey(vault), note.docId)}`}
+              noteUrl={`${webHost.publicOrigin()}${noteHref(vaultKey(vault), note.docId)}`}
               anchor={shareButton.current}
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
               onClose={() => setShareOpen(false)}
@@ -1877,7 +1899,9 @@ function WebWorkspace({
                     isOwner={myRole?.role === "owner"}
                     onOpenGroups={() => navigate(settingsHref(vaultKey(vault), "groups"))}
                     onDeleted={() => {
-                      window.location.assign("/");
+                      // A full load of the root, so nothing of the deleted workspace stays in memory.
+                      webHost.go("/", true);
+                      window.location.reload();
                     }}
                   />
                 ) : settingsTab === "members" ? (
@@ -1912,11 +1936,11 @@ function WebWorkspace({
                   <ServicePage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)} />
                 ) : settingsTab === "egress" ? (
                   <EgressPage
-                    key={`${vault.organizationId}:${window.location.search}`}
+                    key={`${vault.organizationId}:${webHost.readLocation().search}`}
                     api={api}
                     orgId={vault.organizationId}
                     vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)}
-                    initialTab={parseEgressTab(window.location.search)}
+                    initialTab={parseEgressTab(webHost.readLocation().search)}
                     onOpenManaged={() => navigate(settingsHref(vaultKey(vault), "managed"))}
                   />
                 ) : settingsTab === "billing" ? (

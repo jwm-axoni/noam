@@ -14032,3 +14032,33 @@ form.web-kbhome-card.is-add {
     border-top: 1px solid var(--border);
   }
 }
+
+/* ---- The Mac app (web/DesktopWebApp.tsx) ----
+   macOS floats its traffic lights over the webview's top-left corner, so the
+   screens start one title-bar strip lower and the strip is where the window
+   is dragged from, as in the classic app's workspace shell. Only the Mac
+   app sets `data-host`; a browser tab on a Mac is left alone. */
+.web-titlebar-drag {
+  display: none;
+}
+:root[data-host="desktop"][data-platform="macos"] .web-titlebar-drag {
+  display: block;
+  position: fixed;
+  z-index: 1000;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: var(--titlebar-inset);
+}
+:root[data-host="desktop"][data-platform="macos"] .web-workspace {
+  box-sizing: border-box;
+  padding-top: var(--titlebar-inset);
+}
+/* The sidebar's own colour runs up under the traffic lights, as in the
+   classic app, instead of a blank strip above it. */
+:root[data-host="desktop"][data-platform="macos"] .web-workspace > .web-sidebar.sidebar {
+  box-sizing: border-box;
+  height: calc(100% + var(--titlebar-inset));
+  margin-top: calc(-1 * var(--titlebar-inset));
+  padding-top: var(--titlebar-inset);
+}
