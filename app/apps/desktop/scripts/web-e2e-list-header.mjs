@@ -318,6 +318,16 @@ try {
   check("All notes counts what is loaded of the total", /^50 of [\d,]+ pages$/.test(allLine), allLine);
   check("…and its name is not cut off", await uncut(head.locator("h2")));
   await page.screenshot({ path: join(SHOTS, "list-all-notes-1280.png") });
+  // Opening View asks for the rows' properties: the rows "Load more" brought stay where they are.
+  await col(page).getByRole("button", { name: /Load more/ }).click();
+  await page.waitForFunction(() => document.querySelectorAll(".web-list-col .web-list-item").length === 100, null, { timeout: 15000 });
+  const propsRead = page.waitForResponse((r) => r.url().includes("/notes-list") && r.url().includes("properties=1"), { timeout: 15000 });
+  await openMenu(page);
+  const propsLimit = new URL((await propsRead).url()).searchParams.get("limit");
+  await page.waitForTimeout(300);
+  await closeMenu(page);
+  check("opening View re-reads every row on screen", propsLimit === "100", String(propsLimit));
+  check("opening View keeps the rows Load more brought", (await col(page).locator(".web-list-item").count()) === 100, String(await col(page).locator(".web-list-item").count()));
 
   // ── Page properties on each row ──────────────────────────────────────────────
   await row(page, "Projects").click();

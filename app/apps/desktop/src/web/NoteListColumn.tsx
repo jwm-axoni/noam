@@ -48,6 +48,8 @@ type ListState =
 
 /** A grouped list reads more rows at once, so its groups are not cut short. */
 const GROUPED_PAGE = 200;
+/** The most rows one read of the list returns (the route's limit). */
+const MAX_PAGE = 200;
 const PLAIN_PAGE = 50;
 
 const VIEW_ICON = (
@@ -148,8 +150,12 @@ export function NoteListColumn({
   const viewKey = listViewKey(vaultId, scoped ? `${space!.key}/${lk}` : lk);
   const [view, setViewState] = useState<ListViewPrefs>(() => readView(viewKey, list.kind));
   const [viewFor, setViewFor] = useState(viewKey);
+  // The rows' properties are asked for once the View menu has been opened in this list (it offers
+  // them), or while one is switched on. Never for handed rows: the knowledge base read has none.
+  const [propsSeen, setPropsSeen] = useState(false);
   if (viewFor !== viewKey) {
     setViewFor(viewKey);
+    setPropsSeen(false);
     setViewState(readView(viewKey, list.kind));
   }
   const setView = (next: ListViewPrefs) => {
@@ -165,15 +171,11 @@ export function NoteListColumn({
   const [searching, setSearching] = useState(false);
   const [filter, setFilter] = useState("");
   const [folded, setFolded] = useState<Record<string, boolean>>({});
-  // The rows' properties are asked for once the View menu has been opened in this list (it offers
-  // them), or while one is switched on. Never for handed rows: the knowledge base read has none.
-  const [propsSeen, setPropsSeen] = useState(false);
   useEffect(() => {
     setMenuOpen(false);
     setSearching(false);
     setFilter("");
     setFolded({});
-    setPropsSeen(false);
   }, [viewKey]);
   useEffect(() => {
     if (menuOpen) setPropsSeen(true);
@@ -229,16 +231,26 @@ export function NoteListColumn({
   const handed = source !== null;
   const wantProps = !handed && (propsSeen || view.props.length > 0);
   const lastQuery = useRef<string | null>(null);
+  const lastWantProps = useRef(wantProps);
+  const rowsLoaded = useRef(0);
+  rowsLoaded.current = fetched.status === "ready" ? fetched.items.length : 0;
   useEffect(() => {
     if (handed) return;
     const mine = ++seq.current;
+    const sameList = lastQuery.current === query;
+    // The same rows, asked for again only to bring their properties (View was opened): every row
+    // already loaded comes back, "Load more" included, and a failed read leaves the list as it is.
+    const forProps = sameList && lastWantProps.current !== wantProps;
     // A new list shows "Loading…"; the same list re-read after an edit keeps its rows until the answer lands.
-    if (lastQuery.current !== query) setState({ status: "loading" });
+    if (!sameList) setState({ status: "loading" });
     lastQuery.current = query;
-    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: pageSize, ...(wantProps ? { properties: 1 } : {}) }).then(
+    lastWantProps.current = wantProps;
+    const limit = forProps ? Math.min(MAX_PAGE, Math.max(pageSize, rowsLoaded.current)) : pageSize;
+    api.listNotesPage(vaultId, { ...JSON.parse(query), limit, ...(wantProps ? { properties: 1 } : {}) }).then(
       (p) => mine === seq.current && setState({ status: "ready", items: p.items, total: p.total, nextCursor: p.nextCursor, more: false }),
       (e) =>
         mine === seq.current &&
+        !forProps &&
         setState({ status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these pages." }),
     );
   }, [api, vaultId, query, refreshKey, pageSize, openSignal, handed, wantProps]);

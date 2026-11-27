@@ -95,7 +95,7 @@ const ROW_SAID = new Set(["tags"]);
  * always listed, even when no loaded row has it, so it can be switched off again.
  */
 export function rowPropertyKeys(items: NoteListItem[], on: readonly string[], max = MENU_PROPS_MAX): string[] {
-  const found = propertyKeys(items).filter((k) => !ROW_SAID.has(k.toLowerCase()));
+  const found = propertyKeys(items).filter((k) => !ROW_SAID.has(k.toLowerCase()) && k.length <= ROW_PROP_KEY_CHARS);
   const listed = found.slice(0, max);
   return [...listed, ...on.filter((k) => !listed.includes(k))];
 }
@@ -110,7 +110,7 @@ export function toggleRowProp(props: readonly string[], key: string, max = ROW_P
 export function rowProps(item: NoteListItem, keys: readonly string[]): { key: string; value: string }[] {
   const out: { key: string; value: string }[] = [];
   for (const key of keys) {
-    const value = (valuesOf(item, key) ?? []).map((v) => v.trim()).filter(Boolean).join(", ");
+    const value = (valuesOf(item, key) ?? []).map((v) => (typeof v === "string" ? v.trim() : "")).filter(Boolean).join(", ");
     if (value) out.push({ key, value });
   }
   return out;

@@ -346,6 +346,8 @@ describe("page properties on a row", () => {
   it("offers what the list's pages carry, the usual ones first, never the type or the tags", () => {
     expect(rowPropertyKeys(rows, [])).toEqual(["status", "owner", "due", "audience"]);
     expect(rowPropertyKeys([], [])).toEqual([]);
+    // A name too long to be remembered is not offered.
+    expect(rowPropertyKeys([item("long", { properties: { ["k".repeat(65)]: ["1"], due: ["x"] } })], [])).toEqual(["due"]);
   });
 
   it("offers eight at most, and always the ones that are on", () => {
@@ -370,6 +372,7 @@ describe("page properties on a row", () => {
     expect(rowProps(rows[2], ["status"])).toEqual([]);
     expect(rowProps(rows[3], ["constructor", "status"])).toEqual([]);
     expect(rowProps(item("e", { properties: { status: [" ", ""] } }), ["status"])).toEqual([]);
+    expect(rowProps(item("f", { properties: { status: [7 as unknown as string, "Done"] } }), ["status"])).toEqual([{ key: "status", value: "Done" }]);
   });
 
   it("draws them before the team and the tags, still two chips and the rest behind +N", () => {
