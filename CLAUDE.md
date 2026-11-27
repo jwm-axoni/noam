@@ -650,9 +650,14 @@ Z, Date created) and Show on each row (Tags, Status, Preview text, Owner). Only 
 in the browser, and a grouped list asks for 200 rows at a time. A page with two tags shows under both; tag and
 owner groups are biggest first, the "No …" group last; a group heading folds. A row draws the page's own
 OUTLINE icon in its colour (`noam_icon: lucide:<id>` + `noam_icon_color`, through `PresentationIcon`), else a
-plain page outline, and never an emoji (the owner's call). The choice is device-local per list
-(`noam.web.listView.<vaultId>.<listKey>`). In a column 380 px or narrower the count drops the word "pages" (a
-container query on `.web-list-col`). Every decision is in the pure `listViewModel.ts`. Browser proof:
+plain page outline (an unknown icon name too), and never an emoji (the owner's call). The choice is device-local
+per list (`noam.web.listView.<vaultId>.<listKey>`, the key carrying the space inside a team or My notes). In a
+column 380 px or narrower (the desktop's 340 px) the count is the total alone, the full line its tooltip (a
+container query on `.web-list-col`). "+" asks `newPageFolder`: a type's page goes where that type's pages live,
+All notes and My notes use where New note would put it (`newPageHome`: the space's folder, My notes, the root in
+the company space) and never guess from the rows, so an empty My notes cannot drop a page at the shared root. The
+menu takes focus on open, arrows walk it, Esc returns focus to its opener. Every decision is in the pure
+`listViewModel.ts`. Browser proof:
 `scripts/web-e2e-list-header.mjs` (demo seed, whose showcase gives ~20 notes tags and an icon).
 **Table and board views are parked** (they were a List · Table · Board switch in this header, picked option A
 in `docs/design/table-board/`; the owner then moved them to a database page type, not built yet).
@@ -838,7 +843,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   &cursor=&limit=` (member; default 50, max 200; folder = subtree; keyset cursor validated like the feed's,
   400 `invalid_cursor` — `sort=title` keys on `left(title, 512)` + id in ORDER BY, keyset and cursor
   alike, so a long title cannot outgrow the decoder; a NUL byte in a param is 400 `invalid_param`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
-  createdAt, ownerName, tags, icon }], nextCursor, total }` (`tags` = the frontmatter `tags`, at most
+  createdAt, ownerName, tags, icon }], nextCursor, total }` (`tags` = the frontmatter `tags` read by `frontmatterTags` like `/tags`, at most
   `LIST_TAGS_MAX` 8; `icon` = the page's `noam_icon` as `render/presentation.ts noteIcon` reads it, only
   under `noam_presentation_version: 1`, `{ kind: "lucide", id, color } | { kind: "emoji", value } | null`),
   excerpts cut like Needs review's, approval from

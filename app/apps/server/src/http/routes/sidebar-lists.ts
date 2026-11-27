@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import type pg from "pg";
 import { pool } from "../../db/pool.js";
-import { frontmatterEntries } from "../../knowledge/markdown.js";
+import { frontmatterEntries, frontmatterTags } from "../../knowledge/markdown.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
@@ -336,13 +336,16 @@ export function listProperties(text: string): Record<string, string[]> {
 /** At most this many tags per row of the list (the View menu groups and shows them). */
 export const LIST_TAGS_MAX = 8;
 
-/** A row's frontmatter `tags` (as written, distinct ignoring case, capped), for grouping and showing tags. */
+/**
+ * A row's frontmatter `tags`, read exactly like `/tags` and the desktop's index
+ * (`frontmatterTags`: a list, or one string split on commas and spaces; numbers
+ * and booleans are no tags), then distinct ignoring case and capped.
+ */
 export function listTags(text: string): string[] {
-  const values = frontmatterEntries(text).find((e) => e.key === "tags")?.values ?? [];
   const out: string[] = [];
-  for (const v of values) {
-    const t = v.trim().replace(/^#/, "").slice(0, LIST_PROPERTY_VALUE_CHARS);
-    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+  for (const tag of frontmatterTags(text)) {
+    const t = tag.slice(0, LIST_PROPERTY_VALUE_CHARS);
+    if (!out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
     if (out.length >= LIST_TAGS_MAX) break;
   }
   return out;
@@ -667,8 +670,9 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
         updatedAt: new Date(r.at).toISOString(),
         createdAt: new Date(Number(BigInt(r.created_us) / 1000n)).toISOString(),
         ownerName: r.owner_name,
-        tags: text === null ? [] : listTags(text),
-        icon: text === null ? null : noteIcon(text),
+        // With `properties=1` the longer frontmatter prefix is already loaded: read from it.
+        tags: text === null ? [] : listTags(r.props_head ?? text),
+        icon: text === null ? null : noteIcon(r.props_head ?? text),
         ...(editable
           ? {
               // The frontmatter can outrun the excerpt's prefix: read a longer one.

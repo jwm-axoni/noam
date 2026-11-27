@@ -1388,6 +1388,13 @@ function WebWorkspace({
             refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
             openSignal={listSignal}
             onNewPage={(folder, props) => void newPageWith(folder, props)}
+            newPageHome={
+              list.kind === "mine"
+                ? (mySpace?.path ?? null)
+                : currentSpace && currentSpace.kind !== "company"
+                  ? (newNoteFolder(currentSpace)?.path ?? null)
+                  : ""
+            }
             newPageBusy={creating}
           />
         )}

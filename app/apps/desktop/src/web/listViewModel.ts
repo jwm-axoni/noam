@@ -159,9 +159,10 @@ export function groupRows(items: NoteListItem[], group: ListGroup, now: number):
   });
 }
 
-/** The header's count: "7", or "50 of 120" while only some are loaded. */
+/** The header's count: "7", or "50 of 6,056" while only some are loaded. */
 export function pagesCount(shown: number, total: number): string {
-  return total > shown ? `${shown} of ${total}` : String(total);
+  const n = (v: number) => v.toLocaleString("en-US");
+  return total > shown ? `${n(shown)} of ${n(total)}` : n(total);
 }
 
 export function pagesWord(total: number): string {
@@ -171,4 +172,34 @@ export function pagesWord(total: number): string {
 /** "7 pages", "1 page", "50 of 120 pages". */
 export function pagesLine(shown: number, total: number): string {
   return `${pagesCount(shown, total)} ${pagesWord(total)}`;
+}
+
+/**
+ * Where the list's "+" puts a new page, or null when there is nowhere it can
+ * safely go yet. `rowsFolder` is the folder most of the loaded rows live in
+ * (null with no rows); `home` is where New note would put a page for this list
+ * ("" = the root; the space's folder inside a team; the My notes folder for My
+ * notes; null = not known).
+ *
+ * A type's page goes where that type's pages already live. All notes and My
+ * notes never guess from the rows on screen: they use `home`, so an empty My
+ * notes list can never drop a private page at the shared root.
+ */
+export function newPageFolder(
+  kind: "all" | "type" | "team" | "mine",
+  rowsFolder: string | null,
+  home: string | null,
+): string | null {
+  if (kind === "type") return rowsFolder ?? home;
+  if (kind === "team") return rowsFolder;
+  return home;
+}
+
+/** Arrow keys in the View menu: a step, an end, or null for any other key. */
+export function menuStep(key: string): 1 | -1 | "first" | "last" | null {
+  if (key === "ArrowDown") return 1;
+  if (key === "ArrowUp") return -1;
+  if (key === "Home") return "first";
+  if (key === "End") return "last";
+  return null;
 }

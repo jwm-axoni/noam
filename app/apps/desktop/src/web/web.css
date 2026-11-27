@@ -8641,17 +8641,7 @@ a.web-home-tile:focus-visible,
   }
 }
 
-/* ---- Table and board views of the middle list (picked option A) ----------------
-   The List · Table · Board switch sits in the list header; Table and Board take
-   the whole width (`list-wide`: the page column steps aside until a page opens). */
-@media (min-width: 701px) {
-  .web-workspace.has-list.list-wide {
-    grid-template-columns: 236px minmax(0, 1fr);
-  }
-  .web-workspace.has-list.list-wide > .web-main {
-    display: none;
-  }
-}
+/* ---- Table and board views (parked for the database page: PropertyViewsPanel.tsx) ---- */
 .web-view-switch {
   display: inline-flex;
   flex: none;
@@ -12351,10 +12341,25 @@ div.web-helper-loadnote > .web-btn {
   position: relative;
   container-type: inline-size;
 }
+.web-list-count-short {
+  display: none;
+}
 @container (max-width: 380px) {
-  .web-list-count-word {
+  .web-list-count-long {
     display: none;
   }
+  .web-list-count-short {
+    display: inline;
+  }
+}
+/* Inside a team or My notes the second line names the space; it cuts with an ellipsis, never under the tools. */
+.web-list-head .web-list-heading {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
+.web-list-head .web-list-heading .web-list-count {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .web-list-tools {
   display: inline-flex;

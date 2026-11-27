@@ -3,7 +3,7 @@ import type { ApiClient } from "../lib/api";
 import type { NoteListItem } from "../lib/sidebarTypes";
 import { itemColorValue } from "../lib/appearance";
 import { agoFromIso } from "../components/versionFormat";
-import { PresentationIcon } from "../components/PresentationIcon";
+import { DynamicIcon, iconNames, type IconName } from "lucide-react/dynamic";
 import { ICON } from "./WebChrome";
 import { scopedListQuery, type Space } from "./spacesModel";
 import { itemPill, itemTitle, listKey, listQuery, listTitle, type ListSelection } from "./sidebarModel";
@@ -14,10 +14,10 @@ import {
   GROUP_OPTIONS,
   groupRows,
   listViewKey,
-  pagesCount,
+  newPageFolder,
   pagesLine,
-  pagesWord,
   parseListView,
+  menuStep,
   ROW_FIELDS,
   SORT_OPTIONS,
   sortShort,
@@ -58,13 +58,20 @@ function readView(key: string): ListViewPrefs {
   }
 }
 
-/** A page's own outline icon in its colour, else the plain page outline. Never an emoji. */
+const KNOWN_ICONS = new Set<string>(iconNames);
+const PLAIN_ICON = () => ICON.file;
+
+/**
+ * A page's own outline icon in its colour, else the plain page outline (also
+ * for an icon name this build does not know, and while an icon loads). Never
+ * an emoji.
+ */
 function RowIcon({ item }: { item: NoteListItem }) {
   const icon = item.icon;
-  if (icon?.kind === "lucide") {
+  if (icon?.kind === "lucide" && KNOWN_ICONS.has(icon.id)) {
     return (
       <span className="web-list-icon" style={{ color: itemColorValue(icon.color ?? undefined) }}>
-        <PresentationIcon icon={{ kind: "lucide", id: icon.id }} />
+        <DynamicIcon name={icon.id as IconName} fallback={PLAIN_ICON} aria-hidden="true" />
       </span>
     );
   }
@@ -83,6 +90,7 @@ export function NoteListColumn({
   space = null,
   openSignal = 0,
   onNewPage,
+  newPageHome = null,
   newPageBusy = false,
 }: {
   api: ApiClient;
@@ -101,12 +109,17 @@ export function NoteListColumn({
   openSignal?: number;
   /** Make a page in `folder` ("" = root) starting with these properties; absent = no "+". */
   onNewPage?: (folder: string, props: Record<string, string>) => void;
+  /** Where New note would put a page for this list ("" = the root); null = not known, so "+" waits. */
+  newPageHome?: string | null;
   newPageBusy?: boolean;
 }) {
   const [state, setState] = useState<ListState>({ status: "loading" });
   const seq = useRef(0);
+  // Inside a team or My notes the list is narrowed to that space.
+  const scoped = !!space && space.kind !== "company";
   const lk = listKey(list);
-  const viewKey = listViewKey(vaultId, lk);
+  // "All notes" in the company and in a team are different lists: each keeps its own view.
+  const viewKey = listViewKey(vaultId, scoped ? `${space!.key}/${lk}` : lk);
   const [view, setViewState] = useState<ListViewPrefs>(() => readView(viewKey));
   const [viewFor, setViewFor] = useState(viewKey);
   if (viewFor !== viewKey) {
@@ -118,7 +131,7 @@ export function NoteListColumn({
     try {
       localStorage.setItem(viewKey, JSON.stringify(next));
     } catch {
-      /* private window: the choice lasts this visit */
+      /* storage blocked: the choice lasts until another list is opened */
     }
   };
 
@@ -131,22 +144,32 @@ export function NoteListColumn({
     setSearching(false);
     setFilter("");
     setFolded({});
-  }, [lk]);
+  }, [viewKey]);
 
-  // The View menu closes on Esc or a click outside it (its own button toggles it).
+  // The View menu opens from its own button or from the sort beside the count.
+  // It closes on Esc (focus goes back to the button that opened it) or a click
+  // outside; either button toggles it. Arrow keys walk its items.
   const menuRef = useRef<HTMLDivElement | null>(null);
   const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const sortBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  const toggleMenu = (from: HTMLButtonElement | null) => {
+    openerRef.current = from;
+    setMenuOpen((o) => !o);
+  };
   useEffect(() => {
     if (!menuOpen) return;
+    // Keyboard users land on the chosen grouping, not on the buttons after the menu's own.
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
     const onDown = (e: MouseEvent) => {
       const t = e.target as Node;
-      if (menuRef.current?.contains(t) || menuBtnRef.current?.contains(t)) return;
+      if (menuRef.current?.contains(t) || menuBtnRef.current?.contains(t) || sortBtnRef.current?.contains(t)) return;
       setMenuOpen(false);
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       setMenuOpen(false);
-      menuBtnRef.current?.focus();
+      (openerRef.current ?? menuBtnRef.current)?.focus();
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -155,9 +178,17 @@ export function NoteListColumn({
       document.removeEventListener("keydown", onKey);
     };
   }, [menuOpen]);
+  const onMenuKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = menuStep(e.key);
+    if (step === null) return;
+    const rows = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']") ?? [])];
+    if (rows.length === 0) return;
+    e.preventDefault();
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    const next = step === "first" ? 0 : step === "last" ? rows.length - 1 : (at + step + rows.length) % rows.length;
+    rows[next]?.focus();
+  };
 
-  // Inside a team or My notes the list is narrowed to that space.
-  const scoped = !!space && space.kind !== "company";
   const grouped = view.group !== "none";
   const pageSize = grouped ? GROUPED_PAGE : PLAIN_PAGE;
   const query = JSON.stringify({ ...(space ? scopedListQuery(space, list) : listQuery(list)), sort: view.sort });
@@ -194,9 +225,13 @@ export function NoteListColumn({
   const items = state.status === "ready" ? state.items : [];
   const shown = filterRows(items, filter);
   const groups = groupRows(shown, view.group, now);
-  const newPage = onNewPage
-    ? () => onNewPage(commonFolder(items), newPageProps({ type: list.kind === "type" ? list.value : null }))
-    : null;
+  // Where "+" puts the page is decided once the rows are in; until then the button waits.
+  const newPageIn =
+    state.status === "ready" ? newPageFolder(list.kind, items.length > 0 ? commonFolder(items) : null, newPageHome) : null;
+  const newPage =
+    onNewPage && newPageIn !== null
+      ? () => onNewPage(newPageIn, newPageProps({ type: list.kind === "type" ? list.value : null }))
+      : null;
 
   const row = (item: NoteListItem, key: string) => {
     const pill = view.show.status ? itemPill(item) : null;
@@ -206,7 +241,8 @@ export function NoteListColumn({
       ? [...(team ? [team] : []), ...(item.tags ?? []).filter((t) => t.toLowerCase() !== team.toLowerCase())]
       : [];
     const selected = item.docId === selectedDocId;
-    const when = view.sort === "created" ? item.createdAt : item.updatedAt;
+    // Date groups are by last update, so their rows say when that was.
+    const when = view.sort === "created" && view.group !== "date" ? item.createdAt : item.updatedAt;
     const meta = [when ? agoFromIso(when, now) : "", view.show.owner ? (item.ownerName ?? "") : ""].filter(Boolean).join(" · ");
     return (
       <li key={key}>
@@ -311,7 +347,7 @@ export function NoteListColumn({
         {scoped ? (
           <div className="web-list-heading">
             <h2>{title}</h2>
-            <span className="web-list-count">
+            <span className="web-list-count" title={count ? `${space!.name} · ${count}` : space!.name}>
               {space!.name}
               {count && ` · ${count}`}
             </span>
@@ -321,19 +357,22 @@ export function NoteListColumn({
             <h2>{title}</h2>
             {state.status === "ready" && (
               <span className="web-list-count" title={count}>
-                {pagesCount(state.items.length, state.total)}
-                {/* A narrow column drops the word, never half of it. */}
-                <span className="web-list-count-word"> {pagesWord(state.total)}</span>
+                <span className="web-list-count-long">{count}</span>
+                {/* A narrow column shows the total alone, never half a line. */}
+                <span className="web-list-count-short">{state.total.toLocaleString("en-US")}</span>
               </span>
             )}
           </>
         )}
         <span className="web-list-tools">
           <button
+            ref={sortBtnRef}
             type="button"
             className="web-list-sortbtn"
             aria-label={`Sorted by ${SORT_OPTIONS.find((o) => o.value === view.sort)?.label ?? ""}. Change view`}
-            onClick={() => setMenuOpen((o) => !o)}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => toggleMenu(sortBtnRef.current)}
           >
             {SORT_ICON}
             <span>{sortShort(view.sort)}</span>
@@ -357,12 +396,18 @@ export function NoteListColumn({
             aria-label="View"
             aria-haspopup="menu"
             aria-expanded={menuOpen}
-            onClick={() => setMenuOpen((o) => !o)}
+            onClick={() => toggleMenu(menuBtnRef.current)}
           >
             {VIEW_ICON}
           </button>
-          {newPage && (
-            <button type="button" className="web-icon-btn" aria-label="New page" disabled={newPageBusy} onClick={newPage}>
+          {onNewPage && (
+            <button
+              type="button"
+              className="web-icon-btn"
+              aria-label="New page"
+              disabled={newPageBusy || !newPage}
+              onClick={newPage ?? undefined}
+            >
               {ICON.plus}
             </button>
           )}
@@ -390,8 +435,9 @@ export function NoteListColumn({
         </div>
       )}
       {menuOpen && (
-        <div ref={menuRef} className="web-list-viewmenu" role="menu" aria-label="View">
-          <p className="web-list-viewmenu-h">Group by</p>
+        <div ref={menuRef} className="web-list-viewmenu" role="menu" aria-label="View" onKeyDown={onMenuKey}>
+          <div role="group" aria-label="Group by">
+          <p className="web-list-viewmenu-h" aria-hidden="true">Group by</p>
           {GROUP_OPTIONS.map((o) => (
             <button
               key={o.value}
@@ -408,7 +454,9 @@ export function NoteListColumn({
               {view.group === o.value && <span className="web-list-viewmenu-check">{ICON.check}</span>}
             </button>
           ))}
-          <p className="web-list-viewmenu-h is-next">Sort by</p>
+          </div>
+          <div role="group" aria-label="Sort by">
+          <p className="web-list-viewmenu-h is-next" aria-hidden="true">Sort by</p>
           {SORT_OPTIONS.map((o) => (
             <button
               key={o.value}
@@ -423,7 +471,9 @@ export function NoteListColumn({
               {view.sort === o.value && !o.hint && <span className="web-list-viewmenu-check">{ICON.check}</span>}
             </button>
           ))}
-          <p className="web-list-viewmenu-h is-next">Show on each row</p>
+          </div>
+          <div role="group" aria-label="Show on each row">
+          <p className="web-list-viewmenu-h is-next" aria-hidden="true">Show on each row</p>
           {ROW_FIELDS.map((f) => (
             <button
               key={f.value}
@@ -437,6 +487,7 @@ export function NoteListColumn({
               <span className={`web-list-switch${view.show[f.value] ? " is-on" : ""}`} aria-hidden="true" />
             </button>
           ))}
+          </div>
         </div>
       )}
       {body}

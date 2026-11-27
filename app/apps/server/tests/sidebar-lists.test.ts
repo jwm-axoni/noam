@@ -307,12 +307,19 @@ describe("sidebar lists", () => {
       await body(b, "---\nnoam_presentation_version: 1\nnoam_icon: lucide:book-open\nnoam_icon_color: teal\n---\nBook.");
       const c = await seedNote(f.vault, null, "bad-icon.md", f.alice.userId);
       await body(c, "---\nnoam_presentation_version: 1\nnoam_icon: lucide:Not Valid!\ntags: []\n---\nNope.");
+      // One string is split on commas and spaces, and a number is no tag, as `/tags` reads them.
+      const d = await seedNote(f.vault, null, "scalar-tags.md", f.alice.userId);
+      await body(d, "---\ntags: hr, finance\n---\nScalar.");
+      const e = await seedNote(f.vault, null, "number-tags.md", f.alice.userId);
+      await body(e, "---\ntags: [2024, true, \"##real\"]\n---\nNumbers.");
       const res = await get(f.alice, `/vaults/${f.vault}/notes-list?limit=200`);
       expect(res.status).toBe(200);
       const byId = new Map(res.body.items.map((i: any) => [i.docId, i]));
       expect(byId.get(a)).toMatchObject({ tags: ["onboarding", "HR", "policy"], icon: { kind: "emoji", value: "🧭" } });
       expect(byId.get(b)).toMatchObject({ tags: [], icon: { kind: "lucide", id: "book-open", color: "teal" } });
       expect(byId.get(c)).toMatchObject({ tags: [], icon: null });
+      expect(byId.get(d)).toMatchObject({ tags: ["hr", "finance"] });
+      expect(byId.get(e)).toMatchObject({ tags: ["real"] });
       expect(await get(f.alice, `/vaults/${f.vault}/notes-list?sort=created`)).toMatchObject({ status: 200 });
     });
 

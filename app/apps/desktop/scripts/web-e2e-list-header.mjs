@@ -104,7 +104,6 @@ async function waitForHealth(ms = 30000) {
   throw new Error(`server did not start:\n${serverLog}`);
 }
 
-const one = async (sql, params) => (await db.query(sql, params)).rows[0];
 const problems = [];
 let browser;
 let exitCode = 0;
@@ -283,6 +282,63 @@ try {
   await closeMenu(page);
   await page.emulateMedia({ colorScheme: "light" });
 
+  // ── Keyboard: the menu takes focus, arrows walk it, Esc hands focus back ──
+  await pick(page, "menuitemradio", "None");
+  await closeMenu(page);
+  const sortBtn = head.locator(".web-list-sortbtn");
+  await sortBtn.click();
+  const kbMenu = col(page).getByRole("menu", { name: "View" });
+  await kbMenu.waitFor({ timeout: 5000 });
+  const focused = () => page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
+  check("opening the menu puts focus on the chosen grouping", (await focused()) === "None", await focused());
+  await page.keyboard.press("ArrowDown");
+  check("…Arrow Down moves to the next item", (await focused()) === "Date updated", await focused());
+  await page.keyboard.press("End");
+  check("…End goes to the last item", (await focused()).startsWith("Owner"), await focused());
+  await sortBtn.click();
+  check("the sort button closes the menu it opened", (await kbMenu.count()) === 0);
+  await sortBtn.click();
+  await kbMenu.waitFor({ timeout: 5000 });
+  await page.keyboard.press("Escape");
+  await kbMenu.waitFor({ state: "detached", timeout: 5000 });
+  check("Esc hands focus back to the button that opened it", await sortBtn.evaluate((el) => el === document.activeElement));
+
+  // ── Header room: a long list's name is whole, and a space's line stays clear of the tools ──
+  const uncut = (loc) => loc.evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+  check("Policies is not cut off", await uncut(head.locator("h2")));
+  await row(page, "All notes").click();
+  await col(page).locator("h2", { hasText: "All notes" }).waitFor({ timeout: 15000 });
+  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  const allLine = (await head.locator(".web-list-count").getAttribute("title")) ?? "";
+  check("All notes counts what is loaded of the total", /^50 of [\d,]+ pages$/.test(allLine), allLine);
+  check("…and its name is not cut off", await uncut(head.locator("h2")));
+  await page.screenshot({ path: join(SHOTS, "list-all-notes-1280.png") });
+
+  // My notes, empty or not: "+" makes the page inside My notes, never at the shared root.
+  await page.locator(".web-side-top .web-vault-switch").click();
+  await page.locator(".web-space-menu .web-space-card", { hasText: "My notes" }).click();
+  await col(page).locator(".web-list-heading").waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => /pages?$/.test(document.querySelector(".web-list-heading .web-list-count")?.textContent ?? ""), null, { timeout: 15000 });
+  const clear = await page.evaluate(() => {
+    const line = document.querySelector(".web-list-heading").getBoundingClientRect();
+    const tools = document.querySelector(".web-list-tools").getBoundingClientRect();
+    return line.right <= tools.left + 1;
+  });
+  check("in a space the heading stays clear of the tools", clear);
+  await page.screenshot({ path: join(SHOTS, "list-my-notes-1280.png") });
+  const rootBefore = (await db.query("SELECT count(*)::int AS n FROM notes WHERE rel_path NOT LIKE '%/%' AND deleted_at IS NULL")).rows[0].n;
+  const urlBefore = page.url();
+  await head.getByRole("button", { name: "New page" }).click();
+  await page.waitForURL((u) => u.toString() !== urlBefore && /\/n\//.test(u.toString()), { timeout: 20000 });
+  const madeId = decodeURIComponent(page.url().split("/n/")[1].split(/[?#]/)[0]);
+  const made = (await db.query("SELECT rel_path FROM notes WHERE id = $1", [madeId])).rows[0]?.rel_path ?? "";
+  check("New page from My notes lands in My notes", /^My notes - [^/]+\/Untitled/.test(made), made);
+  const rootAfter = (await db.query("SELECT count(*)::int AS n FROM notes WHERE rel_path NOT LIKE '%/%' AND deleted_at IS NULL")).rows[0].n;
+  check("…and nothing new sits at the shared root", rootAfter === rootBefore, `${rootBefore} → ${rootAfter}`);
+  await page.locator(".web-side-top .web-vault-switch").click();
+  await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Vault" }).click();
+  await page.waitForFunction(() => document.querySelector(".web-vault-sub")?.textContent === "Company space", null, { timeout: 15000 });
+
   // ── 390 px ────────────────────────────────────────────────────────────────
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", hasTouch: true });
   const phone = await signIn(phoneCtx, OWNER);
@@ -295,6 +351,8 @@ try {
   check("at 390 px the list takes the screen with the same header", (await col(phone).locator(".web-list-sortbtn").isVisible()) && (await col(phone).getByRole("button", { name: "View", exact: true }).isVisible()));
   check("…and nothing scrolls sideways", await noOverflow(phone));
   await phone.screenshot({ path: join(SHOTS, "list-header-390.png") });
+  // The mockup's first state: grouped by date, the menu open.
+  await pick(phone, "menuitemradio", "Date updated");
   await openMenu(phone);
   const fits = await col(phone).getByRole("menu", { name: "View" }).evaluate((el) => {
     const r = el.getBoundingClientRect();

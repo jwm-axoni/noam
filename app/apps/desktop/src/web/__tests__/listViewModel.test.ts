@@ -6,6 +6,8 @@ import {
   filterRows,
   groupRows,
   listViewKey,
+  menuStep,
+  newPageFolder,
   pagesLine,
   parseListView,
   sortShort,
@@ -143,5 +145,42 @@ describe("pagesLine", () => {
     expect(pagesLine(1, 1)).toBe("1 page");
     expect(pagesLine(0, 0)).toBe("0 pages");
     expect(pagesLine(50, 120)).toBe("50 of 120 pages");
+  });
+});
+
+describe("newPageFolder", () => {
+  it("puts a type's page where that type's pages live, else at the list's home", () => {
+    expect(newPageFolder("type", "HR/Policies", "")).toBe("HR/Policies");
+    expect(newPageFolder("type", null, "")).toBe("");
+    expect(newPageFolder("type", null, "Engineering")).toBe("Engineering");
+  });
+  it("never guesses for All notes or My notes", () => {
+    expect(newPageFolder("all", "Sales/Deals", "")).toBe("");
+    expect(newPageFolder("all", "Sales/Deals", "Engineering")).toBe("Engineering");
+    expect(newPageFolder("mine", "My notes - Ada/Drafts", "My notes - Ada")).toBe("My notes - Ada");
+    expect(newPageFolder("mine", null, "My notes - Ada")).toBe("My notes - Ada");
+  });
+  it("has no place for an empty My notes whose folder is not known, or an empty team list", () => {
+    expect(newPageFolder("mine", null, null)).toBeNull();
+    expect(newPageFolder("all", null, null)).toBeNull();
+    expect(newPageFolder("team", null, "")).toBeNull();
+    expect(newPageFolder("team", "Legal", "")).toBe("Legal");
+  });
+});
+
+describe("pagesLine with big lists", () => {
+  it("groups thousands", () => {
+    expect(pagesLine(50, 6056)).toBe("50 of 6,056 pages");
+    expect(pagesLine(6056, 6056)).toBe("6,056 pages");
+  });
+});
+
+describe("menuStep", () => {
+  it("maps the arrow keys and leaves the rest alone", () => {
+    expect(menuStep("ArrowDown")).toBe(1);
+    expect(menuStep("ArrowUp")).toBe(-1);
+    expect(menuStep("Home")).toBe("first");
+    expect(menuStep("End")).toBe("last");
+    expect(menuStep("Enter")).toBeNull();
   });
 });

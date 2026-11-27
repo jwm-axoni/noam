@@ -11,11 +11,11 @@ else; tables and boards move to a database page (picked separately, not built ye
 `app/apps/desktop/src/web/PropertyViewsPanel.tsx` (with `ListViews.tsx` and `viewsModel.ts`), mounted nowhere.
 
 After the pick the owner asked for clean outline icons instead of emoji, so a row draws the page's own outline
-icon in its chosen colour (`noam_icon: lucide:<id>`, `noam_icon_color`), or a plain page outline. An emoji icon
-is never drawn in the list.
+icon in its chosen colour (`noam_icon: lucide:<id>`, `noam_icon_color`), or a plain page outline (also for an
+icon name the app does not know). An emoji icon is never drawn in the list.
 
 The data is `GET /api/vaults/:id/notes-list`, which gains `sort=created` and, on every row, `createdAt`, `tags`
-(the frontmatter `tags`, at most 8) and `icon`. Grouping, search and what a row shows happen in the browser
+(the frontmatter `tags`, read the same way as the `/tags` route and the desktop index, at most 8) and `icon`. Grouping, search and what a row shows happen in the browser
 over the rows already loaded (a grouped list asks for 200 at a time instead of 50). Nothing but the sort
 reaches the server.
 
@@ -46,6 +46,8 @@ check. The mockups were drawn at 1440 px, the built shots are at 1280 px and 390
 
 Other built states: [built-header-1280.png](built-header-1280.png) and
 [built-header-390.png](built-header-390.png) (the default list),
+[built-all-notes-1280.png](built-all-notes-1280.png) (a 6,056-page list),
+[built-my-notes-1280.png](built-my-notes-1280.png) (inside the My notes space),
 [built-grouped-by-status-1280.png](built-grouped-by-status-1280.png),
 [built-search-1280.png](built-search-1280.png),
 [built-view-menu-dark-1280.png](built-view-menu-dark-1280.png).
@@ -54,16 +56,18 @@ Other built states: [built-header-1280.png](built-header-1280.png) and
 
 | Mockup element | State |
 |---|---|
-| List name and page count | Built. In a column 380 px or narrower the count is the number alone ("10"), with "10 pages" as its tooltip, so the name never cuts off |
-| Sort in use beside the count ("Updated", "Title", "Created"), opens the menu | Built |
+| List name and page count | Built. The desktop column is 340 px, so there the count is the total alone ("10", "6,056") with the full line ("10 pages", "50 of 6,056 pages") as its tooltip; the full line shows where the column is wider than 380 px (a phone). Inside a team or My notes the second line ("My notes · 3 pages") cuts with an ellipsis before it can run under the tools |
+| Sort in use beside the count ("Updated", "Title", "Created"), opens the menu | Built, with a two-arrow sort mark rather than the mockup's "↓" |
+| Sort direction (the mockup's "newest first ⇅") | Not built: each sort has one direction (newest first, or A to Z). The row says "newest first" as plain text |
 | Search (title, preview text and tags; every word must match) | Built. It searches the pages loaded so far; when none of them match and more are waiting, it says so and offers Load more |
 | View button and its one menu | Built |
 | Group by: None, Date updated, Tag, Status, Owner | Built. Date groups are Today, Yesterday, This week, This month, Earlier (the mockup's "Last week" is "This week", meaning the last 7 days) |
-| Group headings with a count, a click folds the group | Built |
+| Group headings with a count, a click folds the group | Built, on a slightly darker band than the mockup drew |
 | A page with two tags shows under both; biggest tag first; "No tag" last | Built |
 | Sort by: Last updated, Title A to Z, Date created | Built |
 | Show on each row: Tags, Status, Preview text, Owner | Built. Owner starts on (the mockup drew it off) because every row already showed its owner |
-| "+" new page in the header | Built (the page starts with the list's type) |
+| "+" new page in the header | Built. A type's page starts with that type and goes where that type's pages live; from All notes or My notes it goes where New note would put it (the space's folder, My notes, or the root in the company space), never somewhere guessed from the rows on screen. It waits until the list has loaded |
+| Keyboard | The menu takes focus when it opens, Arrow keys, Home and End walk it, Esc hands focus back to the button that opened it |
 | Row: icon, title, verified shield, preview, status pill, tags, "2h ago · Owner" | Built |
 | Row icons | Changed after the pick: clean outline icons in a chosen colour, never emoji (the owner's later call). A page without its own icon gets the plain page outline |
 | Choice remembered per list | Built (device-local) |
@@ -76,4 +80,5 @@ Other built states: [built-header-1280.png](built-header-1280.png) and
 | A picker to change a page's icon and colour | Deferred to the sidebar and icons work (today the keys are set in the page's properties source or by an agent's `edit_note`) |
 | The mockup's sidebar (Views, Archive, Folders rows) | Not built on purpose: the owner dropped Views and Archive and asked for a quieter sidebar, drawn separately |
 | Status wording | The rows keep the app's existing pills (Approved, Stale, Needs review, Draft); the mockup wrote "Verified" |
+| Known limits | Search and grouping work over the pages loaded so far (50, or 200 when grouped), and search also matches preview text that a row is not showing. A folded group can hide the open page. Tags and icon are read from the first 8,000 characters of a page |
 | Agent tools | None new. Sort, tags and icon are on the same `notes-list` route agents' people use; the view choice is a per-device display setting with nothing to store on the server |
