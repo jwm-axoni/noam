@@ -166,6 +166,40 @@ describe("setting up a knowledge base", () => {
 });
 
 describe("readers get the published version only", () => {
+  it("the tree hands each reader the face of the text they may see: type, icon, tags and excerpt", async () => {
+    const f = await fixture();
+    const { page, kbFolder } = await makeKb(f);
+    const approvedText =
+      '---\ntype: policy\ntags: [pricing, sales]\nnoam_presentation_version: 1\nnoam_icon: "lucide:scale"\nnoam_icon_color: blue\n---\n# Pricing\n\nThe published rule.\n';
+    docWriter.store.set(page, approvedText);
+    expect((await approve(f.owner, page)).status).toBe(201);
+    // A draft since then: another type, another icon, other words.
+    const draftText = approvedText.replace("type: policy", "type: doc").replace("lucide:scale", "lucide:star").replace("The published rule.", "A secret draft line.");
+    docWriter.store.set(page, draftText);
+    await pool.query(
+      `INSERT INTO note_index (doc_id, vault_id, content) VALUES ($1, $2, $3)
+       ON CONFLICT (doc_id) DO UPDATE SET content = EXCLUDED.content`,
+      [page, f.vault, draftText],
+    );
+
+    const reader = await http(f.reader, "GET", `/api/vaults/${f.vault}/knowledge-base/${kbFolder}/tree`);
+    expect(reader.body.pages).toHaveLength(1);
+    expect(reader.body.pages[0]).toMatchObject({
+      access: "published",
+      type: "policy",
+      icon: { kind: "lucide", id: "scale", color: "blue" },
+      tags: ["pricing", "sales"],
+      excerpt: "Pricing The published rule.",
+      ownerName: "Dana Ruiz",
+    });
+    expect(JSON.stringify(reader.body)).not.toContain("secret draft");
+
+    const editor = await http(f.editor, "GET", `/api/vaults/${f.vault}/knowledge-base/${kbFolder}/tree`);
+    expect(editor.body.pages[0]).toMatchObject({ access: "live", type: "doc", icon: { kind: "lucide", id: "star", color: "blue" } });
+    expect(editor.body.pages[0].excerpt).toContain("A secret draft line.");
+    expect(typeof editor.body.pages[0].updatedAt).toBe("string");
+  });
+
   it("a page nobody verified yet does not exist for a reader, on any surface", async () => {
     const f = await fixture();
     const { page, kbFolder } = await makeKb(f);

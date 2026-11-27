@@ -4,6 +4,7 @@ import {
   decideEntry,
   decideLanding,
   homeHref,
+  kbHref,
   settingsHref,
   spaceSettingsHref,
   isPersonalSettingsTab,
@@ -157,6 +158,15 @@ describe("decideLanding", () => {
     });
     expect(homeHref("team handbook", "recent")).toBe("/v/team%20handbook/recent");
     expect(homeHref("team-handbook")).toBe("/v/team-handbook");
+  });
+
+  it("opens the knowledge base front page of a URL's vault", () => {
+    expect(parseRoute("/v/team-handbook/kb")).toEqual({ kind: "kb", vault: "team-handbook" });
+    expect(parseRoute("/v/team-handbook/kb/")).toEqual({ kind: "kb", vault: "team-handbook" });
+    expect(decideLanding(parseRoute("/v/team-handbook/kb"), vaults, null)).toEqual({ action: "kb", vault: handbook });
+    expect(decideLanding(parseRoute("/v/someone-elses/kb"), vaults, null)).toEqual({ action: "not-found" });
+    expect(decideEntry(parseRoute("/v/a/kb"), false, "/v/a/kb")).toEqual({ action: "redirect", to: "/sign-in?next=%2Fv%2Fa%2Fkb" });
+    expect(kbHref("team handbook")).toBe("/v/team%20handbook/kb");
   });
 
   it("opens the Needs review inbox of a URL's vault", () => {

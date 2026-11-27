@@ -1,8 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { NoteListItem } from "../../lib/sidebarTypes";
 import {
+  arrangedBy,
   dateBucket,
+  defaultListView,
   DEFAULT_LIST_VIEW,
+  groupOptions,
+  KB_LIST_VIEW,
+  longTitle,
+  rowPill,
+  rowChips,
   filterRows,
   groupRows,
   listViewKey,
@@ -229,5 +236,90 @@ describe("spacePending", () => {
   it("stops waiting once the source answered without it (a stale pick)", () => {
     expect(spacePending("team:g1", "company", all)).toBe(false);
     expect(spacePending("personal", "company", all)).toBe(false);
+  });
+});
+
+describe("the knowledge base list", () => {
+  it("starts grouped by section, and only it offers Section", () => {
+    expect(defaultListView("kb")).toEqual(KB_LIST_VIEW);
+    expect(defaultListView("all")).toEqual(DEFAULT_LIST_VIEW);
+    expect(groupOptions("kb").map((o) => o.label)).toEqual(["None", "Section", "Date updated", "Tag", "Status", "Owner"]);
+    expect(groupOptions("type").map((o) => o.value)).not.toContain("section");
+    expect(parseListView(null, "kb")).toEqual(KB_LIST_VIEW);
+    // As drawn: name, preview and time. The rest is a click away in View, and a saved choice wins.
+    expect(KB_LIST_VIEW.show).toEqual({ tags: false, status: false, preview: true, owner: false });
+    expect(parseListView({ show: { tags: true } }, "kb").show).toEqual({ ...KB_LIST_VIEW.show, tags: true });
+    expect(parseListView({ group: "section" }, "kb").group).toBe("section");
+    expect(parseListView({ group: "section" }, "all").group).toBe(DEFAULT_LIST_VIEW.group);
+    expect(parseListView({ group: "section" }).group).toBe(DEFAULT_LIST_VIEW.group);
+  });
+
+  it("spells out a row's status only when the shield cannot show it", () => {
+    const base = { docId: "d", relPath: "A.md", excerpt: null, team: null, updatedAt: null, ownerName: null, tags: [] as string[], icon: null };
+    expect(rowPill({ ...base, approval: "approved", freshness: null })).toBeNull();
+    expect(rowPill({ ...base, approval: "approved", freshness: "stale" })).toEqual({ text: "Stale", tone: "stale" });
+    expect(rowPill({ ...base, approval: "draft", freshness: null })).toEqual({ text: "Draft", tone: "draft" });
+    expect(rowPill({ ...base, approval: "none", freshness: "due" })).toEqual({ text: "Needs review", tone: "review" });
+  });
+
+  it("gives a long list name the header's room", () => {
+    expect(longTitle("Knowledge base")).toBe(true);
+    expect(longTitle("Meeting notes")).toBe(true);
+    expect(longTitle("All notes")).toBe(false);
+    expect(longTitle("  Policies  ")).toBe(false);
+  });
+
+  it("says how the list is arranged", () => {
+    expect(arrangedBy({ group: "section", sort: "updated" })).toBe("Section");
+    expect(arrangedBy({ group: "none", sort: "title" })).toBe("Title");
+  });
+
+  it("groups by section, biggest first, General last", () => {
+    const rows = [
+      item("a", { section: "Finance" }),
+      item("b", { section: "HR" }),
+      item("c", { section: "hr" }),
+      item("d", { section: "General" }),
+      item("e", { section: "General" }),
+      item("f", { section: "General" }),
+      item("g", { section: null }),
+    ];
+    const groups = groupRows(rows, "section", NOW);
+    expect(groups.map((g) => [g.label, g.items.length])).toEqual([
+      ["HR", 2],
+      ["Finance", 1],
+      ["General", 4],
+    ]);
+    expect(groups.map((g) => g.key)).toEqual(["s:hr", "s:finance", "none"]);
+  });
+
+  it("puts a new page in the knowledge base's folder", () => {
+    expect(newPageFolder("kb", "Knowledge base/HR", "Knowledge base")).toBe("Knowledge base");
+    expect(newPageFolder("kb", null, null)).toBeNull();
+  });
+});
+
+describe("rowChips", () => {
+  it("draws the team first, then tags, and folds the rest behind +N", () => {
+    expect(rowChips("HR", ["policy", "leave", "2026"])).toEqual({
+      shown: [
+        { text: "HR", kind: "team", short: true },
+        { text: "policy", kind: "tag", short: false },
+      ],
+      more: 2,
+      rest: "leave, 2026",
+    });
+  });
+  it("says a tag that repeats the team once, and skips blanks", () => {
+    expect(rowChips("HR", ["hr", " ", "policy"])).toEqual({
+      shown: [
+        { text: "HR", kind: "team", short: true },
+        { text: "policy", kind: "tag", short: false },
+      ],
+      more: 0,
+      rest: "",
+    });
+    expect(rowChips(null, undefined)).toEqual({ shown: [], more: 0, rest: "" });
+    expect(rowChips(null, ["a", "b", "c"], 1)).toEqual({ shown: [{ text: "a", kind: "tag", short: true }], more: 2, rest: "b, c" });
   });
 });

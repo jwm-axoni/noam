@@ -50,6 +50,9 @@ import {
   type Cover,
   type CoverPlan,
 } from "./coverModel";
+import { shownIcon } from "./iconModel";
+import { PageIcon } from "./PageIcon";
+import { readPageFace, type PageFace } from "./pageFaceModel";
 import { PageCover, type CoverActions } from "./PageCover";
 import { relFor, resolveRel } from "./commentAnchors";
 import { anchorAt, placeAnchor, type Placement } from "./commentsModel";
@@ -175,7 +178,13 @@ export function LiveNote({
   comments,
   selectionAsk,
   changeMarks,
+  onChangeIcon,
 }: {
+  /**
+   * The icon beside the title was clicked (only offered while the page is
+   * editable): open the picker at this point, starting from what is drawn.
+   */
+  onChangeIcon?: (at: { x: number; y: number }, face: PageFace) => void;
   api: ApiClient;
   cache: DocCacheBackend;
   userId: string;
@@ -362,15 +371,26 @@ export function LiveNote({
   // The page's cover, read from its frontmatter in the live text (so a
   // teammate's change, an agent's edit or the YAML source all redraw it).
   const [cover, setCover] = useState<Cover | null>(null);
+  // Its icon and type, read the same way, for the outline icon beside the title.
+  const [face, setFace] = useState<PageFace>({ icon: null, type: null });
   useEffect(() => {
     if (!session) {
       setCover(null);
+      setFace({ icon: null, type: null });
       return;
     }
     let last = "";
+    let lastFace = "";
     const read = () => {
       // The frontmatter is at the top: a long body never needs splitting.
-      const next = readCover(textOf(session.text.toString().slice(0, COVER_SCAN_CHARS)));
+      const head = textOf(session.text.toString().slice(0, COVER_SCAN_CHARS));
+      const nextFace = readPageFace(head);
+      const faceKey = JSON.stringify(nextFace);
+      if (faceKey !== lastFace) {
+        lastFace = faceKey;
+        setFace(nextFace);
+      }
+      const next = readCover(head);
       const key = JSON.stringify(next);
       if (key === last) return;
       last = key;
@@ -442,9 +462,8 @@ export function LiveNote({
       modeCompartment: propsCompartment.current,
       title: false,
       propertiesLayout: "expandable",
-      // The cover has its own UI above the title. The web has no page-icon
-      // control yet, so `noam_icon` is editable only in the YAML source here;
-      // every presentation key stays out of Properties either way.
+      // The cover has its own UI above the title and the icon its picker
+      // beside it; every presentation key stays out of Properties.
       hiddenKeys: PRESENTATION_PROPERTY_KEYS,
       onShowSource: () => showSourceRef.current?.(),
     };
@@ -798,7 +817,28 @@ export function LiveNote({
       {state !== "no-access" && <PageCover slot="banner" cover={cover} editable={coverEditable} actions={coverActions} />}
       <div className="web-note-head">
         {state !== "no-access" && <PageCover slot="add" cover={cover} editable={coverEditable} actions={coverActions} />}
-        <h1 className="web-note-title">{title}</h1>
+        <div className="web-note-titleline">
+          {state !== "no-access" &&
+            (coverEditable && onChangeIcon ? (
+              <button
+                type="button"
+                className="web-note-icon is-button"
+                aria-label="Change icon"
+                title="Change icon"
+                onClick={(e) => {
+                  const r = e.currentTarget.getBoundingClientRect();
+                  onChangeIcon({ x: r.left, y: r.bottom + 6 }, face);
+                }}
+              >
+                <PageIcon icon={shownIcon(face.icon, face.type)} />
+              </button>
+            ) : (
+              <span className="web-note-icon">
+                <PageIcon icon={shownIcon(face.icon, face.type)} />
+              </span>
+            ))}
+          <h1 className="web-note-title">{title}</h1>
+        </div>
         {byline}
       </div>
       <div className="editor-host-wrap">

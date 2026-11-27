@@ -29,6 +29,10 @@ describe("outline extractor", () => {
     ]);
   });
 
+  it("never reads the properties block as a heading", () => {
+    expect(outlineOf("---\ntype: guide\ntags: [a]\n---\n## Real\n\nText\n")).toEqual([{ level: 2, text: "Real" }]);
+  });
+
   it("ignores hash text inside fenced code blocks", () => {
     expect(outlineOf("# Real\n\n```\n# Not a heading\n## also not\n```\n\n## Also real\n")).toEqual([
       { level: 1, text: "Real" },

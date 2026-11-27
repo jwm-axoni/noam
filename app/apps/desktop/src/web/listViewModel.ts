@@ -6,7 +6,7 @@ import { itemPill, itemTitle } from "./sidebarModel";
 // grouped, sorted and what each row shows. Nothing here reaches the server
 // except the sort; the choice is device-local, per list.
 
-export type ListGroup = "none" | "date" | "tag" | "status" | "owner";
+export type ListGroup = "none" | "section" | "date" | "tag" | "status" | "owner";
 export type ListSort = "updated" | "title" | "created";
 export type RowField = "tags" | "status" | "preview" | "owner";
 
@@ -21,6 +21,40 @@ export const DEFAULT_LIST_VIEW: ListViewPrefs = {
   sort: "updated",
   show: { tags: true, status: true, preview: true, owner: true },
 };
+
+/**
+ * The knowledge base list opens grouped by section, each row its name, preview and time, as drawn: the
+ * shield already says a page is verified. Tags, status and owner are one click away in View.
+ */
+export const KB_LIST_VIEW: ListViewPrefs = {
+  group: "section",
+  sort: "updated",
+  show: { tags: false, status: false, preview: true, owner: false },
+};
+
+/**
+ * The status a row spells out under its text. A verified page says so once, with the shield beside its
+ * name (as drawn); only a state the shield cannot show (Needs review, Stale, Draft) gets words.
+ */
+export function rowPill(item: NoteListItem): ReturnType<typeof itemPill> {
+  const pill = itemPill(item);
+  return pill?.tone === "approved" ? null : pill;
+}
+
+/** A list name this long gets the header's room: in a narrow column the sort shows as its icon alone. */
+export const LONG_TITLE_CHARS = 12;
+export function longTitle(title: string): boolean {
+  return title.trim().length >= LONG_TITLE_CHARS;
+}
+
+export function defaultListView(listKind: string): ListViewPrefs {
+  return listKind === "kb" ? KB_LIST_VIEW : DEFAULT_LIST_VIEW;
+}
+
+/** "Section" is only offered where pages have one: the knowledge base list. */
+export function groupOptions(listKind: string): { value: ListGroup; label: string }[] {
+  return listKind === "kb" ? [GROUP_OPTIONS[0], { value: "section", label: "Section" }, ...GROUP_OPTIONS.slice(1)] : GROUP_OPTIONS;
+}
 
 export const GROUP_OPTIONS: { value: ListGroup; label: string }[] = [
   { value: "none", label: "None" },
@@ -47,23 +81,26 @@ export function listViewKey(vaultId: string, listKey: string): string {
   return `noam.web.listView.${vaultId}.${listKey}`;
 }
 
-const GROUPS = new Set<string>(GROUP_OPTIONS.map((o) => o.value));
+const GROUPS = new Set<string>([...GROUP_OPTIONS.map((o) => o.value), "section"]);
 const SORTS = new Set<string>(SORT_OPTIONS.map((o) => o.value));
 
 /** Whatever localStorage held, as a valid choice (anything unknown falls back to the default). */
-export function parseListView(raw: unknown): ListViewPrefs {
-  if (!raw || typeof raw !== "object") return DEFAULT_LIST_VIEW;
+export function parseListView(raw: unknown, listKind = "all"): ListViewPrefs {
+  const base = defaultListView(listKind);
+  if (!raw || typeof raw !== "object") return base;
   const r = raw as Record<string, unknown>;
-  const show = { ...DEFAULT_LIST_VIEW.show };
+  const show = { ...base.show };
   if (r.show && typeof r.show === "object") {
     for (const f of ROW_FIELDS) {
       const v = (r.show as Record<string, unknown>)[f.value];
       if (typeof v === "boolean") show[f.value] = v;
     }
   }
+  const group = typeof r.group === "string" && GROUPS.has(r.group) ? (r.group as ListGroup) : base.group;
   return {
-    group: typeof r.group === "string" && GROUPS.has(r.group) ? (r.group as ListGroup) : DEFAULT_LIST_VIEW.group,
-    sort: typeof r.sort === "string" && SORTS.has(r.sort) ? (r.sort as ListSort) : DEFAULT_LIST_VIEW.sort,
+    // Only the knowledge base has sections.
+    group: group === "section" && listKind !== "kb" ? "none" : group,
+    sort: typeof r.sort === "string" && SORTS.has(r.sort) ? (r.sort as ListSort) : base.sort,
     show,
   };
 }
@@ -75,6 +112,11 @@ export function serverSort(sort: ListSort): "updated" | "created" | "name" {
 
 export function sortShort(sort: ListSort): string {
   return SORT_OPTIONS.find((o) => o.value === sort)?.short ?? "Updated";
+}
+
+/** The word beside the count: how the list is arranged ("Section" while it is cut into sections, else the sort). */
+export function arrangedBy(view: Pick<ListViewPrefs, "group" | "sort">): string {
+  return view.group === "section" ? "Section" : sortShort(view.sort);
 }
 
 /** The search box: title, preview text and tags, case-insensitive; every word must match. */
@@ -134,7 +176,10 @@ export function groupRows(items: NoteListItem[], group: ListGroup, now: number):
     by.set(key, g);
   };
   for (const it of items) {
-    if (group === "date") {
+    if (group === "section") {
+      const sec = it.section?.trim() || "General";
+      add(sec === "General" ? "none" : `s:${sec.toLowerCase()}`, sec, it);
+    } else if (group === "date") {
       const b = dateBucket(it.updatedAt, now);
       add(b, b, it);
     } else if (group === "status") {
@@ -191,7 +236,7 @@ export function pagesLine(shown: number, total: number): string {
  * notes list can never drop a private page at the shared root.
  */
 export function newPageFolder(
-  kind: "all" | "type" | "team" | "mine",
+  kind: "all" | "type" | "team" | "mine" | "kb",
   rowsFolder: string | null,
   home: string | null,
 ): string | null {
@@ -236,4 +281,33 @@ export function menuStep(key: string): 1 | -1 | "first" | "last" | null {
   if (key === "Home") return "first";
   if (key === "End") return "last";
   return null;
+}
+
+/** Chips a row shows before the rest fold into "+N": the row is one line, always. */
+export const ROW_CHIPS_MAX = 2;
+export const CHIP_SHORT_CHARS = 4;
+
+/**
+ * A row's chips: the team first, then the page's tags (a tag that repeats the
+ * team's name is said once). Only the first {@link ROW_CHIPS_MAX} are drawn;
+ * `more` is how many are behind "+N", and `rest` names them for its tooltip.
+ * A `short` chip is drawn whole; when a row runs out of room the long ones are
+ * cut with "…" first.
+ */
+export function rowChips(
+  team: string | null | undefined,
+  tags: readonly string[] | undefined,
+  max = ROW_CHIPS_MAX,
+): { shown: { text: string; kind: "team" | "tag"; short: boolean }[]; more: number; rest: string } {
+  const t = team?.trim() ?? "";
+  const all: { text: string; kind: "team" | "tag" }[] = [
+    ...(t ? [{ text: t, kind: "team" as const }] : []),
+    ...(tags ?? []).filter((x) => x.trim() !== "" && x.toLowerCase() !== t.toLowerCase()).map((x) => ({ text: x, kind: "tag" as const })),
+  ];
+  const hidden = all.slice(max);
+  return {
+    shown: all.slice(0, max).map((c) => ({ ...c, short: c.text.length <= CHIP_SHORT_CHARS })),
+    more: hidden.length,
+    rest: hidden.map((c) => c.text).join(", "),
+  };
 }

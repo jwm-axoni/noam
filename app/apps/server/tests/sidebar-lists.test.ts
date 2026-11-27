@@ -220,10 +220,12 @@ describe("sidebar lists", () => {
         ownerName: rows[0].name,
         tags: [],
         icon: null,
+        type: "spec",
       });
       expect(byId.get(f.notes.deep)).toMatchObject({ approval: "draft", freshness: null, team: "Engineers" });
-      expect(byId.get(f.notes.deal)).toMatchObject({ approval: "none", team: "Sales team" });
-      expect(byId.get(f.notes.readme)).toMatchObject({ team: null, excerpt: "Just a readme." });
+      // A row's type is read like the Types section reads it: trimmed, and null when the page names none.
+      expect(byId.get(f.notes.deal)).toMatchObject({ approval: "none", team: "Sales team", type: "deal" });
+      expect(byId.get(f.notes.readme)).toMatchObject({ team: null, excerpt: "Just a readme.", type: null });
     });
 
     it("filters by type, folder subtree and team", async () => {

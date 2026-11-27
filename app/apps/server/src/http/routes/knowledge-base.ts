@@ -21,6 +21,10 @@ import {
   listVisibleFolders,
 } from "../../permissions/vault-docs.js";
 import { hiddenNotesAmong } from "../../registry/note-kinds.js";
+import { frontmatterEntries } from "../../knowledge/markdown.js";
+import { excerptOf } from "../../portal/excerpt.js";
+import { noteIcon } from "../../render/presentation.js";
+import { listTags } from "./sidebar-lists.js";
 import { reviewAction } from "../../knowledge/review.js";
 import { getSession } from "../session.js";
 
@@ -69,6 +73,22 @@ function statusOf(approvalRevision: string | null, liveRevision: string | null, 
 }
 
 /** The folder rows of one knowledge base the caller can see, root first. */
+/** How much of a page's text the tree reads for its row: the frontmatter and the first lines. */
+const KB_HEAD_CHARS = 8000;
+const KB_EXCERPT_CHARS = 280;
+
+/**
+ * What a list row and a front-page card draw for a page, cut from the text
+ * THIS reader may see (the live text for someone who reads drafts, the
+ * approved text for a published-only reader): its first `type`, its own icon,
+ * its tags and a short excerpt. Null text = nothing known yet.
+ */
+function pageFace(head: string | null) {
+  if (head === null) return { type: null, icon: null, tags: [] as string[], excerpt: null };
+  const type = frontmatterEntries(head).find((e) => e.key === "type")?.values[0] ?? null;
+  return { type, icon: noteIcon(head), tags: listTags(head), excerpt: excerptOf(head, KB_EXCERPT_CHARS) };
+}
+
 async function kbFolders(userId: string, kb: KnowledgeBase, rootPath: string) {
   const prefix = `${rootPath.toLowerCase()}/`;
   return (await listVisibleFolders(userId, kb.vaultId))
@@ -270,14 +290,23 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
       approved_rel_path: string | null;
       live_revision: string | null;
       lifecycle: string | null;
+      live_head: string | null;
+      approved_head: string | null;
+      edited_at: Date | null;
+      owner_name: string | null;
     }>(
       `SELECT n.id, n.rel_path, n.folder_id, ap.revision AS approval_revision, ap.approved_at, ap.rel_path AS approved_rel_path,
-              ks.source_revision AS live_revision, lc.state AS lifecycle
+              ks.source_revision AS live_revision, lc.state AS lifecycle,
+              left(ni.content, ${KB_HEAD_CHARS}) AS live_head, ap.head AS approved_head,
+              COALESCE(n.last_edited_at, n.updated_at, n.created_at) AS edited_at, u.name AS owner_name
          FROM notes n
          LEFT JOIN note_knowledge_state ks ON ks.doc_id = n.id
          LEFT JOIN note_lifecycle lc ON lc.doc_id = n.id
+         LEFT JOIN note_index ni ON ni.doc_id = n.id AND ni.vault_id = n.vault_id
+         LEFT JOIN "user" u ON u.id = n.created_by
          LEFT JOIN LATERAL (
-           SELECT a.revision, a.approved_at, a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
+           SELECT a.revision, a.approved_at, a.rel_path, left(a.content, ${KB_HEAD_CHARS}) AS head
+             FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
          ) ap ON true
         WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND starts_with(lower(n.rel_path), $2)
         ORDER BY lower(n.rel_path)`,
@@ -300,6 +329,9 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
           access: "live" as const,
           status: statusOf(n.approval_revision, n.live_revision, n.lifecycle === "in_review"),
           publishedAt: n.approved_at ? new Date(n.approved_at).toISOString() : null,
+          updatedAt: n.edited_at ? new Date(n.edited_at).toISOString() : null,
+          ownerName: n.owner_name,
+          ...pageFace(n.live_head),
         });
       } else if (published.has(n.id) && n.approval_revision !== null) {
         pages.push({
@@ -309,6 +341,10 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
           access: "published" as const,
           status: "verified" as const,
           publishedAt: n.approved_at ? new Date(n.approved_at).toISOString() : null,
+          // A published-only reader gets the approved text's face, never the draft's.
+          updatedAt: n.approved_at ? new Date(n.approved_at).toISOString() : null,
+          ownerName: n.owner_name,
+          ...pageFace(n.approved_head),
         });
       }
     }

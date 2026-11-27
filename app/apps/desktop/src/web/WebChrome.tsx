@@ -633,6 +633,8 @@ export function NoteTopBar({
     parent?: { label: string; href: string; onNavigate: (to: string) => void };
     /** A team home's trail ("Sales › GTM Ops › Deal desk"): crumbs with `onSelect` open that space. */
     trail?: { label: string; onSelect?: () => void }[];
+    /** One button on the right of the bar ("+ New page" on the knowledge base). */
+    action?: ReactNode;
   } | null;
   onOpenSidebar: () => void;
   menuItems: readonly MenuEntry[];
@@ -735,6 +737,7 @@ export function NoteTopBar({
         </button>
       )}
       <span className="web-topbar-space" />
+      {page?.action}
       {!page && kb}
       {!page && share}
       {!page && width && (

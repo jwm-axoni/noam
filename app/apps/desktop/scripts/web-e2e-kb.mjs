@@ -11,7 +11,7 @@
 //    Skip the seed with WEB_E2E_SKIP_SEED=1 on a db that has it.
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium:
-//    - the READER (Zoe, outside Sales) in the Sales space: the KNOWLEDGE BASE tree
+//    - the READER (Zoe, outside Sales): the knowledge base's page list
 //      without "Partner pricing", the published text only (the draft's sentence is
 //      not on screen, the removed one is), "Verified" by the author's name, no
 //      switch and no buttons, the outline following the scroll;
@@ -170,10 +170,13 @@ try {
     check("reader: never the draft", !text.includes("partner manager"));
     check("reader: Verified by the author's name", (await page.locator(".web-kb-byline").innerText()).includes("Verified"));
     check("reader: no switch and no buttons", (await page.locator(".web-kb-switch, .web-kb-actions").count()) === 0);
-    const tree = await page.locator(".web-sec-kb").innerText();
-    check("reader: the tree lists verified pages", tree.includes("Pricing approval rules"));
-    await page.locator(".web-sec-kb").getByRole("button", { name: "Approvals" }).click();
-    check("reader: never a page nobody verified", !(await page.locator(".web-sec-kb").innerText()).includes("Partner pricing"));
+    // The sidebar has ONE Knowledge base row and no tree; what a reader may list is the tree read.
+    check("reader: one Knowledge base row, no tree", (await page.locator(".web-sections .web-side-nav-row", { hasText: "Knowledge base" }).count()) === 1 && (await page.locator(".web-sec-kb, .web-kb-tree").count()) === 0);
+    const kbRow = await one("SELECT kb.folder_id, kb.vault_id FROM knowledge_bases kb JOIN folders f ON f.id = kb.folder_id WHERE f.path = $1", [KB]);
+    const listed = await page.evaluate(async ([v, f]) => (await fetch(`/api/vaults/${v}/knowledge-base/${f}/tree`)).json(), [kbRow.vault_id, kbRow.folder_id]);
+    const listedPaths = (listed.pages ?? []).map((p) => p.relPath).join(" | ");
+    check("reader: the knowledge base lists verified pages", listedPaths.includes("Pricing approval rules"), listedPaths);
+    check("reader: never a page nobody verified", !listedPaths.includes("Partner pricing"), listedPaths);
     check("reader: the outline is there", (await page.locator(".web-kb-outline button").count()) >= 5);
     await page.screenshot({ path: join(SHOTS, "kb-reader-1440.png") });
     // Scroll: the outline follows. The page fits a 900 px window, so shorten it first.

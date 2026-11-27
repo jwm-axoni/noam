@@ -1,13 +1,19 @@
 import type { FactorySummary, NoteListItem, SidebarPrefs, SourceSummary, TeamRow, TypeCount } from "../lib/sidebarTypes";
 import type { Participant } from "../lib/presence/participants";
+import { typeRowIcon } from "./iconModel";
 
 // Every decision the sectioned sidebar (picked option A, three columns) and
 // its middle note list make, kept pure. Sections are what a person SEES:
 // the admin's features turn one off, the person's own prefs hide or reorder
 // the rest, and nothing here decides what anyone can open.
 
-/** Sections this build draws, in the mockup's order. */
-export const DRAWN_SECTIONS = ["inbox", "all_notes", "teams", "factories", "agents", "sources", "types", "folders"] as const;
+/**
+ * Sections this build draws, in the picked sidebar's order (docs/design/sidebar-v2/): the page rows,
+ * then Types as the only list of places, then the groups that start folded. Teams became spaces and
+ * the Folders tree left the web sidebar (folders stay as plumbing); Knowledge base is a fixed row
+ * after Inbox, not a section a person can hide.
+ */
+export const DRAWN_SECTIONS = ["inbox", "all_notes", "types", "factories", "agents", "sources"] as const;
 export type DrawnSection = (typeof DRAWN_SECTIONS)[number];
 
 /** A section the admin can switch off, by its feature id. */
@@ -18,18 +24,17 @@ const SECTION_FEATURE: Partial<Record<DrawnSection, string>> = {
 };
 
 /** Inbox and All notes are rows, not collapsible groups. */
-export const COLLAPSIBLE: ReadonlySet<DrawnSection> = new Set(["teams", "factories", "agents", "sources", "types", "folders"]);
+export const COLLAPSIBLE: ReadonlySet<DrawnSection> = new Set(["factories", "agents", "sources", "types"]);
 
 export function visibleSections(prefs: SidebarPrefs | null, enabledFeatures: readonly string[] | null): DrawnSection[] {
-  const drawn = new Set<string>(DRAWN_SECTIONS);
-  // An order nobody saved is the server's catalogue order; draw the mockup's instead.
-  const chosen = prefs?.updatedAt ? prefs.order : [];
-  const order = [...chosen.filter((s) => drawn.has(s)), ...DRAWN_SECTIONS];
+  // The picked sidebar has one order. A saved order is only ever a snapshot of an older drawing
+  // (nothing on the web reorders sections), so it is not followed; what a person hid stays hidden.
+  const order = DRAWN_SECTIONS;
   const hidden = new Set((prefs?.hidden ?? []).filter((s) => s !== "inbox"));
   const enabled = enabledFeatures ? new Set(enabledFeatures) : null;
   const out: DrawnSection[] = [];
-  for (const s of order as DrawnSection[]) {
-    if (out.includes(s) || hidden.has(s)) continue;
+  for (const s of order) {
+    if (hidden.has(s)) continue;
     const feature = SECTION_FEATURE[s];
     // Until features/me answers, a gated section stays out rather than flashing in.
     if (feature && (!enabled || !enabled.has(feature))) continue;
@@ -40,12 +45,12 @@ export function visibleSections(prefs: SidebarPrefs | null, enabledFeatures: rea
 
 // ---- Collapsed state (device-local) ------------------------------------------
 
-/** Every group starts collapsed so the sidebar isn't overwhelming; a click remembers. */
-export function isCollapsed(stored: Record<string, boolean>, section: DrawnSection): boolean {
-  return stored[section] ?? true;
+/** Types starts open (it is the list of places); every other group starts folded. A click remembers. */
+export function isCollapsed(stored: Record<string, boolean>, section: DrawnSection | "starred"): boolean {
+  return stored[section] ?? section !== "types";
 }
 
-export function toggleCollapsed(stored: Record<string, boolean>, section: DrawnSection): Record<string, boolean> {
+export function toggleCollapsed(stored: Record<string, boolean>, section: DrawnSection | "starred"): Record<string, boolean> {
   return { ...stored, [section]: !isCollapsed(stored, section) };
 }
 
@@ -56,18 +61,6 @@ export function colorSlot(name: string): number {
   let h = 2166136261;
   for (const ch of name.toLowerCase()) h = Math.imul(h ^ ch.codePointAt(0)!, 16777619) >>> 0;
   return h % 8;
-}
-
-export type TypeIcon = "project" | "decision" | "policy" | "meeting" | "person" | "doc";
-
-export function typeIcon(value: string): TypeIcon {
-  const v = value.trim().toLowerCase().replace(/ies$/, "y").replace(/s$/, "");
-  if (v === "project") return "project";
-  if (v === "decision" || v === "adr") return "decision";
-  if (v === "policy") return "policy";
-  if (v === "meeting" || v === "meeting-note") return "meeting";
-  if (v === "person" || v === "people" || v === "contact") return "person";
-  return "doc";
 }
 
 /** "policy" → "Policies", "Meeting" → "Meetings": a type reads as its plural list. */
@@ -85,7 +78,7 @@ export function typeLabel(value: string): string {
 export function typeRows(types: readonly TypeCount[]) {
   return types
     .filter((t) => t.value.trim() !== "" && t.count > 0)
-    .map((t) => ({ value: t.value, label: typeLabel(t.value), count: t.count, icon: typeIcon(t.value), color: colorSlot(t.value) }));
+    .map((t) => ({ value: t.value, label: typeLabel(t.value), count: t.count, icon: typeRowIcon(t.value) }));
 }
 
 export function teamRows(teams: readonly TeamRow[]) {
@@ -153,10 +146,13 @@ export type ListSelection =
   | { kind: "all" }
   | { kind: "type"; value: string }
   | { kind: "team"; groupId: string; name: string }
-  | { kind: "mine"; folderId: string };
+  | { kind: "mine"; folderId: string }
+  /** The knowledge base of the space you are in, by section. Its rows come from the knowledge base itself. */
+  | { kind: "kb" };
 
 export function listKey(s: ListSelection): string {
   if (s.kind === "mine") return "mine";
+  if (s.kind === "kb") return "kb";
   return s.kind === "all" ? "all" : s.kind === "type" ? `type:${s.value}` : `team:${s.groupId}`;
 }
 
@@ -166,6 +162,7 @@ export function sameList(a: ListSelection | null, b: ListSelection | null): bool
 
 export function listTitle(s: ListSelection): string {
   if (s.kind === "mine") return "My notes";
+  if (s.kind === "kb") return "Knowledge base";
   return s.kind === "all" ? "All notes" : s.kind === "type" ? typeLabel(s.value) : s.name;
 }
 
@@ -179,6 +176,7 @@ export function parseSelection(raw: unknown): ListSelection | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
   if (r.kind === "all") return { kind: "all" };
+  if (r.kind === "kb") return { kind: "kb" };
   if (r.kind === "mine" && typeof r.folderId === "string" && r.folderId) return { kind: "mine", folderId: r.folderId };
   if (r.kind === "type" && typeof r.value === "string" && r.value) return { kind: "type", value: r.value };
   if (r.kind === "team" && typeof r.groupId === "string" && typeof r.name === "string") {

@@ -2,8 +2,9 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import type { ApiClient } from "../lib/api";
 import type { FactorySummary, SidebarPrefs, SourceSummary, TeamRow, TeamSpaceRow, TypeCount } from "../lib/sidebarTypes";
 import type { Participant } from "../lib/presence/participants";
+import { BookOpenCheck, Files, Inbox, Lock } from "lucide-react";
 import { ICON } from "./WebChrome";
-import { INBOX_ICON } from "./ReviewPage";
+import { PageIcon } from "./PageIcon";
 import { sectionsFor, type Space } from "./spacesModel";
 import {
   agentRows,
@@ -14,18 +15,19 @@ import {
   sameList,
   sourceRows,
   syncedTitle,
-  teamRows,
   toggleCollapsed,
   typeRows,
   visibleSections,
   type DrawnSection,
   type ListSelection,
-  type TypeIcon,
 } from "./sidebarModel";
 
-// The sectioned sidebar (picked option A, three columns). The note list
-// column beside it is NoteListColumn.tsx. Each section reads its own server list; a list that
-// fails or that this server does not offer yet simply leaves its section out.
+// The sidebar (picked "Clean sidebar, outline icons", mockups + parity list in
+// docs/design/sidebar-v2/): the page rows on top (Home, Inbox, Knowledge base,
+// All notes, My notes), then Types as the only list of places, then Starred and
+// the groups that start folded. No folder tree and no knowledge base tree: the
+// middle column (NoteListColumn.tsx) lists pages. Each group reads its own
+// server list; one that fails or that this server does not offer is left out.
 
 type Maybe<T> = T | null; // null: not loaded, or not offered by this server
 
@@ -176,24 +178,13 @@ function readCollapsed(): Record<string, boolean> {
   }
 }
 
-const TYPE_ICON: Record<TypeIcon, ReactNode> = {
-  project: ICON.project,
-  decision: ICON.decision,
-  policy: ICON.shield,
-  meeting: ICON.calendar,
-  person: ICON.person,
-  doc: ICON.file,
-};
-
 const SECTION_LABEL: Record<DrawnSection, string> = {
   inbox: "Inbox",
   all_notes: "All notes",
-  teams: "Teams",
   factories: "Automations",
   agents: "Agents",
   sources: "Sources",
   types: "Types",
-  folders: "Folders",
 };
 
 function Row({
@@ -262,7 +253,6 @@ export function SidebarSections({
   onInbox,
   list,
   onList,
-  folders,
   myNotes = null,
   onFactory,
   activeFactoryId = null,
@@ -273,9 +263,12 @@ export function SidebarSections({
 }: {
   /** Page links drawn first in the top band (Home). */
   top?: ReactNode;
-  /** The space's KNOWLEDGE BASE page tree, the first band under the page links. */
-  knowledgeBase?: ReactNode;
-  /** The picked space (B1 + A2): the company drops Teams, a team or My notes keeps only what it can scope. */
+  /**
+   * The Knowledge base row, right after Inbox: ONE row that opens the knowledge base of the space
+   * you are in (never a tree). `count` is its pages as this person reads them; null = not known yet.
+   */
+  knowledgeBase?: { href: string; active: boolean; count: number | null; onOpen: () => void } | null;
+  /** The picked space (B1 + A2): a team or My notes keeps only what it can scope. */
   space?: Space | null;
   data: SidebarData;
   enabledFeatures: readonly string[] | null;
@@ -286,20 +279,18 @@ export function SidebarSections({
   onInbox: () => void;
   list: ListSelection | null;
   onList: (s: ListSelection) => void;
-  folders: ReactNode;
   /** The person's private folder row, drawn under All notes; null when the feature is off. */
   myNotes?: { count: number | null; active: boolean; onOpen: () => void } | null;
   /** Opens a factory's review page; without it factory rows are static. */
   onFactory?: (factoryId: string) => void;
   activeFactoryId?: string | null;
-  /** Starred notes the reader can open, drawn above Teams; none = no section. */
+  /** Starred notes the reader can open, drawn under Types; none = no section. */
   starred?: { rows: readonly { docId: string; label: string }[]; activeDocId: string | null; onOpen: (docId: string) => void } | null;
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = (s: DrawnSection | "starred") =>
     setCollapsed((c) => {
-      // Starred starts open (the mockup); every other group starts collapsed.
-      const next = s === "starred" ? { ...c, starred: !(c.starred ?? false) } : toggleCollapsed(c, s);
+      const next = toggleCollapsed(c, s);
       try {
         localStorage.setItem(COLLAPSED_KEY, JSON.stringify(next));
       } catch {
@@ -309,7 +300,6 @@ export function SidebarSections({
     });
 
   const types = data.types ? typeRows(data.types) : null;
-  const teams = data.teams ? teamRows(data.teams) : null;
   const factories = data.factories ? factoryRows(data.factories) : null;
   const agents = data.participants ? agentRows(data.participants) : null;
   const sources = data.sources ? sourceRows(data.sources, Date.now()) : null;
@@ -317,28 +307,14 @@ export function SidebarSections({
   const has: Record<DrawnSection, boolean> = {
     inbox: true,
     all_notes: true,
-    teams: !!teams && teams.length > 0,
     factories: !!factories && factories.length > 0,
     agents: !!agents && agents.length > 0,
     sources: !!sources && sources.length > 0,
     types: !!types && types.length > 0,
-    folders: true,
   };
 
   const body = (s: DrawnSection): ReactNode => {
     switch (s) {
-      case "teams":
-        return teams!.map((t) => (
-          <Row
-            key={t.groupId}
-            icon={<span className={`web-sec-chip c${t.color}`}>{t.initial}</span>}
-            label={t.name}
-            trailing={t.locked ? <span className="web-sec-lock" title="Read-only">{ICON.lock}</span> : null}
-            count={countLabel(t.noteCount)}
-            active={sameList(list, { kind: "team", groupId: t.groupId, name: t.name })}
-            onClick={() => onList({ kind: "team", groupId: t.groupId, name: t.name })}
-          />
-        ));
       case "factories":
         return factories!.map((f) =>
           onFactory ? (
@@ -381,15 +357,13 @@ export function SidebarSections({
         return types!.map((t) => (
           <Row
             key={t.value}
-            icon={<span className={`web-sec-icon c${t.color}`}>{TYPE_ICON[t.icon]}</span>}
+            icon={<PageIcon className="web-sec-icon" icon={t.icon} />}
             label={t.label}
             count={countLabel(t.count)}
             active={sameList(list, { kind: "type", value: t.value })}
             onClick={() => onList({ kind: "type", value: t.value })}
           />
         ));
-      case "folders":
-        return folders;
       default:
         return null;
     }
@@ -399,7 +373,41 @@ export function SidebarSections({
   // Tolaria's split: the page rows sit together at the top, and every group below
   // gets its own band with a rule between them.
   const topRows: ReactNode[] = [];
-  const bands: ReactNode[] = knowledgeBase ? [<Fragment key="kb">{knowledgeBase}</Fragment>] : [];
+  const bands: ReactNode[] = [];
+  const starredBand =
+    starred && starred.rows.length > 0
+      ? (() => {
+          const closed = isCollapsed(collapsed, "starred");
+          return (
+            <div key="starred" className="web-sec web-sec-starred">
+              <button
+                type="button"
+                className="web-sec-head"
+                aria-expanded={!closed}
+                aria-controls="web-sec-starred"
+                onClick={() => toggle("starred")}
+              >
+                <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
+                Starred
+              </button>
+              {!closed && (
+                <div id="web-sec-starred" className="web-sec-body">
+                  {starred.rows.map((r) => (
+                    <Row
+                      key={r.docId}
+                      icon={<span className="web-sec-icon web-sec-star">{ICON.star}</span>}
+                      label={r.label}
+                      active={starred.activeDocId === r.docId}
+                      onClick={() => starred.onOpen(r.docId)}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()
+      : null;
+  let starredDrawn = false;
   for (const s of order) {
     if (!has[s]) continue;
     if (s === "inbox") {
@@ -407,7 +415,7 @@ export function SidebarSections({
         <Row
           key={s}
           href={inboxHref}
-          icon={INBOX_ICON}
+          icon={<Inbox aria-hidden="true" />}
           label="Inbox"
           count={reviewCount ? String(reviewCount) : null}
           srCount=" to review"
@@ -415,13 +423,27 @@ export function SidebarSections({
           onClick={onInbox}
         />,
       );
+      if (knowledgeBase) {
+        topRows.push(
+          <Row
+            key="knowledge-base"
+            href={knowledgeBase.href}
+            icon={<BookOpenCheck aria-hidden="true" />}
+            label="Knowledge base"
+            count={knowledgeBase.count ? countLabel(knowledgeBase.count) : null}
+            srCount=" pages"
+            active={knowledgeBase.active}
+            onClick={knowledgeBase.onOpen}
+          />,
+        );
+      }
       continue;
     }
     if (s === "all_notes") {
       topRows.push(
         <Fragment key={s}>
           <Row
-            icon={ICON.file}
+            icon={<Files aria-hidden="true" />}
             label="All notes"
             count={countLabel(noteCount)}
             active={sameList(list, { kind: "all" })}
@@ -429,7 +451,7 @@ export function SidebarSections({
           />
           {myNotes && (
             <Row
-              icon={ICON.lock}
+              icon={<Lock aria-hidden="true" />}
               label="My notes"
               count={myNotes.count ? countLabel(myNotes.count) : null}
               active={myNotes.active}
@@ -438,36 +460,6 @@ export function SidebarSections({
           )}
         </Fragment>,
       );
-      if (starred && starred.rows.length > 0) {
-        const closed = collapsed.starred ?? false;
-        bands.push(
-          <div key="starred" className="web-sec web-sec-starred">
-            <button
-              type="button"
-              className="web-sec-head"
-              aria-expanded={!closed}
-              aria-controls="web-sec-starred"
-              onClick={() => toggle("starred")}
-            >
-              <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
-              Starred
-            </button>
-            {!closed && (
-              <div id="web-sec-starred" className="web-sec-body">
-                {starred.rows.map((r) => (
-                  <Row
-                    key={r.docId}
-                    icon={<span className="web-sec-icon web-sec-star">{ICON.star}</span>}
-                    label={r.label}
-                    active={starred.activeDocId === r.docId}
-                    onClick={() => starred.onOpen(r.docId)}
-                  />
-                ))}
-              </div>
-            )}
-          </div>,
-        );
-      }
       continue;
     }
     if (!COLLAPSIBLE.has(s)) continue;
@@ -486,7 +478,14 @@ export function SidebarSections({
         )}
       </div>,
     );
+    // Starred sits right under Types (the mockup's order).
+    if (s === "types" && starredBand) {
+      bands.push(starredBand);
+      starredDrawn = true;
+    }
   }
+  // With no Types band to follow (none yet, or hidden), Starred leads the groups.
+  if (starredBand && !starredDrawn) bands.unshift(starredBand);
 
   return (
     <nav className="web-sections" aria-label="Sidebar">

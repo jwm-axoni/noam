@@ -197,10 +197,24 @@ function unquoted(token: string): string {
  */
 export function planSetProperty(markdown: string, key: string, value: string | null): TextOp[] {
   validate(key, value);
+  return planWrite(markdown, key, value, value === null ? null : serializePropertyValue(value));
+}
+
+/**
+ * The same minimal span edit for one of the server's own `noam_*` keys (a
+ * page's icon). Not reachable from the property route, which refuses those
+ * keys: the caller validates the value. `serialized` is the YAML written as
+ * is, so a version marker stays the bare number the readers expect.
+ */
+export function planSetReserved(markdown: string, key: string, value: string | null, serialized: string | null = value): TextOp[] {
+  if (!/^noam_[a-z_]{1,48}$/.test(key)) throw new SetPropertyError("invalid_key", "not a presentation key");
+  return planWrite(markdown, key, value, serialized);
+}
+
+function planWrite(markdown: string, key: string, value: string | null, serialized: string | null): TextOp[] {
   const bom = markdown.startsWith("﻿") ? 1 : 0;
   const lines = splitLines(markdown, bom);
   const eol = /\r\n/.test(markdown) ? "\r\n" : "\n";
-  const serialized = value === null ? null : serializePropertyValue(value);
   const yamlKey = PROPERTY_KEY.test(key) && !/[: #]/.test(key) ? key : JSON.stringify(key);
 
   if (lines[0]?.text.trim() !== "---") {

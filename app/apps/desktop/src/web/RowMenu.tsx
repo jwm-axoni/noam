@@ -5,7 +5,8 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Download, ExternalLink, FolderInput, Link2, PencilLine, Star, StarOff, Trash2 } from "lucide-react";
+import { Copy, Download, ExternalLink, FolderInput, Link2, PencilLine, Shapes, Star, StarOff, Trash2 } from "lucide-react";
+import type { NoteListIcon } from "../lib/sidebarTypes";
 import type { ApiClient } from "../lib/api";
 import { menuStep } from "./listViewModel";
 import { movedPath } from "./mySettingsModel";
@@ -28,12 +29,16 @@ export interface RowTarget {
   docId: string;
   path: string;
   label: string;
+  /** What the row draws now, so Change icon opens on it. */
+  icon?: NoteListIcon | null;
+  type?: string | null;
 }
 
 const ICONS: Record<RowAction, (starred: boolean) => ReactNode> = {
   "open-tab": () => <ExternalLink aria-hidden="true" />,
   star: (starred) => (starred ? <StarOff aria-hidden="true" /> : <Star aria-hidden="true" />),
   rename: () => <PencilLine aria-hidden="true" />,
+  icon: () => <Shapes aria-hidden="true" />,
   duplicate: () => <Copy aria-hidden="true" />,
   move: () => <FolderInput aria-hidden="true" />,
   "copy-link": () => <Link2 aria-hidden="true" />,

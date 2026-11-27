@@ -353,7 +353,7 @@ demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home (three Featured p
 through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
 five teams with folder grants (one view-only), four identity-provider departments (one steward, a SCIM token, a pending invitation, sign-ins spread over weeks), backdated edits and approvals plus a governance policy
-and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the Sales knowledge base (`scripts/demo/kbShowcase.ts`), the owner's My notes, an egress allowlist of made-up model and tool
+and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the Sales knowledge base and the company's (24 verified pages in HR, Finance and IT & Security sections, each with a type, tags and an icon; `scripts/demo/kbShowcase.ts`), the owner's My notes, an egress allowlist of made-up model and tool
 names narrowed in the HR and Legal managed spaces, two service identities with a token each (plaintext
 thrown away) and a few refused egress-log rows, so
 every web screen has data on the preview. Bulk notes are spread over the past two months so Recent
@@ -437,12 +437,18 @@ note inside it (a PATCH to a top-level folder; never another `My notes - …`). 
 Better Auth `change-password` and keeps other sessions. Every decision is in the pure
 `mySettingsModel.ts`. Browser proof: `scripts/web-e2e-settings.mjs` (review seed). Its second row,
 **Your helper** (`/settings/me/helper`), is the Ask mascot's page (see Your helper below).
-**The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note) replaces the old
-bare tree. `WebSidebar.tsx` draws Home, Inbox, All notes and My notes as one top band, then Starred,
-Automations (factories), Agents, Sources, Types and Folders each as its own band under a full-width divider
+**The sectioned sidebar** (picked layout A, three columns: sidebar | note list | note, then the picked
+sidebar v2, mockups + parity list in `docs/design/sidebar-v2/`) replaces the old bare tree. `WebSidebar.tsx`
+draws Home, Inbox, Knowledge base, All notes and My notes as one top band, then Types, Starred,
+Automations (factories), Agents and Sources each as its own band under a full-width divider
 (picked option A "divider bands", `docs/design/spaces/README.md`; Settings is never a sidebar
-row), groups that start collapsed and remember a click per device
-(`noam.web.sidebar.collapsed`). Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
+row). Types is the only list of places and starts open; every other group starts folded, and a click is
+remembered per device (`noam.web.sidebar.collapsed`). There is NO folder tree, Folders band, Views or
+Archive row on the web: folders stay as plumbing (paths, grants, Move to…, the knowledge base's sections).
+**Knowledge base** is ONE row, never a tree: it opens the front page of the knowledge base of the space
+you are in (see Knowledge base front page below), its pill the page count; My notes has no such row.
+The section order is the drawing's (`sidebarModel.ts DRAWN_SECTIONS`); a saved `order` is no longer
+followed (nothing on the web reorders sections), a saved `hidden` still is. Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
 Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
 leaves the section out); both rows are static for now (no page to open). The
 order and hidden sections come from `GET …/sidebar-prefs` (an order nobody saved, `updatedAt: null`,
@@ -459,9 +465,9 @@ parity list in `docs/design/spaces/`): the top switcher (`WebChrome.tsx SidebarT
 spaces as cards, three then "Show N more teams". There are exactly three kinds: the company (the vault),
 each team the person is IN whose `/teams` row names folders in this vault (`memberCount`, `folders`, own
 teams only), and My notes. The pick is remembered per vault (`noam.web.space.<vaultId>`); a team or My
-notes scopes the sidebar to Home, Inbox, All notes, Types and Folders (`notes-list` and `/types` take
-`teamGroupId`/`folderId`, the inbox feed is filtered to the space's paths, the tree to its folders) and
-New note lands in its first folder; the company space drops the Teams section. Every row's count is a
+notes scopes the sidebar to Home, Inbox, Knowledge base (a team's own; none in My notes), All notes and
+Types (`notes-list` and `/types` take `teamGroupId`/`folderId`, the inbox feed is filtered to the space's
+paths) and New note lands in its first folder; teams are spaces, never a sidebar section. Every row's count is a
 pill. Every decision is in the pure `spacesModel.ts`. Browser proof: `scripts/web-e2e-spaces.mjs` (demo
 seed). **Team spaces from the directory** (picked option A, mockups + parity list in
 `docs/design/team-spaces/`): the switcher's teams come from `GET /api/orgs/:orgId/team-spaces` (the team tree;
@@ -473,11 +479,39 @@ lists pass `subteams=1`, New note lands in its OWN first folder, `Space.home`) a
 home (`TeamHome.tsx`, decisions in the pure `teamHomeModel.ts`) instead of a list: breadcrumb trail
 in the top bar, a Part of / Lead / People card (a roll-up: Lead / Teams / "N across M teams"), and
 Knowledge base, Projects, Meetings and Working pages ("What changed this week" for a roll-up) from
-`GET /api/vaults/:vaultId/team-spaces/:groupId/home`. Browser proof: `scripts/web-e2e-team-spaces.mjs` (demo seed). Browser proof for the sections: `scripts/web-e2e-sidebar.mjs`
-(review seed + server `scripts/web-e2e-sidebar-seed.ts`: types, a group, a department, two factories,
-and a generated `HR/_Index.md`). The folder tree asks `GET /api/notes?flags=hidden`; rows flagged `hidden` (index pages and
-folder companions, by `noam_kind`, never by filename) stay in the tree data so links and URLs still
-resolve to them, but the folder tree, quick open and the note counts leave them out.
+`GET /api/vaults/:vaultId/team-spaces/:groupId/home`. Browser proof: `scripts/web-e2e-team-spaces.mjs` (demo seed). Browser proof for the sidebar: `scripts/web-e2e-sidebar-v2.mjs`
+(demo seed; server `scripts/web-e2e-sidebar-seed.ts` is still what `web-e2e-verify.mjs` seeds with). The web's
+tree data asks `GET /api/notes?flags=hidden`; rows flagged `hidden` (index pages and
+folder companions, by `noam_kind`, never by filename) stay in that data so links and URLs still
+resolve to them, but quick open and the note counts leave them out.
+**Knowledge base front page** (picked option B "Wiki front page", `/v/:vault/kb`, `KnowledgeBaseHome.tsx`,
+full width, no list column): "<Space> knowledge base", a line with the page and section counts, a search box
+(pages whose name, text or tags hold every typed word; Enter opens the first; search only, it does not ask),
+one card per SECTION with its four most recently verified pages and "See all N", then Recently verified;
+"+ New page" in the top bar for someone who writes drafts there. A section is the first folder under the
+knowledge base (`kbHomeModel.ts sectionOf`; a page right under it is in General), cards biggest first and
+General last, a section's icon guessed from its name (`sectionIcon`). "See all" or a page opens the middle
+list (`ListSelection { kind: "kb" }`) grouped by section with the section scrolled into view; that list's
+rows come from the same ONE read as the front page, `GET …/knowledge-base/:folderId/tree`, so a
+published-only reader sees published pages and their approved text, and it sorts in the browser. It opens
+calm, as drawn: name, preview and time, with tags, status and owner off until View turns them on
+(`listViewModel.ts KB_LIST_VIEW`; only this list offers Group by Section). A space with no knowledge base
+shows "Set up the knowledge base" to owners/admins (`POST …/knowledge-base`) and a plain line to everyone
+else. Every decision is in the pure `kbHomeModel.ts`.
+**Outline icons** (picked "outline icons with a colour you pick"; never an emoji or a picture, the owner's
+call): a row, a card and the open page's own heading draw ONE lucide icon in one colour (`PageIcon.tsx`,
+decisions in the pure `iconModel.ts`): the page's own `noam_icon: lucide:<id>` + `noam_icon_color` when it
+has one, else its TYPE's icon and colour (`typeDefaultIcon`; a type nobody knows keeps one spare colour by
+its name), else the plain gray page; an emoji icon falls back to the type's. So a new page starts with its
+type's icon with nothing written. The heading's icon is read from the text in the editor
+(`pageFaceModel.ts readPageFace`), so an agent's change redraws it. **Change icon** (the row menu, or a click
+on the heading's icon; `IconPicker.tsx`, a bottom sheet below 700 px) offers 24 icons, "Find an icon…" over
+lucide's whole set (48 at most) and seven colours; each pick is one `PUT /api/notes/:docId/icon`, the row
+redrawn once the server accepts it, and "Use the type's icon" clears it. Rows keep their chips on ONE line:
+two tags (soft tinted chips, no outline), the rest behind "+N" with the names in its tooltip, the time and
+owner giving way first (`listViewModel.ts rowChips`), the preview two lines at most. A list name of 12
+characters or more ("Knowledge base") is never cut in a narrow column: the sort shows as its icon alone
+(`longTitle`).
 **Factory review** (`/v/:vault/factories/:id[/r/:rid]`, picked option B "Draft as a document") opens from a
 factory row in the sidebar's Automations section; the sidebar then shows that factory's requests in three
 groups (To review, In progress, Done) with Retry on a failed one and a New request form (title only,
@@ -590,7 +624,7 @@ against the note's real live revision).
 bar (`NoteTopBar` `star` / `share` slots). The star right after the path is a sidebar pin `{kind:"note", id}`
 in the caller's own `sidebar-prefs`: each toggle re-reads prefs and applies only its one add/remove
 (`shareModel.ts planStar`; a never-saved layout is saved in the order the sidebar draws, so nothing
-reshuffles), and the sidebar's **Starred** group (above Teams, open by default, hidden when empty) lists only
+reshuffles), and the sidebar's **Starred** group (after Types, folded by default, hidden when empty) lists only
 pins whose note is in the reader's tree. On the right, avatars (3, then "+N") and a button labelled by the
 access summary ("HR + 2 people", "Everyone in the vault", "Only you") open `SharePopover.tsx`, portalled to
 `<body>` (a bottom sheet below 700 px): People (the managed-space notice, "Add someone…" — inside a managed
@@ -617,7 +651,7 @@ in the server's words. Every decision is in the pure `shareModel.ts`. Browser pr
 three notes for the owner; it also checks a My notes note and the folder-row confirm).
 **Page info** is the rail's fifth tool (`PageInfoPanel.tsx`, from the picked properties/page-info mockup;
 needs a note): "On this page" is the editor's own outline (`lib/editor/outline.ts` `extractOutline`, which
-`LiveNote` publishes for its bound AND reading views, so a fenced `#` is not a heading; a click moves the
+`LiveNote` publishes for its bound AND reading views, so a fenced `#` is not a heading and neither is a `#` line inside the frontmatter; a click moves the
 cursor there) and "Linked from" is `GET …/notes/:docId/backlinks` (no context snippets yet). Indents and
 labels are in the pure `pageInfoModel.ts`. Browser proof: `scripts/web-e2e-info.mjs` (review seed).
 **Comments** (picked option B, mockups + parity list in `docs/design/comments/`) are the rail's seventh tool,
@@ -664,7 +698,8 @@ menu takes focus on open, arrows walk it, Esc returns focus to its opener. Every
 `docs/design/row-menu/`, `RowMenu.tsx`): a right-click, the menu key or Shift+F10 on a row of the middle list
 opens a menu at the pointer (portalled, pulled back inside the window; a bottom sheet after a 500 ms press
 below 700 px, where a short tap still opens the page): Open in new tab, Add to / Remove from Starred (the top
-bar's `toggleStar`), Rename, Duplicate, Move to…, Copy link, Export… (the existing `ExportDialog`) and Delete.
+bar's `toggleStar`), Rename, Change icon (the icon picker, see Outline icons above), Duplicate, Move to…,
+Copy link, Export… (the existing `ExportDialog`) and Delete.
 Rename and Move are the ordinary note PATCH (a rename keeps the folder and the doc id; a slash, an empty name
 or a taken name is refused in the window), Delete is the ordinary soft delete behind a confirm, and Duplicate
 is `POST /api/notes/:docId/duplicate`, whose copy then opens. The menu adds no permission: every refusal is the
@@ -713,9 +748,8 @@ count on it), with a Draft / In review / Verified byline, a step strip, Submit f
 reviewer Send back and Verify and publish (the approvals POST, from the Draft side only, signed with the sha256 of the editor text).
 The Draft side is the live editor with inline change marks (`lib/editor/changeMarks.ts`, a CM6 field:
 added words underlined, removed ones struck, initials at each change); "View changes" opens Changes since
-published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's KNOWLEDGE BASE section is the space's tree
-(`…/knowledge-base/:folderId/tree`), and on a page opened from elsewhere it stays the page's own knowledge
-base. On this page follows the scroll on both sides. **Publish to knowledge base…** (⋯ menu, on a page outside every
+published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's Knowledge base row (one row, no tree; see Knowledge base front page above) stays the open
+one on a knowledge base page. On this page follows the scroll on both sides. **Publish to knowledge base…** (⋯ menu, on a page outside every
 knowledge base when `GET …/knowledge-bases` says this person `writes` one of the workspace's; `PublishToKbDialog`)
 is the ordinary note PATCH into that knowledge base's folder, then `kb/review submit`; a page approved before the
 move shows readers that approved version meanwhile, which the dialog says. A published-only page never redirects to Home while
@@ -855,7 +889,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   400 `invalid_cursor` — `sort=title` keys on `left(title, 512)` + id in ORDER BY, keyset and cursor
   alike, so a long title cannot outgrow the decoder; `sort=name` keys the same way on the lowercased file
   stem, the name a row SHOWS, which is what the web's "Title A to Z" asks for; a NUL byte in a param is 400 `invalid_param`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
-  createdAt, ownerName, tags, icon }], nextCursor, total }` (`tags` = the frontmatter `tags` read by `frontmatterTags` like `/tags`, at most
+  createdAt, ownerName, tags, icon, type }], nextCursor, total }` (`type` = the page's first frontmatter `type`, as `/types` counts it; `tags` = the frontmatter `tags` read by `frontmatterTags` like `/tags`, at most
   `LIST_TAGS_MAX` 8; `icon` = the page's `noam_icon` as `render/presentation.ts noteIcon` reads it, only
   under `noam_presentation_version: 1`, `{ kind: "lucide", id, color } | { kind: "emoji", value } | null`),
   excerpts cut like Needs review's, approval from
@@ -879,7 +913,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `{…}`/`[…]` spanning lines, an indented root mapping and any column-0 line that is no key refuse the whole block (a
   plain `null`/`~`/`true` is rewritten quoted when that string is asked for); 409 `content_not_on_server` / `revision_conflict` like
   the approvals route; answers `{ revision, changed }`. Proofs: `tests/note-properties.test.ts`,
-  `tests/frontmatter-set.test.ts`. A group
+  `tests/frontmatter-set.test.ts`. `PUT /api/notes/:docId/icon { icon: string | null, color?: string | null }`
+  (`http/routes/note-icon.ts`, same gate: edit else 403 `no_write_access`, none → 404; body ≤ 1 KB) gives a
+  page its own outline icon or clears it: `icon` is a lucide name (lowercase words joined by dashes, ≤ 64,
+  else 400 `invalid_icon`), `color` one of violet, blue, teal, green, amber, orange, rose, slate (400
+  `invalid_color`; dropped with a `null` icon). `knowledge/page-icon.ts planSetPageIcon` plans it as minimal
+  span edits of `noam_presentation_version: 1`, `noam_icon: lucide:<id>` and `noam_icon_color` through
+  `frontmatter-set.ts planSetReserved` (the one way a `noam_*` key is written, never reachable from the
+  property route), under the doc writer's per-doc lock, so every other byte is kept and an unmodelled
+  frontmatter is 409 with nothing written; 409 `content_not_on_server`; answers `{ revision, changed }`. MCP
+  `set_page_icon` is the same plan behind `edit_note`'s gates (`requireWritableContent`: scope, egress, run
+  taint). Proofs: `tests/note-icon.test.ts`. A group
   grant reaches nothing under an item set Private, as in the resolver.
   `http/routes/search.ts` — `GET /api/vaults/:vaultId/search?q=&cursor=&limit=` (member; default 20, max 50;
   q ≤ 200, blank 400 `query_required`): full-text over the readable set minus hidden kinds and deleted notes, on
@@ -1111,7 +1155,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (39; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (40; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1687,7 +1731,10 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   caller can see), `POST /api/vaults/:vaultId/knowledge-base { groupId? }` (owner/admin, idempotent; "Knowledge
   base" at the root or inside the team's shallowest granted folder, adopting a folder already there; marking
   an existing folder closes its pages' sockets and fires `onAclChanged`), `GET …/knowledge-base/:folderId/tree`
-  (folders + pages as this caller reads them; a reader gets only folders leading to a published page),
+  (folders + pages as this caller reads them; a reader gets only folders leading to a published page; each
+  page also carries what a list row draws, `type`, `icon`, `tags`, `excerpt`, `ownerName` and `updatedAt`, cut
+  from an 8000-char head of the text THIS caller reads: the approved text and its approval time for a
+  published-only reader, never the draft's),
   `GET /api/notes/:docId/kb` (access, status draft | in_review | verified, author, published text, and for
   live readers the review request and `changes`: the published text against the draft word by word, each
   change credited to the saver of the first `note_versions` row since the approval that carried it, the

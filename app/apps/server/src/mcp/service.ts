@@ -56,6 +56,8 @@ import { aiGovernance, hiddenStaleDocs } from "../governance/ai.js";
 import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
 import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./doc-writer.js";
+import { SetPropertyError } from "../knowledge/frontmatter-set.js";
+import { PageIconError, parsePageIcon, planSetPageIcon, type PageIconInput } from "../knowledge/page-icon.js";
 import {
   EgressBlockedError,
   managedMoveCheck,
@@ -1396,6 +1398,50 @@ export async function editNote(
   );
   await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
   return { docId, applied: edits.length, bytes: content.length, revision };
+}
+
+/**
+ * `set_page_icon`: give a note its own outline icon and colour, or clear it
+ * (`icon: null`, the note then shows its type's icon). The same frontmatter
+ * edit the web's icon picker makes, behind `edit_note`'s gates.
+ */
+export async function setPageIcon(ctx: McpContext, docId: string, icon: unknown, color: unknown) {
+  let input: PageIconInput;
+  try {
+    input = parsePageIcon(icon, color);
+  } catch (err) {
+    if (err instanceof PageIconError) throw new McpToolError(err.message, { code: "invalid" });
+    throw err;
+  }
+  const note = await requireWritableContent(ctx.auth, docId, "set_page_icon");
+  if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
+    throw new McpToolError("This note's text has not reached the server yet, so its icon can't be set", { code: "invalid" });
+  }
+  let changed = false;
+  let result: { revision: string };
+  try {
+    result = await writeOrToolError(() =>
+      ctx.docWriter.editContent(
+        note.vault_id,
+        docId,
+        (current) => {
+          const ops = planSetPageIcon(current, input);
+          changed = ops.length > 0;
+          return ops;
+        },
+        writeActor(ctx.auth),
+      ),
+    );
+  } catch (err) {
+    if (err instanceof SetPropertyError) {
+      throw new McpToolError("This note's frontmatter is written in a way this tool can't change; edit it with edit_note", {
+        code: "invalid",
+      });
+    }
+    throw err;
+  }
+  if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  return { docId, icon: input.icon, color: input.color, changed, revision: result.revision };
 }
 
 // ── blocks (S2a) ─────────────────────────────────────────────────────────────

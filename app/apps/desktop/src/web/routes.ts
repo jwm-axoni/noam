@@ -15,6 +15,7 @@
 //   /v/:vault/settings/billing   vault settings: Billing
 //   /v/:vault/settings/governance  vault settings: Governance (review rules)
 //   /v/:vault/settings/features  vault settings: Features
+//   /v/:vault/kb        the knowledge base front page of the space you are in (section cards)
 //   /v/:vault/kb/:folderId/settings  Space settings › Knowledge base (workspace owners/admins, the team's leads)
 //   /v/:vault/factories/:id[/r/:requestId]  a factory's requests, one draft as a document (factory review)
 //   /v/:vault/featured  every page featured on Home, as cards
@@ -32,6 +33,7 @@ export type WebRoute =
   | { kind: "vault"; vault: string; page?: HomeSubPage }
   | { kind: "note"; vault: string; docId: string }
   | { kind: "review"; vault: string }
+  | { kind: "kb"; vault: string }
   | { kind: "settings"; vault: string; tab: SettingsTab; groupId?: string | null }
   | { kind: "factory"; vault: string; factoryId: string; requestId: string | null }
   | { kind: "space-settings"; vault: string; folderId: string }
@@ -107,6 +109,7 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
   if (!vault) return { kind: "unknown" };
   if (parts.length === 2) return { kind: "vault", vault };
   if (parts.length === 3 && parts[2] === "review") return { kind: "review", vault };
+  if (parts.length === 3 && parts[2] === "kb") return { kind: "kb", vault };
   if (parts.length === 3 && (HOME_SUB_PAGES as readonly string[]).includes(parts[2])) {
     return { kind: "vault", vault, page: parts[2] as HomeSubPage };
   }
@@ -190,6 +193,11 @@ export function homeHref(vaultKey: string, page: HomeSubPage | null = null): str
   return page ? `${vaultHref(vaultKey)}/${page}` : vaultHref(vaultKey);
 }
 
+/** The knowledge base front page (of whichever space is picked). */
+export function kbHref(vaultKey: string): string {
+  return `/v/${encodeURIComponent(vaultKey)}/kb`;
+}
+
 export function reviewHref(vaultKey: string): string {
   return `/v/${encodeURIComponent(vaultKey)}/review`;
 }
@@ -253,7 +261,7 @@ export type EntryDecision =
 export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string): EntryDecision {
   if (!signedIn) {
     if (route.kind === "sign-in") return { action: "sign-in", next: route.next };
-    if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "settings" || route.kind === "factory" || route.kind === "space-settings") {
+    if (route.kind === "note" || route.kind === "vault" || route.kind === "review" || route.kind === "kb" || route.kind === "settings" || route.kind === "factory" || route.kind === "space-settings") {
       return { action: "redirect", to: signInHref(pathname) };
     }
     return { action: "redirect", to: "/sign-in" };
@@ -268,6 +276,7 @@ export function decideEntry(route: WebRoute, signedIn: boolean, pathname: string
 export type LandingDecision =
   | { action: "open"; vault: WebVault; docId: string | null }
   | { action: "review"; vault: WebVault }
+  | { action: "kb"; vault: WebVault }
   | { action: "settings"; vault: WebVault; tab: SettingsTab; groupId: string | null }
   | { action: "factory"; vault: WebVault; factoryId: string; requestId: string | null }
   | { action: "space-settings"; vault: WebVault; folderId: string }
@@ -285,6 +294,7 @@ export function decideLanding(
     route.kind === "note" ||
     route.kind === "vault" ||
     route.kind === "review" ||
+    route.kind === "kb" ||
     route.kind === "settings" ||
     route.kind === "factory" ||
     route.kind === "space-settings"
@@ -292,6 +302,7 @@ export function decideLanding(
     const vault = findVault(vaults, route.vault);
     if (!vault) return { action: "not-found" };
     if (route.kind === "review") return { action: "review", vault };
+    if (route.kind === "kb") return { action: "kb", vault };
     if (route.kind === "settings") return { action: "settings", vault, tab: route.tab, groupId: route.groupId ?? null };
     if (route.kind === "factory") return { action: "factory", vault, factoryId: route.factoryId, requestId: route.requestId };
     if (route.kind === "space-settings") return { action: "space-settings", vault, folderId: route.folderId };

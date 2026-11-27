@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { ApiClient, type CommentAnchor, type SessionInfo } from "../lib/api";
 import "../App.css";
 import "../components/file-tree.css";
@@ -53,13 +53,13 @@ import {
   homeHref,
   vaultKey,
   writeLastLocation,
+  kbHref,
   type SettingsTab,
   isPersonalSettingsTab,
   type WebRoute,
   type WebVault,
 } from "./routes";
 import {
-  ancestorPaths,
   findNote,
   flattenNotes,
   loadTree,
@@ -75,24 +75,27 @@ import { TeamHome, useTeamHome } from "./TeamHome";
 import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
-import { NoteListColumn } from "./NoteListColumn";
+import { NoteListColumn, type ListSource } from "./NoteListColumn";
+import { BookOpenCheck, House } from "lucide-react";
+import { IconPicker } from "./IconPicker";
+import { iconSaveError, shownIcon, type IconColor, type ShownIcon } from "./iconModel";
+import { KnowledgeBaseHome, type KbHomeState } from "./KnowledgeBaseHome";
+import { kbListItems, type KbSection } from "./kbHomeModel";
 import { spacePending } from "./listViewModel";
 import { SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
 import {
   buildSpaces,
-  folderNoteCount,
   listInSpace,
   upgradeTeamList,
   newNoteFolder,
   parseSpaceKey,
   resolveSpace,
-  scopedTree,
   scopeFeed,
   spaceScope,
   type Space,
 } from "./spacesModel";
 import { DRAWN_SECTIONS, parseSelection, type ListSelection } from "./sidebarModel";
-import type { SidebarPrefs } from "../lib/sidebarTypes";
+import type { NoteListIcon, SidebarPrefs } from "../lib/sidebarTypes";
 import { ShareButton, SharePopover, useNoteSharing } from "./SharePopover";
 import { isStarred, planStar, starredRows } from "./shareModel";
 import { isAdminRole } from "./featuresModel";
@@ -129,11 +132,10 @@ import {
   KbPublishedDoc,
   KbSteps,
   KbSwitch,
-  KnowledgeBaseSection,
   markSpecs,
   useEditorOutlineSource,
   useKbChangesRefresh,
-  useKbTree,
+  useKbTreeState,
   useKnowledgeBases,
   useNoteKb,
   type OutlineSource,
@@ -310,6 +312,7 @@ function WebWorkspace({
   const vaultOpen =
     decision?.action === "open" ||
     decision?.action === "review" ||
+    decision?.action === "kb" ||
     decision?.action === "home" ||
     decision?.action === "settings" ||
     decision?.action === "factory" ||
@@ -317,6 +320,8 @@ function WebWorkspace({
   const openVaultId = vaultOpen ? decision.vault.id : null;
   const wantedDocId = decision?.action === "open" ? decision.docId : null;
   const showReview = decision?.action === "review";
+  /** The knowledge base front page of the picked space. */
+  const showKb = decision?.action === "kb";
   const showHome = decision?.action === "home";
   /** Home's own pages: "See all", "All news", "Recent changes". */
   const homePage = decision?.action === "home" ? decision.page : null;
@@ -326,7 +331,7 @@ function WebWorkspace({
   const spaceSettingsFolder = decision?.action === "space-settings" ? decision.folderId : null;
   const showSpaceSettings = spaceSettingsFolder !== null;
   /** A page that isn't a note: no note rail, no ⋯ note tools. */
-  const isPage = showReview || showHome || showSettings || showFactory || showSpaceSettings;
+  const isPage = showReview || showHome || showKb || showSettings || showFactory || showSpaceSettings;
   const landingKind = decision ? (vaultOpen ? "vault" : decision.action) : null;
 
   // Load the tree whenever the vault changes (not on every note click).
@@ -335,6 +340,7 @@ function WebWorkspace({
     if (
       decision.action !== "open" &&
       decision.action !== "review" &&
+      decision.action !== "kb" &&
       decision.action !== "home" &&
       decision.action !== "settings" &&
       decision.action !== "factory" &&
@@ -493,7 +499,8 @@ function WebWorkspace({
     }
   };
   // Review and settings have their own list; everywhere else the column sits beside the page.
-  const showList = rawList !== null && !showSettings && !showReview && !showFactory && !showSpaceSettings;
+  // The knowledge base front page is a full page too: its list opens with the first page picked from it.
+  const showList = rawList !== null && !showSettings && !showReview && !showKb && !showFactory && !showSpaceSettings;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -627,7 +634,8 @@ function WebWorkspace({
   useEffect(() => setVerifyOpen(false), [verifyDocId]);
 
   // ---- The knowledge base page (picked mockups, docs/design/kb-page/) -------
-  const knowledgeBases = useKnowledgeBases(api, orgId);
+  const [kbListTick, setKbListTick] = useState(0);
+  const knowledgeBases = useKnowledgeBases(api, orgId, kbListTick);
   const spaceKb = knowledgeBases && openVaultId ? kbForSpace(knowledgeBases, openVaultId, currentSpace) : null;
   const [kbTick, setKbTick] = useState(0);
   useEffect(() => setKbTick((n) => n + 1), [open?.tree]);
@@ -646,7 +654,27 @@ function WebWorkspace({
   }, [pageKbFolder, kbLoad.status]);
   const sidebarKb =
     spaceKb ?? (stickyKbFolder ? ((knowledgeBases ?? []).find((r) => r.folderId === stickyKbFolder) ?? null) : null);
-  const kbTree = useKbTree(api, sidebarKb, String(kbTick));
+  const { tree: kbTree, settled: kbTreeSettled } = useKbTreeState(api, sidebarKb, String(kbTick));
+  // The knowledge base list's rows (and the front page's cards) come from the knowledge base's own
+  // read, which answers a published-only reader with published pages; an icon just picked shows at once.
+  const [iconEdits, setIconEdits] = useState<Record<string, NoteListIcon | null>>({});
+  const kbListSource = useMemo<ListSource>(() => {
+    if (kbTree) return { status: "ready", items: kbListItems(kbTree) };
+    if (knowledgeBases === null || (sidebarKb && !kbTreeSettled)) return { status: "loading" };
+    return sidebarKb ? { status: "error", message: "Couldn't load the knowledge base." } : { status: "ready", items: [] };
+  }, [kbTree, knowledgeBases, sidebarKb, kbTreeSettled]);
+  const [kbSetupBusy, setKbSetupBusy] = useState(false);
+  // "See all" on a section's card: the list scrolls to that section once.
+  const [kbJump, setKbJump] = useState<{ groupKey: string; n: number } | null>(null);
+  // The icon picker: opened from a row's "Change icon" or the icon beside a page's title.
+  const [iconPick, setIconPick] = useState<{
+    docId: string;
+    label: string;
+    at: { x: number; y: number };
+    current: ShownIcon;
+    busy: boolean;
+    error: string | null;
+  } | null>(null);
   const [kbPick, setKbPick] = useState<{ docId: string; side: KbSide } | null>(null);
   const kbSide: KbSide = kbNote ? sideFor(kbNote, kbPick && kbPick.docId === wantedDocId ? kbPick.side : null) : "draft";
   // One object per answer, so the editor redraws its marks only when they change.
@@ -1024,7 +1052,7 @@ function WebWorkspace({
   const pickList = (next: ListSelection | null) => {
     setSheetOpen(false);
     chooseList(next);
-    if (next && (showReview || showSettings || showSpaceSettings)) {
+    if (next && (showReview || showKb || showSettings || showSpaceSettings)) {
       keepListUp.current = true;
       navigate(vaultHref(vaultKey(vault)));
     }
@@ -1086,10 +1114,84 @@ function WebWorkspace({
           setRowBusy(false);
         }
       })();
+    } else if (action === "icon") {
+      setIconPick({
+        docId: target.docId,
+        label: target.label,
+        at: rowMenu?.at ?? { x: 200, y: 200 },
+        current: shownIcon(iconEdits[target.docId] !== undefined ? iconEdits[target.docId] : target.icon, target.type),
+        busy: false,
+        error: null,
+      });
     } else {
       setRowDialog({ kind: action, target });
     }
   };
+  // One click in the icon picker: saved through the server (it writes the page's own properties,
+  // so the open editor, teammates and agents all see it), then drawn at once on the rows.
+  const saveIcon = (choice: { icon: string; color: IconColor } | null) => {
+    const pick = iconPick;
+    if (!pick || pick.busy) return;
+    setIconPick({ ...pick, busy: true, error: null });
+    api.setNoteIcon(pick.docId, choice ? choice.icon : null, choice ? choice.color : null).then(
+      () => {
+        const icon: NoteListIcon | null = choice ? { kind: "lucide", id: choice.icon, color: choice.color } : null;
+        setIconEdits((m) => ({ ...m, [pick.docId]: icon }));
+        setIconPick((cur) =>
+          cur && cur.docId === pick.docId
+            ? choice
+              ? { ...cur, busy: false, current: { id: choice.icon, color: choice.color, own: true } }
+              : null
+            : cur,
+        );
+      },
+      (e) => setIconPick((cur) => (cur && cur.docId === pick.docId ? { ...cur, busy: false, error: iconSaveError(e) } : cur)),
+    );
+  };
+  // The Knowledge base row: the front page of the picked space's knowledge base. Its list is
+  // picked along with it, so the first page opened from the front page has the list beside it.
+  const openKb = () => {
+    setSheetOpen(false);
+    chooseList({ kind: "kb" });
+    setListUp(false);
+    navigate(kbHref(vaultKey(vault)));
+  };
+  const openKbPage = (docId: string) => {
+    chooseList({ kind: "kb" });
+    openNote(docId);
+  };
+  const seeAllKb = (section: KbSection) => {
+    chooseList({ kind: "kb" });
+    setKbJump((j) => ({ groupKey: section.key, n: (j?.n ?? 0) + 1 }));
+    // A phone shows the list first (the section's pages); a wide window shows it beside the section's newest page.
+    keepListUp.current = true;
+    navigate(section.firstDocId ? noteHref(vaultKey(vault), section.firstDocId) : vaultHref(vaultKey(vault)));
+  };
+  const setUpKb = async () => {
+    if (kbSetupBusy || !currentSpace || currentSpace.kind === "personal") return;
+    setKbSetupBusy(true);
+    try {
+      await api.setupKnowledgeBase(vault.id, currentSpace.kind === "team" ? (currentSpace.groupId ?? null) : null);
+      setKbListTick((n) => n + 1);
+      await reloadTree(vault);
+    } catch (e) {
+      toast(`Couldn't set up the knowledge base: ${e instanceof Error ? e.message : String(e)}`, "error");
+    } finally {
+      setKbSetupBusy(false);
+    }
+  };
+  const kbSpaceKind: "company" | "team" = currentSpace?.kind === "team" ? "team" : "company";
+  const kbHomeState: KbHomeState =
+    knowledgeBases === null || !currentSpace
+      ? { status: "loading" }
+      : !spaceKb
+        ? { status: "none" }
+        : kbTree && kbTree.knowledgeBase.folderId === spaceKb.folderId
+          ? { status: "ready", tree: kbTree }
+          : kbTreeSettled
+            ? { status: "none" }
+            : { status: "loading" };
+  const kbNewPage = spaceKb?.writes ? () => void newPageWith(spaceKb.path, {}) : null;
   // After a rename, a move or a delete: read the tree again (the list follows it).
   const afterRowChange = async (message: string | null, deletedDocId: string | null = null) => {
     setRowDialog(null);
@@ -1378,7 +1480,7 @@ function WebWorkspace({
                   navigate(vaultHref(vaultKey(vault)));
                 }}
               >
-                {ICON.home}
+                <House aria-hidden="true" />
                 <span>Home</span>
               </a>
               }
@@ -1389,14 +1491,15 @@ function WebWorkspace({
               activeFactoryId={null}
               space={currentSpace}
               knowledgeBase={
-                kbTree && sidebarKb ? (
-                  <KnowledgeBaseSection
-                    tree={kbTree}
-                    activeDocId={wantedDocId}
-                    onOpen={openNote}
-                    onNewPage={sidebarKb.writes ? () => void newPageWith(sidebarKb.path, {}) : null}
-                  />
-                ) : null
+                // One row in every space that can have a knowledge base (My notes has none).
+                currentSpace && currentSpace.kind !== "personal"
+                  ? {
+                      href: kbHref(vaultKey(vault)),
+                      active: showKb || (showList && list?.kind === "kb"),
+                      count: spaceKb && kbTree && kbTree.knowledgeBase.folderId === spaceKb.folderId ? kbTree.pages.length : null,
+                      onOpen: openKb,
+                    }
+                  : null
               }
               data={{ ...sidebarData, types: scopedTypes, prefs: sidebarPrefs }}
               starred={
@@ -1412,19 +1515,13 @@ function WebWorkspace({
                 setListUp(false);
                 navigate(reviewHref(vaultKey(vault)));
               }}
-              list={list}
+              // A list's row is the open one only while that list is on screen (never beside the Inbox or the knowledge base front page).
+              list={showList ? list : null}
               onList={pickList}
               myNotes={
                 myNotesOn && !scoped
-                  ? { count: myNotesCount, active: list?.kind === "mine", onOpen: () => void openMyNotes() }
+                  ? { count: myNotesCount, active: showList && list?.kind === "mine", onOpen: () => void openMyNotes() }
                   : null
-              }
-              folders={
-                <WebTree
-                  nodes={currentSpace ? scopedTree(tree, currentSpace) : tree}
-                  selectedDocId={note?.docId ?? null}
-                  onOpen={openNote}
-                />
               }
             />
           )}
@@ -1457,9 +1554,16 @@ function WebWorkspace({
             onOpenSidebar={() => setSheetOpen(true)}
             refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
             openSignal={listSignal}
+            source={list.kind === "kb" ? kbListSource : null}
+            canAddPage={list.kind !== "kb" || !!sidebarKb?.writes}
+            icons={iconEdits}
+            jump={list.kind === "kb" ? kbJump : null}
             onNewPage={(folder, props) => void newPageWith(folder, props)}
             onRowMenu={(item, at) =>
-              setRowMenu({ target: { docId: item.docId, path: item.relPath, label: noteLabel(item.relPath) }, at })
+              setRowMenu({
+                target: { docId: item.docId, path: item.relPath, label: noteLabel(item.relPath), icon: item.icon ?? null, type: item.type ?? null },
+                at,
+              })
             }
             menuDocId={rowMenu?.target.docId ?? null}
             newPageHome={
@@ -1470,7 +1574,9 @@ function WebWorkspace({
                 personal: myRole !== null && myRole.orgId === orgId && (!myNotesOn || spaceAsked === openVaultId),
               })
                 ? null
-                : list.kind === "mine"
+                : list.kind === "kb"
+                  ? (sidebarKb?.path ?? null)
+                  : list.kind === "mine"
                   ? (mySpace?.path ?? null)
                   : currentSpace && currentSpace.kind !== "company"
                     ? (newNoteFolder(currentSpace)?.path ?? null)
@@ -1494,6 +1600,17 @@ function WebWorkspace({
             page={
               showReview
                 ? { label: "Needs review", icon: INBOX_ICON }
+                : showKb
+                  ? {
+                      label: "Knowledge base",
+                      icon: <BookOpenCheck aria-hidden="true" />,
+                      action: kbNewPage ? (
+                        <button type="button" className="web-btn web-topbar-action" disabled={creating} onClick={kbNewPage}>
+                          {ICON.plus}
+                          <span>New page</span>
+                        </button>
+                      ) : null,
+                    }
                 : showHome
                   ? homePage
                     ? {
@@ -1673,6 +1790,18 @@ function WebWorkspace({
                   navigate(noteHref(vaultKey(v), item.docId));
                 }}
               />
+            ) : showKb ? (
+              <KnowledgeBaseHome
+                state={kbHomeState}
+                spaceName={currentSpace?.name ?? vault.name}
+                spaceKind={kbSpaceKind}
+                isAdmin={isVaultAdmin}
+                setupBusy={kbSetupBusy}
+                onSetup={() => void setUpKb()}
+                onNewPage={kbNewPage}
+                onOpenPage={openKbPage}
+                onSeeAll={seeAllKb}
+              />
             ) : showHome && homePage ? (
               <HomeSubPageView
                 key={`${vault.organizationId}:${homePage}`}
@@ -1753,6 +1882,16 @@ function WebWorkspace({
                   )
                 }
                 changeMarks={kbSide === "draft" ? kbMarks : null}
+                onChangeIcon={(at, face) =>
+                  setIconPick({
+                    docId: note.docId,
+                    label: note.label,
+                    at,
+                    current: shownIcon(face.icon, face.type),
+                    busy: false,
+                    error: null,
+                  })
+                }
                 comments={
                   commentThreads
                     ? {
@@ -1950,6 +2089,18 @@ function WebWorkspace({
           onClose={() => setVerifyOpen(false)}
         />
       )}
+      {iconPick && (
+        <IconPicker
+          label={iconPick.label}
+          current={iconPick.current}
+          at={iconPick.at}
+          busy={iconPick.busy}
+          error={iconPick.error}
+          onPick={saveIcon}
+          onReset={iconPick.current.own ? () => saveIcon(null) : null}
+          onClose={() => setIconPick(null)}
+        />
+      )}
       {rowMenu && (
         <RowMenu
           target={rowMenu.target}
@@ -2138,101 +2289,5 @@ function JoinCodeForm({ onJoin }: { onJoin: (code: string) => Promise<void> }) {
         Workspace owners and admins find the code in Workspace settings, Members.
       </p>
     </form>
-  );
-}
-
-function WebTree({
-  nodes,
-  selectedDocId,
-  onOpen,
-}: {
-  nodes: WebTreeNode[];
-  selectedDocId: string | null;
-  onOpen: (docId: string) => void;
-}) {
-  const selectedPath = useMemo(() => {
-    if (!selectedDocId) return null;
-    return findNote(nodes, selectedDocId)?.path ?? null;
-  }, [nodes, selectedDocId]);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-
-  // Opening a note inside a collapsed folder expands its ancestors.
-  useEffect(() => {
-    if (!selectedPath) return;
-    const ancestors = ancestorPaths(selectedPath);
-    setCollapsed((prev) => {
-      if (!ancestors.some((p) => prev.has(p))) return prev;
-      const next = new Set(prev);
-      for (const p of ancestors) next.delete(p);
-      return next;
-    });
-  }, [selectedPath]);
-
-  const rows: ReactElement[] = [];
-  const walk = (list: WebTreeNode[], depth: number) => {
-    for (const node of list) {
-      if (node.kind === "note" && node.hidden) continue;
-      // No row icons: a folder starts with its chevron, and a note lines up
-      // with its parent folder's name (a root note with the folders' chevrons).
-      const indent = { paddingLeft: 6 + depth * 18 };
-      if (node.kind === "folder") {
-        const isOpen = !collapsed.has(node.path);
-        rows.push(
-          <div
-            key={`d:${node.path}`}
-            className="tree-row is-dir"
-            style={indent}
-            role="treeitem"
-            aria-expanded={isOpen}
-            tabIndex={0}
-            onClick={() =>
-              setCollapsed((prev) => {
-                const next = new Set(prev);
-                if (next.has(node.path)) next.delete(node.path);
-                else next.add(node.path);
-                return next;
-              })
-            }
-          >
-            <span className="tree-glyph web-tree-chevron" aria-hidden="true">
-              {ICON.chevron}
-            </span>
-            <span className="tree-label">{node.label}</span>
-            <span className="web-sec-count web-tree-count">{folderNoteCount(node)}</span>
-          </div>,
-        );
-        if (isOpen) walk(node.children, depth + 1);
-      } else {
-        const selected = node.docId === selectedDocId;
-        rows.push(
-          <div
-            key={`n:${node.docId}`}
-            className={`tree-row${selected ? " selected" : ""}`}
-            style={{ paddingLeft: depth === 0 ? 8 : 6 + depth * 18 }}
-            role="treeitem"
-            aria-selected={selected}
-            data-doc-id={node.docId}
-            title={node.path}
-            tabIndex={0}
-            onClick={() => onOpen(node.docId)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") {
-                e.preventDefault();
-                onOpen(node.docId);
-              }
-            }}
-          >
-            <span className="tree-label">{node.label}</span>
-          </div>,
-        );
-      }
-    }
-  };
-  walk(nodes, 0);
-
-  return (
-    <div className="web-tree" role="tree" aria-label="Notes">
-      {rows}
-    </div>
   );
 }

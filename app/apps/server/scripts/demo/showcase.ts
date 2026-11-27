@@ -31,7 +31,7 @@ import * as Y from "yjs";
 import { pool } from "../../src/db/pool.js";
 import { appendUpdate } from "../../src/yjs/persistence.js";
 import { recordApproval } from "../../src/approvals/store.js";
-import { seedKnowledgeBase } from "./kbShowcase.js";
+import { seedCompanyKnowledgeBase, seedKnowledgeBase } from "./kbShowcase.js";
 import { contextAround, findQuote } from "../../src/comments/store.js";
 import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
 import { ensureFeatureDefaults } from "../../src/features/store.js";
@@ -730,6 +730,8 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     const kbIds = await seedKnowledgeBase({ orgId, vaultId, ownerId, salesGroupId, who, ensureFolder, writeBody });
     for (const [p, id] of kbIds) docIdByPath.set(p, id);
   }
+  // --- the company's knowledge base: HR, Finance, IT & Security (kbShowcase.ts) --
+  for (const [p, id] of await seedCompanyKnowledgeBase({ orgId, vaultId, ownerId, who, ensureFolder, writeBody })) docIdByPath.set(p, id);
   // --- departments, as an identity provider would sync them over SCIM ------------
   // Every teammate in at most one department (the server's rule); each carries an
   // `external_id`, which is what marks it "Provisioned from your identity provider".

@@ -7,6 +7,7 @@ import {
   createFolder,
   createNote,
   duplicateNote,
+  setPageIcon,
   deleteFolder,
   deleteNote,
   editNote,
@@ -611,6 +612,22 @@ export const TOOLS: McpTool[] = [
       additionalProperties: false,
     },
     handler: (ctx, a) => duplicateNote(ctx, reqStr(a, "docId")),
+  },
+  {
+    name: "set_page_icon",
+    description:
+      "Give a note its own outline icon and colour, shown beside its name in lists and on the page. icon is a lucide icon name (for example 'shield-check', 'calendar-clock', 'folder-kanban'); pass null to clear it, and the note shows its type's icon again. color is one of violet, blue, teal, green, amber, orange, rose, slate (optional). Needs edit access to the note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        icon: { type: ["string", "null"], description: "A lucide icon name, or null to clear the icon" },
+        color: { type: ["string", "null"], description: "violet | blue | teal | green | amber | orange | rose | slate" },
+      },
+      required: ["docId", "icon"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) => setPageIcon(ctx, reqStr(a, "docId"), a.icon, a.color),
   },
   {
     name: "delete_note",
