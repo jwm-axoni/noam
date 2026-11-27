@@ -210,7 +210,8 @@ try {
     rows.join(" | "),
   );
   const scopedHeads = await page.locator(".web-sections .web-sec-head").allInnerTexts();
-  check("…and only Types as a group", scopedHeads.every((h) => /^types$/i.test(h.trim())), scopedHeads.join(" | "));
+  // Filters are the person's own and narrow to the space, so the group stays.
+  check("…and only Types and Filters as groups", scopedHeads.every((h) => /^(types|filters)$/i.test(h.trim())), scopedHeads.join(" | "));
   check("no Settings row in the sidebar", (await page.locator(".web-sidebar").getByText("Settings", { exact: true }).count()) === 0);
   // The sidebar row carries no total: the list's own header counts the space's pages.
   await page.locator(".web-list-col .web-list-count").waitFor({ timeout: 15000 });

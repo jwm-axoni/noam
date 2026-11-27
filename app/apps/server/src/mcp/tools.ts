@@ -48,6 +48,7 @@ import {
   unfeaturePageTool,
 } from "../portal/mcp.js";
 import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
+import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -281,18 +282,19 @@ export const TOOLS: McpTool[] = [
   {
     name: "list_notes",
     description:
-      "List notes you can access in a vault (optionally within one folder). Returns each note's docId, title, path and your permission.",
+      "List notes you can access in a vault (optionally within one folder, or only the pages a saved filter matches). Returns each note's docId, title, path and your permission.",
     inputSchema: {
       type: "object",
       properties: {
         vaultId: S("Vault id from list_vaults"),
         folderId: S("Optional folder id to list only that folder's notes"),
+        filterId: S("Optional saved filter id from list_filters: list only the pages that filter matches"),
       },
       required: ["vaultId"],
       additionalProperties: false,
     },
     annotations: { readOnlyHint: true },
-    handler: (ctx, a) => listNotes(ctx, reqStr(a, "vaultId"), optStr(a, "folderId")),
+    handler: (ctx, a) => listNotes(ctx, reqStr(a, "vaultId"), optStr(a, "folderId"), optStr(a, "filterId")),
   },
   {
     name: "read_note",
@@ -858,6 +860,65 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { idempotentHint: true },
     handler: (ctx, a) => resolveCommentTool(ctx, reqStr(a, "threadId"), optBool(a, "resolved") ?? true),
+  },
+  // ── saved filters (src/filters/) ── a person's own named lists of pages, the web sidebar's Filters group.
+  {
+    name: "list_filters",
+    description:
+      "List this person's saved filters in a vault: named lists of pages such as \"HR policies to review\", each made of rules that a page must all meet (\"Type is Policy and Team is HR\"). Filters are personal: these are the filters of the person this token works for, so the token must cover the whole vault (a token limited to some folders or notes is refused). Also returns `options`, the values a rule can use here. To get a filter's pages, pass its filterId to list_notes.",
+    inputSchema: {
+      type: "object",
+      properties: { vaultId: S("Vault id from list_vaults") },
+      required: ["vaultId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listFiltersTool(ctx, reqStr(a, "vaultId")),
+  },
+  {
+    name: "save_filter",
+    description:
+      "Save a filter for this person: a name and 1 to 8 rules, all of which a page must meet. Pass filterId to change an existing filter (name and rules are replaced), leave it out to add one. Each rule is { field, op, value }: field type | team | tag | status | owner use op \"is\" or \"is_not\"; field updated uses op \"within\" with value 7d, 30d or 90d. status is needs_review, stale, draft or approved. team and owner take a name from list_filters' options (owner \"me\" is the person themself). A filter only ever shows pages its owner can already open. Needs a token that can edit across the whole vault.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        vaultId: S("Vault id from list_vaults"),
+        filterId: S("An existing filter's id from list_filters, to change it"),
+        name: S("The filter's name, 60 characters at most, e.g. \"HR policies to review\""),
+        rules: {
+          type: "array",
+          minItems: 1,
+          maxItems: 8,
+          items: {
+            type: "object",
+            properties: {
+              field: { type: "string", enum: ["type", "team", "tag", "status", "owner", "updated"] },
+              op: { type: "string", enum: ["is", "is_not", "within"] },
+              value: S("What the field is compared with"),
+            },
+            required: ["field", "value"],
+            additionalProperties: false,
+          },
+        },
+      },
+      required: ["vaultId", "name", "rules"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) =>
+      saveFilterTool(ctx, reqStr(a, "vaultId"), { filterId: optStr(a, "filterId"), name: reqStr(a, "name"), rules: a.rules }),
+  },
+  {
+    name: "delete_filter",
+    description: "Delete one of this person's saved filters (id from list_filters). No page is changed: a filter only chooses which pages a list shows. Needs a token that can edit across the whole vault.",
+    inputSchema: {
+      type: "object",
+      properties: { vaultId: S("Vault id from list_vaults"), filterId: S("Filter id from list_filters") },
+      required: ["vaultId", "filterId"],
+      additionalProperties: false,
+    },
+    annotations: { destructiveHint: true },
+    handler: (ctx, a) => deleteFilterTool(ctx, reqStr(a, "vaultId"), reqStr(a, "filterId")),
   },
   // ── the company Home page (src/portal/) ── what everyone sees first: Featured pages and News.
   {

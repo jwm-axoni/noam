@@ -1,6 +1,9 @@
 import type { AskHistoryTurn, AskReply, AskStatus, HelperPrefsResponse, HelperPrefsWire, NoteReadState } from "./askTypes";
 import type {
   FactorySummary,
+  FilterOptions,
+  FilterRule,
+  SavedFilter,
   NoteListPage,
   NoteListQuery,
   SidebarPrefs,
@@ -1566,6 +1569,46 @@ export class ApiClient {
     for (const [k, v] of Object.entries(q)) if (v !== undefined && v !== "") params.set(k, String(v));
     const { data } = await this.request<NoteListPage>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/notes-list?${params}`);
     return { items: Array.isArray(data?.items) ? data.items : [], nextCursor: data?.nextCursor ?? null, total: Number(data?.total ?? 0) };
+  }
+
+  // ── saved filters (the sidebar's Filters group) ─────────────────────────────
+
+  /** The caller's own saved filters in this workspace, oldest first. */
+  async listFilters(vaultId: string): Promise<SavedFilter[]> {
+    const { data } = await this.request<{ filters: SavedFilter[] }>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/filters`);
+    return Array.isArray(data?.filters) ? data.filters : [];
+  }
+
+  /** What a rule can be about: the types, tags, teams and owners of the pages this person can open. */
+  async filterOptions(vaultId: string): Promise<FilterOptions> {
+    const { data } = await this.request<FilterOptions>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/filters/options`);
+    const list = <T,>(v: T[] | undefined): T[] => (Array.isArray(v) ? v : []);
+    return { types: list(data?.types), tags: list(data?.tags), teams: list(data?.teams), owners: list(data?.owners) };
+  }
+
+  /** How many pages these rules match, inside the same space scope the list takes. */
+  async countFilter(
+    vaultId: string,
+    rules: Pick<FilterRule, "field" | "op" | "value">[],
+    scope: { teamGroupId?: string; folderId?: string; subteams?: 1 } = {},
+  ): Promise<number> {
+    const { data } = await this.request<{ total: number }>("POST", `/api/vaults/${encodeURIComponent(vaultId)}/filters/count`, {
+      body: { rules, ...(scope.folderId ? { folderId: scope.folderId } : {}), ...(scope.teamGroupId ? { teamGroupId: scope.teamGroupId } : {}), ...(scope.subteams ? { subteams: true } : {}) },
+    });
+    return Number(data?.total ?? 0);
+  }
+
+  /** Save a filter: a new one, or with `id` the changed name and rules of one the caller has. */
+  async saveFilter(vaultId: string, filter: { id?: string; name: string; rules: Pick<FilterRule, "field" | "op" | "value">[] }): Promise<SavedFilter> {
+    const base = `/api/vaults/${encodeURIComponent(vaultId)}/filters`;
+    const { data } = await this.request<SavedFilter>(filter.id ? "PUT" : "POST", filter.id ? `${base}/${encodeURIComponent(filter.id)}` : base, {
+      body: { name: filter.name, rules: filter.rules },
+    });
+    return data as SavedFilter;
+  }
+
+  async deleteFilter(vaultId: string, id: string): Promise<void> {
+    await this.request<unknown>("DELETE", `/api/vaults/${encodeURIComponent(vaultId)}/filters/${encodeURIComponent(id)}`);
   }
 
   /**

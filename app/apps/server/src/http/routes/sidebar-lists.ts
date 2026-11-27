@@ -17,6 +17,12 @@ import { hiddenNotesAmong, isHiddenHead, scanHeads } from "../../registry/note-k
 import { loadTeamTree, subtree } from "../../groups/tree.js";
 import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
 import { noteIcon } from "../../render/presentation.js";
+import { noteTeams, privateSql } from "../../groups/note-teams.js";
+import { approvalState, type ListApproval } from "../../approvals/state.js";
+import { applyFilterRules } from "../../filters/apply.js";
+import { readFilter } from "../../filters/store.js";
+
+export { approvalState, type ListApproval };
 
 /**
  * Read endpoints behind the web client's sidebar (layout A):
@@ -130,28 +136,6 @@ function typesOf(head: string): string[] | null {
 }
 
 /**
- * CTEs `priv_folders` (every folder at or under an item set Private — an org
- * `denied` row) and `priv_files`, for org param `org`. A group grant reaches
- * nothing there: the resolver drops every org-scoped grant, group grants
- * included, under item-Private (`resolver.ts isDenied`), so a note read by
- * name inside one is not "reachable through" any team.
- */
-function privateSql(org: string): string {
-  return `priv_folders AS (
-       SELECT s.resource_id AS id FROM shares s
-        WHERE s.org_id = ${org} AND s.resource_type = 'folder' AND s.principal_type = 'org'
-          AND s.principal_id = ${org} AND s.permission = 'denied'
-       UNION
-       SELECT f.id FROM folders f JOIN priv_folders p ON f.parent_id = p.id
-     ),
-     priv_files AS (
-       SELECT s.resource_id AS id FROM shares s
-        WHERE s.org_id = ${org} AND s.resource_type = 'file' AND s.principal_type = 'org'
-          AND s.principal_id = ${org} AND s.permission = 'denied'
-     )`;
-}
-
-/**
  * CTE `reach(gid, doc, permission)`: notes among `$3` (text[]) reached by a
  * view/edit grant of a live group of org `$1` — on the vault (`resource_id` =
  * org), on a folder (its whole subtree) or on the note itself — minus deleted
@@ -241,51 +225,12 @@ async function teamCounts(
   return rows;
 }
 
-/**
- * The team of each note: the live group whose view/edit grant reaches it most
- * closely (a grant on the note, then the nearest folder up, then the vault),
- * ties by name; none under an item set Private (see {@link privateSql}). Every
- * such group reaches a note the caller can read, so it is one `/teams` lists
- * too. ONE query for the whole page.
- */
+/** The name of each note's team (see `groups/note-teams.ts noteTeams`). */
 export async function teamNames(orgId: string, docIds: string[], db: Queryable = pool): Promise<Map<string, string>> {
-  const out = new Map<string, string>();
-  if (docIds.length === 0) return out;
-  const { rows } = await db.query<{ doc: string; name: string }>(
-    `WITH RECURSIVE p AS (SELECT unnest($2::text[]) AS id),
-     anc AS (
-       SELECT p.id AS doc, n.folder_id AS fid, 1 AS depth
-         FROM p JOIN notes n ON n.id = p.id WHERE n.folder_id IS NOT NULL
-       UNION ALL
-       SELECT anc.doc, f.parent_id, anc.depth + 1
-         FROM anc JOIN folders f ON f.id = anc.fid
-        WHERE f.parent_id IS NOT NULL AND anc.depth < 256
-     ),
-     gs AS (
-       SELECT s.resource_type AS rt, s.resource_id AS rid, g.name, g.id AS gid
-         FROM shares s JOIN groups g ON g.id = s.principal_id AND g.org_id = $1 AND g.deleted_at IS NULL
-        WHERE s.org_id = $1 AND s.principal_type = 'group' AND s.permission IN ('view', 'edit')
-     ),
-     cand AS (
-       SELECT p.id AS doc, gs.name, gs.gid, 0 AS depth FROM p JOIN gs ON gs.rt = 'file' AND gs.rid = p.id
-       UNION ALL
-       SELECT anc.doc, gs.name, gs.gid, anc.depth FROM anc JOIN gs ON gs.rt = 'folder' AND gs.rid = anc.fid
-       UNION ALL
-       SELECT p.id, gs.name, gs.gid, 1000000 FROM p JOIN gs ON gs.rt = 'vault' AND gs.rid = $1
-     ),
-     ${privateSql("$1")}
-     SELECT DISTINCT ON (c.doc) c.doc, c.name
-       FROM cand c JOIN notes n ON n.id = c.doc
-      WHERE c.doc NOT IN (SELECT id FROM priv_files)
-        AND (n.folder_id IS NULL OR n.folder_id NOT IN (SELECT id FROM priv_folders))
-      ORDER BY c.doc, c.depth, lower(c.name), c.gid`,
-    [orgId, docIds],
-  );
-  for (const r of rows) out.set(r.doc, r.name);
-  return out;
+  return new Map([...(await noteTeams(orgId, docIds, db))].map(([doc, team]) => [doc, team.name]));
 }
 
-async function vaultOrgId(vaultId: string, db: Queryable = pool): Promise<string> {
+export async function vaultOrgId(vaultId: string, db: Queryable = pool): Promise<string> {
   const { rows } = await db.query<{ organization_id: string }>(
     "SELECT organization_id FROM vaults WHERE id = $1",
     [vaultId],
@@ -358,17 +303,6 @@ export function listTags(text: string): string[] {
   return out;
 }
 
-export type ListApproval = "approved" | "draft" | "none";
-
-/**
- * A list item's approval: none without an approval row, approved when the live
- * revision equals the approved one, else draft (an unknown live revision is a
- * draft). Shared with `/search`, so both lists say the same thing.
- */
-export function approvalState(approvalRevision: string | null, liveRevision: string | null): ListApproval {
-  return approvalRevision === null ? "none" : liveRevision === approvalRevision ? "approved" : "draft";
-}
-
 export interface SidebarListDeps {
   docWriter: Pick<DocWriter, "peekContent">;
 }
@@ -397,7 +331,7 @@ interface PageRow {
  * one place `/types` and `/notes-list` scope by, so a space's type counts and
  * its lists cannot disagree.
  */
-async function narrowToScope(
+export async function narrowToScope(
   vaultId: string,
   orgId: string,
   ids: string[],
@@ -539,7 +473,8 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     const type = optionalParam(c, "type");
     const folderId = optionalParam(c, "folderId");
     const teamGroupId = optionalParam(c, "teamGroupId");
-    for (const [name, v] of [["type", type], ["folderId", folderId], ["teamGroupId", teamGroupId]] as const) {
+    const filterId = optionalParam(c, "filterId");
+    for (const [name, v] of [["type", type], ["folderId", folderId], ["teamGroupId", teamGroupId], ["filterId", filterId]] as const) {
       if (v === null) return badRequest(c, "invalid_param", `${name} is too long or contains a NUL character`);
     }
     const propsRaw = c.req.query("properties");
@@ -573,6 +508,9 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     }
 
     const orgId = await vaultOrgId(g.vaultId);
+    // A saved filter is its owner's alone: someone else's id is an unknown one.
+    const filter = filterId ? await readFilter(g.vaultId, g.userId, filterId) : null;
+    if (filterId && !filter) return c.json({ error: "Unknown filter", code: "filter_not_found" }, 404);
     // Narrow the readable set, never widen it: every filter intersects.
     let ids = await narrowToScope(g.vaultId, orgId, g.readable, folderId ?? undefined, teamGroupId ?? undefined, subteams);
     if (ids.length > 0) {
@@ -587,6 +525,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
         if (hidden.size > 0) ids = ids.filter((id) => !hidden.has(id));
       }
     }
+    if (filter) ids = await applyFilterRules({ vaultId: g.vaultId, orgId, userId: g.userId }, ids, filter.rules);
     if (ids.length === 0) return c.json({ items: [], nextCursor: null, total: 0 });
 
     const order =

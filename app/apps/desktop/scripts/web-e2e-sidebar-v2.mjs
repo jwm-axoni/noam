@@ -10,7 +10,7 @@
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium as the demo owner:
 //    - the sidebar: Home, Inbox, Knowledge base, All notes, My notes; no tree,
-//      no Folders, no Views; Types open, Starred under it; outline icons only;
+//      no Folders, no Views; Types open, Filters then Starred under it; outline icons only;
 //    - Knowledge base opens the front page: title, counts, search, one card per
 //      section (biggest first) with four pages and "See all N", Recently
 //      verified, "+ New page"; search finds pages by name, text and tag;
@@ -133,7 +133,8 @@ async function signIn(context, who) {
 }
 
 const one = async (sql, params) => (await db.query(sql, params)).rows[0];
-const sideRow = (page, name) => page.locator(".web-sections .web-side-nav-row", { hasText: name });
+// By its exact name: "Policies" must not also match the saved filter "HR policies to review".
+const sideRow = (page, name) => page.locator(".web-sections .web-side-nav-row").filter({ has: page.locator(".web-sec-label", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
 const col = (page) => page.locator(".web-list-col");
 const item = (page, name) => col(page).locator(".web-list-item", { has: page.locator(".web-list-name", { hasText: new RegExp(`^${name}$`) }) });
 const home = (page) => page.locator(".web-kbhome");
@@ -191,12 +192,14 @@ try {
   // ── The sidebar ───────────────────────────────────────────────────────────
   await sideRow(page, "Knowledge base").waitFor({ timeout: 20000 });
   await page.locator("#web-sec-types .web-side-nav-row").first().waitFor({ timeout: 20000 });
+  await page.locator(".web-sec-filters").waitFor({ timeout: 20000 });
   const topRows = (await page.locator(".web-sec-top .web-side-nav-row").allInnerTexts()).map((t) => t.split("\n")[0].trim());
   check("the top band is Home, Inbox, Knowledge base, All notes, My notes", JSON.stringify(topRows) === JSON.stringify(["Home", "Inbox", "Knowledge base", "All notes", "My notes"]), topRows.join(" | "));
   const heads = (await page.locator(".web-sections .web-sec-head").allInnerTexts()).map((h) => h.trim().toLowerCase());
-  check("the groups are Types, Starred, then Automations, Agents and Sources", JSON.stringify(heads) === JSON.stringify(["types", "starred", "automations", "agents", "sources"]), heads.join(" | "));
+  check("the groups are Types, Filters, Starred, then Automations, Agents and Sources", JSON.stringify(heads) === JSON.stringify(["types", "filters", "starred", "automations", "agents", "sources"]), heads.join(" | "));
   check("no Folders, Views, Teams or Archive in the sidebar", !/folders|views|teams|archive/i.test(heads.join(" ")) && (await page.locator(".web-sidebar .web-tree, .web-sec-kb").count()) === 0);
   check("Types is open without a click", (await page.locator(".web-sec-head", { hasText: "Types" }).getAttribute("aria-expanded")) === "true");
+  check("…and so is Filters, the person's saved lists", (await page.locator(".web-sec-head", { hasText: "Filters" }).getAttribute("aria-expanded")) === "true");
   check("…and the other groups start closed", (await page.locator(".web-sec-head[aria-expanded='false']").count()) === 4);
   const typeRows = page.locator("#web-sec-types .web-side-nav-row");
   const typeCount = await typeRows.count();
@@ -484,6 +487,9 @@ try {
   await item(phone, "Passwords and sign-in").tap();
   await phone.waitForFunction(() => document.querySelector(".web-note-title")?.textContent === "Passwords and sign-in", null, { timeout: 20000 });
   await phone.locator(".web-note .cm-line").first().waitFor({ timeout: 20000 });
+  // A knowledge base page opens on its Published side, which is read-only: the icon is changed on the Draft side.
+  // (At phone width the switch is two icons, Published then Draft.)
+  await phone.locator(".web-kb-switch button").nth(1).tap();
   await phone.locator(".web-note-icon.is-button").tap();
   await picker(phone).waitFor({ timeout: 5000 });
   const sheet = await picker(phone).evaluate((el) => {

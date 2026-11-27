@@ -88,6 +88,34 @@ export interface NoteListQuery {
   sort?: "updated" | "title" | "created" | "name";
   /** `1` adds each row's frontmatter, `canEdit` and `approvedAt` (the list's page property chips; the table and board views). */
   properties?: 1;
+  /** One of the caller's saved filters: only the pages that meet its rules. */
+  filterId?: string;
+}
+
+export type FilterField = "type" | "team" | "tag" | "status" | "owner" | "updated";
+export type FilterOp = "is" | "is_not" | "within";
+
+/** One rule of a saved filter. `label` is the team's or person's name when `value` is an id (null once it is gone). */
+export interface FilterRule {
+  field: FilterField;
+  op: FilterOp;
+  value: string;
+  label?: string | null;
+}
+
+/** A person's own saved list of pages (the sidebar's Filters group). */
+export interface SavedFilter {
+  id: string;
+  name: string;
+  rules: FilterRule[];
+}
+
+/** What a rule can be about, read off the pages this person can open. */
+export interface FilterOptions {
+  types: string[];
+  tags: string[];
+  teams: { id: string; name: string }[];
+  owners: { id: string; name: string }[];
 }
 
 export interface SidebarPrefs {

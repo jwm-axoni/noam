@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
-import type { NoteListItem } from "../lib/sidebarTypes";
+import type { FilterRule, NoteListItem } from "../lib/sidebarTypes";
 import { agoFromIso } from "../components/versionFormat";
-import { Tag, Users } from "lucide-react";
+import { ListFilter, Tag, Users } from "lucide-react";
+import { ruleLine } from "./filtersModel";
 import { ICON } from "./WebChrome";
 import { shownIcon } from "./iconModel";
 import { sortKbRows } from "./kbHomeModel";
@@ -106,7 +107,13 @@ export function NoteListColumn({
   icons,
   jump = null,
   onJumped,
+  savedFilter = null,
 }: {
+  /**
+   * On a saved filter's list: its rules, shown at the top of the View menu with "Edit filter…".
+   * Nothing is added to the header (the owner's call: the list top stays clean).
+   */
+  savedFilter?: { rules: readonly FilterRule[]; onEdit: () => void } | null;
   /** Icons picked this visit, by page: drawn at once, before the list is read again. */
   icons?: Record<string, NoteListItem["icon"]>;
   /** Scroll to this group once (a section's "See all"); `n` changes on every ask. */
@@ -439,7 +446,7 @@ export function NoteListColumn({
     ) : state.status === "error" ? (
       <p className="web-list-quiet">{state.message}</p>
     ) : items.length === 0 ? (
-      <p className="web-list-quiet">No pages here yet.</p>
+      <p className="web-list-quiet">{list.kind === "filter" ? "No pages match this filter." : "No pages here yet."}</p>
     ) : shown.length === 0 ? (
       state.nextCursor ? (
         <div className="web-list-quiet">
@@ -507,7 +514,8 @@ export function NoteListColumn({
           </div>
         ) : (
           <>
-            <h2>{title}</h2>
+            {/* A long name (a filter's can run to 60 characters) is cut in a narrow column: hover reads it whole. */}
+            <h2 title={longTitle(title) ? title : undefined}>{title}</h2>
             {state.status === "ready" && (
               <span className="web-list-count" title={count}>
                 <span className="web-list-count-long">{count}</span>
@@ -590,8 +598,35 @@ export function NoteListColumn({
       )}
       {menuOpen && (
         <div ref={menuRef} className="web-list-viewmenu" role="menu" aria-label="View" onKeyDown={onMenuKey}>
+          {savedFilter && (
+            <div role="group" aria-label="Filter">
+              <p className="web-list-viewmenu-h" aria-hidden="true">Filter</p>
+              {savedFilter.rules.map((r, i) => {
+                const line = ruleLine(r);
+                return (
+                  <p key={i} className="web-list-viewmenu-rule">
+                    {line.lead} <strong>{line.value}</strong>
+                  </p>
+                );
+              })}
+              <button
+                type="button"
+                role="menuitem"
+                className="web-list-viewmenu-row web-list-viewmenu-edit"
+                onClick={() => {
+                  setMenuOpen(false);
+                  // The window hands focus back to where it was when it closes: the View button, not this row, which is gone by then.
+                  (openerRef.current ?? menuBtnRef.current)?.focus();
+                  savedFilter.onEdit();
+                }}
+              >
+                <ListFilter aria-hidden="true" />
+                Edit filter…
+              </button>
+            </div>
+          )}
           <div role="group" aria-label="Group by">
-          <p className="web-list-viewmenu-h" aria-hidden="true">Group by</p>
+          <p className={`web-list-viewmenu-h${savedFilter ? " is-next" : ""}`} aria-hidden="true">Group by</p>
           {groupOptions(list.kind).map((o) => (
             <button
               key={o.value}

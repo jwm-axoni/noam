@@ -385,9 +385,10 @@ export function spaceScope(space: Space): { teamGroupId?: string; folderId?: str
 export function scopedListQuery(
   space: Space,
   list: ListSelection,
-): { type?: string; teamGroupId?: string; folderId?: string; subteams?: 1 } {
+): { type?: string; teamGroupId?: string; folderId?: string; subteams?: 1; filterId?: string } {
   if (space.kind === "company") return listQuery(list);
-  const type = list.kind === "type" ? { type: list.value } : {};
+  // A type or a saved filter narrows inside the space; it never leaves it.
+  const type = list.kind === "type" ? { type: list.value } : list.kind === "filter" ? { filterId: list.id } : {};
   return { ...type, ...spaceScope(space) };
 }
 
@@ -396,7 +397,7 @@ export function listInSpace(space: Space, list: ListSelection | null): ListSelec
   if (!list || space.kind === "company") return list;
   // A team has its own knowledge base; My notes has none.
   if (list.kind === "kb") return space.kind === "team" ? list : { kind: "all" };
-  return list.kind === "type" ? list : { kind: "all" };
+  return list.kind === "type" || list.kind === "filter" ? list : { kind: "all" };
 }
 
 /**

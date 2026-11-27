@@ -35,6 +35,8 @@ import { seedCompanyKnowledgeBase, seedKnowledgeBase } from "./kbShowcase.js";
 import { contextAround, findQuote } from "../../src/comments/store.js";
 import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
 import { ensureFeatureDefaults } from "../../src/features/store.js";
+import { createFilter } from "../../src/filters/store.js";
+import { noteTeams } from "../../src/groups/note-teams.js";
 import { seedGroup, seedGroupMember, seedGroupShare } from "../../tests/helpers/seed.js";
 import { mintScimToken } from "../../src/scim/tokens.js";
 import { createServiceIdentity, mintServiceToken } from "../../src/mcp/service-tokens.js";
@@ -1101,6 +1103,25 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
      ON CONFLICT (org_id, user_id) DO UPDATE SET prefs = EXCLUDED.prefs, updated_at = now()`,
     [orgId, ownerId, JSON.stringify({ order: drawn, hidden: [], pinned: starred })],
   );
+
+  // The owner's saved filters (the sidebar's Filters group). "Team is" names the
+  // team a list row shows for an HR policy, so the filter and the rows agree, and
+  // the status is the one the seed's HR policies are in (they have gone stale).
+  const hrPolicy = docIdByPath.get("HR/Policies/Remote work.md");
+  const hrTeam = hrPolicy ? (await noteTeams(orgId, [hrPolicy])).get(hrPolicy) : undefined;
+  await createFilter(vaultId, ownerId, "HR policies to review", [
+    { field: "type", op: "is", value: "policy" },
+    ...(hrTeam ? [{ field: "team" as const, op: "is" as const, value: hrTeam.id }] : []),
+    { field: "status", op: "is", value: "stale" },
+  ]);
+  await createFilter(vaultId, ownerId, "My drafts", [
+    { field: "owner", op: "is", value: "me" },
+    { field: "status", op: "is", value: "draft" },
+  ]);
+  await createFilter(vaultId, ownerId, "Meetings this month", [
+    { field: "type", op: "is", value: "meeting" },
+    { field: "updated", op: "within", value: "30d" },
+  ]);
 
   return { docIdByPath };
 }

@@ -1,4 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { hiddenNotesAmong } from "../registry/note-kinds.js";
+import { applyFilterRules } from "../filters/apply.js";
+import { readFilter, type SavedFilter } from "../filters/store.js";
 import {
   BlockEditError,
   blockEmbeds,
@@ -728,8 +731,18 @@ export async function listNotes(
   ctx: McpContext,
   vaultId: string,
   folderId?: string | null,
+  filterId?: string | null,
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
+  // A saved filter is its person's: a service identity or the Ask has none.
+  let filter: SavedFilter | null = null;
+  if (filterId) {
+    // …and a token that reaches only part of the workspace is not handed one either (see filters/mcp.ts).
+    if (ctx.auth.kind !== "service" && ctx.auth.channel !== "ask" && (await mcpScopeIsVaultWide(ctx.auth, vaultId))) {
+      filter = await readFilter(vaultId, ctx.auth.userId, filterId);
+    }
+    if (!filter) throw new McpToolError(`Unknown filter: ${filterId}`, { code: "not_found" });
+  }
   const params: unknown[] = [vaultId];
   let where = "vault_id = $1 AND deleted_at IS NULL";
   if (folderId !== undefined && folderId !== null) {
@@ -780,7 +793,30 @@ export async function listNotes(
     new Set(out.map((n) => n.docId)),
     "list_notes",
   );
-  const listed = out.filter((n) => allowed.has(n.docId));
+  let listed = out.filter((n) => allowed.has(n.docId));
+  if (filter && listed.length > 0) {
+    // The filter only ever narrows what this credential already lists, and it
+    // reads each page as the web's list does (so no index pages either).
+    // Which pages meet a rule is read from their text, so a filtered list is a
+    // query, not a listing: like search it leaves out what an AI read is not
+    // served as it is, and managed pages in the answer taint the run. So do
+    // managed pages a type or tag rule was true of and an "is not" left OUT:
+    // their absence says what their frontmatter holds.
+    const hidden = await hiddenNotesAmong(listed.map((n) => n.docId), vaultId);
+    for (const id of await hiddenStaleDocs(ctx.auth.organizationId, vaultId)) hidden.add(id);
+    const textHits = new Set<string>();
+    const keep = new Set(
+      await applyFilterRules(
+        { vaultId, orgId: ctx.auth.organizationId, userId: ctx.auth.userId },
+        listed.map((n) => n.docId).filter((id) => !hidden.has(id)),
+        filter.rules,
+        pool,
+        textHits,
+      ),
+    );
+    listed = listed.filter((n) => keep.has(n.docId));
+    await mcpRecordReturned(ctx.auth, [...new Set([...listed.map((n) => n.docId), ...textHits])], "list_notes");
+  }
   // Managed titles and paths went out: that taints a service token's run
   // (`mcpRecordListed`; listings taint service tokens only).
   await mcpRecordListed(ctx.auth, listed.map((n) => n.docId), "list_notes");

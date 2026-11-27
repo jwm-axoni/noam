@@ -1,8 +1,8 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
-import type { FactorySummary, SidebarPrefs, SourceSummary, TeamRow, TeamSpaceRow, TypeCount } from "../lib/sidebarTypes";
+import type { FactorySummary, SavedFilter, SidebarPrefs, SourceSummary, TeamRow, TeamSpaceRow, TypeCount } from "../lib/sidebarTypes";
 import type { Participant } from "../lib/presence/participants";
-import { BookOpenCheck, Files, Inbox, LayoutGrid, Lock } from "lucide-react";
+import { BookOpenCheck, Files, Inbox, LayoutGrid, ListFilter, Lock, Plus } from "lucide-react";
 import { ICON } from "./WebChrome";
 import { PageIcon } from "./PageIcon";
 import { RailMenu, type RailMenuGroup, type RailMenuRow } from "./SidebarRail";
@@ -270,6 +270,7 @@ export function SidebarSections({
   onFactory,
   activeFactoryId = null,
   starred = null,
+  filters = null,
   space = null,
   top = null,
   knowledgeBase = null,
@@ -305,9 +306,15 @@ export function SidebarSections({
   activeFactoryId?: string | null;
   /** Starred notes the reader can open, drawn under Types; none = no section. */
   starred?: { rows: readonly { docId: string; label: string }[]; activeDocId: string | null; onOpen: (docId: string) => void } | null;
+  /**
+   * The person's saved filters, drawn right under Types with a "+" on the head. The group shows
+   * with no filter yet (that is where the first one is made); null leaves it out (loading, or a
+   * server that does not offer filters).
+   */
+  filters?: { rows: readonly SavedFilter[]; onNew: () => void; creating?: boolean } | null;
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
-  const toggle = (s: DrawnSection | "starred") =>
+  const toggle = (s: DrawnSection | "starred" | "filters") =>
     setCollapsed((c) => {
       const next = toggleCollapsed(c, s);
       try {
@@ -483,6 +490,75 @@ export function SidebarSections({
           );
         })()
       : null;
+  const filterIcon = (
+    <span className="web-sec-icon web-sec-filter">
+      <ListFilter aria-hidden="true" />
+    </span>
+  );
+  const filtersRail: RailMenuGroup | null =
+    rail && filters
+      ? {
+          key: "filters",
+          label: "Filters",
+          rows: [
+            ...filters.rows.map((f) => ({
+              key: f.id,
+              icon: filterIcon,
+              label: f.name,
+              active: sameList(list, { kind: "filter", id: f.id, name: f.name }),
+              onOpen: () => onList({ kind: "filter", id: f.id, name: f.name }),
+            })),
+            {
+              key: "new-filter",
+              icon: (
+                <span className="web-sec-icon web-sec-filter">
+                  <Plus aria-hidden="true" />
+                </span>
+              ),
+              label: "New filter",
+              onOpen: filters.onNew,
+            },
+          ],
+        }
+      : null;
+  const filtersBand =
+    !rail && filters
+      ? (() => {
+          const closed = isCollapsed(collapsed, "filters");
+          return (
+            <div key="filters" className="web-sec web-sec-filters">
+              <div className="web-sec-headrow">
+                <button
+                  type="button"
+                  className="web-sec-head"
+                  aria-expanded={!closed}
+                  aria-controls="web-sec-filters"
+                  onClick={() => toggle("filters")}
+                >
+                  <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
+                  Filters
+                </button>
+                <button type="button" className={`web-sec-add${filters.creating ? " is-on" : ""}`} aria-label="New filter" data-tip="New filter" onClick={filters.onNew}>
+                  <Plus aria-hidden="true" />
+                </button>
+              </div>
+              {!closed && filters.rows.length > 0 && (
+                <div id="web-sec-filters" className="web-sec-body">
+                  {filters.rows.map((f) => (
+                    <Row
+                      key={f.id}
+                      icon={filterIcon}
+                      label={f.name}
+                      active={sameList(list, { kind: "filter", id: f.id, name: f.name })}
+                      onClick={() => onList({ kind: "filter", id: f.id, name: f.name })}
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          );
+        })()
+      : null;
   let starredDrawn = false;
   for (const s of order) {
     if (!has[s]) continue;
@@ -539,6 +615,7 @@ export function SidebarSections({
     if (rail) {
       // The folds do not apply: the menu shows every group open.
       railGroups.push({ key: s, label: SECTION_LABEL[s], rows: railRows(s) });
+      if (s === "types" && filtersRail) railGroups.push(filtersRail);
       if (s === "types" && starredRail) railGroups.push(starredRail);
       continue;
     }
@@ -557,15 +634,20 @@ export function SidebarSections({
         )}
       </div>,
     );
-    // Starred sits right under Types (the mockup's order).
-    if (s === "types" && starredBand) {
-      bands.push(starredBand);
+    // Filters, then Starred, sit right under Types (the mockup's order).
+    if (s === "types") {
+      if (filtersBand) bands.push(filtersBand);
+      if (starredBand) bands.push(starredBand);
       starredDrawn = true;
     }
   }
-  // With no Types band to follow (none yet, or hidden), Starred leads the groups.
-  if (starredBand && !starredDrawn) bands.unshift(starredBand);
+  // With no Types band to follow (none yet, or hidden), Filters and Starred lead the groups.
+  if (!starredDrawn) {
+    if (starredBand) bands.unshift(starredBand);
+    if (filtersBand) bands.unshift(filtersBand);
+  }
   if (starredRail && !railGroups.includes(starredRail)) railGroups.unshift(starredRail);
+  if (filtersRail && !railGroups.includes(filtersRail)) railGroups.unshift(filtersRail);
   if (railGroups.length > 0) {
     bands.push(
       <div key="rail-menu" className="web-sec">

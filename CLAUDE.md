@@ -442,7 +442,8 @@ sidebar v2, mockups + parity list in `docs/design/sidebar-v2/`) replaces the old
 draws Home, Inbox, Knowledge base, All notes and My notes as one top band, then Types, Starred,
 Automations (factories), Agents and Sources each as its own band under a full-width divider
 (picked option A "divider bands", `docs/design/spaces/README.md`; Settings is never a sidebar
-row). Types is the only list of places and starts open; every other group starts folded, and a click is
+row). Types is the only list of places and starts open, and so does Filters right under it (the person's
+saved filters, see Filters below); every other group starts folded, and a click is
 remembered per device (`noam.web.sidebar.collapsed`). There is NO folder tree, Folders band, Views or
 Archive row on the web: folders stay as plumbing (paths, grants, Move to…, the knowledge base's sections).
 **Knowledge base** is ONE row, never a tree: it opens the front page of the knowledge base of the space
@@ -466,8 +467,9 @@ parity list in `docs/design/spaces/`): the top switcher (`WebChrome.tsx SidebarT
 spaces as cards, three then "Show N more teams". There are exactly three kinds: the company (the vault),
 each team the person is IN whose `/teams` row names folders in this vault (`memberCount`, `folders`, own
 teams only), and My notes. The pick is remembered per vault (`noam.web.space.<vaultId>`); a team or My
-notes scopes the sidebar to Home, Inbox, Knowledge base (a team's own; none in My notes), All notes and
-Types (`notes-list` and `/types` take `teamGroupId`/`folderId`, the inbox feed is filtered to the space's
+notes scopes the sidebar to Home, Inbox, Knowledge base (a team's own; none in My notes), All notes,
+Types and the person's Filters (`notes-list` and `/types` take `teamGroupId`/`folderId`, so a filter lists
+only that space's pages; the inbox feed is filtered to the space's
 paths) and New note lands in its first folder; teams are spaces, never a sidebar section. Every decision is in the pure `spacesModel.ts`. Browser proof: `scripts/web-e2e-spaces.mjs` (demo
 seed). **Team spaces from the directory** (picked option A, mockups + parity list in
 `docs/design/team-spaces/`): the switcher's teams come from `GET /api/orgs/:orgId/team-spaces` (the team tree;
@@ -725,6 +727,29 @@ or a taken name is refused in the window), Delete is the ordinary soft delete be
 is `POST /api/notes/:docId/duplicate`, whose copy then opens. The menu adds no permission: every refusal is the
 server's, put in plain words. The open note stays open, and deleting the open note goes to Home. Every decision
 is in the pure `rowMenuModel.ts`. Browser proof: `scripts/web-e2e-row-menu.mjs` (demo seed).
+**Filters** (picked option C "New filter window" + option C "Inside the View menu", mockups + parity list in
+`docs/design/filters/`; the word is Filters, never views): a person's OWN saved lists of pages, a way of
+looking and never a grant. The sidebar's **Filters** group sits right under Types, before Starred, starts
+open, has a "+" on its head (`.web-sec-headrow`) and one row per filter with no number; it is drawn even with
+no filter yet (the "+" is where the first one is made), in every space, and left out only while the read is
+out or on a server without filters (`Filters.tsx useSavedFilters`: `upsert`/`remove` show a save or a delete at
+once, drop any read already out, then read again). "+" opens the window (`FilterDialog`, portalled, the row
+menu's `useDialog`): Name, "Show pages where", rule rows of three native selects and an × (off with one rule),
+"+ Add a rule" (the next field not used yet), "N pages match" (`POST …/filters/count`, 250 ms after the rules
+stop changing, only the newest answer lands, in the space's scope) and Cancel / Save filter. A rule looks at
+Type, Team, Tag, Status (Needs review / Stale / Draft / Approved, the list's own four), Owner ("Me" first) or
+Updated ("in the last" 7 / 30 / 90 days); every rule must hold; 1 to 8 rules. A taken or empty name is refused
+in the window with nothing sent; a saved NEW filter opens as the list (`ListSelection { kind: "filter", id,
+name }`, `notes-list?filterId=`, still narrowed to a team or My notes by `scopedListQuery`). **The list's header
+gains nothing** (the owner's call: the top stays clean): on a filter's list the View menu starts with a
+**Filter** part, one line per rule with the value in bold (`ruleLine`), then "Edit filter…", which opens the
+same window on that filter with a quiet Delete link behind an inline confirm. An edit re-reads the list (its
+rules ride in `refreshKey`); a rename follows into the remembered selection; a filter that is gone falls back
+to All notes (a delete switches the list in the same step, so a gone filter is never read). The slim bar's one
+menu lists the filters after Types, with "New filter". Below 700 px a rule's value takes its own line and the
+fields are 16 px. Agents: `list_filters` / `save_filter` / `delete_filter` and `list_notes` `filterId`. Every
+decision is in the pure `filtersModel.ts`. Browser proof: `scripts/web-e2e-filters.mjs` (demo seed, whose
+showcase saves three filters for the owner).
 **Table and board views are parked** (they were a List · Table · Board switch in this header, picked option A
 in `docs/design/table-board/`; the owner then moved them to a database page type, not built yet).
 `PropertyViewsPanel.tsx` is that column, moved verbatim and mounted nowhere, with `ListViews.tsx` and the pure
@@ -971,6 +996,43 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   no `limit`/`cursor` still reaches the old semantic search in `graph.ts`. `GET /api/vaults/:vaultId/personal-space`
   returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
   `tests/search-api.test.ts`.
+  **Saved filters** (migration 052; `filters/`, `http/routes/filters.ts`; the web's Filters group and window
+  are its UI). `saved_filters` holds a person's own filters per (vault, user): a name (1–60, unique per person
+  case-insensitively) and 1–8 rules `{ field, op, value }`, all of which a page must meet. Fields `type`, `team`,
+  `tag`, `status` (`needs_review | stale | draft | approved`, `rules.ts rowStatus`, the web row pill's rule),
+  `owner` (a user id or `"me"` = the filter's owner; `notes.created_by`) with `is` / `is_not`, and `updated` with
+  `within` `7d | 30d | 90d`. A filter is a VIEW, never a grant: `apply.ts applyFilterRules` only ever narrows ids
+  the caller already reads, and nothing under `src/permissions/` reads the table. "Team is X" is the team a list
+  ROW names (`groups/note-teams.ts noteTeams`, the closest group grant), not grant reach. `store.ts` is the only
+  reader/writer and every call is keyed by (vault, user), so someone else's id behaves like an unknown one.
+  Routes (session, any member; a `gate` middleware answers 401 / 404 / 403 BEFORE the 8 KB body limit's 413
+  `body_too_large`): `GET /api/vaults/:vaultId/filters` (each rule with a `label`: the team's or person's name,
+  `null` once gone or no longer shown by any page the caller reads), `GET …/filters/options` (`{ types, tags, teams, owners }` read off the caller's readable
+  pages, most used first, capped), `POST …/filters/count { rules, folderId?, teamGroupId?, subteams? }` →
+  `{ total }`, `POST …/filters` (201), `PUT …/filters/:filterId`, `DELETE …/filters/:filterId`. Refusals carry a
+  `code`: 400 `invalid_name` / `invalid_characters` / `no_rules` / `too_many_rules` / `invalid_field` /
+  `invalid_op` / `invalid_value`, 400 `unknown_team` / `unknown_person` (a rule may only name a team or person
+  from the caller's own options; an edit may keep what the stored filter already named), 400 `too_many_filters`
+  (50 per person, counted under a per-person lock), 409 `name_taken`, 404 `filter_not_found`. `notes-list?filterId=` applies
+  the caller's filter after the scope, type and hidden-kind narrowing (someone else's id is 404
+  `filter_not_found`). MCP (`filters/mcp.ts`): `list_filters` (rules in plain words plus what a rule may name),
+  `save_filter` (teams and people by id or name), `delete_filter`, and `list_notes` takes `filterId`; a person's
+  own token/OAuth or an agent token they minted whose scope is the WHOLE vault (`mcpScopeIsVaultWide`): a filter's
+  name and rules are the person's words about everything they read, so an agent scoped to folders or notes is
+  refused (`forbidden`; to `list_notes` its `filterId` is an unknown filter), and saving or deleting also needs
+  the token's vault-wide `edit`. A service identity and the Ask are refused (no person, no filters). Options are
+  computed over the TOKEN's readable set: types and tags minus `hiddenStaleDocs` and managed pages (their
+  frontmatter is managed content), teams and owners off every page it reads (which team a page belongs to is not
+  its text, so a team whose pages are all managed can still be named). `list_notes` with a filter is a query, not
+  a listing: it drops `hiddenStaleDocs` and records with `mcpRecordReturned` what it returns plus every page a
+  type or tag rule was true of (`applyFilterRules` `textHits`: an "is not" says as much by leaving a page out), so
+  managed pages among them taint the run as a search does. A rule's `label`
+  (HTTP and MCP) is read off the pages the caller reads NOW (`ruleLabels`): a team is named only while one of them
+  still belongs to it, a person only while they made one (or are the caller), so a stored rule never keeps naming
+  a team or person its owner lost sight of. A filter id that could not be one (a NUL, over 64 characters) is 404
+  `filter_not_found`, and half a surrogate pair in a name or value is 400. `createFilter` counts under a
+  per-(vault, user) advisory lock in its own transaction, so concurrent saves cannot pass the cap. Known gap: a page with no indexed live
+  revision counts as a draft for a status rule without peeking its CRDT. Proofs: `tests/saved-filters.test.ts`.
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
   `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts
@@ -1192,7 +1254,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (40; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (43; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1859,7 +1921,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

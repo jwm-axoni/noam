@@ -13,7 +13,7 @@
 //      Home, Inbox (its number kept as a badge), Knowledge base, All notes
 //      and My notes as icons, each named on hover and on keyboard focus,
 //      still named for a screen reader; no totals anywhere;
-//    - ONE more icon opens a menu with Types, Starred, Automations, Agents and
+//    - ONE more icon opens a menu with Types, Filters, Starred, Automations, Agents and
 //      Sources under their names; a type opens its list, a starred page opens,
 //      arrows walk the menu and Esc gives focus back;
 //    - the space switcher still opens from the bar, past its edge;
@@ -259,7 +259,7 @@ try {
   await fly(page).waitFor({ timeout: 5000 });
   check("…and its name steps aside while the menu is open", (await tip(page).count()) === 0);
   const groups = (await fly(page).locator(".web-menu-group").allInnerTexts()).map((g) => g.trim().toLowerCase());
-  check("the menu lists Types, Starred, Automations, Agents and Sources", JSON.stringify(groups) === JSON.stringify(["types", "starred", "automations", "agents", "sources"]), groups.join(" | "));
+  check("the menu lists Types, Filters, Starred, Automations, Agents and Sources", JSON.stringify(groups) === JSON.stringify(["types", "filters", "starred", "automations", "agents", "sources"]), groups.join(" | "));
   const flyTypes = (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-label").allInnerTexts()).map((t) => t.trim());
   check("…every type the open sidebar lists, in its order", JSON.stringify(flyTypes) === JSON.stringify(typeNames), flyTypes.join(" | "));
   check("…each with its outline icon, and no totals", (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-item").evaluateAll((els) => els.every((el) => el.querySelector(".web-page-icon svg")))) && (await fly(page).locator(".web-sec-count").count()) === 0);
