@@ -201,7 +201,7 @@ try {
   check("…and the other groups start closed", (await page.locator(".web-sec-head[aria-expanded='false']").count()) === 4);
   const typeRows = page.locator("#web-sec-types .web-side-nav-row");
   const typeCount = await typeRows.count();
-  check("every type row draws an outline icon in a colour", typeCount >= 5 && (await page.locator("#web-sec-types .web-side-nav-row .web-page-icon[style*='color'] svg").count()) === typeCount, String(typeCount));
+  check("every type row draws an outline icon in a colour", typeCount >= 5 && (await page.locator("#web-sec-types .web-side-nav-row .web-page-icon[style*='--icon-light'] svg").count()) === typeCount, String(typeCount));
   check("every top row has an outline icon", (await page.locator(".web-sec-top .web-side-nav-row > svg, .web-sec-top .web-side-nav-row > span > svg").count()) >= 5);
   check("no emoji anywhere in the sidebar", !EMOJI.test(await page.locator(".web-sidebar").innerText()));
   check("Knowledge base counts its pages", (await text(sideRow(page, "Knowledge base").locator(".web-sec-count"))).startsWith("24"));
@@ -321,9 +321,24 @@ try {
   await picker(page).waitFor({ timeout: 5000 });
   check("the icon opens the picker, named after the page", (await picker(page).getAttribute("aria-label")) === "Icon for Website redesign");
   check("…inside the window", await insideWindow(page, picker(page)));
-  check("…with 24 icons and 7 colours", (await picker(page).locator(".web-iconpick-icon").count()) === 24 && (await picker(page).locator(".web-iconpick-color").count()) === 7);
+  const cells = await picker(page).locator(".web-iconpick-icon").count();
+  check("…opening on the drawing's 24 icons, with 7 colours", (await picker(page).locator(".web-iconpick-grid").first().locator(".web-iconpick-icon").count()) === 24 && (await picker(page).locator(".web-iconpick-color").count()) === 7);
+  const subjects = (await picker(page).locator(".web-iconpick-sub").allInnerTexts()).map((t) => t.trim());
+  check("…and many more below, by subject", cells >= 140 && subjects.join(" | ") === "Pages | People | Planning | Money and rules | Tech | Data and ideas | Places and things", `${cells}: ${subjects.join(" | ")}`);
+  const scroll = await picker(page).locator(".web-iconpick-scroll").evaluate((el) => {
+    const box = el.getBoundingClientRect();
+    const next = el.querySelector(".web-iconpick-sub").getBoundingClientRect();
+    return { more: el.scrollHeight - el.clientHeight, peeks: next.top < box.bottom - 12, color: el.parentElement.querySelector(".web-iconpick-colors").getBoundingClientRect().bottom <= window.innerHeight };
+  });
+  check("…in a list that scrolls, the next group peeking in and the colours still on screen", scroll.more > 200 && scroll.peeks && scroll.color, JSON.stringify(scroll));
+  check("…every icon drawn at once, none waiting on a fetch", (await picker(page).locator(".web-iconpick-icon svg:not(.lucide-file)").count()) >= cells - 1, String(cells));
   check("…and the page's colour marked", (await picker(page).locator(".web-iconpick-color.is-on").getAttribute("aria-label")) === "Purple");
   await page.screenshot({ path: join(SHOTS, "icon-picker-1280.png") });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await page.waitForTimeout(250);
+  await page.screenshot({ path: join(SHOTS, "icon-picker-dark-1280.png") });
+  await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForTimeout(250);
   await picker(page).getByRole("button", { name: "Plane", exact: true }).click();
   await page.waitForFunction(() => /lucide-plane/.test(document.querySelector(".web-note-icon svg")?.getAttribute("class") ?? ""), null, { timeout: 10000 });
   check("picking an icon changes the page's icon", true);
@@ -379,7 +394,17 @@ try {
   await home(page).locator(".web-kbhome-card").first().waitFor({ timeout: 20000 });
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "kb-home-dark-1280.png") });
+  // An icon's colour has a shade for dark surfaces: lighter than the one light surfaces get.
+  const cardIcon = home(page).locator(".web-kbhome-card .web-page-icon").first();
+  const shade = (el) => {
+    const [r, g, b] = getComputedStyle(el).color.match(/\d+/g).map(Number);
+    return { color: getComputedStyle(el).color, dark: el.style.getPropertyValue("--icon-dark"), light: el.style.getPropertyValue("--icon-light"), sum: r + g + b };
+  };
+  const inDark = await cardIcon.evaluate(shade);
   await page.emulateMedia({ colorScheme: "light" });
+  await page.waitForTimeout(200);
+  const inLight = await cardIcon.evaluate(shade);
+  check("icons take their dark shade on dark surfaces and their light shade on light ones", inDark.color !== inLight.color && inDark.sum > inLight.sum && inDark.dark !== "" && inLight.light !== "", `${inLight.color} / ${inDark.color}`);
 
   // ── Spaces ────────────────────────────────────────────────────────────────
   await pickSpace(page, "Sales");
@@ -455,6 +480,11 @@ try {
   check("the picker is a sheet across the bottom of the phone", sheet.left === 0 && sheet.right === sheet.vw && Math.abs(sheet.bottom - sheet.vh) < 1, JSON.stringify(sheet));
   const finger = await picker(phone).locator(".web-iconpick-icon").first().evaluate((el) => el.getBoundingClientRect().width);
   check("…with icons big enough for a finger", finger >= 40, String(finger));
+  const phoneGrid = await picker(phone).evaluate((el) => {
+    const list = el.querySelector(".web-iconpick-scroll");
+    return { more: list.scrollHeight - list.clientHeight, colors: el.querySelector(".web-iconpick-colors").getBoundingClientRect().bottom <= window.innerHeight, top: el.getBoundingClientRect().top };
+  });
+  check("…the icons scrolling inside it, the colours still on screen", phoneGrid.more > 200 && phoneGrid.colors && phoneGrid.top > 40, JSON.stringify(phoneGrid));
   await phone.waitForTimeout(300);
   await phone.screenshot({ path: join(SHOTS, "icon-picker-390.png") });
 

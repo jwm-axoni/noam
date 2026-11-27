@@ -20,7 +20,27 @@ export type IconColor = (typeof ICON_COLORS)[number]["id"];
 
 const COLOR_IDS = new Set<string>(ICON_COLORS.map((c) => c.id));
 
-/** The 24 icons the picker opens on, in the mockup's order. */
+/**
+ * Each colour as it is drawn: one shade for light surfaces, a lighter one for dark surfaces, so an
+ * icon reads on every theme (at least 3:1 on each preset's surface, pinned by the test).
+ */
+export const ICON_SHADES: Record<IconColor, { light: string; dark: string }> = {
+  blue: { light: "#1f6fd5", dark: "#5997e7" },
+  green: { light: "#337e43", dark: "#43a85a" },
+  violet: { light: "#724fff", dark: "#9b82ff" },
+  amber: { light: "#98650e", dark: "#d99114" },
+  teal: { light: "#0b7d72", dark: "#0fa799" },
+  rose: { light: "#d22d5d", dark: "#e07191" },
+  slate: { light: "#627288", dark: "#8896a9" },
+};
+
+/** The inline custom properties an icon carries; the stylesheet picks the one for the mode in use. */
+export function iconTint(color: IconColor): { "--icon-light": string; "--icon-dark": string } {
+  const shade = ICON_SHADES[color] ?? ICON_SHADES.slate;
+  return { "--icon-light": shade.light, "--icon-dark": shade.dark };
+}
+
+/** The 24 icons the picker opens on, in the mockup's order: its first group. */
 export const PICKER_ICONS: readonly string[] = [
   "shield-check",
   "file-text",
@@ -46,6 +66,66 @@ export const PICKER_ICONS: readonly string[] = [
   "workflow",
   "plug",
   "palette",
+];
+
+/**
+ * Everything the picker lists before a search: the drawing's 24, then more by subject. An icon is
+ * listed once. All of them come with the page (PageIcon.tsx), so the grid draws without a fetch.
+ */
+export const ICON_GROUPS: readonly { label: string; icons: readonly string[] }[] = [
+  { label: "Common", icons: PICKER_ICONS },
+  {
+    label: "Pages",
+    icons: [
+      "file", "files", "notebook-pen", "book-open", "book-marked", "clipboard-list", "clipboard-check", "folder",
+      "folder-open", "archive", "newspaper", "scroll-text", "sticky-note", "pen-line", "presentation", "signature",
+      "bookmark",
+    ],
+  },
+  {
+    label: "People",
+    icons: [
+      "user", "circle-user", "user-check", "user-plus", "contact", "heart-handshake", "graduation-cap", "id-card",
+      "smile", "message-circle", "messages-square", "mail", "phone", "at-sign", "speech", "hand-heart",
+    ],
+  },
+  {
+    label: "Planning",
+    icons: [
+      "calendar", "calendar-check", "alarm-clock", "timer", "hourglass", "milestone", "flag", "target", "goal",
+      "list-checks", "list-todo", "circle-check", "square-kanban", "chart-gantt", "route", "map", "compass",
+      "rocket",
+    ],
+  },
+  {
+    label: "Money and rules",
+    icons: [
+      "receipt", "wallet", "credit-card", "banknote", "piggy-bank", "coins", "circle-dollar-sign", "landmark",
+      "gavel", "stamp", "badge-check", "shield", "key-round", "fingerprint", "file-lock",
+    ],
+  },
+  {
+    label: "Tech",
+    icons: [
+      "monitor", "smartphone", "server", "cloud", "code", "terminal", "bug", "git-branch", "cpu", "wifi", "sparkles",
+      "settings", "wrench", "hammer", "puzzle",
+    ],
+  },
+  {
+    label: "Data and ideas",
+    icons: [
+      "chart-column", "chart-line", "chart-pie", "trending-up", "lightbulb", "brain", "flask-conical", "microscope",
+      "search", "telescope", "layers", "layout-dashboard", "table", "heart", "award", "trophy", "life-buoy",
+    ],
+  },
+  {
+    label: "Places and things",
+    icons: [
+      "building", "building-2", "store", "factory", "warehouse", "truck", "car", "map-pin", "globe", "sun", "moon",
+      "leaf", "tree-pine", "coffee", "utensils", "gift", "camera", "image", "music", "video", "mic", "package",
+      "shopping-cart", "stethoscope", "dumbbell",
+    ],
+  },
 ];
 
 export interface ShownIcon {
@@ -122,17 +202,17 @@ export function iconLabel(id: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-export const FIND_ICONS_MAX = 48;
+export const FIND_ICONS_MAX = 96;
 
 /**
- * The picker's grid: the short set with no search, else every icon whose name
- * holds every typed word (the short set's matches first), capped.
+ * A search in the picker: every icon whose name holds every typed word, the listed ones first (in
+ * the order the picker lists them), then the rest of the library, capped. No search: the short set.
  */
 export function findIcons(query: string, all: readonly string[]): string[] {
   const words = query.toLowerCase().split(/[\s-]+/).filter(Boolean);
   if (words.length === 0) return [...PICKER_ICONS];
   const hit = (id: string) => words.every((w) => id.includes(w));
-  const first = PICKER_ICONS.filter(hit);
+  const first = ICON_GROUPS.flatMap((g) => g.icons).filter(hit);
   const seen = new Set(first);
   const rest: string[] = [];
   for (const id of all) {

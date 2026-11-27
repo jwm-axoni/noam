@@ -504,8 +504,11 @@ has one, else its TYPE's icon and colour (`typeDefaultIcon`; a type nobody knows
 its name), else the plain gray page; an emoji icon falls back to the type's. So a new page starts with its
 type's icon with nothing written. The heading's icon is read from the text in the editor
 (`pageFaceModel.ts readPageFace`), so an agent's change redraws it. **Change icon** (the row menu, or a click
-on the heading's icon; `IconPicker.tsx`, a bottom sheet below 700 px) offers 24 icons, "Find an icon…" over
-lucide's whole set (48 at most) and seven colours; each pick is one `PUT /api/notes/:docId/icon`, the row
+on the heading's icon; `IconPicker.tsx`, a bottom sheet below 700 px) opens on the drawing's 24 icons with about
+120 more below by subject (`iconModel.ts ICON_GROUPS`, a list that scrolls inside the picker; all of them are
+bundled, so nothing is fetched to draw it), "Find an icon…" over lucide's whole set (96 at most, listed icons
+first) and seven colours. A colour is drawn in one of two shades (`ICON_SHADES`: the span carries `--icon-light`
+and `--icon-dark`, the stylesheet picks by `data-theme`), each at least 3:1 on every preset's surface; each pick is one `PUT /api/notes/:docId/icon`, the row
 redrawn once the server accepts it, and "Use the type's icon" clears it. Rows keep their chips on ONE line:
 two tags (soft tinted chips, no outline), the rest behind "+N" with the names in its tooltip, the time and
 owner giving way first (`listViewModel.ts rowChips`), the preview two lines at most. A list name of 12
