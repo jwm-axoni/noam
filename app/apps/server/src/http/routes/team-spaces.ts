@@ -5,6 +5,7 @@ import { orgRole } from "../../permissions/lookup.js";
 import { listKnowledgeBases, publishedRelPath } from "../../knowledge/base.js";
 import { listPublishedReadableDocsInVault, listVisibleFolders } from "../../permissions/vault-docs.js";
 import { hiddenNotesAmong } from "../../registry/note-kinds.js";
+import { typeReader } from "../../pagetypes/store.js";
 import { parsePlacement, placementView, setPlacement } from "../../groups/placement.js";
 import { getSession } from "../session.js";
 import { approvalState, docsReachedByGroups, listProperties, teamNames } from "./sidebar-lists.js";
@@ -258,6 +259,8 @@ export function createTeamSpaceRoutes(): Hono {
 
     type Row = (typeof rows)[number] & { props: Record<string, string[]>; type: string | null; kb: "verified" | "in_review" | "draft" | null };
     const all: Row[] = [];
+    // A page's type as every list reads it: what it says, else the set-up type its properties file it under.
+    const types = await typeReader(g.vaultId);
     for (const r of rows) {
       const live = r.live_revision ?? null;
       if (kb.published.has(r.id)) {
@@ -282,7 +285,7 @@ export function createTeamSpaceRoutes(): Hono {
         continue;
       }
       const props = r.head === null ? {} : listProperties(r.head);
-      const type = first(props, "type")?.toLowerCase() ?? null;
+      const type = r.head === null ? null : (types.typesOf(r.head)?.[0]?.toLowerCase() ?? null);
       // A page in a knowledge base reads as the knowledge base page does
       // (the kb-status words): In review, else Verified while the live text
       // is the approved text, else Draft.

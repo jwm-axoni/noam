@@ -118,6 +118,26 @@ export interface FilterOptions {
   owners: { id: string; name: string }[];
 }
 
+/** What a type's property holds (the type window's second pick). */
+export type TypePropertyKind = "text" | "number" | "date" | "checkbox" | "tags" | "people" | "pages";
+
+export interface PageTypeProperty {
+  /** The frontmatter key, as pages write it. */
+  key: string;
+  kind: TypePropertyKind;
+  /** A page with every required property counts as this type without saying so. */
+  required: boolean;
+}
+
+/** A type as the workspace set it up: its name and its properties (`GET …/page-types`). */
+export interface PageType {
+  /** The name trimmed and lowercased; what the routes are keyed by. */
+  key: string;
+  name: string;
+  properties: PageTypeProperty[];
+  updatedAt?: string;
+}
+
 export interface SidebarPrefs {
   order: string[];
   hidden: string[];

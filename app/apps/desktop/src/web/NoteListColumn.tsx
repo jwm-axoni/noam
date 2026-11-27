@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import type { FilterRule, NoteListItem } from "../lib/sidebarTypes";
 import { agoFromIso } from "../components/versionFormat";
-import { ListFilter, Tag, Users } from "lucide-react";
+import { ListFilter, Shapes, Tag, Users } from "lucide-react";
 import { ruleLine } from "./filtersModel";
 import { ICON } from "./WebChrome";
 import { shownIcon } from "./iconModel";
@@ -108,12 +108,18 @@ export function NoteListColumn({
   jump = null,
   onJumped,
   savedFilter = null,
+  typeSetup = null,
 }: {
   /**
    * On a saved filter's list: its rules, shown at the top of the View menu with "Edit filter…".
    * Nothing is added to the header (the owner's call: the list top stays clean).
    */
   savedFilter?: { rules: readonly FilterRule[]; onEdit: () => void } | null;
+  /**
+   * On a type's list: what files a page under it (when the workspace set the type up), shown at the
+   * top of the View menu, with "Edit type…" for an owner or admin. Null draws nothing.
+   */
+  typeSetup?: { summary: { lead: string; value: string } | null; onEdit: (() => void) | null } | null;
   /** Icons picked this visit, by page: drawn at once, before the list is read again. */
   icons?: Record<string, NoteListItem["icon"]>;
   /** Scroll to this group once (a section's "See all"); `n` changes on every ask. */
@@ -625,8 +631,40 @@ export function NoteListColumn({
               </button>
             </div>
           )}
+          {typeSetup && (
+            <div role="group" aria-label="Type">
+              <p className="web-list-viewmenu-h" aria-hidden="true">Type</p>
+              {typeSetup.summary && (
+                <p className="web-list-viewmenu-rule">
+                  {typeSetup.summary.lead}
+                  {typeSetup.summary.value && (
+                    <>
+                      {" "}
+                      <strong>{typeSetup.summary.value}</strong>
+                    </>
+                  )}
+                </p>
+              )}
+              {typeSetup.onEdit && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="web-list-viewmenu-row web-list-viewmenu-edit"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    // As with Edit filter: focus goes back to the View button, since this row is gone by then.
+                    (openerRef.current ?? menuBtnRef.current)?.focus();
+                    typeSetup.onEdit?.();
+                  }}
+                >
+                  <Shapes aria-hidden="true" />
+                  Edit type…
+                </button>
+              )}
+            </div>
+          )}
           <div role="group" aria-label="Group by">
-          <p className={`web-list-viewmenu-h${savedFilter ? " is-next" : ""}`} aria-hidden="true">Group by</p>
+          <p className={`web-list-viewmenu-h${savedFilter || typeSetup ? " is-next" : ""}`} aria-hidden="true">Group by</p>
           {groupOptions(list.kind).map((o) => (
             <button
               key={o.value}

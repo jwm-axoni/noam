@@ -380,10 +380,15 @@ function isRealDay(value: string): boolean {
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d;
 }
 
-/** The frontmatter a new page is seeded with (values quoted only when YAML needs it). */
-export function seedFrontmatter(props: Record<string, string>): string {
+/**
+ * The frontmatter a new page is seeded with (values quoted only when YAML needs
+ * it). `emptyKeys` are written after them with no value (`date:`): the fields a
+ * page of its type is expected to fill in.
+ */
+export function seedFrontmatter(props: Record<string, string>, emptyKeys: readonly string[] = []): string {
   const keys = Object.keys(props);
-  if (keys.length === 0) return "";
+  const empty = emptyKeys.filter((k) => !(k in props));
+  if (keys.length === 0 && empty.length === 0) return "";
   // The server's `serializePropertyValue` rules: plain only when YAML reads it back as that string.
   const quote = (v: string) =>
     (/^\d{4}-\d{2}-\d{2}$/.test(v) && isRealDay(v)) ||
@@ -394,7 +399,7 @@ export function seedFrontmatter(props: Record<string, string>): string {
       !/^\d{4}-\d{2}-\d{2}$/.test(v))
       ? v
       : JSON.stringify(v);
-  return `---\n${keys.map((k) => `${k}: ${quote(props[k]!)}`).join("\n")}\n---\n`;
+  return `---\n${[...keys.map((k) => `${k}: ${quote(props[k]!)}`), ...empty.map((k) => `${k}:`)].join("\n")}\n---\n`;
 }
 
 /** The folder most of these pages live in ("" = the vault root), where a new one goes. */

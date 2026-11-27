@@ -261,8 +261,9 @@ try {
   const groups = (await fly(page).locator(".web-menu-group").allInnerTexts()).map((g) => g.trim().toLowerCase());
   check("the menu lists Types, Filters, Starred, Automations, Agents and Sources", JSON.stringify(groups) === JSON.stringify(["types", "filters", "starred", "automations", "agents", "sources"]), groups.join(" | "));
   const flyTypes = (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-label").allInnerTexts()).map((t) => t.trim());
-  check("…every type the open sidebar lists, in its order", JSON.stringify(flyTypes) === JSON.stringify(typeNames), flyTypes.join(" | "));
-  check("…each with its outline icon, and no totals", (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-item").evaluateAll((els) => els.every((el) => el.querySelector(".web-page-icon svg")))) && (await fly(page).locator(".web-sec-count").count()) === 0);
+  // An owner's Types group ends with "New type" (page types, docs/design/types/).
+  check("…every type the open sidebar lists, in its order, then New type", JSON.stringify(flyTypes) === JSON.stringify([...typeNames, "New type"]), flyTypes.join(" | "));
+  check("…each with its outline icon, and no totals", (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-item").evaluateAll((els) => els.every((el) => el.querySelector(".web-page-icon svg, .web-sec-icon svg")))) && (await fly(page).locator(".web-sec-count").count()) === 0);
   const current = fly(page).locator(".web-menu-item[aria-current='page']");
   check("…the open type marked and focused", (await current.count()) === 1 && (await current.locator(".web-menu-label").innerText()) === firstType && (await current.evaluate((el) => el === document.activeElement)), `${await current.count()} ${firstType} ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 160))}`);
   check("…beside the bar and inside the window", (await insideWindow(page, fly(page))) && (await fly(page).evaluate((el) => el.getBoundingClientRect().left >= 56)));
