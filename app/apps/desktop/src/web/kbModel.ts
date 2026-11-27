@@ -35,13 +35,16 @@ export type KbSide = "published" | "draft";
 
 /**
  * Which side shows. A reader only ever has the published side. Someone who
- * writes drafts lands on Draft (the picked editor mockup) unless they picked
- * Published for this page; a page never published has only its draft.
+ * writes drafts lands on Published (the owner's call, 2026-11-27) unless they
+ * picked Draft for this page; a page never published has only its draft.
  */
+/** Said when Verify and publish is pressed on the Published side: the draft opens first. */
+export const KB_SHOWING_DRAFT = "Here's the draft you're publishing. Check it, then press Verify and publish again.";
+
 export function sideFor(kb: NoteKnowledgeBase, picked: KbSide | null): KbSide {
   if (kb.access === "published") return "published";
   if (!kb.published) return "draft";
-  return picked ?? "draft";
+  return picked ?? "published";
 }
 
 /** The switch is for people who can see the draft, once there is a published version to switch to. */
@@ -136,7 +139,7 @@ export function kbErrorText(e: unknown): string {
     case "note_obsolete":
       return "This page was retired. Restore it before submitting it for review.";
     case "kb_not_on_draft":
-      return "Switch to Draft to see the version you're publishing, then verify it.";
+      return KB_SHOWING_DRAFT;
     case "kb_draft_not_loaded":
       return "The draft hasn't finished loading. Try again in a moment.";
   }

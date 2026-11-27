@@ -39,6 +39,7 @@ import {
   stepsFor,
   type KbAction,
   type KbSide,
+  KB_SHOWING_DRAFT,
 } from "./kbModel";
 import { WebAssetIndex } from "./blobAssets";
 import { moveError, movedPath } from "./mySettingsModel";
@@ -163,6 +164,7 @@ export function KbActions({
   side,
   editHandle,
   onDone,
+  onShowDraft,
 }: {
   api: ApiClient;
   docId: string;
@@ -171,12 +173,19 @@ export function KbActions({
   side: KbSide;
   editHandle: MutableRefObject<LiveEditHandle | null>;
   onDone: () => void;
+  /** Verify and publish on the Published side opens the draft first, so the reviewer sees what goes out. */
+  onShowDraft?: () => void;
 }) {
   const [busy, setBusy] = useState<KbAction | null>(null);
   const actions = actionsFor(kb);
   if (actions.length === 0) return null;
   const run = async (a: KbAction) => {
     if (busy) return;
+    if (a === "publish" && side !== "draft" && onShowDraft) {
+      onShowDraft();
+      toast(KB_SHOWING_DRAFT);
+      return;
+    }
     setBusy(a);
     try {
       if (a === "publish") {

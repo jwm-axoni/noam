@@ -15,16 +15,19 @@ The server half is `app/apps/server/src/knowledge/` (see the root `CLAUDE.md`, "
 - **A reader** gets the published text and one mark under the title: "Verified" by the author's name and
   date. No switch, no buttons, no change marks. The sidebar's KNOWLEDGE BASE tree lists only pages that
   have been published, and only the folders that lead to one.
-- **An editor** lands on the Draft side of a "Published / Draft" switch. The Draft side carries the number
-  of changes since publishing. The byline says Draft, In review or Verified, a step strip shows where the
-  page is (Draft, In review, Verified), and the top bar offers Submit for review. On the Draft side every
+- **An editor** lands on the Published side of a "Published / Draft" switch (the owner's call after the
+  mockups, which drew Draft selected); a page never published opens on Draft, its only side. The Draft
+  side carries the number of changes since publishing. The byline says Draft, In review or Verified, a
+  step strip on both sides shows where the page is (Draft, In review, Verified), and the top bar offers
+  Submit for review. On the Draft side every
   change is marked in the text: added words underlined, removed words struck through, and the changer's
   initials, in their colour, right after the change. "View changes" opens Changes since published, one
   card per change in page order, each naming who made it.
 - **A reviewer** (an owner or admin, or a person named on the page's rule) sees the same draft with Send
   back and Verify and publish once the page is In review. Verify and publish is the existing approval,
   signed with the sha256 of the draft in the editor, and only from the Draft side, so what gets published
-  is the text the reviewer is looking at (the server refuses it if the draft moved on since).
+  is the text the reviewer is looking at (pressed on the Published side, it opens the draft first and asks
+  for a second press) (the server refuses it if the draft moved on since).
 - **On this page** (the outline on the right) follows the scroll on both sides.
 
 ## How the pieces fit
@@ -81,6 +84,10 @@ with initials; Changes since published (the left of the shared mockup); Publish 
 right of the shared mockup: the ⋯ menu's "Publish to knowledge base…" on a page outside every knowledge base,
 when this person writes drafts in one of the workspace's; Goes to, Approved by, the steps, then Submit for
 review); the phone layout.
+
+**Changed from the mockups (the owner's calls):** editors land on Published, not on the Draft the editor
+mockup has selected, and the steps show on that side too; the words stay "Submit for review" and "Verified"
+rather than the shared mockup's "Send for approval" and "Published".
 
 **Deferred:**
 

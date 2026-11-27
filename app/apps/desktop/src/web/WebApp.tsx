@@ -1625,7 +1625,7 @@ function WebWorkspace({
               !isPage && kbNote && topNote ? (
                 <>
                   <KbSwitch kb={kbNote} side={kbSide} onSide={(side) => setKbPick({ docId: topNote.docId, side })} />
-                  <KbActions api={api} docId={topNote.docId} kb={kbNote} side={kbSide} editHandle={editHandle} onDone={reloadKb} />
+                  <KbActions api={api} docId={topNote.docId} kb={kbNote} side={kbSide} editHandle={editHandle} onDone={reloadKb} onShowDraft={() => setKbPick({ docId: topNote.docId, side: "draft" })} />
                 </>
               ) : null
             }
@@ -1874,7 +1874,17 @@ function WebWorkspace({
                   content={kbNote.published.content}
                   notes={kbLinkNotes}
                   onOpenNote={openNote}
-                  byline={<KbByline kb={kbNote} side="published" />}
+                  byline={
+                    kbNote.access === "live" ? (
+                      // Someone who writes drafts lands here, so the steps say where the draft is.
+                      <>
+                        <KbByline kb={kbNote} side="published" />
+                        <KbSteps kb={kbNote} />
+                      </>
+                    ) : (
+                      <KbByline kb={kbNote} side="published" />
+                    )
+                  }
                   onOutline={setKbPublishedOutline}
                 />
                 <KbOutline source={kbPublishedOutline} revision={0} />
