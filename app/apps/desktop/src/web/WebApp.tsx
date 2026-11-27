@@ -140,7 +140,7 @@ import {
   useNoteKb,
   type OutlineSource,
 } from "./KnowledgeBase";
-import { actionsFor, kbCrumbs, kbForSpace, linkableNotes, publishTargets, sideFor, type KbSide } from "./kbModel";
+import { actionsFor, kbCrumbs, inKnowledgeBasePath, kbForSpace, linkableNotes, publishTargets, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
 
 function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
@@ -970,7 +970,9 @@ function WebWorkspace({
   // both, so the card's "Open in panel" continues the same thread.
   const asks = useAskThreads(api);
   const askStatus = useAskStatus(api, orgId, !!note || drawer === "ask");
-  const noteReads = useNoteReads(api, !isPage && note ? note.docId : null);
+  // A read is a look at the live text: the Published side of a knowledge base page is not one.
+  const onPublishedSide = !!kbNote?.published && (kbNote.access === "published" || kbSide === "published");
+  const noteReads = useNoteReads(api, !isPage && note && !onPublishedSide ? note.docId : null);
   const showPageAsk = pageAskVisible({ hasNote: !!note, isPage, drawer });
   const [askCardOpen, setAskCardOpen] = useState(false);
   // The Personalize window (Your helper, option A), opened from the card's mascot.
@@ -1067,6 +1069,14 @@ function WebWorkspace({
   // A knowledge base page a reader may only read published is in nobody's tree but theirs to open.
   const kbOnly = !note && !isPage && kbNote && kbNote.access === "published" && wantedDocId ? kbNote : null;
   const topNote = note ?? (kbOnly && wantedDocId ? { docId: wantedDocId, path: kbOnly.relPath, label: noteLabel(kbOnly.relPath) } : null);
+  // A page inside a knowledge base waits for its answer before the editor mounts: an editor
+  // lands on Published, so mounting the draft first would flash it and open a sync for nothing.
+  // Until the workspace's knowledge bases are known (a cold start), every page waits for its one
+  // answer; after that only pages inside one do.
+  const kbHoldEditor =
+    kbLoad.status === "loading" &&
+    !!note &&
+    (knowledgeBases === null || (!!openVaultId && inKnowledgeBasePath(knowledgeBases, openVaultId, note.path)));
   const kbShowsPublished = !!kbNote && !!kbNote.published && (kbOnly !== null || kbSide === "published");
   const openNote = (docId: string) => {
     setSheetOpen(false);
@@ -1889,6 +1899,8 @@ function WebWorkspace({
                 />
                 <KbOutline source={kbPublishedOutline} revision={0} />
               </>
+            ) : kbHoldEditor ? (
+              <div className="web-kb-pending" aria-busy="true" />
             ) : note ? (
               <>
               <LiveNote
@@ -2110,6 +2122,10 @@ function WebWorkspace({
                   setKbChangesOpen(false);
                   reloadKb();
                 }}
+                onShowDraft={() => {
+                  setKbChangesOpen(false);
+                  setKbPick({ docId: topNote.docId, side: "draft" });
+                }}
               />
             ) : null
           }
@@ -2220,6 +2236,8 @@ function WebWorkspace({
             setPublishingToKb(false);
             if (refused === null) toast(`"${note.label}" is in the knowledge base and waiting for review.`);
             else toast(`Moved "${note.label}" into the knowledge base as a Draft. It wasn't submitted: ${refused}`, "error");
+            // The author was writing in it: keep them on the draft rather than flip to Published.
+            setKbPick({ docId: note.docId, side: "draft" });
             void reloadTree(vault);
             reloadKb();
           }}

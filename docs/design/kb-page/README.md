@@ -26,8 +26,11 @@ The server half is `app/apps/server/src/knowledge/` (see the root `CLAUDE.md`, "
 - **A reviewer** (an owner or admin, or a person named on the page's rule) sees the same draft with Send
   back and Verify and publish once the page is In review. Verify and publish is the existing approval,
   signed with the sha256 of the draft in the editor, and only from the Draft side, so what gets published
-  is the text the reviewer is looking at (pressed on the Published side, it opens the draft first and asks
-  for a second press) (the server refuses it if the draft moved on since).
+  is the text the reviewer is looking at; the server refuses it if the draft moved on since. Pressed on the
+  Published side, it opens the draft first and publishes nothing until it is pressed again.
+- **Landing on a page:** the editor waits for the page's answer before it mounts, so an editor never sees
+  the draft flash before Published. The Published side re-reads the page every 20 seconds so the count and
+  the steps keep up, and only the Draft side counts as reading the page.
 - **On this page** (the outline on the right) follows the scroll on both sides.
 
 ## How the pieces fit

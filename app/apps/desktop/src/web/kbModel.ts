@@ -401,6 +401,16 @@ export function publishTargets(
 }
 
 /** A knowledge base named by its folder path: "Sales / Knowledge base". */
+/**
+ * Whether a page's path sits inside one of the workspace's knowledge bases in this vault. Used
+ * before the page's own answer lands, so an editor is not shown the draft for a moment and then
+ * moved to the Published side they land on.
+ */
+export function inKnowledgeBasePath(rows: readonly KnowledgeBaseRow[], vaultId: string, path: string): boolean {
+  const p = path.toLowerCase();
+  return rows.some((r) => r.vaultId === vaultId && p.startsWith(`${r.path.toLowerCase()}/`));
+}
+
 export function kbPlaceLabel(path: string): string {
   return path.split("/").filter(Boolean).join(" / ");
 }

@@ -197,10 +197,31 @@ try {
     const ctx = await newContext();
     const page = await signIn(ctx, OWNER, space);
     checkLayoutOnScreenshots(page, problems, "editor ");
+    // Landing on Published must not flash the draft first: watch for the live editor before it.
+    await page.addInitScript(() => {
+      const w = window;
+      w.__kbSawDraftFirst = false;
+      const obs = new MutationObserver(() => {
+        if (document.querySelector(".web-kb-published")) return obs.disconnect();
+        // The live editor's content, mounted before the published view: the draft flashing.
+        for (const c of document.querySelectorAll(".cm-content")) if (!c.closest(".web-kb-published")) w.__kbSawDraftFirst = true;
+      });
+      document.addEventListener("DOMContentLoaded", () => obs.observe(document.body, { childList: true, subtree: true }));
+    });
+    // A slow answer is when a flash would show: hold the page's first /kb answer for 3 s.
+    let heldKb = false;
+    await page.route(/\/api\/notes\/[^/]+\/kb$/, async (route) => {
+      if (!heldKb && route.request().method() === "GET") {
+        heldKb = true;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      await route.continue();
+    });
     await page.goto(url, { waitUntil: "load" });
     await page.locator(".web-kb-switch").waitFor({ timeout: 20000 });
     await page.locator(".web-kb-published .cm-content").waitFor({ timeout: 20000 });
     check("editor: lands on Published", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Published"));
+    check("editor: no flash of the draft first", (await page.evaluate(() => window.__kbSawDraftFirst)) === false);
     check("editor: Published shows the published text", (await page.locator(".web-kb-published").innerText()).includes("Finance reviews"));
     await page.screenshot({ path: join(SHOTS, "kb-editor-published-1440.png") });
     await page.locator(".web-kb-switch").getByRole("button", { name: /Draft/ }).click();
@@ -295,10 +316,10 @@ try {
     check("publish: the same page moved in", moved.rel_path === `${KB}/Q1 pricing guide.md`, moved.rel_path);
     const lc = await one(`SELECT state FROM note_lifecycle WHERE doc_id = $1`, [guide]);
     check("publish: and waits for review", lc?.state === "in_review");
-    // It was approved before, so it opens on Published; the steps say where the new draft is.
+    // The author was writing in it, so they stay on the draft; the steps say where it is.
     await page.locator(".web-kb-step.is-current").filter({ hasText: "In review" }).waitFor({ timeout: 15000 });
     check("publish: the page now shows In review", true);
-    check("publish: and opens on Published", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Published"));
+    check("publish: and the author stays on Draft", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Draft"));
     await page.getByRole("button", { name: "More" }).click();
     check("publish: no second offer once it's in", (await page.getByRole("menuitem", { name: "Publish to knowledge base…" }).count()) === 0);
     await page.keyboard.press("Escape");

@@ -103,6 +103,15 @@ export function useKbChangesRefresh(
     load.status !== "ready" ? null : load.value.changes ? draftText(load.value.changes.ops) : (load.value.published?.content ?? null);
   const live = load.status === "ready" && load.value.access === "live";
   useEffect(() => {
+    if (!live || side !== "published") return;
+    // On the Published side there is no editor to compare with: re-read now and then, so the
+    // switch's count and the steps follow a teammate's edits or a reviewer's publish.
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") reload();
+    }, 20000);
+    return () => window.clearInterval(timer);
+  }, [live, side, reload]);
+  useEffect(() => {
     if (!live || side !== "draft") return;
     const timer = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;

@@ -13,6 +13,7 @@ import {
   linkableNotes,
   publishReadersNote,
   publishTargets,
+  inKnowledgeBasePath,
   reviewersLine,
   sideFor,
 } from "../kbModel";
@@ -164,6 +165,11 @@ describe("publish to knowledge base", () => {
   it("offers the knowledge bases this person writes in this workspace, the space's first", () => {
     expect(publishTargets(rows, "v1", rows[1]).map((r) => r.folderId)).toEqual(["f-kb", "f-co"]);
     expect(publishTargets(rows, "v1", null).map((r) => r.folderId)).toEqual(["f-co", "f-kb"]);
+    expect(inKnowledgeBasePath(rows, "v1", "Sales/Knowledge base/Pricing/Rules.md")).toBe(true);
+    expect(inKnowledgeBasePath(rows, "v1", "sales/knowledge BASE/Rules.md")).toBe(true);
+    expect(inKnowledgeBasePath(rows, "v1", "Sales/Knowledge base.md")).toBe(false);
+    expect(inKnowledgeBasePath(rows, "v1", "Sales/Playbook/Guide.md")).toBe(false);
+    expect(inKnowledgeBasePath(rows, "v2", "Sales/Knowledge base/Rules.md")).toBe(false);
     expect(publishTargets(rows, "v3", null)).toEqual([]);
   });
 
