@@ -222,6 +222,14 @@ try {
     await page.locator(".web-kb-published .cm-content").waitFor({ timeout: 20000 });
     check("editor: lands on Published", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Published"));
     check("editor: no flash of the draft first", (await page.evaluate(() => window.__kbSawDraftFirst)) === false);
+    // The Published side is not a look at the draft: no read of it is recorded, even past the
+    // 1.5 s a visible page waits before it counts as read (and with the answer held 3 s above).
+    await page.waitForTimeout(2500);
+    const readRows = await one(
+      `SELECT count(*)::int AS n FROM note_reads r JOIN "user" u ON u.id = r.user_id WHERE r.doc_id = $1 AND u.email = $2`,
+      [rules, OWNER.email],
+    );
+    check("editor: Published records no read of the draft", readRows.n === 0, String(readRows.n));
     check("editor: Published shows the published text", (await page.locator(".web-kb-published").innerText()).includes("Finance reviews"));
     await page.screenshot({ path: join(SHOTS, "kb-editor-published-1440.png") });
     await page.locator(".web-kb-switch").getByRole("button", { name: /Draft/ }).click();
