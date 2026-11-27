@@ -26,6 +26,9 @@ import {
   menuStep,
   ROW_FIELDS,
   rowChips,
+  rowPropertyKeys,
+  rowProps,
+  toggleRowProp,
   rowPill,
   serverSort,
   SORT_OPTIONS,
@@ -162,12 +165,19 @@ export function NoteListColumn({
   const [searching, setSearching] = useState(false);
   const [filter, setFilter] = useState("");
   const [folded, setFolded] = useState<Record<string, boolean>>({});
+  // The rows' properties are asked for once the View menu has been opened in this list (it offers
+  // them), or while one is switched on. Never for handed rows: the knowledge base read has none.
+  const [propsSeen, setPropsSeen] = useState(false);
   useEffect(() => {
     setMenuOpen(false);
     setSearching(false);
     setFilter("");
     setFolded({});
+    setPropsSeen(false);
   }, [viewKey]);
+  useEffect(() => {
+    if (menuOpen) setPropsSeen(true);
+  }, [menuOpen]);
 
   // The View menu opens from its own button or from the sort beside the count.
   // It closes on Esc (focus goes back to the button that opened it) or a click
@@ -217,6 +227,7 @@ export function NoteListColumn({
   const query = JSON.stringify({ ...(space ? scopedListQuery(space, list) : listQuery(list)), sort: serverSort(view.sort) });
 
   const handed = source !== null;
+  const wantProps = !handed && (propsSeen || view.props.length > 0);
   const lastQuery = useRef<string | null>(null);
   useEffect(() => {
     if (handed) return;
@@ -224,13 +235,13 @@ export function NoteListColumn({
     // A new list shows "Loading…"; the same list re-read after an edit keeps its rows until the answer lands.
     if (lastQuery.current !== query) setState({ status: "loading" });
     lastQuery.current = query;
-    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: pageSize }).then(
+    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: pageSize, ...(wantProps ? { properties: 1 } : {}) }).then(
       (p) => mine === seq.current && setState({ status: "ready", items: p.items, total: p.total, nextCursor: p.nextCursor, more: false }),
       (e) =>
         mine === seq.current &&
         setState({ status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these pages." }),
     );
-  }, [api, vaultId, query, refreshKey, pageSize, openSignal, handed]);
+  }, [api, vaultId, query, refreshKey, pageSize, openSignal, handed, wantProps]);
   // Handed rows are all here already: they are sorted in the browser and never paged.
   const handedState: ListState | null = !source
     ? null
@@ -244,19 +255,20 @@ export function NoteListColumn({
     const mine = seq.current;
     const cur = state;
     setState({ ...cur, more: true });
-    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: pageSize, cursor: cur.nextCursor! }).then(
+    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: pageSize, cursor: cur.nextCursor!, ...(wantProps ? { properties: 1 } : {}) }).then(
       (p) =>
         mine === seq.current &&
         setState({ status: "ready", items: [...cur.items, ...p.items], total: p.total, nextCursor: p.nextCursor, more: false }),
       () => mine === seq.current && setState({ ...cur, more: false }),
     );
-  }, [api, vaultId, query, state, pageSize]);
+  }, [api, vaultId, query, state, pageSize, wantProps]);
 
   const now = Date.now();
   const title = listTitle(list);
   const items = state.status === "ready" ? state.items : [];
   const shown = filterRows(items, filter);
   const groups = groupRows(shown, view.group, now);
+  const propKeys = handed ? [] : rowPropertyKeys(items, view.props);
   // Where "+" puts the page is decided once the rows are in (or failed to come); until then the button waits.
   const newPageIn =
     state.status === "loading"
@@ -300,8 +312,8 @@ export function NoteListColumn({
   const row = (raw: NoteListItem, key: string) => {
     const item = icons && icons[raw.docId] !== undefined ? { ...raw, icon: icons[raw.docId] } : raw;
     const pill = view.show.status ? rowPill(item) : null;
-    // The team's chip, then the page's tags, on ONE line: what does not fit the count folds into "+N".
-    const chips = view.show.tags ? rowChips(item.team, item.tags) : { shown: [], more: 0, rest: "" };
+    // The switched-on properties, the team's chip, then the page's tags, on ONE line: what does not fit the count folds into "+N".
+    const chips = rowChips(view.show.tags ? item.team : null, view.show.tags ? item.tags : [], undefined, rowProps(item, view.props));
     const selected = item.docId === selectedDocId;
     // Date groups are by last update, so their rows say when that was.
     const when = view.sort === "created" && view.group !== "date" ? item.createdAt : item.updatedAt;
@@ -377,12 +389,20 @@ export function NoteListColumn({
             <span className="web-list-foot">
               <span className="web-list-tags">
                 {pill && <span className={`web-list-pill is-${pill.tone}`}>{pill.text}</span>}
-                {chips.shown.map((c) => (
-                  <span key={`${c.kind}:${c.text}`} className={`web-list-tag t${colorSlot(c.text)}${c.short ? " is-short" : ""}`}>
-                    {c.kind === "team" ? <Users aria-hidden="true" /> : <Tag aria-hidden="true" />}
-                    <span>{c.text}</span>
-                  </span>
-                ))}
+                {chips.shown.map((c) =>
+                  c.kind === "prop" ? (
+                    <span key={`prop:${c.key}`} className="web-list-tag is-prop" title={`${c.key}: ${c.text}`}>
+                      <span>
+                        <span className="web-list-tag-key">{c.key}</span> {c.text}
+                      </span>
+                    </span>
+                  ) : (
+                    <span key={`${c.kind}:${c.text}`} className={`web-list-tag t${colorSlot(c.text)}${c.short ? " is-short" : ""}`}>
+                      {c.kind === "team" ? <Users aria-hidden="true" /> : <Tag aria-hidden="true" />}
+                      <span>{c.text}</span>
+                    </span>
+                  ),
+                )}
                 {chips.more > 0 && (
                   <span className="web-list-tag is-more" title={chips.rest}>
                     +{chips.more}
@@ -606,6 +626,28 @@ export function NoteListColumn({
               <span className={`web-list-switch${view.show[f.value] ? " is-on" : ""}`} aria-hidden="true" />
             </button>
           ))}
+          {propKeys.length > 0 && (
+            <p className="web-list-viewmenu-sub" aria-hidden="true">
+              Page properties
+            </p>
+          )}
+          {propKeys.map((k) => {
+            const on = view.props.includes(k);
+            return (
+              <button
+                key={`prop:${k}`}
+                type="button"
+                role="menuitemcheckbox"
+                aria-checked={on}
+                aria-label={`Property ${k}`}
+                className="web-list-viewmenu-row"
+                onClick={() => setView({ ...view, props: toggleRowProp(view.props, k) })}
+              >
+                <span className="web-list-viewmenu-key">{k}</span>
+                <span className={`web-list-switch${on ? " is-on" : ""}`} aria-hidden="true" />
+              </button>
+            );
+          })}
           </div>
         </div>
       )}

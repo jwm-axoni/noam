@@ -174,7 +174,7 @@ try {
   check("…has search, View and New page", (await head.getByRole("button", { name: "Search this list" }).count()) === 1 && (await head.getByRole("button", { name: "View", exact: true }).count()) === 1 && (await head.getByRole("button", { name: "New page" }).count()) === 1);
   check("…and no list/table/board switch", (await page.locator(".web-view-switch").count()) === 0);
   check("every row has an outline icon", (await col(page).locator(".web-list-item .web-list-icon svg").count()) === rows);
-  const coloured = await col(page).locator(".web-list-item", { hasText: "Remote work" }).locator(".web-list-icon").evaluate((el) => el.style.color);
+  const coloured = await col(page).locator(".web-list-item", { hasText: "Remote work" }).locator(".web-list-icon").evaluate((el) => el.style.getPropertyValue("--icon-light"));
   check("…in the page's own colour", coloured !== "", coloured);
   check("…and no emoji in any title", !(await titles(page)).some((t) => /\p{Extended_Pictographic}/u.test(t)));
   check("the note stays beside the list", await page.locator(".web-main").isVisible());
@@ -187,7 +187,9 @@ try {
   const menu = await openMenu(page);
   const labels = (await menu.locator(".web-list-viewmenu-h").allTextContents()).map((t) => t.trim().toLowerCase());
   check("the View menu has Group by, Sort by and Show on each row", JSON.stringify(labels) === JSON.stringify(["group by", "sort by", "show on each row"]), labels.join(" | "));
-  check("…with five ways to group", (await menu.getByRole("menuitemradio").count()) === 8 && (await menu.getByRole("menuitemcheckbox").count()) === 4);
+  // The list's page properties join the menu once its rows have been read with them.
+  await menu.locator('[role="menuitemcheckbox"][aria-label^="Property "]').first().waitFor({ timeout: 10000 });
+  check("…with five ways to group", (await menu.getByRole("menuitemradio").count()) === 8 && (await menu.locator('[role="menuitemcheckbox"]:not([aria-label^="Property "])').count()) === 4);
   check("…None and Last updated chosen at first", (await menu.getByRole("menuitemradio", { name: "None" }).getAttribute("aria-checked")) === "true" && (await menu.getByRole("menuitemradio", { name: /^Last updated/ }).getAttribute("aria-checked")) === "true");
   await menu.getByRole("menuitemradio", { name: "Date updated", exact: true }).click();
   await page.waitForTimeout(350);
@@ -294,7 +296,8 @@ try {
   await page.keyboard.press("ArrowDown");
   check("…Arrow Down moves to the next item", (await focused()) === "Date updated", await focused());
   await page.keyboard.press("End");
-  check("…End goes to the last item", (await focused()).startsWith("Owner"), await focused());
+  const lastItem = (await kbMenu.locator("[role^='menuitem']").last().innerText()).trim();
+  check("…End goes to the last item", (await focused()) === lastItem, `${await focused()} / ${lastItem}`);
   await sortBtn.click();
   check("the sort button closes the menu it opened", (await kbMenu.count()) === 0);
   await sortBtn.click();
@@ -315,6 +318,53 @@ try {
   check("All notes counts what is loaded of the total", /^50 of [\d,]+ pages$/.test(allLine), allLine);
   check("…and its name is not cut off", await uncut(head.locator("h2")));
   await page.screenshot({ path: join(SHOTS, "list-all-notes-1280.png") });
+
+  // ── Page properties on each row ──────────────────────────────────────────────
+  await row(page, "Projects").click();
+  await col(page).locator("h2", { hasText: "Projects" }).waitFor({ timeout: 15000 });
+  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  const propSwitch = (name) => col(page).getByRole("menuitemcheckbox", { name: `Property ${name}`, exact: true });
+  const pm = await openMenu(page);
+  await propSwitch("due").waitFor({ timeout: 10000 });
+  const offered = (await pm.locator(".web-list-viewmenu-key").allInnerTexts()).map((t) => t.trim());
+  check("View offers the properties this list's pages have", offered.includes("status") && offered.includes("due") && offered.includes("owner"), offered.join(" | "));
+  check("…never the type or the tags, which the row already says", !offered.includes("type") && !offered.includes("tags"), offered.join(" | "));
+  check("…all off at first", (await pm.locator('[role="menuitemcheckbox"][aria-label^="Property "][aria-checked="true"]').count()) === 0 && (await col(page).locator(".web-list-tag.is-prop").count()) === 0);
+  const menuFits = await pm.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight);
+  check("…and the longer menu still fits the window", menuFits);
+  await propSwitch("due").click();
+  await page.waitForTimeout(350);
+  check("a property's switch turns on", (await propSwitch("due").getAttribute("aria-checked")) === "true");
+  await page.screenshot({ path: join(SHOTS, "list-view-menu-properties-1280.png") });
+  await closeMenu(page);
+  const dueChips = (await col(page).locator(".web-list-tag.is-prop").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  check("…and each page that has it shows it as a chip", dueChips.length >= 5 && dueChips.every((t) => /^due \d{4}-\d{2}-\d{2}$/.test(t)), dueChips.slice(0, 4).join(" | "));
+  const oneLine = () =>
+    col(page).locator(".web-list-tags").evaluateAll((els) => els.every((el) => new Set([...el.children].map((c) => Math.round(c.getBoundingClientRect().top + c.getBoundingClientRect().height / 2))).size <= 1));
+  check("…on the row's one line of chips", await oneLine());
+  await pick(page, "menuitemcheckbox", "Property status");
+  await closeMenu(page);
+  const firstRow = col(page).locator(".web-list-item", { has: page.locator(".web-list-tag.is-prop") }).first();
+  const firstChips = (await firstRow.locator(".web-list-tag.is-prop").allInnerTexts()).map((t) => t.replace(/\s+/g, " ").trim());
+  check("with two on, a row shows both in the order they were switched on", firstChips.length === 2 && firstChips[0].startsWith("due ") && firstChips[1].startsWith("status "), firstChips.join(" | "));
+  const folded = (await firstRow.locator(".web-list-tag.is-more").getAttribute("title").catch(() => null)) ?? "";
+  check("…the team and tags folding behind +N, still one line", folded.length > 0 && (await oneLine()), folded);
+  await page.screenshot({ path: join(SHOTS, "list-row-properties-1280.png") });
+  await page.reload({ waitUntil: "load" });
+  await col(page).locator(".web-list-tag.is-prop").first().waitFor({ timeout: 20000 });
+  check("the choice is remembered after a reload", (await col(page).locator(".web-list-tag.is-prop").count()) >= 5);
+  await expand(page, "Types");
+  await row(page, "Policies").click();
+  await col(page).locator("h2", { hasText: "Policies" }).waitFor({ timeout: 15000 });
+  await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  await page.waitForTimeout(400);
+  check("…and it is this list's alone", (await col(page).locator(".web-list-tag.is-prop").count()) === 0);
+  await row(page, "Projects").click();
+  await col(page).locator("h2", { hasText: "Projects" }).waitFor({ timeout: 15000 });
+  await pick(page, "menuitemcheckbox", "Property due");
+  await pick(page, "menuitemcheckbox", "Property status");
+  await closeMenu(page);
+  check("switching them off takes the chips away", (await col(page).locator(".web-list-tag.is-prop").count()) === 0);
 
   // My notes, empty or not: "+" makes the page inside My notes, never at the shared root.
   await page.locator(".web-side-top .web-vault-switch").click();

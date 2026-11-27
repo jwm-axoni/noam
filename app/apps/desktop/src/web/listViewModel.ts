@@ -1,5 +1,6 @@
 import type { NoteListItem } from "../lib/sidebarTypes";
 import { itemPill, itemTitle } from "./sidebarModel";
+import { propertyKeys, valuesOf } from "./viewsModel";
 
 // The notes-list column's View menu (picked option A "One View menu", mockups
 // + parity list in docs/design/list-header/): how the pages of one list are
@@ -14,12 +15,15 @@ export interface ListViewPrefs {
   group: ListGroup;
   sort: ListSort;
   show: Record<RowField, boolean>;
+  /** Page properties (frontmatter keys) drawn on each row as a chip, in the order they were turned on. */
+  props: string[];
 }
 
 export const DEFAULT_LIST_VIEW: ListViewPrefs = {
   group: "none",
   sort: "updated",
   show: { tags: true, status: true, preview: true, owner: true },
+  props: [],
 };
 
 /**
@@ -30,6 +34,7 @@ export const KB_LIST_VIEW: ListViewPrefs = {
   group: "section",
   sort: "updated",
   show: { tags: false, status: false, preview: true, owner: false },
+  props: [],
 };
 
 /**
@@ -77,6 +82,40 @@ export const ROW_FIELDS: { value: RowField; label: string }[] = [
   { value: "owner", label: "Owner" },
 ];
 
+/** Page properties a row can show at once, and how many the View menu offers. */
+export const ROW_PROPS_MAX = 6;
+export const MENU_PROPS_MAX = 8;
+const ROW_PROP_KEY_CHARS = 64;
+/** Properties a row already says another way (its tags have their own switch). */
+const ROW_SAID = new Set(["tags"]);
+
+/**
+ * The page properties the View menu offers for these rows: the ones the list's pages carry, the usual
+ * ones first and then the most common, {@link MENU_PROPS_MAX} at most. A property that is switched on is
+ * always listed, even when no loaded row has it, so it can be switched off again.
+ */
+export function rowPropertyKeys(items: NoteListItem[], on: readonly string[], max = MENU_PROPS_MAX): string[] {
+  const found = propertyKeys(items).filter((k) => !ROW_SAID.has(k.toLowerCase()));
+  const listed = found.slice(0, max);
+  return [...listed, ...on.filter((k) => !listed.includes(k))];
+}
+
+/** A click on a property's switch: off drops it; on adds it last, the oldest giving way past the cap. */
+export function toggleRowProp(props: readonly string[], key: string, max = ROW_PROPS_MAX): string[] {
+  if (props.includes(key)) return props.filter((k) => k !== key);
+  return [...props, key].slice(-max);
+}
+
+/** What a page says for each switched-on property, in that order; a property the page lacks is left out. */
+export function rowProps(item: NoteListItem, keys: readonly string[]): { key: string; value: string }[] {
+  const out: { key: string; value: string }[] = [];
+  for (const key of keys) {
+    const value = (valuesOf(item, key) ?? []).map((v) => v.trim()).filter(Boolean).join(", ");
+    if (value) out.push({ key, value });
+  }
+  return out;
+}
+
 export function listViewKey(vaultId: string, listKey: string): string {
   return `noam.web.listView.${vaultId}.${listKey}`;
 }
@@ -97,11 +136,20 @@ export function parseListView(raw: unknown, listKind = "all"): ListViewPrefs {
     }
   }
   const group = typeof r.group === "string" && GROUPS.has(r.group) ? (r.group as ListGroup) : base.group;
+  const props: string[] = [];
+  // The knowledge base list's rows carry no properties, so it keeps none.
+  if (Array.isArray(r.props) && listKind !== "kb") {
+    for (const k of r.props) {
+      if (typeof k !== "string" || k.trim() === "" || k.length > ROW_PROP_KEY_CHARS || props.includes(k)) continue;
+      if (props.length < ROW_PROPS_MAX) props.push(k);
+    }
+  }
   return {
     // Only the knowledge base has sections.
     group: group === "section" && listKind !== "kb" ? "none" : group,
     sort: typeof r.sort === "string" && SORTS.has(r.sort) ? (r.sort as ListSort) : base.sort,
     show,
+    props,
   };
 }
 
@@ -288,26 +336,36 @@ export const ROW_CHIPS_MAX = 2;
 export const CHIP_SHORT_CHARS = 4;
 
 /**
- * A row's chips: the team first, then the page's tags (a tag that repeats the
- * team's name is said once). Only the first {@link ROW_CHIPS_MAX} are drawn;
- * `more` is how many are behind "+N", and `rest` names them for its tooltip.
- * A `short` chip is drawn whole; when a row runs out of room the long ones are
- * cut with "…" first.
+ * A row's chips: the page properties the person switched on first (they asked for them), then the
+ * team, then the page's tags (a tag that repeats the team's name is said once). Only the first
+ * {@link ROW_CHIPS_MAX} are drawn; `more` is how many are behind "+N", and `rest` names them for its
+ * tooltip. A `short` chip is drawn whole; when a row runs out of room the long ones are cut with "…" first.
  */
+export interface RowChip {
+  text: string;
+  kind: "prop" | "team" | "tag";
+  short: boolean;
+  /** A property chip's name ("due"); its `text` is the value. */
+  key?: string;
+}
+
 export function rowChips(
   team: string | null | undefined,
   tags: readonly string[] | undefined,
   max = ROW_CHIPS_MAX,
-): { shown: { text: string; kind: "team" | "tag"; short: boolean }[]; more: number; rest: string } {
+  props: readonly { key: string; value: string }[] = [],
+): { shown: RowChip[]; more: number; rest: string } {
   const t = team?.trim() ?? "";
-  const all: { text: string; kind: "team" | "tag" }[] = [
+  const all: Omit<RowChip, "short">[] = [
+    ...props.map((p) => ({ text: p.value, kind: "prop" as const, key: p.key })),
     ...(t ? [{ text: t, kind: "team" as const }] : []),
     ...(tags ?? []).filter((x) => x.trim() !== "" && x.toLowerCase() !== t.toLowerCase()).map((x) => ({ text: x, kind: "tag" as const })),
   ];
+  const said = (c: Omit<RowChip, "short">) => (c.key ? `${c.key}: ${c.text}` : c.text);
   const hidden = all.slice(max);
   return {
-    shown: all.slice(0, max).map((c) => ({ ...c, short: c.text.length <= CHIP_SHORT_CHARS })),
+    shown: all.slice(0, max).map((c) => ({ ...c, short: !c.key && c.text.length <= CHIP_SHORT_CHARS })),
     more: hidden.length,
-    rest: hidden.map((c) => c.text).join(", "),
+    rest: hidden.map(said).join(", "),
   };
 }
