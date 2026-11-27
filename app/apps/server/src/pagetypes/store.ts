@@ -107,7 +107,9 @@ export async function saveTypeDef(
 }
 
 /** A key that could be one (a NUL or an overlong key never reaches the query). */
-const plausibleKey = (key: string): boolean => key.length > 0 && key.length <= 40 && !key.includes("\u0000");
+const plausibleKey = (key: string): boolean =>
+  // Counted as `parseTypeName` counts a key, in code points, so every key a save let in can be read and deleted.
+  key.length > 0 && key.length <= 160 && Array.from(key).length <= 40 && !key.includes("\u0000");
 
 export async function readTypeDef(vaultId: string, key: string, db: Queryable = pool): Promise<StoredType | null> {
   if (!plausibleKey(key)) return null;

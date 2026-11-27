@@ -132,7 +132,7 @@ and [on a phone](built-view-menu-390.png), [New type](built-new-window-1440.png)
 - Agents' search and query tools, the Ask and an Automation's source picker still go by the `type:` a page
   says. They find a page filed by its properties through a saved filter, or by the properties themselves.
 - While a type is set up it is found in any case (`meeting` is "Meeting"). Delete its setup and a value keeps
-  its case again, as before: the open list follows the pages' own spelling, but a saved filter made as
+  its case again, as before: the open list follows the pages' own spelling in the window that deleted it, but a saved filter made as
   "Type is Meeting" then misses pages that write `meeting` until it is edited.
 - A value pages say that could never be a type's name (one with a slash, say) has no "Edit type…".
 - In the window a required switch that is off reads "optional" while its name for screen readers ends in

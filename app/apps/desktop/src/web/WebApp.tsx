@@ -598,7 +598,9 @@ function WebWorkspace({
     deletedType.current = null;
     if (scopedTypes === null || gone.vaultId !== openVaultId) return;
     if (rawList?.kind !== "type" || typeKeyOf(rawList.value) !== gone.key) return;
-    const left = scopedTypes.find((t) => t.count > 0 && typeKeyOf(t.value) === gone.key);
+    // The spelling already open wins while it still has a page; only then another case of it.
+    const withPages = scopedTypes.filter((t) => t.count > 0 && typeKeyOf(t.value) === gone.key);
+    const left = withPages.find((t) => t.value === rawList.value) ?? withPages[0];
     if (!left) chooseList({ kind: "all" });
     else if (left.value !== rawList.value) chooseList({ kind: "type", value: left.value });
     // Only a fresh read of the counts decides.

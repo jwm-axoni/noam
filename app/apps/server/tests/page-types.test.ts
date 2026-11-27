@@ -247,6 +247,16 @@ describe("page types", () => {
     expect((await req(f.owner, "DELETE", `/vaults/${f.vault}/page-types/${"x".repeat(60)}`)).status).toBe(404);
   });
 
+  it("a name whose key is long in UTF-16 but 40 characters or fewer can still be read and deleted", async () => {
+    // 13 astral letters and 13 "İ": 39 UTF-16 units as a name, 39 characters as a key, 52 units as a key.
+    const name = "\u{1D49C}".repeat(13) + "İ".repeat(13);
+    const key = encodeURIComponent(name.toLowerCase());
+    const put = await req(f.owner, "PUT", `/vaults/${f.vault}/page-types/${key}`, { name, properties: [] });
+    expect(put.status, JSON.stringify(put.body)).toBe(200);
+    expect((await req(f.owner, "DELETE", `/vaults/${f.vault}/page-types/${key}`)).status).toBe(200);
+    expect((await req(f.owner, "GET", `/vaults/${f.vault}/page-types`)).body.types).toEqual([]);
+  });
+
   it("a page with every required property is listed under the type, without its text changing", async () => {
     // Before anyone sets the type up, only the page that says so is a Meeting.
     expect(await listed(f, f.alice, "Meeting")).toEqual(["Eng/Kickoff.md"]);

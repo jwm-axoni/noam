@@ -27,6 +27,8 @@
 //    - the slim bar's menu has "New type"; dark mode; 1280 px; 390 px.
 //    Then as another member: no "+", the View menu says how pages are filed
 //    with no "Edit type…", and the server refuses a save.
+//    Last, as the owner again: Meeting's setup is deleted, and its list keeps
+//    the pages that say the type and drops the ones that were only filed.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-types).
 //
