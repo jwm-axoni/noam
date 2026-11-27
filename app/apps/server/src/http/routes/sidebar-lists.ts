@@ -16,6 +16,7 @@ import {
 import { hiddenNotesAmong, isHiddenHead, scanHeads } from "../../registry/note-kinds.js";
 import { loadTeamTree, subtree } from "../../groups/tree.js";
 import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
+import { noteIcon } from "../../render/presentation.js";
 
 /**
  * Read endpoints behind the web client's sidebar (layout A):
@@ -54,7 +55,7 @@ const MAX_PARAM = 256;
 
 export class ListCursorError extends Error {}
 
-export type NotesListSort = "updated" | "title";
+export type NotesListSort = "updated" | "title" | "created";
 
 /**
  * `sort=title` keys on the first TITLE_KEY_CHARS characters of the title (plus
@@ -73,7 +74,7 @@ const CURSOR_T_UNITS = TITLE_KEY_CHARS * 2;
 const CURSOR_D_UNITS = 1024;
 const CURSOR_RAW_CHARS = Math.ceil(((TITLE_KEY_CHARS + CURSOR_D_UNITS) * 6 + 64) / 3) * 4;
 
-/** Keyset position: `t` is epoch MICROseconds (sort=updated) or the title key (sort=title). */
+/** Keyset position: `t` is epoch MICROseconds (sort=updated|created) or the title key (sort=title). */
 interface ListCursor {
   s: NotesListSort;
   t: string;
@@ -332,6 +333,21 @@ export function listProperties(text: string): Record<string, string[]> {
   return out;
 }
 
+/** At most this many tags per row of the list (the View menu groups and shows them). */
+export const LIST_TAGS_MAX = 8;
+
+/** A row's frontmatter `tags` (as written, distinct ignoring case, capped), for grouping and showing tags. */
+export function listTags(text: string): string[] {
+  const values = frontmatterEntries(text).find((e) => e.key === "tags")?.values ?? [];
+  const out: string[] = [];
+  for (const v of values) {
+    const t = v.trim().replace(/^#/, "").slice(0, LIST_PROPERTY_VALUE_CHARS);
+    if (t && !out.some((o) => o.toLowerCase() === t.toLowerCase())) out.push(t);
+    if (out.length >= LIST_TAGS_MAX) break;
+  }
+  return out;
+}
+
 export type ListApproval = "approved" | "draft" | "none";
 
 /**
@@ -353,6 +369,7 @@ interface PageRow {
   title: string;
   at: Date;
   at_us: string;
+  created_us: string;
   owner_name: string | null;
   freshness: string | null;
   approval_revision: string | null;
@@ -522,8 +539,8 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     const subteams = subteamsParam(c);
     if (subteams === null) return badRequest(c, "invalid_param", "subteams must be 1 or 0");
     const sort = (c.req.query("sort") || "updated") as NotesListSort;
-    if (sort !== "updated" && sort !== "title") {
-      return badRequest(c, "invalid_sort", "sort must be updated or title");
+    if (sort !== "updated" && sort !== "title" && sort !== "created") {
+      return badRequest(c, "invalid_sort", "sort must be updated, title or created");
     }
     const limitRaw = c.req.query("limit");
     let limit = NOTES_LIST_DEFAULT_LIMIT;
@@ -561,12 +578,15 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     }
     if (ids.length === 0) return c.json({ items: [], nextCursor: null, total: 0 });
 
-    const order = sort === "updated" ? "b.at_us DESC, b.id DESC" : "b.title ASC, b.id ASC";
+    const order =
+      sort === "updated" ? "b.at_us DESC, b.id DESC" : sort === "created" ? "b.created_us DESC, b.id DESC" : "b.title ASC, b.id ASC";
     const keyset =
       cursor === null
         ? ""
         : sort === "updated"
           ? "WHERE (b.at_us, b.id) < ($4::bigint, $5::text)"
+          : sort === "created"
+            ? "WHERE (b.created_us, b.id) < ($4::bigint, $5::text)"
           : `WHERE (b.title, b.id) > ($4::text COLLATE "C", $5::text COLLATE "C")`;
     const params: unknown[] = [g.vaultId, ids, limit + 1];
     if (cursor) params.push(cursor.t, cursor.d);
@@ -576,6 +596,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
          SELECT (n.id COLLATE "C") AS id, n.rel_path, ${TITLE_KEY_SQL} AS title,
                 COALESCE(n.last_edited_at, n.updated_at) AS at,
                 (floor(extract(epoch FROM COALESCE(n.last_edited_at, n.updated_at)) * 1000000))::bigint AS at_us,
+                (floor(extract(epoch FROM n.created_at) * 1000000))::bigint AS created_us,
                 n.created_by, n.vault_id
            FROM notes n
           WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
@@ -583,7 +604,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
        page AS (
          SELECT b.* FROM base b ${keyset} ORDER BY ${order} LIMIT $3
        )
-       SELECT b.id, b.rel_path, b.title, b.at, b.at_us::text AS at_us,
+       SELECT b.id, b.rel_path, b.title, b.at, b.at_us::text AS at_us, b.created_us::text AS created_us,
               u.name AS owner_name,
               CASE WHEN pol.org_id IS NOT NULL THEN f.state END AS freshness,
               ap.revision AS approval_revision, ap.approved_at,
@@ -644,7 +665,10 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
         freshness: r.freshness,
         team: teams.get(r.id) ?? null,
         updatedAt: new Date(r.at).toISOString(),
+        createdAt: new Date(Number(BigInt(r.created_us) / 1000n)).toISOString(),
         ownerName: r.owner_name,
+        tags: text === null ? [] : listTags(text),
+        icon: text === null ? null : noteIcon(text),
         ...(editable
           ? {
               // The frontmatter can outrun the excerpt's prefix: read a longer one.
@@ -658,7 +682,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     const last = page.at(-1);
     const nextCursor =
       rows.length > limit && last
-        ? encodeListCursor({ s: sort, t: sort === "updated" ? last.at_us : last.title, d: last.id })
+        ? encodeListCursor({ s: sort, t: sort === "updated" ? last.at_us : sort === "created" ? last.created_us : last.title, d: last.id })
         : null;
     return c.json({ items, nextCursor, total });
   });

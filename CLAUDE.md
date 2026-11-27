@@ -642,22 +642,25 @@ source, like the ⋯ menu item) and + Add property. Which notes are expanded is 
 button with "in 10 days" (portalled month grid, Monday first, Today / +1 week / +30 days / Clear), writing
 `YYYY-MM-DD` through the panel's usual span edit; the desktop's table keeps its native date input. Dates are
 calendar days, never instants (`datePickerModel.ts`). Browser proof: `scripts/web-e2e-props.mjs` (review seed).
-**Table and board views** (picked option A, mockups + parity list in `docs/design/table-board/`): the middle
-list's header has a List · Table · Board switch (`ListViews.tsx`, `NoteListColumn` in `WebSidebar.tsx`); Table
-and Board widen the list over the note (`list-wide`, the note column hidden ≥701 px) until a note opens. Both
-read `notes-list?properties=1&sort=title&limit=200`. Table: the pages' properties as sortable columns (picked
-under Columns), plus Team, Verified and Updated. Board: lanes are the values of one single-valued property
-(Status first), in workflow order; a lane a move empties, or one made with "+ Add a status", stays for the
-visit. Dragging a card, `[`/`]` or Shift+Arrow, or the phone's long-press "Move to…" sends ONE
-`PUT /api/notes/:docId/property`: a card's writes are chained in order, and each move is drawn over the
-fetched rows (`pending`) until a row shows it or 10 s after its answer (the server index lags), so a re-read or
-"Load more" never paints it back; a refusal returns the card to the last value the server took, with the
-server's reason. Only keys that write accepts are offered as Group by. A card the caller can't edit has a
-padlock and never moves. The list is re-read each time the table or board opens. "+ New page" / a lane's "+ New" create an empty note in the
-list's commonest folder and then type the list's `type` (and the lane's value) into the bound editor once it is
-empty and editable, never on the server first. Mode, columns and group-by are device-local per list
-(`noam.web.view.<vaultId>.<listKey>`). Every decision is in the pure `viewsModel.ts`. Browser proof:
-`scripts/web-e2e-views.mjs` (demo seed; the run puts an org lock on one project).
+**The list header** (picked option A "One View menu", mockups + parity list in `docs/design/list-header/`,
+`NoteListColumn.tsx`): the middle list's header is its name and count, then the sort in use, search, **View**
+and "+". View is ONE menu: Group by (None, Date updated, Tag, Status, Owner), Sort by (Last updated, Title A to
+Z, Date created) and Show on each row (Tags, Status, Preview text, Owner). Only the sort reaches the server
+(`notes-list?sort=`); grouping, search (title, preview text, tags, over the rows loaded) and row fields happen
+in the browser, and a grouped list asks for 200 rows at a time. A page with two tags shows under both; tag and
+owner groups are biggest first, the "No …" group last; a group heading folds. A row draws the page's own
+OUTLINE icon in its colour (`noam_icon: lucide:<id>` + `noam_icon_color`, through `PresentationIcon`), else a
+plain page outline, and never an emoji (the owner's call). The choice is device-local per list
+(`noam.web.listView.<vaultId>.<listKey>`). In a column 380 px or narrower the count drops the word "pages" (a
+container query on `.web-list-col`). Every decision is in the pure `listViewModel.ts`. Browser proof:
+`scripts/web-e2e-list-header.mjs` (demo seed, whose showcase gives ~20 notes tags and an icon).
+**Table and board views are parked** (they were a List · Table · Board switch in this header, picked option A
+in `docs/design/table-board/`; the owner then moved them to a database page type, not built yet).
+`PropertyViewsPanel.tsx` is that column, moved verbatim and mounted nowhere, with `ListViews.tsx` and the pure
+`viewsModel.ts` (tests kept): Table = the pages' properties as sortable columns, Board = lanes of one
+single-valued property, each move ONE `PUT /api/notes/:docId/property` drawn over the fetched rows (`pending`)
+until a row shows it. Its browser proof `web-e2e-views.mjs` was retired with the switch and returns with the
+database page. The server side (`notes-list?properties=1`, the property PUT) is live and unchanged.
 **Page covers** (picked option A, a full-width banner, mockups + parity list in `docs/design/cover/`,
 `PageCover.tsx`): the banner runs edge to edge across the note column, 220 px, under the top bar; editors get
 Change cover / Reposition / Remove on hover (one "Cover" button and a bottom sheet below 700 px) and "Add
@@ -831,11 +834,14 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
 - `http/routes/sidebar-lists.ts` — the web sidebar's lists, each over `listReadableDocsInVault` FIRST
   (so personal spaces, item-Private and deleted notes never surface): `GET /api/vaults/:vaultId/types`
   (member; frontmatter `type` values read like `/properties/:key/values`, `{ types: [{ value, count }] }`
-  by count then value; optional `folderId`/`teamGroupId` narrow it exactly like `/notes-list`), `GET /api/vaults/:vaultId/notes-list?type=&folderId=&teamGroupId=&sort=updated|title
+  by count then value; optional `folderId`/`teamGroupId` narrow it exactly like `/notes-list`), `GET /api/vaults/:vaultId/notes-list?type=&folderId=&teamGroupId=&sort=updated|title|created
   &cursor=&limit=` (member; default 50, max 200; folder = subtree; keyset cursor validated like the feed's,
   400 `invalid_cursor` — `sort=title` keys on `left(title, 512)` + id in ORDER BY, keyset and cursor
   alike, so a long title cannot outgrow the decoder; a NUL byte in a param is 400 `invalid_param`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
-  ownerName }], nextCursor, total }`, excerpts cut like Needs review's, approval from
+  createdAt, ownerName, tags, icon }], nextCursor, total }` (`tags` = the frontmatter `tags`, at most
+  `LIST_TAGS_MAX` 8; `icon` = the page's `noam_icon` as `render/presentation.ts noteIcon` reads it, only
+  under `noam_presentation_version: 1`, `{ kind: "lucide", id, color } | { kind: "emoji", value } | null`),
+  excerpts cut like Needs review's, approval from
   `note_knowledge_state.source_revision` like the sweep, `team` = the group whose grant reaches the note
   most closely) and `GET /api/orgs/:orgId/teams` (member, 403 otherwise; `{ teams: [{ groupId, name, kind,
   noteCount, locked?, isMember }] }`, only groups whose view/edit grants reach a note the caller reads,

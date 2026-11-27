@@ -75,7 +75,8 @@ import { TeamHome, useTeamHome } from "./TeamHome";
 import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
-import { NoteListColumn, SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
+import { NoteListColumn } from "./NoteListColumn";
+import { SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
 import {
   buildSpaces,
   folderNoteCount,
@@ -465,8 +466,6 @@ function WebWorkspace({
   // Bumped on every pick, so a list remembered as Table/Board opens wide again.
   const [listSignal, setListSignal] = useState(0);
   const [homeSignal, setHomeSignal] = useState(0);
-  // The list's Table/Board is filling the screen (the page column steps aside).
-  const [listWide, setListWide] = useState(false);
   const chooseList = (next: ListSelection | null) => {
     if (!openVaultId) return;
     setListSignal((n) => n + 1);
@@ -1210,7 +1209,7 @@ function WebWorkspace({
   return (
     <div className="app-shell web-shell">
       <div
-        className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}${showList && listWide ? " list-wide" : ""}`}
+        className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}`}
       >
         <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
           {sidebarTop}
@@ -1298,8 +1297,8 @@ function WebWorkspace({
               top={
               <a
                 href={vaultHref(vaultKey(vault))}
-                className={`web-side-nav-row${showHome && !listWide ? " is-active" : ""}`}
-                aria-current={showHome && !listWide ? "page" : undefined}
+                className={`web-side-nav-row${showHome ? " is-active" : ""}`}
+                aria-current={showHome ? "page" : undefined}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                   e.preventDefault();
@@ -1388,11 +1387,8 @@ function WebWorkspace({
             onOpenSidebar={() => setSheetOpen(true)}
             refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
             openSignal={listSignal}
-            collapseSignal={homeSignal}
-            onWideChange={setListWide}
             onNewPage={(folder, props) => void newPageWith(folder, props)}
             newPageBusy={creating}
-            onError={(m) => toast(m, "error")}
           />
         )}
         <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}${showPageAsk ? " has-page-ask" : ""}`}>

@@ -216,7 +216,10 @@ describe("sidebar lists", () => {
         freshness: "due",
         team: "Engineers",
         updatedAt: expect.any(String),
+        createdAt: expect.any(String),
         ownerName: rows[0].name,
+        tags: [],
+        icon: null,
       });
       expect(byId.get(f.notes.deep)).toMatchObject({ approval: "draft", freshness: null, team: "Engineers" });
       expect(byId.get(f.notes.deal)).toMatchObject({ approval: "none", team: "Sales team" });
@@ -272,7 +275,8 @@ describe("sidebar lists", () => {
       await pool.query("UPDATE notes SET last_edited_at = '2026-01-01T00:00:00.123456Z' WHERE id = ANY($1)", [extra]);
       await pool.query("UPDATE notes SET title = 'Same title' WHERE id = ANY($1)", [extra.slice(0, 5)]);
       const expected = [f.notes.spec, f.notes.deep, f.notes.deal, f.notes.readme, ...extra].sort();
-      for (const sort of ["updated", "title"]) {
+      await pool.query("UPDATE notes SET created_at = '2026-01-02T00:00:00.654321Z' WHERE id = ANY($1)", [extra.slice(2, 7)]);
+      for (const sort of ["updated", "title", "created"]) {
         const { ids, total, pages } = await listAll(f.alice, f.vault, `sort=${sort}`, 4);
         expect(total).toBe(13);
         expect(pages).toBe(4);
@@ -285,9 +289,31 @@ describe("sidebar lists", () => {
         [expected],
       );
       expect(byUpdated.ids).toEqual(rows.map((r) => r.id));
+      const byCreated = await listAll(f.alice, f.vault, "sort=created", 3);
+      const created = await pool.query(
+        `SELECT id FROM notes WHERE id = ANY($1) ORDER BY floor(extract(epoch FROM created_at) * 1000000) DESC, id COLLATE "C" DESC`,
+        [expected],
+      );
+      expect(byCreated.ids).toEqual(created.rows.map((r) => r.id));
       // Filters page too.
       const typed = await listAll(f.alice, f.vault, "type=spec", 1);
       expect(typed.ids.sort()).toEqual([f.notes.spec, f.notes.deep].sort());
+    });
+
+    it("gives each row its tags and icon from the frontmatter", async () => {
+      const a = await seedNote(f.vault, null, "tagged.md", f.alice.userId);
+      await body(a, "---\ntags: [onboarding, \"#HR\", hr, policy]\nnoam_presentation_version: 1\nnoam_icon: \"emoji:🧭\"\n---\nTagged.");
+      const b = await seedNote(f.vault, null, "lucide.md", f.alice.userId);
+      await body(b, "---\nnoam_presentation_version: 1\nnoam_icon: lucide:book-open\nnoam_icon_color: teal\n---\nBook.");
+      const c = await seedNote(f.vault, null, "bad-icon.md", f.alice.userId);
+      await body(c, "---\nnoam_presentation_version: 1\nnoam_icon: lucide:Not Valid!\ntags: []\n---\nNope.");
+      const res = await get(f.alice, `/vaults/${f.vault}/notes-list?limit=200`);
+      expect(res.status).toBe(200);
+      const byId = new Map(res.body.items.map((i: any) => [i.docId, i]));
+      expect(byId.get(a)).toMatchObject({ tags: ["onboarding", "HR", "policy"], icon: { kind: "emoji", value: "🧭" } });
+      expect(byId.get(b)).toMatchObject({ tags: [], icon: { kind: "lucide", id: "book-open", color: "teal" } });
+      expect(byId.get(c)).toMatchObject({ tags: [], icon: null });
+      expect(await get(f.alice, `/vaults/${f.vault}/notes-list?sort=created`)).toMatchObject({ status: 200 });
     });
 
     it("refuses a bad cursor, limit or sort with 400", async () => {
