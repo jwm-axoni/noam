@@ -105,7 +105,7 @@ describe("visibility and the shortcut", () => {
     expect(isAskShortcut(key("k", { ctrlKey: true }))).toBe(false);
     // The button shows only the mascot: its name carries the words, the bubble the invitation and the shortcut.
     expect(PAGE_ASK_PILL_LABEL).toBe("Ask about this page");
-    expect(helperBubbleText("Pip")).toBe("Ask Pip anything");
+    expect(helperBubbleText("Peekaboo")).toBe("Ask Peekaboo anything");
   });
 
   it("the bubble names the shortcut for the platform", () => {

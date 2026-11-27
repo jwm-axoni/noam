@@ -6113,9 +6113,35 @@ a.web-home-tile:focus-visible,
   opacity: 1;
   transform: none;
 }
+/* Hovering (or keyboard focus) while the card is closed makes the mascot grow a little, with a small
+   bounce, so it reads as something to click. It grows up and to the left,
+   away from the window's corner, and the bubble steps aside to make room.
+   The hit area stays the same size, so nothing under it shifts. */
+.web-page-ask-pill .ask-mascot {
+  transform-origin: 85% 90%;
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+@media (hover: hover) {
+  .web-page-ask-pill[aria-expanded="false"]:hover .ask-mascot {
+    transform: scale(1.18);
+  }
+  .web-page-ask-pill:hover + .web-page-ask-bubble {
+    transform: translateX(-8px);
+  }
+}
+.web-page-ask-pill[aria-expanded="false"]:focus-visible .ask-mascot {
+  transform: scale(1.18);
+}
+.web-page-ask-pill:focus-visible + .web-page-ask-bubble {
+  transform: translateX(-8px);
+}
 @media (prefers-reduced-motion: reduce) {
   .web-page-ask-bubble {
     transform: none;
+    transition: none;
+  }
+  /* Still bigger on hover, so it still reads as clickable, but no bounce. */
+  .web-page-ask-pill .ask-mascot {
     transition: none;
   }
 }
