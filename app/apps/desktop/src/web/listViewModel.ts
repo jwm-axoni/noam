@@ -68,6 +68,11 @@ export function parseListView(raw: unknown): ListViewPrefs {
   };
 }
 
+/** What the server is asked for: "Title A to Z" is by the name each row shows (`sort=name`). */
+export function serverSort(sort: ListSort): "updated" | "created" | "name" {
+  return sort === "title" ? "name" : sort;
+}
+
 export function sortShort(sort: ListSort): string {
   return SORT_OPTIONS.find((o) => o.value === sort)?.short ?? "Updated";
 }

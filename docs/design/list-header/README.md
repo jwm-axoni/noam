@@ -14,7 +14,7 @@ After the pick the owner asked for clean outline icons instead of emoji, so a ro
 icon in its chosen colour (`noam_icon: lucide:<id>`, `noam_icon_color`), or a plain page outline (also for an
 icon name the app does not know). An emoji icon is never drawn in the list.
 
-The data is `GET /api/vaults/:id/notes-list`, which gains `sort=created` and, on every row, `createdAt`, `tags`
+The data is `GET /api/vaults/:id/notes-list`, which gains `sort=created`, `sort=name` and, on every row, `createdAt`, `tags`
 (the frontmatter `tags`, read the same way as the `/tags` route and the desktop index, at most 8) and `icon`. Grouping, search and what a row shows happen in the browser
 over the rows already loaded (a grouped list asks for 200 at a time instead of 50). Nothing but the sort
 reaches the server.
@@ -64,7 +64,7 @@ Other built states: [built-header-1280.png](built-header-1280.png) and
 | Group by: None, Date updated, Tag, Status, Owner | Built. Date groups are Today, Yesterday, This week, This month, Earlier (the mockup's "Last week" is "This week", meaning the last 7 days) |
 | Group headings with a count, a click folds the group | Built, on a slightly darker band than the mockup drew |
 | A page with two tags shows under both; biggest tag first; "No tag" last | Built |
-| Sort by: Last updated, Title A to Z, Date created | Built |
+| Sort by: Last updated, Title A to Z, Date created | Built. A to Z is by the name each row shows (the file's name, upper and lower case together), asked of the server as `sort=name` |
 | Show on each row: Tags, Status, Preview text, Owner | Built. Owner starts on (the mockup drew it off) because every row already showed its owner |
 | "+" new page in the header | Built. A type's page starts with that type and goes where that type's pages live; from All notes or My notes it goes where New note would put it (the space's folder, My notes, or the root in the company space), never somewhere guessed from the rows on screen. It waits until the list has loaded |
 | Keyboard | The menu takes focus when it opens, Arrow keys, Home and End walk it, Esc hands focus back to the button that opened it |

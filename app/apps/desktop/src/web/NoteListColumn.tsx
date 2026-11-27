@@ -19,6 +19,7 @@ import {
   parseListView,
   menuStep,
   ROW_FIELDS,
+  serverSort,
   SORT_OPTIONS,
   sortShort,
   type ListViewPrefs,
@@ -191,7 +192,7 @@ export function NoteListColumn({
 
   const grouped = view.group !== "none";
   const pageSize = grouped ? GROUPED_PAGE : PLAIN_PAGE;
-  const query = JSON.stringify({ ...(space ? scopedListQuery(space, list) : listQuery(list)), sort: view.sort });
+  const query = JSON.stringify({ ...(space ? scopedListQuery(space, list) : listQuery(list)), sort: serverSort(view.sort) });
 
   const lastQuery = useRef<string | null>(null);
   useEffect(() => {

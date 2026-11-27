@@ -55,7 +55,7 @@ const MAX_PARAM = 256;
 
 export class ListCursorError extends Error {}
 
-export type NotesListSort = "updated" | "title" | "created";
+export type NotesListSort = "updated" | "title" | "created" | "name";
 
 /**
  * `sort=title` keys on the first TITLE_KEY_CHARS characters of the title (plus
@@ -64,6 +64,13 @@ export type NotesListSort = "updated" | "title" | "created";
  */
 export const TITLE_KEY_CHARS = 512;
 const TITLE_KEY_SQL = `(left(${TITLE_SQL}, ${TITLE_KEY_CHARS}) COLLATE "C")`;
+/**
+ * `sort=name` keys on what a list row SHOWS: the file name without its folders
+ * or extension (the web's `itemTitle`), lowercased so "apple" sits before
+ * "Zebra". `sort=title` keys on the index title, which can differ from the
+ * name on screen. Same length cap and cursor shape as the title key.
+ */
+const NAME_KEY_SQL = `(left(lower(regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', '')), ${TITLE_KEY_CHARS}) COLLATE "C")`;
 /**
  * Decoder bounds, sized to accept anything the encoder emits: `t` is at most
  * TITLE_KEY_CHARS code points (2 UTF-16 units each at worst), `d` a doc id, and
@@ -74,7 +81,7 @@ const CURSOR_T_UNITS = TITLE_KEY_CHARS * 2;
 const CURSOR_D_UNITS = 1024;
 const CURSOR_RAW_CHARS = Math.ceil(((TITLE_KEY_CHARS + CURSOR_D_UNITS) * 6 + 64) / 3) * 4;
 
-/** Keyset position: `t` is epoch MICROseconds (sort=updated|created) or the title key (sort=title). */
+/** Keyset position: `t` is epoch MICROseconds (sort=updated|created) or the title/name key (sort=title|name). */
 interface ListCursor {
   s: NotesListSort;
   t: string;
@@ -103,7 +110,7 @@ export function decodeListCursor(raw: string, sort: NotesListSort): ListCursor {
         // Postgres text cannot hold NUL: binding one is a 500, not a 400.
         !c.d.includes("\u0000") &&
         !c.t.includes("\u0000") &&
-        (sort === "title"
+        (sort === "title" || sort === "name"
           ? c.t.length <= CURSOR_T_UNITS
           : /^-?\d{1,19}$/.test(c.t) && BigInt(c.t) <= PG_BIGINT_MAX && BigInt(c.t) >= -PG_BIGINT_MAX - 1n)
       ) {
@@ -370,6 +377,7 @@ interface PageRow {
   id: string;
   rel_path: string;
   title: string;
+  name: string;
   at: Date;
   at_us: string;
   created_us: string;
@@ -542,8 +550,8 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     const subteams = subteamsParam(c);
     if (subteams === null) return badRequest(c, "invalid_param", "subteams must be 1 or 0");
     const sort = (c.req.query("sort") || "updated") as NotesListSort;
-    if (sort !== "updated" && sort !== "title" && sort !== "created") {
-      return badRequest(c, "invalid_sort", "sort must be updated, title or created");
+    if (sort !== "updated" && sort !== "title" && sort !== "created" && sort !== "name") {
+      return badRequest(c, "invalid_sort", "sort must be updated, title, created or name");
     }
     const limitRaw = c.req.query("limit");
     let limit = NOTES_LIST_DEFAULT_LIMIT;
@@ -582,7 +590,13 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     if (ids.length === 0) return c.json({ items: [], nextCursor: null, total: 0 });
 
     const order =
-      sort === "updated" ? "b.at_us DESC, b.id DESC" : sort === "created" ? "b.created_us DESC, b.id DESC" : "b.title ASC, b.id ASC";
+      sort === "updated"
+        ? "b.at_us DESC, b.id DESC"
+        : sort === "created"
+          ? "b.created_us DESC, b.id DESC"
+          : sort === "name"
+            ? "b.name ASC, b.id ASC"
+            : "b.title ASC, b.id ASC";
     const keyset =
       cursor === null
         ? ""
@@ -590,13 +604,15 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
           ? "WHERE (b.at_us, b.id) < ($4::bigint, $5::text)"
           : sort === "created"
             ? "WHERE (b.created_us, b.id) < ($4::bigint, $5::text)"
-          : `WHERE (b.title, b.id) > ($4::text COLLATE "C", $5::text COLLATE "C")`;
+            : sort === "name"
+              ? `WHERE (b.name, b.id) > ($4::text COLLATE "C", $5::text COLLATE "C")`
+              : `WHERE (b.title, b.id) > ($4::text COLLATE "C", $5::text COLLATE "C")`;
     const params: unknown[] = [g.vaultId, ids, limit + 1];
     if (cursor) params.push(cursor.t, cursor.d);
     // `page` is cut BEFORE the per-row joins, so they run for at most limit+1 notes.
     const { rows } = await pool.query<PageRow>(
       `WITH base AS (
-         SELECT (n.id COLLATE "C") AS id, n.rel_path, ${TITLE_KEY_SQL} AS title,
+         SELECT (n.id COLLATE "C") AS id, n.rel_path, ${TITLE_KEY_SQL} AS title, ${NAME_KEY_SQL} AS name,
                 COALESCE(n.last_edited_at, n.updated_at) AS at,
                 (floor(extract(epoch FROM COALESCE(n.last_edited_at, n.updated_at)) * 1000000))::bigint AS at_us,
                 (floor(extract(epoch FROM n.created_at) * 1000000))::bigint AS created_us,
@@ -607,7 +623,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
        page AS (
          SELECT b.* FROM base b ${keyset} ORDER BY ${order} LIMIT $3
        )
-       SELECT b.id, b.rel_path, b.title, b.at, b.at_us::text AS at_us, b.created_us::text AS created_us,
+       SELECT b.id, b.rel_path, b.title, b.name, b.at, b.at_us::text AS at_us, b.created_us::text AS created_us,
               u.name AS owner_name,
               CASE WHEN pol.org_id IS NOT NULL THEN f.state END AS freshness,
               ap.revision AS approval_revision, ap.approved_at,
@@ -686,7 +702,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     const last = page.at(-1);
     const nextCursor =
       rows.length > limit && last
-        ? encodeListCursor({ s: sort, t: sort === "updated" ? last.at_us : sort === "created" ? last.created_us : last.title, d: last.id })
+        ? encodeListCursor({ s: sort, t: sort === "updated" ? last.at_us : sort === "created" ? last.created_us : sort === "name" ? last.name : last.title, d: last.id })
         : null;
     return c.json({ items, nextCursor, total });
   });

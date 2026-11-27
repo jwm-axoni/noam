@@ -646,7 +646,7 @@ calendar days, never instants (`datePickerModel.ts`). Browser proof: `scripts/we
 `NoteListColumn.tsx`): the middle list's header is its name and count, then the sort in use, search, **View**
 and "+". View is ONE menu: Group by (None, Date updated, Tag, Status, Owner), Sort by (Last updated, Title A to
 Z, Date created) and Show on each row (Tags, Status, Preview text, Owner). Only the sort reaches the server
-(`notes-list?sort=`); grouping, search (title, preview text, tags, over the rows loaded) and row fields happen
+(`notes-list?sort=`, "Title A to Z" as `sort=name`, `listViewModel.ts serverSort`); grouping, search (title, preview text, tags, over the rows loaded) and row fields happen
 in the browser, and a grouped list asks for 200 rows at a time. A page with two tags shows under both; tag and
 owner groups are biggest first, the "No …" group last; a group heading folds. A row draws the page's own
 OUTLINE icon in its colour (`noam_icon: lucide:<id>` + `noam_icon_color`, through `PresentationIcon`), else a
@@ -839,10 +839,11 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
 - `http/routes/sidebar-lists.ts` — the web sidebar's lists, each over `listReadableDocsInVault` FIRST
   (so personal spaces, item-Private and deleted notes never surface): `GET /api/vaults/:vaultId/types`
   (member; frontmatter `type` values read like `/properties/:key/values`, `{ types: [{ value, count }] }`
-  by count then value; optional `folderId`/`teamGroupId` narrow it exactly like `/notes-list`), `GET /api/vaults/:vaultId/notes-list?type=&folderId=&teamGroupId=&sort=updated|title|created
+  by count then value; optional `folderId`/`teamGroupId` narrow it exactly like `/notes-list`), `GET /api/vaults/:vaultId/notes-list?type=&folderId=&teamGroupId=&sort=updated|title|created|name
   &cursor=&limit=` (member; default 50, max 200; folder = subtree; keyset cursor validated like the feed's,
   400 `invalid_cursor` — `sort=title` keys on `left(title, 512)` + id in ORDER BY, keyset and cursor
-  alike, so a long title cannot outgrow the decoder; a NUL byte in a param is 400 `invalid_param`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
+  alike, so a long title cannot outgrow the decoder; `sort=name` keys the same way on the lowercased file
+  stem, the name a row SHOWS, which is what the web's "Title A to Z" asks for; a NUL byte in a param is 400 `invalid_param`; `{ items: [{ docId, relPath, excerpt, approval, freshness, team, updatedAt,
   createdAt, ownerName, tags, icon }], nextCursor, total }` (`tags` = the frontmatter `tags` read by `frontmatterTags` like `/tags`, at most
   `LIST_TAGS_MAX` 8; `icon` = the page's `noam_icon` as `render/presentation.ts noteIcon` reads it, only
   under `noam_presentation_version: 1`, `{ kind: "lucide", id, color } | { kind: "emoji", value } | null`),

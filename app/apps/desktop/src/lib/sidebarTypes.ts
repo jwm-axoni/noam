@@ -78,8 +78,8 @@ export interface NoteListQuery {
   subteams?: 1;
   cursor?: string;
   limit?: number;
-  /** Newest edit first (the default), A to Z, or newest page first. */
-  sort?: "updated" | "title" | "created";
+  /** Newest edit first (the default), A to Z by index title, newest page first, or A to Z by the name a row shows. */
+  sort?: "updated" | "title" | "created" | "name";
   /** `1` adds each row's frontmatter, `canEdit` and `approvedAt` (the table and board views). */
   properties?: 1;
 }

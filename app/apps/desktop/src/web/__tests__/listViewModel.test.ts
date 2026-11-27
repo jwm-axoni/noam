@@ -9,6 +9,7 @@ import {
   menuStep,
   newPageFolder,
   pagesLine,
+  serverSort,
   parseListView,
   sortShort,
 } from "../listViewModel";
@@ -182,5 +183,13 @@ describe("menuStep", () => {
     expect(menuStep("Home")).toBe("first");
     expect(menuStep("End")).toBe("last");
     expect(menuStep("Enter")).toBeNull();
+  });
+});
+
+describe("serverSort", () => {
+  it("asks for the name a row shows when sorting A to Z", () => {
+    expect(serverSort("title")).toBe("name");
+    expect(serverSort("updated")).toBe("updated");
+    expect(serverSort("created")).toBe("created");
   });
 });

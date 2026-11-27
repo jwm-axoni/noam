@@ -276,7 +276,7 @@ describe("sidebar lists", () => {
       await pool.query("UPDATE notes SET title = 'Same title' WHERE id = ANY($1)", [extra.slice(0, 5)]);
       const expected = [f.notes.spec, f.notes.deep, f.notes.deal, f.notes.readme, ...extra].sort();
       await pool.query("UPDATE notes SET created_at = '2026-01-02T00:00:00.654321Z' WHERE id = ANY($1)", [extra.slice(2, 7)]);
-      for (const sort of ["updated", "title", "created"]) {
+      for (const sort of ["updated", "title", "created", "name"]) {
         const { ids, total, pages } = await listAll(f.alice, f.vault, `sort=${sort}`, 4);
         expect(total).toBe(13);
         expect(pages).toBe(4);
@@ -295,6 +295,17 @@ describe("sidebar lists", () => {
         [expected],
       );
       expect(byCreated.ids).toEqual(created.rows.map((r) => r.id));
+      // sort=name is the name a row shows (the file's stem, any case), not the index title.
+      await pool.query("UPDATE notes SET rel_path = 'Zebra.md', title = 'Apple' WHERE id = $1", [extra[0]]);
+      await pool.query("UPDATE notes SET rel_path = 'apple.md', title = 'Zebra' WHERE id = $1", [extra[1]]);
+      const byName = await listAll(f.alice, f.vault, "sort=name", 3);
+      const named = await pool.query(
+        `SELECT id FROM notes WHERE id = ANY($1)
+          ORDER BY lower(regexp_replace(regexp_replace(rel_path, '^.*/', ''), '\\.[^.]+$', '')) COLLATE "C", id COLLATE "C"`,
+        [expected],
+      );
+      expect(byName.ids).toEqual(named.rows.map((r) => r.id));
+      expect(byName.ids.indexOf(extra[1])).toBeLessThan(byName.ids.indexOf(extra[0]));
       // Filters page too.
       const typed = await listAll(f.alice, f.vault, "type=spec", 1);
       expect(typed.ids.sort()).toEqual([f.notes.spec, f.notes.deep].sort());
