@@ -55,14 +55,16 @@ export function typeKey(name: string): string {
 /**
  * A type's name: what a page writes after `type:`. One line, 1 to 40
  * characters, and nothing YAML would read as more than a plain word or two
- * (no `:`, `#`, quotes, brackets or a leading dash), so `type: <name>` always
- * reads back as that name.
+ * (no `:`, `#`, quotes, brackets or a leading dash), so `type: <name>` reads
+ * back as that name (bar the few words YAML keeps a meaning for, like `null`
+ * or `1.0`, which a page has to quote).
  */
 export function parseTypeName(raw: unknown): string {
   if (typeof raw !== "string") throw new TypeValidationError("invalid_name", "A type needs a name");
   const name = raw.trim();
   if (name === "") throw new TypeValidationError("invalid_name", "A type needs a name");
-  if (name.length > MAX_TYPE_NAME) {
+  // The key too: lowercasing can make a name longer ("İ" becomes two characters).
+  if (name.length > MAX_TYPE_NAME || Array.from(typeKey(name)).length > MAX_TYPE_NAME) {
     throw new TypeValidationError("invalid_name", `A type's name is ${MAX_TYPE_NAME} characters at most`);
   }
   if (unsafe(name)) throw new TypeValidationError("invalid_characters", "That name has characters that can't be used");

@@ -120,7 +120,7 @@ import { MoveToTeamDialog } from "./MoveToTeam";
 import { ExportDialog } from "./ExportDialog";
 import { FilterDialog, useSavedFilters } from "./Filters";
 import { TypeDialog, usePageTypes } from "./Types";
-import { typeDefOf, typeSeedKeys, typeSummary } from "./typesModel";
+import { typeDefOf, typeKeyOf, typeNameProblem, typeSeedKeys, typeSummary } from "./typesModel";
 import { DeletePageDialog, MovePageDialog, RenamePageDialog, RowMenu, type RowTarget } from "./RowMenu";
 import { duplicateError, pageLink, type RowAction } from "./rowMenuModel";
 import { parentFolder } from "./exportModel";
@@ -587,6 +587,18 @@ function WebWorkspace({
   // Which pages count as a type follows its setup, so the counts are read again after a save or a delete.
   const typesKey = (pageTypes.types ?? []).map((t) => `${t.key}:${t.updatedAt ?? ""}:${t.properties.length}`).join("|");
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null, `${typesKey}#${seedTick}`);
+  // A type whose setup was just deleted: once the counts are read again, a type no page has left is no
+  // list any more (pages that were only filed by their properties stopped counting as it).
+  const deletedType = useRef<string | null>(null);
+  useEffect(() => {
+    const key = deletedType.current;
+    if (key === null || scopedTypes === null) return;
+    deletedType.current = null;
+    const left = scopedTypes.some((t) => t.count > 0 && typeKeyOf(t.value) === key);
+    if (!left && rawList?.kind === "type" && typeKeyOf(rawList.value) === key) chooseList({ kind: "all" });
+    // Only a fresh read of the counts decides.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scopedTypes]);
   // A team space from the tree opens to its linked home.
   const teamHomeGroup = currentSpace?.kind === "team" && currentSpace.relation ? (currentSpace.groupId ?? null) : null;
   // Re-read each time Home is shown again, so a page made or edited meanwhile is on it.
@@ -1753,7 +1765,9 @@ function WebWorkspace({
               if (list.kind !== "type" || !pageTypes.types) return null;
               const def = typeDefOf(list.value, pageTypes.types);
               const summary = typeSummary(def);
-              const onEdit = pageTypes.canEdit ? () => setTypeDialog({ type: def, name: def?.name ?? list.value }) : null;
+              // A value pages say that could never be a type's name ("Q/A") has nothing to set up.
+              const canSetUp = def !== null || typeNameProblem(list.value, [], false) === null;
+              const onEdit = pageTypes.canEdit && canSetUp ? () => setTypeDialog({ type: def, name: def?.name ?? list.value }) : null;
               return summary || onEdit ? { summary, onEdit } : null;
             })()}
             savedFilter={list.kind === "filter" && openFilter ? { rules: openFilter.rules, onEdit: () => setFilterDialog({ filter: openFilter }) } : null}
@@ -2377,9 +2391,8 @@ function WebWorkspace({
             if (made) pickList({ kind: "type", value: saved.name });
           }}
           onDeleted={(key) => {
-            // With its setup gone, a type no page says is no list any more.
-            const said = (scopedTypes ?? []).some((t) => t.count > 0 && t.value.trim().toLowerCase() === key);
-            if (!said && rawList?.kind === "type" && rawList.value.trim().toLowerCase() === key) chooseList({ kind: "all" });
+            // The counts are read again after this; the effect above then leaves a list no page is in any more.
+            deletedType.current = key;
             pageTypes.remove(key);
             setTypeDialog(null);
           }}

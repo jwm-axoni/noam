@@ -125,3 +125,10 @@ and [on a phone](built-view-menu-390.png), [New type](built-new-window-1440.png)
 - A type nobody has a page of is listed in the company space only, not inside a team or My notes.
 - The window does not suggest property names already used on pages.
 - A page that fits two types equally is filed under neither, and nothing tells its author.
+- "Has a value" reads plain values and lists. A link written bare (`related: [[Project X]]`) or a text value
+  spread over several lines is not counted yet; in quotes or as a list it is.
+- Agents' search and query tools, the Ask and an Automation's source picker still go by the `type:` a page
+  says. They find a page filed by its properties through a saved filter, or by the properties themselves.
+- A value pages say that could never be a type's name (one with a slash, say) has no "Edit type…".
+- In the window a required switch that is off reads "optional" while its name for screen readers ends in
+  "required" (the pressed state tells them apart).

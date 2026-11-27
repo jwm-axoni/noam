@@ -138,7 +138,7 @@ describe("the rule (pure)", () => {
 
   it("checks a type's name and properties", () => {
     expect(parseTypeName("  Meeting notes ")).toBe("Meeting notes");
-    for (const bad of ["", "   ", "a: b", "#tag", "x".repeat(41), "- dash", "two\nlines", 7]) {
+    for (const bad of ["", "   ", "a: b", "#tag", "x".repeat(41), "İ".repeat(21), "- dash", "two\nlines", 7]) {
       expect(() => parseTypeName(bad), String(bad)).toThrow();
     }
     expect(parseTypeProperties([{ key: " date ", kind: "date", required: true }, { key: "Related to", kind: "pages" }])).toEqual([

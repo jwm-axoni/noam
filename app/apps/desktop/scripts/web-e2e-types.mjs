@@ -437,6 +437,28 @@ try {
   await page.waitForFunction(() => document.querySelector(".web-list-col .web-list-head")?.textContent?.includes("All notes"), null, { timeout: 15000 });
   check("deleting a type no page has drops its row and falls back to All notes", !(await typeRowNames(page)).includes("Scratches"));
 
+  // So is a type whose only pages were filed by their properties: they stop counting as it.
+  await plus(page).click();
+  await dialog(page).getByLabel("Name", { exact: true }).fill("Dated");
+  await dialog(page).getByLabel("Property 1: name").fill("date");
+  await dialog(page).getByRole("button", { name: "date: required" }).click();
+  await dialog(page).getByRole("button", { name: "Save", exact: true }).click();
+  await dialog(page).waitFor({ state: "detached", timeout: 15000 });
+  await page.waitForFunction(
+    () => document.querySelector(".web-list-col .web-list-head")?.textContent?.includes("Dated") && document.querySelectorAll(".web-list-col .web-list-item").length > 0,
+    null,
+    { timeout: 15000 },
+  );
+  const dated = await titles(page);
+  check("a page with the one required property is filed under the new type", dated.some((t) => /Offsite notes/.test(t)) && !dated.some((t) => /Hiring sync/.test(t)), dated.join(" | "));
+  await (await openView(page)).getByRole("menuitem", { name: "Edit type…" }).click();
+  await dialog(page).waitFor({ timeout: 5000 });
+  await dialog(page).getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog(page).getByRole("button", { name: "Delete type" }).click();
+  await dialog(page).waitFor({ state: "detached", timeout: 15000 });
+  await page.waitForFunction(() => document.querySelector(".web-list-col .web-list-head")?.textContent?.includes("All notes"), null, { timeout: 15000 });
+  check("deleting a type whose pages were only filed by their properties falls back to All notes", !(await typeRowNames(page)).some((n) => /^Dated/.test(n)));
+
   // ── The slim bar: New type is in its one menu ─────────────────────────────
   await page.keyboard.press("Control+\\");
   await page.locator("aside.web-sidebar.is-rail").waitFor({ timeout: 5000 });

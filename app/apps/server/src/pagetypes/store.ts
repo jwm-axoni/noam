@@ -1,6 +1,6 @@
 import type pg from "pg";
 import { pool } from "../db/pool.js";
-import { isHiddenHead, scanHeads } from "../registry/note-kinds.js";
+import { isHiddenHead } from "../registry/note-kinds.js";
 import {
   MAX_TYPES_PER_VAULT,
   TypeValidationError,
@@ -149,20 +149,4 @@ export function typeReaderFor(defs: StoredType[]): TypeReader {
 
 export async function typeReader(vaultId: string, db: Queryable = pool): Promise<TypeReader> {
   return typeReaderFor(await listTypeDefs(vaultId, db));
-}
-
-/** Each note's types among `ids` (notes with none, or hidden, have no entry). */
-export async function typesOfNotes(
-  vaultId: string,
-  ids: readonly string[],
-  reader: TypeReader,
-  db: Queryable = pool,
-): Promise<Map<string, string[]>> {
-  const out = new Map<string, string[]>();
-  if (ids.length === 0) return out;
-  await scanHeads(ids, reader.needles, (id, head) => {
-    const types = reader.typesOf(head);
-    if (types && types.length > 0) out.set(id, types);
-  }, vaultId, db);
-  return out;
 }

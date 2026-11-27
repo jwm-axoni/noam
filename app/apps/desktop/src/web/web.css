@@ -14065,6 +14065,8 @@ form.web-kbhome-card.is-add {
   background: var(--bg-hover);
   color: var(--text-primary);
   font-size: 12.5px;
+  /* A 40-character name still fits a phone's window. */
+  overflow-wrap: anywhere;
 }
 .web-type-h {
   margin: 18px 0 8px;

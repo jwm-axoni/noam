@@ -1062,7 +1062,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `meeting` and "Meeting" are one row; any other value is kept as written); a page that says none and has a
   value for EVERY required property of a set-up type counts as that type, the one asking for the most
   properties winning and a tie filing it under neither; a type with no required property claims nothing; keys
-  match exactly and an empty value is no value. No page's text, approval or revision changes. Every reader of a
+  match exactly and an empty value is no value. No page's text, approval or revision changes. Every LIST reader of a
   page's type goes through it (`store.ts typeReader` → `typesOf` / `is`): `/types`, `notes-list` (`type=` and the
   row's `type`), a saved filter's Type rule and options, the governance sweep's type rules
   (`verification.ts noteTypesForSweep`, per vault), the knowledge base tree's row face and the team home's Projects and Meetings; `scanHeads` takes
@@ -1080,7 +1080,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   no counts), `save_type`, `delete_type` (a person's own token/OAuth with the owner/admin role, or an agent
   token one minted, AND vault-wide `edit` scope; a service identity and the Ask are refused). Known gaps: the
   open page's heading icon on the web and the desktop app still read only the page's own `type`; a property's
-  kind is not used by the Properties panel yet. Proofs: `tests/page-types.test.ts`.
+  kind is not used by the Properties panel yet; MCP `search_notes` / `query_knowledge` property filters, the Ask
+  and an Automation's source selector still read the raw frontmatter `type` (a filed page is found there through a
+  saved filter, `list_notes` `filterId`); "has a value" is `frontmatterEntries`' reading, so an unquoted
+  `[[link]]` or a block scalar does not count. Proofs: `tests/page-types.test.ts`.
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
   `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts
