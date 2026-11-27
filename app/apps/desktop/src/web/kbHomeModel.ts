@@ -98,6 +98,11 @@ export interface KbSection {
 /** One card per section, biggest first, General last. */
 export function kbSections(tree: KnowledgeBaseTree): KbSection[] {
   const by = new Map<string, { name: string; items: NoteListItem[] }>();
+  // When each page was last VERIFIED. A row's own time is its last edit for someone
+  // who reads drafts, so the cards never order by it.
+  const verifiedAt = new Map(tree.pages.map((p) => [p.docId, p.publishedAt ? Date.parse(p.publishedAt) : 0]));
+  const byVerified = (a: NoteListItem, b: NoteListItem) =>
+    (verifiedAt.get(b.docId) ?? 0) - (verifiedAt.get(a.docId) ?? 0) || byNewest(a, b);
   for (const it of kbListItems(tree)) {
     const name = it.section ?? GENERAL_SECTION;
     const key = name === GENERAL_SECTION ? "none" : sectionKey(name);
@@ -108,8 +113,11 @@ export function kbSections(tree: KnowledgeBaseTree): KbSection[] {
   return [...by.entries()]
     .map(([key, g]) => {
       const sorted = [...g.items].sort(byNewest);
-      // Verified pages lead the card: the front page is the trusted view.
-      const top = [...sorted.filter((i) => i.approval === "approved"), ...sorted.filter((i) => i.approval !== "approved")].slice(0, CARD_PAGES);
+      // Verified pages lead the card, the most recently verified first: the front page is the trusted view.
+      const top = [
+        ...sorted.filter((i) => i.approval === "approved").sort(byVerified),
+        ...sorted.filter((i) => i.approval !== "approved"),
+      ].slice(0, CARD_PAGES);
       return { key, name: g.name, icon: sectionIcon(g.name), count: g.items.length, top, firstDocId: sorted[0]?.docId ?? null };
     })
     .sort((a, b) => {

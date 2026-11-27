@@ -451,10 +451,9 @@ The section order is the drawing's (`sidebarModel.ts DRAWN_SECTIONS`); a saved `
 followed (nothing on the web reorders sections), a saved `hidden` still is. Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
 Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
 leaves the section out); both rows are static for now (no page to open). The
-order and hidden sections come from `GET …/sidebar-prefs` (an order nobody saved, `updatedAt: null`,
-is the server's catalogue order, so the mockup's is drawn), Factories, Agents and Sources only while `features/me` enables
-`factories_section` / `agents_section` / `sources_section`, and a section whose list endpoint fails is simply not drawn. A type or a team opens
-the middle list (`GET /api/vaults/:id/notes-list`, keyset "Load more", only the newest request lands),
+hidden sections come from `GET …/sidebar-prefs`, Factories, Agents and Sources show only while `features/me` enables
+`factories_section` / `agents_section` / `sources_section`, and a section whose list endpoint fails is simply not drawn. A type, All notes
+or My notes opens the middle list (`GET /api/vaults/:id/notes-list`, keyset "Load more", only the newest request lands),
 remembered per vault (`noam.web.list.<vaultId>`); a note opened from it keeps the list beside it, and
 below 700 px the list takes the screen only right after it is chosen (`list-up`) and steps behind
 whatever opens next. Picking a list from the Inbox or Settings goes to Home, where the column shows.
@@ -486,7 +485,7 @@ folder companions, by `noam_kind`, never by filename) stay in that data so links
 resolve to them, but quick open and the note counts leave them out.
 **Knowledge base front page** (picked option B "Wiki front page", `/v/:vault/kb`, `KnowledgeBaseHome.tsx`,
 full width, no list column): "<Space> knowledge base", a line with the page and section counts, a search box
-(pages whose name, text or tags hold every typed word; Enter opens the first; search only, it does not ask),
+(pages whose name, preview, section or tags hold every typed word, not the whole text; Enter opens the first; search only, it does not ask),
 one card per SECTION with its four most recently verified pages and "See all N", then Recently verified;
 "+ New page" in the top bar for someone who writes drafts there. A section is the first folder under the
 knowledge base (`kbHomeModel.ts sectionOf`; a page right under it is in General), cards biggest first and
@@ -748,8 +747,8 @@ count on it), with a Draft / In review / Verified byline, a step strip, Submit f
 reviewer Send back and Verify and publish (the approvals POST, from the Draft side only, signed with the sha256 of the editor text).
 The Draft side is the live editor with inline change marks (`lib/editor/changeMarks.ts`, a CM6 field:
 added words underlined, removed ones struck, initials at each change); "View changes" opens Changes since
-published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's Knowledge base row (one row, no tree; see Knowledge base front page above) stays the open
-one on a knowledge base page. On this page follows the scroll on both sides. **Publish to knowledge base…** (⋯ menu, on a page outside every
+published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's Knowledge base row (one row, no tree; see Knowledge base front page above) is the open
+one on the front page, beside the knowledge base list and on any page of that space's knowledge base. On this page follows the scroll on both sides. **Publish to knowledge base…** (⋯ menu, on a page outside every
 knowledge base when `GET …/knowledge-bases` says this person `writes` one of the workspace's; `PublishToKbDialog`)
 is the ordinary note PATCH into that knowledge base's folder, then `kb/review submit`; a page approved before the
 move shows readers that approved version meanwhile, which the dialog says. A published-only page never redirects to Home while

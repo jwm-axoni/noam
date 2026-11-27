@@ -100,11 +100,14 @@ export function NoteListColumn({
   canAddPage = true,
   icons,
   jump = null,
+  onJumped,
 }: {
   /** Icons picked this visit, by page: drawn at once, before the list is read again. */
   icons?: Record<string, NoteListItem["icon"]>;
   /** Scroll to this group once (a section's "See all"); `n` changes on every ask. */
   jump?: { groupKey: string; n: number } | null;
+  /** The jump was made; the owner forgets it. */
+  onJumped?: () => void;
   /** Rows handed in instead of read here: the knowledge base list (its pages come from the knowledge base). */
   source?: ListSource | null;
   /** False where this person may not make a page (a knowledge base they only read): no "+". */
@@ -289,6 +292,8 @@ export function NoteListColumn({
     setFolded((f) => (f[jumpKey] ? { ...f, [jumpKey]: false } : f));
     const head = [...(colRef.current?.querySelectorAll<HTMLElement>("[data-group]") ?? [])].find((el) => el.dataset.group === jumpKey);
     head?.scrollIntoView({ block: "start" });
+    // Done once: a list that comes back later (after the front page, the inbox) must not jump again.
+    onJumped?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jumpN, jumpKey, state.status, view.group]);
 

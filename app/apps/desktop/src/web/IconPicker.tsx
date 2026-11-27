@@ -48,8 +48,12 @@ export function IconPicker({
     setPos(menuPosition(at.x, at.y, { width: r.width, height: r.height }, { width: window.innerWidth, height: window.innerHeight }));
   }, [at.x, at.y]);
 
+  const findRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
+    // What had focus when the picker opened gets it back on close. Read here, not at render: a row
+    // menu that is closing hands focus back to its row first, and only then does the box take it.
     const back = document.activeElement as HTMLElement | null;
+    findRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -59,7 +63,7 @@ export function IconPicker({
     document.addEventListener("keydown", onKey, true);
     return () => {
       document.removeEventListener("keydown", onKey, true);
-      back?.focus?.();
+      if (back?.isConnected) back.focus();
     };
   }, []);
 
@@ -71,14 +75,15 @@ export function IconPicker({
         ref={ref}
         className="web-iconpick"
         role="dialog"
+        aria-modal="true"
         aria-label={`Icon for ${label}`}
         style={pos ? { left: pos.left, top: pos.top } : { left: at.x, top: at.y, visibility: "hidden" }}
       >
         <label className="web-iconpick-find">
           <Search aria-hidden="true" />
           <input
+            ref={findRef}
             type="search"
-            autoFocus
             value={query}
             placeholder="Find an icon…"
             aria-label="Find an icon"

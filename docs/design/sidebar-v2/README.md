@@ -99,7 +99,7 @@ Other built states: [built-kb-search-1280.png](built-kb-search-1280.png) (the se
 |---|---|
 | "<Space> knowledge base" with the book mark | Built |
 | "The company wiki. Every page here is verified by its owner. 24 pages, 3 sections." | Built ("This team's wiki…" in a team space) |
-| "Search or ask the knowledge base…" | Search is built: pages whose name, text or tags hold every word you type, Enter opens the first. **Ask is deferred**: the Ask cannot be limited to the knowledge base yet and does not reach published pages for readers, so the box says "Search the knowledge base…" and does not pretend to ask |
+| "Search or ask the knowledge base…" | Search is built: pages whose name, preview, section or tags hold every word you type (the start of a page, not its whole text), Enter opens the first. **Ask is deferred**: the Ask cannot be limited to the knowledge base yet and does not reach published pages for readers, so the box says "Search the knowledge base…" and does not pretend to ask |
 | One card per section: icon, name, "N pages" | Built. Biggest section first, General last |
 | Four pages per card, each with its icon and a verified shield | Built: the four most recently verified |
 | "See all N" | Built: opens the list beside the section's newest page, scrolled to that section |
@@ -158,5 +158,13 @@ Other built states: [built-kb-search-1280.png](built-kb-search-1280.png) (the se
 - "Date created" in the knowledge base list sorts like "Last updated": the knowledge base read carries no
   created date.
 - A person who had hidden or reordered sidebar sections keeps what they hid, and loses their order.
+- A page of another space's knowledge base opened through a link still brings that knowledge base's list
+  with it, under the name "Knowledge base".
+- An icon picked on a row shows at once; a change someone else makes to the same page's icon shows on that
+  row when the list is read again (another list, a reload), not live.
+- A page whose text starts with a byte-order mark, or whose properties block closes with `...`, takes an icon
+  the rows then do not draw (the writer and the reader disagree on those two shapes).
+- Changing a verified page's icon edits its text, so the page reads as a draft until it is verified again,
+  like a cover does.
 - The older base browser script `scripts/web-e2e.mjs` still clicks rows of the folder tree. It was not updated
   here.

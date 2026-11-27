@@ -373,6 +373,8 @@ try {
   await page.locator(".web-list-heading").waitFor({ timeout: 15000 });
   check("My notes has no Knowledge base row", (await sideRow(page, "Knowledge base").count()) === 0);
   await pickSpace(page, org.name);
+  // Back in the company space its knowledge base is read again: let that land before it is taken away.
+  await page.waitForLoadState("networkidle");
 
   // ── Setting one up ────────────────────────────────────────────────────────
   // Take the company's knowledge base away (the pages stay): an admin is offered to set it up.

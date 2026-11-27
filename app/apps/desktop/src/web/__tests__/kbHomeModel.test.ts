@@ -70,6 +70,20 @@ describe("sections", () => {
     expect(cards[2].key).toBe("none");
   });
 
+  it("a card orders by when a page was verified, not by its last edit", () => {
+    // Someone who reads drafts gets each row's last edit time: "old" was edited long ago and verified yesterday.
+    const tree: KnowledgeBaseTree = {
+      ...T,
+      pages: [
+        page("old", "Knowledge base/HR/Old but just verified.md", { updatedAt: "2026-01-05T09:00:00Z", publishedAt: "2026-11-26T09:00:00Z" }),
+        ...["b", "c", "d", "e"].map((id, i) =>
+          page(id, `Knowledge base/HR/Page ${id}.md`, { updatedAt: `2026-11-0${i + 2}T09:00:00Z`, publishedAt: `2026-11-0${i + 2}T09:00:00Z` }),
+        ),
+      ],
+    };
+    expect(kbSections(tree)[0].top.map((p) => p.docId)).toEqual(["old", "e", "d", "c"]);
+  });
+
   it("a section's icon is guessed from its name, never from part of a word", () => {
     expect(["HR", "People team", "Finance", "IT & Security", "Legal", "Recipes"].map(sectionIcon)).toEqual([
       "users",

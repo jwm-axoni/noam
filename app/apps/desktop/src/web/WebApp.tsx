@@ -648,16 +648,40 @@ function WebWorkspace({
   // between its pages and dropped when they open a page outside every knowledge base.
   const pageKbFolder = kbNote?.knowledgeBase?.folderId ?? null;
   const [stickyKbFolder, setStickyKbFolder] = useState<string | null>(null);
+  // Another space is another knowledge base: the one followed so far is let go on a switch,
+  // unless the open page sits in one (a space that settles late keeps the open page's).
+  const spaceKeyNow = currentSpace?.key ?? null;
+  const lastSpaceKey = useRef(spaceKeyNow);
   useEffect(() => {
+    const switched = lastSpaceKey.current !== spaceKeyNow;
+    lastSpaceKey.current = spaceKeyNow;
     if (pageKbFolder) setStickyKbFolder(pageKbFolder);
-    else if (kbLoad.status === "none") setStickyKbFolder(null);
-  }, [pageKbFolder, kbLoad.status]);
+    else if (kbLoad.status === "none" || switched) setStickyKbFolder(null);
+  }, [pageKbFolder, kbLoad.status, spaceKeyNow]);
+  // My notes has no knowledge base: its address (a bookmark, Back, a shared link) goes Home.
+  const kbInPersonal = showKb && currentSpace?.kind === "personal";
+  const kbHomeVault = decision?.action === "kb" ? decision.vault : null;
+  useEffect(() => {
+    if (kbInPersonal && kbHomeVault) navigate(vaultHref(vaultKey(kbHomeVault)), true);
+  }, [kbInPersonal, kbHomeVault, navigate]);
   const sidebarKb =
     spaceKb ?? (stickyKbFolder ? ((knowledgeBases ?? []).find((r) => r.folderId === stickyKbFolder) ?? null) : null);
   const { tree: kbTree, settled: kbTreeSettled } = useKbTreeState(api, sidebarKb, String(kbTick));
   // The knowledge base list's rows (and the front page's cards) come from the knowledge base's own
   // read, which answers a published-only reader with published pages; an icon just picked shows at once.
   const [iconEdits, setIconEdits] = useState<Record<string, NoteListIcon | null>>({});
+  // They only bridge the moment before a list is read again: another list starts from the server's rows.
+  const iconEditsFor = `${spaceKeyNow ?? ""}|${JSON.stringify(list ?? null)}|${listSignal}`;
+  useEffect(() => setIconEdits({}), [iconEditsFor]);
+  // The knowledge base is read again after every save: once that read is in, its rows are the truth.
+  useEffect(() => {
+    if (!kbTree) return;
+    const read = new Set(kbTree.pages.map((p) => p.docId));
+    setIconEdits((m) => {
+      const keep = Object.entries(m).filter(([id]) => !read.has(id));
+      return keep.length === Object.keys(m).length ? m : Object.fromEntries(keep);
+    });
+  }, [kbTree]);
   const kbListSource = useMemo<ListSource>(() => {
     if (kbTree) return { status: "ready", items: kbListItems(kbTree) };
     if (knowledgeBases === null || (sidebarKb && !kbTreeSettled)) return { status: "loading" };
@@ -666,6 +690,7 @@ function WebWorkspace({
   const [kbSetupBusy, setKbSetupBusy] = useState(false);
   // "See all" on a section's card: the list scrolls to that section once.
   const [kbJump, setKbJump] = useState<{ groupKey: string; n: number } | null>(null);
+  const kbJumpN = useRef(0);
   // The icon picker: opened from a row's "Change icon" or the icon beside a page's title.
   const [iconPick, setIconPick] = useState<{
     docId: string;
@@ -1137,6 +1162,8 @@ function WebWorkspace({
       () => {
         const icon: NoteListIcon | null = choice ? { kind: "lucide", id: choice.icon, color: choice.color } : null;
         setIconEdits((m) => ({ ...m, [pick.docId]: icon }));
+        // The knowledge base's cards and rows are read again, so they show what was saved.
+        setKbTick((n) => n + 1);
         setIconPick((cur) =>
           cur && cur.docId === pick.docId
             ? choice
@@ -1152,7 +1179,10 @@ function WebWorkspace({
   // picked along with it, so the first page opened from the front page has the list beside it.
   const openKb = () => {
     setSheetOpen(false);
-    chooseList({ kind: "kb" });
+    // A space with no knowledge base yet has no list to pick: only its front page (the setup) opens.
+    if (spaceKb) chooseList({ kind: "kb" });
+    // Read it again: an edit since the last visit changes a page's preview and whether it is verified.
+    setKbTick((n) => n + 1);
     setListUp(false);
     navigate(kbHref(vaultKey(vault)));
   };
@@ -1162,7 +1192,8 @@ function WebWorkspace({
   };
   const seeAllKb = (section: KbSection) => {
     chooseList({ kind: "kb" });
-    setKbJump((j) => ({ groupKey: section.key, n: (j?.n ?? 0) + 1 }));
+    kbJumpN.current += 1;
+    setKbJump({ groupKey: section.key, n: kbJumpN.current });
     // A phone shows the list first (the section's pages); a wide window shows it beside the section's newest page.
     keepListUp.current = true;
     navigate(section.firstDocId ? noteHref(vaultKey(vault), section.firstDocId) : vaultHref(vaultKey(vault)));
@@ -1495,7 +1526,7 @@ function WebWorkspace({
                 currentSpace && currentSpace.kind !== "personal"
                   ? {
                       href: kbHref(vaultKey(vault)),
-                      active: showKb || (showList && list?.kind === "kb"),
+                      active: showKb || (showList && list?.kind === "kb") || (!!pageKbFolder && pageKbFolder === spaceKb?.folderId),
                       count: spaceKb && kbTree && kbTree.knowledgeBase.folderId === spaceKb.folderId ? kbTree.pages.length : null,
                       onOpen: openKb,
                     }
@@ -1558,6 +1589,7 @@ function WebWorkspace({
             canAddPage={list.kind !== "kb" || !!sidebarKb?.writes}
             icons={iconEdits}
             jump={list.kind === "kb" ? kbJump : null}
+            onJumped={() => setKbJump(null)}
             onNewPage={(folder, props) => void newPageWith(folder, props)}
             onRowMenu={(item, at) =>
               setRowMenu({

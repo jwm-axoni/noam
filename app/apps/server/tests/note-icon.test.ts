@@ -4,6 +4,7 @@ import * as Y from "yjs";
 import { createApp } from "../src/http/app.js";
 import { indexDoc } from "../src/index/indexer.js";
 import { PageIconError, parsePageIcon, planSetPageIcon } from "../src/knowledge/page-icon.js";
+import { createMcpToken } from "../src/mcp/tokens.js";
 import { noteIcon } from "../src/render/presentation.js";
 import { appendUpdate } from "../src/yjs/persistence.js";
 import { memoryDocWriter, testAppDeps } from "./helpers/app.js";
@@ -160,6 +161,54 @@ describe("PUT /api/notes/:docId/icon", () => {
     const odd = await put(f.alice, f.notes.odd, { icon: "star" });
     expect(odd.status).toBe(409);
     expect(writer.store.get(f.notes.odd)).toBe(before);
+  });
+});
+
+let rpcId = 0;
+async function call(token: string, name: string, args: Record<string, unknown>) {
+  const res = await app.fetch(
+    new Request("http://local/api/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
+    }),
+  );
+  const out = (await res.json()) as { result?: { structuredContent?: unknown; isError?: boolean; content?: Array<{ text: string }> } };
+  return { isError: out.result?.isError ?? false, data: out.result?.structuredContent as any, text: out.result?.content?.[0]?.text ?? "" };
+}
+
+describe("MCP set_page_icon", () => {
+  async function tokenFor(user: TestUser): Promise<string> {
+    const { token } = await createMcpToken({ userId: user.userId, organizationId: f.org }, "test");
+    return token;
+  }
+
+  it("sets and clears the icon of a page the token can edit", async () => {
+    const alice = await tokenFor(f.alice);
+    const res = await call(alice, "set_page_icon", { docId: f.notes.remote, icon: "laptop", color: "blue" });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.data.changed).toBe(true);
+    const text = writer.store.get(f.notes.remote)!;
+    expect(text).toContain("type: policy\ntags: [hr]\n");
+    expect(noteIcon(text)).toEqual({ kind: "lucide", id: "laptop", color: "blue" });
+
+    const cleared = await call(alice, "set_page_icon", { docId: f.notes.remote, icon: null });
+    expect(cleared.isError, cleared.text).toBe(false);
+    expect(noteIcon(writer.store.get(f.notes.remote)!)).toBeNull();
+  });
+
+  it("refuses a page the token can only view or cannot read, and a name it does not know", async () => {
+    const alice = await tokenFor(f.alice);
+    const before = writer.store.get(f.notes.locked);
+    expect((await call(alice, "set_page_icon", { docId: f.notes.locked, icon: "star" })).isError).toBe(true);
+    expect(writer.store.get(f.notes.locked)).toBe(before);
+    // A token of someone outside the workspace gets no answer at all and writes nothing.
+    const out = await call(await tokenFor(f.outsider), "set_page_icon", { docId: f.notes.remote, icon: "star" });
+    expect(out.data?.changed).toBeUndefined();
+    expect(noteIcon(writer.store.get(f.notes.remote)!)).toBeNull();
+    expect((await call(alice, "set_page_icon", { docId: f.notes.remote, icon: "Not An Icon" })).isError).toBe(true);
+    expect((await call(alice, "set_page_icon", { docId: f.notes.remote, icon: "star", color: "pink" })).isError).toBe(true);
+    expect(noteIcon(writer.store.get(f.notes.remote)!)).toBeNull();
   });
 });
 
