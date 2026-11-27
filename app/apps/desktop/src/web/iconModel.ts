@@ -162,3 +162,24 @@ export function iconSaveError(error: unknown): string {
   if (e?.status === 409) return "This page's properties are written in a way Noam won't rewrite. Set the icon in the YAML source instead.";
   return "Couldn't save the icon. Check your connection and try again.";
 }
+
+/** Two list icons that draw the same thing. */
+export function sameListIcon(a: NoteListIcon | null | undefined, b: NoteListIcon | null | undefined): boolean {
+  if (!a || !b) return !a && !b;
+  if (a.kind === "emoji") return b.kind === "emoji" && a.value === b.value;
+  return b.kind === "lucide" && a.id === b.id && (a.color ?? null) === (b.color ?? null);
+}
+
+/**
+ * Icons picked on rows bridge the moment before the rows are read again. An entry goes once a fresh
+ * read of that page shows the same icon; a read that is behind, or does not hold the page, keeps it.
+ * Answers the SAME object when nothing goes, so a state setter does not redraw.
+ */
+export function settledIconEdits(
+  edits: Record<string, NoteListIcon | null>,
+  pages: readonly { docId: string; icon?: NoteListIcon | null }[],
+): Record<string, NoteListIcon | null> {
+  const read = new Map(pages.map((p) => [p.docId, p.icon ?? null] as const));
+  const keep = Object.entries(edits).filter(([id, icon]) => !read.has(id) || !sameListIcon(read.get(id), icon));
+  return keep.length === Object.keys(edits).length ? edits : Object.fromEntries(keep);
+}

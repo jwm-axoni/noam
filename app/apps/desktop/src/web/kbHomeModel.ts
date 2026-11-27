@@ -154,7 +154,7 @@ export function kbSubtitle(kind: "company" | "team", pages: number, sections: nu
   return `${lead} ${p}, ${s}.`;
 }
 
-/** The front page's box: pages whose name, text or tags hold every typed word, best (name) matches first. */
+/** The front page's box: pages whose name, preview, section or tags hold every typed word, best (name) matches first. */
 export function searchKb(tree: KnowledgeBaseTree, text: string): NoteListItem[] {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   if (words.length === 0) return [];

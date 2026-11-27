@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { iconNames } from "lucide-react/dynamic";
-import { findIcons, ICON_COLORS, iconLabel, iconSaveError, PICKER_ICONS, pickerChoice, shownIcon, typeDefaultIcon, typeRowIcon } from "../iconModel";
+import { findIcons, ICON_COLORS, iconLabel, iconSaveError, PICKER_ICONS, pickerChoice, sameListIcon, settledIconEdits, shownIcon, typeDefaultIcon, typeRowIcon } from "../iconModel";
 import { itemColorValue } from "../../lib/appearance";
 
 describe("iconModel", () => {
@@ -77,5 +77,23 @@ describe("iconModel", () => {
     expect(iconSaveError({ status: 409 })).toMatch(/YAML source/);
     expect(iconSaveError(new Error("offline"))).toMatch(/connection/);
     expect(iconSaveError(null)).toMatch(/connection/);
+  });
+
+  it("a picked icon stays on its row until a fresh read shows the same icon", () => {
+    const flag = { kind: "lucide" as const, id: "flag", color: "blue" };
+    const edits = { a: flag, b: null, c: flag };
+    // a: the read caught up. b: cleared, and the read still shows the old icon. c: not in this read.
+    const next = settledIconEdits(edits, [
+      { docId: "a", icon: { kind: "lucide", id: "flag", color: "blue" } },
+      { docId: "b", icon: { kind: "lucide", id: "book", color: null } },
+    ]);
+    expect(next).toEqual({ b: null, c: flag });
+    // A read that is behind keeps every entry, and hands back the same object.
+    const behind = [{ docId: "a", icon: { kind: "lucide" as const, id: "book", color: "blue" } }];
+    expect(settledIconEdits(edits, behind)).toBe(edits);
+    // A cleared icon settles on a read with no icon.
+    expect(settledIconEdits({ b: null }, [{ docId: "b" }])).toEqual({});
+    expect(sameListIcon(flag, { kind: "lucide", id: "flag", color: "green" })).toBe(false);
+    expect(sameListIcon(null, undefined)).toBe(true);
   });
 });

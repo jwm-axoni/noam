@@ -41,7 +41,7 @@ base or moved (Move to…); an agent moves it with `move_note`.
 Every on-screen decision is in pure, tested models: `sidebarModel.ts`, `spacesModel.ts`, `kbHomeModel.ts`,
 `iconModel.ts`, `pageFaceModel.ts`, `listViewModel.ts` (under `app/apps/desktop/src/web/`). Server proof:
 `app/apps/server/tests/note-icon.test.ts`, `knowledge-base.test.ts`, `sidebar-lists.test.ts`. Browser proof:
-`app/apps/desktop/scripts/web-e2e-sidebar-v2.mjs` (demo seed, 74 checks at 1280 and 390 px).
+`app/apps/desktop/scripts/web-e2e-sidebar-v2.mjs` (demo seed, 76 checks at 1280 and 390 px).
 
 ## Mockups
 
@@ -160,8 +160,9 @@ Other built states: [built-kb-search-1280.png](built-kb-search-1280.png) (the se
 - A person who had hidden or reordered sidebar sections keeps what they hid, and loses their order.
 - A page of another space's knowledge base opened through a link still brings that knowledge base's list
   with it, under the name "Knowledge base".
-- An icon picked on a row shows at once; a change someone else makes to the same page's icon shows on that
-  row when the list is read again (another list, a reload), not live.
+- An icon picked on a row shows at once and stays; a change someone else makes to the same page's icon shows
+  on that row when the list is read again (another list, a reload), not live. A front page card of a page
+  that is open in an editor can show the old icon until the knowledge base is next read.
 - A page whose text starts with a byte-order mark, or whose properties block closes with `...`, takes an icon
   the rows then do not draw (the writer and the reader disagree on those two shapes).
 - Changing a verified page's icon edits its text, so the page reads as a draft until it is verified again,

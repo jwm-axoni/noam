@@ -269,6 +269,26 @@ try {
   const outline = await page.locator(".web-kb-outline button").allInnerTexts();
   check("the page's properties are not read as a heading", outline.length > 0 && outline.every((o) => !/type:/.test(o)), outline.join(" | "));
   await page.screenshot({ path: join(SHOTS, "kb-list-1280.png") });
+  // An icon picked on a row of this list stays on the row once the knowledge base is read again.
+  const kbRow = col(page).locator("[data-group='s:it & security'] .web-list-item").last();
+  const kbRowName = (await kbRow.locator(".web-list-name").innerText()).trim();
+  await kbRow.scrollIntoViewIfNeeded();
+  await kbRow.click({ button: "right" });
+  await page.getByRole("menu", { name: /^Actions for / }).getByRole("menuitem", { name: "Change icon", exact: true }).click();
+  await picker(page).waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "Find an icon", null, { timeout: 3000 }).catch(() => {});
+  check("the picker's search box takes the keyboard", await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Find an icon"));
+  await picker(page).getByRole("button", { name: "Star", exact: true }).click();
+  const kbRowHasStar = (name) => {
+    const row = [...document.querySelectorAll(".web-list-col .web-list-item")].find((r) => r.querySelector(".web-list-name")?.textContent === name);
+    return /lucide-star/.test(row?.querySelector(".web-list-icon svg")?.getAttribute("class") ?? "");
+  };
+  await page.waitForFunction(kbRowHasStar, kbRowName, { timeout: 10000 });
+  await page.keyboard.press("Escape");
+  await picker(page).waitFor({ state: "detached", timeout: 5000 });
+  // Long enough for the read that follows the save, and for the indexer behind it.
+  await page.waitForTimeout(3500);
+  check("a knowledge base row keeps the icon just picked", await page.evaluate(kbRowHasStar, kbRowName), kbRowName);
 
   // ── Rows: chips on one line ───────────────────────────────────────────────
   await sideRow(page, "Policies").click();

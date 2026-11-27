@@ -53,7 +53,6 @@ export function IconPicker({
     // What had focus when the picker opened gets it back on close. Read here, not at render: a row
     // menu that is closing hands focus back to its row first, and only then does the box take it.
     const back = document.activeElement as HTMLElement | null;
-    findRef.current?.focus();
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       e.preventDefault();
@@ -66,6 +65,13 @@ export function IconPicker({
       if (back?.isConnected) back.focus();
     };
   }, []);
+
+  // The search box takes focus once the picker is placed: until then it is hidden, and a hidden
+  // element cannot be focused.
+  const placed = pos !== null;
+  useEffect(() => {
+    if (placed) findRef.current?.focus();
+  }, [placed]);
 
   const icons = findIcons(query, ALL_ICON_NAMES);
 

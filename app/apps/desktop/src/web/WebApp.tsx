@@ -78,7 +78,7 @@ import { GovernancePage } from "./GovernancePage";
 import { NoteListColumn, type ListSource } from "./NoteListColumn";
 import { BookOpenCheck, House } from "lucide-react";
 import { IconPicker } from "./IconPicker";
-import { iconSaveError, shownIcon, type IconColor, type ShownIcon } from "./iconModel";
+import { iconSaveError, settledIconEdits, shownIcon, type IconColor, type ShownIcon } from "./iconModel";
 import { KnowledgeBaseHome, type KbHomeState } from "./KnowledgeBaseHome";
 import { kbListItems, type KbSection } from "./kbHomeModel";
 import { spacePending } from "./listViewModel";
@@ -673,15 +673,15 @@ function WebWorkspace({
   // They only bridge the moment before a list is read again: another list starts from the server's rows.
   const iconEditsFor = `${spaceKeyNow ?? ""}|${JSON.stringify(list ?? null)}|${listSignal}`;
   useEffect(() => setIconEdits({}), [iconEditsFor]);
-  // The knowledge base is read again after every save: once that read is in, its rows are the truth.
+  // The knowledge base is read again after every save. Once that read shows the picked icon, the
+  // knowledge base list's own rows carry it and the bridge goes. A read that is still behind (the
+  // page is open in an editor and not indexed yet) keeps it, and so does any other list, whose rows
+  // are not read again by a save.
+  const kbListDrawn = list?.kind === "kb";
   useEffect(() => {
-    if (!kbTree) return;
-    const read = new Set(kbTree.pages.map((p) => p.docId));
-    setIconEdits((m) => {
-      const keep = Object.entries(m).filter(([id]) => !read.has(id));
-      return keep.length === Object.keys(m).length ? m : Object.fromEntries(keep);
-    });
-  }, [kbTree]);
+    if (!kbTree || !kbListDrawn) return;
+    setIconEdits((m) => settledIconEdits(m, kbTree.pages));
+  }, [kbTree, kbListDrawn]);
   const kbListSource = useMemo<ListSource>(() => {
     if (kbTree) return { status: "ready", items: kbListItems(kbTree) };
     if (knowledgeBases === null || (sidebarKb && !kbTreeSettled)) return { status: "loading" };
