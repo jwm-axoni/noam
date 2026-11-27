@@ -43,7 +43,9 @@ read the same thing to know what a page of a type should carry.
 - `delete_type`.
 
 Saving and deleting need what the window needs: a workspace owner's or admin's own token, or an agent
-token one of them made for the whole workspace. A service identity cannot change types.
+token one of them made for the whole workspace. A service identity cannot change types. An agent that has
+read a managed space in the same run cannot save a type either: a type's name and property names are shown
+to everyone, and that run's words stay inside the managed space.
 
 Every decision on the web is in the pure, tested `app/apps/desktop/src/web/typesModel.ts`; `Types.tsx`
 holds the window. On the server the rule is `app/apps/server/src/pagetypes/match.ts` and every list reads

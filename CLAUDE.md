@@ -1078,7 +1078,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   `reserved_property`, `duplicate_property` (case-insensitive), `invalid_kind`, `too_many_types`, `key_mismatch`.
   MCP (`pagetypes/mcp.ts`): `list_types` (any credential of the workspace; definitions and what files a page,
   no counts), `save_type`, `delete_type` (a person's own token/OAuth with the owner/admin role, or an agent
-  token one minted, AND vault-wide `edit` scope; a service identity and the Ask are refused). Known gaps: the
+  token one minted, AND vault-wide `edit` scope; a service identity and the Ask are refused). `save_type` also runs `mcpWriteCheck` at the root, so a run tainted by a
+  managed read cannot put that text in a type's name or property names (`managed_taint`); `delete_type` carries no words and is not gated. Known gaps: the
   open page's heading icon on the web and the desktop app still read only the page's own `type`; a property's
   kind is not used by the Properties panel yet; MCP `search_notes` / `query_knowledge` property filters, the Ask
   and an Automation's source selector still read the raw frontmatter `type` (a filed page is found there through a

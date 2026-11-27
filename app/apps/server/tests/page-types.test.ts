@@ -7,7 +7,7 @@ import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
 import { parseTypeName, parseTypeProperties, type TypeDef } from "../src/pagetypes/defs.js";
 import { effectiveTypes, fitOf, typeNeedles } from "../src/pagetypes/match.js";
 import { appendUpdate } from "../src/yjs/persistence.js";
-import { testAppDeps } from "./helpers/app.js";
+import { memoryDocWriter, testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
 import {
@@ -28,7 +28,8 @@ import {
  * pure rule, the routes, the lists that read types, and the three MCP tools.
  */
 
-const app = createApp(testAppDeps());
+const docWriter = memoryDocWriter();
+const app = createApp(testAppDeps({ docWriter }));
 
 async function req(user: TestUser | null, method: string, path: string, body?: unknown) {
   const headers: Record<string, string> = {};
@@ -362,6 +363,27 @@ describe("page types", () => {
       const res = await call(token, "save_type", { vaultId: f.vault, name: "Meeting", properties: [] });
       expect(res.isError).toBe(true);
       expect(res.text).toContain("whole vault");
+    });
+
+    it("a run that read a managed space cannot put its words in a type", async () => {
+      const pay = await seedFolder(f.vault, null, "Pay", "Pay", f.owner.userId);
+      const bands = await seedNote(f.vault, pay, "Pay/Bands.md", f.owner.userId);
+      docWriter.store.set(bands, "# Bands\n\nCodename Bluebird.\n");
+      await pool.query("INSERT INTO managed_folders (folder_id, org_id, created_by) VALUES ($1, $2, $3)", [pay, f.org, f.owner.userId]);
+      const { token } = await createMcpToken({ userId: f.owner.userId, organizationId: f.org }, "owner");
+      const before = await call(token, "save_type", { vaultId: f.vault, name: "Meeting", properties: MEETING.properties });
+      expect(before.isError, before.text).toBe(false);
+      expect((await call(token, "read_note", { docId: bands })).isError).toBe(false);
+      const res = await call(token, "save_type", {
+        vaultId: f.vault,
+        name: "Codename Bluebird",
+        properties: [{ key: "bluebird", kind: "text", required: false }],
+      });
+      expect(res.isError).toBe(true);
+      expect(res.data).toMatchObject({ error: "egress_blocked", reason: "managed_taint" });
+      // Nothing was saved, reading still works, and a delete (no words) still does.
+      expect((await call(token, "list_types", { vaultId: f.vault })).data.types.map((t: any) => t.type)).toEqual(["Meeting"]);
+      expect((await call(token, "delete_type", { vaultId: f.vault, name: "Meeting" })).isError).toBe(false);
     });
   });
 });

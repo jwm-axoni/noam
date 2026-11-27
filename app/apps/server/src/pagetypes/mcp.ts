@@ -1,5 +1,6 @@
+import { mcpWriteCheck } from "../egress/policy.js";
 import { sweepOrg } from "../governance/sweep.js";
-import { McpToolError, type McpContext } from "../mcp/service.js";
+import { McpToolError, egressGate, type McpContext } from "../mcp/service.js";
 import { mcpFolderScope } from "../permissions/mcp-access.js";
 import { orgRole, vaultOrg } from "../permissions/lookup.js";
 import { TypeValidationError, parseTypeName, parseTypeProperties, typeKey } from "./defs.js";
@@ -18,6 +19,12 @@ import { deleteTypeDef, listTypeDefs, readTypeDef, saveTypeDef, type StoredType 
  * token one of them minted, and the token must be allowed to change things
  * across the whole vault. A service identity has no person behind it and
  * changes nothing; neither does the web Ask.
+ *
+ * A type's name and property names are the agent's own words, shown to every
+ * member (and to every other token through `list_types`). A run that has read
+ * a managed space may not write outside it (`managed_taint`), and a type is
+ * outside every space, so a tainted run cannot save one. Deleting one carries
+ * no words and is not gated, like removing a News post.
  */
 
 async function inWorkspace(ctx: McpContext, vaultId: string): Promise<string> {
@@ -73,6 +80,7 @@ export async function listTypesTool(ctx: McpContext, vaultId: string) {
 export async function saveTypeTool(ctx: McpContext, vaultId: string, args: { name: string; properties: unknown }) {
   const orgId = await inWorkspace(ctx, vaultId);
   await adminGate(ctx);
+  await egressGate(() => mcpWriteCheck(ctx.auth, null, [], "save_type"));
   let saved: StoredType;
   try {
     const name = parseTypeName(args.name);
