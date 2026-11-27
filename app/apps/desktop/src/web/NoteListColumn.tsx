@@ -239,7 +239,7 @@ export function NoteListColumn({
     const mine = ++seq.current;
     const sameList = lastQuery.current === query;
     // The same rows, asked for again only to bring their properties (View was opened): every row
-    // already loaded comes back, "Load more" included, and a failed read leaves the list as it is.
+    // already loaded comes back, "Load more" included, and a failed read leaves those rows up.
     const forProps = sameList && lastWantProps.current !== wantProps;
     // A new list shows "Loading…"; the same list re-read after an edit keeps its rows until the answer lands.
     if (!sameList) setState({ status: "loading" });
@@ -248,10 +248,13 @@ export function NoteListColumn({
     const limit = forProps ? Math.min(MAX_PAGE, Math.max(pageSize, rowsLoaded.current)) : pageSize;
     api.listNotesPage(vaultId, { ...JSON.parse(query), limit, ...(wantProps ? { properties: 1 } : {}) }).then(
       (p) => mine === seq.current && setState({ status: "ready", items: p.items, total: p.total, nextCursor: p.nextCursor, more: false }),
-      (e) =>
-        mine === seq.current &&
-        !forProps &&
-        setState({ status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these pages." }),
+      (e) => {
+        if (mine !== seq.current) return;
+        const failed: ListState = { status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these pages." };
+        // A failed read for properties keeps rows that are already up, and ends a "Load more" it
+        // overtook; with no rows yet (the first read was still out) it is the list's own failure.
+        setState((s) => (forProps && s.status === "ready" ? { ...s, more: false } : failed));
+      },
     );
   }, [api, vaultId, query, refreshKey, pageSize, openSignal, handed, wantProps]);
   // Handed rows are all here already: they are sorted in the browser and never paged.
