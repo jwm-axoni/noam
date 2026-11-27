@@ -182,7 +182,11 @@ export function RailMenu({
             aria-label={label}
             style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}
             onKeyDown={(e) => {
-              if (e.key === "Tab") return setOpen(false);
+              if (e.key === "Tab") {
+                // The menu is portalled to the end of <body>: Tab goes on from the icon, not off the page.
+                buttonRef.current?.focus();
+                return setOpen(false);
+              }
               const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
               const key = e.key === "ArrowDown" ? "ArrowRight" : e.key === "ArrowUp" ? "ArrowLeft" : e.key;
               const next = nextRovingIndex(items.indexOf(document.activeElement as HTMLElement), items.length, key);
@@ -214,6 +218,7 @@ export function RailMenu({
                       aria-current={r.active ? "page" : undefined}
                       onClick={() => {
                         setOpen(false);
+                        buttonRef.current?.focus();
                         r.onOpen!();
                       }}
                     >

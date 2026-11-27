@@ -13519,8 +13519,7 @@ div.web-helper-loadnote > .web-btn {
 .is-rail .web-sec-label,
 .is-rail .web-side-row-label,
 .is-rail .web-sec-note,
-.is-rail .web-sec-lock,
-.is-rail .web-sec-count:not(.is-rail-badge) {
+.is-rail .web-sec-lock {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -13668,16 +13667,19 @@ div.web-helper-loadnote > .web-btn {
   width: 15px;
   height: 15px;
 }
-.web-menu-item.is-static {
+.web-rail-flyout .web-menu-item.is-static {
   cursor: default;
 }
-.web-menu-item.is-static:hover {
+.web-rail-flyout .web-menu-item.is-static:hover {
   background: transparent;
 }
-.web-menu-item.is-current {
+.web-rail-flyout .web-menu-item.is-current {
   background: var(--accent-soft);
   color: var(--accent-text);
   font-weight: 500;
+}
+.web-rail-flyout .web-menu-item.is-current:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
 }
 @media (max-width: 700px) {
   /* The sidebar is a slide-out sheet here: nothing to collapse. */

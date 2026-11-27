@@ -186,6 +186,7 @@ try {
   check("a click folds the sidebar to a 56 px bar", (await width(aside(page))) === 56);
   check("…and remembers it on this device", (await stored(page)) === "1");
   check("…with no name left floating", (await tip(page).count()) === 0);
+  check("…and focus moves on to the Expand button", await page.evaluate(() => document.activeElement?.classList.contains("is-expand") === true));
   check("the note list and the page keep their places", (await width(page.locator(".web-list-col"))) === 340 && (await page.locator(".web-note .cm-line").first().isVisible()));
   const tips = await aside(page).locator(".web-sec-top .web-side-nav-row").evaluateAll((els) => els.map((el) => el.dataset.railTip));
   check(
@@ -277,6 +278,10 @@ try {
   await page.waitForFunction((n) => document.querySelector(".web-list-col h2")?.textContent === n, typeNames[1], { timeout: 15000 });
   check("picking a type opens its list and closes the menu", (await fly(page).count()) === 0);
   await menuBtn(page).click();
+  await fly(page).waitFor();
+  await page.keyboard.press("Tab");
+  check("Tab closes the menu and goes on from the icon, never off the page", (await fly(page).count()) === 0 && (await page.evaluate(() => !!document.activeElement?.closest("aside.web-sidebar") && !document.activeElement.classList.contains("web-rail-menu-btn"))));
+  await menuBtn(page).click();
   const star = fly(page).locator("[role='group'][aria-label='Starred'] .web-menu-item").first();
   const starName = (await star.locator(".web-menu-label").innerText()).trim();
   await star.click();
@@ -341,6 +346,8 @@ try {
   await page.waitForURL(/\/factories\//, { timeout: 15000 });
   await page.waitForFunction(() => !document.querySelector("aside.web-sidebar")?.classList.contains("is-rail"));
   check("an Automation's page keeps the full sidebar (its requests)", (await width(aside(page))) === openW && (await aside(page).getByRole("button", { name: "Collapse sidebar" }).count()) === 0);
+  await page.keyboard.press("Control+\\");
+  check("…and the shortcut leaves the saved choice alone there", (await stored(page)) === "1");
   await page.goBack();
   await aside(page).locator(".web-sec-top .web-side-nav-row").first().waitFor({ timeout: 15000 });
   check("…and the bar is back on leaving it", await isRail(page));

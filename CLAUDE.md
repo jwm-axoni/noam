@@ -740,15 +740,14 @@ below 700 px (the sidebar is a sheet there, and a saved choice is ignored) and n
 page (its sidebar is that Automation's requests). The bar is the sidebar's OWN rows drawn narrow by the
 stylesheet (`.is-rail` on `.web-workspace` and the `<aside>`): the space monogram (same menu, which opens past
 the bar, so the aside is `overflow: visible` there), Search, New note, Home, Inbox (its count kept as a badge),
-Knowledge base, All notes and My notes, the settings rows on a settings page, the avatar. Names stay in the
-DOM for screen readers (clipped, never `display: none`) and show on hover or keyboard focus
+Knowledge base, All notes and My notes, the settings rows on a settings page, the avatar. Row names stay in the
+DOM for screen readers (clipped; only text whose parent already carries the name in `aria-label` is hidden) and show on hover or keyboard focus
 (`SidebarRail.tsx useRailTips`: any element with `data-rail-tip`, or `data-tip` in the open sidebar too; one
 portalled tip placed by the pure `railTipPosition`). Every group below the top rows sits in ONE icon's menu
 (`RailMenu`, "Types and more", portalled, just past the bar's edge): Types with icon and colour, Starred,
 then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
 agent tool: it is a per-device display choice. Every decision is in the pure `sidebarRail.ts`. Browser proof:
-`scripts/web-e2e-sidebar-rail.mjs` (demo seed). The shared layout check skips 1 px boxes (text kept for
-screen readers only).
+`scripts/web-e2e-sidebar-rail.mjs` (demo seed).
 **Page width** (picked option A, mockups + parity list in `docs/design/page-width/`): a ↔ button before the
 ⋯ menu (`NoteTopBar` `width` slot, none below 700 px) flips every note between the 660 px column and full
 width, and Your settings › Appearance › Page width sets the same choice. One device-local setting

@@ -230,7 +230,8 @@ try {
   await page.locator(".web-list-col h2", { hasText: "My notes" }).waitFor({ timeout: 10000 });
   await page.locator(".web-list-item", { hasText: "Draft idea" }).waitFor({ timeout: 10000 });
   check("Open My notes shows the private list", (await page.locator(".web-list-item").count()) === 1);
-  check("the sidebar row counts it", (await sideRow(page, "My notes").innerText()).includes("1"));
+  check("the list's own header counts it", /\b1\b/.test(await page.locator(".web-list-col header").first().innerText()));
+  check("…and the sidebar row carries no number", !/\d/.test(await sideRow(page, "My notes").innerText()));
   await page.screenshot({ path: join(SHOTS, "my-notes-list.png"), fullPage: true });
   await page.locator(".web-list-item", { hasText: "Draft idea" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/n/${draftId}`, { timeout: 10000 });
@@ -250,7 +251,10 @@ try {
   const row = (moved.notes ?? moved).find((n) => n.id === draftId);
   check("the note now lives in the team folder", row?.relPath === "Legal/Draft idea.md" || row?.rel_path === "Legal/Draft idea.md", JSON.stringify(row));
   await page.waitForTimeout(500);
-  check("…and has left My notes", !(await sideRow(page, "My notes").innerText()).match(/\d/));
+  check(
+    "…and has left My notes",
+    !(moved.notes ?? moved).some((n) => (n.relPath ?? n.rel_path ?? "").startsWith(`${space.path}/`)),
+  );
   check("…so the ⋯ menu no longer offers the move", await (async () => {
     await page.getByRole("button", { name: "More" }).click();
     const n = await page.getByRole("menuitem", { name: "Move to a team…" }).count();

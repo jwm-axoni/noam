@@ -34,7 +34,7 @@ workspace. There is no page, setting or server state for an agent to change.
 
 Every decision is in the pure, tested `app/apps/desktop/src/web/sidebarRail.ts` (when the bar applies, the
 shortcut, the names and where they go); `SidebarRail.tsx` holds the hover names and the menu. Browser proof:
-`app/apps/desktop/scripts/web-e2e-sidebar-rail.mjs` (demo seed, 51 checks at 1280 and 390 px).
+`app/apps/desktop/scripts/web-e2e-sidebar-rail.mjs` (demo seed, 54 checks at 1280 and 390 px).
 
 ## Mockups
 
@@ -93,6 +93,9 @@ Also built: [the space switcher opening from the bar](built-switcher-1280.png),
 **Deferred**
 
 - Each starred page's own icon in the menu (needs the icon on the starred rows' data).
+- The menu stays open when something else takes the keyboard (the search palette over it); it closes on a
+  click outside, Esc, Tab or a pick.
+- On a touch tablet wider than 700 px a hover name can stay after a tap until the next tap.
 
 **Missing**
 

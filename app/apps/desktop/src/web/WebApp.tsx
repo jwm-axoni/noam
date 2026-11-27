@@ -971,16 +971,29 @@ function WebWorkspace({
   const railPhone = useRailPhone();
   const rail = railApplies({ collapsed: railCollapsed, phone: railPhone, factory: showFactory });
   const railTips = useRailTips(rail);
+  // The Collapse and Expand buttons replace each other: focus follows to the one that is left.
+  const railRefocus = useRef(false);
+  const toggleRail = useCallback((collapsed: boolean) => {
+    if (document.activeElement instanceof Element && document.activeElement.closest(".web-rail-toggle")) railRefocus.current = true;
+    setSidebarRail(collapsed);
+  }, []);
+  useEffect(() => {
+    if (!railRefocus.current) return;
+    railRefocus.current = false;
+    document.querySelector<HTMLElement>(".web-sidebar .web-rail-toggle")?.focus();
+  }, [rail]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!isRailShortcut(e) || e.defaultPrevented) return;
-      if (window.matchMedia?.(RAIL_PHONE_QUERY).matches) return;
+      // Nothing to fold on an Automation's page or at phone width, so the saved choice is left alone.
+      if (showFactory || window.matchMedia?.(RAIL_PHONE_QUERY).matches) return;
       e.preventDefault();
-      setSidebarRail(!getSidebarRail());
+      if (e.repeat) return;
+      toggleRail(!getSidebarRail());
     };
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
-  }, []);
+  }, [showFactory, toggleRail]);
   useEffect(() => {
     if (!sheetOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1438,7 +1451,7 @@ function WebWorkspace({
       onCloseSheet={() => setSheetOpen(false)}
       rail={rail}
       // No collapse button where the slim bar never applies (an Automation's review page).
-      onCollapse={showFactory ? null : () => setSidebarRail(true)}
+      onCollapse={showFactory ? null : () => toggleRail(true)}
     />
   );
   return (
@@ -1619,7 +1632,7 @@ function WebWorkspace({
               aria-label={railButtonLabel(true)}
               aria-keyshortcuts={"Control+\\ Meta+\\"}
               data-tip={`${railButtonLabel(true)} ${railShortcutLabel(navigator.platform || navigator.userAgent)}`}
-              onClick={() => setSidebarRail(false)}
+              onClick={() => toggleRail(false)}
             >
               <PanelLeftOpen aria-hidden="true" />
             </button>
