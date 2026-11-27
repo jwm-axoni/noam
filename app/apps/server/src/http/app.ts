@@ -50,6 +50,7 @@ import { createAskRoutes } from "./routes/ask.js";
 import { createHelperPrefsRoutes } from "./routes/helper-prefs.js";
 import { createFilterRoutes } from "./routes/filters.js";
 import { createPageTypeRoutes } from "./routes/page-types.js";
+import { createInboxRoutes } from "./routes/inbox.js";
 import { createReadRoutes } from "./routes/reads.js";
 import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
 import type { AskLimits } from "../ask/service.js";
@@ -322,6 +323,7 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createHelperPrefsRoutes());
   app.route("/api", createFilterRoutes());
   app.route("/api", createPageTypeRoutes());
+  app.route("/api", createInboxRoutes());
   // One frontmatter property per call: the web board/table write (a minimal span edit).
   app.route("/api", createNotePropertyRoutes({ docWriter: deps.docWriter }));
   app.route("/api", createNoteIconRoutes({ docWriter: deps.docWriter }));

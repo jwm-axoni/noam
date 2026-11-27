@@ -50,6 +50,7 @@ import {
 import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
 import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
 import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
+import { filePageTool, listInboxTool } from "../inbox/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -977,6 +978,35 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { destructiveHint: true },
     handler: (ctx, a) => deleteTypeTool(ctx, reqStr(a, "vaultId"), reqStr(a, "name")),
+  },
+  // ── the Inbox (src/inbox/) ── a person's new pages that have no type yet, and filing them.
+  {
+    name: "list_inbox",
+    description:
+      "List the person's Inbox \"To sort\": the pages they, or an agent acting for them, made in the last 30 days that have no type yet (imports and Automation outputs are left out), newest first. Each has `looksLike`, the type the page seems to be from its properties, tags and name, or null. `types` lists what a page can be filed under. File one with file_page. For a person's own token, or an agent token they made for the whole workspace.",
+    inputSchema: {
+      type: "object",
+      properties: { vaultId: S("Vault id from list_vaults") },
+      required: ["vaultId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listInboxTool(ctx, reqStr(a, "vaultId")),
+  },
+  {
+    name: "file_page",
+    description:
+      "File a page under a type: writes `type: <name>` into the page's frontmatter, so it leaves the Inbox and shows in that type's list. `type` is a type's name from list_inbox or list_types (a new name starts a new type). Needs edit access to the page. Pass `type: null` to leave the page without a type instead: the page is not changed, it only leaves the person's own Inbox.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        type: { type: ["string", "null"], description: "The type's name, or null to leave the page without a type" },
+      },
+      required: ["docId", "type"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) => filePageTool(ctx, reqStr(a, "docId"), a.type),
   },
   // ── the company Home page (src/portal/) ── what everyone sees first: Featured pages and News.
   {

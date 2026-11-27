@@ -35,6 +35,9 @@ function filledKeys(head: string): { explicit: string[]; filled: Set<string> } {
 
 const required = (def: TypeDef): string[] => def.properties.filter((p) => p.required).map((p) => p.key);
 
+/** The keys of a frontmatter window that hold a value (never `type`), for the Inbox's suggestion. */
+export const filledKeysOf = (head: string): Set<string> => filledKeys(head).filled;
+
 /** A type value as lists name it: the set-up type's own name when it is one, else as written. */
 export function canonicalType(value: string, defs: readonly TypeDef[]): string {
   if (defs.length === 0) return value;

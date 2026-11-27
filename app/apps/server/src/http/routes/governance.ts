@@ -158,14 +158,24 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       last_edited_at: Date | null;
       rule_source: string | null;
       mode: string | null;
+      can_approve: boolean;
+      requested_by: string | null;
+      requested_at: Date | null;
+      request_message: string | null;
       counts: Record<string, number>;
     }>(
       `WITH m AS (
        SELECT f.doc_id, f.vault_id, n.title, n.rel_path, f.state, f.reasons, f.since,
-              f.last_reviewed_at, f.review_due_at, n.last_edited_at, f.rule_source, f.mode
+              f.last_reviewed_at, f.review_due_at, n.last_edited_at, f.rule_source, f.mode,
+              -- The approvals POST's own gate for this caller: an owner or admin, or a named verifier.
+              ($4 OR ${NAMED_VERIFIER_SQL}) AS can_approve,
+              -- Who asked for this version to be approved, while the request stands.
+              ru.name AS requested_by, lc.set_at AS requested_at, lc.message AS request_message
          FROM note_freshness f
          JOIN notes n ON n.id = f.doc_id AND n.deleted_at IS NULL
          JOIN governance_policies p ON p.org_id = f.org_id
+         LEFT JOIN note_lifecycle lc ON lc.doc_id = f.doc_id AND lc.state = 'in_review' AND f.state = 'in_review'
+         LEFT JOIN "user" ru ON ru.id = lc.set_by
         WHERE f.org_id = $1
           AND f.doc_id = ANY($2::text[])
           AND f.state <> 'fresh'
@@ -238,6 +248,11 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         excerpt: excerpts[i],
         ruleSource: r.rule_source,
         mode: r.mode,
+        canApprove: r.can_approve,
+        request:
+          r.state === "in_review" && r.requested_at
+            ? { by: r.requested_by, at: iso(r.requested_at), message: r.request_message }
+            : null,
       })),
       counts,
       truncated: rows.length > FEED_LIMIT,

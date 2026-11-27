@@ -25,7 +25,7 @@ function classify(a: { readOnlyHint?: boolean; destructiveHint?: boolean } | und
 }
 
 describe("MCP tool inventory", () => {
-  it("exposes exactly these 46 tools, classified by their annotations", () => {
+  it("exposes exactly these 48 tools, classified by their annotations", () => {
     expect(Object.fromEntries(TOOLS.map((t) => [t.name, classify(t.annotations)]))).toEqual({
       list_vaults: "read",
       list_folders: "read",
@@ -95,8 +95,12 @@ describe("MCP tool inventory", () => {
       list_types: "read",
       save_type: "write",
       delete_type: "destructive",
+      // The Inbox (migration 054): a person's new pages with no type. Filing
+      // writes `type:` into the page; leaving one unfiled is a row in inbox_dismissals.
+      list_inbox: "read",
+      file_page: "write",
     });
-    expect(TOOLS).toHaveLength(46);
+    expect(TOOLS).toHaveLength(48);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],
