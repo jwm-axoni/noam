@@ -187,7 +187,8 @@ try {
   // ── The View menu ─────────────────────────────────────────────────────────
   const menu = await openMenu(page);
   const labels = (await menu.locator(".web-list-viewmenu-h").allTextContents()).map((t) => t.trim().toLowerCase());
-  check("the View menu has Group by, Sort by and Show on each row", JSON.stringify(labels) === JSON.stringify(["group by", "sort by", "show on each row"]), labels.join(" | "));
+  // An owner on a type's list also gets the Type part first (page types, docs/design/types/).
+  check("the View menu has Type, Group by, Sort by and Show on each row", JSON.stringify(labels) === JSON.stringify(["type", "group by", "sort by", "show on each row"]), labels.join(" | "));
   // The list's page properties join the menu once its rows have been read with them.
   await menu.locator('[role="menuitemcheckbox"][aria-label^="Property "]').first().waitFor({ timeout: 10000 });
   check("…with five ways to group", (await menu.getByRole("menuitemradio").count()) === 8 && (await menu.locator('[role="menuitemcheckbox"]:not([aria-label^="Property "])').count()) === 4);

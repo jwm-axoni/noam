@@ -21,7 +21,9 @@ import {
   listVisibleFolders,
 } from "../../permissions/vault-docs.js";
 import { hiddenNotesAmong } from "../../registry/note-kinds.js";
-import { frontmatterEntries } from "../../knowledge/markdown.js";
+import type { TypeDef } from "../../pagetypes/defs.js";
+import { effectiveTypes } from "../../pagetypes/match.js";
+import { listTypeDefs } from "../../pagetypes/store.js";
 import { excerptOf } from "../../portal/excerpt.js";
 import { noteIcon } from "../../render/presentation.js";
 import { listTags } from "./sidebar-lists.js";
@@ -83,9 +85,9 @@ const KB_EXCERPT_CHARS = 280;
  * approved text for a published-only reader): its first `type`, its own icon,
  * its tags and a short excerpt. Null text = nothing known yet.
  */
-function pageFace(head: string | null) {
+function pageFace(head: string | null, defs: readonly TypeDef[]) {
   if (head === null) return { type: null, icon: null, tags: [] as string[], excerpt: null };
-  const type = frontmatterEntries(head).find((e) => e.key === "type")?.values[0] ?? null;
+  const type = effectiveTypes(head, defs)[0] ?? null;
   return { type, icon: noteIcon(head), tags: listTags(head), excerpt: excerptOf(head, KB_EXCERPT_CHARS) };
 }
 
@@ -314,6 +316,7 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
     );
     const live = await listReadableDocsInVault(session.userId, vaultId);
     const published = await listPublishedReadableDocsInVault(session.userId, vaultId);
+    const typeDefs = await listTypeDefs(vaultId);
     const hidden = await hiddenNotesAmong(
       notes.map((n) => n.id),
       vaultId,
@@ -331,7 +334,7 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
           publishedAt: n.approved_at ? new Date(n.approved_at).toISOString() : null,
           updatedAt: n.edited_at ? new Date(n.edited_at).toISOString() : null,
           ownerName: n.owner_name,
-          ...pageFace(n.live_head),
+          ...pageFace(n.live_head, typeDefs),
         });
       } else if (published.has(n.id) && n.approval_revision !== null) {
         pages.push({
@@ -344,7 +347,7 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
           // A published-only reader gets the approved text's face, never the draft's.
           updatedAt: n.approved_at ? new Date(n.approved_at).toISOString() : null,
           ownerName: n.owner_name,
-          ...pageFace(n.approved_head),
+          ...pageFace(n.approved_head, typeDefs),
         });
       }
     }

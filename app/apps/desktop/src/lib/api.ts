@@ -4,6 +4,8 @@ import type {
   FilterOptions,
   FilterRule,
   SavedFilter,
+  PageType,
+  PageTypeProperty,
   NoteListPage,
   NoteListQuery,
   SidebarPrefs,
@@ -1609,6 +1611,35 @@ export class ApiClient {
 
   async deleteFilter(vaultId: string, id: string): Promise<void> {
     await this.request<unknown>("DELETE", `/api/vaults/${encodeURIComponent(vaultId)}/filters/${encodeURIComponent(id)}`);
+  }
+
+  // ── page types (a type is its set of properties) ────────────────────────────
+
+  /** The types this workspace set up, and whether the caller may change them (owners and admins). */
+  async listPageTypes(vaultId: string): Promise<{ types: PageType[]; canEdit: boolean }> {
+    const { data } = await this.request<{ types: PageType[]; canEdit: boolean }>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/page-types`);
+    return { types: Array.isArray(data?.types) ? data.types : [], canEdit: data?.canEdit === true };
+  }
+
+  /** How many of the caller's untyped pages a draft would file, and how many carry only some of its required properties. */
+  async previewPageType(vaultId: string, draft: { name: string; properties: PageTypeProperty[] }): Promise<{ filed: number; partial: number }> {
+    const { data } = await this.request<{ filed: number; partial: number }>("POST", `/api/vaults/${encodeURIComponent(vaultId)}/page-types/preview`, {
+      body: draft,
+    });
+    return { filed: Number(data?.filed ?? 0), partial: Number(data?.partial ?? 0) };
+  }
+
+  /** Save a type under its name (a new one, or its properties replaced). */
+  async savePageType(vaultId: string, draft: { name: string; properties: PageTypeProperty[] }): Promise<PageType> {
+    const key = draft.name.trim().toLowerCase();
+    const { data } = await this.request<PageType>("PUT", `/api/vaults/${encodeURIComponent(vaultId)}/page-types/${encodeURIComponent(key)}`, {
+      body: draft,
+    });
+    return data as PageType;
+  }
+
+  async deletePageType(vaultId: string, key: string): Promise<void> {
+    await this.request<unknown>("DELETE", `/api/vaults/${encodeURIComponent(vaultId)}/page-types/${encodeURIComponent(key)}`);
   }
 
   /**

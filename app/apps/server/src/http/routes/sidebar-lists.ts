@@ -13,9 +13,10 @@ import {
   NEEDS_REVIEW_EXCERPT_SOURCE_CHARS,
   NEEDS_REVIEW_PEEK_CAP,
 } from "./governance.js";
-import { hiddenNotesAmong, isHiddenHead, scanHeads } from "../../registry/note-kinds.js";
+import { hiddenNotesAmong, scanHeads } from "../../registry/note-kinds.js";
 import { loadTeamTree, subtree } from "../../groups/tree.js";
 import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
+import { typeReader } from "../../pagetypes/store.js";
 import { noteIcon } from "../../render/presentation.js";
 import { noteTeams, privateSql } from "../../groups/note-teams.js";
 import { approvalState, type ListApproval } from "../../approvals/state.js";
@@ -127,12 +128,6 @@ export function decodeListCursor(raw: string, sort: NotesListSort): ListCursor {
     }
   }
   throw new ListCursorError("Invalid cursor");
-}
-
-/** Distinct `type` values of one frontmatter window (null for a hidden-kind note). */
-function typesOf(head: string): string[] | null {
-  if (isHiddenHead(head)) return null;
-  return [...new Set(frontmatterEntries(head).find((e) => e.key === "type")?.values ?? [])];
 }
 
 /**
@@ -455,9 +450,12 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
             subteams,
           )
         : g.readable;
+    // A page's types as every list reads them: what it says, else the one type whose
+    // required properties it carries (`pagetypes/match.ts`).
+    const reader = await typeReader(g.vaultId);
     const counts = new Map<string, number>();
-    await scanHeads(ids, "type", (_id, head) => {
-      for (const value of typesOf(head) ?? []) counts.set(value, (counts.get(value) ?? 0) + 1);
+    await scanHeads(ids, reader.needles, (_id, head) => {
+      for (const value of reader.typesOf(head) ?? []) counts.set(value, (counts.get(value) ?? 0) + 1);
     }, g.vaultId);
     const types = [...counts]
       .map(([value, count]) => ({ value, count }))
@@ -513,11 +511,12 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
     if (filterId && !filter) return c.json({ error: "Unknown filter", code: "filter_not_found" }, 404);
     // Narrow the readable set, never widen it: every filter intersects.
     let ids = await narrowToScope(g.vaultId, orgId, g.readable, folderId ?? undefined, teamGroupId ?? undefined, subteams);
+    const reader = await typeReader(g.vaultId);
     if (ids.length > 0) {
       if (type) {
         const keep: string[] = [];
-        await scanHeads(ids, "type", (id, head) => {
-          if (typesOf(head)?.includes(type)) keep.push(id);
+        await scanHeads(ids, reader.needles, (id, head) => {
+          if (reader.is(head, type)) keep.push(id);
         }, g.vaultId);
         ids = keep;
       } else {
@@ -629,7 +628,7 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
         tags: text === null ? [] : listTags(r.props_head ?? text),
         icon: text === null ? null : noteIcon(r.props_head ?? text),
         // The page's first `type`, as the Types section counts it: a row with no icon of its own draws its type's.
-        type: text === null ? null : (typesOf(r.props_head ?? text)?.[0] ?? null),
+        type: text === null ? null : (reader.typesOf(r.props_head ?? text)?.[0] ?? null),
         ...(editable
           ? {
               // The frontmatter can outrun the excerpt's prefix: read a longer one.

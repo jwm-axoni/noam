@@ -123,8 +123,13 @@ describe("participant registry", () => {
       // identities to a participant, so its rollback runs first
       // (scripts/rollback/033_managed_spaces_egress.down.sql). 041 (agent
       // principals) references `participants` too and comes off before both
-      // (scripts/rollback/041_agent_principals.down.sql).
+      // (scripts/rollback/041_agent_principals.down.sql). 044 (comments) names
+      // the participant who wrote or resolved a comment, so its two tables
+      // come off first of all and the upgrade puts them back.
       await pool.query(`
+        DROP TABLE IF EXISTS comments;
+        DROP TABLE IF EXISTS comment_threads;
+        DELETE FROM _migrations WHERE name = '044_comments.sql';
         DROP TRIGGER IF EXISTS participants_agent_deactivated_trg ON participants;
         DROP FUNCTION IF EXISTS participants_agent_deactivated();
         ALTER TABLE factory_drafts DROP COLUMN IF EXISTS run_as_participant_id;
@@ -196,6 +201,7 @@ describe("participant registry", () => {
         "028_agent_tokens.sql",
         "033_managed_spaces_egress.sql",
         "041_agent_principals.sql",
+        "044_comments.sql",
       ]);
 
       // Exactly one live human row per member row, checked by count query.

@@ -54,24 +54,28 @@ export function scanChunks(ids: readonly string[], size: number = SCAN_BATCH): s
 /**
  * Visit the frontmatter window of every live note among `ids` (in `vaultId`,
  * or any vault when null) that opens with `---` and whose window contains
- * `needle` (a cheap SQL prefilter; the caller's parse decides). Chunked, so
- * memory per round trip stays bounded.
+ * `needle`, or any one of several (a cheap SQL prefilter; the caller's parse
+ * decides). Chunked, so memory per round trip stays bounded.
  */
 export async function scanHeads(
   ids: readonly string[],
-  needle: string,
+  needle: string | readonly string[],
   visit: (id: string, head: string) => void,
   vaultId: string | null = null,
   db: Queryable = pool,
 ): Promise<void> {
+  const needles = typeof needle === "string" ? [needle] : [...needle];
   for (const chunk of scanChunks(ids)) {
     const { rows } = await db.query<{ id: string; head: string }>(
       `SELECT n.id, left(ni.content, ${FRONTMATTER_CHARS}) AS head
          FROM notes n JOIN note_index ni ON ni.doc_id = n.id
         WHERE ($1::text IS NULL OR n.vault_id = $1) AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
           AND (ni.content LIKE '---%' OR ni.content LIKE E'\\uFEFF---%')
-          AND strpos(left(ni.content, ${FRONTMATTER_CHARS}), $3) > 0`,
-      [vaultId, chunk, needle],
+          AND EXISTS (
+            SELECT 1 FROM unnest($3::text[]) AS w(needle)
+             WHERE strpos(left(ni.content, ${FRONTMATTER_CHARS}), w.needle) > 0
+          )`,
+      [vaultId, chunk, needles],
     );
     for (const row of rows) visit(row.id, row.head);
   }

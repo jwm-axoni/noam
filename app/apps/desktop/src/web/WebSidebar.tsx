@@ -1,6 +1,6 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
-import type { FactorySummary, SavedFilter, SidebarPrefs, SourceSummary, TeamRow, TeamSpaceRow, TypeCount } from "../lib/sidebarTypes";
+import type { FactorySummary, PageType, SavedFilter, SidebarPrefs, SourceSummary, TeamRow, TeamSpaceRow, TypeCount } from "../lib/sidebarTypes";
 import type { Participant } from "../lib/presence/participants";
 import { BookOpenCheck, Files, Inbox, LayoutGrid, ListFilter, Lock, Plus } from "lucide-react";
 import { ICON } from "./WebChrome";
@@ -154,6 +154,8 @@ export function useScopedTypes(
   api: ApiClient,
   vaultId: string | null,
   scope: { teamGroupId?: string; folderId?: string; subteams?: 1 } | null,
+  /** Changes when the counts should be read again (a type was set up or deleted); the old ones stay on screen meanwhile. */
+  refresh = "",
 ): TypeCount[] | null {
   const scopeKey = scope ? JSON.stringify(scope) : null;
   const [state, setState] = useState<{ key: string; types: TypeCount[] | null } | null>(null);
@@ -168,7 +170,7 @@ export function useScopedTypes(
     return () => {
       cancelled = true;
     };
-  }, [api, vaultId, scopeKey]);
+  }, [api, vaultId, scopeKey, refresh]);
   return state && state.key === `${vaultId}|${scopeKey}` ? state.types : null;
 }
 
@@ -271,6 +273,7 @@ export function SidebarSections({
   activeFactoryId = null,
   starred = null,
   filters = null,
+  typeSetup = null,
   space = null,
   top = null,
   knowledgeBase = null,
@@ -312,6 +315,11 @@ export function SidebarSections({
    * server that does not offer filters).
    */
   filters?: { rows: readonly SavedFilter[]; onNew: () => void; creating?: boolean } | null;
+  /**
+   * The types the workspace set up: ones no page has yet are listed too (`defs`), and an owner or
+   * admin gets a "+" on the Types head (`onNew`), which also keeps the group drawn with no type yet.
+   */
+  typeSetup?: { defs: readonly PageType[] | null; onNew: (() => void) | null; creating?: boolean } | null;
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = (s: DrawnSection | "starred" | "filters") =>
@@ -325,7 +333,8 @@ export function SidebarSections({
       return next;
     });
 
-  const types = data.types ? typeRows(data.types) : null;
+  const types = data.types ? typeRows(data.types, typeSetup?.defs ?? null) : null;
+  const newType = typeSetup?.onNew ?? null;
   const factories = data.factories ? factoryRows(data.factories) : null;
   const agents = data.participants ? agentRows(data.participants) : null;
   const sources = data.sources ? sourceRows(data.sources, Date.now()) : null;
@@ -336,7 +345,7 @@ export function SidebarSections({
     factories: !!factories && factories.length > 0,
     agents: !!agents && agents.length > 0,
     sources: !!sources && sources.length > 0,
-    types: !!types && types.length > 0,
+    types: !!types && (types.length > 0 || newType !== null),
   };
 
   const body = (s: DrawnSection): ReactNode => {
@@ -614,7 +623,20 @@ export function SidebarSections({
     if (!COLLAPSIBLE.has(s)) continue;
     if (rail) {
       // The folds do not apply: the menu shows every group open.
-      railGroups.push({ key: s, label: SECTION_LABEL[s], rows: railRows(s) });
+      const rows = railRows(s);
+      if (s === "types" && newType) {
+        rows.push({
+          key: "new-type",
+          icon: (
+            <span className="web-sec-icon web-sec-filter">
+              <Plus aria-hidden="true" />
+            </span>
+          ),
+          label: "New type",
+          onOpen: newType,
+        });
+      }
+      railGroups.push({ key: s, label: SECTION_LABEL[s], rows });
       if (s === "types" && filtersRail) railGroups.push(filtersRail);
       if (s === "types" && starredRail) railGroups.push(starredRail);
       continue;
@@ -623,11 +645,23 @@ export function SidebarSections({
     const id = `web-sec-${s}`;
     bands.push(
       <div key={s} className="web-sec">
-        <button type="button" className="web-sec-head" aria-expanded={!closed} aria-controls={id} onClick={() => toggle(s)}>
-          <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
-          {SECTION_LABEL[s]}
-        </button>
-        {!closed && (
+        {s === "types" && newType ? (
+          <div className="web-sec-headrow">
+            <button type="button" className="web-sec-head" aria-expanded={!closed} aria-controls={id} onClick={() => toggle(s)}>
+              <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
+              {SECTION_LABEL[s]}
+            </button>
+            <button type="button" className={`web-sec-add${typeSetup?.creating ? " is-on" : ""}`} aria-label="New type" data-tip="New type" onClick={newType}>
+              <Plus aria-hidden="true" />
+            </button>
+          </div>
+        ) : (
+          <button type="button" className="web-sec-head" aria-expanded={!closed} aria-controls={id} onClick={() => toggle(s)}>
+            <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
+            {SECTION_LABEL[s]}
+          </button>
+        )}
+        {!closed && (s !== "types" || types!.length > 0) && (
           <div id={id} className="web-sec-body">
             {body(s)}
           </div>

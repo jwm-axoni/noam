@@ -2,7 +2,8 @@ import type pg from "pg";
 import { approvalState } from "../approvals/state.js";
 import { pool } from "../db/pool.js";
 import { noteTeams } from "../groups/note-teams.js";
-import { frontmatterEntries, frontmatterTags } from "../knowledge/markdown.js";
+import { frontmatterTags } from "../knowledge/markdown.js";
+import { typeReader } from "../pagetypes/store.js";
 import { isHiddenHead, scanHeads } from "../registry/note-kinds.js";
 import {
   FilterValidationError,
@@ -39,20 +40,18 @@ export interface FilterContext {
   userId: string;
 }
 
-function headTypes(head: string): string[] {
-  if (isHiddenHead(head)) return [];
-  return frontmatterEntries(head).find((e) => e.key === "type")?.values ?? [];
-}
-
 /** The ids among `ids` one rule's value is true of (before `is_not` turns it around). */
 async function matching(ctx: FilterContext, ids: string[], rule: FilterRule, db: Queryable): Promise<Set<string>> {
   const hit = new Set<string>();
   switch (rule.field) {
-    case "type":
-      await scanHeads(ids, "type", (id, head) => {
-        if (headTypes(head).includes(rule.value)) hit.add(id);
+    case "type": {
+      // A page's types as the Types list reads them (what it says, else the type it is filed as).
+      const reader = await typeReader(ctx.vaultId, db);
+      await scanHeads(ids, reader.needles, (id, head) => {
+        if (reader.is(head, rule.value)) hit.add(id);
       }, ctx.vaultId, db);
       break;
+    }
     case "tag": {
       const want = rule.value.replace(/^#+/, "").toLowerCase();
       await scanHeads(ids, "tags", (id, head) => {
@@ -169,8 +168,9 @@ export async function filterOptions(
   // Tags are one tag whatever the case; the first spelling met is the one shown.
   const tags = new Map<string, { tag: string; n: number }>();
   if (ids.length > 0) {
-    await scanHeads(ids, "type", (_id, head) => {
-      for (const t of new Set(headTypes(head))) if (t.trim() !== "") types.set(t, (types.get(t) ?? 0) + 1);
+    const reader = await typeReader(ctx.vaultId, db);
+    await scanHeads(ids, reader.needles, (_id, head) => {
+      for (const t of new Set(reader.typesOf(head) ?? [])) if (t.trim() !== "") types.set(t, (types.get(t) ?? 0) + 1);
     }, ctx.vaultId, db);
     await scanHeads(ids, "tags", (_id, head) => {
       if (isHiddenHead(head)) return;
