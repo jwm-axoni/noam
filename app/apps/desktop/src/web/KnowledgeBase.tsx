@@ -30,10 +30,8 @@ import {
   dayWord,
   draftCount,
   draftText,
-  foldersTo,
   kbErrorText,
   kbPlaceLabel,
-  kbTreeNodes,
   personName,
   publishReadersNote,
   reviewersLine,
@@ -41,7 +39,6 @@ import {
   stepsFor,
   type KbAction,
   type KbSide,
-  type KbTreeNode,
 } from "./kbModel";
 import { WebAssetIndex } from "./blobAssets";
 import { moveError, movedPath } from "./mySettingsModel";
@@ -575,7 +572,7 @@ export function KbChangesDialog({
 
 // ---- The sidebar's KNOWLEDGE BASE section ---------------------------------------------
 
-export function useKnowledgeBases(api: ApiClient, orgId: string | null) {
+export function useKnowledgeBases(api: ApiClient, orgId: string | null, refreshKey = 0) {
   const [rows, setRows] = useState<{ orgId: string; rows: KnowledgeBaseRow[] } | null>(null);
   useEffect(() => {
     if (!orgId) return;
@@ -587,11 +584,16 @@ export function useKnowledgeBases(api: ApiClient, orgId: string | null) {
     return () => {
       cancelled = true;
     };
-  }, [api, orgId]);
+  }, [api, orgId, refreshKey]);
   return rows && rows.orgId === orgId ? rows.rows : null;
 }
 
-export function useKbTree(api: ApiClient, kb: KnowledgeBaseRow | null, refreshKey: string) {
+/** The knowledge base's tree as this person reads it, and whether the read has answered (a failed read answers with no tree). */
+export function useKbTreeState(
+  api: ApiClient,
+  kb: KnowledgeBaseRow | null,
+  refreshKey: string,
+): { tree: KnowledgeBaseTree | null; settled: boolean } {
   const [tree, setTree] = useState<{ key: string; tree: KnowledgeBaseTree | null } | null>(null);
   const key = kb ? `${kb.vaultId}:${kb.folderId}` : "";
   useEffect(() => {
@@ -606,96 +608,7 @@ export function useKbTree(api: ApiClient, kb: KnowledgeBaseRow | null, refreshKe
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, key, refreshKey]);
-  return tree && tree.key === key ? tree.tree : null;
-}
-
-const KB_COLLAPSED_KEY = "noam.web.kb.open";
-
-function readOpenFolders(): Set<string> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KB_COLLAPSED_KEY) ?? "[]");
-    return new Set(Array.isArray(raw) ? raw.filter((x): x is string => typeof x === "string") : []);
-  } catch {
-    return new Set();
-  }
-}
-
-export function KnowledgeBaseSection({
-  tree,
-  activeDocId,
-  onOpen,
-  onNewPage,
-}: {
-  tree: KnowledgeBaseTree;
-  activeDocId: string | null;
-  onOpen: (docId: string) => void;
-  /** "+" next to the heading: a new page in the knowledge base (people who write drafts only). */
-  onNewPage: (() => void) | null;
-}) {
-  const nodes = useMemo(() => kbTreeNodes(tree), [tree]);
-  const [open, setOpen] = useState<Set<string>>(readOpenFolders);
-  // The folders leading to the open page are opened, so it shows.
-  const path = useMemo(() => (activeDocId ? foldersTo(nodes, activeDocId) : []), [nodes, activeDocId]);
-  useEffect(() => {
-    if (path.length === 0) return;
-    setOpen((o) => (path.every((id) => o.has(id)) ? o : new Set([...o, ...path])));
-  }, [path]);
-  const toggle = (id: string) =>
-    setOpen((o) => {
-      const next = new Set(o);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      try {
-        localStorage.setItem(KB_COLLAPSED_KEY, JSON.stringify([...next]));
-      } catch {
-        /* private window: the choice lasts this visit */
-      }
-      return next;
-    });
-  const draw = (list: readonly KbTreeNode[], depth: number) =>
-    list.map((n) =>
-      n.kind === "folder" ? (
-        <div key={n.id} role="none">
-          <button
-            type="button"
-            className="web-kb-tree-row is-folder"
-            style={{ "--kb-depth": depth } as CSSProperties}
-            aria-expanded={open.has(n.id)}
-            onClick={() => toggle(n.id)}
-          >
-            <span className={`web-kb-tree-caret${open.has(n.id) ? " is-open" : ""}`}>{ICON.chevron}</span>
-            <span className="web-kb-tree-label">{n.label}</span>
-          </button>
-          {open.has(n.id) && <div className="web-kb-tree-group">{draw(n.children, depth + 1)}</div>}
-        </div>
-      ) : (
-        <button
-          key={n.id}
-          type="button"
-          className={`web-kb-tree-row is-page${activeDocId === n.id ? " is-active" : ""}`}
-          style={{ "--kb-depth": depth } as CSSProperties}
-          aria-current={activeDocId === n.id ? "page" : undefined}
-          onClick={() => onOpen(n.id)}
-        >
-          <span className="web-kb-tree-label">{n.label}</span>
-        </button>
-      ),
-    );
-  return (
-    <div className="web-sec web-sec-kb">
-      <div className="web-sec-head web-kb-head">
-        <span>Knowledge base</span>
-        {onNewPage && (
-          <button type="button" className="icon-btn web-kb-add" aria-label="New page in the knowledge base" title="New page" onClick={onNewPage}>
-            {ICON.plus}
-          </button>
-        )}
-      </div>
-      <div className="web-sec-body web-kb-tree">
-        {nodes.length === 0 ? <p className="web-kb-empty">No verified pages yet.</p> : draw(nodes, 0)}
-      </div>
-    </div>
-  );
+  return tree && tree.key === key ? { tree: tree.tree, settled: true } : { tree: null, settled: false };
 }
 
 /** Verify and publish from the changes view needs the same revision as the top bar's. */

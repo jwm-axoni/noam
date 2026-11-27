@@ -60,6 +60,10 @@ export interface NoteListItem {
   tags?: string[];
   /** Its page icon from `noam_icon` (an emoji, or a Lucide id + colour), else null. */
   icon?: NoteListIcon | null;
+  /** Its first frontmatter `type` (older servers leave it out): a page with no icon of its own draws its type's. */
+  type?: string | null;
+  /** Client-only: the knowledge base section a row sits in (the knowledge base list groups by it). */
+  section?: string | null;
 }
 
 export type NoteListIcon = { kind: "emoji"; value: string } | { kind: "lucide"; id: string; color: string | null };

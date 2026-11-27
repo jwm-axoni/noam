@@ -143,10 +143,9 @@ describe("scoping", () => {
   const hr = spaces[1];
   const mine = spaces[4];
 
-  it("the company drops Teams; a team or My notes keeps only what it can scope", () => {
-    expect(sectionsFor(spaces[0], DRAWN_SECTIONS)).not.toContain("teams");
+  it("the company draws every section; a team or My notes keeps only what it can scope", () => {
     expect(sectionsFor(spaces[0], DRAWN_SECTIONS)).toContain("factories");
-    expect(sectionsFor(hr, DRAWN_SECTIONS)).toEqual(["inbox", "all_notes", "types", "folders"]);
+    expect(sectionsFor(hr, DRAWN_SECTIONS)).toEqual(["inbox", "all_notes", "types"]);
   });
 
   it("narrows list queries to the space, and keeps a type", () => {
@@ -156,6 +155,9 @@ describe("scoping", () => {
     expect(scopedListQuery(spaces[0], { kind: "team", groupId: "g-hr", name: "HR" })).toEqual({ teamGroupId: "g-hr" });
     expect(listInSpace(hr, { kind: "team", groupId: "g-it", name: "IT" })).toEqual({ kind: "all" });
     expect(listInSpace(hr, null)).toBeNull();
+    // A team has its own knowledge base list; My notes has none.
+    expect(listInSpace(hr, { kind: "kb" })).toEqual({ kind: "kb" });
+    expect(listInSpace(mine, { kind: "kb" })).toEqual({ kind: "all" });
   });
 
   it("opens a team list left over from the old Teams section as that team's space", () => {

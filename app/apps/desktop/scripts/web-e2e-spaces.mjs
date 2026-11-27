@@ -15,7 +15,7 @@
 //      counts, the admin's "Add a shared space…", Settings and Sign out;
 //    - the company sidebar has no Teams section, and every count is a pill;
 //    - picking HR scopes it and opens HR's home: the switcher says "Your team · 4 people",
-//      the sidebar keeps Home, Inbox, All notes, Types and Folders only, each
+//      the sidebar keeps Home, Inbox, Knowledge base, All notes and Types only, each
 //      count is HR's, All notes opens with "HR · N pages", and a new note
 //      lands in HR/;
 //    - the pick survives a reload; picking My notes scopes to it;
@@ -202,19 +202,17 @@ try {
   const items = await page.locator(".web-list .web-list-item").count();
   check("the list holds HR's pages only", items === hrPages, String(items));
   const rows = await page.locator(".web-sec-top > .web-side-nav-row .web-sec-label").allInnerTexts();
-  check("the scoped sidebar keeps Inbox and All notes", JSON.stringify(rows) === JSON.stringify(["Inbox", "All notes"]) || JSON.stringify(rows) === JSON.stringify(["All notes"]), rows.join(" | "));
+  check(
+    "the scoped sidebar keeps Inbox, Knowledge base and All notes",
+    JSON.stringify(rows.filter((r) => r !== "Inbox")) === JSON.stringify(["Knowledge base", "All notes"]),
+    rows.join(" | "),
+  );
   const scopedHeads = await page.locator(".web-sections .web-sec-head").allInnerTexts();
-  check("…and only Types and Folders as groups", scopedHeads.every((h) => /^(types|folders)$/i.test(h.trim())), scopedHeads.join(" | "));
+  check("…and only Types as a group", scopedHeads.every((h) => /^types$/i.test(h.trim())), scopedHeads.join(" | "));
   check("no Settings row in the sidebar", (await page.locator(".web-sidebar").getByText("Settings", { exact: true }).count()) === 0);
   const allCount = await page.locator(".web-sections .web-side-nav-row.is-active .web-sec-count").innerText();
   check("All notes counts HR and is the active, filled pill", Number(allCount) === hrPages, allCount);
-  // Open both groups so the shot shows them.
-  for (const name of ["Types", "Folders"]) {
-    const head = page.locator(".web-sections .web-sec-head", { hasText: name });
-    if ((await head.count()) && (await head.getAttribute("aria-expanded")) === "false") await head.click();
-  }
-  const folderRows = await page.locator(".web-tree .tree-row.is-dir .tree-label").allInnerTexts();
-  check("Folders draws HR's folders, not the vault's", folderRows.length > 0 && !folderRows.includes("Sales"), folderRows.join(" | "));
+  check("no folder tree in the sidebar", (await page.locator(".web-sidebar .web-tree").count()) === 0);
   const typeLabels = await page.locator("#web-sec-types .web-sec-label").allInnerTexts();
   check("Types are HR's types", typeLabels.length > 0, typeLabels.join(" | "));
   await page.locator(".web-list .web-list-item", { hasText: "Expense reimbursement" }).first().click();

@@ -689,6 +689,8 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
         // With `properties=1` the longer frontmatter prefix is already loaded: read from it.
         tags: text === null ? [] : listTags(r.props_head ?? text),
         icon: text === null ? null : noteIcon(r.props_head ?? text),
+        // The page's first `type`, as the Types section counts it: a row with no icon of its own draws its type's.
+        type: text === null ? null : (typesOf(r.props_head ?? text)?.[0] ?? null),
         ...(editable
           ? {
               // The frontmatter can outrun the excerpt's prefix: read a longer one.

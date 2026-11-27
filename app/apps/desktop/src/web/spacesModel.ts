@@ -358,14 +358,13 @@ export function switcherSub(space: Space, vaultName: string): string {
 }
 
 /**
- * Sections each kind of space draws. The company drops Teams (teams now live
- * in the switcher); a team or personal space keeps only what it can scope:
- * Inbox, All notes, Types and Folders. Factories, Agents and Sources belong
- * to the company.
+ * Sections each kind of space draws. The company draws them all; a team or
+ * personal space keeps only what it can scope: Inbox, All notes and Types.
+ * Automations, Agents and Sources belong to the company.
  */
-const SCOPED_SECTIONS: ReadonlySet<DrawnSection> = new Set(["inbox", "all_notes", "types", "folders"]);
+const SCOPED_SECTIONS: ReadonlySet<DrawnSection> = new Set(["inbox", "all_notes", "types"]);
 export function sectionsFor(space: Space, sections: readonly DrawnSection[]): DrawnSection[] {
-  if (space.kind === "company") return sections.filter((s) => s !== "teams");
+  if (space.kind === "company") return [...sections];
   return sections.filter((s) => SCOPED_SECTIONS.has(s));
 }
 
@@ -395,6 +394,8 @@ export function scopedListQuery(
 /** The list a space can show: company-only selections fall back to All notes. */
 export function listInSpace(space: Space, list: ListSelection | null): ListSelection | null {
   if (!list || space.kind === "company") return list;
+  // A team has its own knowledge base; My notes has none.
+  if (list.kind === "kb") return space.kind === "team" ? list : { kind: "all" };
   return list.kind === "type" ? list : { kind: "all" };
 }
 

@@ -7,7 +7,7 @@ import type { WebTreeNode } from "./tree";
 // already has; the menu adds no permission of its own, so a server refusal is
 // shown in plain words and nothing changes.
 
-export type RowAction = "open-tab" | "star" | "rename" | "duplicate" | "move" | "copy-link" | "export" | "delete";
+export type RowAction = "open-tab" | "star" | "rename" | "icon" | "duplicate" | "move" | "copy-link" | "export" | "delete";
 
 export interface RowMenuEntry {
   action: RowAction;
@@ -21,6 +21,7 @@ export function rowMenuEntries(starred: boolean): (RowMenuEntry | "separator")[]
     { action: "open-tab", label: "Open in new tab" },
     { action: "star", label: starred ? "Remove from Starred" : "Add to Starred" },
     { action: "rename", label: "Rename" },
+    { action: "icon", label: "Change icon" },
     { action: "duplicate", label: "Duplicate" },
     { action: "move", label: "Move to…" },
     "separator",

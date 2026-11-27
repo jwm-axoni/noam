@@ -9,6 +9,7 @@ import type {
   TeamRow,
   TeamSpaceRow,
   TypeCount,
+  NoteListIcon,
 } from "./sidebarTypes";
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
@@ -729,6 +730,13 @@ export interface KnowledgeBaseTree {
     access: "live" | "published";
     status: KbStatus;
     publishedAt: string | null;
+    /** The face of the text this reader may see (older servers leave these out). */
+    updatedAt?: string | null;
+    ownerName?: string | null;
+    type?: string | null;
+    icon?: NoteListIcon | null;
+    tags?: string[];
+    excerpt?: string | null;
   }[];
 }
 
@@ -2531,6 +2539,16 @@ export class ApiClient {
     return data;
   }
 
+  /** Give a page its own outline icon and colour; `icon: null` goes back to its type's icon. */
+  async setNoteIcon(id: string, icon: string | null, color: string | null): Promise<{ revision: string; changed: boolean }> {
+    const { data } = await this.request<{ revision: string; changed: boolean }>(
+      "PUT",
+      `/api/notes/${encodeURIComponent(id)}/icon`,
+      { body: { icon, color } },
+    );
+    return data;
+  }
+
   /** Soft-delete a note (keeps its doc_id row; drops it from the registry list). */
   async deleteNote(id: string): Promise<void> {
     await this.request<unknown>("DELETE", `/api/notes/${encodeURIComponent(id)}`);
@@ -2655,6 +2673,16 @@ export class ApiClient {
       `/api/orgs/${encodeURIComponent(orgId)}/knowledge-bases`,
     );
     return data.knowledgeBases;
+  }
+
+  /** Set up the space's knowledge base (owners/admins; idempotent). `groupId` null = the company's. */
+  async setupKnowledgeBase(vaultId: string, groupId: string | null): Promise<{ folderId: string; path: string; created: boolean }> {
+    const { data } = await this.request<{ folderId: string; path: string; created: boolean }>(
+      "POST",
+      `/api/vaults/${encodeURIComponent(vaultId)}/knowledge-base`,
+      { body: groupId ? { groupId } : {} },
+    );
+    return data;
   }
 
   /** A knowledge base's folders and pages as this caller reads them (a reader gets published pages only). */

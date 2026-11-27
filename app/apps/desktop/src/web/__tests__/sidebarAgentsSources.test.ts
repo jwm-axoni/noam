@@ -5,17 +5,8 @@ import type { Participant } from "../../lib/presence/participants";
 const ALL = ["factories_section", "agents_section", "sources_section"];
 
 describe("agents and sources sections", () => {
-  it("sit between Factories and Types, in the mockup's order", () => {
-    expect(visibleSections(null, ALL)).toEqual([
-      "inbox",
-      "all_notes",
-      "teams",
-      "factories",
-      "agents",
-      "sources",
-      "types",
-      "folders",
-    ]);
+  it("sit after Types and Automations, at the foot of the sidebar", () => {
+    expect(visibleSections(null, ALL)).toEqual(["inbox", "all_notes", "types", "factories", "agents", "sources"]);
   });
   it("each follow their own feature, and stay out until features answer", () => {
     expect(visibleSections(null, ["agents_section"])).toContain("agents");

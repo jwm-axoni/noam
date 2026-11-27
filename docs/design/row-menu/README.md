@@ -6,9 +6,10 @@ on a row opens it at the pointer; on a phone a press held for half a second open
 sheet. The row the menu is for stays highlighted while it is open, and the note already open beside the list
 stays where it is.
 
-Eight actions are built: **Open in new tab**, **Add to Starred / Remove from Starred**, **Rename**,
-**Duplicate**, **Move to…**, **Copy link**, **Export…** and **Delete**. Rename, Move to and Delete each open a
-small window; Delete asks first. The menu adds no permission of its own: each action is a route the person's
+Nine actions are built: **Open in new tab**, **Add to Starred / Remove from Starred**, **Rename**,
+**Change icon**, **Duplicate**, **Move to…**, **Copy link**, **Export…** and **Delete**. Rename, Move to and
+Delete each open a small window; Delete asks first. Change icon opens the icon picker (it came with the
+sidebar and icons work, `docs/design/sidebar-v2/`). The menu adds no permission of its own: each action is a route the person's
 session already has, so when the server refuses (a page you can read but not change, a name that is taken) the
 window says why in plain words and nothing changes.
 
@@ -26,6 +27,7 @@ Every action that changes something has an agent tool, so an agent can make the 
 | Menu action | Agent tool |
 |---|---|
 | Rename | `move_note` (a new name in the same folder) |
+| Change icon | `set_page_icon` (an icon name and a colour, or `null` to go back to the type's icon) |
 | Move to… | `move_note` |
 | Duplicate | `duplicate_note` (new with this change). It refuses a page that is itself Private, because an agent's create cannot keep the copy private; that copy is made in the app |
 | Delete | `delete_note` |
@@ -71,11 +73,11 @@ Other built states: [built-rename-1280.png](built-rename-1280.png),
 | Delete, in red, last | Built, behind a confirm ("Delete page" / Cancel) |
 | Icons beside each action | Built, as outline icons |
 | Keyboard | Built: the menu key or Shift+F10 on a focused row opens it; arrows, Home and End walk it; Esc closes and hands focus back to the row |
-| Phone | Extra, not in the mockup: press and hold a row for a bottom sheet with the same actions, named after the page. A short tap still opens the page |
+| Phone | Not in the mockup; the owner approved it as built (2026-11-27): press and hold a row for a bottom sheet with the same actions, named after the page. A short tap still opens the page |
 | Dark mode | Built |
 | Shortcut hints on the right (⌘⇧O, ⌘D, F2…) | Not built. The browser owns most of those keys, and a hint that does nothing would mislead |
 | Send back to Inbox (unsorted) | Deferred to the Inbox work, which is where "unsorted" comes from |
-| Change icon | Deferred to the sidebar and icons work (the icon picker) |
+| Change icon | Built with the sidebar and icons work: it opens the icon picker (`docs/design/sidebar-v2/`) |
 | Show related pages | Deferred to the relationships work |
 | Archive | Not built. The owner dropped Archive from the sidebar, and pages have no archived state |
 

@@ -178,8 +178,9 @@ try {
   check("the button turns on full width", g.width === "full" && (await button.getAttribute("aria-pressed")) === "true", JSON.stringify(g));
   check("…the text uses about 88% of the pane (a margin stays)", Math.abs(g.text - g.pane * 0.88) < 12, JSON.stringify(g));
   check("…the cover still spans the column", g.cover !== null && Math.abs(g.cover - g.pane) < 2, JSON.stringify(g));
-  check("…and the title follows the text's left edge", await page.evaluate(() => {
-    const t = document.querySelector(".web-note-title").getBoundingClientRect().left;
+  check("…and the title line (its icon first) follows the text's left edge", await page.evaluate(() => {
+    // The page's icon leads its name, so the drawn icon is what lines up with the text.
+    const t = (document.querySelector(".web-note-icon svg") ?? document.querySelector(".web-note-title")).getBoundingClientRect().left;
     const l = document.querySelector(".web-note .cm-line");
     return Math.abs(t - (l.getBoundingClientRect().left + parseFloat(getComputedStyle(l).paddingLeft))) < 2;
   }));

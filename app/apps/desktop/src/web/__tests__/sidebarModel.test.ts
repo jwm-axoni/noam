@@ -12,40 +12,42 @@ import {
   parseSelection,
   teamRows,
   toggleCollapsed,
-  typeIcon,
   typeLabel,
   typeRows,
   visibleSections,
 } from "../sidebarModel";
 
 describe("sections", () => {
-  it("follow the person's order, drop what they hid, and keep Inbox", () => {
+  it("draw the picked sidebar's one order, drop what the person hid, and keep Inbox", () => {
     const enabled = ["factories_section"];
-    expect(visibleSections(null, enabled)).toEqual(["inbox", "all_notes", "teams", "factories", "types", "folders"]);
+    expect(visibleSections(null, enabled)).toEqual(["inbox", "all_notes", "types", "factories"]);
+    // A saved order is a snapshot of an older drawing: it is not followed. Hidden sections stay hidden.
     expect(
-      visibleSections({ order: ["types", "inbox", "sources"], hidden: ["inbox", "teams"], pinned: [], updatedAt: "2026-11-25T00:00:00Z" }, enabled),
-    ).toEqual(["types", "inbox", "all_notes", "factories", "folders"]);
+      visibleSections({ order: ["factories", "types", "inbox"], hidden: ["inbox", "types"], pinned: [], updatedAt: "2026-11-25T00:00:00Z" }, enabled),
+    ).toEqual(["inbox", "all_notes", "factories"]);
   });
-  it("draw the mockup's order while the person has never saved one", () => {
-    const serverDefault = { order: ["inbox", "all_notes", "teams", "types", "factories", "folders"], hidden: [], pinned: [], updatedAt: null };
-    expect(visibleSections(serverDefault, ["factories_section"])).toEqual(["inbox", "all_notes", "teams", "factories", "types", "folders"]);
+  it("no longer draw Teams or Folders (teams are spaces; folders left the web sidebar)", () => {
+    const all = visibleSections(null, ["factories_section", "agents_section", "sources_section"]);
+    expect(all).toEqual(["inbox", "all_notes", "types", "factories", "agents", "sources"]);
+    expect(all).not.toContain("teams");
+    expect(all).not.toContain("folders");
   });
   it("leave a feature-gated section out until features say it's on", () => {
     expect(visibleSections(null, null)).not.toContain("factories");
     expect(visibleSections(null, [])).not.toContain("factories");
   });
-  it("start collapsed and remember a click", () => {
-    expect(isCollapsed({}, "types")).toBe(true);
-    const open = toggleCollapsed({}, "types");
-    expect(isCollapsed(open, "types")).toBe(false);
-    expect(isCollapsed(toggleCollapsed(open, "types"), "types")).toBe(true);
+  it("Types starts open, every other group folded, and a click is remembered", () => {
+    expect(isCollapsed({}, "types")).toBe(false);
+    expect(isCollapsed({}, "starred")).toBe(true);
+    expect(isCollapsed({}, "factories")).toBe(true);
+    const closed = toggleCollapsed({}, "types");
+    expect(isCollapsed(closed, "types")).toBe(true);
+    expect(isCollapsed(toggleCollapsed(closed, "types"), "types")).toBe(false);
+    expect(isCollapsed(toggleCollapsed({}, "starred"), "starred")).toBe(false);
   });
 });
 
 describe("rows", () => {
-  it("give singular and plural type values the same icon", () => {
-    expect(["policy", "policies", "Meetings", "people", "adr", "box"].map(typeIcon)).toEqual(["policy", "policy", "meeting", "person", "decision", "doc"]);
-  });
   it("name a type as its plural list, with a steady icon and colour", () => {
     expect(["policy", "Project", "meeting", "person", "people", "box", "Decisions", ""].map(typeLabel)).toEqual([
       "Policies",
@@ -63,8 +65,9 @@ describe("rows", () => {
       { value: "decision", count: 0 },
     ]);
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ label: "Policies", icon: "policy", count: 37 });
-    expect(typeRows([{ value: "policy", count: 1 }])[0].color).toBe(rows[0].color);
+    expect(rows[0]).toMatchObject({ label: "Policies", icon: { id: "shield-check", color: "blue" }, count: 37 });
+    // The People row is a group of faces; one person's page is a single face.
+    expect(typeRows([{ value: "person", count: 2 }])[0].icon).toEqual({ id: "users", color: "teal" });
   });
   it("put my teams first and give each an initial", () => {
     const rows = teamRows([
@@ -94,6 +97,9 @@ describe("the list", () => {
     expect(parseSelection({ kind: "type", value: "policy" })).toEqual(t);
     expect(parseSelection({ kind: "type" })).toBeNull();
     expect(parseSelection("all")).toBeNull();
+    // The knowledge base list: one per space, named in full (never "KB").
+    expect([listTitle({ kind: "kb" }), listKey({ kind: "kb" })]).toEqual(["Knowledge base", "kb"]);
+    expect(parseSelection({ kind: "kb" })).toEqual({ kind: "kb" });
   });
   it("shows one pill per row, review before approval", () => {
     const base = { docId: "d", relPath: "HR/Travel.md", excerpt: null, team: null, updatedAt: null, ownerName: null };

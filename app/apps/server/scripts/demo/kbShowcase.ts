@@ -188,3 +188,108 @@ export async function seedKnowledgeBase(input: KbShowcaseInput): Promise<Map<str
   }
   return ids;
 }
+
+// ---- The company knowledge base (front page mockup `docs/design/sidebar-v2/`) ----
+
+export const COMPANY_KB_FOLDER = "Knowledge base";
+
+interface CompanyPage {
+  section: string;
+  name: string;
+  type: "policy" | "guide";
+  icon: string;
+  tags: string[];
+  /** Verified this many days ago. */
+  daysAgo: number;
+  body: string;
+}
+
+const page = (section: string, name: string, type: "policy" | "guide", icon: string, tags: string[], daysAgo: number, body: string): CompanyPage => ({
+  section,
+  name,
+  type,
+  icon,
+  tags,
+  daysAgo,
+  body,
+});
+
+/**
+ * Three sections (the knowledge base's sub-folders), 24 pages, every one
+ * verified: HR 10, Finance 8, IT & Security 6. The names are not the mockup's
+ * ("Remote work", "Parental leave"…) because the demo already has pages called
+ * that elsewhere, and two pages of one name would make every [[link]] to them
+ * ambiguous.
+ */
+const COMPANY_PAGES: CompanyPage[] = [
+  page("HR", "Working from home", "policy", "laptop", ["hr", "remote", "equipment"], 2 / 24, "## The short version\n\nWork from home up to three days a week. Agree your days with your manager and keep your calendar current.\n\n## Equipment\n\nThe company pays for a monitor, a keyboard and a chair, once, up to $600.\n"),
+  page("HR", "Taking parental leave", "policy", "baby", ["hr", "benefits"], 5, "## How much\n\nSixteen weeks at full pay for every new parent, taken within the first year.\n\n## How to ask\n\nTell your manager and People at least eight weeks ahead, so cover can be planned.\n"),
+  page("HR", "Core working hours", "policy", "clock", ["hr"], 9, "## When we overlap\n\nEveryone is reachable from 10:00 to 15:00 in their own time zone. Outside that, plan your own day.\n"),
+  page("HR", "Code of conduct", "policy", "handshake", ["hr"], 16, "## What we expect\n\nTreat people with respect, say when something is wrong, and never retaliate against someone who did.\n\n## Raising a concern\n\nTalk to your manager, to People, or use the anonymous form.\n"),
+  page("HR", "Public holidays", "guide", "calendar-clock", ["hr", "time-off"], 22, "## Which days\n\nYou take the public holidays of the country you work in. The list for each office is in the People calendar.\n"),
+  page("HR", "Sick days", "policy", "file-text", ["hr", "time-off"], 31, "## If you are ill\n\nTell your manager before your first meeting. A doctor's note is needed after five working days.\n"),
+  page("HR", "Referral bonus", "policy", "users", ["hr", "hiring"], 38, "## How it works\n\nRefer someone we hire and you get $2,000 after their third month.\n"),
+  page("HR", "Performance reviews", "guide", "star", ["hr"], 45, "## Twice a year\n\nReviews run in May and November: a self review, peer notes, then a conversation with your manager.\n"),
+  page("HR", "Learning budget", "policy", "book-open", ["hr", "benefits"], 60, "## What you get\n\n$1,500 a year for courses, books and conferences that help you in your job.\n"),
+  page("HR", "Leaving the company", "guide", "briefcase", ["hr"], 75, "## Notice\n\nGive the notice in your contract in writing. People sends a checklist for handing over work and equipment.\n"),
+
+  page("Finance", "Filing an expense claim", "guide", "receipt-text", ["finance", "expenses"], 4, "## How to file\n\nPhotograph the receipt, pick the cost center and send the claim within 30 days.\n\n## When you get paid\n\nApproved claims are paid with the next payroll.\n"),
+  page("Finance", "Booking travel", "policy", "plane", ["finance", "travel"], 7, "## Before you book\n\nGet your manager's OK for any trip over $1,000. Book economy for flights under six hours.\n"),
+  page("Finance", "Buying software and services", "policy", "briefcase", ["finance", "purchasing"], 12, "## Who can buy\n\nAnything under $500 a month is the budget owner's call. Above that, open a purchase request first.\n"),
+  page("Finance", "Signing authority", "policy", "scale", ["finance", "legal"], 19, "## Who signs what\n\nContracts under $25k: a director. Up to $250k: a VP. Anything above goes to the CFO.\n"),
+  page("Finance", "Company cards", "policy", "tag", ["finance", "expenses"], 28, "## Using a company card\n\nCards are for business costs only. Attach a receipt to every charge within a week.\n"),
+  page("Finance", "Invoices and payment terms", "guide", "file-text", ["finance"], 36, "## Our terms\n\nWe pay suppliers 30 days after a correct invoice arrives. Customers get the same unless their contract says otherwise.\n"),
+  page("Finance", "Budget owners", "guide", "circle-user", ["finance"], 52, "## Who owns which budget\n\nEach team lead owns their team's budget. Finance sends a spend report on the first working day of the month.\n"),
+  page("Finance", "Month-end close calendar", "guide", "calendar-clock", ["finance"], 68, "## The dates\n\nExpenses in by the 2nd working day, accruals by the 4th, books closed on the 6th.\n"),
+
+  page("IT & Security", "AI tools you can use", "policy", "bot", ["it", "ai"], 4.2, "## Approved tools\n\nUse the assistants on the approved list. Never paste customer data or source code into a tool that is not on it.\n"),
+  page("IT & Security", "How long we keep data", "policy", "database", ["it", "privacy"], 11, "## The rules\n\nCustomer data is kept for the life of the contract plus 90 days. Logs are kept for 13 months.\n"),
+  page("IT & Security", "Setting up your laptop", "guide", "laptop", ["it", "onboarding"], 15, "## First hour\n\nSign in with your work account, let the updates finish, then turn on disk encryption and the screen lock.\n"),
+  page("IT & Security", "Passwords and sign-in", "policy", "lock", ["it", "security"], 24, "## What we ask\n\nUse the password manager for everything and turn on two-step sign-in wherever it is offered.\n"),
+  page("IT & Security", "Reporting a security incident", "guide", "megaphone", ["it", "security"], 33, "## Say it early\n\nIf something looks wrong, post in the security channel straight away. Nobody is blamed for a false alarm.\n"),
+  page("IT & Security", "Lost or stolen devices", "guide", "plug", ["it", "security"], 47, "## What to do\n\nTell IT within the hour so the device can be locked and wiped. Then file a report with local police.\n"),
+];
+
+/** The company's own knowledge base at the root, with a front page worth looking at. */
+export async function seedCompanyKnowledgeBase(input: Omit<KbShowcaseInput, "salesGroupId">): Promise<Map<string, string>> {
+  const { orgId, vaultId, ownerId, who, ensureFolder, writeBody } = input;
+  const now = Date.now();
+  const kbFolderId = await ensureFolder(COMPANY_KB_FOLDER);
+  await pool.query(
+    `INSERT INTO knowledge_bases (folder_id, org_id, vault_id, group_id, created_by)
+     VALUES ($1, $2, $3, NULL, $4) ON CONFLICT DO NOTHING`,
+    [kbFolderId, orgId, vaultId, ownerId],
+  );
+  const ids = new Map<string, string>();
+  for (const [i, p] of COMPANY_PAGES.entries()) {
+    const relPath = `${COMPANY_KB_FOLDER}/${p.section}/${p.name}.md`;
+    const taken = await pool.query("SELECT 1 FROM notes WHERE vault_id = $1 AND lower(rel_path) = lower($2) AND deleted_at IS NULL", [
+      vaultId,
+      relPath,
+    ]);
+    if (taken.rowCount) continue;
+    const folderId = await ensureFolder(`${COMPANY_KB_FOLDER}/${p.section}`);
+    const docId = randomUUID();
+    const author = who(1 + (i % 6));
+    const verifiedAt = new Date(now - p.daysAgo * DAY);
+    const content = [
+      "---",
+      `type: ${p.type}`,
+      `tags: [${p.tags.join(", ")}]`,
+      "noam_presentation_version: 1",
+      `noam_icon: lucide:${p.icon}`,
+      "---",
+      p.body,
+    ].join("\n");
+    await pool.query(
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_at, last_edited_at, last_edited_by)
+       VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8, $6)`,
+      [docId, vaultId, folderId, p.name, relPath, author, new Date(verifiedAt.getTime() - 6 * DAY), verifiedAt],
+    );
+    await writeBody(docId, content);
+    const { id } = await recordApproval({ docId, vaultId, content, approvedBy: who(1 + (i % 2)) });
+    await pool.query("UPDATE note_approvals SET approved_at = $2 WHERE id = $1", [id, verifiedAt]);
+    ids.set(relPath, docId);
+  }
+  return ids;
+}

@@ -31,7 +31,7 @@ const TREE: WebTreeNode[] = [
 describe("rowMenuEntries", () => {
   it("lists the actions in the mockup's order, Delete last and marked", () => {
     const rows = rowMenuEntries(false).filter((e) => e !== "separator") as { action: string; label: string; danger?: boolean }[];
-    expect(rows.map((r) => r.action)).toEqual(["open-tab", "star", "rename", "duplicate", "move", "copy-link", "export", "delete"]);
+    expect(rows.map((r) => r.action)).toEqual(["open-tab", "star", "rename", "icon", "duplicate", "move", "copy-link", "export", "delete"]);
     expect(rows[rows.length - 1]).toMatchObject({ label: "Delete", danger: true });
     expect(rows.filter((r) => r.danger)).toHaveLength(1);
   });

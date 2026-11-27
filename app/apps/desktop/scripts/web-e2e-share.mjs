@@ -9,7 +9,7 @@
 //    starred notes. Skip the seed with WEB_E2E_SKIP_SEED=1 on a db that has it.
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium as the demo owner:
-//    - the sidebar's Starred section lists the three starred notes, open;
+//    - the sidebar's Starred section starts folded and lists the three starred notes once opened;
 //    - on Remote work the star is on; the bar shows avatars and the summary
 //      label; the popover's People tab shows the managed notice, the HR-only
 //      field, the count and the rows (group, department, owner, vault owner,
@@ -163,8 +163,14 @@ try {
   // ── The managed note ──────────────────────────────────────────────────────
   await page.goto(noteUrl(remote), { waitUntil: "load" });
   await page.locator(".web-crumb").getByText("Remote work").waitFor({ timeout: 20000 });
+  // Starred starts folded (the picked sidebar): its head is there, its rows one click away.
+  const starredHead = page.locator(".web-sec-head", { hasText: "Starred" });
+  await starredHead.waitFor({ timeout: 15000 });
+  check("Starred starts folded", (await starredHead.getAttribute("aria-expanded")) !== "true");
+  await starredHead.click();
+  await page.locator("#web-sec-starred .web-sec-label").first().waitFor({ timeout: 10000 });
   const starredRows = await page.locator("#web-sec-starred .web-sec-label").allInnerTexts();
-  check("Starred lists the three starred notes, open", JSON.stringify(starredRows) === JSON.stringify(["Remote work", "Q1 pricing guide", "Get a laptop"]), starredRows.join(" | "));
+  check("Starred lists the three starred notes", JSON.stringify(starredRows) === JSON.stringify(["Remote work", "Q1 pricing guide", "Get a laptop"]), starredRows.join(" | "));
   const star = page.locator(".web-topbar .web-star");
   check("the star after the path is on", (await star.getAttribute("aria-pressed")) === "true");
   const share = page.locator(".web-share-btn");
@@ -297,7 +303,8 @@ try {
     [vault.id, owner.id],
   );
   await page.goto(noteUrl(mine.id), { waitUntil: "load" });
-  await page.waitForFunction(() => document.querySelector(".web-share-btn span")?.textContent !== "Share", null, { timeout: 20000 });
+  // The button is there, and its access read has landed (a missing button is not an answer).
+  await page.waitForFunction(() => { const t = document.querySelector(".web-share-btn span")?.textContent; return !!t && t !== "Share"; }, null, { timeout: 20000 });
   const mineLabel = (await share.innerText()).trim();
   check("a My notes note is not shared with the vault", mineLabel === "Only you", mineLabel);
   await share.click();

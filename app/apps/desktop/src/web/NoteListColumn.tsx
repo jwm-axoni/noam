@@ -1,29 +1,34 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import type { NoteListItem } from "../lib/sidebarTypes";
-import { itemColorValue } from "../lib/appearance";
 import { agoFromIso } from "../components/versionFormat";
-import { DynamicIcon, iconNames, type IconName } from "lucide-react/dynamic";
+import { Tag, Users } from "lucide-react";
 import { ICON } from "./WebChrome";
+import { shownIcon } from "./iconModel";
+import { sortKbRows } from "./kbHomeModel";
+import { PageIcon } from "./PageIcon";
 import { scopedListQuery, type Space } from "./spacesModel";
-import { itemPill, itemTitle, listKey, listQuery, listTitle, type ListSelection } from "./sidebarModel";
+import { colorSlot, itemTitle, listKey, listQuery, listTitle, type ListSelection } from "./sidebarModel";
 import { commonFolder, newPageProps } from "./viewsModel";
 import { LONG_PRESS_MS, LONG_PRESS_SLOP_PX } from "./rowMenuModel";
 import {
-  DEFAULT_LIST_VIEW,
+  arrangedBy,
+  defaultListView,
   filterRows,
-  GROUP_OPTIONS,
+  groupOptions,
   groupRows,
   listViewKey,
+  longTitle,
   newPageFolder,
   rowsFolderIn,
   pagesLine,
   parseListView,
   menuStep,
   ROW_FIELDS,
+  rowChips,
+  rowPill,
   serverSort,
   SORT_OPTIONS,
-  sortShort,
   type ListViewPrefs,
 } from "./listViewModel";
 
@@ -53,32 +58,26 @@ const SORT_ICON = (
   </svg>
 );
 
-function readView(key: string): ListViewPrefs {
+function readView(key: string, listKind: string): ListViewPrefs {
   try {
-    return parseListView(JSON.parse(localStorage.getItem(key) ?? "null"));
+    return parseListView(JSON.parse(localStorage.getItem(key) ?? "null"), listKind);
   } catch {
-    return DEFAULT_LIST_VIEW;
+    return defaultListView(listKind);
   }
 }
 
-const KNOWN_ICONS = new Set<string>(iconNames);
-const PLAIN_ICON = () => ICON.file;
+/** The knowledge base list's rows, read by the page that owns the knowledge base (not by this column). */
+export type ListSource =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; items: NoteListItem[] };
 
 /**
- * A page's own outline icon in its colour, else the plain page outline (also
- * for an icon name this build does not know, and while an icon loads). Never
- * an emoji.
+ * A page's own outline icon in its colour, else its type's (a policy's shield,
+ * a meeting's calendar), else the plain page outline. Never an emoji.
  */
 function RowIcon({ item }: { item: NoteListItem }) {
-  const icon = item.icon;
-  if (icon?.kind === "lucide" && KNOWN_ICONS.has(icon.id)) {
-    return (
-      <span className="web-list-icon" style={{ color: itemColorValue(icon.color ?? undefined) }}>
-        <DynamicIcon name={icon.id as IconName} fallback={PLAIN_ICON} aria-hidden="true" />
-      </span>
-    );
-  }
-  return <span className="web-list-icon is-plain">{ICON.file}</span>;
+  return <PageIcon className="web-list-icon" icon={shownIcon(item.icon, item.type)} />;
 }
 
 export function NoteListColumn({
@@ -97,7 +96,22 @@ export function NoteListColumn({
   newPageBusy = false,
   onRowMenu,
   menuDocId = null,
+  source = null,
+  canAddPage = true,
+  icons,
+  jump = null,
+  onJumped,
 }: {
+  /** Icons picked this visit, by page: drawn at once, before the list is read again. */
+  icons?: Record<string, NoteListItem["icon"]>;
+  /** Scroll to this group once (a section's "See all"); `n` changes on every ask. */
+  jump?: { groupKey: string; n: number } | null;
+  /** The jump was made; the owner forgets it. */
+  onJumped?: () => void;
+  /** Rows handed in instead of read here: the knowledge base list (its pages come from the knowledge base). */
+  source?: ListSource | null;
+  /** False where this person may not make a page (a knowledge base they only read): no "+". */
+  canAddPage?: boolean;
   api: ApiClient;
   vaultId: string;
   list: ListSelection;
@@ -122,18 +136,18 @@ export function NoteListColumn({
   /** The row whose menu is open, so it stays marked while the pointer is in the menu. */
   menuDocId?: string | null;
 }) {
-  const [state, setState] = useState<ListState>({ status: "loading" });
+  const [fetched, setState] = useState<ListState>({ status: "loading" });
   const seq = useRef(0);
   // Inside a team or My notes the list is narrowed to that space.
   const scoped = !!space && space.kind !== "company";
   const lk = listKey(list);
   // "All notes" in the company and in a team are different lists: each keeps its own view.
   const viewKey = listViewKey(vaultId, scoped ? `${space!.key}/${lk}` : lk);
-  const [view, setViewState] = useState<ListViewPrefs>(() => readView(viewKey));
+  const [view, setViewState] = useState<ListViewPrefs>(() => readView(viewKey, list.kind));
   const [viewFor, setViewFor] = useState(viewKey);
   if (viewFor !== viewKey) {
     setViewFor(viewKey);
-    setViewState(readView(viewKey));
+    setViewState(readView(viewKey, list.kind));
   }
   const setView = (next: ListViewPrefs) => {
     setViewState(next);
@@ -202,8 +216,10 @@ export function NoteListColumn({
   const pageSize = grouped ? GROUPED_PAGE : PLAIN_PAGE;
   const query = JSON.stringify({ ...(space ? scopedListQuery(space, list) : listQuery(list)), sort: serverSort(view.sort) });
 
+  const handed = source !== null;
   const lastQuery = useRef<string | null>(null);
   useEffect(() => {
+    if (handed) return;
     const mine = ++seq.current;
     // A new list shows "Loading…"; the same list re-read after an edit keeps its rows until the answer lands.
     if (lastQuery.current !== query) setState({ status: "loading" });
@@ -214,7 +230,14 @@ export function NoteListColumn({
         mine === seq.current &&
         setState({ status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these pages." }),
     );
-  }, [api, vaultId, query, refreshKey, pageSize, openSignal]);
+  }, [api, vaultId, query, refreshKey, pageSize, openSignal, handed]);
+  // Handed rows are all here already: they are sorted in the browser and never paged.
+  const handedState: ListState | null = !source
+    ? null
+    : source.status === "ready"
+      ? { status: "ready", items: sortKbRows(source.items, view.sort), total: source.items.length, nextCursor: null, more: false }
+      : source;
+  const state = handedState ?? fetched;
 
   const loadMore = useCallback(() => {
     if (state.status !== "ready" || !state.nextCursor || state.more) return;
@@ -240,7 +263,7 @@ export function NoteListColumn({
       ? null
       : newPageFolder(list.kind, rowsFolderIn(items.length > 0 ? commonFolder(items) : null, scoped ? space!.roots : null), newPageHome);
   const newPage =
-    onNewPage && newPageIn !== null
+    onNewPage && canAddPage && newPageIn !== null
       ? () => onNewPage(newPageIn, newPageProps({ type: list.kind === "type" ? list.value : null }))
       : null;
 
@@ -253,13 +276,32 @@ export function NoteListColumn({
   };
   useEffect(() => endPress, []);
 
-  const row = (item: NoteListItem, key: string) => {
-    const pill = view.show.status ? itemPill(item) : null;
-    // The team's chip, then the page's tags (a tag that repeats the team's name is said once).
-    const team = item.team ?? "";
-    const tags = view.show.tags
-      ? [...(team ? [team] : []), ...(item.tags ?? []).filter((t) => t.toLowerCase() !== team.toLowerCase())]
-      : [];
+  // A section's "See all": the list is cut by section (whatever it was), that section is unfolded
+  // and brought to the top once its heading is drawn.
+  const jumped = useRef(0);
+  const jumpN = jump?.n ?? 0;
+  const jumpKey = jump?.groupKey ?? null;
+  const colRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    if (!jumpKey || jumpN === jumped.current || state.status !== "ready") return;
+    if (view.group !== "section") {
+      setView({ ...view, group: "section" });
+      return; // the next render has the headings
+    }
+    jumped.current = jumpN;
+    setFolded((f) => (f[jumpKey] ? { ...f, [jumpKey]: false } : f));
+    const head = [...(colRef.current?.querySelectorAll<HTMLElement>("[data-group]") ?? [])].find((el) => el.dataset.group === jumpKey);
+    head?.scrollIntoView({ block: "start" });
+    // Done once: a list that comes back later (after the front page, the inbox) must not jump again.
+    onJumped?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jumpN, jumpKey, state.status, view.group]);
+
+  const row = (raw: NoteListItem, key: string) => {
+    const item = icons && icons[raw.docId] !== undefined ? { ...raw, icon: icons[raw.docId] } : raw;
+    const pill = view.show.status ? rowPill(item) : null;
+    // The team's chip, then the page's tags, on ONE line: what does not fit the count folds into "+N".
+    const chips = view.show.tags ? rowChips(item.team, item.tags) : { shown: [], more: 0, rest: "" };
     const selected = item.docId === selectedDocId;
     // Date groups are by last update, so their rows say when that was.
     const when = view.sort === "created" && view.group !== "date" ? item.createdAt : item.updatedAt;
@@ -331,15 +373,22 @@ export function NoteListColumn({
             )}
           </span>
           {view.show.preview && item.excerpt && <span className="web-list-excerpt">{item.excerpt}</span>}
-          {(pill || tags.length > 0 || meta) && (
+          {(pill || chips.shown.length > 0 || meta) && (
             <span className="web-list-foot">
               <span className="web-list-tags">
                 {pill && <span className={`web-list-pill is-${pill.tone}`}>{pill.text}</span>}
-                {tags.map((t) => (
-                  <span key={t} className="web-list-tag">
-                    {t}
+                {chips.shown.map((c) => (
+                  <span key={`${c.kind}:${c.text}`} className={`web-list-tag t${colorSlot(c.text)}${c.short ? " is-short" : ""}`}>
+                    {c.kind === "team" ? <Users aria-hidden="true" /> : <Tag aria-hidden="true" />}
+                    <span>{c.text}</span>
                   </span>
                 ))}
+                {chips.more > 0 && (
+                  <span className="web-list-tag is-more" title={chips.rest}>
+                    +{chips.more}
+                    <span className="web-sr-only"> more: {chips.rest}</span>
+                  </span>
+                )}
               </span>
               {meta && <span className="web-list-when">{meta}</span>}
             </span>
@@ -375,7 +424,7 @@ export function NoteListColumn({
           if (g.label === null) return g.items.map((it) => row(it, it.docId));
           const closed = !!folded[g.key];
           return (
-            <li key={`g:${g.key}`} className="web-list-group">
+            <li key={`g:${g.key}`} className="web-list-group" data-group={g.key}>
               <button
                 type="button"
                 className="web-list-group-head"
@@ -406,8 +455,8 @@ export function NoteListColumn({
   const count = state.status === "ready" ? pagesLine(state.items.length, state.total) : "";
 
   return (
-    <section className="web-list-col" aria-label={title}>
-      <header className="web-list-head">
+    <section className="web-list-col" aria-label={title} ref={colRef}>
+      <header className={`web-list-head${longTitle(title) ? " is-long" : ""}`}>
         {onOpenSidebar && (
           <button type="button" className="web-icon-btn web-list-menu" aria-label="Open sidebar" onClick={onOpenSidebar}>
             {ICON.menu}
@@ -439,12 +488,13 @@ export function NoteListColumn({
             type="button"
             className="web-list-sortbtn"
             aria-label={`Sorted by ${SORT_OPTIONS.find((o) => o.value === view.sort)?.label ?? ""}. Change view`}
+            title={`Arranged by ${arrangedBy(view)}`}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
             onClick={() => toggleMenu(sortBtnRef.current)}
           >
             {SORT_ICON}
-            <span>{sortShort(view.sort)}</span>
+            <span>{arrangedBy(view)}</span>
           </button>
           <button
             type="button"
@@ -469,7 +519,7 @@ export function NoteListColumn({
           >
             {VIEW_ICON}
           </button>
-          {onNewPage && (
+          {onNewPage && canAddPage && (
             <button
               type="button"
               className="web-icon-btn"
@@ -507,7 +557,7 @@ export function NoteListColumn({
         <div ref={menuRef} className="web-list-viewmenu" role="menu" aria-label="View" onKeyDown={onMenuKey}>
           <div role="group" aria-label="Group by">
           <p className="web-list-viewmenu-h" aria-hidden="true">Group by</p>
-          {GROUP_OPTIONS.map((o) => (
+          {groupOptions(list.kind).map((o) => (
             <button
               key={o.value}
               type="button"
