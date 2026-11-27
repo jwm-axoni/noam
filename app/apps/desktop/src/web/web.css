@@ -13007,6 +13007,10 @@ div.web-helper-loadnote > .web-btn {
   border-color: var(--accent);
   background: var(--accent-soft);
 }
+/* The page's own icon keeps its colour in the picker. The dark shade comes from the shared tint rule. */
+.web-iconpick-icon.web-icon-tint {
+  color: var(--icon-light, var(--text-secondary));
+}
 .web-iconpick-icon:focus-visible,
 .web-iconpick-color:focus-visible {
   outline: 2px solid var(--accent);

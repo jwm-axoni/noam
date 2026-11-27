@@ -3,7 +3,7 @@ import type { NoteListIcon } from "../lib/sidebarTypes";
 // Page and type icons (picked "Outline icons with a color you pick", mockups +
 // parity list in docs/design/sidebar-v2/): one outline icon in one colour,
 // never an emoji or a picture. A page shows its own icon when it has one, else
-// its type's; the picker offers a short set first and the whole icon library
+// its type's; the picker lists its icons by subject, with the whole icon library
 // behind "Find an icon". Pure: the drawing is PageIcon.tsx.
 
 /** The picker's colours, in the order it draws them. Ids are the item colours the desktop already writes. */
@@ -206,7 +206,7 @@ export const FIND_ICONS_MAX = 96;
 
 /**
  * A search in the picker: every icon whose name holds every typed word, the listed ones first (in
- * the order the picker lists them), then the rest of the library, capped. No search: the short set.
+ * the order the picker lists them), then the rest of the library, capped. No search: the first 24 (the picker draws its own groups then).
  */
 export function findIcons(query: string, all: readonly string[]): string[] {
   const words = query.toLowerCase().split(/[\s-]+/).filter(Boolean);

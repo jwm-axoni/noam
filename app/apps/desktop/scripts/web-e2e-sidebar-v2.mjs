@@ -364,6 +364,19 @@ try {
   await page.keyboard.press("Escape");
   await picker(page).waitFor({ state: "detached", timeout: 5000 });
   check("Esc closes the picker", true);
+  // Opened again, the picker marks the page's icon in the page's colour.
+  await titleIcon.click();
+  await picker(page).waitFor({ timeout: 5000 });
+  const marked = await picker(page).evaluate((el) => {
+    const on = el.querySelector(".web-iconpick-icon.is-on");
+    const off = el.querySelector(".web-iconpick-icon:not(.is-on)");
+    const list = el.querySelector(".web-iconpick-scroll").getBoundingClientRect();
+    const box = on?.getBoundingClientRect();
+    return { on: on && getComputedStyle(on).color, off: getComputedStyle(off).color, dot: getComputedStyle(el.querySelector(".web-iconpick-color.is-on")).color, seen: !!box && box.top >= list.top - 1 && box.bottom <= list.bottom + 1 };
+  });
+  check("…and the page's icon marked in that colour, inside the list's view", marked.on === marked.dot && marked.on !== marked.off && marked.seen, JSON.stringify(marked));
+  await page.keyboard.press("Escape");
+  await picker(page).waitFor({ state: "detached", timeout: 5000 });
 
   // From a row's menu, for a page that is not open.
   await item(page, "Mobile app beta").click({ button: "right" });

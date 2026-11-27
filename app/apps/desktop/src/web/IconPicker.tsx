@@ -69,7 +69,11 @@ export function IconPicker({
   // element cannot be focused.
   const placed = pos !== null;
   useEffect(() => {
-    if (placed) findRef.current?.focus();
+    if (!placed) return;
+    findRef.current?.focus();
+    // The page's icon may sit in a lower group: bring it into the list's view, so the picker never
+    // opens with nothing marked.
+    ref.current?.querySelector(".web-iconpick-icon.is-on")?.scrollIntoView({ block: "nearest" });
   }, [placed]);
 
   const searching = query.trim() !== "";

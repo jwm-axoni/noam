@@ -12,8 +12,8 @@ Three drawings the owner approved together (2026-11-27), built as one change:
   (option A's list).
 - **Outline icons** ("outline icons with a color you pick"): every page shows one clean outline icon in one
   color. A page starts with its type's icon and color (all Policies blue, Meetings amber, Projects purple).
-  "Change icon" in the row menu, or a click on the icon beside the page's name, opens a picker: 24 icons,
-  "Find an icon…" over the whole library, seven colors. No emojis, no photos.
+  "Change icon" in the row menu, or a click on the icon beside the page's name, opens a picker: the
+  drawing's 24 icons first and about 120 more by subject, "Find an icon…" over the whole library, seven colors. No emojis, no photos.
 
 Two smaller asks came with it and are in this change: list rows keep their tags on **one line** (two soft
 tinted chips, the rest behind "+N"), and the preview is two lines at most.
@@ -41,7 +41,7 @@ base or moved (Move to…); an agent moves it with `move_note`.
 Every on-screen decision is in pure, tested models: `sidebarModel.ts`, `spacesModel.ts`, `kbHomeModel.ts`,
 `iconModel.ts`, `pageFaceModel.ts`, `listViewModel.ts` (under `app/apps/desktop/src/web/`). Server proof:
 `app/apps/server/tests/note-icon.test.ts`, `knowledge-base.test.ts`, `sidebar-lists.test.ts`. Browser proof:
-`app/apps/desktop/scripts/web-e2e-sidebar-v2.mjs` (demo seed, 81 checks at 1280 and 390 px).
+`app/apps/desktop/scripts/web-e2e-sidebar-v2.mjs` (demo seed, 82 checks at 1280 and 390 px).
 
 ## Mockups
 
