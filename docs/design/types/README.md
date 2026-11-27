@@ -63,7 +63,8 @@ Built screenshots are from the real built web app (`pnpm run build:web`, served 
 seed, signed in as the demo owner. Every one passed the shared layout check. The demo sets up one type,
 Meeting, with the drawing's four properties, and three pages that say no type: two with a date and
 participants, one with only a date. So the built window's dashed lines read "2 pages" and "1 page" where
-the drawing has 38 and 3.
+the drawing has 38 and 3. (The Inbox's demo data has since added a new page with only a date, so today's
+demo reads "2 pages" on both lines.)
 
 | Screen | Side by side |
 |---|---|
@@ -92,8 +93,8 @@ and [on a phone](built-view-menu-390.png), [New type](built-new-window-1440.png)
 **Different from the drawing**
 
 - **The second dashed line.** The drawing says a page with one of the properties "stays in the Inbox with
-  'Looks like a Meeting'". The Inbox's sorting is not built yet, so the line says "Has only some of them →
-  not filed, stays as it is". It changes when the Inbox ships.
+  'Looks like a Meeting'". The Inbox only holds a person's own new pages (see `docs/design/inbox/`), so the
+  line says "Has only some of them → not filed; new ones wait in the Inbox".
 - **The gear on the Types head is not built.** An existing type is opened from its own list: View, then
   "Edit type…". That keeps the sidebar head to one button and matches how a filter is edited.
 - **The rows can be edited**, which the drawing does not show: the name is a field, "what it holds" is a

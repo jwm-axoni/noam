@@ -59,7 +59,9 @@ import { aiGovernance, hiddenStaleDocs } from "../governance/ai.js";
 import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
 import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./doc-writer.js";
-import { SetPropertyError } from "../knowledge/frontmatter-set.js";
+import { FileTypeError, fileTypeValue } from "../inbox/suggest.js";
+import { planSetProperty, SetPropertyError } from "../knowledge/frontmatter-set.js";
+import { listTypeDefs } from "../pagetypes/store.js";
 import { PageIconError, parsePageIcon, planSetPageIcon, type PageIconInput } from "../knowledge/page-icon.js";
 import {
   EgressBlockedError,
@@ -1478,6 +1480,51 @@ export async function setPageIcon(ctx: McpContext, docId: string, icon: unknown,
   }
   if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
   return { docId, icon: input.icon, color: input.color, changed, revision: result.revision };
+}
+
+/**
+ * File a note under a type: write `type: <name>` into its frontmatter, the
+ * change the Inbox's "File it" makes on the web. One minimal span edit behind
+ * `edit_note`'s gates; a value naming a set-up type in any case is written as
+ * that type's own name.
+ */
+export async function fileNoteUnderType(ctx: McpContext, docId: string, rawType: unknown) {
+  const note = await requireWritableContent(ctx.auth, docId, "file_page");
+  let type: string;
+  try {
+    type = fileTypeValue(rawType, await listTypeDefs(note.vault_id));
+  } catch (err) {
+    if (err instanceof FileTypeError) throw new McpToolError(err.message, { code: "invalid" });
+    throw err;
+  }
+  if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
+    throw new McpToolError("This note's text has not reached the server yet, so it can't be filed", { code: "invalid" });
+  }
+  let changed = false;
+  let result: { revision: string };
+  try {
+    result = await writeOrToolError(() =>
+      ctx.docWriter.editContent(
+        note.vault_id,
+        docId,
+        (current) => {
+          const ops = planSetProperty(current, "type", type);
+          changed = ops.length > 0;
+          return ops;
+        },
+        writeActor(ctx.auth),
+      ),
+    );
+  } catch (err) {
+    if (err instanceof SetPropertyError) {
+      throw new McpToolError("This note's frontmatter is written in a way this tool can't change; set its type with edit_note", {
+        code: "invalid",
+      });
+    }
+    throw err;
+  }
+  if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  return { docId, type, changed, revision: result.revision };
 }
 
 // ── blocks (S2a) ─────────────────────────────────────────────────────────────

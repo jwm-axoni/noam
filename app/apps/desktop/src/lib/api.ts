@@ -20,7 +20,7 @@ import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import type { NoteApprovalStatus } from "./approval/approvalCard";
 import type { RelatedRecord } from "./editor/relatedRecords";
 import type { Participant } from "./presence/participants";
-import type { NeedsReviewFeed, ReviewAction } from "./reviewTypes";
+import type { NeedsReviewFeed, ReviewAction, ToSortList } from "./reviewTypes";
 import type { LifecycleAction, NoteVerification, VerificationRule } from "./verificationTypes";
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, GroupPlacement, OrgGroup, PlacementChangeBody, ResolvedFeatures } from "./featureTypes";
@@ -1981,6 +1981,38 @@ export class ApiClient {
       },
       truncated: data?.truncated === true,
     };
+  }
+
+  /**
+   * The Inbox's "To sort": this person's new pages with no type (theirs and
+   * their agents', the last 30 days, imports left out), each with a suggested
+   * type. `scope` narrows it to a team or My notes, like a list.
+   */
+  async toSort(
+    vaultId: string,
+    scope: { teamGroupId?: string; folderId?: string; subteams?: 1 } = {},
+  ): Promise<ToSortList> {
+    const params = new URLSearchParams();
+    if (scope.teamGroupId) params.set("teamGroupId", scope.teamGroupId);
+    if (scope.folderId) params.set("folderId", scope.folderId);
+    if (scope.subteams) params.set("subteams", "1");
+    const qs = params.toString();
+    const { data } = await this.request<Partial<ToSortList> | undefined>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/to-sort${qs ? `?${qs}` : ""}`,
+    );
+    const items = Array.isArray(data?.items) ? data.items : [];
+    return {
+      items,
+      total: typeof data?.total === "number" ? data.total : items.length,
+      truncated: data?.truncated === true,
+      types: Array.isArray(data?.types) ? data.types : [],
+    };
+  }
+
+  /** Leave a page out of this person's "To sort" without giving it a type (or put it back). */
+  async setInboxDismissed(docId: string, dismissed: boolean): Promise<void> {
+    await this.request("PUT", `/api/notes/${encodeURIComponent(docId)}/inbox`, { body: { dismissed } });
   }
 
   /**

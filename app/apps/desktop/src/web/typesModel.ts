@@ -157,7 +157,7 @@ export function previewLines(
   const has = required === 1 ? "Has the required property" : required === 2 ? "Has both required properties" : `Has all ${required} required properties`;
   const lines: PreviewLine[] = [{ mark: "yes", text: `${has} → filed as ${n}`, count: counts ? pages(counts.filed) : "" }];
   if (required > 1) {
-    lines.push({ mark: "maybe", text: `Has only some of them → not filed, stays as it is`, count: counts ? pages(counts.partial) : "" });
+    lines.push({ mark: "maybe", text: `Has only some of them → not filed; new ones wait in the Inbox`, count: counts ? pages(counts.partial) : "" });
   } else if (counts && counts.partial > 0) {
     lines.push({ mark: "maybe", text: "Fits another type just as well → not filed", count: pages(counts.partial) });
   }

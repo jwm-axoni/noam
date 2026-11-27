@@ -23,6 +23,10 @@ export interface NeedsReviewItem {
   /** Optional, newer servers: which rule put it here (page, type, folder, vault) and how it stays accurate. */
   ruleSource?: "page" | "type" | "folder" | "vault" | null;
   mode?: "recurring" | "approval" | "off" | null;
+  /** Optional, newer servers: whether this person may approve the page (an owner, an admin or a named verifier). */
+  canApprove?: boolean;
+  /** Optional, newer servers: who asked for this version to be approved, while the request stands. */
+  request?: { by: string | null; at: string; message: string | null } | null;
 }
 
 export interface NeedsReviewCounts {
@@ -41,3 +45,30 @@ export interface NeedsReviewFeed {
 }
 
 export type ReviewAction = { action: "still_accurate" } | { action: "snooze"; days: number };
+
+// ---- The Inbox's "To sort" (`GET /api/vaults/:vaultId/to-sort`) ------------
+
+/** Why a type is suggested: the page fills its properties, carries its name as a tag, or has it in its name. */
+export interface TypeSuggestion {
+  type: string;
+  why: "properties" | "tag" | "name";
+}
+
+/** A new page with no type, made by this person or one of their agents. */
+export interface ToSortItem {
+  docId: string;
+  vaultId: string;
+  relPath: string;
+  excerpt: string | null;
+  createdAt: string;
+  by: { kind: "you" } | { kind: "agent"; name: string; color: string };
+  suggestion: TypeSuggestion | null;
+}
+
+export interface ToSortList {
+  items: ToSortItem[];
+  total: number;
+  truncated: boolean;
+  /** Every type a page can be filed under: the set-up ones, then the ones pages already say. */
+  types: string[];
+}
