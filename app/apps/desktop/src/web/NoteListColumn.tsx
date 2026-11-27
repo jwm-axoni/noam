@@ -8,6 +8,7 @@ import { ICON } from "./WebChrome";
 import { scopedListQuery, type Space } from "./spacesModel";
 import { itemPill, itemTitle, listKey, listQuery, listTitle, type ListSelection } from "./sidebarModel";
 import { commonFolder, newPageProps } from "./viewsModel";
+import { LONG_PRESS_MS, LONG_PRESS_SLOP_PX } from "./rowMenuModel";
 import {
   DEFAULT_LIST_VIEW,
   filterRows,
@@ -94,6 +95,8 @@ export function NoteListColumn({
   onNewPage,
   newPageHome = null,
   newPageBusy = false,
+  onRowMenu,
+  menuDocId = null,
 }: {
   api: ApiClient;
   vaultId: string;
@@ -114,6 +117,10 @@ export function NoteListColumn({
   /** Where New note would put a page for this list ("" = the root); null = not known, so "+" waits. */
   newPageHome?: string | null;
   newPageBusy?: boolean;
+  /** A right-click, the menu key or a long press on a row: open its menu at this point (viewport px). */
+  onRowMenu?: (item: NoteListItem, at: { x: number; y: number }) => void;
+  /** The row whose menu is open, so it stays marked while the pointer is in the menu. */
+  menuDocId?: string | null;
 }) {
   const [state, setState] = useState<ListState>({ status: "loading" });
   const seq = useRef(0);
@@ -237,6 +244,15 @@ export function NoteListColumn({
       ? () => onNewPage(newPageIn, newPageProps({ type: list.kind === "type" ? list.value : null }))
       : null;
 
+  // Touch has no right-click: a finger held still on a row opens the same menu.
+  const press = useRef<{ timer: number; x: number; y: number } | null>(null);
+  const pressOpened = useRef(false);
+  const endPress = () => {
+    if (press.current) window.clearTimeout(press.current.timer);
+    press.current = null;
+  };
+  useEffect(() => endPress, []);
+
   const row = (item: NoteListItem, key: string) => {
     const pill = view.show.status ? itemPill(item) : null;
     // The team's chip, then the page's tags (a tag that repeats the team's name is said once).
@@ -252,9 +268,59 @@ export function NoteListColumn({
       <li key={key}>
         <button
           type="button"
-          className={`web-list-item${selected ? " is-selected" : ""}`}
+          className={`web-list-item${selected ? " is-selected" : ""}${menuDocId === item.docId ? " is-menu" : ""}`}
           aria-current={selected ? "true" : undefined}
-          onClick={() => onOpen(item.docId)}
+          aria-haspopup={onRowMenu ? "menu" : undefined}
+          onClick={() => {
+            // The tap that ends a long press opened the menu; it does not also open the page.
+            if (pressOpened.current) {
+              pressOpened.current = false;
+              return;
+            }
+            onOpen(item.docId);
+          }}
+          onContextMenu={
+            onRowMenu
+              ? (e) => {
+                  e.preventDefault();
+                  endPress();
+                  // The menu key (and Shift+F10) sends no pointer position: open beside the row's name.
+                  const r = e.currentTarget.getBoundingClientRect();
+                  const byKey = e.clientX === 0 && e.clientY === 0;
+                  onRowMenu(item, byKey ? { x: r.left + 40, y: r.top + 28 } : { x: e.clientX, y: e.clientY });
+                }
+              : undefined
+          }
+          onTouchStart={
+            onRowMenu
+              ? (e) => {
+                  endPress();
+                  pressOpened.current = false;
+                  if (e.touches.length !== 1) return;
+                  const t = e.touches[0];
+                  const at = { x: t.clientX, y: t.clientY };
+                  press.current = {
+                    ...at,
+                    timer: window.setTimeout(() => {
+                      press.current = null;
+                      pressOpened.current = true;
+                      onRowMenu(item, at);
+                    }, LONG_PRESS_MS),
+                  };
+                }
+              : undefined
+          }
+          onTouchMove={(e) => {
+            const p = press.current;
+            const t = e.touches[0];
+            if (p && t && Math.hypot(t.clientX - p.x, t.clientY - p.y) > LONG_PRESS_SLOP_PX) endPress();
+          }}
+          onTouchEnd={() => {
+            endPress();
+            // Some browsers send no click after a long touch: do not let the flag eat the next real one.
+            if (pressOpened.current) window.setTimeout(() => (pressOpened.current = false), 400);
+          }}
+          onTouchCancel={endPress}
         >
           <span className="web-list-title">
             <RowIcon item={item} />

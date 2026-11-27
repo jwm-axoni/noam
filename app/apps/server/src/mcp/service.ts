@@ -9,6 +9,7 @@ import {
   type BlockOp,
 } from "@noam/contracts/blocks";
 import { pool } from "../db/pool.js";
+import { COPY_NAME_TRIES, copyPath } from "../registry/copy-name.js";
 import { orgRole } from "../permissions/lookup.js";
 import type { Permission } from "../permissions/resolver.js";
 import {
@@ -1044,6 +1045,40 @@ export async function createNote(
     adopted: false,
     seeded: Boolean(input.content),
   };
+}
+
+/**
+ * A copy of a note beside the original: same folder, "<name> copy", then
+ * "<name> copy 2"… (`registry/copy-name.ts`, the web's Duplicate names it the
+ * same way). It is `readNote` followed by `createNote`, nothing else, so every
+ * gate of both applies: the read's permission, egress and freshness rules
+ * (under `approved_text_flag` a stale note is copied from its approved text,
+ * the only text this caller is served), then the create's folder permission,
+ * service placement, run taint and frozen root. The copy is a new note with no
+ * approval of its own.
+ */
+export async function duplicateNote(ctx: McpContext, docId: string) {
+  const source = await readNote(ctx, docId);
+  for (let n = 0; n < COPY_NAME_TRIES; n++) {
+    const relPath = copyPath(source.relPath, n);
+    // `createNote` ADOPTS a live note already at its path; a copy never should,
+    // so a taken name is skipped before it is asked for.
+    const taken = await pool.query(
+      "SELECT 1 FROM notes WHERE vault_id = $1 AND lower(rel_path) = lower($2) AND deleted_at IS NULL LIMIT 1",
+      [source.vaultId, relPath],
+    );
+    if (taken.rowCount) continue;
+    const made = await createNote(ctx, {
+      vaultId: source.vaultId,
+      relPath,
+      folderId: source.folderId,
+      content: source.content,
+    });
+    // Adopted without seeding = someone took the name in between and wrote in it: try the next.
+    if (made.adopted && !made.seeded) continue;
+    return { ...made, copiedFrom: docId };
+  }
+  throw new McpToolError("Too many copies of this note already exist in its folder");
 }
 
 /**

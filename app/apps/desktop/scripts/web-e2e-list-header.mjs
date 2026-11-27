@@ -309,6 +309,8 @@ try {
   await row(page, "All notes").click();
   await col(page).locator("h2", { hasText: "All notes" }).waitFor({ timeout: 15000 });
   await col(page).locator(".web-list-item").first().waitFor({ timeout: 15000 });
+  // The old list's rows stay up until the new one lands, so wait for the count itself to change.
+  await head.locator('.web-list-count[title*=" of "]').waitFor({ timeout: 15000 }).catch(() => {});
   const allLine = (await head.locator(".web-list-count").getAttribute("title")) ?? "";
   check("All notes counts what is loaded of the total", /^50 of [\d,]+ pages$/.test(allLine), allLine);
   check("…and its name is not cut off", await uncut(head.locator("h2")));

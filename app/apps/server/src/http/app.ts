@@ -27,6 +27,7 @@ import { createExportRoutes } from "./routes/export.js";
 import { createApprovalRoutes } from "./routes/approvals.js";
 import { createKnowledgeBaseRoutes } from "./routes/knowledge-base.js";
 import { createNotePropertyRoutes } from "./routes/note-properties.js";
+import { createNoteDuplicateRoutes } from "./routes/note-duplicate.js";
 import { createCommentRoutes } from "./routes/comments.js";
 import { createGovernanceRoutes } from "./routes/governance.js";
 import { createKnowledgeBaseSettingsRoutes } from "./routes/knowledge-base-settings.js";
@@ -318,6 +319,10 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createHelperPrefsRoutes());
   // One frontmatter property per call: the web board/table write (a minimal span edit).
   app.route("/api", createNotePropertyRoutes({ docWriter: deps.docWriter }));
+  app.route(
+    "/api",
+    createNoteDuplicateRoutes({ docWriter: deps.docWriter, onRegistryChanged: deps.onRegistryChanged }),
+  );
   app.route("/api", createCommentRoutes({ onCommentsChanged: deps.onCommentsChanged }));
   app.route("/api", createExportRoutes({ docWriter: deps.docWriter }));
   // Freshness governance + the Needs review feed (migration 035).
