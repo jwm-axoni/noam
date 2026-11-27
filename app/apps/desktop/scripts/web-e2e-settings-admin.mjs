@@ -209,7 +209,7 @@ try {
   const navRows = await page.locator(".web-settings-nav .web-side-nav-row").allInnerTexts();
   check(
     "Vault settings lists every page in the picked order",
-    JSON.stringify(navRows.map((t) => t.trim()).slice(2)) ===
+    JSON.stringify(navRows.map((t) => t.trim()).slice(navRows.findIndex((t) => t.trim() === "General"))) ===
       JSON.stringify(["General", "Members", "Groups & departments", "Managed spaces", "Service identities", "Egress allowlist", "Governance", "Features", "Billing"]),
     navRows.join(" | "),
   );

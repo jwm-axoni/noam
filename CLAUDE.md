@@ -379,7 +379,9 @@ session-active `GET /api/orgs/join-code` still works, both through `orgs.ts getO
 from `…/activity`'s sessions. **Groups & departments** (`GroupsPage.tsx`, `/settings/groups[/:id]`;
 below 700 px the list and the open group are two steps): membership read-only (it comes from SCIM),
 "Has access to" from `team-access` group rows named by `access-tree`, stewards through
-`PUT …/groups/:id/stewards`, and a Sync tokens card (mint/list/revoke `…/scim-tokens`, the plaintext
+`PUT …/groups/:id/stewards`, the team's Part of and Lead as two pickers in place (picked option A,
+`docs/design/team-spaces/`: `GET/PUT …/groups/:id/placement`, "Fixed by an admin" + "Use directory (name)",
+a loop refused in plain words; `groupsModel.ts placementRows`), and a Sync tokens card (mint/list/revoke `…/scim-tokens`, the plaintext
 shown once from page state); it opens the first department with access rows or stewards. General
 re-reads `team-access` and re-plans right before a save (`generalModel.ts recheckChange`): changed counts
 show the new confirm, and a 409 `group_overrides_present` is put in plain words. **Managed spaces**

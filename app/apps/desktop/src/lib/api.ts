@@ -17,7 +17,7 @@ import type { Participant } from "./presence/participants";
 import type { NeedsReviewFeed, ReviewAction } from "./reviewTypes";
 import type { LifecycleAction, NoteVerification, VerificationRule } from "./verificationTypes";
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
-import type { FeatureConfig, FeatureConfigPatch, OrgGroup, ResolvedFeatures } from "./featureTypes";
+import type { FeatureConfig, FeatureConfigPatch, GroupPlacement, OrgGroup, PlacementChangeBody, ResolvedFeatures } from "./featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
 import type { KbSettings, KbSettingsView } from "./knowledgeBaseTypes";
 import type {
@@ -1695,6 +1695,25 @@ export class ApiClient {
       { body: { userIds } },
     );
     return Array.isArray(data?.stewards) ? data.stewards : userIds;
+  }
+
+  /** Owner/admin: a team's Part of and Lead, as fixed and as the directory says them. */
+  async getGroupPlacement(organizationId: string, groupId: string): Promise<GroupPlacement> {
+    const { data } = await this.request<GroupPlacement>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(organizationId)}/groups/${encodeURIComponent(groupId)}/placement`,
+    );
+    return data;
+  }
+
+  /** Owner/admin: fix a team's Part of / Lead, or hand it back to the directory. 409 `team_loop`, 400 `not_a_member`. */
+  async setGroupPlacement(organizationId: string, groupId: string, change: PlacementChangeBody): Promise<GroupPlacement> {
+    const { data } = await this.request<GroupPlacement>(
+      "PUT",
+      `/api/orgs/${encodeURIComponent(organizationId)}/groups/${encodeURIComponent(groupId)}/placement`,
+      { body: change },
+    );
+    return data;
   }
 
   /** Owner/admin: the org's SCIM tokens (prefix and last use only). */

@@ -3,7 +3,7 @@
 // and members, and the identity-provider banner are decided here.
 
 import type { GroupAccessOverride, Member, ScimTokenInfo } from "../lib/api";
-import type { OrgGroup } from "../lib/featureTypes";
+import type { GroupPlacement, OrgGroup, PlacementChangeBody } from "../lib/featureTypes";
 import { agoText } from "./membersModel";
 
 export interface GroupListRow {
@@ -194,4 +194,106 @@ export function scimTokenRows(tokens: readonly ScimTokenInfo[], now: number): Sc
 /** A new sync token's name: what was typed, else the server's default. */
 export function scimTokenName(typed: string): string {
   return typed.trim().slice(0, 100) || "Identity provider";
+}
+
+// ── Part of + Lead (picked option A: two pickers in place on the open team) ──
+// The tree comes from the directory (each person's manager over SCIM); an
+// owner/admin fixes one team here through `PUT …/groups/:id/placement`. A fix
+// says "Fixed by an admin" with a link back to what the directory says.
+
+export interface PickerOption {
+  /** "" = top level (Part of) / no lead (Lead). */
+  value: string;
+  label: string;
+}
+
+export interface PlacementField {
+  /** The picker's current value ("" = none). */
+  value: string;
+  options: PickerOption[];
+  /** An admin's fix is in force. */
+  fixed: boolean;
+  /** "Use directory (Marcus Reed)": what handing it back would give. Only when `fixed`. */
+  resetLabel: string | null;
+}
+
+export interface PlacementRows {
+  parent: PlacementField;
+  lead: PlacementField & { leadName: string | null };
+}
+
+export const TOP_LEVEL_LABEL = "Top level";
+export const NO_LEAD_LABEL = "No lead";
+
+const byLabel = (a: PickerOption, b: PickerOption) => a.label.localeCompare(b.label);
+
+/**
+ * The two pickers for a team. Part of offers every other team of the workspace
+ * (the server refuses one inside this team, `team_loop`); Lead offers the
+ * team's members. A current answer the lists no longer hold (a deleted team, a
+ * lead who left) is still offered, so the picker never shows something else.
+ */
+export function placementRows(
+  view: GroupPlacement,
+  groups: readonly OrgGroup[],
+  members: readonly Person[],
+): PlacementRows {
+  const parentOptions: PickerOption[] = groups
+    .filter((g) => g.id !== view.groupId)
+    .map((g) => ({ value: g.id, label: g.name }))
+    .sort(byLabel);
+  const cur = view.parent.current;
+  if (cur && !parentOptions.some((o) => o.value === cur.groupId)) {
+    parentOptions.push({ value: cur.groupId, label: cur.name ?? "Removed team" });
+  }
+  const leadOptions: PickerOption[] = [...new Map(members.map((m) => [m.userId, m.name])).entries()]
+    .map(([value, label]) => ({ value, label }))
+    .sort(byLabel);
+  const lead = view.lead.current;
+  if (lead && !leadOptions.some((o) => o.value === lead.userId)) {
+    leadOptions.push({ value: lead.userId, label: lead.name ?? "Former member" });
+  }
+  const parentFixed = view.parent.source === "admin";
+  const leadFixed = view.lead.source === "admin";
+  const leadName = lead ? (leadOptions.find((o) => o.value === lead.userId)?.label ?? null) : null;
+  return {
+    parent: {
+      value: cur?.groupId ?? "",
+      options: [{ value: "", label: TOP_LEVEL_LABEL }, ...parentOptions],
+      fixed: parentFixed,
+      resetLabel: parentFixed ? `Use directory (${view.parent.directory ? (view.parent.directory.name ?? "Removed team") : "top level"})` : null,
+    },
+    lead: {
+      value: lead?.userId ?? "",
+      options: [{ value: "", label: NO_LEAD_LABEL }, ...leadOptions],
+      fixed: leadFixed,
+      resetLabel: leadFixed ? `Use directory (${view.lead.directory ? (view.lead.directory.name ?? "Former member") : "no lead"})` : null,
+      leadName,
+    },
+  };
+}
+
+/** The PUT body for picking `value` in one picker; null when it is already the value. */
+export function placementPick(field: "parent" | "lead", value: string, rows: PlacementRows): PlacementChangeBody | null {
+  if (rows[field].value === value) return null;
+  const id = value === "" ? null : value;
+  return field === "parent" ? { parent: { groupId: id } } : { lead: { userId: id } };
+}
+
+/** The PUT body for "Use directory (…)". */
+export function placementReset(field: "parent" | "lead"): PlacementChangeBody {
+  return field === "parent" ? { parent: "directory" } : { lead: "directory" };
+}
+
+/** A refused fix in plain words. */
+export function placementErrorText(error: unknown, teamName: string, pickedName: string | null): string {
+  const body = (error as { body?: { code?: unknown; error?: unknown } } | null)?.body;
+  if (body?.code === "team_loop") {
+    return pickedName ? `${pickedName} is already inside ${teamName}, so it can't be the team ${teamName} is part of.` : "That team is already inside this one.";
+  }
+  if (body?.code === "not_a_member") return "The lead has to be a member of this workspace.";
+  if (body?.code === "unknown_parent") return "That team no longer exists. Pick another one.";
+  if (body?.code === "unknown_team") return "This team no longer exists.";
+  if (body && typeof body.error === "string") return body.error;
+  return error instanceof Error ? error.message : String(error);
 }

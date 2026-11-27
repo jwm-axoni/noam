@@ -17,7 +17,10 @@
 //    - Sales' All notes rolls up every page under it;
 //    - a member of Deal desk sees their team as a card and "Teams above yours";
 //      their home shows faces and "and N more";
-//    - at 390 px the home is one column with no horizontal scroll.
+//    - at 390 px the home is one column with no horizontal scroll;
+//    - an admin fixes Deal desk's Lead in Settings › Groups (picked fix option A,
+//      pickers in place), sees "Fixed by an admin", hands it back, and a loop
+//      (GTM Ops inside Deal desk) is refused in plain words.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-team-spaces).
 //
@@ -119,7 +122,7 @@ async function signIn(context, who) {
   const page = await context.newPage();
   page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   page.on("console", (msg) => {
-    if (msg.type() === "error" && !/40[34]/.test(msg.text())) problems.push(`console.error: ${msg.text()}`);
+    if (msg.type() === "error" && !/40[349]/.test(msg.text())) problems.push(`console.error: ${msg.text()}`);
   });
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
   await page.getByLabel("Email").fill(who.email);
@@ -311,6 +314,77 @@ try {
   await homeOf(dp, "Deal desk");
   await dp.screenshot({ path: join(SHOTS, "team-spaces-member-home-dark.png") });
   await dark.close();
+
+  // ── An admin fixes a team in Settings › Groups (picked fix option A) ─────
+  const desk = await one(`SELECT id FROM groups WHERE org_id = $1 AND name = 'Deal desk' AND deleted_at IS NULL`, [org.id]);
+  const ops = await one(`SELECT id FROM groups WHERE org_id = $1 AND name = 'GTM Ops' AND deleted_at IS NULL`, [org.id]);
+  const salesTeam = await one(`SELECT id FROM groups WHERE org_id = $1 AND name = 'Sales' AND deleted_at IS NULL`, [org.id]);
+  const other = await one(
+    `SELECT u.id, u.name FROM group_members gm JOIN "user" u ON u.id = gm.user_id
+      WHERE gm.group_id = $1 AND u.name <> 'Amara Okafor' ORDER BY u.name LIMIT 1`,
+    [desk.id],
+  );
+  const fixCtx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: "light" });
+  const fx = await signIn(fixCtx, OWNER);
+  checkLayoutOnScreenshots(fx, problems, "fix ");
+  await fx.goto(`${ORIGIN}/v/demo-vault/settings/groups/${desk.id}`, { waitUntil: "load" });
+  await fx.locator("#group-part-of").waitFor({ timeout: 20000 });
+  const partRow = fx.locator(".web-groups-place dd").nth(0);
+  const leadRow = fx.locator(".web-groups-place dd").nth(1);
+  check("Part of is filled from the directory", (await fx.locator("#group-part-of").inputValue()) === ops.id);
+  check("Part of says it comes from the directory", (await text(partRow.locator(".web-groups-place-note"))) === "From your directory");
+  check("Lead is the directory's", (await fx.locator("#group-lead option:checked").innerText()) === "Amara Okafor");
+  const reread = fx.waitForResponse((r) => /\/api\/orgs\/[^/]+\/team-spaces$/.test(new URL(r.url()).pathname), { timeout: 10000 }).then(
+    () => true,
+    () => false,
+  );
+  await fx.locator("#group-lead").selectOption(other.id);
+  await leadRow.locator(".web-groups-fixed").waitFor({ timeout: 10000 });
+  check("a saved fix re-reads the space switcher's team tree", await reread);
+  check("a changed lead says Fixed by an admin", (await text(leadRow.locator(".web-groups-fixed"))) === "Fixed by an admin");
+  const back = await text(leadRow.locator(".web-admin-link"));
+  check("with the way back to the directory", back === "Use directory (Amara Okafor)", back);
+  const fixedRow = await one(`SELECT lead_override, lead_user_id FROM groups WHERE id = $1`, [desk.id]);
+  check("the fix is stored", fixedRow.lead_override === true && fixedRow.lead_user_id === other.id, JSON.stringify(fixedRow));
+  // Part of still comes from the directory, now through the new lead's manager.
+  check("Part of follows the new lead, still from the directory", (await text(partRow.locator(".web-groups-place-note"))) === "From your directory");
+  await fx.screenshot({ path: join(SHOTS, "team-tree-fix-A-pickers.png") });
+  await leadRow.locator(".web-admin-link").click();
+  await leadRow.locator(".web-groups-fixed").waitFor({ state: "detached", timeout: 10000 });
+  check("Use directory hands it back", (await fx.locator("#group-lead option:checked").innerText()) === "Amara Okafor");
+  check("…and Part of is GTM Ops again", (await fx.locator("#group-part-of").inputValue()) === ops.id);
+  const backRow = await one(`SELECT lead_override FROM groups WHERE id = $1`, [desk.id]);
+  check("the fix is cleared", backRow.lead_override === false, JSON.stringify(backRow));
+  // A loop is refused in plain words and the picker keeps its answer.
+  await fx.goto(`${ORIGIN}/v/demo-vault/settings/groups/${ops.id}`, { waitUntil: "load" });
+  await fx.locator("#group-part-of").waitFor({ timeout: 20000 });
+  await fx.locator("#group-part-of").selectOption(desk.id);
+  const loopMsg = await text(fx.locator(".web-groups-place [role=alert]"));
+  check("a loop is refused in plain words", loopMsg === "Deal desk is already inside GTM Ops, so it can't be the team GTM Ops is part of.", loopMsg);
+  check("the picker keeps the stored answer", (await fx.locator("#group-part-of").inputValue()) === salesTeam.id);
+  const opsRow = await one(`SELECT parent_override FROM groups WHERE id = $1`, [ops.id]);
+  check("nothing is stored for a refused loop", opsRow.parent_override === false, JSON.stringify(opsRow));
+  // A save that answers after the admin opened another team does not touch that team's pickers.
+  await fx.route("**/placement", async (route) => {
+    if (route.request().method() === "PUT") await new Promise((r) => setTimeout(r, 1500));
+    await route.continue();
+  });
+  await fx.locator("#group-part-of").selectOption(desk.id);
+  await fx.locator(".web-admin-list-item", { hasText: "Sales Engineering" }).click();
+  await fx.waitForTimeout(2500);
+  check("a late answer leaves the newly opened team's pickers", (await fx.locator("#group-part-of").count()) === 1);
+  check("…and puts no error under them", (await fx.locator(".web-groups-place [role=alert]").count()) === 0);
+  await fx.unroute("**/placement");
+  await fixCtx.close();
+  // Phone width: the pickers stack and nothing scrolls sideways.
+  const fixPhone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light" });
+  const fp = await signIn(fixPhone, OWNER);
+  checkLayoutOnScreenshots(fp, problems, "fix phone ");
+  await fp.goto(`${ORIGIN}/v/demo-vault/settings/groups/${desk.id}`, { waitUntil: "load" });
+  await fp.locator("#group-part-of").waitFor({ timeout: 20000 });
+  check("phone: no horizontal scroll on the pickers", await noOverflow(fp));
+  await fp.screenshot({ path: join(SHOTS, "team-tree-fix-A-phone.png"), fullPage: true });
+  await fixPhone.close();
 
   if (problems.length) {
     console.error(problems.join("\n"));
