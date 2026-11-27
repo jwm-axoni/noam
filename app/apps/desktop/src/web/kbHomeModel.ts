@@ -258,6 +258,8 @@ export function sectionNameProblem(typed: string, taken: readonly string[], curr
   if (/[\\/:*?"<>|]/.test(name) || /[\u0000-\u001f\u007f]/.test(name)) return 'A name can\'t contain / \\ : * ? " < > |';
   if (name.startsWith(".")) return "A name can't start with a dot.";
   if (name.endsWith(".")) return "A name can't end with a dot.";
+  // A page's file is "<name>.md": a section of that name would share a path with a page.
+  if (/\.(md|html?)$/i.test(name)) return "A name can't end in .md or .html.";
   const lower = name.toLowerCase();
   if (lower === GENERAL_SECTION.toLowerCase()) return "General is where pages without a section go. Pick another name.";
   if (lower !== current?.toLowerCase() && taken.some((t) => t.toLowerCase() === lower)) {
@@ -279,14 +281,13 @@ export function deleteSectionBlock(count: number): string | null {
 
 type SectionRefusal = { status?: number; body?: { code?: string } } | null;
 
-/** Why a section was not added, renamed or deleted: by the server's `code`, never its wording. */
+/** Why a section was not added, renamed or deleted: by the server's `code` or status, never its wording. */
 export function sectionError(action: "add" | "rename" | "delete", error: unknown): string {
   const e = error as SectionRefusal;
   const code = e?.body?.code;
   if (code === "folder_not_empty") {
     return "This section isn't empty. It may hold pages or folders you can't see. Move them out first.";
   }
-  if (code === "egress_blocked") return "This section is in a managed space and can't be changed from here.";
   if (e?.status === 403) return "You can't change the sections of this knowledge base.";
   if (e?.status === 404) return action === "add" ? "This knowledge base is no longer there." : "This section is no longer there.";
   if (action === "rename" && e?.status === 400) return "There is already a section with that name.";

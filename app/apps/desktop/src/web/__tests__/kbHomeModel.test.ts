@@ -166,6 +166,10 @@ describe("adding, renaming and deleting sections", () => {
     expect(sectionNameProblem("What?", taken)).toBe('A name can\'t contain / \\ : * ? " < > |');
     expect(sectionNameProblem(".hidden", taken)).toBe("A name can't start with a dot.");
     expect(sectionNameProblem("Legal.", [])).toBe("A name can't end with a dot.");
+    // A page's file is "<name>.md": a section must never share a path with a page.
+    expect(sectionNameProblem("Travel policy.md", taken)).toBe("A name can't end in .md or .html.");
+    expect(sectionNameProblem("Index.HTML", taken)).toBe("A name can't end in .md or .html.");
+    expect(sectionNameProblem("Docs.mdx", taken)).toBeNull();
     expect(sectionNameProblem("general", taken)).toBe("General is where pages without a section go. Pick another name.");
     expect(sectionNameProblem("legal", taken)).toBe("There is already a section with that name.");
     // Renaming: the section's own name is not taken, so a change of case goes through.
@@ -185,12 +189,9 @@ describe("adding, renaming and deleting sections", () => {
     expect(deleteSectionBlock(1200)).toBe("Move its 1,200 pages out first");
   });
 
-  it("puts the server's refusal in plain words by its code, never its wording", () => {
+  it("puts the server's refusal in plain words by its code or status, never its wording", () => {
     expect(sectionError("delete", { status: 409, body: { code: "folder_not_empty", error: "whatever" } })).toBe(
       "This section isn't empty. It may hold pages or folders you can't see. Move them out first.",
-    );
-    expect(sectionError("add", { status: 403, body: { code: "egress_blocked" } })).toBe(
-      "This section is in a managed space and can't be changed from here.",
     );
     expect(sectionError("rename", { status: 403, body: {} })).toBe("You can't change the sections of this knowledge base.");
     expect(sectionError("add", { status: 404 })).toBe("This knowledge base is no longer there.");

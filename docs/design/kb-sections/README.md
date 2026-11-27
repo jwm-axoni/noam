@@ -16,13 +16,15 @@ Everyone else sees the page exactly as before.
 - **Add section:** the dashed card opens a name box in place. Enter or "Add section" makes the folder and
   the new, empty card shows at once ("No pages yet."). Esc or Cancel closes it. A name is checked before
   anything is sent: not empty, 60 characters at most, none of `/ \ : * ? " < > |`, no leading or trailing
-  dot, not "General" (that is where pages without a section go), and not a name another section has.
+  dot, not ending in `.md` or `.html` (a section must never share a path with a page's file), not "General"
+  (that is where pages without a section go), and not a name another section has.
 - **⋯ on a card:** Rename (a small window with the name selected) and Delete section. Delete is off while
   the section holds pages, with "Move its 8 pages out first" under it. An empty section is deleted after a
   confirm.
 - **Delete never takes pages with it.** The page counts what this person can see, so the server checks too:
   the web sends `DELETE /api/folders/:id?ifEmpty=1`, which answers 409 `folder_not_empty` and deletes
-  nothing when the folder holds any page, subfolder or file, seen or not.
+  nothing when the folder holds any page, subfolder or file, seen or not. The check and the delete are one
+  locked step, so a page someone puts in the section at that very moment is not deleted with it.
 - A section with no page yet shows only to the people who manage the knowledge base. Readers and draft
   writers see the same cards as before.
 - Below 700 px the cards are one column; the name box and the menu stay inside the window.
@@ -37,7 +39,7 @@ description, so an agent reading the tool list learns what a section is.
 Every decision is in the pure, tested `app/apps/desktop/src/web/kbHomeModel.ts` (which sections show, the
 name rules, when Delete is off, the server's refusals in plain words); `KbSections.tsx` holds the card, the
 menu and the two small windows. Browser proof: `app/apps/desktop/scripts/web-e2e-kb-sections.mjs` (demo
-seed, 43 checks at 1280 and 390 px). Server proof: `app/apps/server/tests/registry.test.ts`.
+seed, 45 checks at 1280 and 390 px). Server proof: `app/apps/server/tests/registry.test.ts`.
 
 ## Mockups
 
@@ -94,6 +96,12 @@ More built screens: [rename](built-rename-1280.png), [delete confirm](built-dele
 
 - "+ New page" still puts a page right under the knowledge base (General). To fill a new section, move a
   page into it with "Move to…" from the page's row menu.
+- A section can look empty and still refuse to go: a subfolder, or a page the front page does not list (an
+  index page, a page this person cannot see), counts for the server. The message says so, but the front
+  page has no way to show or move those yet.
+- The reason under a switched-off "Delete section" is not read out to a screen reader with the item: the
+  menu skips items that are off, as the other menus do.
+- After a section is deleted, keyboard focus goes back to the page, not to a neighbouring card.
 - The check that a name is free looks at the sections this person can see. A name taken by a section they
   cannot see is refused by the server on rename ("There is already a section with that name."); on add the
   server adopts the folder that is already there.

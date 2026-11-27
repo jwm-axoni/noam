@@ -253,7 +253,7 @@ export function DeleteSectionDialog({
       >
         <h2 id="web-kbsection-delete-title">Delete the "{section.name}" section?</h2>
         <p id="web-kbsection-delete-body" className="web-features-muted">
-          It has no pages, so nothing else goes with it. You can add it again later.
+          It has no pages. You can add it again later.
         </p>
         {error && (
           <p className="web-me-status is-error" role="alert">

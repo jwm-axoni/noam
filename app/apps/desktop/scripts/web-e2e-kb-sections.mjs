@@ -211,6 +211,7 @@ try {
   await refuse("General", "General is where pages without a section go. Pick another name.");
   await refuse("hr", "There is already a section with that name.");
   await refuse("Legal/Contracts", 'A name can\'t contain / \\ : * ? " < > |');
+  await refuse("Travel policy.md", "A name can't end in .md or .html.");
   const after = Number((await one(`SELECT count(*)::int AS n FROM folders WHERE parent_id = $1`, [kb.folder_id])).n);
   check("…and nothing was added", after === folders);
   await box.fill("Leg");
@@ -257,6 +258,7 @@ try {
   const renamed = await one(`SELECT name, path FROM folders WHERE id = $1`, [legal.id]);
   check("Rename renames the same folder", renamed?.name === "Legal & Compliance" && renamed.path === `${kb.path}/Legal & Compliance`, renamed?.path);
   check("…and the card follows", (await card(page, "Legal").count()) === 0 && (await rename.count()) === 0);
+  check("…with focus back on its menu button", await more(page, "Legal & Compliance").evaluate((el) => el === document.activeElement));
 
   // ── Deleting ──────────────────────────────────────────────────────────────
   await more(page, "Legal & Compliance").click();

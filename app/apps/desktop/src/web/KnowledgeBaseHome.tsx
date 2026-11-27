@@ -196,12 +196,12 @@ export function KnowledgeBaseHome({
                 <div className={`web-kbhome-empty${showCards ? " has-cards" : ""}`}>
                   <p>{empty.text}</p>
                   {empty.action === "setup" && (
-                    <button type="button" className="web-btn primary-dark" disabled={setupBusy} onClick={onSetup}>
+                    <button type="button" className="web-btn primary-soft" disabled={setupBusy} onClick={onSetup}>
                       {setupBusy ? "Setting up…" : "Set up the knowledge base"}
                     </button>
                   )}
                   {empty.action === "new-page" && onNewPage && (
-                    <button type="button" className="web-btn primary-dark" onClick={onNewPage}>
+                    <button type="button" className="web-btn primary-soft" onClick={onNewPage}>
                       New page
                     </button>
                   )}
@@ -211,7 +211,8 @@ export function KnowledgeBaseHome({
                 <div className="web-kbhome-cards">
                   {sections.map((s) => (
                     <SectionCard
-                      key={s.key}
+                      // By its folder, so a renamed section's card (and the focus on its menu) stays put.
+                      key={s.folderId ?? s.key}
                       section={s}
                       menu={
                         manage && s.folderId ? (

@@ -505,8 +505,9 @@ place, and a ⋯ menu on each section card: Rename (a small window) and Delete s
 pages out first" until the section is empty. A section IS a folder right under the knowledge base, so the
 three writes are the ordinary folder routes (`POST /api/folders`, the folder PATCH, and
 `DELETE /api/folders/:id?ifEmpty=1`, see below) and every refusal is the server's, put in plain words by its
-`code`. Names are checked first (`sectionNameProblem`: 60 characters, no `/ \ : * ? " < > |`, no leading or
-trailing dot, never "General", never a taken name). A section with no page yet shows only to managers
+`code` or status. Names are checked first (`sectionNameProblem`: 60 characters, no `/ \ : * ? " < > |`, no leading or
+trailing dot, no `.md`/`.html` ending (a section never shares a path with a page's file), never "General",
+never a taken name). A section with no page yet shows only to managers
 (`kbSections(tree, { withEmpty })`, "No pages yet."); everyone else's page is unchanged, and General has no
 menu (it is not a folder). Change icon is not built: a section's icon is still guessed from its name. No
 new agent tool: `create_folder` / `move_folder` / `delete_folder` already do all three, and
@@ -1231,7 +1232,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Structural tools (create/move/delete of folders and notes) broadcast `registry-changed` with a
   `null` origin, and content writes fan out through `createDocWriter`, so an AI edit lands live on
   every open app exactly like a teammate's. `delete_folder` refuses a non-empty folder unless
-  `recursive: true`. The HTTP `DELETE /api/folders/:id` stays recursive, but with `?ifEmpty=1` it deletes only a folder that takes nothing with it (`tree-ops.ts folderHoldsNothing`: no live note under its id or path, no subfolder, no file; else 409 `folder_not_empty` and nothing is deleted), which is what the web's Delete section sends. Move/delete semantics live in `src/registry/tree-ops.ts`, shared with the HTTP
+  `recursive: true`. The HTTP `DELETE /api/folders/:id` stays recursive, but with `?ifEmpty=1` (any value but `0`) it deletes only a folder that takes nothing with it (`tree-ops.ts deleteFolderIfEmpty`: no live note under its id or path or AT its path, no subfolder, no file; else 409 `folder_not_empty` and nothing is deleted), which is what the web's Delete section sends. The check and the delete are one transaction holding the folder's row `FOR UPDATE`, which a note, file or subfolder being put in it waits on through its foreign key, so a page that lands at that moment is never deleted with it. Move/delete semantics live in `src/registry/tree-ops.ts`, shared with the HTTP
   registry routes so the two surfaces cannot drift.
   Token = `mcp_…` minted from desktop Vault Settings → MCP; scoped to one (user, vault), gated by
   the **same** per-file ACL. Only a sha256 hash is stored. A `svc_…` service-identity token reaches

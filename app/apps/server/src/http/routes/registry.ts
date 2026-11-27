@@ -15,7 +15,7 @@ import { purgeNoteIndex } from "../../index/indexer.js";
 import {
   TreeOpError,
   deleteFolderCascade,
-  folderHoldsNothing,
+  deleteFolderIfEmpty,
   findFolder,
   findNote,
   moveFolder,
@@ -651,10 +651,26 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     // "Delete section"). Without it this route stays the recursive delete the
     // desktop's sidebar makes. Checked after the permission gate, so "not empty"
     // is only ever told to someone who could have deleted it anyway.
-    if (c.req.query("ifEmpty") === "1" && !(await folderHoldsNothing(pool, id))) {
-      return c.json({ error: "This folder is not empty. Move what is in it out first.", code: "folder_not_empty" }, 409);
+    // The check and the delete are one step (`deleteFolderIfEmpty`), so a page
+    // put in the folder at that moment is never deleted with it.
+    let deleted: { deletedNoteIds: string[] } | null;
+    // Any value but "0" asks for the guard: a caller who writes `ifEmpty=true` meant it.
+    const ifEmpty = c.req.query("ifEmpty");
+    if (ifEmpty !== undefined && ifEmpty !== "0") {
+      try {
+        deleted = await deleteFolderIfEmpty(pool, id);
+      } catch (err) {
+        // Someone else deleted it between the read above and the lock.
+        if (err instanceof TreeOpError) return c.json({ error: "Unknown folder" }, 404);
+        throw err;
+      }
+      if (!deleted) {
+        return c.json({ error: "This folder is not empty. Move what is in it out first.", code: "folder_not_empty" }, 409);
+      }
+    } else {
+      deleted = await deleteFolderCascade(pool, id);
     }
-    const { deletedNoteIds } = await deleteFolderCascade(pool, id);
+    const { deletedNoteIds } = deleted;
     // Their derived index rows go with them (see the single-note delete below)…
     await purgeNoteIndex(deletedNoteIds);
     // …and anyone with one of them open is kicked off the now-gone doc. Without

@@ -570,9 +570,10 @@ export async function folderIsEmpty(db: Queryable, folderId: string): Promise<bo
 
 /**
  * Does deleting this folder take nothing with it? Stricter than {@link folderIsEmpty}:
- * it looks where {@link deleteFolderCascade} deletes, so a live note under the
- * folder's PATH counts even when its `folder_id` says otherwise, and so does a
- * file or a subfolder. An unknown folder is not "empty".
+ * it looks everywhere {@link deleteFolderCascade} deletes, so a live note under the
+ * folder's PATH counts even when its `folder_id` says otherwise, a live note whose
+ * path IS the folder's path counts (a page "Legal.md" beside a folder named
+ * "Legal.md"), and so does a file or a subfolder. An unknown folder is not "empty".
  */
 export async function folderHoldsNothing(db: Queryable, folderId: string): Promise<boolean> {
   const folder = await findFolder(db, folderId);
@@ -581,13 +582,33 @@ export async function folderHoldsNothing(db: Queryable, folderId: string): Promi
     `SELECT (
         (SELECT count(*) FROM notes
           WHERE vault_id = $2 AND deleted_at IS NULL
-            AND (folder_id = $1 OR lower(rel_path) LIKE lower($3) || '/%' ESCAPE '\\'))
+            AND (folder_id = $1 OR lower(rel_path) = lower($4) OR lower(rel_path) LIKE lower($3) || '/%' ESCAPE '\\'))
       + (SELECT count(*) FROM folders WHERE parent_id = $1)
       + (SELECT count(*) FROM files WHERE folder_id = $1)
      )::text AS n`,
-    [folderId, folder.vault_id, likeEscape(folder.path)],
+    [folderId, folder.vault_id, likeEscape(folder.path), folder.path],
   );
   return rows[0]?.n === "0";
+}
+
+/**
+ * Delete a folder only if that takes nothing with it, as ONE step: the folder's
+ * row is locked first (`FOR UPDATE`), and a note, file or subfolder being put in
+ * it holds that row's key (their foreign keys), so one of the two waits for the
+ * other. A page that lands first makes this answer `null` ("not empty", nothing
+ * deleted); one that comes after finds the folder gone and is refused by its own
+ * foreign key. Either way no page is deleted with the folder.
+ */
+export async function deleteFolderIfEmpty(
+  db: TransactionalQueryable,
+  folderId: string,
+): Promise<{ vaultId: string; path: string; deletedNoteIds: string[] } | null> {
+  return inTransaction(db, async (tx) => {
+    const locked = await tx.query("SELECT id FROM folders WHERE id = $1 FOR UPDATE", [folderId]);
+    if (locked.rowCount === 0) throw new TreeOpError("Unknown folder");
+    if (!(await folderHoldsNothing(tx, folderId))) return null;
+    return deleteFolderCascade(tx, folderId);
+  });
 }
 
 /**
