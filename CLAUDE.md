@@ -381,8 +381,10 @@ five teams with folder grants (one view-only), four identity-provider department
 and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the Sales knowledge base and the company's (24 verified pages in HR, Finance and IT & Security sections, each with a type, tags and an icon; `scripts/demo/kbShowcase.ts`), the owner's My notes, an egress allowlist of made-up model and tool
 names narrowed in the HR and Legal managed spaces, two service identities with a token each (plaintext
 thrown away) and a few refused egress-log rows, so
-every web screen has data on the preview. Bulk notes are spread over the past two months so Recent
-changes leads with that recent work.
+every web screen has data on the preview. Bulk notes are spread over five weeks that end a month ago,
+so Recent changes leads with the recent work, none of them is "new" in the owner's Inbox and none is due a
+review yet; the showcase then adds three new pages with no type (two made by agents) and sends two policies
+for approval, which is what the Inbox shows.
 **Vault settings → Features** (`/v/:vault/settings/features`, picked option B: preset cards, an editable
 preset table, Preview as, plus option A's per-feature table under Advanced) is reached from the Settings item in
 the space menu (above Sign out), which sends owners/admins to General (the role comes from `GET …/features/me`); on a settings URL the
