@@ -2,15 +2,18 @@
 // parity list in docs/design/sidebar-v2/): the space's name, a search box, one
 // card per section with its top pages and "See all", and what was verified
 // lately. Opening a page or "See all" lands in the list beside the page,
-// grouped by section. Every decision is in the pure kbHomeModel.ts.
+// grouped by section. People who manage the knowledge base also add, rename
+// and delete its sections here (KbSections.tsx). Every decision is in the pure
+// kbHomeModel.ts.
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { BookOpenCheck, Search } from "lucide-react";
 import type { KnowledgeBaseTree } from "../lib/api";
 import type { NoteListItem } from "../lib/sidebarTypes";
 import { agoFromIso } from "../components/versionFormat";
 import { shownIcon } from "./iconModel";
-import { kbEmptyState, kbSections, kbSubtitle, kbTitle, recentlyVerified, searchKb, type KbSection } from "./kbHomeModel";
+import { kbEmptyState, kbSections, kbSubtitle, kbTitle, recentlyVerified, searchKb, sectionNames, type KbSection } from "./kbHomeModel";
+import { AddSectionCard, DeleteSectionDialog, RenameSectionDialog, SectionMenu, type SectionActions } from "./KbSections";
 import { Glyph, PageIcon } from "./PageIcon";
 import { itemTitle } from "./sidebarModel";
 import { ICON } from "./WebChrome";
@@ -41,10 +44,13 @@ function PageLine({ item, onOpen, when }: { item: NoteListItem; onOpen: (docId: 
 
 function SectionCard({
   section,
+  menu,
   onOpen,
   onSeeAll,
 }: {
   section: KbSection;
+  /** The card's ⋯ menu, for someone who manages the sections. */
+  menu?: ReactNode;
   onOpen: (docId: string) => void;
   onSeeAll: (section: KbSection) => void;
 }) {
@@ -55,20 +61,29 @@ function SectionCard({
           <Glyph id={section.icon} />
         </span>
         <h2>{section.name}</h2>
-        <span className="web-kbhome-card-count">
-          {section.count} {section.count === 1 ? "page" : "pages"}
-        </span>
+        {section.count > 0 && (
+          <span className="web-kbhome-card-count">
+            {section.count} {section.count === 1 ? "page" : "pages"}
+          </span>
+        )}
+        {menu}
       </header>
-      <ul>
-        {section.top.map((it) => (
-          <li key={it.docId}>
-            <PageLine item={it} onOpen={onOpen} />
-          </li>
-        ))}
-      </ul>
-      <button type="button" className="web-kbhome-seeall" onClick={() => onSeeAll(section)}>
-        See all {section.count}
-      </button>
+      {section.count === 0 ? (
+        <p className="web-kbhome-quiet web-kbhome-card-empty">No pages yet.</p>
+      ) : (
+        <>
+          <ul>
+            {section.top.map((it) => (
+              <li key={it.docId}>
+                <PageLine item={it} onOpen={onOpen} />
+              </li>
+            ))}
+          </ul>
+          <button type="button" className="web-kbhome-seeall" onClick={() => onSeeAll(section)}>
+            See all {section.count}
+          </button>
+        </>
+      )}
     </section>
   );
 }
@@ -81,6 +96,7 @@ export function KnowledgeBaseHome({
   setupBusy,
   onSetup,
   onNewPage,
+  manage,
   onOpenPage,
   onSeeAll,
 }: {
@@ -93,17 +109,25 @@ export function KnowledgeBaseHome({
   onSetup: () => void;
   /** A new page in the knowledge base; null for someone who only reads it. */
   onNewPage: (() => void) | null;
+  /** Add, rename and delete sections; null for everyone who does not manage this knowledge base. */
+  manage: SectionActions | null;
   onOpenPage: (docId: string) => void;
   onSeeAll: (section: KbSection) => void;
 }) {
   const [query, setQuery] = useState("");
+  const [renaming, setRenaming] = useState<KbSection | null>(null);
+  const [deleting, setDeleting] = useState<KbSection | null>(null);
   const now = Date.now();
   const tree = state.status === "ready" ? state.tree : null;
-  const sections = tree ? kbSections(tree) : [];
+  // A section with no page yet shows only to the people who manage the knowledge base.
+  const sections = tree ? kbSections(tree, { withEmpty: manage !== null }) : [];
+  const taken = tree ? sectionNames(tree) : [];
   const pages = tree ? tree.pages.length : 0;
   const recent = tree ? recentlyVerified(tree) : [];
   const results = tree ? searchKb(tree, query) : [];
   const searching = query.trim() !== "";
+  // The cards show with pages, and for a manager even before the first page (to add sections).
+  const showCards = tree !== null && (pages > 0 || manage !== null || sections.length > 0);
   const empty =
     state.status === "loading" || pages > 0
       ? null
@@ -166,27 +190,42 @@ export function KnowledgeBaseHome({
         <div className="web-kbhome-inner">
           {state.status === "loading" ? (
             <p className="web-kbhome-quiet">Loading…</p>
-          ) : empty ? (
-            <div className="web-kbhome-empty">
-              <p>{empty.text}</p>
-              {empty.action === "setup" && (
-                <button type="button" className="web-btn primary-dark" disabled={setupBusy} onClick={onSetup}>
-                  {setupBusy ? "Setting up…" : "Set up the knowledge base"}
-                </button>
-              )}
-              {empty.action === "new-page" && onNewPage && (
-                <button type="button" className="web-btn primary-dark" onClick={onNewPage}>
-                  New page
-                </button>
-              )}
-            </div>
           ) : (
             <>
-              <div className="web-kbhome-cards">
-                {sections.map((s) => (
-                  <SectionCard key={s.key} section={s} onOpen={onOpenPage} onSeeAll={onSeeAll} />
-                ))}
-              </div>
+              {empty && (
+                <div className={`web-kbhome-empty${showCards ? " has-cards" : ""}`}>
+                  <p>{empty.text}</p>
+                  {empty.action === "setup" && (
+                    <button type="button" className="web-btn primary-soft" disabled={setupBusy} onClick={onSetup}>
+                      {setupBusy ? "Setting up…" : "Set up the knowledge base"}
+                    </button>
+                  )}
+                  {empty.action === "new-page" && onNewPage && (
+                    <button type="button" className="web-btn primary-soft" onClick={onNewPage}>
+                      New page
+                    </button>
+                  )}
+                </div>
+              )}
+              {showCards && (
+                <div className="web-kbhome-cards">
+                  {sections.map((s) => (
+                    <SectionCard
+                      // By its folder, so a renamed section's card (and the focus on its menu) stays put.
+                      key={s.folderId ?? s.key}
+                      section={s}
+                      menu={
+                        manage && s.folderId ? (
+                          <SectionMenu section={s} onRename={() => setRenaming(s)} onDelete={() => setDeleting(s)} />
+                        ) : undefined
+                      }
+                      onOpen={onOpenPage}
+                      onSeeAll={onSeeAll}
+                    />
+                  ))}
+                  {manage && <AddSectionCard taken={taken} onAdd={manage.add} />}
+                </div>
+              )}
               {recent.length > 0 && (
                 <section className="web-kbhome-recent" aria-label="Recently verified">
                   <h2>Recently verified</h2>
@@ -203,6 +242,17 @@ export function KnowledgeBaseHome({
           )}
         </div>
       </div>
+      {manage && renaming?.folderId && (
+        <RenameSectionDialog
+          section={renaming}
+          taken={taken}
+          onRename={(name) => manage.rename(renaming.folderId!, name)}
+          onClose={() => setRenaming(null)}
+        />
+      )}
+      {manage && deleting?.folderId && (
+        <DeleteSectionDialog section={deleting} onDelete={() => manage.remove(deleting.folderId!)} onClose={() => setDeleting(null)} />
+      )}
     </div>
   );
 }

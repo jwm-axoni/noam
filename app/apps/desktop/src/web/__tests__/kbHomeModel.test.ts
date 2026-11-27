@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { KnowledgeBaseTree } from "../../lib/api";
 import {
   GENERAL_SECTION,
+  deleteSectionBlock,
   kbEmptyState,
   kbListItems,
   kbSections,
@@ -9,8 +10,12 @@ import {
   kbTitle,
   recentlyVerified,
   searchKb,
+  sectionError,
   sectionIcon,
+  sectionNameProblem,
+  sectionNames,
   sectionOf,
+  sectionPath,
   sortKbRows,
 } from "../kbHomeModel";
 
@@ -95,6 +100,106 @@ describe("sections", () => {
     ]);
     // "Security audits" matches Security; "Kitchen" must not match "it".
     expect(sectionIcon("Kitchen")).toBe("book-open");
+  });
+});
+
+describe("adding, renaming and deleting sections", () => {
+  const folder = (id: string, name: string, parentId: string | null = "kb") => ({ id, parentId, name, path: `Knowledge base/${name}`, sort: 0 });
+  const withFolders: KnowledgeBaseTree = {
+    ...T,
+    folders: [folder("f-hr", "HR"), folder("f-fin", "Finance"), folder("f-legal", "Legal"), folder("f-travel", "Travel", "f-fin")],
+  };
+
+  it("a card knows its folder, and everyone else's page stays as it was", () => {
+    // Without the folders (or without asking), nothing new shows.
+    expect(kbSections(T).map((c) => [c.name, c.folderId])).toEqual([
+      ["HR", null],
+      ["Finance", null],
+      [GENERAL_SECTION, null],
+    ]);
+    expect(kbSections(withFolders).map((c) => [c.name, c.folderId])).toEqual([
+      ["HR", "f-hr"],
+      ["Finance", "f-fin"],
+      [GENERAL_SECTION, null],
+    ]);
+  });
+
+  it("a section with no page yet shows to the people who manage it, after the others and before General", () => {
+    const cards = kbSections(withFolders, { withEmpty: true });
+    expect(cards.map((c) => [c.name, c.count, c.folderId])).toEqual([
+      ["HR", 5, "f-hr"],
+      ["Finance", 2, "f-fin"],
+      ["Legal", 0, "f-legal"],
+      [GENERAL_SECTION, 1, null],
+    ]);
+    // Nothing to open in it yet. A folder deeper down (Finance/Travel) is never a section.
+    expect(cards[2]).toMatchObject({ top: [], firstDocId: null, key: "s:legal" });
+  });
+
+  it("the folder's own spelling names the section, and a folder called General is the General card", () => {
+    const t: KnowledgeBaseTree = {
+      ...tree([page("a", "knowledge base/hr/A.md")]),
+      folders: [folder("f-hr", "HR"), folder("f-gen", "General")],
+    };
+    const cards = kbSections(t, { withEmpty: true });
+    expect(cards.map((c) => [c.key, c.name])).toEqual([
+      ["s:hr", "HR"],
+      ["none", "General"],
+    ]);
+    // General is never renamed or deleted from the page: it carries no folder.
+    expect(cards[1].folderId).toBeNull();
+  });
+
+  it("names: every section this read knows is taken, a page's section included", () => {
+    expect(sectionNames(withFolders).sort()).toEqual(["Finance", "HR", "Legal"]);
+    // A reader whose tree has no folder rows still knows the sections from the pages.
+    expect(sectionNames(T).sort()).toEqual(["Finance", "HR"]);
+  });
+
+  it("refuses a name in plain words before anything is sent", () => {
+    const taken = sectionNames(withFolders);
+    expect(sectionNameProblem("  Product  ", taken)).toBeNull();
+    expect(sectionNameProblem("   ", taken)).toBe("Give the section a name.");
+    expect(sectionNameProblem("x".repeat(61), taken)).toBe("Keep the name to 60 characters or fewer.");
+    expect(sectionNameProblem("x".repeat(60), taken)).toBeNull();
+    expect(sectionNameProblem("HR/Leave", taken)).toBe('A name can\'t contain / \\ : * ? " < > |');
+    expect(sectionNameProblem("What?", taken)).toBe('A name can\'t contain / \\ : * ? " < > |');
+    expect(sectionNameProblem(".hidden", taken)).toBe("A name can't start with a dot.");
+    expect(sectionNameProblem("Legal.", [])).toBe("A name can't end with a dot.");
+    // A page's file is "<name>.md": a section must never share a path with a page.
+    expect(sectionNameProblem("Travel policy.md", taken)).toBe("A name can't end in .md or .html.");
+    expect(sectionNameProblem("Index.HTML", taken)).toBe("A name can't end in .md or .html.");
+    expect(sectionNameProblem("Docs.mdx", taken)).toBeNull();
+    expect(sectionNameProblem("general", taken)).toBe("General is where pages without a section go. Pick another name.");
+    expect(sectionNameProblem("legal", taken)).toBe("There is already a section with that name.");
+    // Renaming: the section's own name is not taken, so a change of case goes through.
+    expect(sectionNameProblem("hr", taken, "HR")).toBeNull();
+    expect(sectionNameProblem("Finance", taken, "HR")).toBe("There is already a section with that name.");
+  });
+
+  it("a new section's folder goes right under the knowledge base", () => {
+    expect(sectionPath("Knowledge base", " Legal ")).toBe("Knowledge base/Legal");
+    expect(sectionPath("Sales/Knowledge base", "Pricing")).toBe("Sales/Knowledge base/Pricing");
+  });
+
+  it("delete waits until the section is empty, and says how many pages are in the way", () => {
+    expect(deleteSectionBlock(0)).toBeNull();
+    expect(deleteSectionBlock(1)).toBe("Move its 1 page out first");
+    expect(deleteSectionBlock(8)).toBe("Move its 8 pages out first");
+    expect(deleteSectionBlock(1200)).toBe("Move its 1,200 pages out first");
+  });
+
+  it("puts the server's refusal in plain words by its code or status, never its wording", () => {
+    expect(sectionError("delete", { status: 409, body: { code: "folder_not_empty", error: "whatever" } })).toBe(
+      "This section isn't empty. It may hold pages or folders you can't see. Move them out first.",
+    );
+    expect(sectionError("rename", { status: 403, body: {} })).toBe("You can't change the sections of this knowledge base.");
+    expect(sectionError("add", { status: 404 })).toBe("This knowledge base is no longer there.");
+    expect(sectionError("delete", { status: 404 })).toBe("This section is no longer there.");
+    expect(sectionError("rename", { status: 400 })).toBe("There is already a section with that name.");
+    expect(sectionError("add", new Error("offline"))).toBe("Couldn't add the section. Try again.");
+    expect(sectionError("rename", null)).toBe("Couldn't rename the section. Try again.");
+    expect(sectionError("delete", { status: 500 })).toBe("Couldn't delete the section. Try again.");
   });
 });
 

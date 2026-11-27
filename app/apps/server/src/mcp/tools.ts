@@ -323,7 +323,7 @@ export const TOOLS: McpTool[] = [
   {
     name: "list_knowledge_base",
     description:
-      "List the knowledge base pages of a vault (each space's trusted area) and how you read each one. `access: \"published\"` pages are read as their verified text with read_approved_note; `access: \"live\"` pages are drafts you work on with read_note and the edit tools. `status` is draft, in_review or verified. A page nobody has verified yet is not listed for published-only readers, and agents always read published.",
+      "List the knowledge base pages of a vault (each space's trusted area) and how you read each one. `access: \"published\"` pages are read as their verified text with read_approved_note; `access: \"live\"` pages are drafts you work on with read_note and the edit tools. `status` is draft, in_review or verified. A page nobody has verified yet is not listed for published-only readers, and agents always read published. A knowledge base's SECTIONS are the folders right under its own folder (a page right under it is in General): add a section with create_folder (parentId = the knowledge base's folderId), rename one with move_folder, and delete an empty one with delete_folder, exactly like the web's front page.",
     inputSchema: {
       type: "object",
       properties: { vaultId: S("Vault (note collection) id from list_vaults") },

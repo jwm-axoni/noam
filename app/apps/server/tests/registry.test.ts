@@ -169,6 +169,95 @@ describe("registry structure sync", () => {
     expect(body.notes.find((x) => x.id === noteId)).toBeUndefined();
   });
 
+  it("?ifEmpty=1 deletes only a folder that takes nothing with it", async () => {
+    const full = await seedFolder(vault, null, "Full", "Full");
+    const noteId = await seedNote(vault, full, "Full/kept.md", owner.userId);
+    const res = await req(owner, "DELETE", `/api/folders/${full}?ifEmpty=1`);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe("folder_not_empty");
+    expect((await pool.query("SELECT id FROM folders WHERE id = $1", [full])).rowCount).toBe(1);
+    expect((await pool.query("SELECT deleted_at FROM notes WHERE id = $1", [noteId])).rows[0].deleted_at).toBeNull();
+
+    // A subfolder counts, and so does a note that sits under the path with another folder_id.
+    const outer = await seedFolder(vault, null, "Outer", "Outer");
+    await seedFolder(vault, outer, "Inner", "Outer/Inner");
+    expect((await req(owner, "DELETE", `/api/folders/${outer}?ifEmpty=1`)).status).toBe(409);
+    const byPath = await seedFolder(vault, null, "ByPath", "ByPath");
+    const stray = await seedNote(vault, null, "ByPath/stray.md", owner.userId);
+    expect((await req(owner, "DELETE", `/api/folders/${byPath}?ifEmpty=1`)).status).toBe(409);
+    expect((await pool.query("SELECT deleted_at FROM notes WHERE id = $1", [stray])).rows[0].deleted_at).toBeNull();
+
+    // So does a page whose path IS the folder's path: the cascade deletes by that path too.
+    const twin = await seedFolder(vault, null, "Twin.md", "Twin.md");
+    const page = await seedNote(vault, null, "twin.md", owner.userId);
+    expect((await req(owner, "DELETE", `/api/folders/${twin}?ifEmpty=1`)).status).toBe(409);
+    expect((await pool.query("SELECT deleted_at FROM notes WHERE id = $1", [page])).rows[0].deleted_at).toBeNull();
+    // Any value but 0 asks for the guard.
+    expect((await req(owner, "DELETE", `/api/folders/${full}?ifEmpty=true`)).status).toBe(409);
+    expect((await pool.query("SELECT deleted_at FROM notes WHERE id = $1", [noteId])).rows[0].deleted_at).toBeNull();
+
+    // A folder whose only note was deleted is empty again.
+    const empty = await seedFolder(vault, null, "Empty", "Empty");
+    const gone = await seedNote(vault, empty, "Empty/gone.md", owner.userId);
+    expect((await req(owner, "DELETE", `/api/notes/${gone}`)).status).toBe(200);
+    expect((await req(owner, "DELETE", `/api/folders/${empty}?ifEmpty=1`)).status).toBe(200);
+    expect((await pool.query("SELECT id FROM folders WHERE id = $1", [empty])).rowCount).toBe(0);
+  });
+
+  it("?ifEmpty=1 never deletes a page that is being put in the folder at that moment", async () => {
+    const folder = await seedFolder(vault, null, "Racy", "Racy");
+    // A page is on its way in: inserted, not yet committed.
+    const writer = await pool.connect();
+    const noteId = "racy-note";
+    let res: Response;
+    try {
+      await writer.query("BEGIN");
+      await writer.query(
+        `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+         VALUES ($1, $2, $3, $4, $4, $1, $5)`,
+        [noteId, vault, folder, "Racy/new.md", owner.userId],
+      );
+      // The delete cannot see that page yet. It has to wait for it rather than go ahead.
+      let settled = false;
+      const pending = req(owner, "DELETE", `/api/folders/${folder}?ifEmpty=1`).then((r) => {
+        settled = true;
+        return r;
+      });
+      await new Promise((r) => setTimeout(r, 400));
+      expect(settled).toBe(false);
+      await writer.query("COMMIT");
+      res = await pending;
+    } catch (err) {
+      await writer.query("ROLLBACK").catch(() => {});
+      throw err;
+    } finally {
+      writer.release();
+    }
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe("folder_not_empty");
+    expect((await pool.query("SELECT id FROM folders WHERE id = $1", [folder])).rowCount).toBe(1);
+    expect((await pool.query("SELECT deleted_at FROM notes WHERE id = $1", [noteId])).rows[0].deleted_at).toBeNull();
+
+    // And the other order: once the folder is locked for the delete, a page cannot slip in behind the check.
+    const empty = await seedFolder(vault, null, "Racy2", "Racy2");
+    const deleter = await pool.connect();
+    try {
+      await deleter.query("BEGIN");
+      await deleter.query("SELECT id FROM folders WHERE id = $1 FOR UPDATE", [empty]);
+      let landed = false;
+      const insert = seedNote(vault, empty, "Racy2/late.md", owner.userId).then(
+        () => (landed = true),
+        () => (landed = true),
+      );
+      await new Promise((r) => setTimeout(r, 400));
+      expect(landed).toBe(false);
+      await deleter.query("ROLLBACK");
+      await insert;
+    } finally {
+      deleter.release();
+    }
+  });
+
   it("soft-deleting a note drops it from the listing and tombstones it", async () => {
     const noteId = await seedNote(vault, null, "bye.md", owner.userId);
     const res = await req(owner, "DELETE", `/api/notes/${noteId}`);

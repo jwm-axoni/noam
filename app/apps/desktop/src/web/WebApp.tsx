@@ -80,7 +80,8 @@ import { BookOpenCheck, House, PanelLeftOpen } from "lucide-react";
 import { IconPicker } from "./IconPicker";
 import { iconSaveError, settledIconEdits, shownIcon, type IconColor, type ShownIcon } from "./iconModel";
 import { KnowledgeBaseHome, type KbHomeState } from "./KnowledgeBaseHome";
-import { kbListItems, type KbSection } from "./kbHomeModel";
+import { kbListItems, sectionPath, type KbSection } from "./kbHomeModel";
+import type { SectionActions } from "./KbSections";
 import { spacePending } from "./listViewModel";
 import { SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
 import {
@@ -1275,6 +1276,27 @@ function WebWorkspace({
             ? { status: "none" }
             : { status: "loading" };
   const kbNewPage = spaceKb?.writes ? () => void newPageWith(spaceKb.path, {}) : null;
+  // Sections are the folders right under the knowledge base: the people who manage it add, rename
+  // and delete them on its front page. Ordinary folder writes, so every refusal is the server's.
+  const kbSectionActions: SectionActions | null = spaceKb?.canManage
+    ? {
+        add: async (name) => {
+          await api.createFolder({ vaultId: spaceKb.vaultId, name, path: sectionPath(spaceKb.path, name), parentId: spaceKb.folderId });
+          await reloadTree(vault);
+          setKbTick((n) => n + 1);
+        },
+        rename: async (folderId, name) => {
+          await api.updateFolder(folderId, { name });
+          await reloadTree(vault);
+          setKbTick((n) => n + 1);
+        },
+        remove: async (folderId) => {
+          await api.deleteEmptyFolder(folderId);
+          await reloadTree(vault);
+          setKbTick((n) => n + 1);
+        },
+      }
+    : null;
   // After a rename, a move or a delete: read the tree again (the list follows it).
   const afterRowChange = async (message: string | null, deletedDocId: string | null = null) => {
     setRowDialog(null);
@@ -1908,6 +1930,7 @@ function WebWorkspace({
                 setupBusy={kbSetupBusy}
                 onSetup={() => void setUpKb()}
                 onNewPage={kbNewPage}
+                manage={kbSectionActions}
                 onOpenPage={openKbPage}
                 onSeeAll={seeAllKb}
               />
