@@ -11,6 +11,7 @@ import {
   BLOB_RELIST_DELAYS_MS,
   UNAVAILABLE_ASSET,
   BLOB_RETRY_MS,
+  drawableType,
   WebAssetIndex,
   assetSrc,
   blobUrl,
@@ -317,6 +318,31 @@ describe("a host that fetches blobs itself (the Mac app)", () => {
       expect(blobUrl("b-2")).toBe(UNAVAILABLE_ASSET);
     } finally {
       setBlobLoader(null);
+    }
+  });
+
+  it("an object URL keeps a media type (an SVG needs one to draw) and nothing else", async () => {
+    expect(drawableType("image/svg+xml")).toBe("image/svg+xml");
+    expect(drawableType("IMAGE/PNG")).toBe("image/png");
+    expect(drawableType("video/mp4")).toBe("video/mp4");
+    expect(drawableType("application/pdf")).toBe("application/pdf");
+    for (const t of ["text/html", "application/xhtml+xml", "text/javascript", "image/svg+xml; x", ""]) {
+      expect(drawableType(t)).toBe("");
+    }
+    const made: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => {
+      made.push(b as Blob);
+      return `blob:test/${made.length}`;
+    });
+    setBlobLoader(async (id) => ({ bytes: new Uint8Array([60]), type: id === "svg" ? "image/svg+xml" : "text/html" }));
+    try {
+      blobUrl("svg");
+      blobUrl("html");
+      await flush();
+      expect(made.map((b) => b.type)).toEqual(["image/svg+xml", ""]);
+    } finally {
+      setBlobLoader(null);
+      create.mockRestore();
     }
   });
 

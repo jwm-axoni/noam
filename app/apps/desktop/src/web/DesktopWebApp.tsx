@@ -48,7 +48,7 @@ export function DesktopWebApp() {
   useEffect(() => interceptLinks(host), [host]);
 
   useEffect(() => {
-    setBlobLoader((id) => authManager.api.downloadBlob(id));
+    setBlobLoader((id) => authManager.api.downloadBlobFile(id));
     let cancelled = false;
     // Restores the saved server and this Mac's token for it. A server that is
     // down answers null here too; the shell then shows sign-in, as the token

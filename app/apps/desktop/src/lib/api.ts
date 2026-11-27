@@ -3144,6 +3144,20 @@ export class ApiClient {
     return new Uint8Array(await res.arrayBuffer());
   }
 
+  /** `downloadBlob` plus the type the server sent, for drawing it from an object URL. */
+  async downloadBlobFile(id: string): Promise<{ bytes: Uint8Array; type: string }> {
+    const res = await this.fetchImpl(`${this.baseUrl}/api/blobs/${encodeURIComponent(id)}`, {
+      method: "GET",
+      headers: this.baseHeaders(),
+    });
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new ApiError(res.status, text || `HTTP ${res.status}`);
+    }
+    const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
+    return { bytes: new Uint8Array(await res.arrayBuffer()), type };
+  }
+
   // ---- Page and folder export (server `http/routes/export.ts`) ------------
 
   /** How many readable pages a folder export (or, with no folder, the vault) would hold. */

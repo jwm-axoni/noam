@@ -272,15 +272,23 @@ export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: 
   // binding flushes on the way out, and the new page's session check (null,
   // confirmed) is what clears the offline cache, AFTER that flush, exactly as
   // for any signed-out visit. Nothing of this person survives in memory.
-  // A server that cannot be reached still signs this page out: the Mac app has
-  // already dropped its keychain token by then, so leaving is what matters.
+  // In a tab, a sign-out the server did not take leaves the page as it is: the
+  // cookie session is still good, and a fresh sign-in card would only make it
+  // look signed out. The Mac app's `endSession` has dropped the keychain token
+  // whatever the server said, so there the page leaves either way.
   const signOut = async () => {
-    try {
-      await (endSession ? endSession() : api.signOut());
-    } finally {
-      unbindWebPanelStore();
-      host.leaveAfterSignOut();
+    if (!endSession) await api.signOut();
+    else {
+      try {
+        await endSession();
+      } finally {
+        unbindWebPanelStore();
+        host.leaveAfterSignOut();
+      }
+      return;
     }
+    unbindWebPanelStore();
+    host.leaveAfterSignOut();
   };
   // Your helper's prefs load once per signed-in person and are shared by every surface that draws or edits it.
   return (

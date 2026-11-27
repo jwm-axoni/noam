@@ -129,6 +129,7 @@ describe("the browser tab's host keeps today's behaviour", () => {
     host.leaveTo("https://pay.example.com/checkout");
     expect(win.location.assign).toHaveBeenCalledWith("https://pay.example.com/checkout");
     host.leaveTo("data:text/html,hi");
+    host.leaveTo("mailto:someone@example.com");
     expect(win.location.assign).toHaveBeenCalledTimes(1);
     host.leaveAfterSignOut();
     expect(win.location.replace).toHaveBeenCalledWith("/sign-in");

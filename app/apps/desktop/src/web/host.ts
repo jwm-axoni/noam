@@ -75,6 +75,11 @@ export function isOpenableUrl(url: string): boolean {
   return /^(https?:\/\/|mailto:)/i.test(url);
 }
 
+/** A page this one may be handed over to (a checkout): http(s) only. */
+export function isWebUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
 /**
  * What the Mac app does with a click on an `<a>` that no handler of the shell
  * took (`defaultPrevented` false): the webview itself can neither open a new
@@ -149,7 +154,7 @@ export function createBrowserHost(win: Window = window): WebHost {
       if (isOpenableUrl(url)) win.open(url, "_blank", "noopener,noreferrer");
     },
     leaveTo(url) {
-      if (isOpenableUrl(url)) win.location.assign(url);
+      if (isWebUrl(url)) win.location.assign(url);
     },
     openPathInNew(path) {
       win.open(path, "_blank", "noopener,noreferrer");
@@ -193,7 +198,7 @@ export function createHashHost(deps: {
       if (isOpenableUrl(url)) deps.openUrl(url);
     },
     leaveTo(url) {
-      if (isOpenableUrl(url)) deps.openUrl(url);
+      if (isWebUrl(url)) deps.openUrl(url);
     },
     openPathInNew(path) {
       const base = deps.serverUrl();

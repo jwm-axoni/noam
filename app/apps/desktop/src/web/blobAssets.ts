@@ -46,7 +46,12 @@ export function blobPath(id: string): string {
  * bearer token. There, each blob is fetched once with the token and drawn from
  * an object URL. A tab sets no loader and keeps the plain route.
  */
-export type BlobLoader = (id: string) => Promise<Uint8Array>;
+/**
+ * Fetches one blob with the host's own credentials. Give the response's
+ * `type` when there is one: an object URL is drawn by its Blob's type, and
+ * an SVG with none is not an image to the browser.
+ */
+export type BlobLoader = (id: string) => Promise<Uint8Array | { bytes: Uint8Array; type: string }>;
 
 let blobLoader: BlobLoader | null = null;
 const objectUrls = new Map<string, string>();
@@ -64,6 +69,19 @@ export function setBlobLoader(next: BlobLoader | null): void {
   objectUrls.clear();
   loadingBlobs.clear();
   failedBlobs.clear();
+}
+
+/**
+ * The type an object URL may carry: media only. A blob's stored type is the
+ * uploader's word, and a `text/html` object URL opened as a page would run in
+ * the app's own origin, so anything else is left untyped. (SVG is safe here:
+ * an `<img>` never runs its scripts.)
+ */
+export function drawableType(type: string): string {
+  const t = type.trim().toLowerCase();
+  return /^(image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)|video\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+|application\/pdf)$/.test(t)
+    ? t
+    : "";
 }
 
 /** Called each time a loader fetch settles, so the embeds that were "Loading…" redraw. */
@@ -93,7 +111,8 @@ export function blobUrl(id: string): string {
       .then(
         (bytes) => {
           if (blobLoader !== loader) return;
-          objectUrls.set(id, URL.createObjectURL(new Blob([bytes as BlobPart])));
+          const file = bytes instanceof Uint8Array ? { bytes, type: "" } : bytes;
+          objectUrls.set(id, URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: drawableType(file.type) })));
         },
         () => {
           if (blobLoader === loader) failedBlobs.set(id, Date.now());
