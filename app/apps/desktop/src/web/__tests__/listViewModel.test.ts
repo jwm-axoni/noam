@@ -9,7 +9,9 @@ import {
   menuStep,
   newPageFolder,
   pagesLine,
+  rowsFolderIn,
   serverSort,
+  spacePending,
   parseListView,
   sortShort,
 } from "../listViewModel";
@@ -163,6 +165,7 @@ describe("newPageFolder", () => {
   });
   it("has no place for an empty My notes whose folder is not known, or an empty team list", () => {
     expect(newPageFolder("mine", null, null)).toBeNull();
+    expect(newPageFolder("type", "HR/Policies", null)).toBeNull();
     expect(newPageFolder("all", null, null)).toBeNull();
     expect(newPageFolder("team", null, "")).toBeNull();
     expect(newPageFolder("team", "Legal", "")).toBe("Legal");
@@ -191,5 +194,40 @@ describe("serverSort", () => {
     expect(serverSort("title")).toBe("name");
     expect(serverSort("updated")).toBe("updated");
     expect(serverSort("created")).toBe("created");
+  });
+});
+
+describe("rowsFolderIn", () => {
+  const roots = [{ path: "Engineering" }, { path: "Platform/Docs" }];
+  it("keeps a folder inside the space, any case", () => {
+    expect(rowsFolderIn("Engineering/Specs", roots)).toBe("Engineering/Specs");
+    expect(rowsFolderIn("engineering", roots)).toBe("engineering");
+  });
+  it("drops a folder outside it, the root included", () => {
+    expect(rowsFolderIn("", roots)).toBeNull();
+    expect(rowsFolderIn("EngineeringOps", roots)).toBeNull();
+    expect(rowsFolderIn("Sales", roots)).toBeNull();
+  });
+  it("leaves the company's rows alone", () => {
+    expect(rowsFolderIn("Sales", null)).toBe("Sales");
+    expect(rowsFolderIn(null, roots)).toBeNull();
+  });
+});
+
+describe("spacePending", () => {
+  const none = { teams: false, personal: false };
+  const all = { teams: true, personal: true };
+  it("is false when the picked space is the one in effect, or none was picked", () => {
+    expect(spacePending(null, "company", none)).toBe(false);
+    expect(spacePending("personal", "personal", none)).toBe(false);
+    expect(spacePending("company", "company", none)).toBe(false);
+  });
+  it("waits for a remembered team or My notes that has not loaded", () => {
+    expect(spacePending("team:g1", "company", none)).toBe(true);
+    expect(spacePending("personal", "company", { teams: true, personal: false })).toBe(true);
+  });
+  it("stops waiting once the source answered without it (a stale pick)", () => {
+    expect(spacePending("team:g1", "company", all)).toBe(false);
+    expect(spacePending("personal", "company", all)).toBe(false);
   });
 });

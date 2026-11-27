@@ -66,11 +66,11 @@ export const TITLE_KEY_CHARS = 512;
 const TITLE_KEY_SQL = `(left(${TITLE_SQL}, ${TITLE_KEY_CHARS}) COLLATE "C")`;
 /**
  * `sort=name` keys on what a list row SHOWS: the file name without its folders
- * or extension (the web's `itemTitle`), lowercased so "apple" sits before
+ * or its `.md` (the web's `itemTitle`), lowercased so "apple" sits before
  * "Zebra". `sort=title` keys on the index title, which can differ from the
  * name on screen. Same length cap and cursor shape as the title key.
  */
-const NAME_KEY_SQL = `(left(lower(regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.[^.]+$', '')), ${TITLE_KEY_CHARS}) COLLATE "C")`;
+const NAME_KEY_SQL = `(left(lower(regexp_replace(regexp_replace(n.rel_path, '^.*/', ''), '\\.md$', '', 'i')), ${TITLE_KEY_CHARS}) COLLATE "C")`;
 /**
  * Decoder bounds, sized to accept anything the encoder emits: `t` is at most
  * TITLE_KEY_CHARS code points (2 UTF-16 units each at worst), `d` a doc id, and

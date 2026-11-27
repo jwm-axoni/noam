@@ -301,7 +301,7 @@ describe("sidebar lists", () => {
       const byName = await listAll(f.alice, f.vault, "sort=name", 3);
       const named = await pool.query(
         `SELECT id FROM notes WHERE id = ANY($1)
-          ORDER BY lower(regexp_replace(regexp_replace(rel_path, '^.*/', ''), '\\.[^.]+$', '')) COLLATE "C", id COLLATE "C"`,
+          ORDER BY lower(regexp_replace(regexp_replace(rel_path, '^.*/', ''), '\\.md$', '', 'i')) COLLATE "C", id COLLATE "C"`,
         [expected],
       );
       expect(byName.ids).toEqual(named.rows.map((r) => r.id));

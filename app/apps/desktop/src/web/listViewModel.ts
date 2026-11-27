@@ -195,9 +195,38 @@ export function newPageFolder(
   rowsFolder: string | null,
   home: string | null,
 ): string | null {
+  // No home known: the space is still loading, so nothing is made anywhere yet.
+  if (home === null) return kind === "team" ? rowsFolder : null;
   if (kind === "type") return rowsFolder ?? home;
   if (kind === "team") return rowsFolder;
   return home;
+}
+
+/**
+ * Inside a team or My notes, the folder most rows live in only counts when it
+ * is inside the space: a team's list also holds pages a wider grant reaches,
+ * and a new page must not land outside the space it was made from.
+ */
+export function rowsFolderIn(folder: string | null, roots: readonly { path: string }[] | null): string | null {
+  if (folder === null || roots === null) return folder;
+  const f = folder.toLowerCase();
+  return roots.some((r) => f === r.path.toLowerCase() || f.startsWith(`${r.path.toLowerCase()}/`)) ? folder : null;
+}
+
+/**
+ * The person's remembered space (a team, My notes) is not the one in effect,
+ * and what would bring it has not answered yet. A key that still has no space
+ * once its source HAS answered is stale (they left the team): not pending.
+ */
+export function spacePending(
+  pickedKey: string | null,
+  currentKey: string | null,
+  loaded: { teams: boolean; personal: boolean },
+): boolean {
+  if (!pickedKey || pickedKey === currentKey) return false;
+  if (pickedKey.startsWith("team:")) return !loaded.teams;
+  if (pickedKey === "personal") return !loaded.personal;
+  return false;
 }
 
 /** Arrow keys in the View menu: a step, an end, or null for any other key. */

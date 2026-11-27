@@ -15,6 +15,7 @@ import {
   groupRows,
   listViewKey,
   newPageFolder,
+  rowsFolderIn,
   pagesLine,
   parseListView,
   menuStep,
@@ -226,9 +227,11 @@ export function NoteListColumn({
   const items = state.status === "ready" ? state.items : [];
   const shown = filterRows(items, filter);
   const groups = groupRows(shown, view.group, now);
-  // Where "+" puts the page is decided once the rows are in; until then the button waits.
+  // Where "+" puts the page is decided once the rows are in (or failed to come); until then the button waits.
   const newPageIn =
-    state.status === "ready" ? newPageFolder(list.kind, items.length > 0 ? commonFolder(items) : null, newPageHome) : null;
+    state.status === "loading"
+      ? null
+      : newPageFolder(list.kind, rowsFolderIn(items.length > 0 ? commonFolder(items) : null, scoped ? space!.roots : null), newPageHome);
   const newPage =
     onNewPage && newPageIn !== null
       ? () => onNewPage(newPageIn, newPageProps({ type: list.kind === "type" ? list.value : null }))

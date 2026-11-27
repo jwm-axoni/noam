@@ -76,6 +76,7 @@ import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
 import { NoteListColumn } from "./NoteListColumn";
+import { spacePending } from "./listViewModel";
 import { SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
 import {
   buildSpaces,
@@ -405,6 +406,8 @@ function WebWorkspace({
   // on first ask (idempotent), so it is asked once per vault while the feature is on.
   const myNotesOn = !!(myRole && myRole.orgId === orgId && myRole.enabled?.includes("personal_space"));
   const [space, setSpace] = useState<{ vaultId: string; folderId: string; path: string } | null>(null);
+  // The vault whose My notes ask has answered (made or refused): until then a remembered My notes pick is still on its way.
+  const [spaceAsked, setSpaceAsked] = useState<string | null>(null);
   const [spaceBusy, setSpaceBusy] = useState(false);
   const ensureSpace = useCallback(async (vaultId: string) => {
     const r = await api.ensurePersonalSpace(vaultId);
@@ -416,9 +419,14 @@ function WebWorkspace({
     if (!myNotesOn || !openVaultId) return;
     let cancelled = false;
     api.ensurePersonalSpace(openVaultId).then(
-      (r) => !cancelled && setSpace({ vaultId: openVaultId, folderId: r.folderId, path: r.path }),
+      (r) => {
+        if (cancelled) return;
+        setSpace({ vaultId: openVaultId, folderId: r.folderId, path: r.path });
+        setSpaceAsked(openVaultId);
+      },
       () => {
         /* a frozen root or a refusal: the row still offers it, and says why on click */
+        if (!cancelled) setSpaceAsked(openVaultId);
       },
     );
     return () => {
@@ -1389,11 +1397,18 @@ function WebWorkspace({
             openSignal={listSignal}
             onNewPage={(folder, props) => void newPageWith(folder, props)}
             newPageHome={
-              list.kind === "mine"
-                ? (mySpace?.path ?? null)
-                : currentSpace && currentSpace.kind !== "company"
-                  ? (newNoteFolder(currentSpace)?.path ?? null)
-                  : ""
+              // A remembered team or My notes that has not loaded yet shows the company meanwhile:
+              // "+" waits rather than make a page at the shared root.
+              spacePending(spacePick && spacePick.vaultId === openVaultId ? spacePick.key : null, currentSpace?.key ?? null, {
+                teams: sidebarData.teamSpacesSettled,
+                personal: myRole !== null && myRole.orgId === orgId && (!myNotesOn || spaceAsked === openVaultId),
+              })
+                ? null
+                : list.kind === "mine"
+                  ? (mySpace?.path ?? null)
+                  : currentSpace && currentSpace.kind !== "company"
+                    ? (newNoteFolder(currentSpace)?.path ?? null)
+                    : ""
             }
             newPageBusy={creating}
           />

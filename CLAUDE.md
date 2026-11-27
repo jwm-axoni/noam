@@ -649,13 +649,14 @@ Z, Date created) and Show on each row (Tags, Status, Preview text, Owner). Only 
 (`notes-list?sort=`, "Title A to Z" as `sort=name`, `listViewModel.ts serverSort`); grouping, search (title, preview text, tags, over the rows loaded) and row fields happen
 in the browser, and a grouped list asks for 200 rows at a time. A page with two tags shows under both; tag and
 owner groups are biggest first, the "No …" group last; a group heading folds. A row draws the page's own
-OUTLINE icon in its colour (`noam_icon: lucide:<id>` + `noam_icon_color`, through `PresentationIcon`), else a
+OUTLINE icon in its colour (`noam_icon: lucide:<id>` + `noam_icon_color`, lucide's `DynamicIcon`), else a
 plain page outline (an unknown icon name too), and never an emoji (the owner's call). The choice is device-local
 per list (`noam.web.listView.<vaultId>.<listKey>`, the key carrying the space inside a team or My notes). In a
 column 380 px or narrower (the desktop's 340 px) the count is the total alone, the full line its tooltip (a
 container query on `.web-list-col`). "+" asks `newPageFolder`: a type's page goes where that type's pages live,
 All notes and My notes use where New note would put it (`newPageHome`: the space's folder, My notes, the root in
-the company space) and never guess from the rows, so an empty My notes cannot drop a page at the shared root. The
+the company space) and never guess from the rows, so an empty My notes cannot drop a page at the shared root; a remembered space that is
+still loading (`spacePending`) or a rows folder outside the space (`rowsFolderIn`) makes "+" wait or fall back to the space's folder. The
 menu takes focus on open, arrows walk it, Esc returns focus to its opener. Every decision is in the pure
 `listViewModel.ts`. Browser proof:
 `scripts/web-e2e-list-header.mjs` (demo seed, whose showcase gives ~20 notes tags and an icon).
