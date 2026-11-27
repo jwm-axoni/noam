@@ -10,6 +10,7 @@ import { resolveVaultAsset } from "../../lib/fileTypes/assetResolver";
 import {
   BLOB_RELIST_DELAYS_MS,
   UNAVAILABLE_ASSET,
+  BLOB_RETRY_MS,
   WebAssetIndex,
   assetSrc,
   blobUrl,
@@ -315,6 +316,33 @@ describe("a host that fetches blobs itself (the Mac app)", () => {
       await flush();
       expect(blobUrl("b-2")).toBe(UNAVAILABLE_ASSET);
     } finally {
+      setBlobLoader(null);
+    }
+  });
+
+  it("a failed fetch is tried again after a while, so one dropped connection is not permanent", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    let fail = true;
+    const loader = vi.fn(async () => {
+      if (fail) throw new Error("offline");
+      return new Uint8Array([1]);
+    });
+    setBlobLoader(loader);
+    try {
+      expect(blobUrl("b-9")).toBe("");
+      await flush();
+      expect(blobUrl("b-9")).toBe(UNAVAILABLE_ASSET);
+      now.mockReturnValue(1_000_000 + BLOB_RETRY_MS - 1);
+      expect(blobUrl("b-9")).toBe(UNAVAILABLE_ASSET);
+      expect(loader).toHaveBeenCalledTimes(1);
+      fail = false;
+      now.mockReturnValue(1_000_000 + BLOB_RETRY_MS);
+      expect(blobUrl("b-9")).toBe("");
+      await flush();
+      expect(blobUrl("b-9").startsWith("blob:")).toBe(true);
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
       setBlobLoader(null);
     }
   });

@@ -264,14 +264,14 @@ try {
   check("its text arrived over the sync socket", true);
   // An edit reaches the server over that same socket, carried by the token.
   const docId = noteHash.split("/n/")[1];
-  const before = Number((await db.query("select count(*)::int as n from doc_updates where doc_id = $1", [docId])).rows[0].n);
+  const before = Number((await db.query("select coalesce(max(id), 0)::bigint::text as n from doc_updates where doc_id = $1", [docId])).rows[0].n);
   await page.locator(".cm-content").first().click();
   await page.keyboard.press("ControlOrMeta+End");
   await page.keyboard.type(" Typed in the Mac app.");
   let updatesAfter = before;
   for (let i = 0; i < 40 && updatesAfter <= before; i++) {
     await page.waitForTimeout(250);
-    updatesAfter = Number((await db.query("select count(*)::int as n from doc_updates where doc_id = $1", [docId])).rows[0].n);
+    updatesAfter = Number((await db.query("select coalesce(max(id), 0)::bigint::text as n from doc_updates where doc_id = $1", [docId])).rows[0].n);
   }
   check("an edit in the Mac app reaches the server", updatesAfter > before, `${before} -> ${updatesAfter}`);
   shots.push(await shot(page, "4-note"));
@@ -282,6 +282,23 @@ try {
   await page.waitForTimeout(300);
   const copied = await page.evaluate(() => navigator.clipboard.readText());
   check("Copy link names the server's address", copied.startsWith(`${SERVER}/v/`), copied);
+
+  // An outside link the shell draws as a plain `<a target="_blank">` (a Home
+  // tile, a News post) goes to the default browser, not nowhere.
+  await page.evaluate(() => {
+    const a = document.createElement("a");
+    a.href = "https://example.org/handbook";
+    a.target = "_blank";
+    a.id = "e2e-outside-link";
+    a.textContent = "Handbook";
+    document.body.append(a);
+  });
+  await page.locator("#e2e-outside-link").click();
+  await page.waitForTimeout(200);
+  const openedNow = (await standIn(page)).opened;
+  check("an outside link opens in the default browser", openedNow.includes("https://example.org/handbook"), openedNow.join(", "));
+  check("and the app stays where it was", (await page.evaluate(() => location.href)).startsWith(APP));
+  await page.evaluate(() => document.getElementById("e2e-outside-link")?.remove());
 
   // Back goes to the previous screen.
   await page.goBack();

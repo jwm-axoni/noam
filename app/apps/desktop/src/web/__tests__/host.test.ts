@@ -1,5 +1,15 @@
 import { describe, expect, it, vi } from "vitest";
-import { createBrowserHost, createHashHost, hashFor, isOpenableUrl, joinOrigin, parseHashLocation } from "../host";
+import {
+  createBrowserHost,
+  createHashHost,
+  hashFor,
+  interceptLinks,
+  isOpenableUrl,
+  joinOrigin,
+  linkClickAction,
+  parseHashLocation,
+  type WebHost,
+} from "../host";
 
 /** Just enough of `window` for a host: a location, a history that writes it, and events. */
 function fakeWindow(start: { pathname?: string; search?: string; hash?: string; origin?: string } = {}) {
@@ -74,6 +84,8 @@ describe("links and outside URLs", () => {
     expect(isOpenableUrl("http://localhost:3010/x")).toBe(true);
     expect(isOpenableUrl("javascript:alert(1)")).toBe(false);
     expect(isOpenableUrl("file:///etc/passwd")).toBe(false);
+    // A note's `[mail](mailto:…)` still opens the mail app, as before the host.
+    expect(isOpenableUrl("mailto:someone@example.com")).toBe(true);
   });
 });
 
@@ -107,11 +119,13 @@ describe("the browser tab's host keeps today's behaviour", () => {
     const win = fakeWindow();
     const host = createBrowserHost(win as unknown as Window);
     host.openPathInNew("/v/acme/n/1");
-    expect(win.open).toHaveBeenCalledWith("/v/acme/n/1", "_blank", "noopener");
+    expect(win.open).toHaveBeenCalledWith("/v/acme/n/1", "_blank", "noopener,noreferrer");
     host.openExternal("https://example.org/x");
     expect(win.open).toHaveBeenLastCalledWith("https://example.org/x", "_blank", "noopener,noreferrer");
     host.openExternal("javascript:alert(1)");
     expect(win.open).toHaveBeenCalledTimes(2);
+    host.openExternal("mailto:someone@example.com");
+    expect(win.open).toHaveBeenLastCalledWith("mailto:someone@example.com", "_blank", "noopener,noreferrer");
     host.leaveTo("https://pay.example.com/checkout");
     expect(win.location.assign).toHaveBeenCalledWith("https://pay.example.com/checkout");
     host.leaveTo("data:text/html,hi");
@@ -191,5 +205,86 @@ describe("the Mac app's host", () => {
     host.leaveAfterSignOut();
     expect(win.history.replaceState).toHaveBeenLastCalledWith(null, "", "#/sign-in");
     expect(win.location.reload).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("links the Mac shell's own handlers leave alone", () => {
+  it("decides by the link alone", () => {
+    expect(linkClickAction({ href: "https://example.org", target: "_blank", modified: false })).toEqual({
+      kind: "external",
+      url: "https://example.org",
+    });
+    expect(linkClickAction({ href: "mailto:a@example.com", target: "", modified: false })?.kind).toBe("external");
+    expect(linkClickAction({ href: "/v/acme/n/1", target: "", modified: true })).toEqual({
+      kind: "app",
+      path: "/v/acme/n/1",
+      inNew: true,
+    });
+    expect(linkClickAction({ href: "/v/acme", target: "_blank", modified: false })).toMatchObject({ inNew: true });
+    expect(linkClickAction({ href: "/v/acme", target: "", modified: false })).toMatchObject({ inNew: false });
+    for (const href of ["#", "#section", "//evil.example/x", "javascript:alert(1)", "blob:tauri://x/1", ""]) {
+      expect(linkClickAction({ href, target: "", modified: false })).toBeNull();
+    }
+  });
+
+  function fakeDoc() {
+    const handlers = new Map<string, (e: MouseEvent) => void>();
+    const view = { location: { hash: "" } };
+    const doc = {
+      defaultView: view,
+      addEventListener: (t: string, h: (e: MouseEvent) => void) => handlers.set(t, h),
+      removeEventListener: (t: string) => handlers.delete(t),
+    };
+    const click = (attrs: Record<string, string>, init: Partial<MouseEvent> = {}, type = "click") => {
+      const link = { getAttribute: (n: string) => attrs[n] ?? null };
+      const e = {
+        defaultPrevented: false,
+        button: 0,
+        metaKey: false,
+        ctrlKey: false,
+        shiftKey: false,
+        target: { closest: () => link },
+        preventDefault: vi.fn(),
+        ...init,
+      };
+      handlers.get(type)?.(e as unknown as MouseEvent);
+      return e;
+    };
+    return { doc: doc as unknown as Document, view, click, handlers };
+  }
+
+  function fakeHost() {
+    return { openExternal: vi.fn(), openPathInNew: vi.fn() } as unknown as WebHost & {
+      openExternal: ReturnType<typeof vi.fn>;
+      openPathInNew: ReturnType<typeof vi.fn>;
+    };
+  }
+
+  it("sends outside URLs to the browser and app paths through the hash or the server", () => {
+    const { doc, view, click, handlers } = fakeDoc();
+    const host = fakeHost();
+    const off = interceptLinks(host, doc);
+    const ext = click({ href: "https://example.org/x", target: "_blank" });
+    expect(ext.preventDefault).toHaveBeenCalled();
+    expect(host.openExternal).toHaveBeenCalledWith("https://example.org/x");
+    click({ href: "/v/acme/n/1" }, { metaKey: true });
+    expect(host.openPathInNew).toHaveBeenCalledWith("/v/acme/n/1");
+    click({ href: "/v/acme/n/2" }, { button: 1 }, "auxclick");
+    expect(host.openPathInNew).toHaveBeenLastCalledWith("/v/acme/n/2");
+    click({ href: "/v/acme/recent" });
+    expect(view.location.hash).toBe("#/v/acme/recent");
+    off();
+    expect(handlers.size).toBe(0);
+  });
+
+  it("leaves a click a handler already took, and other buttons, alone", () => {
+    const { doc, click } = fakeDoc();
+    const host = fakeHost();
+    interceptLinks(host, doc);
+    const taken = click({ href: "https://example.org" }, { defaultPrevented: true });
+    expect(taken.preventDefault).not.toHaveBeenCalled();
+    click({ href: "https://example.org" }, { button: 2 });
+    click({ href: "#" });
+    expect(host.openExternal).not.toHaveBeenCalled();
   });
 });

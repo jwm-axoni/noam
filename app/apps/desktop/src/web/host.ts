@@ -70,9 +70,62 @@ export function joinOrigin(origin: string, path: string): string {
   return `${origin.replace(/\/+$/, "")}/${path.replace(/^\/+/, "")}`;
 }
 
-/** Only http(s) leaves the app; anything else (`javascript:`, `file:`) is dropped. */
+/** Only http(s) and `mailto:` leave the app; anything else (`javascript:`, `file:`) is dropped. */
 export function isOpenableUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url);
+  return /^(https?:\/\/|mailto:)/i.test(url);
+}
+
+/**
+ * What the Mac app does with a click on an `<a>` that no handler of the shell
+ * took (`defaultPrevented` false): the webview itself can neither open a new
+ * tab nor leave for the web, so an outside URL goes to the default browser,
+ * and an app path opens on the server's address (a modified or `_blank`
+ * click) or in place on the hash. For the Mac app only: a tab does all this itself. `null` leaves the click alone (`#…`
+ * anchors, `blob:` downloads).
+ */
+export type LinkClick =
+  | { kind: "external"; url: string }
+  | { kind: "app"; path: string; inNew: boolean };
+
+export function linkClickAction(link: {
+  href: string;
+  target: string;
+  modified: boolean;
+}): LinkClick | null {
+  const href = link.href.trim();
+  if (isOpenableUrl(href)) return { kind: "external", url: href };
+  if (href.startsWith("/") && !href.startsWith("//")) {
+    return { kind: "app", path: href, inNew: link.modified || link.target === "_blank" };
+  }
+  return null;
+}
+
+/** Routes the clicks `linkClickAction` names through `host`; returns the remover. */
+export function interceptLinks(host: WebHost, doc: Document = document): () => void {
+  const onClick = (e: MouseEvent) => {
+    if (e.defaultPrevented || (e.button !== 0 && e.button !== 1)) return;
+    const t = e.target as Element | null;
+    const el = t && typeof t.closest === "function" ? t.closest("a[href]") : null;
+    if (!el) return;
+    const action = linkClickAction({
+      href: el.getAttribute("href") ?? "",
+      target: el.getAttribute("target") ?? "",
+      modified: e.metaKey || e.ctrlKey || e.shiftKey || e.button === 1,
+    });
+    if (!action) return;
+    e.preventDefault();
+    if (action.kind === "external") host.openExternal(action.url);
+    else if (action.inNew) host.openPathInNew(action.path);
+    // In place: through the hash, whose `hashchange` the shell follows
+    // (`host.go` alone would move the address without telling the shell).
+    else if (doc.defaultView) doc.defaultView.location.hash = hashFor(action.path);
+  };
+  doc.addEventListener("click", onClick);
+  doc.addEventListener("auxclick", onClick);
+  return () => {
+    doc.removeEventListener("click", onClick);
+    doc.removeEventListener("auxclick", onClick);
+  };
 }
 
 /** A tab served by the Noam server: the URL path is the location, the page's origin is the server. */
@@ -99,7 +152,7 @@ export function createBrowserHost(win: Window = window): WebHost {
       if (isOpenableUrl(url)) win.location.assign(url);
     },
     openPathInNew(path) {
-      win.open(path, "_blank", "noopener");
+      win.open(path, "_blank", "noopener,noreferrer");
     },
     leaveAfterSignOut() {
       win.location.replace("/sign-in");

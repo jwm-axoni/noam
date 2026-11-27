@@ -51,7 +51,10 @@ export type BlobLoader = (id: string) => Promise<Uint8Array>;
 let blobLoader: BlobLoader | null = null;
 const objectUrls = new Map<string, string>();
 const loadingBlobs = new Set<string>();
-const failedBlobs = new Set<string>();
+// id → when its fetch failed; it is tried again after BLOB_RETRY_MS, so one
+// dropped connection does not leave an image broken until the next launch.
+const failedBlobs = new Map<string, number>();
+export const BLOB_RETRY_MS = 30_000;
 const blobListeners = new Set<() => void>();
 
 /** Install (or with `null` remove) the loader; every cached object URL is let go. */
@@ -78,7 +81,11 @@ export function blobUrl(id: string): string {
   if (!blobLoader) return blobPath(id);
   const hit = objectUrls.get(id);
   if (hit) return hit;
-  if (failedBlobs.has(id)) return UNAVAILABLE_ASSET;
+  const failedAt = failedBlobs.get(id);
+  if (failedAt !== undefined) {
+    if (Date.now() - failedAt < BLOB_RETRY_MS) return UNAVAILABLE_ASSET;
+    failedBlobs.delete(id);
+  }
   if (!loadingBlobs.has(id)) {
     loadingBlobs.add(id);
     const loader = blobLoader;
@@ -89,7 +96,7 @@ export function blobUrl(id: string): string {
           objectUrls.set(id, URL.createObjectURL(new Blob([bytes as BlobPart])));
         },
         () => {
-          if (blobLoader === loader) failedBlobs.add(id);
+          if (blobLoader === loader) failedBlobs.set(id, Date.now());
         },
       )
       .finally(() => {
@@ -215,6 +222,7 @@ export class WebAssetIndex {
     if (!this.index) return null;
     const reference = resolveVaultReference({ documentPath, source });
     const id = reference ? this.index.get(reference.path) : undefined;
+    if (reference && !id) this.noteMiss(reference.path);
     return id ? blobPath(id) : null;
   }
 

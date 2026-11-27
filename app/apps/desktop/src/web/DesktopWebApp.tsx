@@ -20,7 +20,7 @@ import { writeServerChoice } from "../lib/prefs";
 import { currentPlatform } from "../lib/platform/current";
 import { serverFailureMessage } from "../components/serverFailureMessage";
 import { setBlobLoader } from "./blobAssets";
-import { createHashHost } from "./host";
+import { createHashHost, interceptLinks } from "./host";
 import { WebApp } from "./WebApp";
 import { WebSignIn } from "./WebSignIn";
 
@@ -42,6 +42,10 @@ export function DesktopWebApp() {
     document.documentElement.setAttribute("data-host", "desktop");
     return () => document.documentElement.removeAttribute("data-host");
   }, []);
+
+  // Links the shell's own handlers leave to the browser (an outside URL, a
+  // cmd-click, `target="_blank"`) go through the host here instead.
+  useEffect(() => interceptLinks(host), [host]);
 
   useEffect(() => {
     setBlobLoader((id) => authManager.api.downloadBlob(id));
