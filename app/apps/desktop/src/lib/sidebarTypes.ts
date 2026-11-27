@@ -64,6 +64,8 @@ export interface NoteListItem {
   type?: string | null;
   /** Client-only: the knowledge base section a row sits in (the knowledge base list groups by it). */
   section?: string | null;
+  /** Only when asked with `properties=1`: its flat frontmatter as text, null while its text has not reached the server. */
+  properties?: Record<string, string[]> | null;
 }
 
 export type NoteListIcon = { kind: "emoji"; value: string } | { kind: "lucide"; id: string; color: string | null };
@@ -84,7 +86,7 @@ export interface NoteListQuery {
   limit?: number;
   /** Newest edit first (the default), A to Z by index title, newest page first, or A to Z by the name a row shows. */
   sort?: "updated" | "title" | "created" | "name";
-  /** `1` adds each row's frontmatter, `canEdit` and `approvedAt` (the table and board views). */
+  /** `1` adds each row's frontmatter, `canEdit` and `approvedAt` (the list's page property chips; the table and board views). */
   properties?: 1;
 }
 

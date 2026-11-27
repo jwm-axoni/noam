@@ -681,7 +681,10 @@ calendar days, never instants (`datePickerModel.ts`). Browser proof: `scripts/we
 **The list header** (picked option A "One View menu", mockups + parity list in `docs/design/list-header/`,
 `NoteListColumn.tsx`): the middle list's header is its name and count, then the sort in use, search, **View**
 and "+". View is ONE menu: Group by (None, Date updated, Tag, Status, Owner), Sort by (Last updated, Title A to
-Z, Date created) and Show on each row (Tags, Status, Preview text, Owner). Only the sort reaches the server
+Z, Date created) and Show on each row (Tags, Status, Preview text, Owner, then "Page properties": the frontmatter keys
+the list's rows carry, `rowPropertyKeys`, eight at most, never `type` or `tags`; a switched-on one is a quiet "key value"
+chip ahead of the team and tags, `rowProps` + `rowChips`, six at most; the rows are read with `properties=1` once the menu
+has been opened in a list or while one is on; not in the knowledge base list, whose read has no properties). Only the sort reaches the server
 (`notes-list?sort=`, "Title A to Z" as `sort=name`, `listViewModel.ts serverSort`); grouping, search (title, preview text, tags, over the rows loaded) and row fields happen
 in the browser, and a grouped list asks for 200 rows at a time. A page with two tags shows under both; tag and
 owner groups are biggest first, the "No …" group last; a group heading folds. A row draws the page's own

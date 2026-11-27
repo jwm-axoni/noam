@@ -4,7 +4,7 @@ The owner picked **Option A: one "View" menu in the list header.** The header ab
 or My notes is the list's name and count, then four small controls: the sort in use (a click opens the menu),
 search, **View** and **+**. View opens one menu with three parts: *Group by* (None, Date updated, Tag, Status,
 Owner), *Sort by* (Last updated, Title A to Z, Date created) and *Show on each row* (Tags, Status, Preview
-text, Owner). The choice is remembered per list, on the device (`noam.web.listView.<vaultId>.<listKey>`).
+text, Owner, then the page properties the list's pages have). The choice is remembered per list, on the device (`noam.web.listView.<vaultId>.<listKey>`).
 
 This replaces the List · Table · Board switch that sat in the same header. The column lists pages and nothing
 else; tables and boards move to a database page (picked separately, not built yet). Their code is parked in
@@ -50,7 +50,9 @@ Other built states: [built-header-1280.png](built-header-1280.png) and
 [built-my-notes-1280.png](built-my-notes-1280.png) (inside the My notes space),
 [built-grouped-by-status-1280.png](built-grouped-by-status-1280.png),
 [built-search-1280.png](built-search-1280.png),
-[built-view-menu-dark-1280.png](built-view-menu-dark-1280.png).
+[built-view-menu-dark-1280.png](built-view-menu-dark-1280.png),
+[built-view-menu-properties-1280.png](built-view-menu-properties-1280.png) (a page property switched on) and
+[built-row-properties-1280.png](built-row-properties-1280.png) (two properties on each row).
 
 ## Parity list
 
@@ -66,6 +68,7 @@ Other built states: [built-header-1280.png](built-header-1280.png) and
 | A page with two tags shows under both; biggest tag first; "No tag" last | Built |
 | Sort by: Last updated, Title A to Z, Date created | Built. A to Z is by the name each row shows (the file's name, upper and lower case together), asked of the server as `sort=name` |
 | Show on each row: Tags, Status, Preview text, Owner | Built. Owner starts on (the mockup drew it off) because every row already showed its owner |
+| Page properties on each row | Extra, asked for after the pick: under those four, View lists the properties this list's pages carry (status, due, owner…; eight at most, the usual ones first, never the type or the tags), each with a switch. A property that is on shows on every row that has it as a quiet chip ("due 2026-12-08"), before the team and the tags, on the row's one line: two chips, the rest behind "+N". Six can be on at once. Not in the knowledge base list, whose rows carry no properties yet |
 | "+" new page in the header | Built. A type's page starts with that type and goes where that type's pages live; from All notes or My notes it goes where New note would put it (the space's folder, My notes, or the root in the company space), never somewhere guessed from the rows on screen. It waits until the list has loaded |
 | Keyboard | The menu takes focus when it opens, Arrow keys, Home and End walk it, Esc hands focus back to the button that opened it |
 | Row: icon, title, verified shield, preview, status pill, tags, "2h ago · Owner" | Built |

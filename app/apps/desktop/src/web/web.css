@@ -12594,6 +12594,18 @@ div.web-helper-loadnote > .web-btn {
   padding-top: 12px;
   border-top: 1px solid var(--border);
 }
+.web-list-viewmenu-sub {
+  margin: 6px 0 0;
+  padding: 4px 10px 2px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.web-list-viewmenu-key {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .web-list-viewmenu-row {
   display: flex;
   align-items: center;
@@ -12842,6 +12854,13 @@ div.web-helper-loadnote > .web-btn {
 .web-list-tag.is-short {
   flex: none;
   min-width: 0;
+}
+/* A page property the person switched on in View: its name, quiet, then what the page says. */
+.web-list-tag.is-prop {
+  max-width: 170px;
+}
+.web-list-tag-key {
+  color: var(--text-tertiary);
 }
 .web-list-tag.is-more {
   flex: none;

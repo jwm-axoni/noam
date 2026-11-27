@@ -10,6 +10,10 @@ import {
   longTitle,
   rowPill,
   rowChips,
+  rowPropertyKeys,
+  rowProps,
+  toggleRowProp,
+  MENU_PROPS_MAX,
   filterRows,
   groupRows,
   listViewKey,
@@ -53,8 +57,15 @@ describe("parseListView", () => {
   });
 
   it("keeps a valid choice", () => {
-    const v = { group: "tag", sort: "title", show: { tags: false, status: true, preview: false, owner: true } };
+    const v = { group: "tag", sort: "title", show: { tags: false, status: true, preview: false, owner: true }, props: ["due", "status"] };
     expect(parseListView(v)).toEqual(v);
+  });
+
+  it("keeps the switched-on page properties: real names, once each, six at most, none in the knowledge base", () => {
+    expect(parseListView({ props: ["due", "", 7, "due", "x".repeat(65), "status"] }).props).toEqual(["due", "status"]);
+    expect(parseListView({ props: ["a", "b", "c", "d", "e", "f", "g"] }).props).toEqual(["a", "b", "c", "d", "e", "f"]);
+    expect(parseListView({ props: "due" }).props).toEqual([]);
+    expect(parseListView({ props: ["due"] }, "kb").props).toEqual([]);
   });
 
   it("names its storage key per workspace and list, and its sort", () => {
@@ -321,5 +332,62 @@ describe("rowChips", () => {
     });
     expect(rowChips(null, undefined)).toEqual({ shown: [], more: 0, rest: "" });
     expect(rowChips(null, ["a", "b", "c"], 1)).toEqual({ shown: [{ text: "a", kind: "tag", short: true }], more: 2, rest: "b, c" });
+  });
+});
+
+describe("page properties on a row", () => {
+  const rows = [
+    item("a", { properties: { type: ["Project"], owner: ["Priya Nair"], status: ["In progress"], due: ["2026-12-08"], tags: ["q4"] } }),
+    item("b", { properties: { type: ["Project"], owner: ["Lena Park"], status: ["Planned"], audience: ["Everyone", "New hires"] } }),
+    item("c", { properties: null }),
+    item("d"),
+  ];
+
+  it("offers what the list's pages carry, the usual ones first, never the type or the tags", () => {
+    expect(rowPropertyKeys(rows, [])).toEqual(["status", "owner", "due", "audience"]);
+    expect(rowPropertyKeys([], [])).toEqual([]);
+    // A name too long to be remembered is not offered.
+    expect(rowPropertyKeys([item("long", { properties: { ["k".repeat(65)]: ["1"], due: ["x"] } })], [])).toEqual(["due"]);
+  });
+
+  it("offers eight at most, and always the ones that are on", () => {
+    const many = [item("m", { properties: Object.fromEntries("abcdefghijkl".split("").map((k) => [k, ["1"]])) })];
+    expect(rowPropertyKeys(many, [])).toHaveLength(MENU_PROPS_MAX);
+    expect(rowPropertyKeys(many, ["l", "gone"])).toEqual([..."abcdefgh".split(""), "l", "gone"]);
+    expect(rowPropertyKeys(rows, ["status"])).toEqual(["status", "owner", "due", "audience"]);
+  });
+
+  it("a switch adds a property last or drops it, the oldest giving way past six", () => {
+    expect(toggleRowProp([], "due")).toEqual(["due"]);
+    expect(toggleRowProp(["due", "status"], "due")).toEqual(["status"]);
+    expect(toggleRowProp(["a", "b", "c", "d", "e", "f"], "g")).toEqual(["b", "c", "d", "e", "f", "g"]);
+  });
+
+  it("reads a page's own values in the order switched on, skipping what the page lacks", () => {
+    expect(rowProps(rows[0], ["due", "status", "audience"])).toEqual([
+      { key: "due", value: "2026-12-08" },
+      { key: "status", value: "In progress" },
+    ]);
+    expect(rowProps(rows[1], ["audience"])).toEqual([{ key: "audience", value: "Everyone, New hires" }]);
+    expect(rowProps(rows[2], ["status"])).toEqual([]);
+    expect(rowProps(rows[3], ["constructor", "status"])).toEqual([]);
+    expect(rowProps(item("e", { properties: { status: [" ", ""] } }), ["status"])).toEqual([]);
+    expect(rowProps(item("f", { properties: { status: [7 as unknown as string, "Done"] } }), ["status"])).toEqual([{ key: "status", value: "Done" }]);
+  });
+
+  it("draws them before the team and the tags, still two chips and the rest behind +N", () => {
+    expect(rowChips("HR", ["policy"], undefined, rowProps(rows[0], ["due", "status"]))).toEqual({
+      shown: [
+        { text: "2026-12-08", kind: "prop", key: "due", short: false },
+        { text: "In progress", kind: "prop", key: "status", short: false },
+      ],
+      more: 2,
+      rest: "HR, policy",
+    });
+    expect(rowChips(null, [], 1, rowProps(rows[0], ["due", "status"]))).toEqual({
+      shown: [{ text: "2026-12-08", kind: "prop", key: "due", short: false }],
+      more: 1,
+      rest: "status: In progress",
+    });
   });
 });
