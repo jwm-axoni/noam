@@ -2522,6 +2522,15 @@ export class ApiClient {
     return data;
   }
 
+  /** A copy of a note beside the original ("<name> copy"); the copy is a new note. */
+  async duplicateNote(id: string): Promise<{ docId: string; vaultId: string; folderId: string | null; relPath: string }> {
+    const { data } = await this.request<{ docId: string; vaultId: string; folderId: string | null; relPath: string }>(
+      "POST",
+      `/api/notes/${encodeURIComponent(id)}/duplicate`,
+    );
+    return data;
+  }
+
   /** Soft-delete a note (keeps its doc_id row; drops it from the registry list). */
   async deleteNote(id: string): Promise<void> {
     await this.request<unknown>("DELETE", `/api/notes/${encodeURIComponent(id)}`);

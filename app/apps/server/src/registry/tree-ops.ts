@@ -239,7 +239,14 @@ export function likeEscape(s: string): string {
 }
 
 /** A move/rename was refused for an integrity reason (not permissions). */
-export class TreeOpError extends Error {}
+export class TreeOpError extends Error {
+  /** A stable name for the refusal, for clients that must not read the message. */
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.code = code;
+  }
+}
 
 /** Rewrite the path prefix of every descendant folder + note of a moved folder.
  *  `oldPath`/`newPath` are the folder's own paths; children share the prefix. */
@@ -522,7 +529,7 @@ export async function moveNote(
         "SELECT 1 FROM notes WHERE vault_id = $1 AND lower(rel_path) = lower($2) AND deleted_at IS NULL AND id <> $3 LIMIT 1",
         [note.vault_id, relPath, docId],
       );
-      if ((clash.rowCount ?? 0) > 0) throw new TreeOpError("A note already exists at that path");
+      if ((clash.rowCount ?? 0) > 0) throw new TreeOpError("A note already exists at that path", "path_taken");
     }
 
     await tx.query(

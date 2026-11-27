@@ -9,6 +9,8 @@ import {
   type BlockOp,
 } from "@noam/contracts/blocks";
 import { pool } from "../db/pool.js";
+import { COPY_NAME_TRIES, copyPath } from "../registry/copy-name.js";
+import { hasFileDenies } from "../registry/copy-privacy.js";
 import { orgRole } from "../permissions/lookup.js";
 import type { Permission } from "../permissions/resolver.js";
 import {
@@ -932,6 +934,8 @@ export async function createNote(
     title?: string | null;
     folderId?: string | null;
     content?: string;
+    /** Never adopt a live note already at the path: throw {@link PathTakenError} instead (a copy must be a NEW note). */
+    insertOnly?: boolean;
   },
 ) {
   await requireVaultInScope(ctx.auth, input.vaultId);
@@ -980,6 +984,7 @@ export async function createNote(
     [input.vaultId, storedRelPath],
   );
   if (existing.rows[0]) {
+    if (input.insertOnly) throw new PathTakenError();
     const row = existing.rows[0];
     // The adopted note's id, stored title and spelling are an answer about
     // managed content: the same model/tool approval as a read. (The folder
@@ -1044,6 +1049,63 @@ export async function createNote(
     adopted: false,
     seeded: Boolean(input.content),
   };
+}
+
+/** `createNote({ insertOnly })` found a live note at the path. Internal: never reaches a caller. */
+class PathTakenError extends Error {}
+
+/**
+ * A copy of a note beside the original: same folder, "<name> copy", then
+ * "<name> copy 2"… (`registry/copy-name.ts`, the web's Duplicate names it the
+ * same way). It is `readNote` followed by `createNote`, nothing else, so every
+ * gate of both applies: the read's permission, egress and freshness rules
+ * (under `approved_text_flag` a stale note is copied from its approved text,
+ * the only text this caller is served), then the create's folder permission,
+ * service placement, run taint and frozen root. The copy is always a NEW note
+ * (never an adopted one) with no approval of its own.
+ */
+export async function duplicateNote(ctx: McpContext, docId: string) {
+  const source = await readNote(ctx, docId);
+  // "Not uploaded" is not "empty": `readNote` answers "" for a note whose text
+  // never reached the server, and a copy of that would be an empty page.
+  if ((await ctx.docWriter.peekContent(source.vaultId, docId)) === null) {
+    throw new McpToolError("This note's text has not reached the server yet. Try again once it has synced.");
+  }
+  // A note that is itself Private (or blocked for someone) needs a copy that is
+  // Private the same way, which is the app's Duplicate (`registry/copy-privacy.ts`).
+  // An agent's `create_note` cannot write those rows, so it is refused here
+  // rather than copied into a page the whole folder can read.
+  if (await hasFileDenies(pool, docId)) {
+    throw new McpToolError(
+      "This note is private to specific people, so a copy made here would not stay private. Duplicate it from the app instead.",
+      { code: "forbidden" },
+    );
+  }
+  for (let n = 0; n < COPY_NAME_TRIES; n++) {
+    const relPath = copyPath(source.relPath, n);
+    const taken = await pool.query(
+      "SELECT 1 FROM notes WHERE vault_id = $1 AND lower(rel_path) = lower($2) AND deleted_at IS NULL LIMIT 1",
+      [source.vaultId, relPath],
+    );
+    if (taken.rowCount) continue;
+    try {
+      // `insertOnly`: `createNote` would otherwise ADOPT a live note at the
+      // path and seed an empty one, i.e. write the copy into somebody else's
+      // page. A taken name (seen up front, or lost to a racing insert) is skipped.
+      const made = await createNote(ctx, {
+        vaultId: source.vaultId,
+        relPath,
+        folderId: source.folderId,
+        content: source.content,
+        insertOnly: true,
+      });
+      return { ...made, copiedFrom: docId };
+    } catch (err) {
+      if (err instanceof PathTakenError || (err as { code?: string }).code === "23505") continue;
+      throw err;
+    }
+  }
+  throw new McpToolError("Too many copies of this note already exist in its folder");
 }
 
 /**

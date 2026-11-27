@@ -4642,6 +4642,129 @@ a.web-home-tile:focus-visible,
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+/* The right-click menu on a row (docs/design/row-menu/). */
+.web-list-item.is-menu {
+  background: var(--bg-hover);
+}
+.web-list-item {
+  -webkit-touch-callout: none;
+}
+.web-rowmenu-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+}
+.web-rowmenu {
+  position: fixed;
+  width: 232px;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg, 0 10px 30px rgba(0, 0, 0, 0.16));
+  color: var(--text-primary);
+  font-size: 13px;
+}
+.web-rowmenu-title {
+  display: none;
+}
+.web-rowmenu-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.web-rowmenu-item svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.7;
+  color: var(--text-tertiary);
+}
+.web-rowmenu-item > span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-rowmenu-item:hover,
+.web-rowmenu-item:focus-visible {
+  background: var(--bg-hover);
+  outline: none;
+}
+.web-rowmenu-item.is-danger,
+.web-rowmenu-item.is-danger svg {
+  color: color-mix(in srgb, var(--danger) 85%, var(--text-primary));
+}
+.web-rowmenu-input {
+  width: 100%;
+  height: 36px;
+  margin: 6px 0 12px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+}
+.web-rowmenu-input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.web-rowmenu-trail {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 699px) {
+  /* A phone has no pointer to open beside: the menu is a sheet from the bottom. */
+  .web-rowmenu-backdrop {
+    background: color-mix(in srgb, var(--text-primary) 18%, transparent);
+  }
+  .web-rowmenu {
+    left: 0 !important;
+    right: 0;
+    top: auto !important;
+    bottom: 0;
+    width: auto;
+    padding: 8px 8px calc(12px + env(safe-area-inset-bottom, 0px));
+    border-width: 1px 0 0;
+    border-radius: 14px 14px 0 0;
+    font-size: 15px;
+  }
+  .web-rowmenu-title {
+    display: block;
+    margin: 4px 10px 6px;
+    overflow: hidden;
+    color: var(--text-secondary);
+    font-size: 13px;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .web-rowmenu-item {
+    min-height: 44px;
+  }
+  .web-rowmenu-item svg {
+    width: 18px;
+    height: 18px;
+  }
+}
 .web-list-title {
   display: flex;
   align-items: center;

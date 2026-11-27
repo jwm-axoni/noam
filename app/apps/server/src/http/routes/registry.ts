@@ -934,7 +934,7 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     // not bare membership. This also closes the relocate-to-escalate path: a
     // member with no access to the note can't rename/move it at all.
     if (!(await canEditDoc(session.userId, id))) {
-      return c.json({ error: "You cannot modify this note" }, 403);
+      return c.json({ error: "You cannot modify this note", code: "cannot_modify_note" }, 403);
     }
     const folderId = body.folderId === undefined ? undefined : (body.folderId ?? null);
     const moveInput = {
@@ -962,7 +962,7 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
       plan.folderId !== row.folder_id &&
       !(await canEditFolder(session.userId, plan.folderId))
     ) {
-      return c.json({ error: "You cannot move this note there" }, 403);
+      return c.json({ error: "You cannot move this note there", code: "cannot_move_there" }, 403);
     }
     // Managed spaces (S3c): out of a managed space only by an owner/admin.
     if (plan.folderId !== row.folder_id) {
@@ -1007,7 +1007,9 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
         200,
       );
     } catch (err) {
-      if (err instanceof TreeOpError) return c.json({ error: err.message }, 400);
+      if (err instanceof TreeOpError) {
+        return c.json(err.code ? { error: err.message, code: err.code } : { error: err.message }, 400);
+      }
       throw err;
     }
   });

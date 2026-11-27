@@ -75,7 +75,7 @@ Other built states: [built-header-1280.png](built-header-1280.png) and
 | Dark mode | Built |
 | A close × in the header | Extra, not in the mockup: closes the list as before |
 | Footer "Open 7 · Archived 2" | Deferred. Pages have no archived state yet, so there is nothing to count |
-| Right-click menu on a row | Deferred to its own change, with the matching agent tools |
+| Right-click menu on a row | Built in its own change: see `docs/design/row-menu/` |
 | The type's default icon and colour for pages without their own | Deferred to the sidebar and types work |
 | A picker to change a page's icon and colour | Deferred to the sidebar and icons work (today the keys are set in the page's properties source or by an agent's `edit_note`) |
 | The mockup's sidebar (Views, Archive, Folders rows) | Not built on purpose: the owner dropped Views and Archive and asked for a quieter sidebar, drawn separately |

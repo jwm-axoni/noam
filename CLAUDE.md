@@ -660,6 +660,16 @@ still loading (`spacePending`) or a rows folder outside the space (`rowsFolderIn
 menu takes focus on open, arrows walk it, Esc returns focus to its opener. Every decision is in the pure
 `listViewModel.ts`. Browser proof:
 `scripts/web-e2e-list-header.mjs` (demo seed, whose showcase gives ~20 notes tags and an icon).
+**The row menu** (the picked list header mockup's right-click state, mockup + parity list in
+`docs/design/row-menu/`, `RowMenu.tsx`): a right-click, the menu key or Shift+F10 on a row of the middle list
+opens a menu at the pointer (portalled, pulled back inside the window; a bottom sheet after a 500 ms press
+below 700 px, where a short tap still opens the page): Open in new tab, Add to / Remove from Starred (the top
+bar's `toggleStar`), Rename, Duplicate, Move to…, Copy link, Export… (the existing `ExportDialog`) and Delete.
+Rename and Move are the ordinary note PATCH (a rename keeps the folder and the doc id; a slash, an empty name
+or a taken name is refused in the window), Delete is the ordinary soft delete behind a confirm, and Duplicate
+is `POST /api/notes/:docId/duplicate`, whose copy then opens. The menu adds no permission: every refusal is the
+server's, put in plain words. The open note stays open, and deleting the open note goes to Home. Every decision
+is in the pure `rowMenuModel.ts`. Browser proof: `scripts/web-e2e-row-menu.mjs` (demo seed).
 **Table and board views are parked** (they were a List · Table · Board switch in this header, picked option A
 in `docs/design/table-board/`; the owner then moved them to a database page type, not built yet).
 `PropertyViewsPanel.tsx` is that column, moved verbatim and mounted nowhere, with `ListViews.tsx` and the pure
@@ -1101,12 +1111,25 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (38; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (39; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
   anchor must match exactly once unless `all`), `update_note` sends only the changed span, and
   `append_note` accepts an `idempotencyKey` so a retried call cannot append twice.
+  `duplicate_note` (and its HTTP twin `POST /api/notes/:docId/duplicate`, `http/routes/note-duplicate.ts`, the
+  web row menu's Duplicate) makes a NEW note beside the original with its live text, named by
+  `registry/copy-name.ts copyPath` ("<name> copy", then "copy 2"…; a copy of a copy counts on): the caller must
+  read the original (HTTP 404 otherwise) and be able to create in its folder (403 `no_write_access`, a frozen
+  root 403 `root_frozen`), text that never reached the server is 409 `content_not_on_server` (a tool error on
+  MCP), and the copy carries no approval, comments or grants. A copy is never easier to read than the page:
+  the folder's rules reach it as they reach the original, and the note's OWN `denied` share rows (item-Private,
+  a per-user block) are copied in the INSERT's transaction with an `edit` row for the copier
+  (`registry/copy-privacy.ts`); `locked` and view/edit rows are not. The MCP tool is `readNote` then
+  `createNote({ insertOnly })`, so it inherits every gate of both (scope, egress, run taint), never adopts or
+  seeds a note already at the name, and refuses a source with its own `denied` rows (an agent's create cannot
+  write them). The note PATCH now names its refusals: 400 `path_taken`, 403 `cannot_modify_note`, 403
+  `cannot_move_there`. Proofs: `tests/note-duplicate.test.ts`.
   **Blocks** (`@noam/contracts/blocks`, the one pure parser, round-trips byte for byte): a block is a
   top-level Markdown block keyed by its Obsidian `^id` (inline on a paragraph/heading/image/embed, on
   its own line after a list/table/fence/etc., since a list's last-line `^id` names an ITEM like the

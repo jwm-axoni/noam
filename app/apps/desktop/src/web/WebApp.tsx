@@ -114,6 +114,8 @@ import { BillingPage } from "./BillingPage";
 import { parseEgressTab } from "./egressModel";
 import { MoveToTeamDialog } from "./MoveToTeam";
 import { ExportDialog } from "./ExportDialog";
+import { DeletePageDialog, MovePageDialog, RenamePageDialog, RowMenu, type RowTarget } from "./RowMenu";
+import { duplicateError, pageLink, type RowAction } from "./rowMenuModel";
 import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
@@ -439,6 +441,10 @@ function WebWorkspace({
   const [moving, setMoving] = useState(false);
   const [publishingToKb, setPublishingToKb] = useState(false);
   const [exporting, setExporting] = useState(false);
+  // The list's right-click menu, and the one window an action of it has open.
+  const [rowMenu, setRowMenu] = useState<{ target: RowTarget; at: { x: number; y: number } } | null>(null);
+  const [rowDialog, setRowDialog] = useState<{ kind: "rename" | "move" | "delete" | "export"; target: RowTarget } | null>(null);
+  const [rowBusy, setRowBusy] = useState(false);
   const sidebarData = useSidebarData(api, orgId, openVaultId, isVaultAdmin);
   const factoryData = useFactoryData(api, openVaultId, orgId, factoryRoute?.factoryId ?? null);
   // A factory opened with no request named shows the newest one to review.
@@ -1039,6 +1045,62 @@ function WebWorkspace({
       setStarBusy(false);
     }
   };
+  // One action of the list's right-click menu. Each is a route this person's session already
+  // has; a refusal is said in plain words and nothing changes.
+  const onRowAction = (action: RowAction) => {
+    const target = rowMenu?.target;
+    setRowMenu(null);
+    if (!target) return;
+    const href = noteHref(vaultKey(vault), target.docId);
+    if (action === "open-tab") {
+      window.open(href, "_blank", "noopener");
+    } else if (action === "star") {
+      void toggleStar(target.docId);
+    } else if (action === "copy-link") {
+      void navigator.clipboard
+        .writeText(pageLink(window.location.origin, href))
+        .then(() => toast("Link copied"))
+        .catch(() => toast("Couldn't copy the link. Copy it from the address bar instead.", "error"));
+    } else if (action === "duplicate") {
+      if (rowBusy) return;
+      setRowBusy(true);
+      void (async () => {
+        try {
+          let copy;
+          try {
+            copy = await api.duplicateNote(target.docId);
+          } catch (e) {
+            toast(duplicateError(e), "error");
+            return;
+          }
+          // The copy is made. A failed tree read must not read as a failed
+          // duplicate, or a retry makes a second copy.
+          toast(`Duplicated as "${noteLabel(copy.relPath)}"`);
+          try {
+            await reloadTree(vault);
+          } catch {
+            return; // the next read of the tree shows it
+          }
+          openNote(copy.docId);
+        } finally {
+          setRowBusy(false);
+        }
+      })();
+    } else {
+      setRowDialog({ kind: action, target });
+    }
+  };
+  // After a rename, a move or a delete: read the tree again (the list follows it).
+  const afterRowChange = async (message: string | null, deletedDocId: string | null = null) => {
+    setRowDialog(null);
+    if (deletedDocId && note?.docId === deletedDocId) navigate(vaultHref(vaultKey(vault)));
+    if (message) toast(message);
+    try {
+      await reloadTree(vault);
+    } catch {
+      /* the change is saved; the next read of the tree shows it */
+    }
+  };
   const myNotesCount = mySpace ? shownNotes.filter((n) => inSpace(n.path, mySpace.path)).length : null;
   const openMyNotes = async () => {
     if (spaceBusy) return;
@@ -1396,6 +1458,10 @@ function WebWorkspace({
             refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
             openSignal={listSignal}
             onNewPage={(folder, props) => void newPageWith(folder, props)}
+            onRowMenu={(item, at) =>
+              setRowMenu({ target: { docId: item.docId, path: item.relPath, label: noteLabel(item.relPath) }, at })
+            }
+            menuDocId={rowMenu?.target.docId ?? null}
             newPageHome={
               // A remembered team or My notes that has not loaded yet shows the company meanwhile:
               // "+" waits rather than make a page at the shared root.
@@ -1882,6 +1948,56 @@ function WebWorkspace({
             reloadReview();
           }}
           onClose={() => setVerifyOpen(false)}
+        />
+      )}
+      {rowMenu && (
+        <RowMenu
+          target={rowMenu.target}
+          at={rowMenu.at}
+          starred={isStarred(sidebarPrefs, rowMenu.target.docId)}
+          onAction={onRowAction}
+          onClose={() => setRowMenu(null)}
+        />
+      )}
+      {rowDialog?.kind === "rename" && (
+        <RenamePageDialog
+          api={api}
+          target={rowDialog.target}
+          onRenamed={() => void afterRowChange(null)}
+          onClose={() => setRowDialog(null)}
+        />
+      )}
+      {rowDialog?.kind === "move" && (
+        <MovePageDialog
+          api={api}
+          target={rowDialog.target}
+          tree={tree}
+          onMoved={(folder) => void afterRowChange(`Moved to ${folder}`)}
+          onClose={() => setRowDialog(null)}
+        />
+      )}
+      {rowDialog?.kind === "delete" && (
+        <DeletePageDialog
+          api={api}
+          target={rowDialog.target}
+          onDeleted={() => void afterRowChange("Page deleted", rowDialog.target.docId)}
+          onClose={() => setRowDialog(null)}
+        />
+      )}
+      {rowDialog?.kind === "export" && (
+        <ExportDialog
+          api={api}
+          vaultId={vault.id}
+          note={{ docId: rowDialog.target.docId, label: rowDialog.target.label }}
+          folder={(() => {
+            const f = parentFolder(tree, rowDialog.target.path);
+            return f && f.id ? { id: f.id, label: f.label } : null;
+          })()}
+          onClose={() => setRowDialog(null)}
+          onDone={(name) => {
+            setRowDialog(null);
+            toast(`Exported ${name}`);
+          }}
         />
       )}
       {exporting && note && (

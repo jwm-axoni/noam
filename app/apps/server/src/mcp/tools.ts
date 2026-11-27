@@ -6,6 +6,7 @@ import {
   listBlocks,
   createFolder,
   createNote,
+  duplicateNote,
   deleteFolder,
   deleteNote,
   editNote,
@@ -598,6 +599,18 @@ export const TOOLS: McpTool[] = [
         optStr(a, "expectedRevision"),
       );
     },
+  },
+  {
+    name: "duplicate_note",
+    description:
+      "Make a copy of a note beside the original: same folder, named '<name> copy' (then '<name> copy 2', and so on). You need read access to the note and edit access to its folder. The copy is a new note with its own docId and no approval. Returns the copy's docId and relPath.",
+    inputSchema: {
+      type: "object",
+      properties: { docId: S("docId of the note to copy") },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) => duplicateNote(ctx, reqStr(a, "docId")),
   },
   {
     name: "delete_note",
