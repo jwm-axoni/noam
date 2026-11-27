@@ -1251,6 +1251,16 @@
 .web-btn.primary-dark:hover:not(:disabled) {
   background: color-mix(in srgb, var(--text-primary) 88%, var(--bg-surface));
 }
+/* The quiet primary: a soft tint of the accent with a matching border, for a
+   page's main action where a solid block would shout. */
+.web-btn.primary-soft {
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--bg-surface));
+  color: color-mix(in srgb, var(--accent) 85%, var(--text-primary));
+}
+.web-btn.primary-soft:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-surface));
+}
 .web-btn:disabled {
   opacity: 0.6;
   cursor: default;
@@ -1865,16 +1875,24 @@
 .web-review-list {
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 12px 24px;
-  border-right: 1px solid var(--web-hairline);
+  padding: 0 0 24px;
+  border-right: 1px solid var(--border);
+  background: var(--bg-surface);
 }
+/* The list reads like every other list column: a quiet name and count, then
+   white rows with dividers and the accent bar on the open one. */
 .web-review-list h1 {
-  margin: 4px 8px 12px;
-  font-size: 20px;
-  font-weight: 700;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding: 16px 18px 10px;
+  font-size: 15px;
+  font-weight: 600;
 }
 .web-review-count {
   color: var(--text-tertiary);
+  font-size: 12px;
   font-weight: 400;
 }
 /* One row, never wrapped: a lone chip on a second row reads as broken. Sized so all
@@ -1883,7 +1901,9 @@
   display: flex;
   flex-wrap: nowrap;
   gap: 4px;
-  margin: 0 4px 14px;
+  margin: 0;
+  padding: 0 14px 12px;
+  border-bottom: 1px solid var(--border);
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1893,9 +1913,9 @@
 .web-review-chip {
   flex: none;
   height: 26px;
-  padding: 0 7px;
+  padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 13px;
+  border-radius: 6px;
   background: transparent;
   color: var(--text-secondary);
   font: inherit;
@@ -1907,13 +1927,15 @@
   opacity: 0.7;
 }
 .web-review-chip:hover {
-  border-color: var(--border-strong);
+  background: var(--bg-hover);
   color: var(--text-primary);
 }
+/* The chosen chip is a soft tint, never a solid block (the owner's call, 2026-11-27). */
 .web-review-chip.is-active {
-  border-color: var(--text-primary);
-  background: var(--text-primary);
-  color: var(--bg-surface);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--accent) 13%, transparent);
+  color: color-mix(in srgb, var(--accent) 85%, var(--text-primary));
+  font-weight: 500;
 }
 .web-review-items {
   margin: 0;
@@ -1923,14 +1945,14 @@
 .web-review-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   width: 100%;
-  margin-bottom: 2px;
-  padding: 9px 10px;
+  padding: 14px 18px;
   border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: inherit;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+  background: none;
+  color: var(--text-primary);
   font: inherit;
   text-align: left;
   cursor: pointer;
@@ -1939,7 +1961,8 @@
   background: var(--bg-hover);
 }
 .web-review-item.is-selected {
-  background: var(--bg-active);
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
 }
 .web-review-item:focus-visible,
 .web-review-chip:focus-visible {
@@ -1960,11 +1983,11 @@
 .web-review-pill {
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 7px;
-  border-radius: 5px;
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 6px;
   font-size: 12px;
-  font-weight: 500;
+  line-height: 20px;
 }
 .web-review-pill.is-overdue {
   background: #fbeaea;
@@ -2000,7 +2023,7 @@
 }
 .web-review-empty,
 .web-review-foot {
-  margin: 12px 8px;
+  margin: 14px 18px;
   color: var(--text-tertiary);
   font-size: 13px;
 }
@@ -2090,7 +2113,6 @@
   }
   .web-review-list {
     border-right: 0;
-    padding: 12px 8px 24px;
   }
   .web-review-preview {
     display: none;

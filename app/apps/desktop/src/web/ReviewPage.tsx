@@ -276,7 +276,7 @@ export function ReviewPage({
             </div>
           )}
           <div className="web-review-actions">
-            <button type="button" className="web-btn primary-dark" disabled={busy} onClick={() => void act(current, { action: "still_accurate" })}>
+            <button type="button" className="web-btn primary-soft" disabled={busy} onClick={() => void act(current, { action: "still_accurate" })}>
               Still accurate
             </button>
             <button type="button" className="web-btn" onClick={() => onOpenNote(current)}>
