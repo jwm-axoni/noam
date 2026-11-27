@@ -1007,18 +1007,28 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   reader/writer and every call is keyed by (vault, user), so someone else's id behaves like an unknown one.
   Routes (session, any member; a `gate` middleware answers 401 / 404 / 403 BEFORE the 8 KB body limit's 413
   `body_too_large`): `GET /api/vaults/:vaultId/filters` (each rule with a `label`: the team's or person's name,
-  `null` once gone), `GET …/filters/options` (`{ types, tags, teams, owners }` read off the caller's readable
+  `null` once gone or no longer shown by any page the caller reads), `GET …/filters/options` (`{ types, tags, teams, owners }` read off the caller's readable
   pages, most used first, capped), `POST …/filters/count { rules, folderId?, teamGroupId?, subteams? }` →
   `{ total }`, `POST …/filters` (201), `PUT …/filters/:filterId`, `DELETE …/filters/:filterId`. Refusals carry a
   `code`: 400 `invalid_name` / `invalid_characters` / `no_rules` / `too_many_rules` / `invalid_field` /
   `invalid_op` / `invalid_value`, 400 `unknown_team` / `unknown_person` (a rule may only name a team or person
   from the caller's own options; an edit may keep what the stored filter already named), 400 `too_many_filters`
-  (50 per person, counted in the INSERT), 409 `name_taken`, 404 `filter_not_found`. `notes-list?filterId=` applies
+  (50 per person, counted under a per-person lock), 409 `name_taken`, 404 `filter_not_found`. `notes-list?filterId=` applies
   the caller's filter after the scope, type and hidden-kind narrowing (someone else's id is 404
   `filter_not_found`). MCP (`filters/mcp.ts`): `list_filters` (rules in plain words plus what a rule may name),
   `save_filter` (teams and people by id or name), `delete_filter`, and `list_notes` takes `filterId`; a person's
-  own token/OAuth or an agent token they minted, whose options and names are computed over the TOKEN's readable
-  set; a service identity and the Ask are refused (no person, no filters). Known gap: a page with no indexed live
+  own token/OAuth or an agent token they minted whose scope is the WHOLE vault (`mcpScopeIsVaultWide`): a filter's
+  name and rules are the person's words about everything they read, so an agent scoped to folders or notes is
+  refused (`forbidden`; to `list_notes` its `filterId` is an unknown filter), and saving or deleting also needs
+  the token's vault-wide `edit`. A service identity and the Ask are refused (no person, no filters). Options are
+  computed over the TOKEN's readable set minus `hiddenStaleDocs` and managed pages (their frontmatter is managed
+  content), and `list_notes` with a filter is a query, not a listing: it drops `hiddenStaleDocs` and records what
+  it returns with `mcpRecordReturned`, so managed pages in it taint the run as a search does. A rule's `label`
+  (HTTP and MCP) is read off the pages the caller reads NOW (`ruleLabels`): a team is named only while one of them
+  still belongs to it, a person only while they made one (or are the caller), so a stored rule never keeps naming
+  a team or person its owner lost sight of. A filter id that could not be one (a NUL, over 64 characters) is 404
+  `filter_not_found`, and half a surrogate pair in a name or value is 400. `createFilter` counts under a
+  per-(vault, user) advisory lock in its own transaction, so concurrent saves cannot pass the cap. Known gap: a page with no indexed live
   revision counts as a draft for a status rule without peeking its CRDT. Proofs: `tests/saved-filters.test.ts`.
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and

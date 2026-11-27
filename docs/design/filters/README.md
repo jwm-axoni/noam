@@ -51,13 +51,17 @@ Everything the window does, as the person:
 - `delete_filter`.
 - `list_notes` takes a `filterId` and returns only the pages that filter lists.
 
-They work with a person's own token or an agent token that person made. A service identity has no person,
-so it has no filters. An agent only ever sees a team or a person's name if its own pages show it.
+They work with a person's own token, or an agent token that person made **for the whole workspace**. A
+filter's name and rules are that person's words about everything they can open, so an agent token limited
+to some folders or pages gets no filters at all, and a read-only token can read them but change none. A
+service identity has no person, so it has no filters. A team or a person is named in a rule only while the
+pages the token reads still show that name, and what an agent is offered to pick from leaves out managed
+pages; asking for the pages of a filter counts as reading them, as a search does.
 
 Every decision is in the pure, tested `app/apps/desktop/src/web/filtersModel.ts` (the rule rows, what each
 select offers, the name check, the match line, the rule's words); `Filters.tsx` holds the window. On the
 server the rules are checked and applied in `app/apps/server/src/filters/`. Browser proof:
-`app/apps/desktop/scripts/web-e2e-filters.mjs` (demo seed, 59 checks at 1440, 1280 and 390 px). Server
+`app/apps/desktop/scripts/web-e2e-filters.mjs` (demo seed, 58 checks at 1440, 1280 and 390 px). Server
 proof: `app/apps/server/tests/saved-filters.test.ts`.
 
 ## Mockups
@@ -121,6 +125,12 @@ filters](built-member-1280.png).
   name reads it whole.
 - The demo's View menu shows all four "Show on each row" switches on and a "Page properties" part; the
   drawing has two on. That is the list's own remembered view, not part of filters.
+- The View menu's chosen Group by and Sort by rows are the menu's existing style (filled, with "newest
+  first"), where the drawing has plain rows with a check. Filters did not change that.
+- The Filters "+" sits in its soft square while the New filter window is open, and on hover; at rest it is
+  the plain "+".
+- The demo sidebar also shows Agents and Sources groups (the demo owner is an admin and the seed has both).
+- At 390 px the built window opens over Home, since the sidebar sheet it was opened from closes.
 
 **Known gaps**
 
@@ -129,5 +139,9 @@ filters](built-member-1280.png).
 - A rule can't look at a page's own properties yet (only type, team, tag, status, owner and updated).
 - A filter deleted in another tab is noticed the next time the filters are read (on a save or a delete
   here, or a reload); until then its list says it could not be loaded.
+- "+" on a filter's list makes a page where New note would put it. Nothing makes that page meet the
+  filter's rules, so it usually does not show in the list it was made from.
+- A team or person in a rule reads "a team that is gone" / "someone who left" once none of the pages you
+  can open belongs to that team or was written by that person, whether or not they still exist.
 - A page whose text has not reached the server's index yet counts as a draft for a Status rule, where
   its list row may still say otherwise for a moment.

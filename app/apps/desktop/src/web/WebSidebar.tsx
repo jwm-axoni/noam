@@ -311,7 +311,7 @@ export function SidebarSections({
    * with no filter yet (that is where the first one is made); null leaves it out (loading, or a
    * server that does not offer filters).
    */
-  filters?: { rows: readonly SavedFilter[]; onNew: () => void } | null;
+  filters?: { rows: readonly SavedFilter[]; onNew: () => void; creating?: boolean } | null;
 }) {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const toggle = (s: DrawnSection | "starred" | "filters") =>
@@ -538,7 +538,7 @@ export function SidebarSections({
                   <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
                   Filters
                 </button>
-                <button type="button" className="web-sec-add" aria-label="New filter" data-tip="New filter" onClick={filters.onNew}>
+                <button type="button" className={`web-sec-add${filters.creating ? " is-on" : ""}`} aria-label="New filter" data-tip="New filter" onClick={filters.onNew}>
                   <Plus aria-hidden="true" />
                 </button>
               </div>

@@ -201,26 +201,40 @@ export function checkFilterRules(rules: readonly FilterRule[], options: FilterOp
 
 /**
  * The name behind each team and owner rule, for showing a stored filter:
- * `"<field>:<value>"` → name. A team that was deleted or a person whose
- * account is gone has no entry.
+ * `"<field>:<value>"` → name. Like the options, a name is read off the notes in
+ * `ids` (what the caller reads now): a team is named only while one of those
+ * pages still belongs to it, a person only while they made one of them (the
+ * caller always sees their own name). A team or person the caller can no
+ * longer see has no entry, exactly like one that is gone, so a stored rule
+ * never keeps reporting a name its owner has lost sight of.
  */
-export async function ruleLabels(ctx: FilterContext, rules: readonly FilterRule[], db: Queryable = pool): Promise<Map<string, string>> {
+export async function ruleLabels(
+  ctx: FilterContext,
+  rules: readonly FilterRule[],
+  ids: readonly string[],
+  db: Queryable = pool,
+): Promise<Map<string, string>> {
   const out = new Map<string, string>();
-  const teamIds = rules.filter((r) => r.field === "team").map((r) => r.value);
-  const userIds = rules.filter((r) => r.field === "owner" && r.value !== OWNER_ME).map((r) => r.value);
-  if (teamIds.length > 0) {
-    const { rows } = await db.query<{ id: string; name: string }>(
-      "SELECT id, name FROM groups WHERE org_id = $1 AND deleted_at IS NULL AND id = ANY($2::text[])",
-      [ctx.orgId, teamIds],
-    );
-    for (const r of rows) out.set(`team:${r.id}`, r.name);
+  const teamIds = new Set(rules.filter((r) => r.field === "team").map((r) => r.value));
+  const userIds = [...new Set(rules.filter((r) => r.field === "owner" && r.value !== OWNER_ME).map((r) => r.value))];
+  if (teamIds.size > 0 && ids.length > 0) {
+    for (const team of (await noteTeams(ctx.orgId, [...ids], db)).values()) {
+      if (teamIds.has(team.id)) out.set(`team:${team.id}`, team.name);
+    }
   }
   if (userIds.length > 0) {
     const { rows } = await db.query<{ id: string; name: string }>(
-      `SELECT id, name FROM "user" WHERE id = ANY($1::text[])`,
-      [userIds],
+      `SELECT u.id, u.name FROM "user" u
+        WHERE u.id = ANY($1::text[])
+          AND (u.id = $2 OR EXISTS (SELECT 1 FROM notes n WHERE n.id = ANY($3::text[]) AND n.created_by = u.id))`,
+      [userIds, ctx.userId, [...ids]],
     );
     for (const r of rows) out.set(`owner:${r.id}`, r.name);
   }
   return out;
+}
+
+/** Does showing these rules need a name at all? (Most filters name no team and no person.) */
+export function rulesNeedNames(rules: readonly FilterRule[]): boolean {
+  return rules.some((r) => r.field === "team" || (r.field === "owner" && r.value !== OWNER_ME));
 }

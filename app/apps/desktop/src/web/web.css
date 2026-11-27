@@ -13822,7 +13822,8 @@ form.web-kbhome-card.is-add {
   color: var(--text-tertiary);
   cursor: pointer;
 }
-.web-sec-add:hover {
+.web-sec-add:hover,
+.web-sec-add.is-on {
   background: var(--bg-hover);
   color: var(--text-primary);
 }

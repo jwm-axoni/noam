@@ -1,5 +1,7 @@
+import { managedDocsInVault } from "../egress/policy.js";
+import { hiddenStaleDocs } from "../governance/ai.js";
 import { McpToolError, type McpContext } from "../mcp/service.js";
-import { mcpReadableDocsInVault } from "../permissions/mcp-access.js";
+import { mcpFolderScope, mcpReadableDocsInVault, mcpScopeIsVaultWide } from "../permissions/mcp-access.js";
 import { vaultOrg } from "../permissions/lookup.js";
 import { hiddenNotesAmong } from "../registry/note-kinds.js";
 import { checkFilterRules, filterOptions, ruleLabels, type FilterContext, type FilterOptions } from "./apply.js";
@@ -21,48 +23,61 @@ import { createFilter, deleteFilter, listFilters, readFilter, updateFilter, type
  * changes the web's Filters group makes, through the same validation and the
  * same store.
  *
- * Whose filters: the token's person. A person's own token or OAuth session
- * reads and changes that person's filters, and so does an agent token they
- * minted (it works for them). A service identity has no person behind it and
- * gets nothing; neither does the web Ask.
+ * Whose filters: the token's person. A filter's name and rules are that
+ * person's own words about the WHOLE workspace ("Tag is benefits"), so only a
+ * credential that stands for all of that person's reach here may use them: a
+ * person's own token or OAuth session, or an agent token they minted whose
+ * scope is the whole vault ({@link mcpScopeIsVaultWide}). An agent token scoped
+ * to some folders or notes is refused, or a filter would tell it tags, types
+ * and names from outside its scope. Changing or deleting one also needs the
+ * token to be allowed to change things at all (vault-wide `edit`). A service
+ * identity has no person behind it and gets nothing; neither does the web Ask.
  *
  * What a rule may name is decided for the TOKEN: the types, tags, teams and
  * owners in `options` are read off the pages this token can read
- * (`mcpReadableDocsInVault`, so an agent scoped to one folder learns only that
- * folder's), and an agent token sees a stored rule's team or person by name
- * only when its own pages show that name too.
+ * (`mcpReadableDocsInVault`), minus the ones an AI read would not be served
+ * as they are (`hiddenStaleDocs`) and minus managed pages, whose frontmatter
+ * is managed content: a listing must not hand it out untainted. A stored
+ * rule's team or person is named only while those same pages show the name.
  */
 
-function person(ctx: McpContext): void {
+async function person(ctx: McpContext, vaultId: string): Promise<void> {
   const { auth } = ctx;
   if (auth.kind === "service" || auth.channel === "ask") {
     throw new McpToolError("Filters belong to a person; this credential has no person behind it", { code: "forbidden" });
+  }
+  if (!(await mcpScopeIsVaultWide(auth, vaultId))) {
+    throw new McpToolError("Filters cover a person's whole workspace; this token reaches only part of it", { code: "forbidden" });
   }
 }
 
 /** The person's filter context in a vault of the token's workspace. */
 export async function filterContext(ctx: McpContext, vaultId: string): Promise<FilterContext> {
-  person(ctx);
   const orgId = await vaultOrg(vaultId);
   if (!orgId || orgId !== ctx.auth.organizationId) throw new McpToolError(`Unknown vault: ${vaultId}`, { code: "not_found" });
+  await person(ctx, vaultId);
   return { vaultId, orgId, userId: ctx.auth.userId };
 }
 
-async function optionsFor(ctx: McpContext, f: FilterContext): Promise<FilterOptions> {
-  const ids = [...(await mcpReadableDocsInVault(ctx.auth, f.vaultId))];
-  const hidden = ids.length > 0 ? await hiddenNotesAmong(ids, f.vaultId) : new Set<string>();
-  return filterOptions(f, hidden.size > 0 ? ids.filter((id) => !hidden.has(id)) : ids);
+/** A read-only token changes nothing, a person's saved filters included. */
+async function mayChange(ctx: McpContext): Promise<void> {
+  if ((await mcpFolderScope(ctx.auth, null)) !== "edit") {
+    throw new McpToolError("This token is read-only; it cannot change saved filters", { code: "forbidden" });
+  }
 }
 
-async function shown(ctx: McpContext, f: FilterContext, filters: SavedFilter[], options: FilterOptions) {
-  // A person's own token reads the names as the web does; an agent only the ones its own pages show.
-  const names =
-    ctx.auth.kind === "user"
-      ? await ruleLabels(f, filters.flatMap((x) => x.rules))
-      : new Map<string, string>([
-          ...options.teams.map((t) => [`team:${t.id}`, t.name] as const),
-          ...options.owners.map((o) => [`owner:${o.id}`, o.name] as const),
-        ]);
+/** The pages a token's filter options and names are read off. */
+async function optionPages(ctx: McpContext, f: FilterContext): Promise<string[]> {
+  const ids = new Set(await mcpReadableDocsInVault(ctx.auth, f.vaultId));
+  if (ids.size === 0) return [];
+  for (const id of await hiddenNotesAmong([...ids], f.vaultId)) ids.delete(id);
+  for (const id of await hiddenStaleDocs(f.orgId, f.vaultId)) ids.delete(id);
+  for (const id of (await managedDocsInVault(f.vaultId)).keys()) ids.delete(id);
+  return [...ids];
+}
+
+async function shown(f: FilterContext, filters: SavedFilter[], pages: readonly string[]) {
+  const names = await ruleLabels(f, filters.flatMap((x) => x.rules), pages);
   return filters.map((x) => {
     const rules = x.rules.map((r) => ({ ...r, text: describeRule(r, names.get(`${r.field}:${r.value}`) ?? null) }));
     return { filterId: x.id, name: x.name, rules, summary: rules.map((r) => r.text).join(" and "), updatedAt: x.updatedAt };
@@ -76,9 +91,10 @@ function toolError(err: unknown): never {
 
 export async function listFiltersTool(ctx: McpContext, vaultId: string) {
   const f = await filterContext(ctx, vaultId);
-  const options = await optionsFor(ctx, f);
+  const pages = await optionPages(ctx, f);
+  const options = await filterOptions(f, pages);
   return {
-    filters: await shown(ctx, f, await listFilters(f.vaultId, f.userId), options),
+    filters: await shown(f, await listFilters(f.vaultId, f.userId), pages),
     // What a rule can be about, for save_filter.
     options: {
       type: options.types,
@@ -116,7 +132,9 @@ export async function saveFilterTool(
   args: { filterId?: string; name: string; rules: unknown },
 ) {
   const f = await filterContext(ctx, vaultId);
-  const options = await optionsFor(ctx, f);
+  await mayChange(ctx);
+  const pages = await optionPages(ctx, f);
+  const options = await filterOptions(f, pages);
   const stored = args.filterId ? await readFilter(f.vaultId, f.userId, args.filterId) : null;
   if (args.filterId && !stored) throw new McpToolError(`Unknown filter: ${args.filterId}`, { code: "not_found" });
   let saved: SavedFilter | null;
@@ -131,11 +149,12 @@ export async function saveFilterTool(
     toolError(err);
   }
   if (!saved) throw new McpToolError(`Unknown filter: ${args.filterId}`, { code: "not_found" });
-  return (await shown(ctx, f, [saved], options))[0];
+  return (await shown(f, [saved], pages))[0];
 }
 
 export async function deleteFilterTool(ctx: McpContext, vaultId: string, filterId: string) {
   const f = await filterContext(ctx, vaultId);
+  await mayChange(ctx);
   if (!(await deleteFilter(f.vaultId, f.userId, filterId))) {
     throw new McpToolError(`Unknown filter: ${filterId}`, { code: "not_found" });
   }

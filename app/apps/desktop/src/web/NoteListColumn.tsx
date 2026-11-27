@@ -615,6 +615,8 @@ export function NoteListColumn({
                 className="web-list-viewmenu-row web-list-viewmenu-edit"
                 onClick={() => {
                   setMenuOpen(false);
+                  // The window hands focus back to where it was when it closes: the View button, not this row, which is gone by then.
+                  (openerRef.current ?? menuBtnRef.current)?.focus();
                   savedFilter.onEdit();
                 }}
               >

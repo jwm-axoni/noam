@@ -865,7 +865,7 @@ export const TOOLS: McpTool[] = [
   {
     name: "list_filters",
     description:
-      "List this person's saved filters in a vault: named lists of pages such as \"HR policies to review\", each made of rules that a page must all meet (\"Type is Policy and Team is HR\"). Filters are personal: these are the filters of the person this token works for. Also returns `options`, the values a rule can use here. To get a filter's pages, pass its filterId to list_notes.",
+      "List this person's saved filters in a vault: named lists of pages such as \"HR policies to review\", each made of rules that a page must all meet (\"Type is Policy and Team is HR\"). Filters are personal: these are the filters of the person this token works for, so the token must cover the whole vault (a token limited to some folders or notes is refused). Also returns `options`, the values a rule can use here. To get a filter's pages, pass its filterId to list_notes.",
     inputSchema: {
       type: "object",
       properties: { vaultId: S("Vault id from list_vaults") },
@@ -878,7 +878,7 @@ export const TOOLS: McpTool[] = [
   {
     name: "save_filter",
     description:
-      "Save a filter for this person: a name and 1 to 8 rules, all of which a page must meet. Pass filterId to change an existing filter (name and rules are replaced), leave it out to add one. Each rule is { field, op, value }: field type | team | tag | status | owner use op \"is\" or \"is_not\"; field updated uses op \"within\" with value 7d, 30d or 90d. status is needs_review, stale, draft or approved. team and owner take a name from list_filters' options (owner \"me\" is the person themself). A filter only ever shows pages its owner can already open.",
+      "Save a filter for this person: a name and 1 to 8 rules, all of which a page must meet. Pass filterId to change an existing filter (name and rules are replaced), leave it out to add one. Each rule is { field, op, value }: field type | team | tag | status | owner use op \"is\" or \"is_not\"; field updated uses op \"within\" with value 7d, 30d or 90d. status is needs_review, stale, draft or approved. team and owner take a name from list_filters' options (owner \"me\" is the person themself). A filter only ever shows pages its owner can already open. Needs a token that can edit across the whole vault.",
     inputSchema: {
       type: "object",
       properties: {
@@ -910,7 +910,7 @@ export const TOOLS: McpTool[] = [
   },
   {
     name: "delete_filter",
-    description: "Delete one of this person's saved filters (id from list_filters). No page is changed: a filter is only a saved view.",
+    description: "Delete one of this person's saved filters (id from list_filters). No page is changed: a filter is only a saved view. Needs a token that can edit across the whole vault.",
     inputSchema: {
       type: "object",
       properties: { vaultId: S("Vault id from list_vaults"), filterId: S("Filter id from list_filters") },

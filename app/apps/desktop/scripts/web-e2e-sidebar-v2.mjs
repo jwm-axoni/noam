@@ -487,6 +487,9 @@ try {
   await item(phone, "Passwords and sign-in").tap();
   await phone.waitForFunction(() => document.querySelector(".web-note-title")?.textContent === "Passwords and sign-in", null, { timeout: 20000 });
   await phone.locator(".web-note .cm-line").first().waitFor({ timeout: 20000 });
+  // A knowledge base page opens on its Published side, which is read-only: the icon is changed on the Draft side.
+  // (At phone width the switch is two icons, Published then Draft.)
+  await phone.locator(".web-kb-switch button").nth(1).tap();
   await phone.locator(".web-note-icon.is-button").tap();
   await picker(phone).waitFor({ timeout: 5000 });
   const sheet = await picker(phone).evaluate((el) => {

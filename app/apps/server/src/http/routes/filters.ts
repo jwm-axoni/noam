@@ -1,6 +1,13 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { checkFilterRules, applyFilterRules, filterOptions, ruleLabels, type FilterContext } from "../../filters/apply.js";
+import {
+  checkFilterRules,
+  applyFilterRules,
+  filterOptions,
+  ruleLabels,
+  rulesNeedNames,
+  type FilterContext,
+} from "../../filters/apply.js";
 import {
   FilterValidationError,
   MAX_FILTER_BODY_BYTES,
@@ -50,7 +57,9 @@ async function listable(ctx: FilterContext): Promise<string[]> {
 }
 
 async function shown(ctx: FilterContext, filters: SavedFilter[]) {
-  const labels = await ruleLabels(ctx, filters.flatMap((f) => f.rules));
+  const rules = filters.flatMap((f) => f.rules);
+  // Names come off the pages the caller reads now, so a team or person they lost sight of reads as gone.
+  const labels = rulesNeedNames(rules) ? await ruleLabels(ctx, rules, await listable(ctx)) : new Map<string, string>();
   return filters.map((f) => ({
     ...f,
     rules: f.rules.map((r) => ({ ...r, label: labels.get(`${r.field}:${r.value}`) ?? null })),
@@ -128,7 +137,7 @@ export function createFilterRoutes(): Hono<FilterEnv> {
     const b = (body ?? {}) as Record<string, unknown>;
     const name = parseFilterName(b.name);
     const rules = parseFilterRules(b.rules);
-    if (rules.some((r) => r.field === "team" || (r.field === "owner" && r.value !== "me"))) {
+    if (rulesNeedNames(rules)) {
       checkFilterRules(rules, await filterOptions(ctx, await listable(ctx)), keep);
     }
     return { name, rules };

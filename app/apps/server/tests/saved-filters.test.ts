@@ -280,6 +280,44 @@ describe("saved filters", () => {
       expect((await req(f.alice, "POST", `/vaults/${f.vault}/filters/count`, { rules: "x" })).body.code).toBe("invalid_rules");
     });
 
+    it("answers a filter id that could not be one, and half a character, without an error of its own", async () => {
+      const nul = `/vaults/${f.vault}/filters/a%00b`;
+      const rules = [{ field: "type", value: "Policy" }];
+      expect((await req(f.alice, "DELETE", nul)).body.code).toBe("filter_not_found");
+      expect((await req(f.alice, "PUT", nul, { name: "x", rules })).body.code).toBe("filter_not_found");
+      expect((await req(f.alice, "DELETE", `/vaults/${f.vault}/filters/${"x".repeat(500)}`)).status).toBe(404);
+      const lone = await req(f.alice, "POST", `/vaults/${f.vault}/filters`, '{"name":"x","rules":[{"field":"tag","value":"a\\ud800b"}]}');
+      expect(lone.status).toBe(400);
+      expect(lone.body.code).toBe("invalid_value");
+      expect((await req(f.alice, "POST", `/vaults/${f.vault}/filters`, '{"name":"a\\udc00","rules":[{"field":"tag","value":"x"}]}')).body.code).toBe("invalid_characters");
+    });
+
+    it("stops naming a team or a person once the caller has lost sight of them", async () => {
+      const made = await req(f.alice, "POST", `/vaults/${f.vault}/filters`, {
+        name: "Eng by Bob",
+        rules: [
+          { field: "team", value: f.groups.engineers },
+          { field: "owner", value: f.bob.userId },
+        ],
+      });
+      expect(made.status).toBe(201);
+      const bobName = (await pool.query<{ name: string }>(`SELECT name FROM "user" WHERE id = $1`, [f.bob.userId])).rows[0].name;
+      expect(made.body.rules.map((r: any) => r.label)).toEqual(["Engineers", bobName]);
+      // The Eng folder goes Private and its team is renamed; Bob's other page is one Alice still reads.
+      await seedItemPrivate(f.org, "folder", f.folders.eng);
+      await pool.query("UPDATE groups SET name = 'Project Falcon' WHERE id = $1", [f.groups.engineers]);
+      let read = await req(f.alice, "GET", `/vaults/${f.vault}/filters`);
+      expect(read.body.filters[0].rules.map((r: any) => r.label)).toEqual([null, bobName]);
+      expect(JSON.stringify(read.body)).not.toContain("Falcon");
+      // Bob's last page Alice could read goes too: he is no longer named either.
+      await seedItemPrivate(f.org, "file", f.notes.travel);
+      read = await req(f.alice, "GET", `/vaults/${f.vault}/filters`);
+      expect(read.body.filters[0].rules.map((r: any) => r.label)).toEqual([null, null]);
+      // The filter itself is kept and can still be saved again as it is.
+      const again = await req(f.alice, "PUT", `/vaults/${f.vault}/filters/${made.body.id}`, { name: "Eng by Bob", rules: made.body.rules });
+      expect(again.status, JSON.stringify(again.body)).toBe(200);
+    });
+
     it(`keeps a person to ${MAX_FILTERS_PER_PERSON} filters`, async () => {
       await pool.query(
         `INSERT INTO saved_filters (id, vault_id, user_id, name, rules)
@@ -290,6 +328,22 @@ describe("saved filters", () => {
       const more = await req(f.alice, "POST", `/vaults/${f.vault}/filters`, { name: "One more", rules: [{ field: "tag", value: "x" }] });
       expect(more.status).toBe(400);
       expect(more.body.code).toBe("too_many_filters");
+    });
+
+    it("holds the cap when several are saved at once", async () => {
+      await pool.query(
+        `INSERT INTO saved_filters (id, vault_id, user_id, name, rules)
+         SELECT gen_random_uuid()::text, $1, $2, 'f' || i, '[{"field":"tag","op":"is","value":"x"}]'::jsonb
+           FROM generate_series(1, $3) AS i`,
+        [f.vault, f.alice.userId, MAX_FILTERS_PER_PERSON - 1],
+      );
+      const answers = await Promise.all(
+        [1, 2, 3, 4].map((i) => req(f.alice, "POST", `/vaults/${f.vault}/filters`, { name: `At once ${i}`, rules: [{ field: "tag", value: "x" }] })),
+      );
+      expect(answers.map((a) => a.status).sort()).toEqual([201, 400, 400, 400]);
+      expect(answers.filter((a) => a.status === 400).every((a) => a.body.code === "too_many_filters")).toBe(true);
+      const { rows } = await pool.query("SELECT count(*)::int AS n FROM saved_filters WHERE vault_id = $1 AND user_id = $2", [f.vault, f.alice.userId]);
+      expect(rows[0].n).toBe(MAX_FILTERS_PER_PERSON);
     });
   });
 
@@ -488,11 +542,15 @@ describe("saved filters", () => {
       expect((await req(f.alice, "GET", `/vaults/${f.vault}/filters`)).body.filters).toEqual([]);
     });
 
-    it("an agent scoped to one folder learns only that folder's names", async () => {
-      // Alice saves a filter on the web that names the People team.
+    it("an agent scoped to one folder gets no filters: they speak of the whole workspace", async () => {
+      // Alice's filter names a tag, a type and a person from outside the Eng folder.
       const made = await req(f.alice, "POST", `/vaults/${f.vault}/filters`, {
-        name: "People pages",
-        rules: [{ field: "team", value: f.groups.people }],
+        name: "Benefits pages (HR only)",
+        rules: [
+          { field: "tag", value: "Benefits" },
+          { field: "type", value: "Policy" },
+          { field: "owner", value: f.bob.userId },
+        ],
       });
       expect(made.status).toBe(201);
       const agent = await seedAgentParticipant(f.org, "Eng helper", f.alice.userId);
@@ -501,22 +559,71 @@ describe("saved filters", () => {
         mintedBy: f.alice.userId,
         participantId: agent,
         name: "eng helper",
-        scopes: [{ resourceType: "folder", resourceId: f.folders.eng, permission: "view" }],
+        scopes: [{ resourceType: "folder", resourceId: f.folders.eng, permission: "edit" }],
+      });
+      const list = await call(token, "list_filters", { vaultId: f.vault });
+      expect(list.isError).toBe(true);
+      expect(list.text).toContain("reaches only part");
+      expect(JSON.stringify(list)).not.toMatch(/Benefits|Policy/);
+      const save = await call(token, "save_filter", { vaultId: f.vault, name: "x", rules: [{ field: "type", value: "Doc" }] });
+      expect(save.isError).toBe(true);
+      expect((await call(token, "delete_filter", { vaultId: f.vault, filterId: made.body.id })).isError).toBe(true);
+      // …nor a list narrowed by one: to it the filter does not exist.
+      const notes = await call(token, "list_notes", { vaultId: f.vault, filterId: made.body.id });
+      expect(notes.isError).toBe(true);
+      expect(notes.text).toContain("Unknown filter");
+      // Nothing was changed.
+      expect((await req(f.alice, "GET", `/vaults/${f.vault}/filters`)).body.filters.map((x: any) => x.name)).toEqual(["Benefits pages (HR only)"]);
+    });
+
+    it("a read-only agent over the whole workspace reads filters and changes none", async () => {
+      const made = await req(f.alice, "POST", `/vaults/${f.vault}/filters`, { name: "Policies", rules: [{ field: "type", value: "Policy" }] });
+      const agent = await seedAgentParticipant(f.org, "Reader", f.alice.userId);
+      const { token } = await createAgentToken({
+        organizationId: f.org,
+        mintedBy: f.alice.userId,
+        participantId: agent,
+        name: "reader",
+        scopes: [{ resourceType: "vault", resourceId: f.org, permission: "view" }],
       });
       const list = await call(token, "list_filters", { vaultId: f.vault });
       expect(list.isError, list.text).toBe(false);
-      expect(list.data.options.team).toEqual(["Engineers"]);
-      expect(list.data.options.type).toEqual(["Doc", "Meeting"]);
-      // It works for Alice, so it sees her filter, but not a team name its own pages do not show.
-      expect(list.data.filters[0].summary).toBe("Team is a team that is gone");
-      expect(JSON.stringify(list.data.options)).not.toContain("People");
-      expect(JSON.stringify(list.data.filters[0].rules)).not.toContain("People");
-      const refused = await call(token, "save_filter", { vaultId: f.vault, name: "x", rules: [{ field: "team", value: "People" }] });
-      expect(refused.isError).toBe(true);
-      // The filter still only narrows what the agent can list.
+      expect(list.data.filters.map((x: any) => x.summary)).toEqual(["Type is Policy"]);
       const notes = await call(token, "list_notes", { vaultId: f.vault, filterId: made.body.id });
       expect(notes.isError, notes.text).toBe(false);
-      expect(JSON.stringify(notes.data)).not.toContain("HR/");
+      expect(JSON.stringify(notes.data)).toContain("HR/Leave.md");
+      for (const res of [
+        await call(token, "save_filter", { vaultId: f.vault, filterId: made.body.id, name: "Renamed", rules: [{ field: "type", value: "Doc" }] }),
+        await call(token, "save_filter", { vaultId: f.vault, name: "New", rules: [{ field: "type", value: "Doc" }] }),
+        await call(token, "delete_filter", { vaultId: f.vault, filterId: made.body.id }),
+      ]) {
+        expect(res.isError).toBe(true);
+        expect(res.text).toContain("read-only");
+      }
+      expect((await req(f.alice, "GET", `/vaults/${f.vault}/filters`)).body.filters.map((x: any) => x.name)).toEqual(["Policies"]);
+    });
+
+    it("keeps managed pages out of what a token is offered, and a filtered list of them taints the run", async () => {
+      await pool.query("INSERT INTO managed_folders (folder_id, org_id) VALUES ($1, $2)", [f.folders.hr, f.org]);
+      const { token } = await createMcpToken({ userId: f.alice.userId, organizationId: f.org }, "alice");
+      const list = await call(token, "list_filters", { vaultId: f.vault });
+      expect(list.isError, list.text).toBe(false);
+      // Only the Eng pages' frontmatter: no Policy, no hr or Benefits tag, no People team.
+      expect(list.data.options.type).toEqual(["Doc", "Meeting"]);
+      expect(list.data.options.tag).toEqual(["weekly"]);
+      expect(list.data.options.team).toEqual(["Engineers"]);
+      const taints = async () => (await pool.query("SELECT count(*)::int AS n FROM egress_taint")).rows[0].n as number;
+      expect(await taints()).toBe(0);
+      const saved = await call(token, "save_filter", { vaultId: f.vault, name: "Policies", rules: [{ field: "type", value: "Policy" }] });
+      expect(saved.isError, saved.text).toBe(false);
+      // A plain listing of managed titles does not taint a person's assistant…
+      await call(token, "list_notes", { vaultId: f.vault });
+      expect(await taints()).toBe(0);
+      // …but asking which managed pages are policies reads their text.
+      const notes = await call(token, "list_notes", { vaultId: f.vault, filterId: saved.data.filterId });
+      expect(notes.isError, notes.text).toBe(false);
+      expect(JSON.stringify(notes.data)).toContain("HR/Leave.md");
+      expect(await taints()).toBeGreaterThan(0);
     });
   });
 });

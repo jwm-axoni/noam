@@ -40,6 +40,9 @@ function view(r: Row): SavedFilter {
   };
 }
 
+/** An id this store could have made. Anything else (a NUL byte, a wall of text) names no filter, and never reaches Postgres. */
+const plausibleId = (id: string): boolean => id.length > 0 && id.length <= 64 && !id.includes("\0");
+
 /** A person's filters, oldest first: the order the sidebar lists them in. */
 export async function listFilters(vaultId: string, userId: string, db: Queryable = pool): Promise<SavedFilter[]> {
   const { rows } = await db.query<Row>(
@@ -50,6 +53,7 @@ export async function listFilters(vaultId: string, userId: string, db: Queryable
 }
 
 export async function readFilter(vaultId: string, userId: string, id: string, db: Queryable = pool): Promise<SavedFilter | null> {
+  if (!plausibleId(id)) return null;
   const { rows } = await db.query<Row>(
     `SELECT ${COLUMNS} FROM saved_filters WHERE id = $1 AND vault_id = $2 AND user_id = $3`,
     [id, vaultId, userId],
@@ -65,29 +69,31 @@ function nameTaken(err: unknown): never {
   throw err;
 }
 
-export async function createFilter(
-  vaultId: string,
-  userId: string,
-  name: string,
-  rules: FilterRule[],
-  db: Queryable = pool,
-): Promise<SavedFilter> {
+export async function createFilter(vaultId: string, userId: string, name: string, rules: FilterRule[]): Promise<SavedFilter> {
+  const client = await pool.connect();
   try {
-    // The cap rides in the INSERT, so the count and the write are one statement.
-    const { rows } = await db.query<Row>(
+    await client.query("BEGIN");
+    // One create per person at a time: the count below must see every filter
+    // an earlier create of theirs committed, or two at once both pass the cap.
+    await client.query("SELECT pg_advisory_xact_lock(hashtext('saved_filters:' || $1 || ':' || $2))", [vaultId, userId]);
+    const { rows } = await client.query<Row>(
       `INSERT INTO saved_filters (id, vault_id, user_id, name, rules)
        SELECT $1, $2, $3, $4, $5::jsonb
         WHERE (SELECT count(*) FROM saved_filters WHERE vault_id = $2 AND user_id = $3) < $6
        RETURNING ${COLUMNS}`,
       [randomUUID(), vaultId, userId, name, JSON.stringify(rules), MAX_FILTERS_PER_PERSON],
     );
+    await client.query("COMMIT");
     if (!rows[0]) {
       throw new FilterValidationError("too_many_filters", `You can save ${MAX_FILTERS_PER_PERSON} filters at most. Delete one first.`);
     }
     return view(rows[0]);
   } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
     if (err instanceof FilterValidationError) throw err;
     return nameTaken(err);
+  } finally {
+    client.release();
   }
 }
 
@@ -99,6 +105,7 @@ export async function updateFilter(
   rules: FilterRule[],
   db: Queryable = pool,
 ): Promise<SavedFilter | null> {
+  if (!plausibleId(id)) return null;
   try {
     const { rows } = await db.query<Row>(
       `UPDATE saved_filters SET name = $4, rules = $5::jsonb, updated_at = now()
@@ -113,6 +120,7 @@ export async function updateFilter(
 }
 
 export async function deleteFilter(vaultId: string, userId: string, id: string, db: Queryable = pool): Promise<boolean> {
+  if (!plausibleId(id)) return false;
   const { rowCount } = await db.query("DELETE FROM saved_filters WHERE id = $1 AND vault_id = $2 AND user_id = $3", [
     id,
     vaultId,

@@ -1648,6 +1648,7 @@ function WebWorkspace({
                 savedFilters.filters
                   ? {
                       rows: savedFilters.filters,
+                      creating: filterDialog !== null && filterDialog.filter === null,
                       onNew: () => {
                         setSheetOpen(false);
                         setFilterDialog({ filter: null });

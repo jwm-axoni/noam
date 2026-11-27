@@ -52,6 +52,9 @@ export class FilterValidationError extends Error {
 
 /** C0, DEL and C1 controls, bidi controls (incl. U+061C) and zero-width characters. */
 const UNSAFE = /[\u0000-\u001f\u007f-\u009f؜​-‏‪-‮⁠-⁩﻿]/;
+/** Half of a surrogate pair on its own: not text, and Postgres refuses it inside jsonb. */
+const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+const unsafe = (text: string): boolean => UNSAFE.test(text) || LONE_SURROGATE.test(text);
 
 export function parseFilterName(raw: unknown): string {
   if (typeof raw !== "string") throw new FilterValidationError("invalid_name", "A filter needs a name");
@@ -60,7 +63,7 @@ export function parseFilterName(raw: unknown): string {
   if (Array.from(name).length > MAX_FILTER_NAME) {
     throw new FilterValidationError("invalid_name", `A filter's name can be ${MAX_FILTER_NAME} characters at most`);
   }
-  if (UNSAFE.test(name)) throw new FilterValidationError("invalid_characters", "That name has characters that cannot be shown");
+  if (unsafe(name)) throw new FilterValidationError("invalid_characters", "That name has characters that cannot be shown");
   return name;
 }
 
@@ -96,7 +99,7 @@ export function parseFilterRules(raw: unknown): FilterRule[] {
     }
     if (typeof r.value !== "string") throw new FilterValidationError("invalid_value", `${field} needs a value`);
     const value = r.value.trim();
-    if (value === "" || value.length > MAX_FILTER_VALUE || UNSAFE.test(value)) {
+    if (value === "" || value.length > MAX_FILTER_VALUE || unsafe(value)) {
       throw new FilterValidationError("invalid_value", `That value for ${field} is empty, too long or cannot be shown`);
     }
     if (field === "status" && !FILTER_STATUSES.includes(value as FilterStatus)) {
