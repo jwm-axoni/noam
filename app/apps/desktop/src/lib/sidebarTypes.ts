@@ -54,7 +54,15 @@ export interface NoteListItem {
   team: string | null;
   updatedAt: string | null;
   ownerName: string | null;
+  /** When the page was made (older servers leave it out). */
+  createdAt?: string | null;
+  /** Its frontmatter `tags`, at most 8 (older servers leave it out). */
+  tags?: string[];
+  /** Its page icon from `noam_icon` (an emoji, or a Lucide id + colour), else null. */
+  icon?: NoteListIcon | null;
 }
+
+export type NoteListIcon = { kind: "emoji"; value: string } | { kind: "lucide"; id: string; color: string | null };
 
 export interface NoteListPage {
   items: NoteListItem[];
@@ -70,6 +78,8 @@ export interface NoteListQuery {
   subteams?: 1;
   cursor?: string;
   limit?: number;
+  /** Newest edit first (the default), A to Z by index title, newest page first, or A to Z by the name a row shows. */
+  sort?: "updated" | "title" | "created" | "name";
   /** `1` adds each row's frontmatter, `canEdit` and `approvedAt` (the table and board views). */
   properties?: 1;
 }

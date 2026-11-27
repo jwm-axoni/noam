@@ -120,6 +120,30 @@ export function noteCover(markdown: string): NoteCover | null {
   return { kind: "image", path, y: bounded(values.get("noam_cover_y"), 50, 0, 100) };
 }
 
+/** A page's own icon as lists draw it: one emoji or a built-in icon name. A vault image is left out. */
+export type NoteIcon = { kind: "emoji"; value: string } | { kind: "lucide"; id: string; color: string | null };
+
+export function noteIcon(markdown: string): NoteIcon | null {
+  const values = fields(markdown);
+  const icon = values.get("noam_icon") ?? "";
+  if (icon.startsWith("emoji:")) {
+    const emoji = icon.slice(6);
+    return isOneEmoji(emoji) ? { kind: "emoji", value: emoji } : null;
+  }
+  if (icon.startsWith("lucide:")) {
+    const id = icon.slice(7);
+    if (!/^[a-z0-9-]{1,64}$/.test(id)) return null;
+    const color = values.get("noam_icon_color") ?? null;
+    return { kind: "lucide", id, color: color && /^[a-z]{1,16}$/.test(color) ? color : null };
+  }
+  return null;
+}
+
+function isOneEmoji(emoji: string): boolean {
+  const segments = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(emoji)];
+  return emoji.length <= 64 && segments.length === 1 && /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(emoji);
+}
+
 /** Public presentation never loads third-party URLs or grants another note. */
 export function renderPresentation(markdown: string, opts: RenderOptions): { iconHtml: string; coverHtml: string } {
   const values = fields(markdown);
@@ -127,8 +151,7 @@ export function renderPresentation(markdown: string, opts: RenderOptions): { ico
   const icon = values.get("noam_icon") ?? "";
   if (icon.startsWith("emoji:")) {
     const emoji = icon.slice(6);
-    const segments = [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(emoji)];
-    if (emoji.length <= 64 && segments.length === 1 && /[\p{Extended_Pictographic}\p{Regional_Indicator}\u20e3]/u.test(emoji)) {
+    if (isOneEmoji(emoji)) {
       iconHtml = `<span class="note-icon" aria-hidden="true">${escapeHtml(emoji)}</span>`;
     }
   } else if (icon.startsWith("lucide:")) {

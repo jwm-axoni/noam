@@ -75,7 +75,9 @@ import { TeamHome, useTeamHome } from "./TeamHome";
 import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
-import { NoteListColumn, SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
+import { NoteListColumn } from "./NoteListColumn";
+import { spacePending } from "./listViewModel";
+import { SidebarSections, useScopedTypes, useSidebarData } from "./WebSidebar";
 import {
   buildSpaces,
   folderNoteCount,
@@ -404,6 +406,8 @@ function WebWorkspace({
   // on first ask (idempotent), so it is asked once per vault while the feature is on.
   const myNotesOn = !!(myRole && myRole.orgId === orgId && myRole.enabled?.includes("personal_space"));
   const [space, setSpace] = useState<{ vaultId: string; folderId: string; path: string } | null>(null);
+  // The vault whose My notes ask has answered (made or refused): until then a remembered My notes pick is still on its way.
+  const [spaceAsked, setSpaceAsked] = useState<string | null>(null);
   const [spaceBusy, setSpaceBusy] = useState(false);
   const ensureSpace = useCallback(async (vaultId: string) => {
     const r = await api.ensurePersonalSpace(vaultId);
@@ -415,9 +419,14 @@ function WebWorkspace({
     if (!myNotesOn || !openVaultId) return;
     let cancelled = false;
     api.ensurePersonalSpace(openVaultId).then(
-      (r) => !cancelled && setSpace({ vaultId: openVaultId, folderId: r.folderId, path: r.path }),
+      (r) => {
+        if (cancelled) return;
+        setSpace({ vaultId: openVaultId, folderId: r.folderId, path: r.path });
+        setSpaceAsked(openVaultId);
+      },
       () => {
         /* a frozen root or a refusal: the row still offers it, and says why on click */
+        if (!cancelled) setSpaceAsked(openVaultId);
       },
     );
     return () => {
@@ -465,8 +474,6 @@ function WebWorkspace({
   // Bumped on every pick, so a list remembered as Table/Board opens wide again.
   const [listSignal, setListSignal] = useState(0);
   const [homeSignal, setHomeSignal] = useState(0);
-  // The list's Table/Board is filling the screen (the page column steps aside).
-  const [listWide, setListWide] = useState(false);
   const chooseList = (next: ListSelection | null) => {
     if (!openVaultId) return;
     setListSignal((n) => n + 1);
@@ -1210,7 +1217,7 @@ function WebWorkspace({
   return (
     <div className="app-shell web-shell">
       <div
-        className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}${showList && listWide ? " list-wide" : ""}`}
+        className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}`}
       >
         <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
           {sidebarTop}
@@ -1298,8 +1305,8 @@ function WebWorkspace({
               top={
               <a
                 href={vaultHref(vaultKey(vault))}
-                className={`web-side-nav-row${showHome && !listWide ? " is-active" : ""}`}
-                aria-current={showHome && !listWide ? "page" : undefined}
+                className={`web-side-nav-row${showHome ? " is-active" : ""}`}
+                aria-current={showHome ? "page" : undefined}
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                   e.preventDefault();
@@ -1388,11 +1395,22 @@ function WebWorkspace({
             onOpenSidebar={() => setSheetOpen(true)}
             refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
             openSignal={listSignal}
-            collapseSignal={homeSignal}
-            onWideChange={setListWide}
             onNewPage={(folder, props) => void newPageWith(folder, props)}
+            newPageHome={
+              // A remembered team or My notes that has not loaded yet shows the company meanwhile:
+              // "+" waits rather than make a page at the shared root.
+              spacePending(spacePick && spacePick.vaultId === openVaultId ? spacePick.key : null, currentSpace?.key ?? null, {
+                teams: sidebarData.teamSpacesSettled,
+                personal: myRole !== null && myRole.orgId === orgId && (!myNotesOn || spaceAsked === openVaultId),
+              })
+                ? null
+                : list.kind === "mine"
+                  ? (mySpace?.path ?? null)
+                  : currentSpace && currentSpace.kind !== "company"
+                    ? (newNoteFolder(currentSpace)?.path ?? null)
+                    : ""
+            }
             newPageBusy={creating}
-            onError={(m) => toast(m, "error")}
           />
         )}
         <main className={`main web-main${drawer && !showReview ? " has-drawer" : ""}${isPage ? " is-page" : ""}${showPageAsk ? " has-page-ask" : ""}`}>

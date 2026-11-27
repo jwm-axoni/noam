@@ -469,16 +469,52 @@ function dueIn(days: number): string {
   return new Date(Date.now() + days * DAY).toISOString().slice(0, 10);
 }
 
+/**
+ * Tags and a page icon for the list column (its View menu groups by tag and
+ * shows tags; rows draw the page's outline icon in its colour). Icons are
+ * Lucide ids, colours the app's item colours.
+ */
+const LIST_LOOK: Record<string, { tags?: string[]; icon?: string; color?: string }> = {
+  "HR/Policies/Expense reimbursement.md": { tags: ["hr", "finance"], icon: "receipt-text", color: "blue" },
+  "HR/Policies/Remote work.md": { tags: ["hr"], icon: "laptop", color: "blue" },
+  "HR/Policies/Parental leave.md": { tags: ["hr", "benefits"], icon: "baby", color: "blue" },
+  "HR/Policies/Working hours.md": { tags: ["hr"], icon: "clock", color: "blue" },
+  "HR/Knowledge base/Benefits overview.md": { tags: ["hr", "benefits"], icon: "heart-handshake", color: "blue" },
+  "HR/Knowledge base/How to request time off.md": { tags: ["hr"], icon: "calendar-check", color: "green" },
+  "HR/Onboarding/Your first week.md": { tags: ["onboarding"], icon: "map", color: "slate" },
+  "Legal/Acceptable use of AI tools.md": { tags: ["legal", "ai"], icon: "bot", color: "blue" },
+  "Legal/Data retention.md": { tags: ["legal"], icon: "database", color: "blue" },
+  "Sales/Playbook/Q1 pricing guide.md": { tags: ["sales", "pricing"], icon: "tag", color: "slate" },
+  "Sales/Playbook/Discovery call checklist.md": { tags: ["sales"], icon: "list-checks", color: "slate" },
+  "Sales/GTM Ops/Deal desk/Knowledge base/Pricing approval rules.md": { tags: ["sales", "pricing"], icon: "scale", color: "blue" },
+  "Sales/GTM Ops/Deal desk/Knowledge base/Discount thresholds.md": { tags: ["sales", "pricing"], icon: "percent", color: "blue" },
+  "Sales/GTM Ops/Knowledge base/Lead routing rules.md": { tags: ["sales"], icon: "route", color: "blue" },
+  "Engineering/Projects/Website redesign.md": { tags: ["web"], icon: "layout-template", color: "violet" },
+  "Engineering/Projects/Data warehouse migration.md": { tags: ["data"], icon: "warehouse", color: "violet" },
+  "Engineering/Projects/Mobile app beta.md": { tags: ["mobile"], icon: "smartphone", color: "violet" },
+  "Engineering/Projects/Single sign-on for all apps.md": { tags: ["security"], icon: "key-round", color: "violet" },
+  "IT/VPN setup on a new laptop.md": { tags: ["it"], icon: "shield-check", color: "slate" },
+  "IT/Get a laptop.md": { tags: ["it", "onboarding"], icon: "laptop", color: "slate" },
+  "Meetings/2026-11-24 Weekly team sync.md": { icon: "calendar-clock", color: "amber" },
+};
+
 function frontmatter(
   type: string,
   owner: string,
   props: Record<string, string> = {},
   cover?: { value: string; y?: number },
+  look?: { tags?: string[]; icon?: string; color?: string },
 ): string {
   const lines = [`type: ${type}`, `owner: ${owner}`, ...Object.entries(props).map(([k, v]) => `${k}: ${v}`)];
+  if (look?.tags?.length) lines.push(`tags: [${look.tags.join(", ")}]`);
+  if (cover || look?.icon) lines.push("noam_presentation_version: 1");
+  if (look?.icon) {
+    lines.push(`noam_icon: lucide:${look.icon}`);
+    if (look.color) lines.push(`noam_icon_color: ${look.color}`);
+  }
   if (cover) {
     // The same keys and quoting the web's cover picker writes.
-    lines.push("noam_presentation_version: 1", `noam_cover: ${JSON.stringify(cover.value)}`);
+    lines.push(`noam_cover: ${JSON.stringify(cover.value)}`);
     if (cover.y !== undefined && cover.y !== 50) lines.push(`noam_cover_y: ${cover.y}`);
   }
   return `---\n${lines.join("\n")}\n---\n`;
@@ -657,7 +693,7 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
        VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8, $6)`,
       [docId, vaultId, fid, titleOf(n.path), n.path, who(n.author), created, edited],
     );
-    const head = frontmatter(n.type, nameOf(n.author), n.props, coverOf(n));
+    const head = frontmatter(n.type, nameOf(n.author), n.props, coverOf(n), LIST_LOOK[n.path]);
     const live = head + n.body;
     await writeBody(docId, live);
     liveByPath.set(n.path, live);

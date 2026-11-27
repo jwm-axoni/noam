@@ -1,0 +1,500 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ApiClient } from "../lib/api";
+import type { NoteListItem } from "../lib/sidebarTypes";
+import { itemColorValue } from "../lib/appearance";
+import { agoFromIso } from "../components/versionFormat";
+import { DynamicIcon, iconNames, type IconName } from "lucide-react/dynamic";
+import { ICON } from "./WebChrome";
+import { scopedListQuery, type Space } from "./spacesModel";
+import { itemPill, itemTitle, listKey, listQuery, listTitle, type ListSelection } from "./sidebarModel";
+import { commonFolder, newPageProps } from "./viewsModel";
+import {
+  DEFAULT_LIST_VIEW,
+  filterRows,
+  GROUP_OPTIONS,
+  groupRows,
+  listViewKey,
+  newPageFolder,
+  rowsFolderIn,
+  pagesLine,
+  parseListView,
+  menuStep,
+  ROW_FIELDS,
+  serverSort,
+  SORT_OPTIONS,
+  sortShort,
+  type ListViewPrefs,
+} from "./listViewModel";
+
+// The middle column: the pages of the place picked in the sidebar. Its header
+// is the picked option A "One View menu" (docs/design/list-header/): sort,
+// search, one View button (group by, sort by, what each row shows) and +.
+// Tables and boards are not here: they belong to the database page
+// (PropertyViewsPanel.tsx keeps that code).
+
+type ListState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | { status: "ready"; items: NoteListItem[]; total: number; nextCursor: string | null; more: boolean };
+
+/** A grouped list reads more rows at once, so its groups are not cut short. */
+const GROUPED_PAGE = 200;
+const PLAIN_PAGE = 50;
+
+const VIEW_ICON = (
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+    <path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 5v4M8 15v4" />
+  </svg>
+);
+const SORT_ICON = (
+  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M7 4v16M7 20l-3.5-3.5M7 20l3.5-3.5M17 20V4M17 4l-3.5 3.5M17 4l3.5 3.5" />
+  </svg>
+);
+
+function readView(key: string): ListViewPrefs {
+  try {
+    return parseListView(JSON.parse(localStorage.getItem(key) ?? "null"));
+  } catch {
+    return DEFAULT_LIST_VIEW;
+  }
+}
+
+const KNOWN_ICONS = new Set<string>(iconNames);
+const PLAIN_ICON = () => ICON.file;
+
+/**
+ * A page's own outline icon in its colour, else the plain page outline (also
+ * for an icon name this build does not know, and while an icon loads). Never
+ * an emoji.
+ */
+function RowIcon({ item }: { item: NoteListItem }) {
+  const icon = item.icon;
+  if (icon?.kind === "lucide" && KNOWN_ICONS.has(icon.id)) {
+    return (
+      <span className="web-list-icon" style={{ color: itemColorValue(icon.color ?? undefined) }}>
+        <DynamicIcon name={icon.id as IconName} fallback={PLAIN_ICON} aria-hidden="true" />
+      </span>
+    );
+  }
+  return <span className="web-list-icon is-plain">{ICON.file}</span>;
+}
+
+export function NoteListColumn({
+  api,
+  vaultId,
+  list,
+  selectedDocId,
+  onOpen,
+  onClose,
+  onOpenSidebar,
+  refreshKey = "",
+  space = null,
+  openSignal = 0,
+  onNewPage,
+  newPageHome = null,
+  newPageBusy = false,
+}: {
+  api: ApiClient;
+  vaultId: string;
+  list: ListSelection;
+  /** The picked space: the list is narrowed to it, and its header names it. */
+  space?: Space | null;
+  selectedDocId: string | null;
+  onOpen: (docId: string) => void;
+  onClose: () => void;
+  /** Phone only: the list covers the page, so its header carries the menu button. */
+  onOpenSidebar?: () => void;
+  /** Changes when the vault's notes do (a create, rename or delete): the list is read again. */
+  refreshKey?: string;
+  /** Bumped each time the person picks this list in the sidebar: it is read again. */
+  openSignal?: number;
+  /** Make a page in `folder` ("" = root) starting with these properties; absent = no "+". */
+  onNewPage?: (folder: string, props: Record<string, string>) => void;
+  /** Where New note would put a page for this list ("" = the root); null = not known, so "+" waits. */
+  newPageHome?: string | null;
+  newPageBusy?: boolean;
+}) {
+  const [state, setState] = useState<ListState>({ status: "loading" });
+  const seq = useRef(0);
+  // Inside a team or My notes the list is narrowed to that space.
+  const scoped = !!space && space.kind !== "company";
+  const lk = listKey(list);
+  // "All notes" in the company and in a team are different lists: each keeps its own view.
+  const viewKey = listViewKey(vaultId, scoped ? `${space!.key}/${lk}` : lk);
+  const [view, setViewState] = useState<ListViewPrefs>(() => readView(viewKey));
+  const [viewFor, setViewFor] = useState(viewKey);
+  if (viewFor !== viewKey) {
+    setViewFor(viewKey);
+    setViewState(readView(viewKey));
+  }
+  const setView = (next: ListViewPrefs) => {
+    setViewState(next);
+    try {
+      localStorage.setItem(viewKey, JSON.stringify(next));
+    } catch {
+      /* storage blocked: the choice lasts until another list is opened */
+    }
+  };
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
+  const [filter, setFilter] = useState("");
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    setMenuOpen(false);
+    setSearching(false);
+    setFilter("");
+    setFolded({});
+  }, [viewKey]);
+
+  // The View menu opens from its own button or from the sort beside the count.
+  // It closes on Esc (focus goes back to the button that opened it) or a click
+  // outside; either button toggles it. Arrow keys walk its items.
+  const menuRef = useRef<HTMLDivElement | null>(null);
+  const menuBtnRef = useRef<HTMLButtonElement | null>(null);
+  const sortBtnRef = useRef<HTMLButtonElement | null>(null);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  const toggleMenu = (from: HTMLButtonElement | null) => {
+    openerRef.current = from;
+    setMenuOpen((o) => !o);
+  };
+  useEffect(() => {
+    if (!menuOpen) return;
+    // Keyboard users land on the chosen grouping, not on the buttons after the menu's own.
+    menuRef.current?.querySelector<HTMLElement>('[role="menuitemradio"][aria-checked="true"]')?.focus();
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node;
+      if (menuRef.current?.contains(t) || menuBtnRef.current?.contains(t) || sortBtnRef.current?.contains(t)) return;
+      setMenuOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      setMenuOpen(false);
+      (openerRef.current ?? menuBtnRef.current)?.focus();
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+  const onMenuKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const step = menuStep(e.key);
+    if (step === null) return;
+    const rows = [...(menuRef.current?.querySelectorAll<HTMLElement>("[role^='menuitem']") ?? [])];
+    if (rows.length === 0) return;
+    e.preventDefault();
+    const at = rows.indexOf(document.activeElement as HTMLElement);
+    const next = step === "first" ? 0 : step === "last" ? rows.length - 1 : (at + step + rows.length) % rows.length;
+    rows[next]?.focus();
+  };
+
+  const grouped = view.group !== "none";
+  const pageSize = grouped ? GROUPED_PAGE : PLAIN_PAGE;
+  const query = JSON.stringify({ ...(space ? scopedListQuery(space, list) : listQuery(list)), sort: serverSort(view.sort) });
+
+  const lastQuery = useRef<string | null>(null);
+  useEffect(() => {
+    const mine = ++seq.current;
+    // A new list shows "Loading…"; the same list re-read after an edit keeps its rows until the answer lands.
+    if (lastQuery.current !== query) setState({ status: "loading" });
+    lastQuery.current = query;
+    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: pageSize }).then(
+      (p) => mine === seq.current && setState({ status: "ready", items: p.items, total: p.total, nextCursor: p.nextCursor, more: false }),
+      (e) =>
+        mine === seq.current &&
+        setState({ status: "error", message: e instanceof Error && e.message ? e.message : "Couldn't load these pages." }),
+    );
+  }, [api, vaultId, query, refreshKey, pageSize, openSignal]);
+
+  const loadMore = useCallback(() => {
+    if (state.status !== "ready" || !state.nextCursor || state.more) return;
+    const mine = seq.current;
+    const cur = state;
+    setState({ ...cur, more: true });
+    api.listNotesPage(vaultId, { ...JSON.parse(query), limit: pageSize, cursor: cur.nextCursor! }).then(
+      (p) =>
+        mine === seq.current &&
+        setState({ status: "ready", items: [...cur.items, ...p.items], total: p.total, nextCursor: p.nextCursor, more: false }),
+      () => mine === seq.current && setState({ ...cur, more: false }),
+    );
+  }, [api, vaultId, query, state, pageSize]);
+
+  const now = Date.now();
+  const title = listTitle(list);
+  const items = state.status === "ready" ? state.items : [];
+  const shown = filterRows(items, filter);
+  const groups = groupRows(shown, view.group, now);
+  // Where "+" puts the page is decided once the rows are in (or failed to come); until then the button waits.
+  const newPageIn =
+    state.status === "loading"
+      ? null
+      : newPageFolder(list.kind, rowsFolderIn(items.length > 0 ? commonFolder(items) : null, scoped ? space!.roots : null), newPageHome);
+  const newPage =
+    onNewPage && newPageIn !== null
+      ? () => onNewPage(newPageIn, newPageProps({ type: list.kind === "type" ? list.value : null }))
+      : null;
+
+  const row = (item: NoteListItem, key: string) => {
+    const pill = view.show.status ? itemPill(item) : null;
+    // The team's chip, then the page's tags (a tag that repeats the team's name is said once).
+    const team = item.team ?? "";
+    const tags = view.show.tags
+      ? [...(team ? [team] : []), ...(item.tags ?? []).filter((t) => t.toLowerCase() !== team.toLowerCase())]
+      : [];
+    const selected = item.docId === selectedDocId;
+    // Date groups are by last update, so their rows say when that was.
+    const when = view.sort === "created" && view.group !== "date" ? item.createdAt : item.updatedAt;
+    const meta = [when ? agoFromIso(when, now) : "", view.show.owner ? (item.ownerName ?? "") : ""].filter(Boolean).join(" · ");
+    return (
+      <li key={key}>
+        <button
+          type="button"
+          className={`web-list-item${selected ? " is-selected" : ""}`}
+          aria-current={selected ? "true" : undefined}
+          onClick={() => onOpen(item.docId)}
+        >
+          <span className="web-list-title">
+            <RowIcon item={item} />
+            <span className="web-list-name">{itemTitle(item.relPath)}</span>
+            {item.approval === "approved" && (
+              <span className="web-list-shield" aria-label="Approved">
+                {ICON.shield}
+              </span>
+            )}
+          </span>
+          {view.show.preview && item.excerpt && <span className="web-list-excerpt">{item.excerpt}</span>}
+          {(pill || tags.length > 0 || meta) && (
+            <span className="web-list-foot">
+              <span className="web-list-tags">
+                {pill && <span className={`web-list-pill is-${pill.tone}`}>{pill.text}</span>}
+                {tags.map((t) => (
+                  <span key={t} className="web-list-tag">
+                    {t}
+                  </span>
+                ))}
+              </span>
+              {meta && <span className="web-list-when">{meta}</span>}
+            </span>
+          )}
+        </button>
+      </li>
+    );
+  };
+
+  const body =
+    state.status === "loading" ? (
+      <p className="web-list-quiet">Loading…</p>
+    ) : state.status === "error" ? (
+      <p className="web-list-quiet">{state.message}</p>
+    ) : items.length === 0 ? (
+      <p className="web-list-quiet">No pages here yet.</p>
+    ) : shown.length === 0 ? (
+      state.nextCursor ? (
+        <div className="web-list-quiet">
+          <p>
+            None of the {items.length} pages loaded so far match “{filter.trim()}”.
+          </p>
+          <button type="button" className="web-btn" disabled={state.more} onClick={loadMore}>
+            {state.more ? "Loading…" : "Load more"}
+          </button>
+        </div>
+      ) : (
+        <p className="web-list-quiet">No page here matches “{filter.trim()}”.</p>
+      )
+    ) : (
+      <ul className="web-list">
+        {groups.map((g) => {
+          if (g.label === null) return g.items.map((it) => row(it, it.docId));
+          const closed = !!folded[g.key];
+          return (
+            <li key={`g:${g.key}`} className="web-list-group">
+              <button
+                type="button"
+                className="web-list-group-head"
+                aria-expanded={!closed}
+                onClick={() => setFolded((f) => ({ ...f, [g.key]: !closed }))}
+              >
+                <span className="web-list-group-name">
+                  {g.hash ? "# " : ""}
+                  {g.label}
+                </span>
+                <span className="web-list-group-count">{g.items.length}</span>
+                <span className={`web-list-group-caret${closed ? " is-closed" : ""}`}>{ICON.caret}</span>
+              </button>
+              {!closed && <ul className="web-list-group-rows">{g.items.map((it) => row(it, `${g.key}:${it.docId}`))}</ul>}
+            </li>
+          );
+        })}
+        {state.nextCursor && (
+          <li className="web-list-more">
+            <button type="button" className="web-btn" disabled={state.more} onClick={loadMore}>
+              {state.more ? "Loading…" : "Load more"}
+            </button>
+          </li>
+        )}
+      </ul>
+    );
+
+  const count = state.status === "ready" ? pagesLine(state.items.length, state.total) : "";
+
+  return (
+    <section className="web-list-col" aria-label={title}>
+      <header className="web-list-head">
+        {onOpenSidebar && (
+          <button type="button" className="web-icon-btn web-list-menu" aria-label="Open sidebar" onClick={onOpenSidebar}>
+            {ICON.menu}
+          </button>
+        )}
+        {scoped ? (
+          <div className="web-list-heading">
+            <h2>{title}</h2>
+            <span className="web-list-count" title={count ? `${space!.name} · ${count}` : space!.name}>
+              {space!.name}
+              {count && ` · ${count}`}
+            </span>
+          </div>
+        ) : (
+          <>
+            <h2>{title}</h2>
+            {state.status === "ready" && (
+              <span className="web-list-count" title={count}>
+                <span className="web-list-count-long">{count}</span>
+                {/* A narrow column shows the total alone, never half a line. */}
+                <span className="web-list-count-short">{state.total.toLocaleString("en-US")}</span>
+              </span>
+            )}
+          </>
+        )}
+        <span className="web-list-tools">
+          <button
+            ref={sortBtnRef}
+            type="button"
+            className="web-list-sortbtn"
+            aria-label={`Sorted by ${SORT_OPTIONS.find((o) => o.value === view.sort)?.label ?? ""}. Change view`}
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => toggleMenu(sortBtnRef.current)}
+          >
+            {SORT_ICON}
+            <span>{sortShort(view.sort)}</span>
+          </button>
+          <button
+            type="button"
+            className={`web-icon-btn${searching ? " is-on" : ""}`}
+            aria-label="Search this list"
+            aria-pressed={searching}
+            onClick={() => {
+              if (searching) setFilter("");
+              setSearching(!searching);
+            }}
+          >
+            {ICON.search}
+          </button>
+          <button
+            ref={menuBtnRef}
+            type="button"
+            className={`web-icon-btn${menuOpen ? " is-on" : ""}`}
+            aria-label="View"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            onClick={() => toggleMenu(menuBtnRef.current)}
+          >
+            {VIEW_ICON}
+          </button>
+          {onNewPage && (
+            <button
+              type="button"
+              className="web-icon-btn"
+              aria-label="New page"
+              disabled={newPageBusy || !newPage}
+              onClick={newPage ?? undefined}
+            >
+              {ICON.plus}
+            </button>
+          )}
+          <button type="button" className="web-icon-btn" aria-label={`Close ${title}`} onClick={onClose}>
+            {ICON.close}
+          </button>
+        </span>
+      </header>
+      {searching && (
+        <div className="web-list-search">
+          <span aria-hidden="true">{ICON.search}</span>
+          <input
+            type="search"
+            autoFocus
+            value={filter}
+            placeholder={`Search ${title}…`}
+            aria-label={`Search ${title}`}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== "Escape") return;
+              setFilter("");
+              setSearching(false);
+            }}
+          />
+        </div>
+      )}
+      {menuOpen && (
+        <div ref={menuRef} className="web-list-viewmenu" role="menu" aria-label="View" onKeyDown={onMenuKey}>
+          <div role="group" aria-label="Group by">
+          <p className="web-list-viewmenu-h" aria-hidden="true">Group by</p>
+          {GROUP_OPTIONS.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              role="menuitemradio"
+              aria-checked={view.group === o.value}
+              className={`web-list-viewmenu-row${view.group === o.value ? " is-on" : ""}`}
+              onClick={() => {
+                setFolded({});
+                setView({ ...view, group: o.value });
+              }}
+            >
+              <span>{o.label}</span>
+              {view.group === o.value && <span className="web-list-viewmenu-check">{ICON.check}</span>}
+            </button>
+          ))}
+          </div>
+          <div role="group" aria-label="Sort by">
+          <p className="web-list-viewmenu-h is-next" aria-hidden="true">Sort by</p>
+          {SORT_OPTIONS.map((o) => (
+            <button
+              key={o.value}
+              type="button"
+              role="menuitemradio"
+              aria-checked={view.sort === o.value}
+              className={`web-list-viewmenu-row${view.sort === o.value ? " is-on" : ""}`}
+              onClick={() => setView({ ...view, sort: o.value })}
+            >
+              <span>{o.label}</span>
+              {view.sort === o.value && o.hint && <span className="web-list-viewmenu-hint">{o.hint}</span>}
+              {view.sort === o.value && !o.hint && <span className="web-list-viewmenu-check">{ICON.check}</span>}
+            </button>
+          ))}
+          </div>
+          <div role="group" aria-label="Show on each row">
+          <p className="web-list-viewmenu-h is-next" aria-hidden="true">Show on each row</p>
+          {ROW_FIELDS.map((f) => (
+            <button
+              key={f.value}
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={view.show[f.value]}
+              className="web-list-viewmenu-row"
+              onClick={() => setView({ ...view, show: { ...view.show, [f.value]: !view.show[f.value] } })}
+            >
+              <span>{f.label}</span>
+              <span className={`web-list-switch${view.show[f.value] ? " is-on" : ""}`} aria-hidden="true" />
+            </button>
+          ))}
+          </div>
+        </div>
+      )}
+      {body}
+    </section>
+  );
+}
