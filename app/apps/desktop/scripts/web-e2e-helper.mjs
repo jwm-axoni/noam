@@ -271,7 +271,7 @@ try {
   check("…a modal dialog named Personalize your helper", (await win.getAttribute("role")) === "dialog" && (await win.getAttribute("aria-modal")) === "true" && (await win.locator("h2").innerText()) === "Personalize your helper");
   check(
     "…with the name, 7 colours, 8 accessories, 4 tones and the footer line",
-    (await win.getByRole("textbox", { name: "Name" }).inputValue()) === "Pip" &&
+    (await win.getByRole("textbox", { name: "Name" }).inputValue()) === "Peekaboo" &&
       (await win.locator(".web-helper-swatch").count()) === 7 &&
       (await win.locator(".web-helper-tile").count()) === 8 &&
       (await win.locator(".web-helper-tone").count()) === 4 &&
@@ -339,7 +339,7 @@ try {
   await card.locator(".web-page-ask-me svg.ask-mascot").hover();
   await chip.click();
   await win.waitFor();
-  check("reopened, the window shows what is saved (the defaults)", (await nameBox.inputValue()) === "Pip" && (await mascotOf(win.locator(".web-helper-preview-stage"))).color === "theme");
+  check("reopened, the window shows what is saved (the defaults)", (await nameBox.inputValue()) === "Peekaboo" && (await mascotOf(win.locator(".web-helper-preview-stage"))).color === "theme");
   await page.keyboard.press("Escape");
   await win.waitFor({ state: "detached" });
   check("Esc with no changes just closes", puts.length === 0);
@@ -587,7 +587,7 @@ try {
   await win.getByRole("button", { name: "Reset" }).click();
   check(
     "Reset puts the defaults in the window",
-    (await nameBox.inputValue()) === "Pip" &&
+    (await nameBox.inputValue()) === "Peekaboo" &&
       (await win.locator(".web-helper-swatch.is-on").getAttribute("data-color")) === "theme" &&
       (await win.locator(".web-helper-tile.is-on").getAttribute("data-accessory")) === "none" &&
       (await win.locator(".web-helper-tone.is-on").getAttribute("data-tone")) === "friendly",
@@ -596,7 +596,7 @@ try {
   await win.getByRole("button", { name: "Done" }).click();
   await win.waitFor({ state: "detached" });
   const saved4 = await storedPrefs(owner.id);
-  check("Done after Reset saves the defaults", saved4.name === "Pip" && saved4.color === "theme" && saved4.accessory === "none" && saved4.tone === "friendly" && saved4.instructionsDocId === null, JSON.stringify(saved4));
+  check("Done after Reset saves the defaults", saved4.name === "Peekaboo" && saved4.color === "theme" && saved4.accessory === "none" && saved4.tone === "friendly" && saved4.instructionsDocId === null, JSON.stringify(saved4));
   check("the mascot is back to the default", (await mascotOf(pill)).color === "theme" && (await mascotOf(pill)).part === null);
 
   // ── Strips: accessories, colours, every colour on every preset ────────────

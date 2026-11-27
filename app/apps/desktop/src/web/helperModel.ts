@@ -28,7 +28,7 @@ export interface HelperPrefs {
   instructionsDocId: string | null;
 }
 
-export const HELPER_NAME_DEFAULT = "Pip";
+export const HELPER_NAME_DEFAULT = "Peekaboo";
 export const HELPER_NAME_MAX = 24;
 export const HELPER_INSTRUCTIONS_MAX = 1000;
 

@@ -37,7 +37,7 @@ export interface HelperPrefs {
 }
 
 export const DEFAULT_HELPER_PREFS: HelperPrefs = Object.freeze({
-  name: "Pip",
+  name: "Peekaboo",
   color: "theme",
   accessory: "none",
   tone: "friendly",

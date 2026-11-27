@@ -47,8 +47,8 @@ const contrast = (a: string, b: string) => {
 };
 
 describe("helperModel", () => {
-  it("defaults: Pip, Match my theme, no accessory, friendly", () => {
-    expect(HELPER_DEFAULTS).toEqual({ name: "Pip", color: "theme", accessory: "none", tone: "friendly", customInstructions: null, instructionsDocId: null });
+  it("defaults: Peekaboo, Match my theme, no accessory, friendly", () => {
+    expect(HELPER_DEFAULTS).toEqual({ name: "Peekaboo", color: "theme", accessory: "none", tone: "friendly", customInstructions: null, instructionsDocId: null });
     expect(resetDraft()).toEqual(HELPER_DEFAULTS);
     expect(resetDraft()).not.toBe(HELPER_DEFAULTS);
   });
@@ -145,13 +145,13 @@ describe("helperModel", () => {
     expect(normalizeName("سارا").ok).toBe(true);
   });
 
-  it("greeting, bubble and placeholder name the helper; an unusable name reads as Pip", () => {
-    expect(helperGreeting("Pip")).toBe("Hi, I'm Pip. What can I help with on this page?");
+  it("greeting, bubble and placeholder name the helper; an unusable name reads as Peekaboo", () => {
+    expect(helperGreeting("Peekaboo")).toBe("Hi, I'm Peekaboo. What can I help with on this page?");
     expect(helperGreeting(" Biscuit ")).toBe("Hi, I'm Biscuit. What can I help with on this page?");
     expect(helperBubbleText("Biscuit")).toBe("Ask Biscuit anything");
     expect(helperPlaceholder("Biscuit")).toBe("Ask Biscuit anything…");
-    expect(helperGreeting("")).toBe("Hi, I'm Pip. What can I help with on this page?");
-    expect(helperBubbleText(null)).toBe("Ask Pip anything");
+    expect(helperGreeting("")).toBe("Hi, I'm Peekaboo. What can I help with on this page?");
+    expect(helperBubbleText(null)).toBe("Ask Peekaboo anything");
   });
 
   it("wire: unknown values fall back, PUT sends the whole draft trimmed", () => {
@@ -165,7 +165,7 @@ describe("helperModel", () => {
   it("draft vs saved: only a change that would save counts; closing asks first then", () => {
     const saved: HelperPrefs = { ...HELPER_DEFAULTS };
     expect(isDirty({ ...saved }, saved)).toBe(false);
-    expect(isDirty({ ...saved, name: " Pip " }, saved)).toBe(false);
+    expect(isDirty({ ...saved, name: " Peekaboo " }, saved)).toBe(false);
     expect(isDirty({ ...saved, customInstructions: "" }, saved)).toBe(false);
     expect(isDirty({ ...saved, accessory: "crown" }, saved)).toBe(true);
     expect(isDirty({ ...saved, instructionsDocId: "d1" }, saved)).toBe(true);
@@ -205,7 +205,7 @@ describe("helperModel", () => {
     expect(next).toEqual(loaded);
     expect(isDirty(next, loaded)).toBe(false);
     // A whitespace-only difference is not an edit.
-    expect(draftOnLoad({ ...HELPER_DEFAULTS, name: " Pip " }, HELPER_DEFAULTS, loaded)).toEqual(loaded);
+    expect(draftOnLoad({ ...HELPER_DEFAULTS, name: " Peekaboo " }, HELPER_DEFAULTS, loaded)).toEqual(loaded);
     // Edited while loading: the edit is kept, applied on the loaded copy (never the defaults for the rest).
     const edited: HelperPrefs = { ...HELPER_DEFAULTS, color: "moss" };
     const merged = draftOnLoad(edited, HELPER_DEFAULTS, loaded);

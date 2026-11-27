@@ -89,7 +89,7 @@ Both edit the same saved prefs: a name, a card colour, an accessory and how the 
 | File | What it shows |
 |---|---|
 | `hover-chip-1280.png` | A0: the card open, the "✎ Personalize" chip on the mascot |
-| `window-default-1280.png` | A: the window with the defaults (Pip, Match my theme, None, Friendly) |
+| `window-default-1280.png` | A: the window with the defaults (Peekaboo, Match my theme, None, Friendly) |
 | `window-customized-1280.png` | A: name, Noam violet, Headphones and To the point picked |
 | `card-named-1280.png` | the card greeting with the saved name |
 | `your-own-page-1280.png` | Your own with a picked page |
@@ -111,7 +111,7 @@ Both edit the same saved prefs: a name, a card colour, an accessory and how the 
 | Title "Personalize your helper" | Built |
 | Live preview mascot that blinks and looks around (still under reduced motion) | Built |
 | ‹ › arrows that flip through accessories | Built (they work under reduced motion too) |
-| Name field, centred, default "Pip", trimmed, ≤ 24 | Built |
+| Name field, centred, default "Peekaboo", trimmed, ≤ 24 | Built |
 | Card colors: Match my theme + Noam violet, Sea, Terracotta, Moss, Sunny, Graphite | Built (each clears 3:1 on every preset surface in light and dark, unit-tested) |
 | Accessory tiles: None + Beanie, Headphones, Glasses, Party hat, Sprout, Crown, Bow | Built (original SVG on the Peekaboo back card; it follows the motion) |
 | How it talks: Friendly, To the point, Analyst, Your own | Built |
@@ -128,9 +128,9 @@ Both edit the same saved prefs: a name, a card colour, an accessory and how the 
 | Element | State |
 |---|---|
 | "Personalize" chip on hover or focus of the card mascot | Built (always shown on touch screens and below 700 px, where there is no hover) |
-| Card greeting "Hi, I'm Pip. What can I help with on this page?" | Built (with the saved name) |
-| Box placeholder "Ask Pip anything…" | Built |
-| Floating pill "Ask Pip  Ctrl J" with a chip on the pill | Deferred: since PR 2 the floating button is the mascot alone, by the owner's call, so it has no text to rename and no chip. Its hover bubble now says "Ask Pip anything" + the shortcut. |
+| Card greeting "Hi, I'm Peekaboo. What can I help with on this page?" | Built (with the saved name) |
+| Box placeholder "Ask Peekaboo anything…" | Built |
+| Floating pill "Ask Peekaboo  Ctrl J" with a chip on the pill | Deferred: since PR 2 the floating button is the mascot alone, by the owner's call, so it has no text to rename and no chip. Its hover bubble now says "Ask Peekaboo anything" + the shortcut. |
 | The answer's label renamed to the helper's name | Deferred: the answer keeps its existing label; the brief asked for the name only where natural (greeting and bubble). |
 
 ### B: the Your helper page

@@ -509,7 +509,8 @@ at the bottom right, like Notion's floating head (the owner's call in PR 2): no 
 border or ring, only a soft drop shadow that follows its shape; 56 px in a 60 px hit area (48 in 52 below
 700 px), at least 16 px from the edges, and the note column keeps bottom room so its last line scrolls clear.
 It is named "Ask about this page" (`aria-label`, `aria-keyshortcuts`, no `title`); on hover or keyboard focus
-a speech bubble beside it says "Ask Pip anything" (the helper's name, `helperBubbleText`) + the shortcut
+the mascot grows ~18% up and left (a small bounce, none under reduced motion; never while the card is open, the hit area unchanged) and
+a speech bubble beside it says "Ask Peekaboo anything" (the helper's name, `helperBubbleText`) + the shortcut
 (`pageAskShortcutHint`: ⌘J on Apple platforms, else Ctrl J), gone while the card is open and not animated
 under reduced motion; a rounded focus ring shows on `:focus-visible` only. It opens a ~350 px card above it
 (a bottom sheet below 700 px). Ctrl/⌘ J toggles it from anywhere on a note, the editor included (CM6
@@ -536,13 +537,13 @@ a fallback). Browser proof:
 real server's, and it draws the mascot across every preset in both modes).
 **Your helper** (picked option A, a Personalize window, plus option B, a settings page; mockups + parity list
 in `docs/design/ask-helper/`) personalizes that mascot per PERSON (`GET/PUT /api/me/helper`, so it follows
-them to every workspace): a name (default "Pip", trimmed, ≤ 24), a card colour ("Match my theme" or six fixed
+them to every workspace): a name (default "Peekaboo", the mascot's own name; migration 051 moved rows still named the old default "Pip"; trimmed, ≤ 24), a card colour ("Match my theme" or six fixed
 colours, each ≥ 3:1 on every preset surface in light and dark), an accessory (None or seven original SVG
 drawings drawn INSIDE the Peekaboo back card's group, so they duck and peek with it; `MascotAccessory`) and
 how it talks (Friendly / To the point / Analyst / Your own: typed text ≤ 1000, or "Use a page instead…").
 `HelperPrefs.tsx` (`HelperPrefsProvider` per signed-in user, `useHelperPrefs`, `useMascotTheme`) loads it
 once and a save replaces the shared copy, so every mascot (floating button, card header, phone sheet)
-changes at once; the card greets "Hi, I'm Pip. What can I help with on this page?" and its box says "Ask Pip
+changes at once; the card greets "Hi, I'm Peekaboo. What can I help with on this page?" and its box says "Ask Peekaboo
 anything…" (`helperGreeting` / `helperPlaceholder`). The window (`HelperEditor.tsx HelperWindow`, portalled,
 a bottom sheet below 700 px) opens from a "✎ Personalize" chip on hover/focus of the card's mascot (always
 shown on touch and phone): Done is ONE PUT then close; Esc or a click outside closes without saving, asking

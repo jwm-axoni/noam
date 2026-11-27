@@ -673,7 +673,7 @@ try {
   await p2.screenshot({ path: join(SHOTS, "phone-sheet-diff-390.png") });
   await sheet.getByRole("button", { name: "Reject" }).tap();
   await sheet.getByRole("button", { name: "Remove the selection" }).tap();
-  check("phone: × unpins the quote, and the page actions come back", (await sheet.locator(".web-page-ask-pinned").count()) === 0 && (await sheet.locator("textarea").getAttribute("placeholder")) === "Ask Pip anything…");
+  check("phone: × unpins the quote, and the page actions come back", (await sheet.locator(".web-page-ask-pinned").count()) === 0 && (await sheet.locator("textarea").getAttribute("placeholder")) === "Ask Peekaboo anything…");
   await p2.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
   await sheet.getByRole("button", { name: "Start over" }).tap();
   await p2.keyboard.press("Escape");
