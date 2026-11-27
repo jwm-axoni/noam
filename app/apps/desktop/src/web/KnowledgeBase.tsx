@@ -75,7 +75,12 @@ export function useNoteKb(api: ApiClient, docId: string | null) {
       (e: unknown) => {
         if (mine !== seq.current) return;
         const status = (e as { status?: number })?.status;
-        setState({ docId, value: status === 404 || status === 403 ? { status: "none", canEdit: false } : { status: "error", message: kbErrorText(e) } });
+        if (status === 404 || status === 403) return setState({ docId, value: { status: "none", canEdit: false } });
+        // A background re-read that fails (a blip, a timeout) keeps the answer on screen: dropping it
+        // would swap someone reading Published onto the live draft.
+        setState((prev) =>
+          prev && prev.docId === docId && prev.value.status === "ready" ? prev : { docId, value: { status: "error", message: kbErrorText(e) } },
+        );
       },
     );
   }, [api, docId]);
