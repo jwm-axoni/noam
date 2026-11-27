@@ -93,10 +93,26 @@ export interface KbSection {
   top: NoteListItem[];
   /** The page "See all" opens beside the list: the section's newest. */
   firstDocId: string | null;
+  /** The section's own folder, when this person's read lists it. General has none. */
+  folderId: string | null;
 }
 
-/** One card per section, biggest first, General last. */
-export function kbSections(tree: KnowledgeBaseTree): KbSection[] {
+/** The folders right under the knowledge base: its sections, by lowercased name. */
+function sectionFolders(tree: KnowledgeBaseTree): Map<string, { id: string; name: string }> {
+  const out = new Map<string, { id: string; name: string }>();
+  for (const f of tree.folders) {
+    if (f.parentId === tree.knowledgeBase.folderId) out.set(f.name.toLowerCase(), { id: f.id, name: f.name });
+  }
+  return out;
+}
+
+/**
+ * One card per section, biggest first, General last. `withEmpty` adds the sections
+ * that hold no page yet, for the people who manage the knowledge base: a section
+ * just added shows at once. Everyone else's page is as it was.
+ */
+export function kbSections(tree: KnowledgeBaseTree, opts: { withEmpty?: boolean } = {}): KbSection[] {
+  const folders = sectionFolders(tree);
   const by = new Map<string, { name: string; items: NoteListItem[] }>();
   // When each page was last VERIFIED. A row's own time is its last edit for someone
   // who reads drafts, so the cards never order by it.
@@ -110,6 +126,13 @@ export function kbSections(tree: KnowledgeBaseTree): KbSection[] {
     g.items.push(it);
     by.set(key, g);
   }
+  if (opts.withEmpty) {
+    for (const f of folders.values()) {
+      // A folder named General is the General card: pages with no section sit there too.
+      const key = f.name.toLowerCase() === GENERAL_SECTION.toLowerCase() ? "none" : sectionKey(f.name);
+      if (!by.has(key)) by.set(key, { name: f.name, items: [] });
+    }
+  }
   return [...by.entries()]
     .map(([key, g]) => {
       const sorted = [...g.items].sort(byNewest);
@@ -118,7 +141,18 @@ export function kbSections(tree: KnowledgeBaseTree): KbSection[] {
         ...sorted.filter((i) => i.approval === "approved").sort(byVerified),
         ...sorted.filter((i) => i.approval !== "approved"),
       ].slice(0, CARD_PAGES);
-      return { key, name: g.name, icon: sectionIcon(g.name), count: g.items.length, top, firstDocId: sorted[0]?.docId ?? null };
+      // The folder's own spelling is the section's name, when this person's read has the folder.
+      const folder = key === "none" ? null : (folders.get(g.name.toLowerCase()) ?? null);
+      const name = folder?.name ?? g.name;
+      return {
+        key,
+        name,
+        icon: sectionIcon(name),
+        count: g.items.length,
+        top,
+        firstDocId: sorted[0]?.docId ?? null,
+        folderId: folder?.id ?? null,
+      };
     })
     .sort((a, b) => {
       const lastA = a.key === "none" ? 1 : 0;
@@ -192,4 +226,73 @@ export function kbEmptyState(input: {
   return input.writes
     ? { text: "No pages yet. Write the first one, or publish a page you already have from its ⋯ menu.", action: "new-page" }
     : { text: "No verified pages yet. Pages show here once they are verified.", action: null };
+}
+
+// ---- Adding, renaming and deleting sections (picked option A "on the front page",
+// mockups + parity list in docs/design/kb-sections/). A section IS a folder right
+// under the knowledge base, so each of these is an ordinary folder write and adds
+// no permission: the server refuses whoever may not edit that folder.
+
+export const SECTION_NAME_MAX = 60;
+
+/** Every section name this person's read knows, General included (it is taken too). */
+export function sectionNames(tree: KnowledgeBaseTree): string[] {
+  const names = new Map<string, string>();
+  for (const f of sectionFolders(tree).values()) names.set(f.name.toLowerCase(), f.name);
+  for (const p of tree.pages) {
+    const n = sectionOf(tree.knowledgeBase.path, p.relPath);
+    if (n && !names.has(n.toLowerCase())) names.set(n.toLowerCase(), n);
+  }
+  return [...names.values()];
+}
+
+/**
+ * Why a typed name cannot be a section's, in plain words; null when it can.
+ * `current` is the section being renamed: its own name (in any case) is not "taken".
+ */
+export function sectionNameProblem(typed: string, taken: readonly string[], current?: string): string | null {
+  const name = typed.trim();
+  if (!name) return "Give the section a name.";
+  if (name.length > SECTION_NAME_MAX) return `Keep the name to ${SECTION_NAME_MAX} characters or fewer.`;
+  // A section is a folder on every desktop that syncs this workspace: the same names a file may not have.
+  if (/[\\/:*?"<>|]/.test(name) || /[\u0000-\u001f\u007f]/.test(name)) return 'A name can\'t contain / \\ : * ? " < > |';
+  if (name.startsWith(".")) return "A name can't start with a dot.";
+  if (name.endsWith(".")) return "A name can't end with a dot.";
+  const lower = name.toLowerCase();
+  if (lower === GENERAL_SECTION.toLowerCase()) return "General is where pages without a section go. Pick another name.";
+  if (lower !== current?.toLowerCase() && taken.some((t) => t.toLowerCase() === lower)) {
+    return "There is already a section with that name.";
+  }
+  return null;
+}
+
+/** Where a new section's folder goes. */
+export function sectionPath(kbPath: string, name: string): string {
+  return `${kbPath}/${name.trim()}`;
+}
+
+/** Why "Delete section" is off: a section goes only once it is empty. Null when it may go. */
+export function deleteSectionBlock(count: number): string | null {
+  if (count === 0) return null;
+  return count === 1 ? "Move its 1 page out first" : `Move its ${count.toLocaleString("en-US")} pages out first`;
+}
+
+type SectionRefusal = { status?: number; body?: { code?: string } } | null;
+
+/** Why a section was not added, renamed or deleted: by the server's `code`, never its wording. */
+export function sectionError(action: "add" | "rename" | "delete", error: unknown): string {
+  const e = error as SectionRefusal;
+  const code = e?.body?.code;
+  if (code === "folder_not_empty") {
+    return "This section isn't empty. It may hold pages or folders you can't see. Move them out first.";
+  }
+  if (code === "egress_blocked") return "This section is in a managed space and can't be changed from here.";
+  if (e?.status === 403) return "You can't change the sections of this knowledge base.";
+  if (e?.status === 404) return action === "add" ? "This knowledge base is no longer there." : "This section is no longer there.";
+  if (action === "rename" && e?.status === 400) return "There is already a section with that name.";
+  return action === "add"
+    ? "Couldn't add the section. Try again."
+    : action === "rename"
+      ? "Couldn't rename the section. Try again."
+      : "Couldn't delete the section. Try again.";
 }

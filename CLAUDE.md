@@ -498,6 +498,19 @@ calm, as drawn: name, preview and time, with tags, status and owner off until Vi
 (`listViewModel.ts KB_LIST_VIEW`; only this list offers Group by Section). A space with no knowledge base
 shows "Set up the knowledge base" to owners/admins (`POST …/knowledge-base`) and a plain line to everyone
 else. Every decision is in the pure `kbHomeModel.ts`.
+**Sections on the front page** (picked option A "On the front page", mockups + parity list in
+`docs/design/kb-sections/`, `KbSections.tsx`): someone who manages the knowledge base (`canManage` on its
+`knowledge-bases` row) gets a dashed "Add section" card after the last section, which opens a name box in
+place, and a ⋯ menu on each section card: Rename (a small window) and Delete section, off with "Move its N
+pages out first" until the section is empty. A section IS a folder right under the knowledge base, so the
+three writes are the ordinary folder routes (`POST /api/folders`, the folder PATCH, and
+`DELETE /api/folders/:id?ifEmpty=1`, see below) and every refusal is the server's, put in plain words by its
+`code`. Names are checked first (`sectionNameProblem`: 60 characters, no `/ \ : * ? " < > |`, no leading or
+trailing dot, never "General", never a taken name). A section with no page yet shows only to managers
+(`kbSections(tree, { withEmpty })`, "No pages yet."); everyone else's page is unchanged, and General has no
+menu (it is not a folder). Change icon is not built: a section's icon is still guessed from its name. No
+new agent tool: `create_folder` / `move_folder` / `delete_folder` already do all three, and
+`list_knowledge_base`'s description says so. Browser proof: `scripts/web-e2e-kb-sections.mjs` (demo seed).
 **Outline icons** (picked "outline icons with a colour you pick"; never an emoji or a picture, the owner's
 call): a row, a card and the open page's own heading draw ONE lucide icon in one colour (`PageIcon.tsx`,
 decisions in the pure `iconModel.ts`): the page's own `noam_icon: lucide:<id>` + `noam_icon_color` when it
@@ -1218,7 +1231,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Structural tools (create/move/delete of folders and notes) broadcast `registry-changed` with a
   `null` origin, and content writes fan out through `createDocWriter`, so an AI edit lands live on
   every open app exactly like a teammate's. `delete_folder` refuses a non-empty folder unless
-  `recursive: true`. Move/delete semantics live in `src/registry/tree-ops.ts`, shared with the HTTP
+  `recursive: true`. The HTTP `DELETE /api/folders/:id` stays recursive, but with `?ifEmpty=1` it deletes only a folder that takes nothing with it (`tree-ops.ts folderHoldsNothing`: no live note under its id or path, no subfolder, no file; else 409 `folder_not_empty` and nothing is deleted), which is what the web's Delete section sends. Move/delete semantics live in `src/registry/tree-ops.ts`, shared with the HTTP
   registry routes so the two surfaces cannot drift.
   Token = `mcp_…` minted from desktop Vault Settings → MCP; scoped to one (user, vault), gated by
   the **same** per-file ACL. Only a sha256 hash is stored. A `svc_…` service-identity token reaches

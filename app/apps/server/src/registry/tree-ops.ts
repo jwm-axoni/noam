@@ -569,6 +569,28 @@ export async function folderIsEmpty(db: Queryable, folderId: string): Promise<bo
 }
 
 /**
+ * Does deleting this folder take nothing with it? Stricter than {@link folderIsEmpty}:
+ * it looks where {@link deleteFolderCascade} deletes, so a live note under the
+ * folder's PATH counts even when its `folder_id` says otherwise, and so does a
+ * file or a subfolder. An unknown folder is not "empty".
+ */
+export async function folderHoldsNothing(db: Queryable, folderId: string): Promise<boolean> {
+  const folder = await findFolder(db, folderId);
+  if (!folder) return false;
+  const { rows } = await db.query<{ n: string }>(
+    `SELECT (
+        (SELECT count(*) FROM notes
+          WHERE vault_id = $2 AND deleted_at IS NULL
+            AND (folder_id = $1 OR lower(rel_path) LIKE lower($3) || '/%' ESCAPE '\\'))
+      + (SELECT count(*) FROM folders WHERE parent_id = $1)
+      + (SELECT count(*) FROM files WHERE folder_id = $1)
+     )::text AS n`,
+    [folderId, folder.vault_id, likeEscape(folder.path)],
+  );
+  return rows[0]?.n === "0";
+}
+
+/**
  * Delete a folder subtree: soft-delete its notes (they keep their doc_id, so a
  * teammate with one open loses tree visibility rather than their content), then
  * remove the folder rows (`ON DELETE CASCADE` clears descendant folders).

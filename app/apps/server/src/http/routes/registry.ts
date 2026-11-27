@@ -15,6 +15,7 @@ import { purgeNoteIndex } from "../../index/indexer.js";
 import {
   TreeOpError,
   deleteFolderCascade,
+  folderHoldsNothing,
   findFolder,
   findNote,
   moveFolder,
@@ -645,6 +646,13 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
     if (!row) return c.json({ error: "Unknown folder" }, 404);
     if (!(await canEditFolder(session.userId, id))) {
       return c.json({ error: "You cannot delete this folder" }, 403);
+    }
+    // `?ifEmpty=1`: delete only a folder that takes nothing with it (the web's
+    // "Delete section"). Without it this route stays the recursive delete the
+    // desktop's sidebar makes. Checked after the permission gate, so "not empty"
+    // is only ever told to someone who could have deleted it anyway.
+    if (c.req.query("ifEmpty") === "1" && !(await folderHoldsNothing(pool, id))) {
+      return c.json({ error: "This folder is not empty. Move what is in it out first.", code: "folder_not_empty" }, 409);
     }
     const { deletedNoteIds } = await deleteFolderCascade(pool, id);
     // Their derived index rows go with them (see the single-note delete below)…

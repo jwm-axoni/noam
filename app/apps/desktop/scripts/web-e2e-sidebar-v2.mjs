@@ -214,7 +214,7 @@ try {
   check("…with the row as the only open one", (await page.locator(".web-sections .web-side-nav-row.is-active").count()) === 1 && (await sideRow(page, "Knowledge base").getAttribute("aria-current")) === "page");
   check("…and no list column beside it", (await col(page).count()) === 0);
   check("the subtitle counts pages and sections", (await text(home(page).locator(".web-kbhome-sub"))) === "The company wiki. Every page here is verified by its owner. 24 pages, 3 sections.");
-  const cards = home(page).locator(".web-kbhome-card");
+  const cards = home(page).locator(".web-kbhome-card:not(.is-add)");
   const cardHeads = await Promise.all([0, 1, 2].map(async (i) => `${await text(cards.nth(i).locator("h2"))} · ${await text(cards.nth(i).locator(".web-kbhome-card-count"))}`));
   check("one card per section, biggest first", (await cards.count()) === 3 && JSON.stringify(cardHeads) === JSON.stringify(["HR · 10 pages", "Finance · 8 pages", "IT & Security · 6 pages"]), cardHeads.join(" | "));
   const hrPages = await cards.nth(0).locator(".web-kbhome-page-name").allInnerTexts();
@@ -446,7 +446,7 @@ try {
   await setup.click();
   await home(page).locator(".web-kbhome-card").first().waitFor({ timeout: 20000 });
   const back = await one(`SELECT f.path FROM knowledge_bases kb JOIN folders f ON f.id = kb.folder_id WHERE kb.org_id = $1 AND kb.group_id IS NULL`, [org.id]);
-  check("Set up makes the knowledge base, and its pages show", back?.path === "Knowledge base" && (await home(page).locator(".web-kbhome-card").count()) === 3, back?.path);
+  check("Set up makes the knowledge base, and its pages show", back?.path === "Knowledge base" && (await home(page).locator(".web-kbhome-card:not(.is-add)").count()) === 3, back?.path);
 
   // + New page lands in the knowledge base.
   await page.locator(".web-topbar").getByRole("button", { name: "New page" }).click();
@@ -470,7 +470,7 @@ try {
   await sideRow(phone, "Knowledge base").click();
   await home(phone).locator(".web-kbhome-card").first().waitFor({ timeout: 20000 });
   await phone.waitForTimeout(400);
-  const stacked = await home(phone).locator(".web-kbhome-card").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
+  const stacked = await home(phone).locator(".web-kbhome-card:not(.is-add)").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
   check("at 390 px the cards stack", stacked.length === 3 && new Set(stacked).size === 1, stacked.join(","));
   check("…and nothing scrolls sideways", await noOverflow(phone));
   await phone.screenshot({ path: join(SHOTS, "kb-home-390.png") });

@@ -142,6 +142,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** A short secondary line or hint at the end of the row. */
   hint?: string;
+  /** An icon ahead of the name, in the check's place (a plain action only). */
+  icon?: ReactNode;
   /** Drawn as a space card (picked B1): a monogram, a second line and a count pill. */
   card?: { mono: ReactNode; sub: string; count?: string | null };
   /**
@@ -381,7 +383,7 @@ export function MenuButton({
                 }}
               >
                 <span className="web-menu-check" aria-hidden="true">
-                  {item.checked ? ICON.check : null}
+                  {item.icon ?? (item.checked ? ICON.check : null)}
                 </span>
                 <span className="web-menu-label">{item.label}</span>
                 {item.hint && <span className="web-menu-hint">{item.hint}</span>}

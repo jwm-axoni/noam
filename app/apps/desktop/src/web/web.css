@@ -13367,6 +13367,114 @@ div.web-helper-loadnote > .web-btn {
   color: var(--text-tertiary);
   font-size: 13px;
 }
+/* ---- Sections on the front page (picked option A, docs/design/kb-sections/) ---- */
+.web-kbhome-empty.has-cards {
+  padding: 0 0 20px;
+}
+.web-kbhome-card-empty {
+  padding: 4px 0 6px;
+}
+.web-kbhome-card header .web-menu-wrap {
+  flex: none;
+  margin: -4px -6px -4px 0;
+}
+.web-kbhome-card-more {
+  width: 28px;
+  height: 28px;
+  color: var(--text-tertiary);
+}
+.web-kbhome-card-more svg {
+  width: 16px;
+  height: 16px;
+}
+.web-kbhome-card-more[aria-expanded="true"] {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+.web-menu.web-kbhome-menu {
+  min-width: 220px;
+}
+.web-kbhome-menu .web-menu-check {
+  width: 20px;
+}
+.web-menu-note.web-kbhome-menu-why {
+  margin-top: -4px;
+  padding: 0 8px 6px 36px;
+}
+.web-kbhome-card.is-add {
+  border-style: dashed;
+  background: transparent;
+}
+button.web-kbhome-card.is-add {
+  flex-direction: row;
+  align-items: center;
+  align-self: start;
+  gap: 8px;
+  min-height: 56px;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+button.web-kbhome-card.is-add:hover,
+button.web-kbhome-card.is-add:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent-text, var(--accent));
+  outline: none;
+}
+.web-kbhome-card.is-add svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+form.web-kbhome-card.is-add {
+  align-self: start;
+  gap: 12px;
+}
+.web-kbhome-add-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.web-kbhome-add-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  color: #2f7d62;
+}
+:root[data-theme="dark"] .web-kbhome-add-box {
+  color: #6cc4a3;
+}
+.web-kbhome-add-box:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.web-kbhome-add-box input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  outline: none;
+}
+.web-kbhome-card.is-add .web-me-status {
+  margin: 0;
+}
+.web-kbhome-add-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
 .web-kbhome-seeall {
   align-self: flex-start;
   margin-top: 8px;

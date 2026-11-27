@@ -2445,6 +2445,11 @@ export class ApiClient {
     await this.request<unknown>("DELETE", `/api/folders/${encodeURIComponent(id)}`);
   }
 
+  /** Delete a folder only when it takes nothing with it; otherwise 409 `folder_not_empty` and nothing is deleted. */
+  async deleteEmptyFolder(id: string): Promise<void> {
+    await this.request<unknown>("DELETE", `/api/folders/${encodeURIComponent(id)}`, { query: { ifEmpty: "1" } });
+  }
+
   /**
    * Ask the server, per doc, whether the caller still has ANY access — the
    * second opinion the inbound reconciler needs before it deletes files.

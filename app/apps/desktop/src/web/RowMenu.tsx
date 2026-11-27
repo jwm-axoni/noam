@@ -164,7 +164,7 @@ export function RowMenu({
 }
 
 /** Esc closes; focus starts on `first` and goes back where it was on close. */
-function useDialog(onClose: () => void, first: { current: HTMLElement | null }) {
+export function useDialog(onClose: () => void, first: { current: HTMLElement | null }) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {

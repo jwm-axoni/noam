@@ -169,6 +169,32 @@ describe("registry structure sync", () => {
     expect(body.notes.find((x) => x.id === noteId)).toBeUndefined();
   });
 
+  it("?ifEmpty=1 deletes only a folder that takes nothing with it", async () => {
+    const full = await seedFolder(vault, null, "Full", "Full");
+    const noteId = await seedNote(vault, full, "Full/kept.md", owner.userId);
+    const res = await req(owner, "DELETE", `/api/folders/${full}?ifEmpty=1`);
+    expect(res.status).toBe(409);
+    expect(((await res.json()) as { code: string }).code).toBe("folder_not_empty");
+    expect((await pool.query("SELECT id FROM folders WHERE id = $1", [full])).rowCount).toBe(1);
+    expect((await pool.query("SELECT deleted_at FROM notes WHERE id = $1", [noteId])).rows[0].deleted_at).toBeNull();
+
+    // A subfolder counts, and so does a note that sits under the path with another folder_id.
+    const outer = await seedFolder(vault, null, "Outer", "Outer");
+    await seedFolder(vault, outer, "Inner", "Outer/Inner");
+    expect((await req(owner, "DELETE", `/api/folders/${outer}?ifEmpty=1`)).status).toBe(409);
+    const byPath = await seedFolder(vault, null, "ByPath", "ByPath");
+    const stray = await seedNote(vault, null, "ByPath/stray.md", owner.userId);
+    expect((await req(owner, "DELETE", `/api/folders/${byPath}?ifEmpty=1`)).status).toBe(409);
+    expect((await pool.query("SELECT deleted_at FROM notes WHERE id = $1", [stray])).rows[0].deleted_at).toBeNull();
+
+    // A folder whose only note was deleted is empty again.
+    const empty = await seedFolder(vault, null, "Empty", "Empty");
+    const gone = await seedNote(vault, empty, "Empty/gone.md", owner.userId);
+    expect((await req(owner, "DELETE", `/api/notes/${gone}`)).status).toBe(200);
+    expect((await req(owner, "DELETE", `/api/folders/${empty}?ifEmpty=1`)).status).toBe(200);
+    expect((await pool.query("SELECT id FROM folders WHERE id = $1", [empty])).rowCount).toBe(0);
+  });
+
   it("soft-deleting a note drops it from the listing and tombstones it", async () => {
     const noteId = await seedNote(vault, null, "bye.md", owner.userId);
     const res = await req(owner, "DELETE", `/api/notes/${noteId}`);
