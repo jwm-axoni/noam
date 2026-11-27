@@ -11,7 +11,8 @@ export async function layoutProblems(page, where = "") {
     const out = [];
     const visible = (el) => {
       const r = el.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) return false;
+      // A 1 px box is text kept for screen readers only (a clipped name or count), not a control on screen.
+      if (r.width <= 1 || r.height <= 1) return false;
       const cs = getComputedStyle(el);
       return cs.visibility !== "hidden" && cs.display !== "none";
     };

@@ -76,7 +76,7 @@ import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
 import { NoteListColumn, type ListSource } from "./NoteListColumn";
-import { BookOpenCheck, House } from "lucide-react";
+import { BookOpenCheck, House, PanelLeftOpen } from "lucide-react";
 import { IconPicker } from "./IconPicker";
 import { iconSaveError, settledIconEdits, shownIcon, type IconColor, type ShownIcon } from "./iconModel";
 import { KnowledgeBaseHome, type KbHomeState } from "./KnowledgeBaseHome";
@@ -122,6 +122,18 @@ import { duplicateError, pageLink, type RowAction } from "./rowMenuModel";
 import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
+import {
+  getSidebarRail,
+  isRailShortcut,
+  RAIL_PHONE_QUERY,
+  railApplies,
+  railButtonLabel,
+  railShortcutLabel,
+  setSidebarRail,
+  useRailPhone,
+  useSidebarRail,
+} from "./sidebarRail";
+import { useRailTips } from "./SidebarRail";
 import { noteLabel } from "../lib/notePath";
 import {
   KbActions,
@@ -952,6 +964,23 @@ function WebWorkspace({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
+  // The slim icon bar (sidebarRail.ts): one device-local choice, flipped by the button at the top
+  // of the sidebar or Ctrl/⌘ + \. Never at phone width (the sidebar is a sheet there) and never
+  // on an Automation's review page (its sidebar is that Automation's requests).
+  const railCollapsed = useSidebarRail();
+  const railPhone = useRailPhone();
+  const rail = railApplies({ collapsed: railCollapsed, phone: railPhone, factory: showFactory });
+  const railTips = useRailTips(rail);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isRailShortcut(e) || e.defaultPrevented) return;
+      if (window.matchMedia?.(RAIL_PHONE_QUERY).matches) return;
+      e.preventDefault();
+      setSidebarRail(!getSidebarRail());
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
   useEffect(() => {
     if (!sheetOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1407,14 +1436,21 @@ function WebWorkspace({
         setSearchOpen(true);
       }}
       onCloseSheet={() => setSheetOpen(false)}
+      rail={rail}
+      // No collapse button where the slim bar never applies (an Automation's review page).
+      onCollapse={showFactory ? null : () => setSidebarRail(true)}
     />
   );
   return (
     <div className="app-shell web-shell">
       <div
-        className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}`}
+        className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}${rail ? " is-rail" : ""}`}
       >
-        <aside className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}`} aria-label="Notes">
+        <aside
+          className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}${rail ? " is-rail" : ""}`}
+          aria-label="Notes"
+          {...railTips.handlers}
+        >
           {sidebarTop}
           {showFactory ? (
             <FactorySidebar
@@ -1436,6 +1472,7 @@ function WebWorkspace({
               <a
                 href={vaultHref(vaultKey(vault))}
                 className="web-side-nav-row"
+                data-rail-tip="Back to notes"
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                   e.preventDefault();
@@ -1444,13 +1481,14 @@ function WebWorkspace({
                 }}
               >
                 <span className="web-settings-back">{ICON.chevron}</span>
-                <span>Back to notes</span>
+                <span className="web-side-row-label">Back to notes</span>
               </a>
               <div className="web-side-label">Your settings</div>
               <a
                 href={settingsHref(vaultKey(vault), "me")}
                 className={`web-side-nav-row${settingsTab === "me" ? " is-active" : ""}`}
                 aria-current={settingsTab === "me" ? "page" : undefined}
+                data-rail-tip="Profile and appearance"
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                   e.preventDefault();
@@ -1459,12 +1497,13 @@ function WebWorkspace({
                 }}
               >
                 {ICON.person}
-                <span>Profile and appearance</span>
+                <span className="web-side-row-label">Profile and appearance</span>
               </a>
               <a
                 href={settingsHref(vaultKey(vault), "helper")}
                 className={`web-side-nav-row${settingsTab === "helper" ? " is-active" : ""}`}
                 aria-current={settingsTab === "helper" ? "page" : undefined}
+                data-rail-tip="Your helper"
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                   e.preventDefault();
@@ -1473,7 +1512,7 @@ function WebWorkspace({
                 }}
               >
                 {SETTINGS_ICON.helper}
-                <span>Your helper</span>
+                <span className="web-side-row-label">Your helper</span>
               </a>
               {isVaultAdmin && <div className="web-side-label">Workspace settings</div>}
               {isVaultAdmin && VAULT_SETTINGS_ROWS.map(({ tab, label }) => (
@@ -1482,6 +1521,7 @@ function WebWorkspace({
                   href={settingsHref(vaultKey(vault), tab)}
                   className={`web-side-nav-row${settingsTab === tab ? " is-active" : ""}`}
                   aria-current={settingsTab === tab ? "page" : undefined}
+                  data-rail-tip={label}
                   onClick={(e) => {
                     if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                     e.preventDefault();
@@ -1490,7 +1530,7 @@ function WebWorkspace({
                   }}
                 >
                   {SETTINGS_ICON[tab]}
-                  <span>{label}</span>
+                  <span className="web-side-row-label">{label}</span>
                 </a>
               ))}
             </nav>
@@ -1502,6 +1542,7 @@ function WebWorkspace({
                 href={vaultHref(vaultKey(vault))}
                 className={`web-side-nav-row${showHome ? " is-active" : ""}`}
                 aria-current={showHome ? "page" : undefined}
+                data-rail-tip="Home"
                 onClick={(e) => {
                   if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
                   e.preventDefault();
@@ -1512,9 +1553,10 @@ function WebWorkspace({
                 }}
               >
                 <House aria-hidden="true" />
-                <span>Home</span>
+                <span className="web-sec-label">Home</span>
               </a>
               }
+              rail={rail}
               onFactory={(id) => {
                 setSheetOpen(false);
                 navigate(factoryHref(vaultKey(vault), id));
@@ -1560,6 +1602,7 @@ function WebWorkspace({
             href={settingsHref(vaultKey(vault), "me")}
             className={`web-side-me${showSettings && settingsTab === "me" ? " is-active" : ""}`}
             aria-label={`Your settings (${user.name || user.email})`}
+            data-rail-tip="Your settings"
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
               e.preventDefault();
@@ -1571,6 +1614,19 @@ function WebWorkspace({
             <span className="web-side-me-name">{user.name || user.email}</span>
             <span className="web-side-me-gear" aria-hidden="true">{ICON.sliders}</span>
           </a>
+          {rail && (
+            <button
+              type="button"
+              className="icon-btn web-side-icon web-rail-toggle is-expand"
+              aria-label={railButtonLabel(true)}
+              aria-keyshortcuts={"Control+\\ Meta+\\"}
+              data-tip={`${railButtonLabel(true)} ${railShortcutLabel(navigator.platform || navigator.userAgent)}`}
+              onClick={() => setSidebarRail(false)}
+            >
+              <PanelLeftOpen aria-hidden="true" />
+            </button>
+          )}
+          {railTips.tip}
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
         {showList && list && (

@@ -730,6 +730,24 @@ catalog, `@noam/contracts/covers` (plain CSS, drawn by the web, the desktop's `I
 the desktop's original four are `legacy`, drawn but not offered on the web). Every decision is in the pure
 `coverModel.ts`. Browser proof: `scripts/web-e2e-cover.mjs` (demo seed, whose showcase gives seven notes a
 cover from `server/scripts/demo/assets/`, original drawings).
+**The collapsed sidebar** (picked option B "Top rows only, the rest in one menu", mockups + parity list in
+`docs/design/sidebar-rail/`): a Collapse button beside the space switcher (`SidebarTop`), or Ctrl/⌘ + \ from
+anywhere (the editor included), folds the sidebar to a 56 px bar; the Expand button is at the bar's foot. One
+device-local choice (`web/sidebarRail.ts`, `localStorage["noam.web.sidebar.rail"]`, `useSidebarRail` over
+`useSyncExternalStore`, like the page width); `railApplies` says when the bar is what the sidebar draws: never
+below 700 px (the sidebar is a sheet there, and a saved choice is ignored) and never on an Automation's review
+page (its sidebar is that Automation's requests). The bar is the sidebar's OWN rows drawn narrow by the
+stylesheet (`.is-rail` on `.web-workspace` and the `<aside>`): the space monogram (same menu, which opens past
+the bar, so the aside is `overflow: visible` there), Search, New note, Home, Inbox (its count kept as a badge),
+Knowledge base, All notes and My notes, the settings rows on a settings page, the avatar. Names and counts
+stay in the DOM for screen readers (clipped, never `display: none`) and show on hover or keyboard focus
+(`SidebarRail.tsx useRailTips`: any element with `data-rail-tip`, or `data-tip` in the open sidebar too; one
+portalled tip placed by the pure `railTipPosition`). Every group below the top rows sits in ONE icon's menu
+(`RailMenu`, "Types and more", portalled, just past the bar's edge): Types with icon, colour and count, Starred,
+then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
+agent tool: it is a per-device display choice. Every decision is in the pure `sidebarRail.ts`. Browser proof:
+`scripts/web-e2e-sidebar-rail.mjs` (demo seed). The shared layout check skips 1 px boxes (text kept for
+screen readers only).
 **Page width** (picked option A, mockups + parity list in `docs/design/page-width/`): a ↔ button before the
 ⋯ menu (`NoteTopBar` `width` slot, none below 700 px) flips every note between the 660 px column and full
 width, and Your settings › Appearance › Page width sets the same choice. One device-local setting
