@@ -14214,6 +14214,224 @@ form.web-kbhome-card.is-add {
   }
 }
 
+/* ---- The Inbox (picked option A: one Inbox with To sort and To approve chips) ----
+   The middle column, a little wider than a list so a row's strip keeps its words
+   and both buttons on one line. */
+.web-workspace.has-inbox {
+  grid-template-columns: 236px 380px minmax(0, 1fr);
+}
+.web-workspace.is-rail.has-inbox {
+  grid-template-columns: 56px 380px minmax(0, 1fr);
+}
+@media (max-width: 700px) {
+  .web-workspace.has-inbox,
+  .web-workspace.is-rail.has-inbox {
+    grid-template-columns: 1fr;
+  }
+}
+.web-inbox-col .web-inbox-chips {
+  padding: 12px 18px;
+  gap: 6px;
+}
+.web-inbox-col .web-review-chip {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 14px;
+  font-size: 12.5px;
+}
+.web-inbox-rows {
+  position: relative;
+}
+.web-inbox-row {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 18px 14px 15px;
+  border-bottom: 1px solid var(--border);
+  border-left: 3px solid transparent;
+}
+.web-inbox-row.is-selected {
+  border-left-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 7%, transparent);
+}
+.web-inbox-row.is-busy {
+  opacity: 0.7;
+}
+.web-inbox-open {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.web-inbox-open:hover .web-inbox-name {
+  text-decoration: underline;
+  text-decoration-color: var(--border-strong);
+  text-underline-offset: 3px;
+}
+.web-inbox-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.web-inbox-top {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.web-inbox-name {
+  min-width: 0;
+  overflow: hidden;
+  font-size: 14px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-inbox-when {
+  flex: none;
+  margin-left: auto;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.web-inbox-summary {
+  display: -webkit-box;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.45;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.web-inbox-by {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+.web-inbox-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding: 1px 8px 1px 6px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--accent) 11%, transparent);
+  color: var(--accent-text);
+  font-weight: 500;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-inbox-agent svg {
+  flex: none;
+  width: 12px;
+  height: 12px;
+}
+/* The strip under a row: what Noam thinks, and the one or two things to do about it. */
+.web-inbox-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-height: 40px;
+  padding: 6px 6px 6px 11px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 8px;
+  font-size: 13px;
+}
+.web-inbox-strip.is-waiting {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background: color-mix(in srgb, var(--accent) 5%, transparent);
+}
+.web-inbox-strip.is-confirming {
+  border-style: solid;
+}
+.web-inbox-strip-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.web-inbox-strip-text strong {
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: 600;
+  text-overflow: ellipsis;
+}
+.web-inbox-strip-text.is-quiet {
+  color: var(--text-tertiary);
+}
+.web-inbox-strip.is-waiting .web-inbox-strip-text {
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.web-inbox-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.web-inbox-strip-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+}
+.web-btn.web-inbox-btn {
+  height: 28px;
+  padding: 0 10px;
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+.web-inbox-caret {
+  display: inline-flex;
+}
+.web-inbox-caret svg {
+  width: 12px;
+  height: 12px;
+}
+.web-menu.web-inbox-menu {
+  max-height: 300px;
+  overflow-y: auto;
+}
+/* Nothing picked yet: the page column stays calm. */
+.web-inbox-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  /* The page column is not a flex parent, so the height is its own. */
+  min-height: 60vh;
+  padding: 40px 24px;
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+  text-align: center;
+}
+.web-inbox-main svg {
+  width: 28px;
+  height: 28px;
+  opacity: 0.6;
+}
+.web-inbox-main p {
+  margin: 0;
+}
+
 /* ---- The Mac app (web/DesktopWebApp.tsx) ----
    macOS floats its traffic lights over the webview's top-left corner, so the
    screens start one title-bar strip lower and the strip is where the window

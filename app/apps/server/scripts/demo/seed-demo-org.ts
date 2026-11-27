@@ -271,9 +271,12 @@ async function main(): Promise<void> {
   });
 
   // The bulk notes were all written just now, so What's new would show only
-  // them. Spread them over the past two months so recent real work leads.
+  // them. Spread them over five weeks that end a month ago: recent real work
+  // leads, none of them counts as a new page waiting in the owner's Inbox (new
+  // means the last 30 days), and none is old enough to be due a review yet
+  // (the showcase's rule is every 90 days).
   await pool.query(
-    `UPDATE notes SET created_at = now() - (7 + random() * 60) * interval '1 day' WHERE vault_id = $1`,
+    `UPDATE notes SET created_at = now() - (31 + random() * 36) * interval '1 day' WHERE vault_id = $1`,
     [vaultId],
   );
 

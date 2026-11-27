@@ -17,7 +17,7 @@ import { canonicalType, effectiveTypes, typeNeedles } from "./match.js";
  * permissions: the routes and tools decide who may write.
  */
 
-type Queryable = Pick<pg.Pool, "query">;
+export type Queryable = Pick<pg.Pool, "query">;
 
 export interface StoredType extends TypeDef {
   updatedAt: string;

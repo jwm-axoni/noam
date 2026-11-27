@@ -1,12 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { NeedsReviewItem } from "../../lib/reviewTypes";
 import {
-  chipCount,
-  filterItems,
   folderCrumb,
   itemTeam,
-  nextSelection,
-  previewMeta,
   reasonLines,
   reviewErrorText,
   shortDate,
@@ -47,19 +43,6 @@ describe("dates and pills", () => {
   });
 });
 
-describe("filters", () => {
-  const items = [item({ docId: "a", state: "overdue" }), item({ docId: "b", state: "stale" }), item({ docId: "c", state: "due" })];
-  it("All shows everything, a chip shows its state", () => {
-    expect(filterItems(items, "all").map((i) => i.docId)).toEqual(["a", "b", "c"]);
-    expect(filterItems(items, "stale").map((i) => i.docId)).toEqual(["b"]);
-    expect(filterItems(items, "unapproved")).toEqual([]);
-  });
-  it("chip counts come from the server's counts", () => {
-    expect(chipCount(counts, "all")).toBe(7);
-    expect(chipCount(counts, "unapproved")).toBe(1);
-  });
-});
-
 describe("where it lives", () => {
   it("breadcrumb is the folders, team the top folder unless the server says", () => {
     expect(folderCrumb("Engineering/Runbooks/On-call rota.md")).toEqual(["Engineering", "Runbooks"]);
@@ -97,24 +80,7 @@ describe("why it's here", () => {
   });
 });
 
-describe("preview line", () => {
-  it("since · approved by · last checked, each only when known", () => {
-    expect(
-      previewMeta(item({ lastReviewedAt: "2026-08-12T00:00:00Z" }), { approvedAt: "2026-09-22T00:00:00Z", approvedBy: "Maya Chen" }, NOW),
-    ).toBe("since Nov 2 · approved Sep 22 by Maya Chen · last checked Aug 12");
-    expect(previewMeta(item(), { approvedAt: "2026-09-22T00:00:00Z", approvedBy: null }, NOW)).toBe("since Nov 2 · approved Sep 22");
-    expect(previewMeta(item({ since: null }), null, NOW)).toBe("");
-  });
-});
-
 describe("after an action", () => {
-  const list = [item({ docId: "a" }), item({ docId: "b" }), item({ docId: "c" })];
-  it("selects the page that took its place, else the one before", () => {
-    expect(nextSelection(list, "a")).toBe("b");
-    expect(nextSelection(list, "c")).toBe("b");
-    expect(nextSelection([list[0]], "a")).toBeNull();
-    expect(nextSelection(list, "zzz")).toBe("a");
-  });
   it("drops the page and its count", () => {
     const after = withoutItem({ items: [item({ docId: "a", state: "overdue" }), item({ docId: "b" })], counts }, "a");
     expect(after.items.map((i) => i.docId)).toEqual(["b"]);
@@ -139,15 +105,8 @@ describe("itemLabel", () => {
 
 describe("verification states", () => {
   it("draws an in-review pill and reason", async () => {
-    const { REVIEW_CHIPS } = await import("../reviewModel");
     expect(statePill(item({ state: "in_review" }), NOW)).toEqual({ label: "In review", tone: "in_review" });
     expect(reasonLines(item({ reasons: ["in_review"] }), NOW)[0].text).toBe("Someone asked for this version to be approved.");
-    expect(REVIEW_CHIPS.map((c) => c.filter)).toContain("in_review");
-    expect(chipCount({ in_review: 3, overdue: 0, stale: 0, unapproved: 0, due: 0, total: 3 }, "in_review")).toBe(3);
-    const { visibleChips } = await import("../reviewModel");
-    expect(visibleChips(counts, "all").map((c) => c.filter)).not.toContain("in_review");
-    expect(visibleChips({ ...counts, in_review: 1 }, "all").map((c) => c.filter)).toContain("in_review");
-    expect(visibleChips(counts, "in_review").map((c) => c.filter)).toContain("in_review");
   });
   it("names the rule: team then mode, else mode then where it comes from", async () => {
     const { ruleLine } = await import("../reviewModel");

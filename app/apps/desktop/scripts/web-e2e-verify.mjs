@@ -1,6 +1,6 @@
 // Browser run for note verification (picked option A: a shield opens one setup
 // window, the byline shows "Verified · <date>", Governance gets a "By note
-// type" table, Needs review cards say why and how).
+// type" table, the Inbox says who sent a page for approval).
 //
 //   pnpm --filter desktop build:web && node scripts/web-e2e-verify.mjs
 //
@@ -19,7 +19,7 @@
 //    the byline turns "Verified"; "Use type default" clears the page rule;
 //    approving under approval steps stores an approval; a server refusal
 //    shows inline; "Ask for a review" puts the note In review, which the
-//    byline and the Needs review card show with its rule line. A plain member
+//    byline shows and the Inbox lists as sent for approval. A plain member
 //    sees the rule locked with the reason. Dark mode and the 390 px bottom
 //    sheet render without horizontal scroll; every screenshot runs the layout
 //    check.
@@ -127,11 +127,19 @@ const typeRules = async () =>
   (await db.query("SELECT type_value, mode, review_interval_days AS days, verifiers FROM governance_type_rules WHERE org_id = $1 ORDER BY type_value", [seed.orgId])).rows;
 const pageRule = async () => (await db.query("SELECT mode, review_interval_days AS days, verifiers FROM page_verification WHERE doc_id = $1", [expenseId])).rows[0] ?? null;
 
-function watch(page, label) {
+// `allowed403`: a request this person is refused by design (a console error names no URL, so the
+// refused requests are read off the responses instead).
+function watch(page, label, allowed403 = null) {
   checkLayoutOnScreenshots(page, problems, label);
   page.on("pageerror", (err) => problems.push(`pageerror(${label}): ${err.stack || err.message}`));
   page.on("console", (msg) => {
-    if (msg.type() === "error" && !(failingOnPurpose && msg.text().includes("status of 403"))) problems.push(`console.error(${label}): ${msg.text()}`);
+    if (msg.type() === "error" && !msg.text().includes("status of 403")) problems.push(`console.error(${label}): ${msg.text()}`);
+  });
+  page.on("response", (res) => {
+    if (res.status() !== 403 || failingOnPurpose) return;
+    const path = new URL(res.url()).pathname;
+    if (allowed403 && allowed403.test(path)) return;
+    problems.push(`refused(${label}): 403 ${res.request().method()} ${path}`);
   });
 }
 
@@ -317,7 +325,7 @@ try {
   check("approving stores an approval", approvals.length === 1);
   check("…and stores no page rule", (await pageRule()) === null);
 
-  // Ask for a review: In review on the byline and in Needs review.
+  // Ask for a review: In review on the byline, and a row in the Inbox.
   await page.getByRole("button", { name: "Verification" }).click();
   await dlg.getByRole("button", { name: "Ask for a review" }).click();
   await until(async () => (await db.query("SELECT state FROM note_lifecycle WHERE doc_id = $1", [expenseId])).rows[0]?.state === "in_review", "the review request");
@@ -327,12 +335,11 @@ try {
   check("the byline says In review", true);
 
   await page.goto(`${ORIGIN}/v/sample-org/review`, { waitUntil: "load" });
-  await page.locator(".web-review-item").first().waitFor({ timeout: 15000 });
-  const card = page.locator(".web-review-item", { hasText: "Expense reimbursement" });
-  const cardText = await card.innerText();
-  check("Needs review shows In review with its rule line", cardText.includes("In review") && cardText.includes("HR · Approval steps"), cardText);
-  check("the In review chip counts it", (await page.getByRole("button", { name: /^In review/ }).innerText()).includes("1"));
-  await card.click();
+  await page.locator(".web-inbox-row").first().waitFor({ timeout: 15000 });
+  const card = page.locator(".web-inbox-row", { hasText: "Expense reimbursement" });
+  const cardText = (await card.innerText()).replace(/\s+/g, " ");
+  check("the Inbox says who sent it for approval, and that it waits on someone who can approve", /sent this for approval/.test(cardText) && cardText.includes("Waiting on you") && cardText.includes("Approve and publish"), cardText);
+  check("it leads To approve", (await page.locator(".web-inbox-row .web-inbox-name").first().innerText()) === "Expense reimbursement");
   await page.screenshot({ path: join(SHOTS, "needs-review-in-review.png") });
 
   // ---- Phone: the bottom sheet ------------------------------------------------------
@@ -375,7 +382,9 @@ try {
   // ---- A plain member: the rule is locked, with the reason --------------------------------
   const mctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2 });
   const p3 = await mctx.newPage();
-  watch(p3, "member ");
+  // A plain member may not manage this page's sharing, so the Share button's read is refused (403)
+  // and the button just says "Share".
+  watch(p3, "member ", /^\/api\/resolve-access$/);
   await signIn(p3, MEMBER.email, MEMBER.password);
   await openNote(p3, "Parental leave");
   await p3.getByRole("button", { name: "Verification" }).click();

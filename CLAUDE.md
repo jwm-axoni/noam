@@ -313,14 +313,39 @@ badges and the detail pane's tri-state, mirroring `permissions/resolver.ts` at t
 
 ### Web client pages (`src/web/`)
 The browser shell's non-note pages share the sidebar's page links (`.web-side-nav`) and a top bar
-that names the page instead of a note (`NoteTopBar page`, no ⋯ menu, no note rail). **Needs review**
-(`/v/:vault/review`, picked option B: list + preview) reads `GET /api/orgs/:orgId/needs-review` once per
-org (`useNeedsReview`, also the sidebar's Inbox count) and acts through `POST /api/notes/:docId/review`; every
-on-screen decision (pills, reasons in plain words, chip counts, next selection) is in the pure
-`reviewModel.ts`. Titles show the filename stem (`noteLabel`), never the server's `title`. Browser proof:
-`scripts/web-e2e-review.mjs` with server `scripts/web-e2e-review-seed.ts` (the script starts the
-server with `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold). The feed is re-read each time the
-inbox opens, and only the newest request may land.
+that names the page instead of a note (`NoteTopBar page`, no ⋯ menu, no note rail). **Inbox**
+(`/v/:vault/review`, picked option A "one Inbox with To sort and To approve chips", mockup + parity list in
+`docs/design/inbox/`, `Inbox.tsx`; it replaces the earlier Needs review list + preview page) is the MIDDLE
+list column (380 px, `has-inbox`), and a row opens the real page beside it (`WebApp.tsx inboxKept`; picking a
+list, the column's Close button or any page that is not a note puts the list back; on `/review` itself the
+page column says "Pick a page on the left to read it here."). Its header is its name and count, nothing else,
+then three soft chips: All, To sort, To approve. **To sort** reads `GET /api/vaults/:vaultId/to-sort`
+(`useToSort`, in the open space's scope): the person's own new pages with no type. A row is the page's name,
+how long ago, the start of its text, who made it ("You", or the agent's chip and "via MCP") and a strip:
+"Looks like a **Meeting**" with Change and File it, or "No type yet" with Choose type. File it is the ordinary
+`PUT /api/notes/:docId/property` with key `type`; Change / Choose type is a menu of the workspace's types
+(the suggested one first) that files in one step and ends in "Leave it without a type"
+(`PUT /api/notes/:docId/inbox { dismissed: true }`, this person's list only, the page untouched). The server's
+index trails a write by about 2 s, so a filed page stays hidden for 15 s (`HIDE_MS`) and the type counts are
+re-read 3.5 s later. **To approve** is the existing `GET /api/orgs/:orgId/needs-review` (`useNeedsReview`):
+first the pages someone sent for approval, told by the feed's `request` (a page that went stale keeps that
+state while its request stands), each with "<name> sent this for approval" and what they said; someone who
+may approve it (`canApprove`) gets "Waiting on you" with Open and Approve and publish (an inline "Publish this
+version?" first, then the approvals POST signed with the live revision the approval GET reports), everyone
+else an In review pill and Open. After them come the pages that are only due a check (Overdue, Stale, Not
+approved, Due soon), each saying why in plain words, with Snooze and Still accurate through
+`POST /api/notes/:docId/review`. All is the pages to sort and the sent ones together, newest first, then the
+checks; a page in both lists is drawn once, as its approval. The sidebar's Inbox number is both lists
+together, the overlap counted once (`inboxBadge`), in the space's scope. Below 700 px the Inbox takes the
+screen on `/review` and an opened page covers it. Titles show the filename stem (`noteLabel`), never the
+server's `title`. Every decision is in the pure `inboxModel.ts` (pills and reasons stay in `reviewModel.ts`).
+Both lists are re-read each time the Inbox opens, and only the newest request may land. A list that could not be read says so on its chip (and on All) instead of reading as empty (`loadErrorText`), and To sort is read once more 3.5 s after the pages change, since a page's type is read off text that reaches the server a moment after the page does (a page the web makes with a type is kept out of the list for that moment). Not built from the
+drawing: the change count on a row, the header's sort / view / "+", "from the Ask box", and a banner on the
+opened page (a knowledge base page's own buttons are in its top bar). Browser proof:
+`scripts/web-e2e-inbox.mjs` (demo seed, whose showcase adds three new pages with no type, two of them made by
+agents, and sends two policies for approval) and `scripts/web-e2e-review.mjs` with server
+`scripts/web-e2e-review-seed.ts` (pages only due a check; the script starts the server with
+`FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold).
 **Home** (`/v/:vault`, picked option B "Portal", then homepage option A "Featured + News", mockups +
 parity list in `docs/design/home-featured/`; also where sign-in and `/` land when there is no last note)
 reads `GET /api/orgs/:orgId/home`: the banner, the "Find your way" link tiles, admin-picked **Featured**
@@ -356,8 +381,10 @@ five teams with folder grants (one view-only), four identity-provider department
 and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the Sales knowledge base and the company's (24 verified pages in HR, Finance and IT & Security sections, each with a type, tags and an icon; `scripts/demo/kbShowcase.ts`), the owner's My notes, an egress allowlist of made-up model and tool
 names narrowed in the HR and Legal managed spaces, two service identities with a token each (plaintext
 thrown away) and a few refused egress-log rows, so
-every web screen has data on the preview. Bulk notes are spread over the past two months so Recent
-changes leads with that recent work.
+every web screen has data on the preview. Bulk notes are spread over five weeks that end a month ago,
+so Recent changes leads with the recent work, none of them is "new" in the owner's Inbox and none is due a
+review yet; the showcase then adds three new pages with no type (two made by agents) and sends two policies
+for approval, which is what the Inbox shows.
 **Vault settings → Features** (`/v/:vault/settings/features`, picked option B: preset cards, an editable
 preset table, Preview as, plus option A's per-feature table under Advanced) is reached from the Settings item in
 the space menu (above Sign out), which sends owners/admins to General (the role comes from `GET …/features/me`); on a settings URL the
@@ -422,8 +449,8 @@ pinning an inherited rule), then confirms: approval steps approve (sha256 of the
 "Still accurate". An empty verifier list says who actually gets the review (`inheritedVerifiersText`: the
 inherited rule's people, else the note's owner, the folder/vault rule's group by name, or vault owners and
 admins). "Use type default" PUTs `rule: null`; only owners/admins get the verifier picker (non-admins
-send none, the server keeps an admin's list); server refusals show inline in its own words. Needs review gains
-an In review pill/chip and a rule line ("HR · Approval steps"). Every decision is in the pure
+send none, the server keeps an admin's list); server refusals show inline in its own words. The Inbox lists a page
+sent for review under To approve, and a page due a check carries its rule line ("HR · Approval steps"). Every decision is in the pure
 `verificationModel.ts`. Browser proof: `scripts/web-e2e-verify.mjs` (review + sidebar seeds, a group, a member).
 **Your settings** (`/v/:vault/settings/me`, picked option B: one full page, for everyone) is opened by the
 person's name (with a settings icon) at the foot of the sidebar and by the space menu's settings item ("Settings" for
@@ -1101,6 +1128,36 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   saved filter, `list_notes` `filterId`); "has a value" is `frontmatterEntries`' reading, so an unquoted
   `[[link]]` or a block scalar does not count; with a setup deleted a value keeps its case again, so a filter saved
   as "Type is Meeting" misses pages that write `meeting` (the window that deleted it moves its open list to the pages' spelling; another tab's remembered list does not). Proofs: `tests/page-types.test.ts`.
+  **The Inbox's To sort** (migration 054; `inbox/`, `http/routes/inbox.ts`; the web's Inbox is its UI).
+  `GET /api/vaults/:vaultId/to-sort?folderId=&teamGroupId=&subteams=` (session, any member; 401 / 404 / 403
+  like the lists) answers `{ items: [{ docId, vaultId, relPath, excerpt, createdAt, by, suggestion }], total,
+  truncated, types }`: the CALLER's own new pages with no type, newest first, over `listReadableDocsInVault`
+  narrowed to a space exactly like `/notes-list` (`inbox/to-sort.ts toSortList`). A page is listed when
+  `notes.created_by` is the caller (an agent token's pages carry its minter there and the agent in
+  `created_participant`, so "you and your agents" is one column; `by` is `{ kind: "you" }` or `{ kind:
+  "agent", name, color }`), it was made in the last `TO_SORT_DAYS` (30), it has no type as every list reads one
+  (it says none and no set-up type files it, `pagetypes/` `typeReaderFor`), it is not a connected source's
+  import (`source_items`) nor an Automation's output (`factory_receipts`), not a hidden kind, not deleted, and
+  the caller has not left it without a type. At most 100 come back; each page's type is read off the whole frontmatter window (`FRONTMATTER_CHARS`), and the newest 500 candidates are always looked at, then older ones 250 at a time while the list is not full (5,000 at most), so newer pages that already have a type never hide an older one that has none (`truncated` when more than 100 fit or the scan stopped early).
+  Nothing is stored for the list: it is read off `notes` each time, and it only ever narrows what the caller
+  already reads. `suggestion` (`inbox/suggest.ts suggestType`, pure) is `{ type, why }` or null: the set-up
+  type whose required properties the page carries the most of (`properties`), else a type one of its tags
+  names (`tag`), else a type a word of its file name names (`name`), singular or plural; set-up types before
+  the values pages already say. `types` is what a page can be filed under (set-up types, then used values,
+  most used first, 50 at most). `PUT /api/notes/:docId/inbox { dismissed: boolean }` (any reader of the note,
+  404 otherwise) writes or clears the caller's own `inbox_dismissals` row: a view choice, never a grant, and
+  no page changes. Filing is the ordinary property PUT with key `type`; the Inbox adds no way to write a page.
+  The needs-review feed's items gain `canApprove` (owner/admin or a named verifier, as the approvals route
+  decides) and `request: { by, at, message } | null`, set whenever the page's `note_lifecycle` is `in_review`,
+  whatever `state` the sweep gave it. MCP (`inbox/mcp.ts`): `list_inbox` (a person's own token/OAuth, or an
+  agent token they minted whose scope is the WHOLE vault, like saved filters; a service identity and the Ask
+  are refused; listed for the TOKEN, minus `hiddenStaleDocs` and managed pages, with no page text, recorded
+  with `mcpRecordListed`) and `file_page { docId, type }` (`mcp/service.ts fileNoteUnderType`: `edit_note`'s
+  gates via `requireWritableContent`, the value from `fileTypeValue`, 1 to 40 characters on one line, a set-up
+  type's own name whatever the case, written as one minimal `planSetProperty` edit; `type: null` leaves the
+  page without a type for the token's person and changes nothing, and needs the same whole-vault scope as `list_inbox`). There is no agent tool for "To approve":
+  agents never verify. Known gaps: a person who uses no types sees every new page of theirs for 30 days unless
+  they leave each one; a page whose text has not reached the index yet is listed as having no type, with no excerpt, so a page made with a type can be listed for the couple of seconds before its text lands (the web hides a page it seeded with a type for 15 s and re-reads the list 3.5 s after the pages change); the batches are separate reads, de-duplicated by id, so a page made between two of them can cost that read one row. Proofs: `tests/inbox.test.ts`.
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
   `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts
@@ -1322,7 +1379,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news` (46; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page` (48; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1989,7 +2046,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

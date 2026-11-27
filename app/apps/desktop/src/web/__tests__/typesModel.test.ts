@@ -108,14 +108,14 @@ describe("the words in the window", () => {
     expect(previewLines("Meeting", d.rows, { filed: 38, partial: 3 })).toEqual({
       lines: [
         { mark: "yes", text: "Has both required properties → filed as Meeting", count: "38 pages" },
-        { mark: "maybe", text: "Has only some of them → not filed, stays as it is", count: "3 pages" },
+        { mark: "maybe", text: "Has only some of them → not filed; new ones wait in the Inbox", count: "3 pages" },
       ],
     });
     // Still counting: the words are there, the numbers are not.
     expect(previewLines("Meeting", d.rows, null)).toEqual({
       lines: [
         { mark: "yes", text: "Has both required properties → filed as Meeting", count: "" },
-        { mark: "maybe", text: "Has only some of them → not filed, stays as it is", count: "" },
+        { mark: "maybe", text: "Has only some of them → not filed; new ones wait in the Inbox", count: "" },
       ],
     });
     const one = changeRow(d, 2, { required: false });
