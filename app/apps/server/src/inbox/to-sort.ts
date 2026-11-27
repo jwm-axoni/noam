@@ -1,7 +1,7 @@
 import { pool } from "../db/pool.js";
 import { listTypeDefs, typeReaderFor, type Queryable } from "../pagetypes/store.js";
 import { excerptOf } from "../portal/excerpt.js";
-import { scanHeads } from "../registry/note-kinds.js";
+import { FRONTMATTER_CHARS, scanHeads } from "../registry/note-kinds.js";
 import { suggestType, type TypeSuggestion } from "./suggest.js";
 
 /**
@@ -24,9 +24,16 @@ import { suggestType, type TypeSuggestion } from "./suggest.js";
 
 export const TO_SORT_DAYS = 30;
 export const TO_SORT_LIMIT = 100;
-/** How many candidates are looked at; a person rarely makes this many untyped pages in a month. */
-const TO_SORT_SCAN = 500;
-const HEAD_CHARS = 8000;
+/**
+ * Candidates are read a batch at a time, newest first. The first
+ * {@link TO_SORT_COUNTED} are always looked at, so `total` is exact up to there;
+ * past them the scan goes on only while the list is not full yet, so a run of
+ * newer pages that already have a type never hides an older one that has none.
+ */
+const TO_SORT_BATCH = 250;
+const TO_SORT_COUNTED = 500;
+/** Where the scan gives up for good (an agent that made thousands of typed pages this month). */
+const TO_SORT_SCAN_MAX = 5000;
 export const TO_SORT_EXCERPT_CHARS = 280;
 export const TO_SORT_TYPES_MAX = 50;
 
@@ -83,34 +90,46 @@ export async function toSortList(
   const known = types.slice(0, TO_SORT_TYPES_MAX);
   if (opts.ids.length === 0) return { items: [], total: 0, truncated: false, types: known };
 
-  const { rows } = await db.query<{
+  interface Row {
     id: string;
     rel_path: string;
     created_at: Date;
     agent_name: string | null;
     agent_color: string | null;
     head: string | null;
-  }>(
-    `SELECT n.id, n.rel_path, n.created_at, p.display_name AS agent_name, p.color AS agent_color,
-            left(ni.content, ${HEAD_CHARS}) AS head
-       FROM notes n
-       LEFT JOIN participants p ON p.id = n.created_participant AND p.kind = 'agent'
-       LEFT JOIN note_index ni ON ni.doc_id = n.id AND ni.vault_id = n.vault_id
-      WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
-        AND n.created_by = $3
-        AND n.created_at >= now() - make_interval(days => $4)
-        AND NOT EXISTS (SELECT 1 FROM source_items si WHERE si.doc_id = n.id)
-        AND NOT EXISTS (SELECT 1 FROM factory_receipts fr WHERE fr.note_id = n.id)
-        AND NOT EXISTS (SELECT 1 FROM inbox_dismissals d WHERE d.user_id = $3 AND d.doc_id = n.id)
-      ORDER BY n.created_at DESC, n.id
-      LIMIT $5`,
-    [opts.vaultId, [...opts.ids], opts.userId, TO_SORT_DAYS, TO_SORT_SCAN + 1],
-  );
-  const kept = rows.slice(0, TO_SORT_SCAN).filter((r) => {
-    const types = reader.typesOf(r.head ?? "");
-    // null is a hidden kind (an index page, a folder's companion); a type means it is filed.
-    return types !== null && types.length === 0;
-  });
+  }
+  const kept: Row[] = [];
+  let scanned = 0;
+  let more = true;
+  while (more && scanned < TO_SORT_SCAN_MAX && (scanned < TO_SORT_COUNTED || kept.length <= TO_SORT_LIMIT)) {
+    // The head is the whole frontmatter window every type reader uses: a shorter
+    // one cuts a long frontmatter's closing fence off, and a filed page would
+    // read as having no type.
+    const { rows } = await db.query<Row>(
+      `SELECT n.id, n.rel_path, n.created_at, p.display_name AS agent_name, p.color AS agent_color,
+              left(ni.content, ${FRONTMATTER_CHARS}) AS head
+         FROM notes n
+         LEFT JOIN participants p ON p.id = n.created_participant AND p.kind = 'agent'
+         LEFT JOIN note_index ni ON ni.doc_id = n.id AND ni.vault_id = n.vault_id
+        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
+          AND n.created_by = $3
+          AND n.created_at >= now() - make_interval(days => $4)
+          AND NOT EXISTS (SELECT 1 FROM source_items si WHERE si.doc_id = n.id)
+          AND NOT EXISTS (SELECT 1 FROM factory_receipts fr WHERE fr.note_id = n.id)
+          AND NOT EXISTS (SELECT 1 FROM inbox_dismissals d WHERE d.user_id = $3 AND d.doc_id = n.id)
+        ORDER BY n.created_at DESC, n.id
+        LIMIT $5 OFFSET $6`,
+      [opts.vaultId, [...opts.ids], opts.userId, TO_SORT_DAYS, TO_SORT_BATCH + 1, scanned],
+    );
+    more = rows.length > TO_SORT_BATCH;
+    const batch = rows.slice(0, TO_SORT_BATCH);
+    scanned += batch.length;
+    for (const r of batch) {
+      const types = reader.typesOf(r.head ?? "");
+      // null is a hidden kind (an index page, a folder's companion); a type means it is filed.
+      if (types !== null && types.length === 0) kept.push(r);
+    }
+  }
   const items = kept.slice(0, TO_SORT_LIMIT).map((r): ToSortItem => ({
     docId: r.id,
     vaultId: opts.vaultId,
@@ -120,7 +139,7 @@ export async function toSortList(
     by: r.agent_name !== null ? { kind: "agent", name: r.agent_name, color: r.agent_color ?? "#888888" } : { kind: "you" },
     suggestion: suggestType({ head: r.head ?? "", stem: stem(r.rel_path), defs, known }),
   }));
-  return { items, total: kept.length, truncated: kept.length > TO_SORT_LIMIT || rows.length > TO_SORT_SCAN, types: known };
+  return { items, total: kept.length, truncated: kept.length > TO_SORT_LIMIT || more, types: known };
 }
 
 /** Take one page out of a person's To sort list ("leave it without a type"), or put it back. */

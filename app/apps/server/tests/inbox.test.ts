@@ -195,6 +195,31 @@ describe("the Inbox's To sort", () => {
     expect(res.body.items[1].by).toMatchObject({ kind: "agent", name: "Sales researcher" });
   });
 
+  it("reads a long frontmatter whole, so a filed page is never listed as having no type", async () => {
+    const filler = Array.from({ length: 400 }, (_, i) => `note_${i}: ${"x".repeat(24)}`).join("\n");
+    const long = await seedNote(f.vault, f.eng, "Eng/Long policy.md", f.alice.userId);
+    await body(long, `---\n${filler}\ntype: policy\n---\nIts type sits past the first 8,000 characters.`);
+    expect(paths(await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`))).not.toContain("Eng/Long policy.md");
+  });
+
+  it("keeps looking past a run of newer pages that already have a type", async () => {
+    // 600 newer pages of Alice's, each saying its type: more than one look at the list covers.
+    await pool.query(
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_at)
+       SELECT 'bulk-' || g, $1, $2, 'Bulk ' || g, 'Eng/Bulk ' || g || '.md', 'bulk-' || g, $3, now() - make_interval(secs => g)
+         FROM generate_series(1, 600) g`,
+      [f.vault, f.eng, f.alice.userId],
+    );
+    await pool.query(
+      `INSERT INTO note_index (doc_id, vault_id, title, content)
+       SELECT 'bulk-' || g, $1, 'Bulk ' || g, E'---\ntype: policy\n---\nFiled.' FROM generate_series(1, 600) g`,
+      [f.vault],
+    );
+    const res = await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`);
+    expect(paths(res)).toEqual(["Eng/Call with Halden.md", "Eng/Sync.md", "Ops/Travel.md"]);
+    expect(res.body).toMatchObject({ total: 3, truncated: false });
+  });
+
   it("filing a page writes its type and takes it out of the list", async () => {
     const put = await req(f.alice, "PUT", `/notes/${f.notes.partial}/property`, { key: "type", value: "Meeting" });
     expect(put.status, JSON.stringify(put.body)).toBe(200);

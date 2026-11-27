@@ -1123,7 +1123,7 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   "agent", name, color }`), it was made in the last `TO_SORT_DAYS` (30), it has no type as every list reads one
   (it says none and no set-up type files it, `pagetypes/` `typeReaderFor`), it is not a connected source's
   import (`source_items`) nor an Automation's output (`factory_receipts`), not a hidden kind, not deleted, and
-  the caller has not left it without a type. At most 100 come back (500 looked at; `truncated` past either).
+  the caller has not left it without a type. At most 100 come back; each page's type is read off the whole frontmatter window (`FRONTMATTER_CHARS`), and the newest 500 candidates are always looked at, then older ones 250 at a time while the list is not full (5,000 at most), so newer pages that already have a type never hide an older one that has none (`truncated` when more than 100 fit or the scan stopped early).
   Nothing is stored for the list: it is read off `notes` each time, and it only ever narrows what the caller
   already reads. `suggestion` (`inbox/suggest.ts suggestType`, pure) is `{ type, why }` or null: the set-up
   type whose required properties the page carries the most of (`properties`), else a type one of its tags
