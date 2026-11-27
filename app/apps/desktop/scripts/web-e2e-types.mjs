@@ -417,6 +417,8 @@ try {
   await dialog(page).getByRole("button", { name: "Delete type" }).click();
   await dialog(page).waitFor({ state: "detached", timeout: 15000 });
   check("Delete type removes the setup", (await stored()).join(" | ") === `${MEETING}, location`, (await stored()).join(" | "));
+  // The list's fate is decided when the counts are read again: give that read time to land.
+  await page.waitForTimeout(2000);
   check("…and the page that says the type keeps it, so its list is still there", /^type: Idea$/m.test(seeded) && (await typeRowNames(page)).includes("Ideas") && (await titles(page)).length === 1);
   await page.emulateMedia({ colorScheme: "light" });
 
@@ -556,6 +558,31 @@ try {
   expectRefusal = false;
   check("…and the server refuses a save from them", refused.status === 403 && refused.body?.code === "not_admin" && (await stored()).join(" | ") === MEETING, JSON.stringify(refused));
   await ctx2.close();
+
+  // ── Deleting a set-up type its pages still say ────────────────────────────
+  // The demo's pages write `type: meeting` and the type is named "Meeting": with the setup gone the open
+  // list follows the pages' own spelling instead of going empty.
+  const ctx3 = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "light" });
+  const p3 = await signIn(ctx3, OWNER);
+  checkLayoutOnScreenshots(p3, problems, "owner, last ");
+  await typeRow(p3, "Meetings").first().waitFor({ timeout: 20000 });
+  await typeRow(p3, "Meetings").click();
+  await p3.waitForFunction(() => document.querySelectorAll(".web-list-col .web-list-item").length > 0, null, { timeout: 15000 });
+  const beforeDelete = await titles(p3);
+  await (await openView(p3)).getByRole("menuitem", { name: "Edit type…" }).click();
+  await dialog(p3).waitFor({ timeout: 5000 });
+  await dialog(p3).getByRole("button", { name: "Delete", exact: true }).click();
+  await dialog(p3).getByRole("button", { name: "Delete type" }).click();
+  await dialog(p3).waitFor({ state: "detached", timeout: 15000 });
+  await p3.waitForFunction((n) => { const c = document.querySelectorAll(".web-list-col .web-list-item").length; return c > 0 && c < n; }, beforeDelete.length, { timeout: 20000 });
+  await p3.waitForTimeout(1500);
+  const afterDelete = await titles(p3);
+  check(
+    "with Meeting's setup deleted, its list keeps the pages that say the type and drops the ones only filed",
+    afterDelete.length === beforeDelete.length - 2 && !afterDelete.some((t) => /Hiring sync|Vendor call/.test(t)) && (await typeRow(p3, "Meetings").first().getAttribute("aria-pressed")) === "true",
+    `${beforeDelete.length} → ${afterDelete.length}`,
+  );
+  await ctx3.close();
 
   check("no page, console or layout errors", problems.length === 0, problems.join(" | "));
 } catch (e) {

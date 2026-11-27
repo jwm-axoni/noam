@@ -83,7 +83,7 @@ export function typeNameProblem(typed: string, taken: readonly string[], editing
   const name = typed.trim();
   if (name === "") return "Give the type a name.";
   // The stored key too: lowercasing can make a name longer.
-  if (Array.from(name).length > TYPE_NAME_MAX || Array.from(typeKeyOf(name)).length > TYPE_NAME_MAX) return `A name can be ${TYPE_NAME_MAX} characters at most.`;
+  if (name.length > TYPE_NAME_MAX || Array.from(typeKeyOf(name)).length > TYPE_NAME_MAX) return `A name can be ${TYPE_NAME_MAX} characters at most.`;
   if (!NAME_OK.test(name)) return "A name starts with a letter or number, and can use spaces and . _ & + -";
   const key = typeKeyOf(name);
   if (taken.some((t) => typeKeyOf(t) === key)) return "There is already a type with that name. Open it to change it.";

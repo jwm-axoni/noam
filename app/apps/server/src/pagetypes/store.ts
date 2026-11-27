@@ -143,6 +143,8 @@ export function typeReaderFor(defs: StoredType[]): TypeReader {
     defs,
     needles: typeNeedles(defs),
     typesOf: (head) => (isHiddenHead(head) ? null : effectiveTypes(head, defs)),
+    // A set-up type is asked for in any case. With no setup for it a value keeps its case, as it did
+    // before types (`tests/sidebar-lists.test.ts`): `Deal` and `deal` are then two values.
     is: (head, type) => !isHiddenHead(head) && effectiveTypes(head, defs).includes(canonicalType(type, defs)),
   };
 }

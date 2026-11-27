@@ -270,6 +270,8 @@ describe("page types", () => {
     // Deleting the type takes the filed page back out; the one that says so stays.
     await req(f.owner, "DELETE", `/vaults/${f.vault}/page-types/meeting`);
     expect(await listed(f, f.alice, "Meeting")).toEqual(["Eng/Kickoff.md"]);
+    // With no setup a value keeps its case again, as before types: only the page's own spelling lists it.
+    expect(await listed(f, f.alice, "meeting")).toEqual([]);
   });
 
   it("a saved filter's Type rule reads types the same way", async () => {

@@ -1083,7 +1083,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   kind is not used by the Properties panel yet; MCP `search_notes` / `query_knowledge` property filters, the Ask
   and an Automation's source selector still read the raw frontmatter `type` (a filed page is found there through a
   saved filter, `list_notes` `filterId`); "has a value" is `frontmatterEntries`' reading, so an unquoted
-  `[[link]]` or a block scalar does not count. Proofs: `tests/page-types.test.ts`.
+  `[[link]]` or a block scalar does not count; with a setup deleted a value keeps its case again, so a filter saved
+  as "Type is Meeting" misses pages that write `meeting` (the web moves the open list to the pages' spelling). Proofs: `tests/page-types.test.ts`.
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
   `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts

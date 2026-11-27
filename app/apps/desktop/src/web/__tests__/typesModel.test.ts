@@ -68,6 +68,9 @@ describe("the type window's draft", () => {
   it("checks a new type's name, and leaves an edited type's name alone", () => {
     expect(typeNameProblem("  ", [], false)).toMatch(/Give the type a name/);
     expect(typeNameProblem("x".repeat(41), [], false)).toMatch(/40 characters/);
+    // Lowercasing can make the stored key longer than the name.
+    expect(typeNameProblem("İ".repeat(21), [], false)).toMatch(/40 characters/);
+    expect(typeNameProblem("İ".repeat(20), [], false)).toBeNull();
     expect(typeNameProblem("a: b", [], false)).toMatch(/starts with a letter or number/);
     expect(typeNameProblem("meeting ", ["Meeting"], false)).toMatch(/already a type/);
     expect(typeNameProblem("Meeting notes", ["Meeting"], false)).toBeNull();

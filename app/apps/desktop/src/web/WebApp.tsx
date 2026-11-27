@@ -587,15 +587,20 @@ function WebWorkspace({
   // Which pages count as a type follows its setup, so the counts are read again after a save or a delete.
   const typesKey = (pageTypes.types ?? []).map((t) => `${t.key}:${t.updatedAt ?? ""}:${t.properties.length}`).join("|");
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null, `${typesKey}#${seedTick}`);
-  // A type whose setup was just deleted: once the counts are read again, a type no page has left is no
-  // list any more (pages that were only filed by their properties stopped counting as it).
-  const deletedType = useRef<string | null>(null);
+  // A type whose setup was just deleted: the next read of the counts decides where its open list goes.
+  // No page left (pages only filed by their properties stopped counting): All notes. Pages still say it
+  // in another case (`meeting` under a "Meeting" that is gone): the list as those pages spell it.
+  const deletedType = useRef<{ vaultId: string; key: string } | null>(null);
   useEffect(() => {
-    const key = deletedType.current;
-    if (key === null || scopedTypes === null) return;
+    const gone = deletedType.current;
+    if (!gone) return;
+    // One read decides, whatever it says: a failed read or another workspace's counts drop it.
     deletedType.current = null;
-    const left = scopedTypes.some((t) => t.count > 0 && typeKeyOf(t.value) === key);
-    if (!left && rawList?.kind === "type" && typeKeyOf(rawList.value) === key) chooseList({ kind: "all" });
+    if (scopedTypes === null || gone.vaultId !== openVaultId) return;
+    if (rawList?.kind !== "type" || typeKeyOf(rawList.value) !== gone.key) return;
+    const left = scopedTypes.find((t) => t.count > 0 && typeKeyOf(t.value) === gone.key);
+    if (!left) chooseList({ kind: "all" });
+    else if (left.value !== rawList.value) chooseList({ kind: "type", value: left.value });
     // Only a fresh read of the counts decides.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [scopedTypes]);
@@ -2385,6 +2390,8 @@ function WebWorkspace({
           taken={(pageTypes.types ?? []).map((t) => t.name)}
           onSaved={(saved) => {
             const made = typeDialog.name === null;
+            // Set up again before the counts came back: its list is wanted, not left.
+            if (deletedType.current?.key === saved.key) deletedType.current = null;
             pageTypes.upsert(saved);
             setTypeDialog(null);
             // A new type opens as its list; an edited one is already there.
@@ -2392,7 +2399,7 @@ function WebWorkspace({
           }}
           onDeleted={(key) => {
             // The counts are read again after this; the effect above then leaves a list no page is in any more.
-            deletedType.current = key;
+            deletedType.current = { vaultId: vault.id, key };
             pageTypes.remove(key);
             setTypeDialog(null);
           }}
