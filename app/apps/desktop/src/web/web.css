@@ -13453,3 +13453,237 @@ div.web-helper-loadnote > .web-btn {
 .web-iconpick-note .web-link-btn {
   font-size: inherit;
 }
+
+/* ---- The slim icon bar (picked option B "Top rows only, the rest in one menu",
+   docs/design/sidebar-rail/). The sidebar's own top rows, drawn as their icons: names and counts
+   stay for screen readers and show on hover; one more icon opens a menu with every group below
+   them (SidebarRail.tsx). `is-rail` is never set at phone width nor on an Automation's page. ---- */
+.web-workspace.is-rail {
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+.web-workspace.is-rail.has-list {
+  grid-template-columns: 56px 340px minmax(0, 1fr);
+}
+.web-workspace .web-sidebar.sidebar.is-rail {
+  /* The switcher's menu opens past the bar; the rows scroll in .web-sections. */
+  overflow: visible;
+  width: 56px;
+  min-width: 0;
+  padding: 0;
+  border-right: 1px solid var(--border);
+}
+.is-rail .web-side-top {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 12px 0 8px;
+}
+.is-rail .web-side-switch-row {
+  flex-direction: column;
+  margin-bottom: 4px;
+}
+.is-rail .web-side-switch-row .web-menu-wrap {
+  flex: none;
+}
+.is-rail .web-vault-switch,
+.is-rail .web-vault-switch.has-sub {
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+}
+.is-rail .web-vault-text,
+.is-rail .web-vault-caret,
+.is-rail .web-side-search kbd,
+.is-rail .web-side-me-name,
+.is-rail .web-side-me-gear {
+  display: none;
+}
+.is-rail .web-side-search,
+.is-rail .web-side-icon.icon-btn {
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+}
+.is-rail .web-side-search svg,
+.is-rail .web-side-icon svg {
+  width: 18px;
+  height: 18px;
+}
+/* Kept for screen readers, off the screen: the row's name and its count. */
+.is-rail .web-side-search > span,
+.is-rail .web-sec-label,
+.is-rail .web-side-row-label,
+.is-rail .web-sec-note,
+.is-rail .web-sec-lock {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-width: 0;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.is-rail .web-sections {
+  margin: 0;
+  padding: 0 0 8px;
+  overflow-x: hidden;
+  border-top: 0;
+}
+.is-rail .web-sec-top,
+.is-rail .web-sec,
+.is-rail .web-settings-nav {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 9px 0;
+  border-top: 0;
+}
+/* A short rule between the groups, as drawn. */
+.is-rail .web-sec-top::before,
+.is-rail .web-sec::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 14px;
+  right: 14px;
+  height: 1px;
+  background: var(--border);
+}
+.is-rail .web-side-nav-row,
+.is-rail .web-sections .web-side-nav-row {
+  position: relative;
+  flex: none;
+  justify-content: center;
+  gap: 0;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border-radius: 8px;
+}
+.is-rail .web-side-nav-row svg,
+.is-rail .web-sections .web-side-nav-row svg {
+  width: 18px;
+  height: 18px;
+}
+.is-rail .web-rail-menu-btn[aria-expanded="true"]:not(.is-active) {
+  background: var(--bg-hover);
+}
+/* Inbox keeps its count, as a small badge on the icon. */
+.is-rail .web-sec-count.is-rail-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  margin: 0;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: var(--bg-surface);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 16px;
+}
+.is-rail .web-settings-nav {
+  flex: 1;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.is-rail .web-settings-nav .web-side-label {
+  flex: none;
+  width: 28px;
+  height: 1px;
+  margin: 6px 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--border);
+  font-size: 0;
+}
+.is-rail .web-side-me {
+  justify-content: center;
+  gap: 0;
+  padding: 8px 0;
+}
+.web-rail-toggle.is-expand {
+  flex: none;
+  align-self: center;
+  margin: 0 0 10px;
+}
+/* A row's name beside its icon (and under the collapse button). */
+.web-rail-tip {
+  position: fixed;
+  z-index: 400;
+  max-width: 280px;
+  padding: 5px 9px;
+  overflow: hidden;
+  border-radius: 6px;
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16);
+}
+/* The one menu: Types, Starred and the other groups, each under its name. */
+.web-menu.web-rail-flyout {
+  position: fixed;
+  z-index: 300;
+  width: 262px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  padding: 6px;
+  overflow-y: auto;
+  border-radius: 10px;
+}
+.web-rail-flyout-group + .web-rail-flyout-group {
+  margin-top: 6px;
+}
+.web-rail-flyout .web-menu-item {
+  gap: 9px;
+  min-height: 32px;
+  padding: 0 8px;
+  border-radius: 7px;
+}
+.web-rail-flyout .web-menu-item.is-current .web-page-icon svg,
+.web-rail-flyout .web-menu-item.is-current svg {
+  color: var(--accent);
+}
+.web-rail-flyout .web-menu-item svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.web-rail-flyout .web-menu-item.is-static {
+  cursor: default;
+}
+.web-rail-flyout .web-menu-item.is-static:hover {
+  background: transparent;
+}
+.web-rail-flyout .web-menu-item.is-current {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.web-rail-flyout .web-menu-item.is-current:focus-visible {
+  box-shadow: inset 0 0 0 2px var(--accent);
+}
+@media (max-width: 700px) {
+  /* The sidebar is a slide-out sheet here: nothing to collapse. */
+  .web-rail-toggle {
+    display: none;
+  }
+}

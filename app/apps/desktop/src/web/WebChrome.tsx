@@ -7,12 +7,14 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
+import { PanelLeftClose } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { nextRovingIndex } from "./drawer";
 import { breadcrumbFor, matchNotes, SEARCH_MIN_CHARS, searchShortcutLabel, snippetParts, textHits, vaultMonogram } from "./shell";
 import type { VaultSearchItem } from "../lib/api";
 import { noteLabel } from "../lib/notePath";
 import type { WebVault } from "./routes";
+import { railButtonLabel, railShortcutLabel } from "./sidebarRail";
 import type { WebTreeNote } from "./tree";
 import { cardCount, moreLabel, spaceMenu, switcherSub, teamsLabel, type Space } from "./spacesModel";
 
@@ -426,7 +428,13 @@ export function SidebarTop({
   newNoteBusy,
   onSearch,
   onCloseSheet,
+  rail = false,
+  onCollapse = null,
 }: {
+  /** The sidebar is the slim icon bar: the switcher is its monogram, Search and New note their icons. */
+  rail?: boolean;
+  /** Folds the sidebar to the slim icon bar; null where that never applies. */
+  onCollapse?: (() => void) | null;
   vault: WebVault;
   vaults: readonly WebVault[];
   user: { name: string; email: string };
@@ -535,6 +543,20 @@ export function SidebarTop({
         { key: "sign-out", label: "Sign out", onSelect: onSignOut },
       ];
   const name = current ? current.name : vault.name;
+  // Beside the switcher in the open sidebar; under Search in the slim bar (the drawing's order).
+  const newNoteButton = (
+    <button
+      type="button"
+      className="icon-btn web-side-icon web-side-new"
+      aria-label="New note"
+      title={rail ? undefined : "New note"}
+      data-rail-tip="New note"
+      disabled={newNoteBusy}
+      onClick={onNewNote}
+    >
+      {ICON.plus}
+    </button>
+  );
   return (
     <div className="web-side-top">
       <div className="web-side-switch-row">
@@ -580,16 +602,20 @@ export function SidebarTop({
           }
           items={items}
         />
-        <button
-          type="button"
-          className="icon-btn web-side-icon"
-          aria-label="New note"
-          title="New note"
-          disabled={newNoteBusy}
-          onClick={onNewNote}
-        >
-          {ICON.plus}
-        </button>
+        {!rail && newNoteButton}
+        {onCollapse && !rail && (
+          <button
+            type="button"
+            className="icon-btn web-side-icon web-rail-toggle"
+            aria-label={railButtonLabel(false)}
+            aria-keyshortcuts={"Control+\\ Meta+\\"}
+            data-tip={`${railButtonLabel(false)} ${railShortcutLabel(platform)}`}
+            data-tip-side="below"
+            onClick={onCollapse}
+          >
+            <PanelLeftClose aria-hidden="true" />
+          </button>
+        )}
         <button
           type="button"
           className="icon-btn web-side-icon web-sheet-close"
@@ -600,11 +626,18 @@ export function SidebarTop({
           {ICON.close}
         </button>
       </div>
-      <button type="button" className="web-side-search" onClick={onSearch} aria-keyshortcuts="Control+K Meta+K">
+      <button
+        type="button"
+        className="web-side-search"
+        onClick={onSearch}
+        aria-keyshortcuts="Control+K Meta+K"
+        data-rail-tip={`Search ${searchShortcutLabel(platform)}`}
+      >
         {ICON.search}
         <span>Search</span>
         <kbd>{searchShortcutLabel(platform)}</kbd>
       </button>
+      {rail && newNoteButton}
     </div>
   );
 }

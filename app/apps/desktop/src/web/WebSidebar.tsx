@@ -2,14 +2,15 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import type { ApiClient } from "../lib/api";
 import type { FactorySummary, SidebarPrefs, SourceSummary, TeamRow, TeamSpaceRow, TypeCount } from "../lib/sidebarTypes";
 import type { Participant } from "../lib/presence/participants";
-import { BookOpenCheck, Files, Inbox, Lock } from "lucide-react";
+import { BookOpenCheck, Files, Inbox, LayoutGrid, Lock } from "lucide-react";
 import { ICON } from "./WebChrome";
 import { PageIcon } from "./PageIcon";
+import { RailMenu, type RailMenuGroup, type RailMenuRow } from "./SidebarRail";
+import { railMenuLabel, railTip } from "./sidebarRail";
 import { sectionsFor, type Space } from "./spacesModel";
 import {
   agentRows,
   COLLAPSIBLE,
-  countLabel,
   factoryRows,
   isCollapsed,
   sameList,
@@ -28,6 +29,9 @@ import {
 // the groups that start folded. No folder tree and no knowledge base tree: the
 // middle column (NoteListColumn.tsx) lists pages. Each group reads its own
 // server list; one that fails or that this server does not offer is left out.
+// Rows carry NO totals (the owner's call, 2026-11-27: numbers on every row read
+// as clutter): a list's count is in its own header once it is open. Inbox alone
+// keeps its number, because it says what is waiting, not how big something is.
 
 type Maybe<T> = T | null; // null: not loaded, or not offered by this server
 
@@ -196,10 +200,13 @@ function Row({
   href,
   trailing,
   srCount,
+  railBadge = false,
 }: {
   icon: ReactNode;
   label: string;
   count?: string | null;
+  /** The slim bar keeps this row's count as a small badge on its icon (Inbox). */
+  railBadge?: boolean;
   /** Read after the count by a screen reader, e.g. " to review". */
   srCount?: string;
   active?: boolean;
@@ -213,7 +220,7 @@ function Row({
       <span className="web-sec-label">{label}</span>
       {trailing}
       {count != null && (
-        <span className={`web-sec-count${active ? " is-active" : ""}`}>
+        <span className={`web-sec-count${active ? " is-active" : ""}${railBadge ? " is-rail-badge" : ""}`}>
           {count}
           {srCount && <span className="web-sr-only">{srCount}</span>}
         </span>
@@ -226,6 +233,7 @@ function Row({
         href={href}
         className={`web-side-nav-row${active ? " is-active" : ""}`}
         aria-current={active ? "page" : undefined}
+        data-rail-tip={railTip(label, count)}
         onClick={(e) => {
           if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
           e.preventDefault();
@@ -237,7 +245,13 @@ function Row({
     );
   }
   return (
-    <button type="button" className={`web-side-nav-row${active ? " is-active" : ""}`} aria-pressed={active} onClick={onClick}>
+    <button
+      type="button"
+      className={`web-side-nav-row${active ? " is-active" : ""}`}
+      aria-pressed={active}
+      data-rail-tip={railTip(label, count)}
+      onClick={onClick}
+    >
       {body}
     </button>
   );
@@ -246,7 +260,6 @@ function Row({
 export function SidebarSections({
   data,
   enabledFeatures,
-  noteCount,
   reviewCount,
   inboxHref,
   inboxActive,
@@ -260,19 +273,25 @@ export function SidebarSections({
   space = null,
   top = null,
   knowledgeBase = null,
+  rail = false,
 }: {
+  /**
+   * The slim bar (sidebarRail.ts): the page rows keep their icons, and every group below them
+   * (Types, Starred, Automations, Agents, Sources) sits in ONE icon's menu.
+   */
+  rail?: boolean;
   /** Page links drawn first in the top band (Home). */
   top?: ReactNode;
   /**
    * The Knowledge base row, right after Inbox: ONE row that opens the knowledge base of the space
-   * you are in (never a tree). `count` is its pages as this person reads them; null = not known yet.
+   * you are in (never a tree).
    */
-  knowledgeBase?: { href: string; active: boolean; count: number | null; onOpen: () => void } | null;
+  knowledgeBase?: { href: string; active: boolean; onOpen: () => void } | null;
   /** The picked space (B1 + A2): a team or My notes keeps only what it can scope. */
   space?: Space | null;
   data: SidebarData;
   enabledFeatures: readonly string[] | null;
-  noteCount: number;
+  /** Pages waiting on this person: the one number the sidebar shows (a to-do, not a size). */
   reviewCount: number | null;
   inboxHref: string;
   inboxActive: boolean;
@@ -280,7 +299,7 @@ export function SidebarSections({
   list: ListSelection | null;
   onList: (s: ListSelection) => void;
   /** The person's private folder row, drawn under All notes; null when the feature is off. */
-  myNotes?: { count: number | null; active: boolean; onOpen: () => void } | null;
+  myNotes?: { active: boolean; onOpen: () => void } | null;
   /** Opens a factory's review page; without it factory rows are static. */
   onFactory?: (factoryId: string) => void;
   activeFactoryId?: string | null;
@@ -359,7 +378,6 @@ export function SidebarSections({
             key={t.value}
             icon={<PageIcon className="web-sec-icon" icon={t.icon} />}
             label={t.label}
-            count={countLabel(t.count)}
             active={sameList(list, { kind: "type", value: t.value })}
             onClick={() => onList({ kind: "type", value: t.value })}
           />
@@ -369,13 +387,71 @@ export function SidebarSections({
     }
   };
 
+  // The slim bar: a group's rows as they read in the one menu.
+  const railRows = (s: DrawnSection): RailMenuRow[] => {
+    switch (s) {
+      case "types":
+        return types!.map((t) => ({
+          key: t.value,
+          icon: <PageIcon className="web-sec-icon" icon={t.icon} />,
+          label: t.label,
+          active: sameList(list, { kind: "type", value: t.value }),
+          onOpen: () => onList({ kind: "type", value: t.value }),
+        }));
+      case "factories":
+        return factories!.map((f) => ({
+          key: f.id,
+          icon: <span className="web-sec-icon c6">{ICON.sparkle}</span>,
+          label: f.name,
+          note: f.note,
+          active: activeFactoryId === f.id,
+          onOpen: onFactory ? () => onFactory(f.id) : undefined,
+        }));
+      case "agents":
+        return agents!.map((a) => ({
+          key: a.id,
+          icon: (
+            <span className="web-sec-icon web-sec-agent" style={{ color: a.color }}>
+              {ICON.agent}
+            </span>
+          ),
+          label: a.name,
+        }));
+      case "sources":
+        return sources!.map((x) => ({
+          key: x.id,
+          icon: <span className="web-sec-icon c4">{ICON.source}</span>,
+          label: x.name,
+          note: x.note,
+        }));
+      default:
+        return [];
+    }
+  };
+
   const order = space ? sectionsFor(space, visibleSections(data.prefs, enabledFeatures)) : visibleSections(data.prefs, enabledFeatures);
   // Tolaria's split: the page rows sit together at the top, and every group below
   // gets its own band with a rule between them.
   const topRows: ReactNode[] = [];
   const bands: ReactNode[] = [];
+  // The slim bar's one menu: the groups in the sidebar's own order, Starred right under Types.
+  const railGroups: RailMenuGroup[] = [];
+  const starredRail: RailMenuGroup | null =
+    rail && starred && starred.rows.length > 0
+      ? {
+          key: "starred",
+          label: "Starred",
+          rows: starred.rows.map((r) => ({
+            key: r.docId,
+            icon: <span className="web-sec-icon web-sec-star">{ICON.star}</span>,
+            label: r.label,
+            active: starred.activeDocId === r.docId,
+            onOpen: () => starred.onOpen(r.docId),
+          })),
+        }
+      : null;
   const starredBand =
-    starred && starred.rows.length > 0
+    !rail && starred && starred.rows.length > 0
       ? (() => {
           const closed = isCollapsed(collapsed, "starred");
           return (
@@ -419,6 +495,7 @@ export function SidebarSections({
           label="Inbox"
           count={reviewCount ? String(reviewCount) : null}
           srCount=" to review"
+          railBadge
           active={inboxActive}
           onClick={onInbox}
         />,
@@ -430,8 +507,6 @@ export function SidebarSections({
             href={knowledgeBase.href}
             icon={<BookOpenCheck aria-hidden="true" />}
             label="Knowledge base"
-            count={knowledgeBase.count ? countLabel(knowledgeBase.count) : null}
-            srCount=" pages"
             active={knowledgeBase.active}
             onClick={knowledgeBase.onOpen}
           />,
@@ -445,7 +520,6 @@ export function SidebarSections({
           <Row
             icon={<Files aria-hidden="true" />}
             label="All notes"
-            count={countLabel(noteCount)}
             active={sameList(list, { kind: "all" })}
             onClick={() => onList({ kind: "all" })}
           />
@@ -453,7 +527,6 @@ export function SidebarSections({
             <Row
               icon={<Lock aria-hidden="true" />}
               label="My notes"
-              count={myNotes.count ? countLabel(myNotes.count) : null}
               active={myNotes.active}
               onClick={myNotes.onOpen}
             />
@@ -463,6 +536,12 @@ export function SidebarSections({
       continue;
     }
     if (!COLLAPSIBLE.has(s)) continue;
+    if (rail) {
+      // The folds do not apply: the menu shows every group open.
+      railGroups.push({ key: s, label: SECTION_LABEL[s], rows: railRows(s) });
+      if (s === "types" && starredRail) railGroups.push(starredRail);
+      continue;
+    }
     const closed = isCollapsed(collapsed, s);
     const id = `web-sec-${s}`;
     bands.push(
@@ -486,6 +565,19 @@ export function SidebarSections({
   }
   // With no Types band to follow (none yet, or hidden), Starred leads the groups.
   if (starredBand && !starredDrawn) bands.unshift(starredBand);
+  if (starredRail && !railGroups.includes(starredRail)) railGroups.unshift(starredRail);
+  if (railGroups.length > 0) {
+    bands.push(
+      <div key="rail-menu" className="web-sec">
+        <RailMenu
+          icon={<LayoutGrid aria-hidden="true" />}
+          label={railMenuLabel(railGroups.map((g) => g.label))}
+          groups={railGroups}
+          active={railGroups.some((g) => g.rows.some((r) => r.active))}
+        />
+      </div>,
+    );
+  }
 
   return (
     <nav className="web-sections" aria-label="Sidebar">
