@@ -202,18 +202,27 @@ describe("the Inbox's To sort", () => {
     expect(paths(await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`))).not.toContain("Eng/Long policy.md");
   });
 
+  it("lists a page only once its text has reached the server", async () => {
+    // A page made a moment ago: nobody can say yet whether its text names a type.
+    const fresh = await seedNote(f.vault, f.eng, "Eng/Just made.md", f.alice.userId);
+    expect(paths(await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`))).not.toContain("Eng/Just made.md");
+    await body(fresh, "Now it says something.");
+    expect(paths(await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`))[0]).toBe("Eng/Just made.md");
+  });
+
   it("keeps looking past a run of newer pages that already have a type", async () => {
     // 600 newer pages of Alice's, each saying its type: more than one look at the list covers.
+    const run = randomUUID();
     await pool.query(
       `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_at)
-       SELECT 'bulk-' || g, $1, $2, 'Bulk ' || g, 'Eng/Bulk ' || g || '.md', 'bulk-' || g, $3, now() - make_interval(secs => g)
+       SELECT $4 || '-' || g, $1, $2, 'Bulk ' || g, 'Eng/Bulk ' || g || '.md', $4 || '-' || g, $3, now() - make_interval(secs => g)
          FROM generate_series(1, 600) g`,
-      [f.vault, f.eng, f.alice.userId],
+      [f.vault, f.eng, f.alice.userId, run],
     );
     await pool.query(
       `INSERT INTO note_index (doc_id, vault_id, title, content)
-       SELECT 'bulk-' || g, $1, 'Bulk ' || g, E'---\ntype: policy\n---\nFiled.' FROM generate_series(1, 600) g`,
-      [f.vault],
+       SELECT $2 || '-' || g, $1, 'Bulk ' || g, E'---\\ntype: policy\\n---\\nFiled.' FROM generate_series(1, 600) g`,
+      [f.vault, run],
     );
     const res = await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`);
     expect(paths(res)).toEqual(["Eng/Call with Halden.md", "Eng/Sync.md", "Ops/Travel.md"]);
@@ -284,11 +293,30 @@ describe("the Inbox's To sort", () => {
       const refused = await call(scoped, "list_inbox", { vaultId: f.vault });
       expect(refused.isError).toBe(true);
       expect(refused.text).toContain("whole workspace");
+      // Nor take a page out of the person's list, though it reads the page; filing it is still an edit it may make.
+      const left = await call(scoped, "file_page", { docId: f.notes.capture, type: null });
+      expect(left.isError).toBe(true);
+      expect(left.text).toContain("whole workspace");
+      expect(paths(await req(f.alice, "GET", `/vaults/${f.vault}/to-sort`))).toContain("Eng/Call with Halden.md");
 
       await pool.query("INSERT INTO managed_folders (folder_id, org_id, created_by) VALUES ($1, $2, $3)", [f.ops, f.org, f.owner.userId]);
       const { token } = await createMcpToken({ userId: f.alice.userId, organizationId: f.org }, "alice");
       const list = await call(token, "list_inbox", { vaultId: f.vault });
       expect(list.data.toSort.map((i: any) => i.path)).toEqual(["Eng/Call with Halden.md", "Eng/Sync.md"]);
+    });
+
+    it("a token of one workspace cannot leave a page of another unfiled", async () => {
+      const other = await seedOrg("Other Team", `inbox-other-${randomUUID()}`);
+      await seedMember(other, f.alice.userId, "owner");
+      const otherVault = await seedVault(other);
+      const theirs = await seedNote(otherVault, null, "Idea.md", f.alice.userId);
+      await body(theirs, "Alice's own page, in her other workspace.");
+      const { token } = await createMcpToken({ userId: f.alice.userId, organizationId: f.org }, "alice");
+      const left = await call(token, "file_page", { docId: theirs, type: null });
+      expect(left.isError).toBe(true);
+      expect(left.text).toContain("Unknown note");
+      const { rows } = await pool.query("SELECT 1 FROM inbox_dismissals WHERE doc_id = $1", [theirs]);
+      expect(rows).toHaveLength(0);
     });
   });
 });

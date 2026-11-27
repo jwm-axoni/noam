@@ -53,7 +53,7 @@ Inbox is now the middle list, and the real page opens beside it.
 `list_inbox` works with a person's own token, or an agent token that person made **for the whole
 workspace**: the list is that person's new pages across everything they can open, so a token limited to
 some folders gets none of it, and a service identity has no person and no Inbox. Managed pages are left
-out of what an agent is listed. `file_page` works for any token that can edit the page.
+out of what an agent is listed. Filing with `file_page` works for any token that can edit the page; leaving a page without a type needs a token that reaches the whole workspace, like `list_inbox`.
 
 There is no agent tool for To approve. Agents can ask for a review (`submit_for_review`) but never approve.
 
@@ -135,8 +135,8 @@ More built screens: [the Change menu](built-change-menu-1440.png), [To approve](
 
 - Someone who never uses types sees each new page of theirs in To sort for 30 days, unless they leave it
   without a type. There is no "don't ask me to sort" switch.
-- A page shows up in To sort a couple of seconds after it is made, once its text has been read by the
-  server.
+- A page shows up in To sort once its text has reached the server, a couple of seconds after it is
+  written. A page with nothing in it yet is not listed.
 - The suggestion looks at properties, tags and the page's name, not at what the page says.
 - There is no "File all" for several pages at once.
 - Agents cannot approve, so there is no agent tool for To approve.

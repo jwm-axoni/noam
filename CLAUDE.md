@@ -339,7 +339,7 @@ checks; a page in both lists is drawn once, as its approval. The sidebar's Inbox
 together, the overlap counted once (`inboxBadge`), in the space's scope. Below 700 px the Inbox takes the
 screen on `/review` and an opened page covers it. Titles show the filename stem (`noteLabel`), never the
 server's `title`. Every decision is in the pure `inboxModel.ts` (pills and reasons stay in `reviewModel.ts`).
-Both lists are re-read each time the Inbox opens, and only the newest request may land. Not built from the
+Both lists are re-read each time the Inbox opens, and only the newest request may land. A list that could not be read says so on its chip (and on All) instead of reading as empty (`loadErrorText`), and To sort is read once more 3.5 s after the pages change, since a page is listed only once its text has reached the server. Not built from the
 drawing: the change count on a row, the header's sort / view / "+", "from the Ask box", and a banner on the
 opened page (a knowledge base page's own buttons are in its top bar). Browser proof:
 `scripts/web-e2e-inbox.mjs` (demo seed, whose showcase adds three new pages with no type, two of them made by
@@ -1140,10 +1140,9 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   with `mcpRecordListed`) and `file_page { docId, type }` (`mcp/service.ts fileNoteUnderType`: `edit_note`'s
   gates via `requireWritableContent`, the value from `fileTypeValue`, 1 to 40 characters on one line, a set-up
   type's own name whatever the case, written as one minimal `planSetProperty` edit; `type: null` leaves the
-  page without a type for the token's person and changes nothing). There is no agent tool for "To approve":
+  page without a type for the token's person and changes nothing, and needs the same whole-vault scope as `list_inbox`). There is no agent tool for "To approve":
   agents never verify. Known gaps: a person who uses no types sees every new page of theirs for 30 days unless
-  they leave each one; a page whose text has not reached the index yet is listed with no excerpt and no
-  suggestion. Proofs: `tests/inbox.test.ts`.
+  they leave each one; a page is listed only once its text has reached the index (its type is read off that text), so a new page appears about 2 s after it is written and an empty one not at all. Proofs: `tests/inbox.test.ts`.
   **Hidden kinds** (`registry/note-kinds.ts` `isHiddenKind`): `noam_kind: folder-presentation` (folder
   companions) and `noam_kind: index` (generated index pages, e.g. the demo seed's `<Folder>/_Index.md` and
   `_Vault Index.md`) are skipped by `/recent`, `/types`, `/notes-list` (and its total), `/teams` counts

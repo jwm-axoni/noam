@@ -8,9 +8,10 @@ import {
   approveErrorText,
   emptyText,
   fileErrorText,
+  INBOX_TABS,
   inboxCounts,
   inboxRows,
-  INBOX_TABS,
+  loadErrorText,
   reviewByLine,
   reviewStrip,
   reviewSummary,
@@ -19,12 +20,12 @@ import {
   rowWhen,
   suggestionWhy,
   suggestionWords,
+  type InboxRow,
+  type InboxTab,
   typeChoices,
   typeShown,
   withoutSort,
   withType,
-  type InboxRow,
-  type InboxTab,
 } from "./inboxModel";
 import { reviewErrorText, SNOOZE_DAYS } from "./reviewModel";
 
@@ -69,7 +70,9 @@ export function useToSort(
   const hidden = useRef(new Map<string, number>());
   const load = useCallback(() => {
     const k = keyRef.current;
-    if (!vaultId || !k) return;
+    // A callback kept from another workspace (an action that finished after a switch) reads nothing:
+    // its answer would land under the workspace now open.
+    if (!vaultId || !k || !k.startsWith(`${vaultId}#`)) return;
     const mine = ++seq.current;
     const live = () => mine === seq.current && keyRef.current === k;
     api.toSort(vaultId, scopeRef.current ?? {}).then(
@@ -167,7 +170,7 @@ export function InboxColumn({
   const rows = useMemo(() => inboxRows(sortItems, reviewItems, tab), [sortItems, reviewItems, tab]);
   const types = sort.status === "ready" ? sort.types : [];
   const loading = sort.status === "loading" || feed.status === "loading";
-  const failed = sort.status === "error" && feed.status === "error";
+  const loadError = loadErrorText(tab, { sort: sort.status === "error", approve: feed.status === "error" });
 
   const run = async (docId: string, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -443,13 +446,18 @@ export function InboxColumn({
       </div>
       {loading ? (
         <p className="web-list-quiet">Loading…</p>
-      ) : failed ? (
-        <p className="web-list-quiet">Couldn't load your Inbox: {sort.status === "error" ? sort.message : ""}</p>
       ) : rows.length === 0 ? (
-        <p className="web-list-quiet">{emptyText(tab, counts)}</p>
+        <p className="web-list-quiet" role={loadError ? "alert" : undefined}>
+          {loadError ?? emptyText(tab, counts)}
+        </p>
       ) : (
         <ul className="web-list web-inbox-rows">
           {rows.map(row)}
+          {loadError && (
+            <li className="web-list-quiet" role="alert">
+              {loadError}
+            </li>
+          )}
           {truncated && <li className="web-list-quiet">Showing the first {rows.length}. Clear some to see the rest.</li>}
         </ul>
       )}

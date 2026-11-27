@@ -16,7 +16,10 @@ import { suggestType, type TypeSuggestion } from "./suggest.js";
  *     no set-up type files it;
  *   - not an import (a connected source's page) and not an Automation's output:
  *     those arrive in bulk and were never the person's own capture;
- *   - not a hidden kind, not deleted, not one they chose to leave without a type.
+ *   - not a hidden kind, not deleted, not one they chose to leave without a type;
+ *   - its text has reached the server's index. Until then nobody can say whether
+ *     it has a type (a page made from a type's list says `type:` in text that
+ *     lands a moment later), so it is not listed yet rather than listed wrongly.
  *
  * It only ever narrows `ids`, which the caller has already cut to what the
  * asker reads (and to a space, when one is open). Nothing here grants anything.
@@ -41,7 +44,7 @@ export interface ToSortItem {
   docId: string;
   vaultId: string;
   relPath: string;
-  /** The start of the page, or null when its text never reached the server (or was not asked for). */
+  /** The start of the page, or null when it has no text to show (or none was asked for). */
   excerpt: string | null;
   createdAt: string;
   /** Who made it: the person, or an agent of theirs. */
@@ -96,13 +99,14 @@ export async function toSortList(
     created_at: Date;
     agent_name: string | null;
     agent_color: string | null;
-    head: string | null;
+    head: string;
   }
   const kept: Row[] = [];
   let scanned = 0;
   let more = true;
   while (more && scanned < TO_SORT_SCAN_MAX && (scanned < TO_SORT_COUNTED || kept.length <= TO_SORT_LIMIT)) {
-    // The head is the whole frontmatter window every type reader uses: a shorter
+    // Only pages the index holds (the JOIN): a type is read off the text. The head
+    // is the whole frontmatter window every type reader uses: a shorter
     // one cuts a long frontmatter's closing fence off, and a filed page would
     // read as having no type.
     const { rows } = await db.query<Row>(
@@ -110,7 +114,7 @@ export async function toSortList(
               left(ni.content, ${FRONTMATTER_CHARS}) AS head
          FROM notes n
          LEFT JOIN participants p ON p.id = n.created_participant AND p.kind = 'agent'
-         LEFT JOIN note_index ni ON ni.doc_id = n.id AND ni.vault_id = n.vault_id
+         JOIN note_index ni ON ni.doc_id = n.id AND ni.vault_id = n.vault_id
         WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])
           AND n.created_by = $3
           AND n.created_at >= now() - make_interval(days => $4)
@@ -125,7 +129,7 @@ export async function toSortList(
     const batch = rows.slice(0, TO_SORT_BATCH);
     scanned += batch.length;
     for (const r of batch) {
-      const types = reader.typesOf(r.head ?? "");
+      const types = reader.typesOf(r.head);
       // null is a hidden kind (an index page, a folder's companion); a type means it is filed.
       if (types !== null && types.length === 0) kept.push(r);
     }
@@ -134,10 +138,10 @@ export async function toSortList(
     docId: r.id,
     vaultId: opts.vaultId,
     relPath: r.rel_path,
-    excerpt: opts.withExcerpts === false || r.head === null ? null : excerptOf(r.head, TO_SORT_EXCERPT_CHARS),
+    excerpt: opts.withExcerpts === false ? null : excerptOf(r.head, TO_SORT_EXCERPT_CHARS),
     createdAt: new Date(r.created_at).toISOString(),
     by: r.agent_name !== null ? { kind: "agent", name: r.agent_name, color: r.agent_color ?? "#888888" } : { kind: "you" },
-    suggestion: suggestType({ head: r.head ?? "", stem: stem(r.rel_path), defs, known }),
+    suggestion: suggestType({ head: r.head, stem: stem(r.rel_path), defs, known }),
   }));
   return { items, total: kept.length, truncated: kept.length > TO_SORT_LIMIT || more, types: known };
 }

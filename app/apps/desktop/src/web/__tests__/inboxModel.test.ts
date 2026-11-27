@@ -7,6 +7,7 @@ import {
   inboxBadge,
   inboxCounts,
   inboxRows,
+  loadErrorText,
   reviewByLine,
   reviewStrip,
   reviewSummary,
@@ -164,5 +165,17 @@ describe("an empty chip", () => {
     expect(emptyText("all", { all: 0, sort: 0, approve: 0 })).toBe("You're all caught up.");
     expect(emptyText("sort", { all: 2, sort: 0, approve: 2 })).toBe("Nothing to sort.");
     expect(emptyText("approve", { all: 2, sort: 2, approve: 0 })).toBe("Nothing waiting on you.");
+  });
+});
+
+describe("a list that could not be read", () => {
+  it("is never shown as an empty Inbox", () => {
+    const ok = { sort: false, approve: false };
+    expect(loadErrorText("all", ok)).toBeNull();
+    expect(loadErrorText("approve", { sort: false, approve: true })).toMatch(/pages to approve/);
+    expect(loadErrorText("sort", { sort: false, approve: true })).toBeNull();
+    expect(loadErrorText("sort", { sort: true, approve: false })).toMatch(/pages to sort/);
+    expect(loadErrorText("all", { sort: false, approve: true })).toMatch(/pages to approve/);
+    expect(loadErrorText("all", { sort: true, approve: true })).toMatch(/your Inbox/);
   });
 });

@@ -66,9 +66,15 @@ export async function filePageTool(ctx: McpContext, docId: string, type: unknown
   if (type !== null) return fileNoteUnderType(ctx, docId, type);
   // "Leave it without a type": out of the person's own list, the page untouched.
   personOnly(ctx);
-  const { rows } = await pool.query("SELECT 1 FROM notes WHERE id = $1 AND deleted_at IS NULL", [docId]);
-  if (rows.length === 0 || (await mcpDocPermission(ctx.auth, docId)) === "none") {
+  const { rows } = await pool.query<{ vault_id: string }>("SELECT vault_id FROM notes WHERE id = $1 AND deleted_at IS NULL", [docId]);
+  // A page of another workspace is unknown to this credential, as it is to every other tool.
+  const inOrg = rows.length > 0 && (await vaultOrg(rows[0].vault_id)) === ctx.auth.organizationId;
+  if (!inOrg || (await mcpDocPermission(ctx.auth, docId)) === "none") {
     throw new McpToolError(`Unknown note: ${docId}`, { code: "not_found" });
+  }
+  // The person's list is theirs to change through the same credentials that may read it.
+  if (!(await mcpScopeIsVaultWide(ctx.auth, rows[0].vault_id))) {
+    throw new McpToolError("The Inbox covers a person's whole workspace; this token reaches only part of it", { code: "forbidden" });
   }
   await setDismissed(ctx.auth.userId, docId, true);
   return { docId, type: null, leftUnfiled: true };

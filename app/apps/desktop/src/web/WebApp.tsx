@@ -597,7 +597,15 @@ function WebWorkspace({
   const typesKey = (pageTypes.types ?? []).map((t) => `${t.key}:${t.updatedAt ?? ""}:${t.properties.length}`).join("|");
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null, `${typesKey}#${seedTick}`);
   // The Inbox's "To sort": this person's new pages with no type, read again when the pages or the types change.
-  const treeKey = useMemo(() => (open ? flattenNotes(open.tree).length : 0), [open]);
+  // Keyed on every page's id and path, so a rename or a move re-reads it too.
+  const treeKey = useMemo(() => {
+    let h = 2166136261;
+    for (const n of open ? flattenNotes(open.tree) : []) {
+      const s = `${n.docId}:${n.path}\n`;
+      for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619);
+    }
+    return h >>> 0;
+  }, [open]);
   const toSort = useToSort(
     api,
     open && open.vault.id === openVaultId ? openVaultId : null,
@@ -608,6 +616,12 @@ function WebWorkspace({
   useEffect(() => {
     if (showReview) reloadToSort();
   }, [showReview, reloadToSort]);
+  // A page is listed once its text has reached the server's index, about 2 s after it is written,
+  // so a change to the pages is read once more a moment later.
+  useEffect(() => {
+    const again = window.setTimeout(reloadToSort, 3500);
+    return () => window.clearTimeout(again);
+  }, [treeKey, reloadToSort]);
   // A type whose setup was just deleted: the next read of the counts decides where its open list goes.
   // No page left (pages only filed by their properties stopped counting): All notes. Pages still say it
   // in another case (`meeting` under a "Meeting" that is gone): the list as those pages spell it.

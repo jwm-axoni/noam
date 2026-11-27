@@ -996,7 +996,7 @@ export const TOOLS: McpTool[] = [
   {
     name: "file_page",
     description:
-      "File a page under a type: writes `type: <name>` into the page's frontmatter, so it leaves the Inbox and shows in that type's list. `type` is a type's name from list_inbox or list_types (a new name starts a new type). Needs edit access to the page. Pass `type: null` to leave the page without a type instead: the page is not changed, it only leaves the person's own Inbox.",
+      "File a page under a type: writes `type: <name>` into the page's frontmatter, so it leaves the Inbox and shows in that type's list. `type` is a type's name from list_inbox or list_types (a new name starts a new type). Needs edit access to the page. Pass `type: null` to leave the page without a type instead: the page is not changed, it only leaves the person's own Inbox. That needs a token that reaches the whole workspace, like list_inbox.",
     inputSchema: {
       type: "object",
       properties: {

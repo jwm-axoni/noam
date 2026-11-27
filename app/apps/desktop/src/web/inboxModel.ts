@@ -205,3 +205,17 @@ export function emptyText(tab: InboxTab, counts: InboxCounts): string {
   if (tab === "approve") return "Nothing waiting on you.";
   return "You're all caught up.";
 }
+
+/**
+ * What the column says when one of its two lists could not be read. A failed
+ * read is never shown as an empty Inbox: the chip whose list failed says so,
+ * and All says which half is missing.
+ */
+export function loadErrorText(tab: InboxTab, failed: { sort: boolean; approve: boolean }): string | null {
+  const sort = "Couldn't load the pages to sort. Try again in a moment.";
+  const approve = "Couldn't load the pages to approve. Try again in a moment.";
+  if (tab === "sort") return failed.sort ? sort : null;
+  if (tab === "approve") return failed.approve ? approve : null;
+  if (failed.sort && failed.approve) return "Couldn't load your Inbox. Try again in a moment.";
+  return failed.sort ? sort : failed.approve ? approve : null;
+}
