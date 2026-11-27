@@ -2696,7 +2696,11 @@ export class ApiClient {
 
   /** A page's knowledge base state: published text, draft status, review request and what changed. */
   async noteKnowledgeBase(docId: string): Promise<NoteKnowledgeBase> {
-    const { data } = await this.request<NoteKnowledgeBase>("GET", `/api/notes/${encodeURIComponent(docId)}/kb`);
+    // The web holds a knowledge base page's editor until this answers, so it may not hang: a
+    // timeout is an error, and the page then opens its editor as any other page would.
+    const { data } = await this.request<NoteKnowledgeBase>("GET", `/api/notes/${encodeURIComponent(docId)}/kb`, {
+      timeoutMs: 15_000,
+    });
     return data;
   }
 

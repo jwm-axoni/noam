@@ -13,6 +13,7 @@ import {
   linkableNotes,
   publishReadersNote,
   publishTargets,
+  inKnowledgeBasePath,
   reviewersLine,
   sideFor,
 } from "../kbModel";
@@ -97,9 +98,10 @@ describe("who sees what", () => {
     expect(actionsFor(reader)).toEqual([]);
   });
 
-  it("an editor lands on Draft and submits; a reviewer sends back or publishes", () => {
-    expect(sideFor(kb(), null)).toBe("draft");
-    expect(sideFor(kb(), "published")).toBe("published");
+  it("an editor lands on Published and submits; a reviewer sends back or publishes", () => {
+    expect(sideFor(kb(), null)).toBe("published");
+    expect(sideFor(kb(), "draft")).toBe("draft");
+    expect(sideFor(kb({ published: null }), null)).toBe("draft");
     expect(sideFor(kb({ published: null }), "published")).toBe("draft");
     expect(actionsFor(kb())).toEqual(["submit"]);
     expect(actionsFor(kb({ status: "in_review" }))).toEqual([]);
@@ -131,7 +133,7 @@ describe("where the knowledge base sits", () => {
 
 describe("publishing and links", () => {
   it("publishing from the wrong side or before the draft loads is refused in plain words", () => {
-    expect(kbErrorText({ body: { code: "kb_not_on_draft" } })).toMatch(/Switch to Draft/);
+    expect(kbErrorText({ body: { code: "kb_not_on_draft" } })).toMatch(/draft you.re publishing/);
     expect(kbErrorText({ body: { code: "kb_draft_not_loaded" } })).toMatch(/hasn't finished loading/);
   });
 
@@ -163,6 +165,11 @@ describe("publish to knowledge base", () => {
   it("offers the knowledge bases this person writes in this workspace, the space's first", () => {
     expect(publishTargets(rows, "v1", rows[1]).map((r) => r.folderId)).toEqual(["f-kb", "f-co"]);
     expect(publishTargets(rows, "v1", null).map((r) => r.folderId)).toEqual(["f-co", "f-kb"]);
+    expect(inKnowledgeBasePath(rows, "v1", "Sales/Knowledge base/Pricing/Rules.md")).toBe(true);
+    expect(inKnowledgeBasePath(rows, "v1", "sales/knowledge BASE/Rules.md")).toBe(true);
+    expect(inKnowledgeBasePath(rows, "v1", "Sales/Knowledge base.md")).toBe(false);
+    expect(inKnowledgeBasePath(rows, "v1", "Sales/Playbook/Guide.md")).toBe(false);
+    expect(inKnowledgeBasePath(rows, "v2", "Sales/Knowledge base/Rules.md")).toBe(false);
     expect(publishTargets(rows, "v3", null)).toEqual([]);
   });
 

@@ -766,9 +766,9 @@ the People department a knowledge base at `HR/Knowledge base`, run as its stewar
 **Knowledge base page** (picked mockups + option A "Published / Draft", parity list in `docs/design/kb-page/`,
 `KnowledgeBase.tsx`): a note inside a knowledge base reads `GET /api/notes/:docId/kb`. A published-only
 reader gets the approved text in a read-only view and one "Verified" mark by the author; no switch, no
-buttons. People who read the live draft land on the Draft side of a Published / Draft switch (the change
-count on it), with a Draft / In review / Verified byline, a step strip, Submit for review, and for a
-reviewer Send back and Verify and publish (the approvals POST, from the Draft side only, signed with the sha256 of the editor text).
+buttons. People who read the live draft land on the Published side of a Published / Draft switch (the owner's
+call; a page never published opens on Draft; the change count on the Draft side), with a Draft / In review / Verified byline, a step strip, Submit for review, and for a
+reviewer Send back and Verify and publish (the approvals POST, from the Draft side only, signed with the sha256 of the editor text; pressed on the Published side it switches to Draft first and publishes nothing).
 The Draft side is the live editor with inline change marks (`lib/editor/changeMarks.ts`, a CM6 field:
 added words underlined, removed ones struck, initials at each change); "View changes" opens Changes since
 published, one card per change in page order (`kbModel.ts changeGroups`, the server's `countChanges` walk). The sidebar's Knowledge base row (one row, no tree; see Knowledge base front page above) is the open

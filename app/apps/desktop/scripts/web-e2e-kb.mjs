@@ -15,7 +15,7 @@
 //      without "Partner pricing", the published text only (the draft's sentence is
 //      not on screen, the removed one is), "Verified" by the author's name, no
 //      switch and no buttons, the outline following the scroll;
-//    - the EDITOR (the demo owner): Draft side by default with "3" on the switch,
+//    - the EDITOR (the demo owner): Published side by default with "3" on the switch,
 //      the byline's change count, the step strip, the change marks with initials,
 //      Published side showing the published text; Changes since published lists
 //      the changes by person; Submit for review moves it to In review;
@@ -197,10 +197,43 @@ try {
     const ctx = await newContext();
     const page = await signIn(ctx, OWNER, space);
     checkLayoutOnScreenshots(page, problems, "editor ");
+    // Landing on Published must not flash the draft first: watch for the live editor before it.
+    await page.addInitScript(() => {
+      const w = window;
+      w.__kbSawDraftFirst = false;
+      const obs = new MutationObserver(() => {
+        if (document.querySelector(".web-kb-published")) return obs.disconnect();
+        // The live editor's content, mounted before the published view: the draft flashing.
+        for (const c of document.querySelectorAll(".cm-content")) if (!c.closest(".web-kb-published")) w.__kbSawDraftFirst = true;
+      });
+      document.addEventListener("DOMContentLoaded", () => obs.observe(document.body, { childList: true, subtree: true }));
+    });
+    // A slow answer is when a flash would show: hold the page's first /kb answer for 3 s.
+    let heldKb = false;
+    await page.route(/\/api\/notes\/[^/]+\/kb$/, async (route) => {
+      if (!heldKb && route.request().method() === "GET") {
+        heldKb = true;
+        await new Promise((r) => setTimeout(r, 3000));
+      }
+      await route.continue();
+    });
     await page.goto(url, { waitUntil: "load" });
     await page.locator(".web-kb-switch").waitFor({ timeout: 20000 });
+    await page.locator(".web-kb-published .cm-content").waitFor({ timeout: 20000 });
+    check("editor: lands on Published", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Published"));
+    check("editor: no flash of the draft first", (await page.evaluate(() => window.__kbSawDraftFirst)) === false);
+    // The Published side is not a look at the draft: no read of it is recorded, even past the
+    // 1.5 s a visible page waits before it counts as read (and with the answer held 3 s above).
+    await page.waitForTimeout(2500);
+    const readRows = await one(
+      `SELECT count(*)::int AS n FROM note_reads r JOIN "user" u ON u.id = r.user_id WHERE r.doc_id = $1 AND u.email = $2`,
+      [rules, OWNER.email],
+    );
+    check("editor: Published records no read of the draft", readRows.n === 0, String(readRows.n));
+    check("editor: Published shows the published text", (await page.locator(".web-kb-published").innerText()).includes("Finance reviews"));
+    await page.screenshot({ path: join(SHOTS, "kb-editor-published-1440.png") });
+    await page.locator(".web-kb-switch").getByRole("button", { name: /Draft/ }).click();
     await page.locator(".cm-kb-added").first().waitFor({ timeout: 20000 });
-    check("editor: lands on Draft", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Draft"));
     const count = await page.locator(".web-kb-switch-count").innerText();
     check("editor: the switch counts the changes", count === "3", count);
     check("editor: byline says the changes", (await page.locator(".web-kb-byline").innerText()).includes("3 changes since"));
@@ -208,13 +241,6 @@ try {
     check("editor: who changed it", (await page.locator(".cm-kb-who").count()) >= 2);
     check("editor: Submit for review", await page.getByRole("button", { name: "Submit for review" }).isVisible());
     await page.screenshot({ path: join(SHOTS, "kb-editor-draft-1440.png") });
-
-    await page.locator(".web-kb-switch").getByRole("button", { name: /Published/ }).click();
-    await page.locator(".web-kb-published .cm-content").waitFor();
-    check("editor: Published shows the published text", (await page.locator(".web-kb-published").innerText()).includes("Finance reviews"));
-    await page.screenshot({ path: join(SHOTS, "kb-editor-published-1440.png") });
-    await page.locator(".web-kb-switch").getByRole("button", { name: /Draft/ }).click();
-    await page.locator(".cm-kb-added").first().waitFor();
 
     await page.locator(".web-kb-byline .web-kb-link").click();
     await page.locator(".web-kb-changes").waitFor();
@@ -237,7 +263,14 @@ try {
     checkLayoutOnScreenshots(page, problems, "reviewer ");
     await page.goto(url, { waitUntil: "load" });
     await page.getByRole("button", { name: "Verify and publish" }).waitFor({ timeout: 20000 });
+    await page.locator(".web-kb-published .cm-content").waitFor({ timeout: 20000 });
+    check("reviewer: lands on Published", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Published"));
+    // Verify and publish on the Published side opens the draft first; nothing is approved yet.
+    await page.getByRole("button", { name: "Verify and publish" }).click();
     await page.locator(".cm-kb-added").first().waitFor({ timeout: 20000 });
+    check("reviewer: Verify opens the draft first", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Draft"));
+    const early = await one(`SELECT count(*)::int AS n FROM note_approvals WHERE doc_id = $1 AND content LIKE '%partner manager%'`, [rules]);
+    check("reviewer: nothing published before they see the draft", early.n === 0, String(early.n));
     check("reviewer: Send back too", await page.getByRole("button", { name: "Send back" }).isVisible());
     check("reviewer: byline says who asked", (await page.locator(".web-kb-byline").innerText()).includes("asked today"));
     await page.screenshot({ path: join(SHOTS, "kb-reviewer-1440.png") });
@@ -291,8 +324,10 @@ try {
     check("publish: the same page moved in", moved.rel_path === `${KB}/Q1 pricing guide.md`, moved.rel_path);
     const lc = await one(`SELECT state FROM note_lifecycle WHERE doc_id = $1`, [guide]);
     check("publish: and waits for review", lc?.state === "in_review");
-    await page.locator(".web-kb-state.is-review").waitFor({ timeout: 15000 });
+    // The author was writing in it, so they stay on the draft; the steps say where it is.
+    await page.locator(".web-kb-step.is-current").filter({ hasText: "In review" }).waitFor({ timeout: 15000 });
     check("publish: the page now shows In review", true);
+    check("publish: and the author stays on Draft", (await page.locator(".web-kb-switch button.is-on").innerText()).includes("Draft"));
     await page.getByRole("button", { name: "More" }).click();
     check("publish: no second offer once it's in", (await page.getByRole("menuitem", { name: "Publish to knowledge base…" }).count()) === 0);
     await page.keyboard.press("Escape");
