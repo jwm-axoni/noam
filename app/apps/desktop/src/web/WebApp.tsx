@@ -96,7 +96,7 @@ import {
   type Space,
 } from "./spacesModel";
 import { DRAWN_SECTIONS, parseSelection, type ListSelection } from "./sidebarModel";
-import type { NoteListIcon, SidebarPrefs } from "../lib/sidebarTypes";
+import type { NoteListIcon, SavedFilter, SidebarPrefs } from "../lib/sidebarTypes";
 import { ShareButton, SharePopover, useNoteSharing } from "./SharePopover";
 import { isStarred, planStar, starredRows } from "./shareModel";
 import { isAdminRole } from "./featuresModel";
@@ -118,6 +118,7 @@ import { BillingPage } from "./BillingPage";
 import { parseEgressTab } from "./egressModel";
 import { MoveToTeamDialog } from "./MoveToTeam";
 import { ExportDialog } from "./ExportDialog";
+import { FilterDialog, useSavedFilters } from "./Filters";
 import { DeletePageDialog, MovePageDialog, RenamePageDialog, RowMenu, type RowTarget } from "./RowMenu";
 import { duplicateError, pageLink, type RowAction } from "./rowMenuModel";
 import { parentFolder } from "./exportModel";
@@ -609,6 +610,27 @@ function WebWorkspace({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upgrade?.spaceKey, upgrade?.list?.kind, openVaultId]);
   const scoped = !!currentSpace && currentSpace.kind !== "company";
+  // Saved filters: the person's own lists of pages, in every space.
+  const savedFilters = useSavedFilters(api, openVaultId);
+  const [filterDialog, setFilterDialog] = useState<{ filter: SavedFilter | null } | null>(null);
+  useEffect(() => setFilterDialog(null), [openVaultId]);
+  const openFilter = rawList?.kind === "filter" ? (savedFilters.filters?.find((f) => f.id === rawList.id) ?? null) : null;
+  // A remembered filter that was deleted since falls back to All notes; a renamed one takes its new name.
+  useEffect(() => {
+    if (!openVaultId || !savedFilters.filters || rawList?.kind !== "filter") return;
+    const next: ListSelection | null = !openFilter
+      ? { kind: "all" }
+      : openFilter.name !== rawList.name
+        ? { kind: "filter", id: openFilter.id, name: openFilter.name }
+        : null;
+    if (!next) return;
+    setListSel({ vaultId: openVaultId, list: next });
+    try {
+      localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(next));
+    } catch {
+      /* private window: the choice lasts this visit */
+    }
+  }, [openVaultId, savedFilters.filters, rawList, openFilter]);
   const reviewFeed =
     currentSpace && open && review.feed.status === "ready" ? scopeFeed(review.feed, currentSpace, open.vault.id) : review.feed;
   const spaceReviewCount = reviewFeed.status === "ready" ? reviewFeed.counts.total : null;
@@ -1622,6 +1644,17 @@ function WebWorkspace({
               starred={
                 scoped ? null : { rows: starredRows(sidebarPrefs, notes), activeDocId: note?.docId ?? null, onOpen: openNote }
               }
+              filters={
+                savedFilters.filters
+                  ? {
+                      rows: savedFilters.filters,
+                      onNew: () => {
+                        setSheetOpen(false);
+                        setFilterDialog({ filter: null });
+                      },
+                    }
+                  : null
+              }
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
               reviewCount={spaceReviewCount}
               inboxHref={reviewHref(vaultKey(vault))}
@@ -1682,7 +1715,9 @@ function WebWorkspace({
             onOpen={openNote}
             onClose={() => chooseList(null)}
             onOpenSidebar={() => setSheetOpen(true)}
-            refreshKey={notes.map((n) => `${n.docId}:${n.path}`).join("\n")}
+            // A filter's list is read again when its rules change.
+            refreshKey={`${notes.map((n) => `${n.docId}:${n.path}`).join("\n")}${openFilter ? `\n${JSON.stringify(openFilter.rules)}` : ""}`}
+            savedFilter={list.kind === "filter" && openFilter ? { rules: openFilter.rules, onEdit: () => setFilterDialog({ filter: openFilter }) } : null}
             openSignal={listSignal}
             source={list.kind === "kb" ? kbListSource : null}
             canAddPage={list.kind !== "kb" || !!sidebarKb?.writes}
@@ -2256,6 +2291,31 @@ function WebWorkspace({
           starred={isStarred(sidebarPrefs, rowMenu.target.docId)}
           onAction={onRowAction}
           onClose={() => setRowMenu(null)}
+        />
+      )}
+      {filterDialog && (
+        <FilterDialog
+          // A new window per filter, so one filter's draft never shows under another's name.
+          key={filterDialog.filter?.id ?? "new"}
+          api={api}
+          vaultId={vault.id}
+          filter={filterDialog.filter}
+          taken={(savedFilters.filters ?? []).map((f) => f.name)}
+          scope={currentSpace ? spaceScope(currentSpace) : {}}
+          onSaved={(saved) => {
+            const made = filterDialog.filter === null;
+            savedFilters.upsert(saved);
+            setFilterDialog(null);
+            // A new filter opens as the list; an edited one is already there.
+            if (made) pickList({ kind: "filter", id: saved.id, name: saved.name });
+          }}
+          onDeleted={(id) => {
+            // In one step with the removal, so the list is never read again for a filter that is gone.
+            if (rawList?.kind === "filter" && rawList.id === id) chooseList({ kind: "all" });
+            savedFilters.remove(id);
+            setFilterDialog(null);
+          }}
+          onClose={() => setFilterDialog(null)}
         />
       )}
       {rowDialog?.kind === "rename" && (

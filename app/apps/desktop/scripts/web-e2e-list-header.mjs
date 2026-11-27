@@ -128,7 +128,8 @@ async function expand(page, name) {
   const h = sec(page, name);
   if ((await h.getAttribute("aria-expanded")) !== "true") await h.click();
 }
-const row = (page, name) => page.locator(".web-sections .web-side-nav-row", { hasText: name });
+// By its exact name: "Policies" must not also match the saved filter "HR policies to review".
+const row = (page, name) => page.locator(".web-sections .web-side-nav-row").filter({ has: page.locator(".web-sec-label", { hasText: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`) }) });
 const col = (page) => page.locator(".web-list-col");
 const titles = (page) => col(page).locator(".web-list-item .web-list-name").allInnerTexts();
 const groupNames = async (page) => (await col(page).locator(".web-list-group-name").allTextContents()).map((t) => t.trim());

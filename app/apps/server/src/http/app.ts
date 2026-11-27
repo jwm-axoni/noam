@@ -48,6 +48,7 @@ import { createEgressRoutes } from "./routes/egress.js";
 import { createSourceRoutes, type SourceRouteDeps } from "./routes/sources.js";
 import { createAskRoutes } from "./routes/ask.js";
 import { createHelperPrefsRoutes } from "./routes/helper-prefs.js";
+import { createFilterRoutes } from "./routes/filters.js";
 import { createReadRoutes } from "./routes/reads.js";
 import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
 import type { AskLimits } from "../ask/service.js";
@@ -318,6 +319,7 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createReadRoutes({ docWriter: deps.docWriter }));
   // Your helper: the caller's own Ask mascot and style (GET/PUT /api/me/helper).
   app.route("/api", createHelperPrefsRoutes());
+  app.route("/api", createFilterRoutes());
   // One frontmatter property per call: the web board/table write (a minimal span edit).
   app.route("/api", createNotePropertyRoutes({ docWriter: deps.docWriter }));
   app.route("/api", createNoteIconRoutes({ docWriter: deps.docWriter }));

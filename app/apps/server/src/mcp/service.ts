@@ -1,4 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { hiddenNotesAmong } from "../registry/note-kinds.js";
+import { applyFilterRules } from "../filters/apply.js";
+import { readFilter, type SavedFilter } from "../filters/store.js";
 import {
   BlockEditError,
   blockEmbeds,
@@ -728,8 +731,15 @@ export async function listNotes(
   ctx: McpContext,
   vaultId: string,
   folderId?: string | null,
+  filterId?: string | null,
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
+  // A saved filter is its person's: a service identity or the Ask has none.
+  let filter: SavedFilter | null = null;
+  if (filterId) {
+    if (ctx.auth.kind !== "service" && ctx.auth.channel !== "ask") filter = await readFilter(vaultId, ctx.auth.userId, filterId);
+    if (!filter) throw new McpToolError(`Unknown filter: ${filterId}`, { code: "not_found" });
+  }
   const params: unknown[] = [vaultId];
   let where = "vault_id = $1 AND deleted_at IS NULL";
   if (folderId !== undefined && folderId !== null) {
@@ -780,7 +790,20 @@ export async function listNotes(
     new Set(out.map((n) => n.docId)),
     "list_notes",
   );
-  const listed = out.filter((n) => allowed.has(n.docId));
+  let listed = out.filter((n) => allowed.has(n.docId));
+  if (filter && listed.length > 0) {
+    // The filter only ever narrows what this credential already lists, and it
+    // reads each page as the web's list does (so no index pages either).
+    const hidden = await hiddenNotesAmong(listed.map((n) => n.docId), vaultId);
+    const keep = new Set(
+      await applyFilterRules(
+        { vaultId, orgId: ctx.auth.organizationId, userId: ctx.auth.userId },
+        listed.map((n) => n.docId).filter((id) => !hidden.has(id)),
+        filter.rules,
+      ),
+    );
+    listed = listed.filter((n) => keep.has(n.docId));
+  }
   // Managed titles and paths went out: that taints a service token's run
   // (`mcpRecordListed`; listings taint service tokens only).
   await mcpRecordListed(ctx.auth, listed.map((n) => n.docId), "list_notes");

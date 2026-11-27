@@ -46,11 +46,12 @@ export function visibleSections(prefs: SidebarPrefs | null, enabledFeatures: rea
 // ---- Collapsed state (device-local) ------------------------------------------
 
 /** Types starts open (it is the list of places); every other group starts folded. A click remembers. */
-export function isCollapsed(stored: Record<string, boolean>, section: DrawnSection | "starred"): boolean {
-  return stored[section] ?? section !== "types";
+export function isCollapsed(stored: Record<string, boolean>, section: DrawnSection | "starred" | "filters"): boolean {
+  // Filters are places too (the person's own lists), so they start open like Types.
+  return stored[section] ?? (section !== "types" && section !== "filters");
 }
 
-export function toggleCollapsed(stored: Record<string, boolean>, section: DrawnSection | "starred"): Record<string, boolean> {
+export function toggleCollapsed(stored: Record<string, boolean>, section: DrawnSection | "starred" | "filters"): Record<string, boolean> {
   return { ...stored, [section]: !isCollapsed(stored, section) };
 }
 
@@ -148,11 +149,14 @@ export type ListSelection =
   | { kind: "team"; groupId: string; name: string }
   | { kind: "mine"; folderId: string }
   /** The knowledge base of the space you are in, by section. Its rows come from the knowledge base itself. */
-  | { kind: "kb" };
+  | { kind: "kb" }
+  /** One of the person's saved filters (filtersModel.ts): the pages that meet its rules. */
+  | { kind: "filter"; id: string; name: string };
 
 export function listKey(s: ListSelection): string {
   if (s.kind === "mine") return "mine";
   if (s.kind === "kb") return "kb";
+  if (s.kind === "filter") return `filter:${s.id}`;
   return s.kind === "all" ? "all" : s.kind === "type" ? `type:${s.value}` : `team:${s.groupId}`;
 }
 
@@ -163,11 +167,13 @@ export function sameList(a: ListSelection | null, b: ListSelection | null): bool
 export function listTitle(s: ListSelection): string {
   if (s.kind === "mine") return "My notes";
   if (s.kind === "kb") return "Knowledge base";
+  if (s.kind === "filter") return s.name;
   return s.kind === "all" ? "All notes" : s.kind === "type" ? typeLabel(s.value) : s.name;
 }
 
-export function listQuery(s: ListSelection): { type?: string; teamGroupId?: string; folderId?: string } {
+export function listQuery(s: ListSelection): { type?: string; teamGroupId?: string; folderId?: string; filterId?: string } {
   if (s.kind === "mine") return { folderId: s.folderId };
+  if (s.kind === "filter") return { filterId: s.id };
   return s.kind === "type" ? { type: s.value } : s.kind === "team" ? { teamGroupId: s.groupId } : {};
 }
 
@@ -179,6 +185,9 @@ export function parseSelection(raw: unknown): ListSelection | null {
   if (r.kind === "kb") return { kind: "kb" };
   if (r.kind === "mine" && typeof r.folderId === "string" && r.folderId) return { kind: "mine", folderId: r.folderId };
   if (r.kind === "type" && typeof r.value === "string" && r.value) return { kind: "type", value: r.value };
+  if (r.kind === "filter" && typeof r.id === "string" && r.id && typeof r.name === "string") {
+    return { kind: "filter", id: r.id, name: r.name };
+  }
   if (r.kind === "team" && typeof r.groupId === "string" && typeof r.name === "string") {
     return { kind: "team", groupId: r.groupId, name: r.name };
   }
