@@ -168,7 +168,9 @@ try {
     const s = getComputedStyle(el);
     return { radius: parseFloat(s.borderTopLeftRadius), bg: s.backgroundColor };
   });
-  check("counts are pills", pill.radius >= 8 && pill.bg !== "rgba(0, 0, 0, 0)", JSON.stringify(pill));
+  check("Inbox's number is a pill", pill.radius >= 8 && pill.bg !== "rgba(0, 0, 0, 0)", JSON.stringify(pill));
+  const numbered = await page.locator(".web-sections .web-side-nav-row").evaluateAll((els) => els.filter((el) => el.querySelector(".web-sec-count")).map((el) => el.querySelector(".web-sec-label")?.textContent));
+  check("…and no other row carries a number", numbered.every((n) => n === "Inbox"), numbered.join(" | "));
 
   await openMenu(page);
   const menu = page.locator(".web-space-menu");
@@ -204,14 +206,17 @@ try {
   const rows = await page.locator(".web-sec-top > .web-side-nav-row .web-sec-label").allInnerTexts();
   check(
     "the scoped sidebar keeps Inbox, Knowledge base and All notes",
-    JSON.stringify(rows.filter((r) => r !== "Inbox")) === JSON.stringify(["Knowledge base", "All notes"]),
+    JSON.stringify(rows.filter((r) => r !== "Inbox" && r !== "Home")) === JSON.stringify(["Knowledge base", "All notes"]),
     rows.join(" | "),
   );
   const scopedHeads = await page.locator(".web-sections .web-sec-head").allInnerTexts();
   check("…and only Types as a group", scopedHeads.every((h) => /^types$/i.test(h.trim())), scopedHeads.join(" | "));
   check("no Settings row in the sidebar", (await page.locator(".web-sidebar").getByText("Settings", { exact: true }).count()) === 0);
-  const allCount = await page.locator(".web-sections .web-side-nav-row.is-active .web-sec-count").innerText();
-  check("All notes counts HR and is the active, filled pill", Number(allCount) === hrPages, allCount);
+  // The sidebar row carries no total: the list's own header counts the space's pages.
+  await page.locator(".web-list-col .web-list-count").waitFor({ timeout: 15000 });
+  await page.waitForFunction(() => /\d/.test(document.querySelector(".web-list-col .web-list-count")?.getAttribute("title") ?? ""), null, { timeout: 15000 });
+  const allCount = (await page.locator(".web-list-col .web-list-count").getAttribute("title")) ?? "";
+  check("All notes is the open row, and its list counts HR's pages", (await page.locator(".web-sections .web-side-nav-row.is-active", { hasText: "All notes" }).count()) === 1 && Number((allCount.match(/[\d,]+/) ?? [""])[0].replace(/,/g, "")) === hrPages, allCount);
   check("no folder tree in the sidebar", (await page.locator(".web-sidebar .web-tree").count()) === 0);
   const typeLabels = await page.locator("#web-sec-types .web-sec-label").allInnerTexts();
   check("Types are HR's types", typeLabels.length > 0, typeLabels.join(" | "));
@@ -283,8 +288,8 @@ try {
     return { row: row && getComputedStyle(row).backgroundColor, pill: pill && getComputedStyle(pill).backgroundColor, accent };
   });
   check(
-    "the active row is tinted and its pill filled with the accent",
-    !!tones.row && tones.row !== "rgba(0, 0, 0, 0)" && tones.pill === tones.accent,
+    "the active row is tinted and carries no number",
+    !!tones.row && tones.row !== "rgba(0, 0, 0, 0)" && tones.pill == null,
     JSON.stringify(tones),
   );
   await page.screenshot({ path: join(SHOTS, "spaces-company-active.png"), clip: { x: 0, y: 0, width: 300, height: 860 } });

@@ -446,7 +446,9 @@ row). Types is the only list of places and starts open; every other group starts
 remembered per device (`noam.web.sidebar.collapsed`). There is NO folder tree, Folders band, Views or
 Archive row on the web: folders stay as plumbing (paths, grants, Move to…, the knowledge base's sections).
 **Knowledge base** is ONE row, never a tree: it opens the front page of the knowledge base of the space
-you are in (see Knowledge base front page below), its pill the page count; My notes has no such row.
+you are in (see Knowledge base front page below); My notes has no such row. **Rows carry no totals** (the
+owner's call, 2026-11-27, undoing the count pill on every row): a list's count is in its own header once it
+is open, and Inbox alone keeps a number, because it says what is waiting on you.
 The section order is the drawing's (`sidebarModel.ts DRAWN_SECTIONS`); a saved `order` is no longer
 followed (nothing on the web reorders sections), a saved `hidden` still is. Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
 Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403
@@ -466,8 +468,7 @@ each team the person is IN whose `/teams` row names folders in this vault (`memb
 teams only), and My notes. The pick is remembered per vault (`noam.web.space.<vaultId>`); a team or My
 notes scopes the sidebar to Home, Inbox, Knowledge base (a team's own; none in My notes), All notes and
 Types (`notes-list` and `/types` take `teamGroupId`/`folderId`, the inbox feed is filtered to the space's
-paths) and New note lands in its first folder; teams are spaces, never a sidebar section. Every row's count is a
-pill. Every decision is in the pure `spacesModel.ts`. Browser proof: `scripts/web-e2e-spaces.mjs` (demo
+paths) and New note lands in its first folder; teams are spaces, never a sidebar section. Every decision is in the pure `spacesModel.ts`. Browser proof: `scripts/web-e2e-spaces.mjs` (demo
 seed). **Team spaces from the directory** (picked option A, mockups + parity list in
 `docs/design/team-spaces/`): the switcher's teams come from `GET /api/orgs/:orgId/team-spaces` (the team tree;
 the flat `/teams` list only if that read fails): own teams as cards ("All your teams · N people" for a lead
@@ -739,11 +740,11 @@ below 700 px (the sidebar is a sheet there, and a saved choice is ignored) and n
 page (its sidebar is that Automation's requests). The bar is the sidebar's OWN rows drawn narrow by the
 stylesheet (`.is-rail` on `.web-workspace` and the `<aside>`): the space monogram (same menu, which opens past
 the bar, so the aside is `overflow: visible` there), Search, New note, Home, Inbox (its count kept as a badge),
-Knowledge base, All notes and My notes, the settings rows on a settings page, the avatar. Names and counts
-stay in the DOM for screen readers (clipped, never `display: none`) and show on hover or keyboard focus
+Knowledge base, All notes and My notes, the settings rows on a settings page, the avatar. Names stay in the
+DOM for screen readers (clipped, never `display: none`) and show on hover or keyboard focus
 (`SidebarRail.tsx useRailTips`: any element with `data-rail-tip`, or `data-tip` in the open sidebar too; one
 portalled tip placed by the pure `railTipPosition`). Every group below the top rows sits in ONE icon's menu
-(`RailMenu`, "Types and more", portalled, just past the bar's edge): Types with icon, colour and count, Starred,
+(`RailMenu`, "Types and more", portalled, just past the bar's edge): Types with icon and colour, Starred,
 then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
 agent tool: it is a per-device display choice. Every decision is in the pure `sidebarRail.ts`. Browser proof:
 `scripts/web-e2e-sidebar-rail.mjs` (demo seed). The shared layout check skips 1 px boxes (text kept for

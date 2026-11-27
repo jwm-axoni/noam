@@ -1569,7 +1569,6 @@ function WebWorkspace({
                   ? {
                       href: kbHref(vaultKey(vault)),
                       active: showKb || (showList && list?.kind === "kb") || (!!pageKbFolder && pageKbFolder === spaceKb?.folderId),
-                      count: spaceKb && kbTree && kbTree.knowledgeBase.folderId === spaceKb.folderId ? kbTree.pages.length : null,
                       onOpen: openKb,
                     }
                   : null
@@ -1579,7 +1578,6 @@ function WebWorkspace({
                 scoped ? null : { rows: starredRows(sidebarPrefs, notes), activeDocId: note?.docId ?? null, onOpen: openNote }
               }
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
-              noteCount={scoped && currentSpace?.count != null ? currentSpace.count : shownNotes.length}
               reviewCount={spaceReviewCount}
               inboxHref={reviewHref(vaultKey(vault))}
               inboxActive={showReview}
@@ -1593,7 +1591,7 @@ function WebWorkspace({
               onList={pickList}
               myNotes={
                 myNotesOn && !scoped
-                  ? { count: myNotesCount, active: showList && list?.kind === "mine", onOpen: () => void openMyNotes() }
+                  ? { active: showList && list?.kind === "mine", onOpen: () => void openMyNotes() }
                   : null
               }
             />

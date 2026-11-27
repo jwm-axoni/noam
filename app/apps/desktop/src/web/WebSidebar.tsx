@@ -11,7 +11,6 @@ import { sectionsFor, type Space } from "./spacesModel";
 import {
   agentRows,
   COLLAPSIBLE,
-  countLabel,
   factoryRows,
   isCollapsed,
   sameList,
@@ -30,6 +29,9 @@ import {
 // the groups that start folded. No folder tree and no knowledge base tree: the
 // middle column (NoteListColumn.tsx) lists pages. Each group reads its own
 // server list; one that fails or that this server does not offer is left out.
+// Rows carry NO totals (the owner's call, 2026-11-27: numbers on every row read
+// as clutter): a list's count is in its own header once it is open. Inbox alone
+// keeps its number, because it says what is waiting, not how big something is.
 
 type Maybe<T> = T | null; // null: not loaded, or not offered by this server
 
@@ -258,7 +260,6 @@ function Row({
 export function SidebarSections({
   data,
   enabledFeatures,
-  noteCount,
   reviewCount,
   inboxHref,
   inboxActive,
@@ -283,14 +284,14 @@ export function SidebarSections({
   top?: ReactNode;
   /**
    * The Knowledge base row, right after Inbox: ONE row that opens the knowledge base of the space
-   * you are in (never a tree). `count` is its pages as this person reads them; null = not known yet.
+   * you are in (never a tree).
    */
-  knowledgeBase?: { href: string; active: boolean; count: number | null; onOpen: () => void } | null;
+  knowledgeBase?: { href: string; active: boolean; onOpen: () => void } | null;
   /** The picked space (B1 + A2): a team or My notes keeps only what it can scope. */
   space?: Space | null;
   data: SidebarData;
   enabledFeatures: readonly string[] | null;
-  noteCount: number;
+  /** Pages waiting on this person: the one number the sidebar shows (a to-do, not a size). */
   reviewCount: number | null;
   inboxHref: string;
   inboxActive: boolean;
@@ -298,7 +299,7 @@ export function SidebarSections({
   list: ListSelection | null;
   onList: (s: ListSelection) => void;
   /** The person's private folder row, drawn under All notes; null when the feature is off. */
-  myNotes?: { count: number | null; active: boolean; onOpen: () => void } | null;
+  myNotes?: { active: boolean; onOpen: () => void } | null;
   /** Opens a factory's review page; without it factory rows are static. */
   onFactory?: (factoryId: string) => void;
   activeFactoryId?: string | null;
@@ -377,7 +378,6 @@ export function SidebarSections({
             key={t.value}
             icon={<PageIcon className="web-sec-icon" icon={t.icon} />}
             label={t.label}
-            count={countLabel(t.count)}
             active={sameList(list, { kind: "type", value: t.value })}
             onClick={() => onList({ kind: "type", value: t.value })}
           />
@@ -395,7 +395,6 @@ export function SidebarSections({
           key: t.value,
           icon: <PageIcon className="web-sec-icon" icon={t.icon} />,
           label: t.label,
-          count: countLabel(t.count),
           active: sameList(list, { kind: "type", value: t.value }),
           onOpen: () => onList({ kind: "type", value: t.value }),
         }));
@@ -508,8 +507,6 @@ export function SidebarSections({
             href={knowledgeBase.href}
             icon={<BookOpenCheck aria-hidden="true" />}
             label="Knowledge base"
-            count={knowledgeBase.count ? countLabel(knowledgeBase.count) : null}
-            srCount=" pages"
             active={knowledgeBase.active}
             onClick={knowledgeBase.onOpen}
           />,
@@ -523,7 +520,6 @@ export function SidebarSections({
           <Row
             icon={<Files aria-hidden="true" />}
             label="All notes"
-            count={countLabel(noteCount)}
             active={sameList(list, { kind: "all" })}
             onClick={() => onList({ kind: "all" })}
           />
@@ -531,7 +527,6 @@ export function SidebarSections({
             <Row
               icon={<Lock aria-hidden="true" />}
               label="My notes"
-              count={myNotes.count ? countLabel(myNotes.count) : null}
               active={myNotes.active}
               onClick={myNotes.onOpen}
             />

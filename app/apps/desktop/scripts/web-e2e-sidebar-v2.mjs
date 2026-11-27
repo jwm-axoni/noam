@@ -190,7 +190,6 @@ try {
 
   // ── The sidebar ───────────────────────────────────────────────────────────
   await sideRow(page, "Knowledge base").waitFor({ timeout: 20000 });
-  await page.waitForFunction(() => /24/.test([...document.querySelectorAll(".web-sections .web-side-nav-row")].find((r) => /Knowledge base/.test(r.textContent))?.textContent ?? ""), null, { timeout: 20000 });
   await page.locator("#web-sec-types .web-side-nav-row").first().waitFor({ timeout: 20000 });
   const topRows = (await page.locator(".web-sec-top .web-side-nav-row").allInnerTexts()).map((t) => t.split("\n")[0].trim());
   check("the top band is Home, Inbox, Knowledge base, All notes, My notes", JSON.stringify(topRows) === JSON.stringify(["Home", "Inbox", "Knowledge base", "All notes", "My notes"]), topRows.join(" | "));
@@ -204,7 +203,8 @@ try {
   check("every type row draws an outline icon in a colour", typeCount >= 5 && (await page.locator("#web-sec-types .web-side-nav-row .web-page-icon[style*='--icon-light'] svg").count()) === typeCount, String(typeCount));
   check("every top row has an outline icon", (await page.locator(".web-sec-top .web-side-nav-row > svg, .web-sec-top .web-side-nav-row > span > svg").count()) >= 5);
   check("no emoji anywhere in the sidebar", !EMOJI.test(await page.locator(".web-sidebar").innerText()));
-  check("Knowledge base counts its pages", (await text(sideRow(page, "Knowledge base").locator(".web-sec-count"))).startsWith("24"));
+  const numbered = await page.locator(".web-sections .web-side-nav-row").evaluateAll((els) => els.filter((el) => el.querySelector(".web-sec-count")).map((el) => el.querySelector(".web-sec-label")?.textContent));
+  check("no row carries a total: only Inbox keeps its number", numbered.every((n) => n === "Inbox") && !/\d/.test(await text(sideRow(page, "Knowledge base"))), numbered.join(" | "));
 
   // ── The knowledge base front page ─────────────────────────────────────────
   await sideRow(page, "Knowledge base").click();

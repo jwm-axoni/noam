@@ -10,9 +10,9 @@
 //    - the open sidebar has a Collapse button beside the switcher, named on
 //      hover with its shortcut;
 //    - a click folds the sidebar to a 56 px bar: the space, Search, New note,
-//      Home, Inbox (count kept as a badge), Knowledge base, All notes and My
-//      notes as icons, each named (with its count) on hover and on keyboard
-//      focus, still named for a screen reader;
+//      Home, Inbox (its number kept as a badge), Knowledge base, All notes
+//      and My notes as icons, each named on hover and on keyboard focus,
+//      still named for a screen reader; no totals anywhere;
 //    - ONE more icon opens a menu with Types, Starred, Automations, Agents and
 //      Sources under their names; a type opens its list, a starred page opens,
 //      arrows walk the menu and Esc gives focus back;
@@ -190,7 +190,7 @@ try {
   const tips = await aside(page).locator(".web-sec-top .web-side-nav-row").evaluateAll((els) => els.map((el) => el.dataset.railTip));
   check(
     "the bar keeps Home, Inbox, Knowledge base, All notes and My notes",
-    tips.length === 5 && /^Home$/.test(tips[0]) && /^Inbox( · \d+)?$/.test(tips[1]) && /^Knowledge base · 24$/.test(tips[2]) && /^All notes · [\d,]+$/.test(tips[3]) && /^My notes/.test(tips[4]),
+    tips.length === 5 && /^Home$/.test(tips[0]) && /^Inbox( · \d+)?$/.test(tips[1]) && tips[2] === "Knowledge base" && tips[3] === "All notes" && tips[4] === "My notes",
     tips.join(" | "),
   );
   const rows = await aside(page).locator(".web-side-nav-row").evaluateAll((els) =>
@@ -204,7 +204,7 @@ try {
   check("every row is a centred 36 px tile with an 18 px icon and no name on screen", rows.length === 6 && rows.every((r) => r.w === 36 && r.h === 36 && r.icon === 18 && r.label <= 1 && r.centred), JSON.stringify(rows));
   check("no type has an icon of its own in the bar", (await aside(page).locator(".web-page-icon").count()) === 0 && (await aside(page).locator(".web-sec-head").count()) === 0);
   const names = await aside(page).locator(".web-sec-top .web-side-nav-row").evaluateAll((els) => els.map((el) => el.textContent.replace(/\s+/g, " ").trim()));
-  check("a screen reader still gets each row's name and count", /^Home$/.test(names[0]) && /^Inbox/.test(names[1]) && /^Knowledge base ?24/.test(names[2]), names.join(" | "));
+  check("a screen reader still gets each row's name", names[0] === "Home" && /^Inbox/.test(names[1]) && names[2] === "Knowledge base" && names[3] === "All notes", names.join(" | "));
   const badge = railRow(page, "Inbox").locator(".web-sec-count.is-rail-badge");
   if (/·/.test(tips[1])) {
     const b = await badge.evaluate((el) => {
@@ -221,7 +221,7 @@ try {
   // Names on hover and on keyboard focus.
   await railRow(page, "Knowledge base").hover();
   await tip(page).waitFor({ timeout: 5000 });
-  check("hovering an icon names it with its count", (await tip(page).innerText()) === "Knowledge base · 24");
+  check("hovering an icon names it", (await tip(page).innerText()) === "Knowledge base");
   const beside = await page.evaluate(() => {
     const t = document.querySelector(".web-rail-tip").getBoundingClientRect();
     const r = document.querySelector('aside .web-side-nav-row[data-rail-tip^="Knowledge base"]').getBoundingClientRect();
@@ -231,6 +231,12 @@ try {
   await page.screenshot({ path: join(SHOTS, "rail-1-bar-1280.png") });
   await page.mouse.move(700, 400);
   check("the name goes when the pointer leaves", (await tip(page).count()) === 0);
+  if (/·/.test(tips[1])) {
+    await railRow(page, "Inbox").hover();
+    await tip(page).waitFor({ timeout: 5000 });
+    check("Inbox is named with what is waiting", /^Inbox · \d+$/.test(await tip(page).innerText()));
+    await page.mouse.move(700, 400);
+  }
   await aside(page).locator(".web-side-search").hover();
   await tip(page).waitFor({ timeout: 5000 });
   const searchTip = await tip(page).innerText();
@@ -255,7 +261,7 @@ try {
   check("the menu lists Types, Starred, Automations, Agents and Sources", JSON.stringify(groups) === JSON.stringify(["types", "starred", "automations", "agents", "sources"]), groups.join(" | "));
   const flyTypes = (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-label").allInnerTexts()).map((t) => t.trim());
   check("…every type the open sidebar lists, in its order", JSON.stringify(flyTypes) === JSON.stringify(typeNames), flyTypes.join(" | "));
-  check("…each with its outline icon and its count", (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-item").evaluateAll((els) => els.every((el) => el.querySelector(".web-page-icon svg") && /^[\d,]+$/.test(el.querySelector(".web-sec-count")?.textContent ?? ""))))); 
+  check("…each with its outline icon, and no totals", (await fly(page).locator("[role='group'][aria-label='Types'] .web-menu-item").evaluateAll((els) => els.every((el) => el.querySelector(".web-page-icon svg")))) && (await fly(page).locator(".web-sec-count").count()) === 0);
   const current = fly(page).locator(".web-menu-item[aria-current='page']");
   check("…the open type marked and focused", (await current.count()) === 1 && (await current.locator(".web-menu-label").innerText()) === firstType && (await current.evaluate((el) => el === document.activeElement)), `${await current.count()} ${firstType} ${await page.evaluate(() => document.activeElement?.outerHTML.slice(0, 160))}`);
   check("…beside the bar and inside the window", (await insideWindow(page, fly(page))) && (await fly(page).evaluate((el) => el.getBoundingClientRect().left >= 56)));

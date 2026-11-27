@@ -74,8 +74,6 @@ export interface RailMenuRow {
   key: string;
   icon?: ReactNode;
   label: string;
-  /** The row's count, as the sidebar's pill ("41"). */
-  count?: string | null;
   /** A quiet word after the name ("2 to review", "5m ago"). */
   note?: string | null;
   active?: boolean;
@@ -204,7 +202,6 @@ export function RailMenu({
                       {r.icon}
                       <span className="web-menu-label">{r.label}</span>
                       {r.note && <span className="web-menu-hint">{r.note}</span>}
-                      {r.count != null && <span className={`web-sec-count${r.active ? " is-active" : ""}`}>{r.count}</span>}
                     </>
                   );
                   return r.onOpen ? (
