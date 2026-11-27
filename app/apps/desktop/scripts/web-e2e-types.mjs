@@ -309,11 +309,12 @@ try {
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ name: "Meeting", properties: [{ key: "date", kind: "date", required: true }, { key: "participants", kind: "people", required: true }] }),
   })).body;
-  check("the server counts two pages it files and one with only some", counts.filed === 2 && counts.partial === 1, JSON.stringify(counts));
+  // Only some: the showcase's page with just a date, and the Inbox's new call notes (a date too).
+  check("the server counts two pages it files and two with only some", counts.filed === 2 && counts.partial === 2, JSON.stringify(counts));
   const lines = await previewText(page);
   check(
     "the two dashed lines say what happens, with the server's counts",
-    lines === `Has both required properties → filed as Meeting | 2 pages || Has only some of them → not filed, stays as it is | 1 page`,
+    lines === `Has both required properties → filed as Meeting | 2 pages || Has only some of them → not filed; new ones wait in the Inbox | 2 pages`,
     lines,
   );
   const foot = (await dialog(page).locator(".web-filter-actions button").allInnerTexts()).map((t) => t.trim());
@@ -331,7 +332,7 @@ try {
     body: JSON.stringify({ name: "Meeting", properties: [{ key: "date", kind: "date", required: true }] }),
   })).body;
   const oneLine = await previewText(page, `Has the required property → filed as Meeting | ${pagesWord(loose.filed)}`);
-  check("with only the date required, the page with only a date would be filed too", loose.filed === 3 && /3 pages$/.test(oneLine), oneLine);
+  check("with only the date required, the pages with only a date would be filed too", loose.filed === 4 && /4 pages$/.test(oneLine), oneLine);
   await dialog(page).getByRole("button", { name: "date: required" }).click();
   const hint = await previewText(page);
   check("with nothing required, the window says pages are only filed by saying their type", /^Mark a property as required/.test(hint), hint);

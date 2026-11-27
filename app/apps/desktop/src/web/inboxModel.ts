@@ -1,0 +1,207 @@
+// The Inbox (picked option A, "one Inbox with To sort and To approve chips"):
+// pure decisions, no DOM, no fetch. Two reads feed it: the "To sort" list
+// (`GET /api/vaults/:vaultId/to-sort`, this person's new pages with no type)
+// and the Needs review feed (`GET /api/orgs/:orgId/needs-review`, pages waiting
+// on their approval or their check). This is how the two read as one list.
+
+import { noteLabel } from "../lib/notePath";
+import type { NeedsReviewItem, ToSortItem, ToSortList, TypeSuggestion } from "../lib/reviewTypes";
+import { relativeTime } from "./homeModel";
+import { itemLabel, reasonLines, ruleLine, statePill, itemTeam, type PillTone } from "./reviewModel";
+
+export type InboxTab = "all" | "sort" | "approve";
+
+export const INBOX_TABS: readonly { tab: InboxTab; label: string }[] = [
+  { tab: "all", label: "All" },
+  { tab: "sort", label: "To sort" },
+  { tab: "approve", label: "To approve" },
+];
+
+export type InboxRow = { kind: "sort"; key: string; item: ToSortItem } | { kind: "review"; key: string; item: NeedsReviewItem };
+
+export interface InboxCounts {
+  all: number;
+  sort: number;
+  approve: number;
+}
+
+/** The chip numbers. A page in both reads is counted once in All (it draws as one row). */
+export function inboxCounts(sort: Pick<ToSortList, "items" | "total"> | null, review: { items: readonly NeedsReviewItem[]; total: number } | null): InboxCounts {
+  const s = sort?.total ?? 0;
+  const a = review?.total ?? 0;
+  const inReview = new Set((review?.items ?? []).map((i) => i.docId));
+  const both = (sort?.items ?? []).filter((i) => inReview.has(i.docId)).length;
+  return { all: Math.max(0, s + a - both), sort: s, approve: a };
+}
+
+/** The number on the sidebar's Inbox row: null until the review feed is in (as before), then both lists. */
+export function inboxBadge(reviewTotal: number | null, sort: Pick<ToSortList, "items" | "total"> | null, review: readonly NeedsReviewItem[]): number | null {
+  if (reviewTotal === null) return null;
+  return inboxCounts(sort, { items: review, total: reviewTotal }).all;
+}
+
+/**
+ * Someone asked for this version to be approved. Told by the request, not the
+ * state: a page that went stale keeps that state while its request stands.
+ */
+export function isSent(item: NeedsReviewItem): boolean {
+  return item.state === "in_review" || !!item.request;
+}
+
+/** When a row happened, for "10m ago" and for the order of All. */
+export function rowTime(row: InboxRow): string | null {
+  if (row.kind === "sort") return row.item.createdAt;
+  return row.item.request?.at ?? row.item.since ?? row.item.lastEditedAt ?? null;
+}
+
+const ms = (iso: string | null) => {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isNaN(t) ? 0 : t;
+};
+
+/**
+ * The rows a chip shows. "To sort" keeps the server's order (newest first).
+ * "To approve" is what was sent for approval, then what is only due a check,
+ * each in the server's order. "All" is what is new, newest first
+ * (pages to sort and pages sent for approval), then the pages that are only
+ * due a check, in the server's order (overdue first). A page that waits on an
+ * approval is one row, the approval's: filing it can wait until it is published.
+ */
+export function inboxRows(sort: readonly ToSortItem[], review: readonly NeedsReviewItem[], tab: InboxTab): InboxRow[] {
+  const reviewRows: InboxRow[] = review.map((item) => ({ kind: "review", key: `r:${item.docId}`, item }));
+  const sortRows: InboxRow[] = sort.map((item) => ({ kind: "sort", key: `s:${item.docId}`, item }));
+  if (tab === "sort") return sortRows;
+  const sent = reviewRows.filter((r) => r.kind === "review" && isSent(r.item));
+  const checks = reviewRows.filter((r) => r.kind === "review" && !isSent(r.item));
+  if (tab === "approve") return [...sent, ...checks];
+  const inReview = new Set(review.map((i) => i.docId));
+  const fresh = [...sortRows.filter((r) => !inReview.has(r.item.docId)), ...sent]
+    .map((row, i) => ({ row, i, t: ms(rowTime(row)) }))
+    .sort((a, b) => b.t - a.t || a.i - b.i)
+    .map((x) => x.row);
+  return [...fresh, ...checks];
+}
+
+export function rowDocId(row: InboxRow): string {
+  return row.item.docId;
+}
+
+export function rowTitle(row: InboxRow): string {
+  return row.kind === "sort" ? noteLabel(row.item.relPath) : itemLabel(row.item);
+}
+
+export function rowWhen(row: InboxRow, now: number): string {
+  return relativeTime(rowTime(row), now);
+}
+
+/** A type as it reads on screen: its own name, capitalised ("doc" is "Doc"). Filing still writes the value pages use. */
+export function typeShown(type: string): string {
+  const t = type.trim();
+  return t === "" ? t : t[0].toUpperCase() + t.slice(1);
+}
+
+/** "a Meeting", "an Invoice": the article a type's name takes. */
+export function withArticle(type: string): { article: "a" | "an"; type: string } {
+  return { article: /^[aeiou]/i.test(type.trim()) ? "an" : "a", type };
+}
+
+/** What the strip under a "To sort" row says. */
+export function suggestionWords(s: TypeSuggestion | null): { lead: string; type: string } | null {
+  if (!s) return null;
+  const { article, type } = withArticle(typeShown(s.type));
+  return { lead: `Looks like ${article}`, type };
+}
+
+/** Why Noam suggests the type, for the strip's tooltip. */
+export function suggestionWhy(s: TypeSuggestion): string {
+  const type = typeShown(s.type);
+  if (s.why === "properties") return `It has some of the properties a ${type} page has.`;
+  if (s.why === "tag") return `One of its tags is the name of the ${type} type.`;
+  return `Its name mentions ${type}.`;
+}
+
+/** The types the Change menu offers: the suggested one first, then the rest in the server's order. */
+export function typeChoices(types: readonly string[], suggested: string | null): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const t of suggested ? [suggested, ...types] : types) {
+    const k = t.trim().toLowerCase();
+    if (k === "" || seen.has(k)) continue;
+    seen.add(k);
+    out.push(t);
+  }
+  return out;
+}
+
+/** What a "To approve" row's strip offers. */
+export type ReviewStrip =
+  | { kind: "waiting" }
+  | { kind: "in_review" }
+  | { kind: "check"; pill: { label: string; tone: PillTone } };
+
+export function reviewStrip(item: NeedsReviewItem, now: number): ReviewStrip {
+  if (isSent(item)) return item.canApprove ? { kind: "waiting" } : { kind: "in_review" };
+  return { kind: "check", pill: statePill(item, now) };
+}
+
+/** The line under a review row's title: who sent it and what they said, else why it is here. */
+export function reviewSummary(item: NeedsReviewItem, now: number): string {
+  if (isSent(item)) {
+    const who = item.request?.by?.trim() || "Someone";
+    const said = item.request?.message?.trim();
+    return said ? `${who} sent this for approval: “${said}”` : `${who} sent this for approval.`;
+  }
+  return reasonLines(item, now)
+    .map((r) => r.text)
+    .join(" ");
+}
+
+/** The quiet line under the summary: who asked, else the page's team and rule. */
+export function reviewByLine(item: NeedsReviewItem): string | null {
+  if (isSent(item)) return item.request?.by?.trim() || itemTeam(item);
+  return ruleLine(item) ?? itemTeam(item);
+}
+
+/** Take a page out of "To sort" locally (after it is filed or left), total included. */
+export function withoutSort(list: ToSortList, docId: string): ToSortList {
+  if (!list.items.some((i) => i.docId === docId)) return list;
+  return { ...list, items: list.items.filter((i) => i.docId !== docId), total: Math.max(0, list.total - 1) };
+}
+
+/** After filing under a type nobody had used yet, the menu offers it too. */
+export function withType(list: ToSortList, type: string): ToSortList {
+  const k = type.trim().toLowerCase();
+  return list.types.some((t) => t.trim().toLowerCase() === k) ? list : { ...list, types: [...list.types, type] };
+}
+
+type Refusal = { status?: unknown; body?: { code?: unknown } } | null;
+
+/** What a refused "File it" says. */
+export function fileErrorText(error: unknown): string {
+  const e = error as Refusal;
+  const code = e?.body?.code;
+  if (e?.status === 409 && code === "content_not_on_server") return "This page's text hasn't reached the server yet. Open it once, then file it.";
+  if (e?.status === 409) return "This page's properties are written in a way that can't be changed from here. Open it and set its type there.";
+  if (e?.status === 403) return "You can read this page but can't change it.";
+  if (e?.status === 404) return "This page is gone.";
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** What a refused "Approve and publish" says. */
+export function approveErrorText(error: unknown): string {
+  const e = error as Refusal;
+  const code = e?.body?.code;
+  if (e?.status === 409 && code === "revision_conflict") return "This page changed just now. Open it to read the newest version, then approve it there.";
+  if (e?.status === 409 && code === "content_not_on_server") return "This page's text hasn't reached the server yet. Open it once, then approve it.";
+  if (e?.status === 403) return "You can't approve this page.";
+  if (e?.status === 404) return "This page is gone.";
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** What the column says when a chip has nothing. */
+export function emptyText(tab: InboxTab, counts: InboxCounts): string {
+  if (counts.all === 0) return "You're all caught up.";
+  if (tab === "sort") return "Nothing to sort.";
+  if (tab === "approve") return "Nothing waiting on you.";
+  return "You're all caught up.";
+}

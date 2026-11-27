@@ -209,7 +209,7 @@ function Row({
   count?: string | null;
   /** The slim bar keeps this row's count as a small badge on its icon (Inbox). */
   railBadge?: boolean;
-  /** Read after the count by a screen reader, e.g. " to review". */
+  /** Read after the count by a screen reader, e.g. " waiting". */
   srCount?: string;
   active?: boolean;
   onClick: () => void;
@@ -579,7 +579,7 @@ export function SidebarSections({
           icon={<Inbox aria-hidden="true" />}
           label="Inbox"
           count={reviewCount ? String(reviewCount) : null}
-          srCount=" to review"
+          srCount=" waiting"
           railBadge
           active={inboxActive}
           onClick={onInbox}

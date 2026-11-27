@@ -174,7 +174,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
          FROM note_freshness f
          JOIN notes n ON n.id = f.doc_id AND n.deleted_at IS NULL
          JOIN governance_policies p ON p.org_id = f.org_id
-         LEFT JOIN note_lifecycle lc ON lc.doc_id = f.doc_id AND lc.state = 'in_review' AND f.state = 'in_review'
+         LEFT JOIN note_lifecycle lc ON lc.doc_id = f.doc_id AND lc.state = 'in_review'
          LEFT JOIN "user" ru ON ru.id = lc.set_by
         WHERE f.org_id = $1
           AND f.doc_id = ANY($2::text[])
@@ -249,10 +249,9 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         ruleSource: r.rule_source,
         mode: r.mode,
         canApprove: r.can_approve,
-        request:
-          r.state === "in_review" && r.requested_at
-            ? { by: r.requested_by, at: iso(r.requested_at), message: r.request_message }
-            : null,
+        // A page that has gone stale keeps that state while a request stands (stale outranks it), so
+        // the request is told by itself: it is what "waiting on your approval" means.
+        request: r.requested_at ? { by: r.requested_by, at: iso(r.requested_at), message: r.request_message } : null,
       })),
       counts,
       truncated: rows.length > FEED_LIMIT,

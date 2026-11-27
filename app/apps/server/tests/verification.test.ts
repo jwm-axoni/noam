@@ -415,6 +415,12 @@ describe("verification rules", () => {
     const v = await fresh(doc);
     expect(v.state).toBe("stale");
     expect(v.reasons).toContain("in_review");
+    // Stale outranks in review, so the feed says a request stands by the request itself.
+    const feed = await req(f.author, "GET", `/orgs/${f.org}/needs-review`);
+    const row = feed.body.items.find((i: { docId: string }) => i.docId === doc);
+    expect(row).toMatchObject({ state: "stale", canApprove: false });
+    expect(row.request).toMatchObject({ message: null });
+    expect(typeof row.request.by).toBe("string");
     const token = (await createMcpToken({ userId: f.owner.userId, organizationId: f.org }, "t")).token;
     const search = await call(token, "search_notes", { vaultId: f.vault, query: "pricing" });
     expect(JSON.stringify(search.data)).not.toContain(doc);

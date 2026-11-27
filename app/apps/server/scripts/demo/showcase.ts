@@ -1119,6 +1119,61 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     ], who, agentIdByName);
   }
 
+  // --- the Inbox (picked option A) ------------------------------------------------
+  // "To sort": new pages with no type, one the owner wrote and two their agents
+  // dropped in over MCP. The first has a date, so it looks like a Meeting; the
+  // agents' pages carry a tag that names a type. (The owner's My notes pages
+  // above have no type either and wait there with no suggestion.)
+  const inboxPages: Array<{ path: string; minutesAgo: number; agent?: string; head: string; body: string }> = [
+    {
+      path: "Sales/Call notes - Northwind renewal.md",
+      minutesAgo: 10,
+      head: `---\ndate: ${daysAgoDate(0)}\n---\n`,
+      body: "Rollout timeline and who signs off on budget. Next call Dec 3.\n",
+    },
+    {
+      path: "Sales/Competitor teardown - Vantor.md",
+      minutesAgo: 62,
+      agent: "Sales researcher",
+      head: "---\ntags: [doc, competitors]\n---\n",
+      body: "Pricing page, packaging and the three objections reps hear most.\n",
+    },
+    {
+      path: "Engineering/Weekly digest W48.md",
+      minutesAgo: 190,
+      agent: "Docs steward",
+      head: "---\ntags: [doc]\n---\n",
+      body: "What changed in projects and decisions this week, one line each.\n",
+    },
+  ];
+  for (const p of inboxPages) {
+    const docId = randomUUID();
+    const at = new Date(now - p.minutesAgo * 60_000);
+    await pool.query(
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by, created_participant, created_at,
+                          last_edited_at, last_edited_by)
+       VALUES ($1, $2, $3, $4, $5, $1, $6, $7, $8, $8, $6)`,
+      [docId, vaultId, await ensureFolder(p.path.slice(0, p.path.lastIndexOf("/"))), titleOf(p.path), p.path, ownerId, p.agent ? (agentIdByName.get(p.agent) ?? null) : null, at],
+    );
+    await writeBody(docId, p.head + p.body);
+    docIdByPath.set(p.path, docId);
+  }
+  // "To approve": two policies a teammate sent for approval, waiting on the owner.
+  for (const r of [
+    { path: "HR/Policies/Expense reimbursement.md", by: 2, hoursAgo: 2, message: "New meal limit and the home-office line." },
+    { path: "Legal/Acceptable use of AI tools.md", by: 1, hoursAgo: 5, message: "New section on customer data in prompts." },
+  ]) {
+    const docId = docIdByPath.get(r.path);
+    const live = liveByPath.get(r.path);
+    if (!docId || live === undefined) continue;
+    await pool.query(
+      `INSERT INTO note_lifecycle (doc_id, org_id, state, revision, message, set_by, set_at)
+       VALUES ($1, $2, 'in_review', $3, $4, $5, $6)
+       ON CONFLICT (doc_id) DO NOTHING`,
+      [docId, orgId, createHash("sha256").update(live, "utf8").digest("hex"), r.message, who(r.by), new Date(now - r.hoursAgo * 3_600_000)],
+    );
+  }
+
   // The owner's starred notes (sidebar pins). The order saved is the one the
   // sidebar draws, so starring did not reshuffle it.
   const starred = ["HR/Policies/Remote work.md", "Sales/Playbook/Q1 pricing guide.md", "IT/Get a laptop.md"]

@@ -159,6 +159,13 @@ async function main() {
     }
     notes.push({ docId, title: n.name, state: n.state });
   }
+  // These pages are here to be checked, not filed: the owner has left each one
+  // without a type, which keeps them out of the Inbox's "To sort" (and leaves
+  // their ages alone for the runs that sweep this seed).
+  await pool.query(
+    "INSERT INTO inbox_dismissals (user_id, doc_id) SELECT $1, id FROM notes WHERE vault_id = $2 ON CONFLICT DO NOTHING",
+    [owner.userId, vaultId],
+  );
 
   console.log(JSON.stringify({ email: EMAIL, password: PASSWORD, orgId: org.id, orgSlug: "sample-org", vaultId, notes }));
 }

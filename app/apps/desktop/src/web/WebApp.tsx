@@ -68,7 +68,9 @@ import {
   type WebTreeNode,
 } from "./tree";
 import { WebSignIn } from "./WebSignIn";
-import { INBOX_ICON, ReviewPage, useNeedsReview } from "./ReviewPage";
+import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
+import { InboxColumn, useToSort } from "./Inbox";
+import { inboxBadge } from "./inboxModel";
 import { HomePage } from "./HomePage";
 import { HomeSubPageView, homeSubPageLabel } from "./HomeSections";
 import { TeamHome, useTeamHome } from "./TeamHome";
@@ -514,9 +516,16 @@ function WebWorkspace({
       /* private window: the choice lasts this visit */
     }
   };
-  // Review and settings have their own list; everywhere else the column sits beside the page.
+  // The Inbox is a list too (picked option A): it takes the middle column on its own URL, and stays
+  // beside a page opened from it until a list is chosen or another kind of page opens.
+  const [inboxKept, setInboxKept] = useState(false);
+  useEffect(() => {
+    if (isPage && !showReview) setInboxKept(false);
+  }, [isPage, showReview]);
+  const showInbox = showReview || (inboxKept && !isPage);
+  // Settings have their own list; everywhere else the column sits beside the page.
   // The knowledge base front page is a full page too: its list opens with the first page picked from it.
-  const showList = rawList !== null && !showSettings && !showReview && !showKb && !showFactory && !showSpaceSettings;
+  const showList = rawList !== null && !showSettings && !showInbox && !showKb && !showFactory && !showSpaceSettings;
   const identity = useMemo<ParticipantIdentity | null>(() => {
     if (!registry || registry.orgId !== orgId || !registry.self || !presenceV1Enabled()) return null;
     const self = registry.participants.find((p) => p.id === registry.self);
@@ -587,6 +596,18 @@ function WebWorkspace({
   // Which pages count as a type follows its setup, so the counts are read again after a save or a delete.
   const typesKey = (pageTypes.types ?? []).map((t) => `${t.key}:${t.updatedAt ?? ""}:${t.properties.length}`).join("|");
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null, `${typesKey}#${seedTick}`);
+  // The Inbox's "To sort": this person's new pages with no type, read again when the pages or the types change.
+  const treeKey = useMemo(() => (open ? flattenNotes(open.tree).length : 0), [open]);
+  const toSort = useToSort(
+    api,
+    open && open.vault.id === openVaultId ? openVaultId : null,
+    currentSpace ? spaceScope(currentSpace) : null,
+    `${treeKey}#${typesKey}#${seedTick}`,
+  );
+  const reloadToSort = toSort.reload;
+  useEffect(() => {
+    if (showReview) reloadToSort();
+  }, [showReview, reloadToSort]);
   // A type whose setup was just deleted: the next read of the counts decides where its open list goes.
   // No page left (pages only filed by their properties stopped counting): All notes. Pages still say it
   // in another case (`meeting` under a "Meeting" that is gone): the list as those pages spell it.
@@ -663,7 +684,11 @@ function WebWorkspace({
   }, [openVaultId, userId, savedFilters.filters, rawList, openFilter]);
   const reviewFeed =
     currentSpace && open && review.feed.status === "ready" ? scopeFeed(review.feed, currentSpace, open.vault.id) : review.feed;
-  const spaceReviewCount = reviewFeed.status === "ready" ? reviewFeed.counts.total : null;
+  const spaceReviewCount = inboxBadge(
+    reviewFeed.status === "ready" ? reviewFeed.counts.total : null,
+    toSort.list.status === "ready" ? toSort.list : null,
+    reviewFeed.status === "ready" ? reviewFeed.items : [],
+  );
   const [starBusy, setStarBusy] = useState(false);
   const { state: sharingState, reload: reloadSharing } = useNoteSharing(api, note?.docId ?? null);
   const [shareOpen, setShareOpen] = useState(false);
@@ -1185,6 +1210,7 @@ function WebWorkspace({
   // Picking a list: review and settings have no list column, so go where the chosen list shows.
   const pickList = (next: ListSelection | null) => {
     setSheetOpen(false);
+    if (next) setInboxKept(false);
     chooseList(next);
     if (next && (showReview || showKb || showSettings || showSpaceSettings)) {
       keepListUp.current = true;
@@ -1545,7 +1571,7 @@ function WebWorkspace({
   return (
     <div className="app-shell web-shell">
       <div
-        className={`app web-workspace${showList ? " has-list" : ""}${showList && listUp ? " list-up" : ""}${rail ? " is-rail" : ""}`}
+        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${(showList && listUp) || showReview ? " list-up" : ""}${rail ? " is-rail" : ""}`}
       >
         <aside
           className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}${rail ? " is-rail" : ""}`}
@@ -1708,7 +1734,7 @@ function WebWorkspace({
               enabledFeatures={myRole && myRole.orgId === orgId ? myRole.enabled : null}
               reviewCount={spaceReviewCount}
               inboxHref={reviewHref(vaultKey(vault))}
-              inboxActive={showReview}
+              inboxActive={showInbox}
               onInbox={() => {
                 setSheetOpen(false);
                 setListUp(false);
@@ -1755,6 +1781,34 @@ function WebWorkspace({
           {railTips.tip}
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
+        {showInbox && (
+          <InboxColumn
+            api={api}
+            sort={toSort.list}
+            hideSorted={toSort.hide}
+            reloadSort={toSort.reload}
+            feed={reviewFeed}
+            reloadFeed={review.reload}
+            removeFromFeed={review.remove}
+            spaceName={currentSpace && currentSpace.kind !== "company" ? currentSpace.name : null}
+            selectedDocId={showReview ? null : (note?.docId ?? null)}
+            onOpen={(item) => {
+              // The Inbox stays beside the page it opened.
+              const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
+              setSheetOpen(false);
+              setInboxKept(true);
+              navigate(noteHref(vaultKey(v), item.docId));
+            }}
+            onOpenSidebar={() => setSheetOpen(true)}
+            onClose={showReview ? null : () => setInboxKept(false)}
+            // A filed page shows under its type: the sidebar's Types and every list are read again.
+            // (A moment later, once the server has indexed the new type, like a seeded page.)
+            onFiled={() => window.setTimeout(() => setSeedTick((n) => n + 1), 3500)}
+            onApproved={(docId) => {
+              if (note?.docId === docId) reloadKb();
+            }}
+          />
+        )}
         {showList && list && (
           <NoteListColumn
             api={api}
@@ -1828,7 +1882,7 @@ function WebWorkspace({
             }
             page={
               showReview
-                ? { label: "Needs review", icon: INBOX_ICON }
+                ? { label: "Inbox", icon: INBOX_ICON }
                 : showKb
                   ? {
                       label: "Knowledge base",
@@ -2009,16 +2063,10 @@ function WebWorkspace({
                 </div>
               )
             ) : showReview ? (
-              <ReviewPage
-                api={api}
-                feed={reviewFeed}
-                reload={review.reload}
-                remove={review.remove}
-                onOpenNote={(item) => {
-                  const v = (vaults ?? []).find((x) => x.id === item.vaultId) ?? vault;
-                  navigate(noteHref(vaultKey(v), item.docId));
-                }}
-              />
+              <div className="web-inbox-main">
+                {INBOX_ICON}
+                <p>Pick a page on the left to read it here.</p>
+              </div>
             ) : showKb ? (
               <KnowledgeBaseHome
                 state={kbHomeState}

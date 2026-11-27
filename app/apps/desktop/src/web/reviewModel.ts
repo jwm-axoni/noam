@@ -1,5 +1,5 @@
-// The Needs review inbox (picked option B, list + preview): pure decisions,
-// no DOM, no fetch. The list and its counts come from
+// The review half of the Inbox (pages waiting on this person's approval or
+// check): pure decisions, no DOM, no fetch. The list and its counts come from
 // `GET /api/orgs/:orgId/needs-review`; this is how they read on screen.
 
 import { noteLabel } from "../lib/notePath";
@@ -8,30 +8,6 @@ import type { NeedsReviewCounts, NeedsReviewItem } from "../lib/reviewTypes";
 /** What a page is called on screen: its filename stem, as everywhere in the UI. */
 export function itemLabel(item: NeedsReviewItem): string {
   return item.relPath ? noteLabel(item.relPath) : item.title;
-}
-
-export type ReviewFilter = "all" | "in_review" | "overdue" | "stale" | "unapproved" | "due";
-
-export const REVIEW_CHIPS: readonly { filter: ReviewFilter; label: string }[] = [
-  { filter: "all", label: "All" },
-  { filter: "in_review", label: "In review" },
-  { filter: "overdue", label: "Overdue" },
-  { filter: "stale", label: "Stale" },
-  { filter: "unapproved", label: "Not approved" },
-  { filter: "due", label: "Due soon" },
-];
-
-/** The chips to draw: "In review" only while something is in review (most vaults never use approval steps). */
-export function visibleChips(counts: NeedsReviewCounts, active: ReviewFilter) {
-  return REVIEW_CHIPS.filter((c) => c.filter !== "in_review" || counts.in_review > 0 || active === "in_review");
-}
-
-export function chipCount(counts: NeedsReviewCounts, filter: ReviewFilter): number {
-  return filter === "all" ? counts.total : counts[filter];
-}
-
-export function filterItems(items: readonly NeedsReviewItem[], filter: ReviewFilter): NeedsReviewItem[] {
-  return filter === "all" ? [...items] : items.filter((i) => i.state === filter);
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -120,34 +96,6 @@ export function reasonLines(item: NeedsReviewItem, now: number): { icon: "alert"
   }
   if (lines.length === 0) lines.push({ icon: "clock", text: "It's due for a check." });
   return lines;
-}
-
-/** The line under the preview's title: "since Nov 2 · approved Sep 22 by Maya Chen · last checked Aug 12". */
-export function previewMeta(
-  item: NeedsReviewItem,
-  approval: { approvedAt: string | null; approvedBy: string | null } | null,
-  now: number,
-): string {
-  const parts: string[] = [];
-  const since = shortDate(item.since, now);
-  if (since) parts.push(`since ${since}`);
-  const approvedAt = shortDate(approval?.approvedAt, now);
-  if (approvedAt) parts.push(approval?.approvedBy ? `approved ${approvedAt} by ${approval.approvedBy}` : `approved ${approvedAt}`);
-  const checked = shortDate(item.lastReviewedAt, now);
-  if (checked) parts.push(`last checked ${checked}`);
-  return parts.join(" · ");
-}
-
-/**
- * Which item to select after one leaves the list (confirmed or snoozed): the
- * one that took its place, else the one before, else none.
- */
-export function nextSelection(before: readonly NeedsReviewItem[], removedId: string): string | null {
-  const idx = before.findIndex((i) => i.docId === removedId);
-  const after = before.filter((i) => i.docId !== removedId);
-  if (after.length === 0) return null;
-  if (idx < 0) return after[0].docId;
-  return (after[idx] ?? after[idx - 1]).docId;
 }
 
 /** Take one page out of the feed locally (after an action), counts included. */
