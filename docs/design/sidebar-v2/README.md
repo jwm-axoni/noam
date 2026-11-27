@@ -12,8 +12,8 @@ Three drawings the owner approved together (2026-11-27), built as one change:
   (option A's list).
 - **Outline icons** ("outline icons with a color you pick"): every page shows one clean outline icon in one
   color. A page starts with its type's icon and color (all Policies blue, Meetings amber, Projects purple).
-  "Change icon" in the row menu, or a click on the icon beside the page's name, opens a picker: 24 icons,
-  "Find an icon…" over the whole library, seven colors. No emojis, no photos.
+  "Change icon" in the row menu, or a click on the icon beside the page's name, opens a picker: the
+  drawing's 24 icons first and about 120 more by subject, "Find an icon…" over the whole library, seven colors. No emojis, no photos.
 
 Two smaller asks came with it and are in this change: list rows keep their tags on **one line** (two soft
 tinted chips, the rest behind "+N"), and the preview is two lines at most.
@@ -41,7 +41,7 @@ base or moved (Move to…); an agent moves it with `move_note`.
 Every on-screen decision is in pure, tested models: `sidebarModel.ts`, `spacesModel.ts`, `kbHomeModel.ts`,
 `iconModel.ts`, `pageFaceModel.ts`, `listViewModel.ts` (under `app/apps/desktop/src/web/`). Server proof:
 `app/apps/server/tests/note-icon.test.ts`, `knowledge-base.test.ts`, `sidebar-lists.test.ts`. Browser proof:
-`app/apps/desktop/scripts/web-e2e-sidebar-v2.mjs` (demo seed, 76 checks at 1280 and 390 px).
+`app/apps/desktop/scripts/web-e2e-sidebar-v2.mjs` (demo seed, 82 checks at 1280 and 390 px).
 
 ## Mockups
 
@@ -74,6 +74,7 @@ the parity list).
 
 Other built states: [built-kb-search-1280.png](built-kb-search-1280.png) (the search box at work),
 [built-kb-home-dark-1280.png](built-kb-home-dark-1280.png),
+[built-icon-picker-dark-1280.png](built-icon-picker-dark-1280.png) (the picker in dark mode, icons in their dark shades),
 [built-kb-home-empty-1280.png](built-kb-home-empty-1280.png) (a workspace with no knowledge base yet).
 
 ## Parity list
@@ -130,9 +131,10 @@ Other built states: [built-kb-search-1280.png](built-kb-search-1280.png) (the se
 | One outline icon per page, in one color | Built in list rows, front page cards, and beside the open page's name |
 | A page starts with its type's icon and color | Built, with nothing written to the page: the type's icon is drawn until the page gets its own |
 | Change icon from the row menu | Built. A click on the icon beside the page's name opens the same picker |
-| "Find an icon…" | Built, over the whole outline library (48 results at most) |
-| 24 icons in three rows | Built, the drawing's set in the drawing's order |
-| Seven colors | Built: blue, green, purple, amber, teal, pink, gray |
+| "Find an icon…" | Built, over the whole outline library (96 results at most, the listed icons first) |
+| 24 icons in three rows | Built, the drawing's set in the drawing's order, as what the picker opens on |
+| More icons | Extra, asked for after the drawing: about 120 more under the 24, by subject (Pages, People, Planning, Money and rules, Tech, Data and ideas, Places and things). The list scrolls inside the picker, so the search box and the colors stay put |
+| Seven colors | Built: blue, green, purple, amber, teal, pink, gray. Each has a shade for light surfaces and a lighter one for dark surfaces, so an icon reads in dark mode and on every theme |
 | "New pages start with their type's icon and color." | Built |
 | "Use the type's icon" | Extra, not in the drawing: the way back to the type's icon |
 | No emojis, no photos | Built. A page that already carries an emoji icon draws its type's icon instead |

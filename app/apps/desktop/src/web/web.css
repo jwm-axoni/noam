@@ -1256,7 +1256,7 @@
 .web-btn.primary-soft {
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   background: color-mix(in srgb, var(--accent) 11%, var(--bg-surface));
-  color: color-mix(in srgb, var(--accent) 85%, var(--text-primary));
+  color: var(--accent-text);
 }
 .web-btn.primary-soft:hover:not(:disabled) {
   background: color-mix(in srgb, var(--accent) 18%, var(--bg-surface));
@@ -1934,7 +1934,7 @@
 .web-review-chip.is-active {
   border-color: transparent;
   background: color-mix(in srgb, var(--accent) 13%, transparent);
-  color: color-mix(in srgb, var(--accent) 85%, var(--text-primary));
+  color: var(--accent-text);
   font-weight: 500;
 }
 .web-review-items {
@@ -12747,7 +12747,16 @@ div.web-helper-loadnote > .web-btn {
 
 /* ---- Sidebar v2, outline icons, knowledge base front page (docs/design/sidebar-v2/) ---- */
 
-/* One outline icon in one colour. The colour is set inline on the span. */
+/* One outline icon in one colour. The span carries the colour's two shades inline (--icon-light,
+   --icon-dark); the mode in use picks one, so an icon reads on light and on dark surfaces. */
+.web-page-icon,
+.web-icon-tint {
+  color: var(--icon-light, currentColor);
+}
+:root[data-theme="dark"] .web-page-icon,
+:root[data-theme="dark"] .web-icon-tint {
+  color: var(--icon-dark, currentColor);
+}
 .web-page-icon {
   display: inline-flex;
   flex: none;
@@ -12954,6 +12963,21 @@ div.web-helper-loadnote > .web-btn {
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
+/* The icons scroll inside the picker, so the search box and the colours stay put. It opens on the
+   short set with the next group peeking in, which is what says there is more below. */
+.web-iconpick-scroll {
+  max-height: 204px;
+  margin: 0 -6px;
+  padding: 0 6px 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.web-iconpick-sub {
+  margin: 12px 0 6px;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+  font-weight: 500;
+}
 .web-iconpick-grid {
   display: grid;
   grid-template-columns: repeat(8, 1fr);
@@ -12982,6 +13006,10 @@ div.web-helper-loadnote > .web-btn {
 .web-iconpick-icon.is-on {
   border-color: var(--accent);
   background: var(--accent-soft);
+}
+/* The page's own icon keeps its colour in the picker. The dark shade comes from the shared tint rule. */
+.web-iconpick-icon.web-icon-tint {
+  color: var(--icon-light, var(--text-secondary));
 }
 .web-iconpick-icon:focus-visible,
 .web-iconpick-color:focus-visible {
@@ -13036,6 +13064,12 @@ div.web-helper-loadnote > .web-btn {
   }
   .web-iconpick-find {
     height: 42px;
+  }
+  .web-iconpick-scroll {
+    max-height: 38vh;
+  }
+  .web-iconpick-sub {
+    font-size: 13px;
   }
   .web-iconpick-find input {
     font-size: 16px;

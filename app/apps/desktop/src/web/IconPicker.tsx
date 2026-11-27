@@ -1,15 +1,14 @@
 // The icon picker (picked "Outline icons with a color you pick", mockups +
-// parity list in docs/design/sidebar-v2/): a search box, a grid of outline
-// icons and seven colours. It opens from a row's "Change icon" and from the
+// parity list in docs/design/sidebar-v2/): a search box, a scrolling grid of
+// outline icons by subject and seven colours. It opens from a row's "Change icon" and from the
 // icon beside a page's title. Each click saves at once; the page keeps its
 // type's icon until a person picks another. Decisions are in iconModel.ts.
 
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Search } from "lucide-react";
-import { itemColorValue } from "../lib/appearance";
-import { findIcons, ICON_COLORS, iconLabel, pickerChoice, type IconColor, type ShownIcon } from "./iconModel";
-import { ALL_ICON_NAMES, Glyph } from "./PageIcon";
+import { findIcons, ICON_COLORS, ICON_GROUPS, iconLabel, pickerChoice, type IconColor, type ShownIcon } from "./iconModel";
+import { ALL_ICON_NAMES, Glyph, tintStyle } from "./PageIcon";
 import { menuPosition } from "./rowMenuModel";
 
 export function IconPicker({
@@ -70,10 +69,30 @@ export function IconPicker({
   // element cannot be focused.
   const placed = pos !== null;
   useEffect(() => {
-    if (placed) findRef.current?.focus();
+    if (!placed) return;
+    findRef.current?.focus();
+    // The page's icon may sit in a lower group: bring it into the list's view, so the picker never
+    // opens with nothing marked.
+    ref.current?.querySelector(".web-iconpick-icon.is-on")?.scrollIntoView({ block: "nearest" });
   }, [placed]);
 
-  const icons = findIcons(query, ALL_ICON_NAMES);
+  const searching = query.trim() !== "";
+  const found = searching ? findIcons(query, ALL_ICON_NAMES) : [];
+  const cell = (id: string) => (
+    <button
+      key={id}
+      type="button"
+      className={`web-iconpick-icon${current.id === id ? " is-on web-icon-tint" : ""}`}
+      aria-label={iconLabel(id)}
+      aria-pressed={current.id === id}
+      title={iconLabel(id)}
+      disabled={busy}
+      style={current.id === id ? tintStyle(current.color) : undefined}
+      onClick={() => onPick(pickerChoice(current, { id }))}
+    >
+      <Glyph id={id} />
+    </button>
+  );
 
   return createPortal(
     <div className="web-rowmenu-backdrop web-iconpick-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
@@ -99,25 +118,21 @@ export function IconPicker({
         <p className="web-iconpick-h" id="web-iconpick-icons">
           Icon
         </p>
-        {icons.length === 0 ? (
+        {searching && found.length === 0 ? (
           <p className="web-iconpick-none">No icon is called “{query.trim()}”.</p>
         ) : (
-          <div className="web-iconpick-grid" role="group" aria-labelledby="web-iconpick-icons">
-            {icons.map((id) => (
-              <button
-                key={id}
-                type="button"
-                className={`web-iconpick-icon${current.id === id ? " is-on" : ""}`}
-                aria-label={iconLabel(id)}
-                aria-pressed={current.id === id}
-                title={iconLabel(id)}
-                disabled={busy}
-                style={current.id === id ? { color: itemColorValue(current.color) } : undefined}
-                onClick={() => onPick(pickerChoice(current, { id }))}
-              >
-                <Glyph id={id} />
-              </button>
-            ))}
+          <div className="web-iconpick-scroll" role="group" aria-labelledby="web-iconpick-icons">
+            {searching ? (
+              <div className="web-iconpick-grid">{found.map(cell)}</div>
+            ) : (
+              ICON_GROUPS.map((g, n) => (
+                <div key={g.label} role="group" aria-label={g.label}>
+                  {/* The first group is the short set the picker opens on; it needs no second heading. */}
+                  {n > 0 && <p className="web-iconpick-sub">{g.label}</p>}
+                  <div className="web-iconpick-grid">{g.icons.map(cell)}</div>
+                </div>
+              ))
+            )}
           </div>
         )}
         <p className="web-iconpick-h" id="web-iconpick-colors">
@@ -128,12 +143,12 @@ export function IconPicker({
             <button
               key={c.id}
               type="button"
-              className={`web-iconpick-color${current.color === c.id ? " is-on" : ""}`}
+              className={`web-iconpick-color web-icon-tint${current.color === c.id ? " is-on" : ""}`}
               aria-label={c.label}
               aria-pressed={current.color === c.id}
               title={c.label}
               disabled={busy}
-              style={{ color: itemColorValue(c.id) }}
+              style={tintStyle(c.id)}
               onClick={() => onPick(pickerChoice(current, { color: c.id }))}
             />
           ))}
