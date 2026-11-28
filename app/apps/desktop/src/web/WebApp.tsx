@@ -61,6 +61,7 @@ import {
 } from "./routes";
 import {
   findNote,
+  flattenFolders,
   flattenNotes,
   loadTree,
   loadVaults,
@@ -68,6 +69,9 @@ import {
   type WebTreeNode,
 } from "./tree";
 import { WebSignIn } from "./WebSignIn";
+import { MacFoldersBand } from "./MacFolders";
+import type { MacFoldersHost } from "./macFolders";
+import { childPath } from "./macFoldersModel";
 import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, type WebHost } from "./host";
 import { INBOX_ICON, useNeedsReview } from "./ReviewPage";
 import { InboxColumn, useToSort } from "./Inbox";
@@ -79,7 +83,7 @@ import { homeTrail } from "./teamHomeModel";
 import { FeaturesPage } from "./FeaturesPage";
 import { GovernancePage } from "./GovernancePage";
 import { NoteListColumn, type ListSource } from "./NoteListColumn";
-import { BookOpenCheck, House, PanelLeftOpen } from "lucide-react";
+import { BookOpenCheck, Folder, House, PanelLeftOpen } from "lucide-react";
 import { IconPicker } from "./IconPicker";
 import { iconSaveError, settledIconEdits, shownIcon, type IconColor, type ShownIcon } from "./iconModel";
 import { KnowledgeBaseHome, type KbHomeState } from "./KnowledgeBaseHome";
@@ -200,9 +204,11 @@ export interface WebAppProps {
   renderSignIn?: (input: { next: string | null; onSignedIn: () => void }) => ReactNode;
   /** End the session (default: Better Auth's sign-out on `api`). */
   signOut?: () => Promise<void>;
+  /** The Mac app's Folders section (macFolders.ts). A browser tab has none, so the section is not drawn. */
+  macFolders?: MacFoldersHost;
 }
 
-export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: endSession }: WebAppProps = {}) {
+export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: endSession, macFolders }: WebAppProps = {}) {
   const host = useMemo(() => givenHost ?? defaultBrowserHost(), [givenHost]);
   const api = useMemo(
     () => givenApi ?? new ApiClient({ baseUrl: window.location.origin, cookieSession: true }),
@@ -298,7 +304,7 @@ export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: 
   return (
     <WebHostContext.Provider value={host}>
       <HelperPrefsProvider api={api} userId={session!.user.id}>
-        <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} onSignOut={signOut} />
+        <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} onSignOut={signOut} macFolders={macFolders} />
       </HelperPrefsProvider>
     </WebHostContext.Provider>
   );
@@ -335,6 +341,7 @@ function WebWorkspace({
   route,
   navigate,
   onSignOut,
+  macFolders,
 }: {
   api: ApiClient;
   cache: DocCacheBackend;
@@ -342,6 +349,7 @@ function WebWorkspace({
   route: WebRoute;
   navigate: (to: string, replace?: boolean) => void;
   onSignOut: () => Promise<void>;
+  macFolders?: MacFoldersHost;
 }) {
   const userId = session.user.id;
   const webHost = useWebHost();
@@ -697,7 +705,16 @@ function WebWorkspace({
   const teamHome = useTeamHome(api, openVaultId, teamHomeGroup, homeVisit + homeSignal);
   const isTeamSpace = (groupId: string) => !!spaces?.some((x) => x.groupId === groupId);
   // A company-only list (another team, My notes) reads as All notes inside a team or personal space.
-  const list = currentSpace ? listInSpace(currentSpace, rawList) : rawList;
+  const spaceList = currentSpace ? listInSpace(currentSpace, rawList) : rawList;
+  // A folder's list is the Mac app's only, and follows its folder by id: a rename keeps it open
+  // under the new name, and a folder that is gone (or a browser tab) reads as All notes.
+  const list: ListSelection | null = (() => {
+    if (spaceList?.kind !== "folder") return spaceList;
+    if (!macFolders) return { kind: "all" };
+    if (!open) return spaceList;
+    const found = flattenFolders(open.tree).find((f) => f.id === spaceList.folderId);
+    return found ? { kind: "folder", folderId: found.id, path: found.path } : { kind: "all" };
+  })();
   // A team list left over from the old Teams section opens as that team's space.
   const upgrade = spaces && currentSpace && sidebarData.teams !== null && sidebarData.teamSpacesSettled ? upgradeTeamList(spaces, currentSpace, rawList) : null;
   useEffect(() => {
@@ -1254,6 +1271,7 @@ function WebWorkspace({
 
   const { vault, tree } = landing;
   const notes = flattenNotes(tree);
+  const macFolderRefs = macFolders ? flattenFolders(tree) : [];
   // Links on a knowledge base page also reach its published pages a reader cannot list.
   const kbLinkNotes = linkableNotes(notes, kbTree);
   // Index pages and folder companions resolve (links, URLs) but are not counted or listed.
@@ -1846,6 +1864,51 @@ function WebWorkspace({
                   ? { active: showList && list?.kind === "mine", onOpen: () => void openMyNotes() }
                   : null
               }
+              folders={
+                // The Mac app only, and the company space only: a team or My notes keeps the lists it can scope.
+                macFolders && !scoped
+                  ? {
+                      band: (
+                        <MacFoldersBand
+                          host={macFolders}
+                          orgId={orgId}
+                          vaultId={vault.id}
+                          folders={macFolderRefs}
+                          activeFolderId={showList && list?.kind === "folder" ? list.folderId : null}
+                          onOpen={(f) => pickList({ kind: "folder", folderId: f.id, path: f.path })}
+                          onNewPage={(path) => {
+                            setSheetOpen(false);
+                            void newPageWith(path, {});
+                          }}
+                          onCreate={async (parentPath, name) => {
+                            const parent = parentPath ? macFolderRefs.find((f) => f.path.toLowerCase() === parentPath.toLowerCase()) : null;
+                            await api.createFolder({ vaultId: vault.id, name, path: childPath(parentPath, name), parentId: parent?.id ?? null });
+                            await reloadTree(vault);
+                          }}
+                          onRename={async (f, name) => {
+                            await api.updateFolder(f.id, { name });
+                            await reloadTree(vault);
+                          }}
+                          onRevealFailed={(message) => toast(message, "error")}
+                        />
+                      ),
+                      rail: {
+                        key: "folders",
+                        label: "Folders",
+                        rows: macFolderRefs
+                          .filter((f) => !f.path.includes("/"))
+                          .sort((a, b) => a.path.localeCompare(b.path, undefined, { numeric: true, sensitivity: "base" }))
+                          .map((f) => ({
+                            key: f.id,
+                            icon: <Folder aria-hidden="true" />,
+                            label: f.path,
+                            active: showList && list?.kind === "folder" && list.folderId === f.id,
+                            onOpen: () => pickList({ kind: "folder", folderId: f.id, path: f.path }),
+                          })),
+                      },
+                    }
+                  : null
+              }
             />
           )}
           <a
@@ -1957,6 +2020,8 @@ function WebWorkspace({
                 ? null
                 : list.kind === "kb"
                   ? (sidebarKb?.path ?? null)
+                  : list.kind === "folder"
+                  ? list.path
                   : list.kind === "mine"
                   ? (mySpace?.path ?? null)
                   : currentSpace && currentSpace.kind !== "company"

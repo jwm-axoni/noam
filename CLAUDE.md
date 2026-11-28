@@ -471,7 +471,7 @@ Automations (factories), Agents and Sources each as its own band under a full-wi
 (picked option A "divider bands", `docs/design/spaces/README.md`; Settings is never a sidebar
 row). Types is the only list of places and starts open, and so does Filters right under it (the person's
 saved filters, see Filters below); every other group starts folded, and a click is
-remembered per device (`noam.web.sidebar.collapsed`). There is NO folder tree, Folders band, Views or
+remembered per device (`noam.web.sidebar.collapsed`). There is NO folder tree, Folders band (the Mac app has one, see below), Views or
 Archive row on the web: folders stay as plumbing (paths, grants, Move to…, the knowledge base's sections).
 **Knowledge base** is ONE row, never a tree: it opens the front page of the knowledge base of the space
 you are in (see Knowledge base front page below); My notes has no such row. **Rows carry no totals** (the
@@ -902,6 +902,20 @@ Images: `setBlobLoader` makes `blobUrl` fetch each blob once with the token into
 `data-host="desktop"` + `data-platform="macos"` adds a 28 px drag strip over the traffic lights.
 Browser proof: `scripts/web-e2e-mac-shell.mjs` (demo seed; a Tauri stand-in for the keychain and server
 setting, the built web bundle served on `localhost:1420`, a trusted origin).
+**Folders on the Mac** (picked option A "A Folders section in the sidebar", mockups + parity list in
+`docs/design/mac-folders/`, `web/MacFolders.tsx`, decisions in the pure `web/macFoldersModel.ts`): only when
+`WebApp` gets a `macFolders` host (`web/macFolders.ts MacFoldersHost`: `useLocation(orgId)`, `reveal`,
+`revealLabel`), which only `DesktopWebApp` passes, and only in the company space. A band under Filters and before
+Starred: a FOLDERS head with "+" (New folder at the top), the line saying where the workspace lives on this Mac
+(`~/Noam/<name> · Synced` only when the host says `ready`; `· On this Mac` for a folder it merely knows, "Not saved
+on this Mac yet" for none), and the registry's folders (`flattenFolders` over the web tree, so `GET /api/folders`)
+as a tree whose open folders are remembered per vault (`noam.mac.folders.open.<vaultId>`). A click opens
+`ListSelection { kind: "folder", folderId, path }` (`notes-list?folderId=`, subtree), resolved by id against
+the tree on every render, so a rename keeps it open and a gone folder is All notes. Right-click / Shift+F10:
+New page (`newPageWith`), New folder (`POST /api/folders`), Rename (folder PATCH `name`), Reveal in Finder
+(off with no folder here). `standInMacFolders` reads `store.ts readOrgVaults` without opening anything, so it
+reports `linked`, never `ready`. Agents already have every write: `list_folders`, `create_folder`,
+`move_folder`, `list_notes` `folderId`; Reveal is local. Browser proof: `scripts/web-e2e-mac-folders.mjs`.
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same

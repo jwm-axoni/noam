@@ -10,8 +10,12 @@
 // - images: fetched once with the token and drawn from object URLs, because a
 //   webview at `tauri://localhost` cannot load `/api/blobs/…` by itself.
 //
-// Local folders, saving to `.md` files and offline opening come in their own
-// changes; until they do, `desktopShell.ts` keeps the classic app the default.
+// - folders: the sidebar's Folders section (`macFolders`), told where this
+//   workspace's folder is on this Mac.
+//
+// Saving to `.md` files and offline opening come in their own change; until
+// they do, `desktopShell.ts` keeps the classic app the default, and the Folders
+// section only reads the folder the classic app bound (it never says Synced).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authManager } from "../lib/auth/authManager";
@@ -21,6 +25,7 @@ import { currentPlatform } from "../lib/platform/current";
 import { serverFailureMessage } from "../components/serverFailureMessage";
 import { setBlobLoader } from "./blobAssets";
 import { createHashHost, interceptLinks } from "./host";
+import { standInMacFolders } from "./macFolders";
 import { WebApp } from "./WebApp";
 import { WebSignIn } from "./WebSignIn";
 
@@ -35,6 +40,7 @@ export function DesktopWebApp() {
       }),
     [],
   );
+  const macFolders = useMemo(() => standInMacFolders(), []);
 
   // `web.css` keys the macOS title-bar strip off this (a Mac browser tab has
   // the same `data-platform`, but no traffic lights over its page).
@@ -121,6 +127,7 @@ export function DesktopWebApp() {
         host={host}
         api={authManager.api}
         signOut={() => authManager.signOut()}
+        macFolders={macFolders}
         renderSignIn={({ next, onSignedIn }) => {
           signedIn.current = onSignedIn;
           return (
