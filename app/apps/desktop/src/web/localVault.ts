@@ -113,6 +113,12 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
   let latestOpen = 0;
   let current: { gen: number; docId: string; bridge: NoteBridge; lost: () => void } | null = null;
 
+  let attachmentCache: {
+    key: string;
+    epoch: number | undefined;
+    list: Promise<Array<{ path: string; size: number }>>;
+  } | null = null;
+
   let snapshot: { key: string; info: LocalVaultInfo } = { key: "", info: NO_LOCAL_VAULT };
 
   function computeInfo(orgId: string | null): LocalVaultInfo {
@@ -182,6 +188,7 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
               forSync.push(e);
             }
             if (attachments) {
+              attachmentCache = null;
               deps.sync.handleAttachmentChanged();
               for (const l of [...attachmentListeners]) l();
             }
@@ -198,7 +205,16 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
 
   async function attachNow(orgId: string, seq: number): Promise<void> {
     await wireEvents();
-    const session = await deps.currentSession();
+    // The session the shell is signed in with. Re-read from the server when it
+    // answers; with no network, the one this app already holds (a rejection
+    // here must never leave the folder "opening" for good).
+    let session: SessionInfo | null = null;
+    try {
+      session = await deps.currentSession();
+    } catch (e) {
+      session = deps.store.get().session;
+      if (!session) log("couldn't read the session", e);
+    }
     if (seq !== attachSeq) return;
     if (!session) {
       attachFailed = "Not signed in.";
@@ -210,9 +226,20 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
     try {
       await deps.store.activateOrg(orgId);
     } catch (e) {
-      if (seq !== attachSeq) return;
-      attachFailed = e instanceof Error ? e.message : String(e);
-      log("couldn't open the vault's folder", e);
+      if (seq === attachSeq) {
+        attachFailed = e instanceof Error ? e.message : String(e);
+        log("couldn't open the vault's folder", e);
+      }
+    }
+    if (attachedOrg === null) {
+      // Signed out while the switch was under way. The store action cannot be
+      // cancelled, and it put its session back and started the folder's sync:
+      // undo both, so nothing syncs for nobody. (Its own background enable
+      // re-checks the session after each await and stops on a null one.)
+      deps.store.setSession(null);
+      deps.sync.disable();
+      void deps.bridges.closeCurrent();
+      return;
     }
     if (seq !== attachSeq) return;
     activating = false;
@@ -271,7 +298,7 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
       void attachNow(orgId, seq);
     },
 
-    detach() {
+    async detach() {
       attachSeq++;
       attachedOrg = null;
       attachFailed = null;
@@ -279,9 +306,12 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
       latestOpen++;
       loseCurrent();
       deps.sync.disable();
-      void deps.bridges.closeCurrent();
       deps.store.setSession(null);
+      attachmentCache = null;
       emit();
+      // Waits for the bridge's last egest, so a reload right after keeps the
+      // final keystrokes in the `.md`.
+      await deps.bridges.closeCurrent();
     },
 
     info,
@@ -295,10 +325,13 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
       const gen = ++latestOpen;
       // The newest open that will not use the folder frees the slot: a note
       // opened before it (whose own open was overtaken) must not stay resident.
+      // Always queued: an older folder open still under way lands in the slot
+      // before this close runs (the bridge queue is ordered), so it is closed too.
       const browserPath = () => {
-        if (gen === latestOpen && !current) {
+        if (gen === latestOpen) {
+          current = null;
           if (deps.sync.currentSync()) deps.sync.closeCurrent();
-          if (deps.bridges.currentBridge()) void deps.bridges.closeCurrent();
+          void deps.bridges.closeCurrent();
         }
         return null;
       };
@@ -351,6 +384,11 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
           if (!closed) lostCb?.();
         },
       };
+      // A bridge torn down under the note (a rename, a vault switch) is lost at
+      // once, not on the next beat of the check below.
+      bridge.doc.once("destroy", () => {
+        if (current?.gen === gen) loseCurrent();
+      });
       const note: LocalOpenedNote = {
         doc: bridge.doc,
         text: bridge.text,
@@ -370,8 +408,21 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
       const vault = st.vault;
       if (!vault || !deps.sync.isSyncable() || deps.sync.registryVaultId() !== vaultId) return null;
       return {
-        list: async () =>
-          (await deps.ipc.listAttachments(vault.epoch)).map((a) => ({ path: a.relPath.replace(/^\/+/, ""), size: a.size })),
+        // One listing per folder until `attachments/` changes: Rust reads (and
+        // hashes) every file for it, so it must not run on every note open.
+        list: () => {
+          if (attachmentCache?.key !== vault.path || attachmentCache.epoch !== vault.epoch) {
+            const pending = deps.ipc
+              .listAttachments(vault.epoch)
+              .then((rows) => rows.map((a) => ({ path: a.relPath.replace(/^\/+/, ""), size: a.size })));
+            const entry = { key: vault.path, epoch: vault.epoch, list: pending };
+            attachmentCache = entry;
+            pending.catch(() => {
+              if (attachmentCache === entry) attachmentCache = null;
+            });
+          }
+          return attachmentCache.list;
+        },
         url: (relPath) => deps.fileUrl(vault.path, relPath),
         onChange: (cb) => {
           attachmentListeners.add(cb);

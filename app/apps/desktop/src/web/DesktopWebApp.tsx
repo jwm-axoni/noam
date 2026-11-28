@@ -31,12 +31,19 @@ import { WebSignIn } from "./WebSignIn";
 import { LocalNotesContext } from "./localNotes";
 import { createTauriLocalVault } from "./localVaultTauri";
 
+let localVault: ReturnType<typeof createTauriLocalVault> | null = null;
+function tauriLocalVault() {
+  localVault ??= createTauriLocalVault();
+  return localVault;
+}
+
 export function DesktopWebApp() {
   const [ready, setReady] = useState(false);
   const [serverUrl, setServerUrl] = useState("");
-  // One per app: the folder seam owns the singleton sync session and bridge.
-  const local = useMemo(() => createTauriLocalVault(), []);
-  useEffect(() => () => local.dispose(), [local]);
+  // One per app, for the app's lifetime: the folder seam owns the singleton
+  // sync session and bridge (a module singleton, so StrictMode's double mount
+  // never makes a second one or disposes the live one).
+  const local = tauriLocalVault();
   const host = useMemo(
     () =>
       createHashHost({
@@ -133,7 +140,7 @@ export function DesktopWebApp() {
         api={authManager.api}
         signOut={async () => {
           // Stop the folder's sync before the token goes: nothing may push as nobody.
-          local.detach();
+          await local.detach();
           await authManager.signOut();
         }}
         renderSignIn={({ next, onSignedIn }) => {

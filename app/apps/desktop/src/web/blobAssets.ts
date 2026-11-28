@@ -287,7 +287,6 @@ export class WebAssetIndex {
     return size === undefined ? null : { size };
   }
 
-  /** Fetch the list (again). Resolves once it has answered or failed. */
   /** Read the folder's attachment list (again); redraws when it changed what resolves. */
   private loadLocal(): Promise<void> {
     const local = this.deps.local;
@@ -308,6 +307,7 @@ export class WebAssetIndex {
     );
   }
 
+  /** Fetch the list (again). Resolves once it has answered or failed. */
   load(): Promise<void> {
     if (this.destroyed) return Promise.resolve();
     void this.loadLocal();

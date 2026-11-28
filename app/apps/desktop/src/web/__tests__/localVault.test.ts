@@ -37,6 +37,9 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
   let filesCb: ((c: FileChanged[]) => void) | null = null;
   const synced: FileChanged[][] = [];
   const attachmentPings: number[] = [];
+  const listings: number[] = [];
+  const currentSession = vi.fn(async (): Promise<SessionInfo | null> => SESSION);
+  const disabled: number[] = [];
   const activateOrg = vi.fn(async () => {
     setStore({ vault: VAULT });
     syncable = true;
@@ -71,6 +74,7 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
       },
       currentSync: () => current,
       disable: () => {
+        disabled.push(1);
         syncable = false;
         current = null;
       },
@@ -88,9 +92,12 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
         return () => {};
       },
       onVaultOpened: async () => () => {},
-      listAttachments: async () => [{ relPath: "attachments/a.png", size: 12, sha256: "x" } as never],
+      listAttachments: async () => {
+        listings.push(1);
+        return [{ relPath: "attachments/a.png", size: 12, sha256: "x" } as never];
+      },
     },
-    currentSession: async () => SESSION,
+    currentSession: () => currentSession(),
     fileUrl: (root, rel) => `asset://localhost${root}/${rel}`,
     log: () => {},
   });
@@ -101,12 +108,18 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
   const openNote = (docId: string, cancelled = () => false) =>
     local.open({ orgId: "org1", vaultId: "vault1", docId, onStatus: () => {}, onAccessRecheck: () => {}, cancelled });
   return {
+    listings,
     harness,
     bridges,
     local,
     ready,
     openNote,
     activateOrg,
+    currentSession,
+    disabled,
+    store: () => state,
+    setStore,
+    isSyncable: () => syncable,
     inbound: () => inbound,
     files: () => filesCb,
     synced,
@@ -133,6 +146,47 @@ describe("the vault's folder on this Mac", () => {
     expect(t.local.info("org2").state).toBe("none");
     // A stable snapshot (useSyncExternalStore needs one).
     expect(t.local.info("org1")).toBe(t.local.info("org1"));
+  });
+
+  it("uses the session it already holds when the server cannot be asked", async () => {
+    const t = setup();
+    disposers.push(t.local.dispose);
+    t.setStore({ session: SESSION });
+    t.currentSession.mockRejectedValueOnce(new Error("Failed to fetch"));
+    await t.ready();
+    expect(t.activateOrg).toHaveBeenCalledWith("org1");
+  });
+
+  it("is not left opening when there is no session at all", async () => {
+    const t = setup();
+    disposers.push(t.local.dispose);
+    t.currentSession.mockRejectedValueOnce(new Error("Failed to fetch"));
+    t.local.attach("org1");
+    await vi.waitFor(() => expect(t.local.info("org1").state).toBe("error"));
+  });
+
+  it("undoes a vault switch that finishes after sign-out", async () => {
+    const t = setup();
+    disposers.push(t.local.dispose);
+    let release: () => void = () => {};
+    t.activateOrg.mockImplementationOnce(
+      () =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            // What the store action does when it lands: its session back, sync on.
+            t.setStore({ vault: VAULT, session: SESSION });
+            resolve();
+          };
+        }),
+    );
+    t.local.attach("org1");
+    await vi.waitFor(() => expect(t.activateOrg).toHaveBeenCalled());
+    t.local.detach();
+    const before = t.disabled.length;
+    release();
+    await vi.waitFor(() => expect(t.disabled.length).toBeGreaterThan(before));
+    expect(t.store().session).toBeNull();
+    expect(t.local.info("org1").state).toBe("none");
   });
 
   it("reports a folder the classic switch could not open", async () => {
@@ -280,11 +334,72 @@ describe("a note opened from the folder", () => {
     const note = await t.openNote("dA");
     const lost = vi.fn();
     note!.onLost(lost);
-    t.local.detach();
+    const detached = t.local.detach();
     expect(lost).toHaveBeenCalledTimes(1);
     expect(t.local.info("org1").state).toBe("none");
-    await vi.waitFor(() => expect(t.bridges.currentBridge()).toBeNull());
+    await detached;
+    expect(t.bridges.currentBridge()).toBeNull();
     expect(await t.openNote("dA")).toBeNull();
+  });
+
+  it("writes the last keystroke before sign-out finishes", async () => {
+    const t = setup({ files: { "a.md": "x" }, map: { "a.md": "d1" }, crdt: { d1: "x" } });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    const note = await t.openNote("d1");
+    await new Promise((r) => setTimeout(r, 400));
+    note!.doc.transact(() => note!.text.insert(1, "y"), "editor");
+    await t.local.detach();
+    // No wait: the reload that follows sign-out may come at once.
+    expect(t.harness.fs.get("a.md")).toBe("xy");
+  });
+
+  it("closes a folder note still opening when the newest note takes the server path", async () => {
+    const t = setup({ files: { "a.md": "A" }, map: { "a.md": "dA" }, crdt: { dA: "A" } });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    const first = t.openNote("dA");
+    // A is past the ready check and inside the bridge open.
+    await Promise.resolve();
+    await Promise.resolve();
+    const second = t.openNote("not-in-the-folder");
+    expect(await second).toBeNull();
+    expect(await first).toBeNull();
+    await vi.waitFor(() => expect(t.bridges.currentBridge()).toBeNull());
+    expect(t.current()).toBeNull();
+  });
+
+  it("closes a resident folder note when the next note takes the server path", async () => {
+    const t = setup({ files: { "a.md": "A" }, map: { "a.md": "dA" }, crdt: { dA: "A" } });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    expect(await t.openNote("dA")).not.toBeNull();
+    // The view never closed A (it was overtaken): B still frees the slot.
+    expect(await t.openNote("not-in-the-folder")).toBeNull();
+    await vi.waitFor(() => expect(t.bridges.currentBridge()).toBeNull());
+  });
+
+  it("knows at once when the bridge is destroyed under the note", async () => {
+    const t = setup({ files: { "a.md": "A" }, map: { "a.md": "dA" }, crdt: { dA: "A" } });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    const note = await t.openNote("dA");
+    const lost = vi.fn();
+    note!.onLost(lost);
+    await t.bridges.closeCurrent();
+    expect(lost).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads the attachment listing once until attachments change", async () => {
+    const t = setup();
+    disposers.push(t.local.dispose);
+    await t.ready();
+    await t.local.attachments("vault1")!.list();
+    await t.local.attachments("vault1")!.list();
+    expect(t.listings).toHaveLength(1);
+    t.files()!([{ path: "attachments/b.png", kind: "modified" }]);
+    await t.local.attachments("vault1")!.list();
+    expect(t.listings).toHaveLength(2);
   });
 
   it("lists the folder's attachments and draws them from the folder", async () => {

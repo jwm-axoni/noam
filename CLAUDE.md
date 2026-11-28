@@ -918,7 +918,10 @@ rememberGrant`, `localStorage["noam.mac.lastGrant"]`, 2000 notes); otherwise it 
 `files-changed` / `vault-opened` are routed in `localVault.ts` as `App.tsx` routes them (no classic sidebar
 refresh). Images: `WebAssetIndex`'s `local` option draws a path that is a file in the folder (`list_attachments`)
 from it as an `asset:` URL, else the blob store; re-read on an `attachments/` change. Sign-out `detach()`es
-(sync off, bridge closed) before the token goes. Proof: `src/web/__tests__/localVault.test.ts` (real
+(sync off, and it waits for the bridge's last write) before the token goes. The attachment listing is read
+once per folder until `attachments/` changes (Rust hashes every file for it). Offline it opens only once the
+folder was ready this session: a cold start offline shows sign-in, and a vault switch with no network fails
+(the classic switch asks the server), so the note takes the server path. Proof: `src/web/__tests__/localVault.test.ts` (real
 `BridgeManager` + `NoteBridge` over the in-memory bridge IO). Known gap: no run in the real Tauri app yet
 (the browser run's stand-in has no folder, so it proves the fallback only).
 Browser proof: `scripts/web-e2e-mac-shell.mjs` (demo seed; a Tauri stand-in for the keychain and server

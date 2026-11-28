@@ -61,7 +61,8 @@ export interface LocalNotes {
   /** Start (or keep) this vault's folder and its sync. Idempotent. */
   attach(orgId: string): void;
   /** Stop everything (sign-out). */
-  detach(): void;
+  /** Stops the folder's sync and closes the open note (its last write lands first). */
+  detach(): Promise<void>;
   /** The folder for `orgId`, as last known. */
   info(orgId: string | null): LocalVaultInfo;
   subscribe(cb: () => void): () => void;

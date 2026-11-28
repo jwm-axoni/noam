@@ -417,16 +417,15 @@ export function LiveNote({
     const openLocal = async (lc: LocalNotes, org: string) => {
       const grants = browserGrantStorage();
       let g: WebGrant = initialLocalGrant(rememberedGrant(grants, userId, docId));
-      let everSynced = false;
       let opened: LocalOpenedNote | null = null;
       const onStatus = (status: SyncStatus) => {
         if (disposed || !opened) return;
-        if (status === "synced" || status === "read-only") everSynced = true;
         g = nextGrant(g, status, opened.sync.readOnly);
         const keep = grantToRemember(status, opened.sync.readOnly);
         if (keep) rememberGrant(grants, userId, docId, keep);
         applyGrantRef.current(g);
-        setState(liveLoadState(status, everSynced || opened.text.length > 0));
+        // The folder's file is this Mac's copy: an empty note is empty, not unloaded.
+        setState(liveLoadState(status, true));
       };
       const onAccessRecheck = () => {
         if (disposed) return;
