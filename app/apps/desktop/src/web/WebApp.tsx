@@ -767,11 +767,7 @@ function WebWorkspace({
   }, [openVaultId, userId, savedFilters.filters, rawList, openFilter]);
   const reviewFeed =
     currentSpace && open && review.feed.status === "ready" ? scopeFeed(review.feed, currentSpace, open.vault.id) : review.feed;
-  const spaceReviewCount = inboxBadge(
-    reviewFeed.status === "ready" ? reviewFeed.counts.total : null,
-    toSort.list.status === "ready" ? toSort.list : null,
-    reviewFeed.status === "ready" ? reviewFeed.items : [],
-  );
+  const spaceReviewCount = inboxBadge(reviewFeed.status === "ready" ? reviewFeed.counts.total : null);
   const [starBusy, setStarBusy] = useState(false);
   const { state: sharingState, reload: reloadSharing } = useNoteSharing(api, note?.docId ?? null);
   const [shareOpen, setShareOpen] = useState(false);

@@ -39,7 +39,9 @@ Inbox is now the middle list, and the real page opens beside it.
   saying why in plain words, with **Snooze** and **Still accurate**, as the old screen had.
 - **All** is the pages to sort and the pages sent for approval together, newest first, then the pages due a
   check. A page that is in both lists shows once, as its approval.
-- **The sidebar's Inbox number** is both lists together. It is the only number in the sidebar.
+- **The sidebar's Inbox number** is the To approve count: pages sent for approval and pages due a check.
+  Pages to sort never add to it (changed 2026-11-27; it used to be both lists together). It is the only
+  number in the sidebar.
 - Inside a team's space or My notes, the Inbox holds only that space's pages.
 - Below 700 px the Inbox takes the screen, and an opened page covers it. Back returns to it.
 

@@ -335,8 +335,8 @@ version?" first, then the approvals POST signed with the live revision the appro
 else an In review pill and Open. After them come the pages that are only due a check (Overdue, Stale, Not
 approved, Due soon), each saying why in plain words, with Snooze and Still accurate through
 `POST /api/notes/:docId/review`. All is the pages to sort and the sent ones together, newest first, then the
-checks; a page in both lists is drawn once, as its approval. The sidebar's Inbox number is both lists
-together, the overlap counted once (`inboxBadge`), in the space's scope. Below 700 px the Inbox takes the
+checks; a page in both lists is drawn once, as its approval. The sidebar's Inbox number is the To approve
+count alone (`inboxBadge`; the owner's call, 2026-11-27: pages to sort never add to it), in the space's scope. Below 700 px the Inbox takes the
 screen on `/review` and an opened page covers it. Titles show the filename stem (`noteLabel`), never the
 server's `title`. Every decision is in the pure `inboxModel.ts` (pills and reasons stay in `reviewModel.ts`).
 Both lists are re-read each time the Inbox opens, and only the newest request may land. A list that could not be read says so on its chip (and on All) instead of reading as empty (`loadErrorText`), and To sort is read once more 3.5 s after the pages change, since a page's type is read off text that reaches the server a moment after the page does (a page the web makes with a type is kept out of the list for that moment). Not built from the
@@ -476,7 +476,7 @@ Archive row on the web: folders stay as plumbing (paths, grants, Move to…, the
 **Knowledge base** is ONE row, never a tree: it opens the front page of the knowledge base of the space
 you are in (see Knowledge base front page below); My notes has no such row. **Rows carry no totals** (the
 owner's call, 2026-11-27, undoing the count pill on every row): a list's count is in its own header once it
-is open, and Inbox alone keeps a number, because it says what is waiting on you.
+is open, and Inbox alone keeps a number, the pages waiting to be approved or checked.
 The section order is the drawing's (`sidebarModel.ts DRAWN_SECTIONS`); a saved `order` is no longer
 followed (nothing on the web reorders sections), a saved `hidden` still is. Agents are the registry's `kind: "agent"` rows (`GET …/participants`);
 Sources are `GET /api/sources?orgId=` with a "5m ago" note (tooltip "Synced 5m ago"), listed only for owners/admins (others never call it; a 403

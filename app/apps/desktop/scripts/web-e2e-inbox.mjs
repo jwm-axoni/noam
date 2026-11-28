@@ -10,7 +10,8 @@
 //    WEB_E2E_SKIP_SEED=1.
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium as the demo owner:
-//    - the sidebar's Inbox number is everything waiting: to sort and to approve;
+//    - the sidebar's Inbox number is what is waiting to be approved, never the
+//      pages to sort;
 //    - the Inbox is the middle list: its name and count, three soft chips (All,
 //      To sort, To approve) and nothing else in its header;
 //    - a page to sort says what it looks like ("Looks like a Meeting") with
@@ -218,8 +219,8 @@ try {
     JSON.stringify(waiting.map((i) => [i.relPath, i.canApprove, i.request])),
   );
   const ALL = sort.total + feed.counts.total;
-  await page.waitForFunction((n) => parseInt(document.querySelector(".web-sections .web-side-nav-row .web-sec-count")?.textContent ?? "", 10) === n, ALL, { timeout: 15000 });
-  check("the sidebar's Inbox number is both lists together", (await badge(page)) === ALL, `${await badge(page)} vs ${sort.total} + ${feed.counts.total}`);
+  await page.waitForFunction((n) => parseInt(document.querySelector(".web-sections .web-side-nav-row .web-sec-count")?.textContent ?? "", 10) === n, feed.counts.total, { timeout: 15000 });
+  check("the sidebar's Inbox number is the To approve count, not the pages to sort", sort.total > 0 && (await badge(page)) === feed.counts.total, `${await badge(page)} vs ${feed.counts.total} to approve (${sort.total} to sort)`);
 
   // ── The Inbox is the middle list ──────────────────────────────────────────
   await openInbox(page);
@@ -306,7 +307,7 @@ try {
   await waitChips(page, `All ${ALL - 1} | To sort ${sort.total - 1} | To approve ${feed.counts.total}`);
   const filed = await untilText(CALL, /^type: Meeting$/m);
   check("File it writes the type into the page and nothing else changes", /^---\ntype: Meeting\ndate: \d{4}-\d\d-\d\d\n---\nRollout timeline/.test(filed) || /^---\ndate: \d{4}-\d\d-\d\d\ntype: Meeting\n---\nRollout timeline/.test(filed), filed.slice(0, 120).replace(/\n/g, "⏎"));
-  check("…and the sidebar's number follows", (await badge(page)) === ALL - 1, String(await badge(page)));
+  check("…and the sidebar's number does not move for a filed page", (await badge(page)) === feed.counts.total, String(await badge(page)));
   // The page waits out the few seconds the index takes; it must not come back.
   await page.waitForTimeout(4500);
   check("the filed page does not come back", (await row(page, CALL).count()) === 0 && (await names(page)).length === sort.total - 1);
@@ -358,7 +359,7 @@ try {
   await inbox(page).getByRole("menuitem", { name: "Snooze 7 days" }).click();
   await row(page, snoozeName).waitFor({ state: "detached", timeout: 15000 });
   await waitChips(page, `All ${ALL - 5} | To sort ${sort.total - 3} | To approve ${feed.counts.total - 2}`);
-  check("Snooze takes a page out of the list", (await badge(page)) === ALL - 5, String(await badge(page)));
+  check("Snooze takes a page out of the list, and the sidebar's number follows", (await badge(page)) === feed.counts.total - 2, String(await badge(page)));
 
   // ── Dark mode, the slim bar, 1280 px ──────────────────────────────────────
   await chip(page, "All").click();
