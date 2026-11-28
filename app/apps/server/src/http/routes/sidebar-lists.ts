@@ -13,7 +13,7 @@ import {
   NEEDS_REVIEW_EXCERPT_SOURCE_CHARS,
   NEEDS_REVIEW_PEEK_CAP,
 } from "./governance.js";
-import { hiddenNotesAmong, scanHeads } from "../../registry/note-kinds.js";
+import { FRONTMATTER_CHARS, hiddenNotesAmong, scanHeads } from "../../registry/note-kinds.js";
 import { loadTeamTree, subtree } from "../../groups/tree.js";
 import { gate as vaultGate, TITLE_SQL } from "./vault-reads.js";
 import { typeReader } from "../../pagetypes/store.js";
@@ -55,6 +55,10 @@ export { approvalState, type ListApproval };
  */
 
 type Queryable = Pick<pg.Pool, "query">;
+
+/** `page-faces`: how many pages one call answers, and how long its `ids` may be. */
+export const PAGE_FACES_MAX = 100;
+const PAGE_FACES_QUERY_CHARS = 8192;
 
 export const NOTES_LIST_DEFAULT_LIMIT = 50;
 export const NOTES_LIST_MAX_LIMIT = 200;
@@ -648,6 +652,38 @@ export function createSidebarListRoutes(deps: SidebarListDeps): Hono {
   });
 
   // ── teams ─────────────────────────────────────────────────────────────────
+  // ── page faces ────────────────────────────────────────────────────────────
+  // The icon and type a handful of pages are drawn with (a relationship's
+  // cards), for the ids the caller READS: any other id is simply not answered,
+  // the same as an id that does not exist.
+  routes.get("/vaults/:vaultId/page-faces", async (c) => {
+    const g = await vaultGate(c);
+    if (!g.ok) return g.res;
+    const raw = c.req.query("ids") ?? "";
+    if (raw.length > PAGE_FACES_QUERY_CHARS || raw.includes("\u0000")) {
+      return badRequest(c, "invalid_param", "ids is too long or contains a NUL character");
+    }
+    const readable = new Set(g.readable);
+    const ids = [...new Set(raw.split(",").map((id) => id.trim()).filter(Boolean))]
+      .slice(0, PAGE_FACES_MAX)
+      .filter((id) => readable.has(id));
+    if (ids.length === 0) return c.json({ faces: [] });
+    const reader = await typeReader(g.vaultId);
+    const { rows } = await pool.query<{ id: string; head: string | null }>(
+      `SELECT n.id, left(ni.content, ${FRONTMATTER_CHARS}) AS head
+         FROM notes n LEFT JOIN note_index ni ON ni.doc_id = n.id
+        WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id = ANY($2::text[])`,
+      [g.vaultId, ids],
+    );
+    return c.json({
+      faces: rows.map((r) => ({
+        docId: r.id,
+        icon: r.head ? noteIcon(r.head) : null,
+        type: r.head ? (reader.typesOf(r.head)?.[0] ?? null) : null,
+      })),
+    });
+  });
+
   routes.get("/orgs/:orgId/teams", async (c) => {
     const session = await getSession(c);
     if (!session) return c.json({ error: "Authentication required" }, 401);

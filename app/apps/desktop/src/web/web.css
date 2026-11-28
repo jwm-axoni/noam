@@ -6602,6 +6602,366 @@ a.web-home-tile:focus-visible,
 }
 
 
+/* ---- Properties side panel (picked option A, docs/design/relationships/):
+   the page's properties, its relationships as page cards, then Linked from ---- */
+.web-props {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-top: 2px;
+}
+.web-props-note {
+  margin: 0;
+  line-height: 1.5;
+}
+.web-props-rule {
+  width: 100%;
+  margin: 2px 0;
+  border: 0;
+  border-top: 1px solid var(--web-hairline);
+}
+/* The shared Properties table, laid out for the slim panel: a name, a value,
+   no box and no row rules. */
+.prop-panel.is-side.is-expanded {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+.prop-panel.is-side.is-expanded .prop-row {
+  grid-template-columns: minmax(70px, 104px) minmax(0, 1fr) 20px;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0;
+  border-bottom: 0;
+}
+.prop-panel.is-side.is-expanded .prop-row > :has(> .prop-type-trigger),
+.prop-panel.is-side.is-expanded .prop-row > .prop-type-trigger {
+  display: none;
+}
+.prop-panel.is-side.is-expanded .prop-name,
+.prop-panel.is-side.is-expanded .prop-value {
+  font-size: 13.5px;
+}
+.prop-panel.is-side.is-expanded .prop-name {
+  padding-left: 0;
+}
+/* A name reads as a label ("Type") until it is being renamed. */
+.prop-panel.is-side.is-expanded .prop-name:not(:focus) {
+  text-transform: capitalize;
+}
+/* The shared table stacks a value under its name in a narrow container; the
+   panel keeps name and value on one line, as drawn. */
+.prop-panel.is-side.is-expanded .prop-value {
+  grid-column: auto;
+}
+.prop-panel.is-side.is-expanded .prop-remove {
+  grid-column: auto;
+  grid-row: auto;
+}
+/* Tags stay beside their name: slimmer chips, and the box for the next tag
+   shares their line while there is room. */
+.prop-panel.is-side.is-expanded .prop-chip {
+  padding: 1px 7px;
+  font-size: 12.5px;
+}
+.prop-panel.is-side.is-expanded .prop-chip-input {
+  width: 1.5rem;
+  flex: 1 1 1.5rem;
+}
+.prop-panel.is-side.is-expanded .prop-add {
+  min-height: 34px;
+  padding: 0;
+  font-size: 13.5px;
+}
+.prop-panel.is-side.is-expanded .prop-add:hover {
+  background: transparent;
+  color: var(--text-primary);
+}
+.web-rel {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.web-rel-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.web-rel-head {
+  margin: 0 0 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+.web-rel-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.web-rel-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--text-primary) 2.5%, var(--bg-surface));
+}
+.web-rel-card:hover,
+.web-rel-card:focus-within {
+  border-color: color-mix(in srgb, var(--text-primary) 22%, var(--border));
+}
+.web-rel-open {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  align-self: stretch;
+  padding: 0 4px 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+}
+button.web-rel-open {
+  cursor: pointer;
+}
+.web-rel-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-rel-card.is-missing .web-rel-name {
+  color: var(--text-tertiary);
+  font-weight: 400;
+}
+.web-rel-missing {
+  flex: none;
+  margin-left: auto;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--text-tertiary);
+}
+.web-rel-glyph,
+.web-rel-remove {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  margin-right: 6px;
+  color: var(--text-tertiary);
+}
+.web-rel-glyph svg {
+  width: 15px;
+  height: 15px;
+}
+.web-rel-remove {
+  display: none;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.web-rel-remove svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+}
+.web-rel-remove:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+/* Remove takes the page glyph's place while the card is pointed at or holds focus. */
+.web-rel-card:hover .web-rel-remove,
+.web-rel-card:focus-within .web-rel-remove {
+  display: inline-flex;
+}
+.web-rel-card:hover .web-rel-glyph:has(+ .web-rel-remove),
+.web-rel-card:focus-within .web-rel-glyph:has(+ .web-rel-remove) {
+  display: none;
+}
+.web-rel-add {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 38px;
+  padding: 0 12px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: none;
+  color: var(--text-tertiary);
+  font: inherit;
+  font-size: 13.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-rel-add:hover {
+  border-color: color-mix(in srgb, var(--text-primary) 30%, var(--border));
+  color: var(--text-secondary);
+}
+.web-rel-new {
+  width: 100%;
+  justify-content: center;
+}
+.web-rel-picker {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+.web-rel-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+}
+.web-rel-input:focus {
+  outline: none;
+}
+.web-rel-results {
+  margin: 0;
+  padding: 4px;
+  border-top: 1px solid var(--web-hairline);
+  list-style: none;
+  max-height: 264px;
+  overflow-y: auto;
+}
+.web-rel-result {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+.web-rel-result.is-active {
+  background: var(--bg-hover);
+}
+.web-rel-result-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-rel-result-folder {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+.web-rel-none {
+  padding: 6px 8px;
+}
+.web-rel-naming {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.web-rel-naming-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.web-rel-naming .web-rel-input {
+  flex: 1 1 100%;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.web-rel-naming .web-rel-input:focus {
+  border-color: var(--accent);
+}
+.web-rel-problem {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--danger, #b42318);
+}
+.web-rel-open:focus-visible,
+.web-rel-remove:focus-visible,
+.web-rel-add:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* Linked from, here: plain links, as drawn. */
+.web-props .web-info-head {
+  justify-content: flex-start;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-secondary);
+}
+.web-props .web-info-count {
+  margin-left: auto;
+  color: var(--text-tertiary);
+}
+.web-rel-linked-icon {
+  width: 13px;
+  height: 13px;
+  align-self: center;
+}
+.web-props .web-info-links {
+  gap: 0;
+}
+.web-props .web-info-link {
+  padding: 6px 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--accent);
+}
+.web-props .web-info-link-title {
+  font-weight: 500;
+}
+.web-props .web-info-link:hover .web-info-link-title {
+  text-decoration: underline;
+}
+@media (max-width: 699px) {
+  /* No pointer to hover with: Remove is always there, and fields are 16 px so iOS does not zoom. */
+  .web-rel-card .web-rel-remove {
+    display: inline-flex;
+  }
+  .web-rel-card .web-rel-glyph:has(+ .web-rel-remove) {
+    display: none;
+  }
+  .web-rel-input {
+    font-size: 16px;
+    min-height: 42px;
+  }
+  .web-rel-add,
+  .web-rel-card {
+    min-height: 44px;
+  }
+}
+
 /* ---- Verification (picked option A): byline badge + setup window --------- */
 .web-note-byline {
   display: flex;

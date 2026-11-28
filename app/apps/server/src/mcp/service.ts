@@ -60,7 +60,18 @@ import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
 import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./doc-writer.js";
 import { FileTypeError, fileTypeValue } from "../inbox/suggest.js";
-import { planSetProperty, SetPropertyError } from "../knowledge/frontmatter-set.js";
+import { planEditList, planSetProperty, SetPropertyError } from "../knowledge/frontmatter-set.js";
+import {
+  linkTarget,
+  readRelationships,
+  RELATION_PAGES_MAX,
+  RelationInputError,
+  relationKeyOn,
+  relationLabel,
+  relationSlug,
+  STANDARD_RELATIONS,
+  wikilinkFor,
+} from "../knowledge/relationships.js";
 import { listTypeDefs } from "../pagetypes/store.js";
 import { PageIconError, parsePageIcon, planSetPageIcon, type PageIconInput } from "../knowledge/page-icon.js";
 import {
@@ -1582,6 +1593,213 @@ export async function setPageProperty(ctx: McpContext, docId: string, key: strin
   return { docId, key: key.trim(), value, changed, revision: result.revision };
 }
 
+/** At most this many links are resolved per `list_relationships` call (each costs a lookup). */
+const LIST_RELATIONSHIPS_CAP = 200;
+
+/**
+ * `list_relationships`: the pages a note points at through its relationship
+ * properties (`knowledge/relationships.ts`): Area, Belongs to, Related to and
+ * any other property whose values are page links. Same gate as `read_note`
+ * (and the text it reads is the text `read_note` would serve). Each link is
+ * resolved for THIS caller: a page it cannot open comes back as the link's own
+ * text with `found: false`, exactly like a page that does not exist.
+ */
+export async function listRelationships(ctx: McpContext, docId: string) {
+  const read = await readNote(ctx, docId);
+  const relations = readRelationships(read.content);
+  let budget = LIST_RELATIONSHIPS_CAP;
+  let truncated = false;
+  const named: string[] = [];
+  const relationships = [];
+  for (const relation of relations) {
+    const pages = [];
+    for (const link of relation.targets) {
+      if (budget <= 0) {
+        truncated = true;
+        break;
+      }
+      budget--;
+      const hit = await resolveNoteTarget(ctx.auth, read.vaultId, link, "list_relationships");
+      if (hit && hit.docId !== docId) named.push(hit.docId);
+      pages.push(hit ? { link, found: true, docId: hit.docId, title: hit.title, relPath: hit.relPath } : { link, found: false });
+    }
+    relationships.push({ relation: relation.key, name: relationLabel(relation.key), pages });
+  }
+  // A resolved link returns the target's id, title and path: a managed one
+  // taints a service token's run, like a listing.
+  await mcpRecordListed(ctx.auth, named, "list_relationships");
+  return {
+    docId,
+    vaultId: read.vaultId,
+    revision: read.revision,
+    relationships,
+    // The three every page offers, whether or not this one uses them yet.
+    standard: STANDARD_RELATIONS.map((key) => ({ relation: key, name: relationLabel(key) })),
+    ...(truncated ? { truncated: true } : {}),
+  };
+}
+
+function relationToolError(err: unknown): never {
+  if (err instanceof RelationInputError) throw new McpToolError(err.message, { code: "invalid" });
+  if (err instanceof SetPropertyError) {
+    throw new McpToolError(
+      err.code === "invalid_key" || err.code === "invalid_value"
+        ? err.message
+        : "This page's properties are written in a way this tool can't change; edit them with edit_note",
+      { code: "invalid" },
+    );
+  }
+  throw err;
+}
+
+/** The page an `add_relationship` / `remove_relationship` target names for this caller: a docId first, then a name. */
+async function relationTargetPage(auth: McpAuth, vaultId: string, target: string, tool: string) {
+  const { rows } = await pool.query<{ id: string; rel_path: string; title: string | null }>(
+    "SELECT id, rel_path, title FROM notes WHERE id = $1 AND vault_id = $2 AND deleted_at IS NULL",
+    [target, vaultId],
+  );
+  const byId = rows[0];
+  if (byId) {
+    const withheld = await mcpWithheldDocs(auth, [byId.id], tool);
+    if (!withheld.has(byId.id) && (await mcpDocPermission(auth, byId.id)) !== "none") {
+      return { docId: byId.id, title: byId.title ?? relPathStem(byId.rel_path), relPath: byId.rel_path };
+    }
+  }
+  return resolveNoteTarget(auth, vaultId, linkTarget(target) ?? target, tool);
+}
+
+/**
+ * `add_relationship`: link a note to another page under one relationship
+ * (Area, Belongs to, Related to, or one you name). It is one minimal edit of
+ * that property's list behind `edit_note`'s gates; the target must be a page
+ * this caller can open in the same vault. Adding a page that is already there
+ * changes nothing.
+ */
+export async function addRelationship(ctx: McpContext, docId: string, relation: string, target: string) {
+  const note = await requireWritableContent(ctx.auth, docId, "add_relationship");
+  if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
+    throw new McpToolError("This note's text has not reached the server yet, so its relationships can't be set", { code: "invalid" });
+  }
+  const page = await relationTargetPage(ctx.auth, note.vault_id, target.trim(), "add_relationship");
+  if (!page) throw new McpToolError("No page you can open matches that target", { code: "not_found" });
+  if (page.docId === docId) throw new McpToolError("A page can't be related to itself", { code: "invalid" });
+  // The link writes the target's name and path into this note. A managed
+  // target taints a service token's run like a listing, and that has to be
+  // on the run BEFORE the write is judged: checked afterwards, a clean run
+  // could carry a managed page's name into a note outside its space.
+  if (await mcpRecordListed(ctx.auth, [page.docId], "add_relationship")) {
+    await egressGate(() => mcpWriteCheck(ctx.auth, note.folder_id, [docId], "add_relationship"));
+  }
+  // A page that shares its file name with another this caller reads is linked by its whole path.
+  const stem = relPathStem(page.relPath);
+  const { rows: namesakes } = await pool.query<{ id: string }>(
+    `SELECT id FROM notes
+      WHERE vault_id = $1 AND deleted_at IS NULL AND id <> $2
+        AND (lower(rel_path) = lower($3 || '.md') OR lower(rel_path) LIKE '%/' || lower($4) || '.md' ESCAPE '\\')
+      LIMIT 20`,
+    [note.vault_id, page.docId, stem, likeEscape(stem)],
+  );
+  let sharesName = false;
+  for (const other of namesakes) {
+    if ((await mcpDocPermission(ctx.auth, other.id)) !== "none") {
+      sharesName = true;
+      break;
+    }
+  }
+  let link: string;
+  try {
+    link = wikilinkFor(page.relPath, sharesName);
+  } catch (err) {
+    relationToolError(err);
+  }
+  const wanted = linkTarget(link)!.toLowerCase();
+  let changed = false;
+  let key = "";
+  let result: { revision: string };
+  try {
+    result = await writeOrToolError(() =>
+      ctx.docWriter.editContent(
+        note.vault_id,
+        docId,
+        (current) => {
+          key = relationKeyOn(current, relation);
+          const ops = planEditList(current, key, (items) => {
+            if (items.some((item) => linkTarget(item)?.toLowerCase() === wanted)) return items;
+            if (items.length >= RELATION_PAGES_MAX) {
+              throw new RelationInputError("invalid_target", `a relationship holds at most ${RELATION_PAGES_MAX} pages`);
+            }
+            return [...items, link];
+          });
+          changed = ops.length > 0;
+          return ops;
+        },
+        writeActor(ctx.auth),
+      ),
+    );
+  } catch (err) {
+    relationToolError(err);
+  }
+  if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  return { docId, relation: key, name: relationLabel(key), page: { ...page, link: linkTarget(link) }, changed, revision: result.revision };
+}
+
+/**
+ * `remove_relationship`: take one page out of one of a note's relationships
+ * (the last one out removes the property). `target` is the page's docId, its
+ * name, or the `link` text `list_relationships` returned, so a link to a page
+ * that is gone can be cleared too. Behind `edit_note`'s gates.
+ */
+export async function removeRelationship(ctx: McpContext, docId: string, relation: string, target: string) {
+  const note = await requireWritableContent(ctx.auth, docId, "remove_relationship");
+  const before = await ctx.docWriter.peekContent(note.vault_id, docId);
+  if (before === null) {
+    throw new McpToolError("This note's text has not reached the server yet, so its relationships can't be set", { code: "invalid" });
+  }
+  const typed = (linkTarget(target) ?? target).trim().replace(/\.md$/i, "").toLowerCase();
+  const page = await relationTargetPage(ctx.auth, note.vault_id, target.trim(), "remove_relationship");
+  const slug = relationSlug(relation);
+  // Which of the stored links go: the one typed as it stands, and every link
+  // that names the SAME page for this caller. Each link is resolved rather
+  // than matched by file name, so taking out `[[HR/Travel]]` leaves a
+  // `[[Travel]]` that is another page.
+  const gone = new Set([typed]);
+  if (page) {
+    for (const link of readRelationships(before).find((r) => relationSlug(r.key) === slug)?.targets ?? []) {
+      const hit = await resolveNoteTarget(ctx.auth, note.vault_id, link, "remove_relationship");
+      if (hit?.docId === page.docId) gone.add(link.replace(/\.md$/i, "").toLowerCase());
+    }
+  }
+  let changed = false;
+  let key = relation.trim();
+  let result: { revision: string };
+  try {
+    result = await writeOrToolError(() =>
+      ctx.docWriter.editContent(
+        note.vault_id,
+        docId,
+        (current) => {
+          const held = readRelationships(current).find((r) => relationSlug(r.key) === slug);
+          if (!held) return [];
+          key = held.key;
+          const ops = planEditList(current, key, (items) =>
+            items.filter((item) => !gone.has((linkTarget(item) ?? "").replace(/\.md$/i, "").toLowerCase())),
+          );
+          changed = ops.length > 0;
+          return ops;
+        },
+        writeActor(ctx.auth),
+      ),
+    );
+  } catch (err) {
+    relationToolError(err);
+  }
+  if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  // `changed` says which stored links name the target, so a managed one
+  // taints a service token's run from here on (nothing of it was written).
+  if (page) await mcpRecordListed(ctx.auth, [page.docId], "remove_relationship");
+  return { docId, relation: key, name: relationLabel(key), changed, revision: result.revision };
+}
+
 function databaseChangesOrToolError(raw: Parameters<typeof parseDatabaseChanges>[0]): DatabaseChanges {
   try {
     return parseDatabaseChanges(raw);
@@ -1791,6 +2009,43 @@ function mayDescribeBlobs(scope: EmbedScope): Promise<boolean> {
 }
 
 /**
+ * The note a wikilink target names for THIS caller: path → basename → title,
+ * case-insensitive, like the desktop index. The first candidate the caller can
+ * READ wins, so an unreadable namesake never shadows (or reveals) anything.
+ */
+async function resolveNoteTarget(
+  auth: McpAuth,
+  vaultId: string,
+  rawTarget: string,
+  tool: string,
+): Promise<{ docId: string; title: string; relPath: string } | null> {
+  const target = rawTarget.replace(/\.md$/i, "");
+  const { rows } = await pool.query<{ id: string; rel_path: string; title: string | null }>(
+    `SELECT id, rel_path, title FROM notes
+      WHERE vault_id = $1 AND deleted_at IS NULL
+        AND (lower(rel_path) = lower($2 || '.md')
+             OR lower(rel_path) LIKE '%/' || lower($3) || '.md' ESCAPE '\\'
+             OR lower(rel_path) = lower($2)
+             OR lower(title) = lower($2))
+      ORDER BY (lower(rel_path) = lower($2 || '.md')) DESC,
+               (lower(rel_path) LIKE '%/' || lower($3) || '.md' ESCAPE '\\') DESC,
+               rel_path ASC
+      LIMIT 20`,
+    [vaultId, target, likeEscape(target)],
+  );
+  // A service token whose model/tool may not receive a managed note does not
+  // learn its id, title or path through a link either (as in list_notes).
+  const withheld = await mcpWithheldDocs(auth, rows.map((r) => r.id), tool);
+  for (const r of rows) {
+    if (withheld.has(r.id)) continue;
+    if ((await mcpDocPermission(auth, r.id)) !== "none") {
+      return { docId: r.id, title: r.title ?? relPathStem(r.rel_path), relPath: r.rel_path };
+    }
+  }
+  return null;
+}
+
+/**
  * Resolve one embed for THIS caller. A blob is described only to a caller
  * {@link mayDescribeBlobs} allows and the W5a gate (`canReadAttachment`) lets
  * read it; a folder/note-scoped agent token gets `{kind: "blob", ref,
@@ -1846,38 +2101,8 @@ async function resolveEmbed(
     return RESTRICTED;
   }
 
-  // A note embed / transclusion: path → basename → title, case-insensitive,
-  // like the desktop index. The first candidate the caller can READ wins, so
-  // an unreadable namesake never shadows (or reveals) anything.
-  const target = embed.target.replace(/\.md$/i, "");
-  const { rows } = await pool.query<{ id: string; rel_path: string; title: string | null }>(
-    `SELECT id, rel_path, title FROM notes
-      WHERE vault_id = $1 AND deleted_at IS NULL
-        AND (lower(rel_path) = lower($2 || '.md')
-             OR lower(rel_path) LIKE '%/' || lower($3) || '.md' ESCAPE '\\'
-             OR lower(rel_path) = lower($2)
-             OR lower(title) = lower($2))
-      ORDER BY (lower(rel_path) = lower($2 || '.md')) DESC,
-               (lower(rel_path) LIKE '%/' || lower($3) || '.md' ESCAPE '\\') DESC,
-               rel_path ASC
-      LIMIT 20`,
-    [vaultId, target, likeEscape(target)],
-  );
-  // A service token whose model/tool may not receive a managed note does not
-  // learn its id, title or path through an embed either (as in list_notes).
-  const withheld = await mcpWithheldDocs(auth, rows.map((r) => r.id), "list_blocks");
-  for (const r of rows) {
-    if (withheld.has(r.id)) continue;
-    if ((await mcpDocPermission(auth, r.id)) !== "none") {
-      return {
-        kind: "note",
-        docId: r.id,
-        title: r.title ?? relPathStem(r.rel_path),
-        relPath: r.rel_path,
-        subpath: embed.subpath,
-      };
-    }
-  }
+  const hit = await resolveNoteTarget(auth, vaultId, embed.target, "list_blocks");
+  if (hit) return { kind: "note", docId: hit.docId, title: hit.title, relPath: hit.relPath, subpath: embed.subpath };
   return RESTRICTED;
 }
 

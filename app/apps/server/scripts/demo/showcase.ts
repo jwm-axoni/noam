@@ -517,12 +517,34 @@ function dueIn(days: number): string {
 /**
  * Tags and a page icon for the list column (its View menu groups by tag and
  * shows tags; rows draw the page's outline icon in its colour). Icons are
- * Lucide ids, colours the app's item colours.
+ * Lucide ids, colours the app's item colours. `relations` are the page's relationships (the
+ * Properties side panel): ordinary properties whose values are links to other demo pages.
  */
-const LIST_LOOK: Record<string, { tags?: string[]; icon?: string; color?: string }> = {
-  "HR/Policies/Expense reimbursement.md": { tags: ["hr", "finance"], icon: "receipt-text", color: "blue" },
-  "HR/Policies/Remote work.md": { tags: ["hr"], icon: "laptop", color: "blue" },
-  "HR/Policies/Parental leave.md": { tags: ["hr", "benefits"], icon: "baby", color: "blue" },
+interface Look {
+  tags?: string[];
+  icon?: string;
+  color?: string;
+  relations?: Record<string, string[]>;
+}
+const LIST_LOOK: Record<string, Look> = {
+  "HR/Policies/Expense reimbursement.md": {
+    tags: ["hr", "finance"],
+    icon: "receipt-text",
+    color: "blue",
+    relations: { area: ["Benefits overview"], belongs_to: ["Budget owners"], related_to: ["Booking travel", "Company cards"] },
+  },
+  "HR/Policies/Remote work.md": {
+    tags: ["hr"],
+    icon: "laptop",
+    color: "blue",
+    relations: { area: ["Benefits overview"], related_to: ["Working hours", "Get a laptop"] },
+  },
+  "HR/Policies/Parental leave.md": {
+    tags: ["hr", "benefits"],
+    icon: "baby",
+    color: "blue",
+    relations: { area: ["Benefits overview"], related_to: ["Taking parental leave"] },
+  },
   "HR/Policies/Working hours.md": { tags: ["hr"], icon: "clock", color: "blue" },
   "HR/Knowledge base/Benefits overview.md": { tags: ["hr", "benefits"], icon: "heart-handshake", color: "blue" },
   "HR/Knowledge base/How to request time off.md": { tags: ["hr"], icon: "calendar-check", color: "green" },
@@ -553,10 +575,14 @@ function frontmatter(
   owner: string,
   props: Record<string, string> = {},
   cover?: { value: string; y?: number },
-  look?: { tags?: string[]; icon?: string; color?: string },
+  look?: Look,
 ): string {
   const lines = [...(type ? [`type: ${type}`] : []), `owner: ${owner}`, ...Object.entries(props).map(([k, v]) => `${k}: ${v}`)];
   if (look?.tags?.length) lines.push(`tags: [${look.tags.join(", ")}]`);
+  // The same one-line list of links the Properties side panel and `add_relationship` write.
+  for (const [key, pages] of Object.entries(look?.relations ?? {})) {
+    lines.push(`${key}: [${pages.map((p) => JSON.stringify(`[[${p}]]`)).join(", ")}]`);
+  }
   if (cover || look?.icon) lines.push("noam_presentation_version: 1");
   if (look?.icon) {
     lines.push(`noam_icon: lucide:${look.icon}`);
