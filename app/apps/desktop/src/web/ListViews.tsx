@@ -239,6 +239,7 @@ export function ColumnsMenu({
   onChange,
   label = "Columns",
   offered,
+  max,
 }: {
   items: ViewItem[];
   shown: string[];
@@ -247,11 +248,14 @@ export function ColumnsMenu({
   label?: string;
   /** The keys to offer, in order; absent = every property these rows carry. */
   offered?: readonly string[];
+  /** The most that can be shown at once; at the limit the unticked ones wait for one to be unticked. */
+  max?: number;
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   useOutside(ref, open, () => setOpen(false));
   const keys = offered ? [...offered] : propertyKeys(items);
+  const full = max !== undefined && shown.length >= max;
   return (
     <span className="web-view-menu" ref={ref}>
       <button type="button" className="web-btn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
@@ -267,12 +271,14 @@ export function ColumnsMenu({
                 <input
                   type="checkbox"
                   checked={shown.includes(k)}
+                  disabled={full && !shown.includes(k)}
                   onChange={(e) => onChange(e.target.checked ? keys.filter((x) => x === k || shown.includes(x)) : shown.filter((x) => x !== k))}
                 />
                 {keyLabel(k)}
               </label>
             ))
           )}
+          {full && keys.length > shown.length && <p className="web-view-muted">{max} at most. Untick one to show another.</p>}
         </div>
       )}
     </span>

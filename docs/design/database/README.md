@@ -143,8 +143,8 @@ More built screens: [List](built-list-1440.png), [the Sort menu](built-sort-menu
   properties alone is a row on screen but is not found that way (a saved filter on the type finds it).
 - Hiding every property and then "Save for everyone" brings the default properties back: a database cannot
   be saved with Name alone.
-- A property that is itself called `name` or `updated` cannot be the saved sort: those two words mean the
-  page's name and when it last changed.
+- A property that is itself called `name` or `updated` cannot be kept as the sort, saved for everyone or
+  your own after a reload: those two words mean the page's name and when it last changed.
 - A database's own settings, and the `noam_kind` line of any page, are not listed under Properties on the
   web. They are still in the page's YAML.
 - Inside a knowledge base, the Published side of a database page shows its description only; the rows show

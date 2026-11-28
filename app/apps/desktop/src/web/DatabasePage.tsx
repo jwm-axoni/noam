@@ -40,6 +40,7 @@ import {
   typeLabel,
   type DatabaseConfig,
   type DatabaseLook,
+  DATABASE_COLUMNS_MAX,
 } from "./databaseModel";
 import { shownIcon } from "./iconModel";
 import { BoardView, ColumnsMenu, FilterBox, PropertyValue, TableView, VIEW_ICON, type TableColumn } from "./ListViews";
@@ -360,6 +361,8 @@ export function DatabaseView({
           aria-label="View"
           onKeyDown={(e) => {
             // Left and Right walk the tabs, Home and End jump to the ends; the tab walked to opens.
+            // With a modifier the key is the browser's (Alt+Left is Back), never the tabs'.
+            if (e.altKey || e.ctrlKey || e.metaKey) return;
             const n = DATABASE_VIEWS.length;
             const at = DATABASE_VIEWS.indexOf(look.view);
             const moves: Record<string, number> = { ArrowRight: (at + 1) % n, ArrowLeft: (at + n - 1) % n, Home: 0, End: n - 1 };
@@ -430,7 +433,8 @@ export function DatabaseView({
             items={items}
             offered={offered}
             shown={columns}
-            onChange={(next) => setMine({ ...mine, columns: next })}
+            max={DATABASE_COLUMNS_MAX}
+            onChange={(next) => setMine({ ...mine, columns: next.slice(0, DATABASE_COLUMNS_MAX) })}
           />
         )}
         <span className="web-db-gap" />
