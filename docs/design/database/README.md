@@ -52,7 +52,7 @@ reading, pages kept inside the database, is not built.
 - `update_database`: change any of those on an existing database page. It touches only the settings named
   and refuses a page that is not a database.
 - `set_page_property`: set or clear one property of a page. That is a board's card move and a table's cell.
-- Rows are ordinary pages, so `create_note` adds one and `list_notes` reads them.
+- Rows are ordinary pages: `create_note` adds one, and `query_knowledge` filtered on the type finds them.
 
 All three follow the same rules as an agent's other edits: the token must be able to edit there, and a page
 already at the path is never overwritten.
@@ -137,8 +137,16 @@ More built screens: [List](built-list-1440.png), [the Sort menu](built-sort-menu
 
 **Known gaps**
 
-- Rows refresh when pages are added, moved or removed, and after your own card move. Someone else's change
-  to a property shows the next time the database loads its rows.
+- Rows are read again when pages are added, moved or removed. Your own card move shows at once; someone
+  else's change to a property shows the next time the database loads its rows.
+- An agent's `query_knowledge` finds rows by the `type:` a page says. A page that a set-up type files by its
+  properties alone is a row on screen but is not found that way (a saved filter on the type finds it).
+- Hiding every property and then "Save for everyone" brings the default properties back: a database cannot
+  be saved with Name alone.
+- A property that is itself called `name` or `updated` cannot be the saved sort: those two words mean the
+  page's name and when it last changed.
+- A database's own settings, and the `noam_kind` line of any page, are not listed under Properties on the
+  web. They are still in the page's YAML.
 - Inside a knowledge base, the Published side of a database page shows its description only; the rows show
   on the Draft side.
 - Rows are loaded 200 at a time (Load more), and Filter and Sort work over the rows loaded.

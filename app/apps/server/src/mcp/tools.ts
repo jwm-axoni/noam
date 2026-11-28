@@ -655,7 +655,7 @@ export const TOOLS: McpTool[] = [
   {
     name: "create_database",
     description:
-      "Create a database page: a page that shows OTHER pages as a list, a table or a board. Its rows are the pages whose type is `type` (every page that says `type: <type>` in its frontmatter, or that a set-up type files; see list_types), and each row is a normal page. The database holds no rows itself: add a row with create_note (start its content with frontmatter `type: <type>` and the properties to fill in), change a cell with set_page_property, and find the rows with query_knowledge filtered on type. relPath is the vault-relative path ending in .md; every folder in it must already exist. Never overwrites a page already at that path. People only see the rows they can already read.",
+      "Create a database page: a page that shows OTHER pages as a list, a table or a board. Its rows are the pages whose type is `type` (every page that says `type: <type>` in its frontmatter, or that a set-up type files; see list_types), and each row is a normal page. The database holds no rows itself: add a row with create_note (start its content with frontmatter `type: <type>` and the properties to fill in), change a cell with set_page_property, and find the rows with query_knowledge filtered on type (that reads the `type:` a page says; a page a set-up type files by its properties is listed by list_notes with a saved filter on the type). relPath is the vault-relative path ending in .md; every folder in it must already exist. Never overwrites a page already at that path. People only see the rows they can already read.",
     inputSchema: {
       type: "object",
       properties: {

@@ -14475,6 +14475,11 @@ form.web-kbhome-card.is-add {
   gap: 4px;
   border-bottom: 1px solid var(--border);
 }
+.web-db-tablist {
+  display: flex;
+  gap: 4px;
+  min-width: 0;
+}
 .web-db-tab {
   display: inline-flex;
   align-items: center;

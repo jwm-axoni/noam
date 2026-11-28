@@ -106,6 +106,9 @@ describe("a database page's text", () => {
       sort: "-updated",
     });
     expect(parseDatabaseChanges({})).toEqual({});
+    // Any name a set-up type can have, letters of every script included.
+    expect(parseDatabaseChanges({ type: " Réunion " })).toEqual({ type: "Réunion" });
+    expect(readDatabaseSettings(databaseText({ type: "会議" })).type).toBe("会議");
   });
 });
 

@@ -197,6 +197,9 @@ describe("columns, sort and a new row", () => {
     expect(databaseTypeProblem("x".repeat(41))).toMatch(/40 characters/);
     expect(databaseTypeProblem("-bad")).toMatch(/starts with/);
     expect(databaseTypeProblem("Meeting notes")).toBeNull();
+    // Any name a set-up type can have: letters of every script, not only A to Z.
+    expect(databaseTypeProblem("Réunion")).toBeNull();
+    expect(databaseTypeProblem("会議")).toBeNull();
     expect(typeChoices([PROJECT], ["project", "meeting", " "])).toEqual(["Project", "meeting"]);
     expect(typeChoices(null, [])).toEqual([]);
     expect(typeLabel("project")).toBe("Project");

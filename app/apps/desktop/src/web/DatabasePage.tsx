@@ -353,20 +353,39 @@ export function DatabaseView({
 
   return (
     <section className={`web-db-view is-${look.view}`} aria-label="Database">
-      <div className="web-db-tabs" role="tablist" aria-label="View">
-        {DATABASE_VIEWS.map((m) => (
-          <button
-            key={m}
-            type="button"
-            role="tab"
-            aria-selected={look.view === m}
-            className={`web-db-tab${look.view === m ? " is-on" : ""}`}
-            onClick={() => setMine({ ...mine, view: m })}
-          >
-            {VIEW_ICON[m]}
-            <span>{VIEW_LABEL[m]}</span>
-          </button>
-        ))}
+      <div className="web-db-tabs">
+        <div
+          className="web-db-tablist"
+          role="tablist"
+          aria-label="View"
+          onKeyDown={(e) => {
+            // Left and Right walk the tabs, Home and End jump to the ends; the tab walked to opens.
+            const n = DATABASE_VIEWS.length;
+            const at = DATABASE_VIEWS.indexOf(look.view);
+            const moves: Record<string, number> = { ArrowRight: (at + 1) % n, ArrowLeft: (at + n - 1) % n, Home: 0, End: n - 1 };
+            const to = moves[e.key];
+            if (to === undefined || to === at) return;
+            e.preventDefault();
+            setMine({ ...mine, view: DATABASE_VIEWS[to] });
+            const tabs = e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]');
+            tabs[to]?.focus();
+          }}
+        >
+          {DATABASE_VIEWS.map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="tab"
+              aria-selected={look.view === m}
+              tabIndex={look.view === m ? 0 : -1}
+              className={`web-db-tab${look.view === m ? " is-on" : ""}`}
+              onClick={() => setMine({ ...mine, view: m })}
+            >
+              {VIEW_ICON[m]}
+              <span>{VIEW_LABEL[m]}</span>
+            </button>
+          ))}
+        </div>
         {/* At phone width the tools fill their row, so "New" sits at the end of the tabs. */}
         {phone && <span className="web-db-gap" />}
         {phone && newButton}

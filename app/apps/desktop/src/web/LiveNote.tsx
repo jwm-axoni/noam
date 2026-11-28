@@ -971,7 +971,10 @@ export interface LiveEditHandle {
   apply: (ops: readonly { index: number; deleteLength: number; insert: string }[]) => void;
 }
 
-/** Keys with their own UI, left out of the Properties row: the cover, the icon and a database's settings. */
+/**
+ * Keys with their own UI, left out of the Properties row: the cover, the icon and a database's settings.
+ * That includes `noam_kind` on every page (a marker the app reads, not something to edit in a table).
+ */
 const HIDDEN_PROPERTY_KEYS: readonly string[] = [...PRESENTATION_PROPERTY_KEYS, ...DATABASE_PROPERTY_KEYS];
 
 /** How much of the note's start `readCover` looks at (frontmatter longer than this has no cover here). */

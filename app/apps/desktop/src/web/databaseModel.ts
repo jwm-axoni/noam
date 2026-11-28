@@ -306,7 +306,8 @@ export function folderOf(path: string): string {
   return slash < 0 ? "" : path.slice(0, slash);
 }
 
-const TYPE_OK = /^[A-Za-z0-9][A-Za-z0-9 ._&+-]*$/;
+/** The same names a set-up page type may have (`typesModel.ts`), so every type offered can be picked. */
+const TYPE_OK = /^[\p{L}\p{N}][\p{L}\p{N} ._&+-]*$/u;
 
 /** Why this can't be a database's type, or null. */
 export function databaseTypeProblem(typed: string): string | null {

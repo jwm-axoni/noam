@@ -31,7 +31,8 @@ export type DatabaseViewMode = (typeof DATABASE_VIEWS)[number];
 export const DATABASE_TYPE_MAX = 40;
 export const DATABASE_COLUMNS_MAX = 12;
 
-const TYPE_OK = /^[A-Za-z0-9][A-Za-z0-9 ._&+-]*$/;
+/** The same names a set-up page type may have (`pagetypes/defs.ts`), so every type offered can be picked. */
+const TYPE_OK = /^[\p{L}\p{N}][\p{L}\p{N} ._&+-]*$/u;
 
 export class DatabaseInputError extends Error {
   constructor(
