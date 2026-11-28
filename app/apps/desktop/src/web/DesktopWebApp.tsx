@@ -86,6 +86,7 @@ export function DesktopWebApp() {
     const session = await authManager.setServerUrl(url);
     setServerUrl(authManager.getServerUrl());
     if (session) signedIn.current();
+    return Boolean(session);
   }, []);
 
   // The window has no title bar of its own (`titleBarStyle: "Overlay"`): this

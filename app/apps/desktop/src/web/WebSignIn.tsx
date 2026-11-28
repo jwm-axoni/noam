@@ -22,17 +22,23 @@ import "../components/auth.css";
  * OIDC/SAML callback will end too.
  */
 /**
- * The Mac app's half of sign-in (`DesktopWebApp`). Its page is not served by
- * the server, so there is no cookie to set: it first needs the server's
- * address (the old Mac sign-in's "Server address" step, same words), then
- * signs in through the keychain-backed `authManager` and tells the shell to
- * read the session again instead of following the server's landing step.
+ * The Mac app's half of sign-in (`DesktopWebApp`, picked option B "One screen",
+ * `docs/design/mac-signin/`). Its page is not served by the server, so there is
+ * no cookie to set: the server's address is the first field of the same card
+ * until one is saved, and after that one line ("notes.example.com · Change")
+ * at the top. It signs in through the keychain-backed `authManager` and tells
+ * the shell to read the session again instead of following the server's
+ * landing step.
  */
 export interface DesktopSignIn {
   /** The server this Mac app talks to, "" until one is chosen. */
   serverUrl: string;
-  /** Check an address answers like a Noam server, then adopt it. Throws a message to show. */
-  connect: (rawAddress: string) => Promise<void>;
+  /**
+   * Check an address answers like a Noam server, then adopt it. Throws a
+   * message to show. Resolves `true` when a saved token for that server
+   * already signed the app in, so there is nothing left to type.
+   */
+  connect: (rawAddress: string) => Promise<boolean>;
   signIn: (input: { email: string; password: string }) => Promise<void>;
   signInWithGoogle: () => Promise<void>;
   onSignedIn: () => void;
@@ -57,14 +63,22 @@ export function WebSignIn({
   // Fail closed like the desktop: nothing beyond email+password is drawn until
   // the server says it is configured.
   const [methods, setMethods] = useState<{ emailPassword: boolean; google: boolean } | null>(null);
-  // The Mac app asks for the server first when it has none, and again after "Change".
+  // The Mac app shows the server field on the card when it has no server, and
+  // again after "Change". `connectedDraft` is the text the field last
+  // connected with: the server's own methods (Google) are only drawn for it.
   const serverUrl = desktop?.serverUrl ?? "";
-  const [choosingServer, setChoosingServer] = useState(desktop ? !serverUrl : false);
+  const [editingServer, setEditingServer] = useState(desktop ? !serverUrl : false);
   const [addressDraft, setAddressDraft] = useState(serverUrl);
+  const [connectedDraft, setConnectedDraft] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  const draftConnected = connectedDraft !== null && connectedDraft === addressDraft;
+  const methodsFor = !desktop || (serverUrl && (!editingServer || draftConnected)) ? serverUrl || "web" : null;
 
   useEffect(() => {
-    if (choosingServer) return;
+    if (methodsFor === null) {
+      setMethods(null);
+      return;
+    }
     let cancelled = false;
     setMethods(null);
     void api.getAuthMethods().then((m) => {
@@ -73,21 +87,23 @@ export function WebSignIn({
     return () => {
       cancelled = true;
     };
-  }, [api, choosingServer, serverUrl]);
+  }, [api, methodsFor]);
 
-  const connect = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!desktop || busy) return;
-    setBusy(true);
+  /** Adopt the typed server. `true` = a saved token already signed in. */
+  const connectDraft = async (): Promise<boolean> => {
+    if (!desktop) return false;
+    const draft = addressDraft;
     setServerError(null);
-    try {
-      await desktop.connect(addressDraft);
-      setChoosingServer(false);
-    } catch (err) {
-      setServerError(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
+    const signedIn = await desktop.connect(draft);
+    setConnectedDraft(draft);
+    return signedIn;
+  };
+
+  // Leaving the field connects at once, so a server's Google button shows
+  // before the person reaches it. A failure waits for Sign in to be shown.
+  const connectOnBlur = () => {
+    if (!desktop || busy || addressDraft.trim() === "" || draftConnected) return;
+    void connectDraft().catch(() => {});
   };
 
   const submit = async (e: React.FormEvent) => {
@@ -96,6 +112,15 @@ export function WebSignIn({
     setError(null);
     try {
       if (desktop) {
+        if (editingServer && !draftConnected) {
+          try {
+            if (await connectDraft()) return;
+          } catch (err) {
+            setServerError(err instanceof Error ? err.message : String(err));
+            setBusy(false);
+            return;
+          }
+        }
         await desktop.signIn({ email: email.trim(), password });
         desktop.onSignedIn();
         return;
@@ -123,64 +148,27 @@ export function WebSignIn({
   };
 
   const showPassword = methods?.emailPassword ?? true;
-
-  if (desktop && choosingServer) {
-    return (
-      <div className="web-sign-in">
-        <main className="modal auth-dialog web-sign-in-card" aria-labelledby={`${fieldId}-title`}>
-          <span className="web-sign-in-logo" aria-hidden="true">
-            <span className="wordmark-mark">
-              <span className="wordmark-layer wordmark-back" />
-              <span className="wordmark-layer wordmark-front" />
-            </span>
-          </span>
-          <div className="auth-title" id={`${fieldId}-title`}>
-            Sign in to Noam
-            <span className="auth-subtitle">Enter the address of your Noam server.</span>
-          </div>
-          <form onSubmit={connect} className="auth-form">
-            <div className="auth-field">
-              <label className="auth-label" htmlFor={`${fieldId}-server`}>
-                Server address
-              </label>
-              <input
-                id={`${fieldId}-server`}
-                value={addressDraft}
-                onChange={(e) => setAddressDraft(e.target.value)}
-                placeholder="https://notes.example.com"
-                spellCheck={false}
-                autoCapitalize="off"
-                autoFocus
-                aria-invalid={serverError ? true : undefined}
-                required
-              />
-            </div>
-            <button
-              className={`primary auth-submit${busy ? " is-busy" : ""}`}
-              type="submit"
-              disabled={busy || addressDraft.trim() === ""}
-              aria-busy={busy || undefined}
-            >
-              <span className="async-btn-label">Connect</span>
-              {busy && <Spinner size="xs" tone="on-accent" />}
-            </button>
-          </form>
-          {serverError && (
-            <div className="auth-error" role="alert">
-              {serverError}
-            </div>
-          )}
-          {serverUrl && (
-            <p className="auth-server-note">
-              <button type="button" className="linkish" onClick={() => setChoosingServer(false)}>
-                Back to {serverHost(serverUrl)}
-              </button>
-            </p>
-          )}
-        </main>
-      </div>
-    );
-  }
+  // While the server field is on the card, Google (once that server offers it)
+  // goes under the form, so the address stays the first thing to fill in.
+  const googleAfterForm = Boolean(desktop && editingServer);
+  const googleBlock = methods?.google ? (
+    <>
+      {googleAfterForm && showPassword && (
+        <div className="auth-divider">
+          <span>or</span>
+        </div>
+      )}
+      <button type="button" className="oauth-btn google" onClick={() => void google()} disabled={busy}>
+        <GoogleGlyph />
+        <span>Continue with Google</span>
+      </button>
+      {!googleAfterForm && showPassword && (
+        <div className="auth-divider">
+          <span>or</span>
+        </div>
+      )}
+    </>
+  ) : null;
 
   return (
     <div className="web-sign-in">
@@ -193,25 +181,63 @@ export function WebSignIn({
         </span>
         <div className="auth-title" id={`${fieldId}-title`}>
           Sign in to Noam
-          <span className="auth-subtitle">Use your work account.</span>
+          <span className="auth-subtitle">
+            {desktop && editingServer ? "Your server address, then your work account." : "Use your work account."}
+          </span>
         </div>
 
-        {methods?.google && (
-          <>
-            <button type="button" className="oauth-btn google" onClick={() => void google()} disabled={busy}>
-              <GoogleGlyph />
-              <span>Continue with Google</span>
+        {desktop && serverUrl && !editingServer && (
+          <div className="web-sign-in-server">
+            <span className="web-sign-in-server-dot" aria-hidden="true" />
+            <span className="web-sign-in-server-host">{serverHost(serverUrl)}</span>
+            <button
+              type="button"
+              className="linkish"
+              aria-label={`Change server (${serverHost(serverUrl)})`}
+              onClick={() => {
+                setAddressDraft(serverUrl);
+                setConnectedDraft(serverUrl);
+                setServerError(null);
+                setEditingServer(true);
+              }}
+            >
+              Change
             </button>
-            {showPassword && (
-              <div className="auth-divider">
-                <span>or</span>
-              </div>
-            )}
-          </>
+          </div>
         )}
+
+        {!googleAfterForm && googleBlock}
 
         {showPassword && (
           <form onSubmit={submit} className="auth-form">
+            {desktop && editingServer && (
+              <div className="auth-field">
+                <label className="auth-label" htmlFor={`${fieldId}-server`}>
+                  Server address
+                </label>
+                <input
+                  id={`${fieldId}-server`}
+                  value={addressDraft}
+                  onChange={(e) => {
+                    setAddressDraft(e.target.value);
+                    setServerError(null);
+                  }}
+                  onBlur={connectOnBlur}
+                  placeholder="https://notes.example.com"
+                  spellCheck={false}
+                  autoCapitalize="off"
+                  autoFocus
+                  aria-invalid={serverError ? true : undefined}
+                  aria-describedby={serverError ? `${fieldId}-server-error` : undefined}
+                  required
+                />
+                {serverError && (
+                  <div className="auth-error" id={`${fieldId}-server-error`} role="alert">
+                    {serverError}
+                  </div>
+                )}
+              </div>
+            )}
             <div className="auth-field">
               <label className="auth-label" htmlFor={`${fieldId}-email`}>
                 Email
@@ -223,7 +249,7 @@ export function WebSignIn({
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 autoComplete="email"
-                autoFocus
+                autoFocus={!(desktop && editingServer)}
                 required
               />
             </div>
@@ -252,28 +278,29 @@ export function WebSignIn({
             </button>
           </form>
         )}
+        {googleAfterForm && googleBlock}
         {error && (
           <div className="auth-error" role="alert">
             {error}
           </div>
         )}
-        {desktop && serverUrl && (
+        {desktop && editingServer && serverUrl && (
           <p className="auth-server-note">
-            <span>
-              Signing in to <strong>{serverHost(serverUrl)}</strong>
-            </span>
             <button
               type="button"
               className="linkish"
               onClick={() => {
                 setAddressDraft(serverUrl);
                 setServerError(null);
-                setChoosingServer(true);
+                setEditingServer(false);
               }}
             >
-              Change
+              Keep {serverHost(serverUrl)}
             </button>
           </p>
+        )}
+        {desktop && editingServer && !draftConnected && (
+          <p className="auth-server-note">Google sign-in shows up here once the server says it is on.</p>
         )}
       </main>
     </div>

@@ -73,6 +73,37 @@
 .web-sign-in-card .auth-title {
   font-size: var(--fs-xl, 22px);
 }
+/* The Mac app's saved server, one line at the top of the card (picked option
+   B "One screen", docs/design/mac-signin/): a green dot, the host, Change. */
+.web-sign-in-server {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2, 8px);
+  min-width: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg-subtle, var(--bg-app));
+  font-size: var(--fs-sm);
+}
+.web-sign-in-server-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+}
+.web-sign-in-server-host {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-primary);
+}
+.web-sign-in-server .linkish {
+  flex: none;
+}
 
 /* ---- Signed in: the sidebar and the note ---- */
 .web-workspace {

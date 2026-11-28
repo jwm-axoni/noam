@@ -14,8 +14,9 @@
 //    WEB_E2E_SKIP_SEED=1.
 // 2. Starts the real server.
 // 3. Drives headless Chromium with a macOS user agent:
-//    - no server saved: the sign-in card asks for the server address first; a
-//      bad address is refused in place, the server's is accepted;
+//    - no server saved: ONE card holds the server address, email and password
+//      (picked option B "One screen", docs/design/mac-signin/); a bad address
+//      is refused in place under its field, the server's is accepted;
 //    - signs in: the token goes to the keychain, never a cookie, and every API
 //      call carries it as a bearer header;
 //    - routes live in the hash (`#/v/…`), back works, a reload lands on the
@@ -23,7 +24,8 @@
 //    - Home's Featured covers load through the token as blob: URLs;
 //    - a row's Copy link names the SERVER's address;
 //    - the traffic-light strip: a drag strip and the screens one strip lower;
-//    - Sign out clears the keychain and comes back to sign-in.
+//    - Sign out clears the keychain and comes back to sign-in, where the saved
+//      server is one line with Change (which opens the field, and Keep closes it).
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-mac-shell).
 //
@@ -201,30 +203,31 @@ try {
   });
   const shots = [];
 
-  // ---- No server saved: the address comes first ----------------------------
+  // ---- No server saved: one card, the address first --------------------------
   await page.goto(`${APP}/`, { waitUntil: "load" });
-  const address = page.getByLabel("Server address");
+  const address = page.getByLabel("Server address", { exact: true });
   await address.waitFor({ timeout: 20000 });
   check("the Mac shell boots instead of the classic app", (await page.locator(".web-sign-in").count()) === 1);
   check("the page is marked as the Mac host", (await page.evaluate(() => document.documentElement.dataset.host)) === "desktop");
-  shots.push(await shot(page, "1-server-address"));
+  check(
+    "one card holds the server, email and password",
+    (await page.getByLabel("Email").count()) === 1 && (await page.getByLabel("Password").count()) === 1,
+  );
+  check("there is no separate Connect step", (await page.getByRole("button", { name: "Connect" }).count()) === 0);
+  check("the server field comes first", (await page.evaluate(() => document.activeElement?.getAttribute("placeholder"))) === "https://notes.example.com");
+  shots.push(await shot(page, "1-one-screen"));
   await address.fill("not a server ::");
-  await page.getByRole("button", { name: "Connect" }).click();
-  await page.locator(".auth-error").waitFor();
-  check("a bad address is refused in place", (await page.getByLabel("Server address").count()) === 1);
-  await address.fill(SERVER);
-  await page.getByRole("button", { name: "Connect" }).click();
-  await page.getByLabel("Email").waitFor({ timeout: 15000 });
-  const note = await page.locator(".auth-server-note").innerText();
-  check("the form says which server it signs in to", note.includes(`127.0.0.1:${PORT}`), note);
-  check("the address is saved through the Mac app", (await standIn(page)).server === SERVER);
-  shots.push(await shot(page, "2-sign-in-form"));
-
-  // ---- Sign in: keychain token, bearer header, hash routes -----------------
   await page.getByLabel("Email").fill(OWNER.email);
   await page.getByLabel("Password").fill(OWNER.password);
   await page.getByRole("button", { name: "Sign in" }).click();
+  await page.locator(".auth-field .auth-error").waitFor();
+  check("a bad address is refused in place", (await address.count()) === 1 && (await address.getAttribute("aria-invalid")) === "true");
+  check("a bad address signs nobody in", !(await page.evaluate(() => location.hash.startsWith("#/v/"))));
+  await address.fill(SERVER);
+  // ---- Sign in: keychain token, bearer header, hash routes -----------------
+  await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForFunction(() => location.hash.startsWith("#/v/"), null, { timeout: 20000 });
+  check("the address is saved through the Mac app", (await standIn(page)).server === SERVER);
   await page.locator(".web-sections").waitFor({ timeout: 20000 });
   const kc = (await standIn(page)).keychain;
   check("the session token went to the keychain", typeof kc[`session-v2:${SERVER}`] === "string" && kc[`session-v2:${SERVER}`].length > 10);
@@ -337,7 +340,17 @@ try {
   await page.getByLabel("Email").waitFor({ timeout: 20000 });
   const after = await standIn(page);
   check("sign-out clears the keychain", !after.keychain[`session-v2:${SERVER}`]);
-  check("sign-out lands on sign-in, server kept", (await page.locator(".auth-server-note").innerText()).includes(`127.0.0.1:${PORT}`));
+  const serverLine = page.locator(".web-sign-in-server");
+  check("sign-out lands on sign-in, server kept as one line", (await serverLine.innerText()).includes(`127.0.0.1:${PORT}`));
+  check("a saved server folds the field away", (await page.getByLabel("Server address", { exact: true }).count()) === 0);
+  shots.push(await shot(page, "2-returning"));
+  await serverLine.getByRole("button", { name: /Change server/ }).click();
+  const reopened = page.getByLabel("Server address", { exact: true });
+  await reopened.waitFor();
+  check("Change opens the field with the saved address", (await reopened.inputValue()) === SERVER);
+  await page.getByRole("button", { name: `Keep 127.0.0.1:${PORT}` }).click();
+  await serverLine.waitFor();
+  check("Keep folds it back without changing the server", (await standIn(page)).server === SERVER && (await page.getByLabel("Server address", { exact: true }).count()) === 0);
 
   check("no page errors", problems.length === 0, problems.slice(0, 5).join(" | "));
   console.log(`screenshots: ${SHOTS}`);
