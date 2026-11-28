@@ -246,7 +246,8 @@ try {
   await page.waitForURL(/\/n\//, { timeout: 20000 });
   check("a row opens its page", true);
   // New note lands in Sales' own folder, and Home shows it when it is opened again.
-  await page.locator(".web-side-top button[aria-label='New note']").click();
+  await page.locator(".web-side-top button[aria-label='New']").click();
+  await page.getByRole("menuitem", { name: "Page", exact: true }).click();
   await page.waitForFunction(() => /Untitled/.test(document.querySelector(".web-crumb")?.textContent ?? ""), null, { timeout: 20000 });
   const made = await one(
     `SELECT rel_path FROM notes WHERE vault_id = $1 AND rel_path ILIKE '%Untitled%' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`,

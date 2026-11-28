@@ -227,7 +227,8 @@ try {
   await page.screenshot({ path: join(SHOTS, "spaces-A2-hr.png") });
 
   // A new note lands in HR.
-  await page.locator(".web-side-top button[aria-label='New note']").click();
+  await page.locator(".web-side-top button[aria-label='New']").click();
+  await page.getByRole("menuitem", { name: "Page", exact: true }).click();
   await page.waitForFunction(() => /Untitled/.test(document.querySelector(".web-crumb")?.textContent ?? ""), null, { timeout: 20000 });
   const created = await one(
     `SELECT rel_path FROM notes WHERE vault_id = $1 AND rel_path ILIKE '%Untitled%' AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1`,

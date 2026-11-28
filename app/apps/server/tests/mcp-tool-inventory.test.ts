@@ -25,7 +25,7 @@ function classify(a: { readOnlyHint?: boolean; destructiveHint?: boolean } | und
 }
 
 describe("MCP tool inventory", () => {
-  it("exposes exactly these 48 tools, classified by their annotations", () => {
+  it("exposes exactly these 51 tools, classified by their annotations", () => {
     expect(Object.fromEntries(TOOLS.map((t) => [t.name, classify(t.annotations)]))).toEqual({
       list_vaults: "read",
       list_folders: "read",
@@ -43,6 +43,13 @@ describe("MCP tool inventory", () => {
       duplicate_note: "write",
       // A page's own icon and colour: edit_note's gate, a frontmatter edit.
       set_page_icon: "write",
+      // One flat frontmatter property (a board's card move, a table's cell):
+      // edit_note's gate, a minimal span edit.
+      set_page_property: "write",
+      // Database pages: a page whose frontmatter says it shows the pages of one
+      // type as a list, a table or a board. create_note's gates / edit_note's.
+      create_database: "write",
+      update_database: "write",
       create_folder: "write",
       delete_folder: "destructive",
       move_note: "write",
@@ -100,7 +107,7 @@ describe("MCP tool inventory", () => {
       list_inbox: "read",
       file_page: "write",
     });
-    expect(TOOLS).toHaveLength(48);
+    expect(TOOLS).toHaveLength(51);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],

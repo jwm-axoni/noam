@@ -8,6 +8,9 @@ import {
   createNote,
   duplicateNote,
   setPageIcon,
+  setPageProperty,
+  createDatabase,
+  updateDatabase,
   deleteFolder,
   deleteNote,
   editNote,
@@ -632,6 +635,73 @@ export const TOOLS: McpTool[] = [
       additionalProperties: false,
     },
     handler: (ctx, a) => setPageIcon(ctx, reqStr(a, "docId"), a.icon, a.color),
+  },
+  {
+    name: "set_page_property",
+    description:
+      "Set or clear ONE flat frontmatter property of a note (for example status, owner, due), leaving every other byte of the note as it is. This is the change a board makes when a card moves to another lane, and how you fill in a cell of a database page's row. value is one line of text; pass null to clear the property. A property written as a list or over several lines is refused: change that one with edit_note. Not for type (use file_page) or noam_* keys. Needs edit access to the note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        key: S("The property's name as the note writes it, e.g. status"),
+        value: { type: ["string", "null"], description: "The new value (one line), or null to clear it" },
+      },
+      required: ["docId", "key", "value"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) => setPageProperty(ctx, reqStr(a, "docId"), reqStr(a, "key"), a.value),
+  },
+  {
+    name: "create_database",
+    description:
+      "Create a database page: a page that shows OTHER pages as a list, a table or a board. Its rows are the pages whose type is `type` (every page that says `type: <type>` in its frontmatter, or that a set-up type files; see list_types), and each row is a normal page. The database holds no rows itself: add a row with create_note (start its content with frontmatter `type: <type>` and the properties to fill in), change a cell with set_page_property, and find the rows with query_knowledge filtered on type. relPath is the vault-relative path ending in .md; every folder in it must already exist. Never overwrites a page already at that path. People only see the rows they can already read.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        vaultId: S("Vault id from list_vaults"),
+        relPath: S("Vault-relative path ending in .md, e.g. 'Operations/Projects tracker.md'"),
+        type: S("The page type whose pages are the rows, e.g. Project"),
+        view: S("How it opens: list | table | board (default table)"),
+        columns: { type: "array", items: { type: "string" }, description: "The properties shown, in order, e.g. [\"status\", \"owner\", \"due\"]. Omit to show the type's own properties." },
+        group: S("The property a board's lanes come from, e.g. status"),
+        sort: S("name | updated | a property name; a leading - sorts Z to A, e.g. -due"),
+        description: S("Optional plain Markdown shown above the rows"),
+      },
+      required: ["vaultId", "relPath", "type"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) =>
+      createDatabase(ctx, {
+        vaultId: reqStr(a, "vaultId"),
+        relPath: reqStr(a, "relPath"),
+        type: a.type,
+        view: a.view,
+        columns: a.columns,
+        group: a.group,
+        sort: a.sort,
+        description: optStr(a, "description"),
+      }),
+  },
+  {
+    name: "update_database",
+    description:
+      "Change a database page's settings: which page type its rows are (type), how it opens (view: list | table | board), the properties shown (columns, in order), the property a board groups by (group) and the sort (name | updated | a property, with a leading - for Z to A). Pass only what changes; null clears columns, group or sort back to the default. The page's own text (its description) is not touched: change that with edit_note. Refused on a page that is not a database (make one with create_database). Needs edit access to the page.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("The database page's docId"),
+        type: S("The page type whose pages are the rows"),
+        view: S("list | table | board"),
+        columns: { type: ["array", "null"], items: { type: "string" }, description: "The properties shown, in order; null = the type's own" },
+        group: { type: ["string", "null"], description: "The property a board's lanes come from; null = the first that fits" },
+        sort: { type: ["string", "null"], description: "name | updated | a property, with a leading - for Z to A; null = by name" },
+      },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    handler: (ctx, a) =>
+      updateDatabase(ctx, reqStr(a, "docId"), { type: a.type, view: a.view, columns: a.columns, group: a.group, sort: a.sort }),
   },
   {
     name: "delete_note",

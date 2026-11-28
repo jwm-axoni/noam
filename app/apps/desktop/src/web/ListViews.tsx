@@ -1,6 +1,7 @@
-// The table and board views of the middle list (picked option A: a List ·
-// Table · Board switch in the list header; Table and Board take the whole
-// width). Every decision is in the pure `viewsModel.ts`; this file draws it.
+// The table and the board a database page draws its rows as (`DatabasePage.tsx`;
+// they began as a List · Table · Board switch on the middle list, #119, and
+// moved onto the page). Every decision is in the pure `viewsModel.ts`; this
+// file draws it.
 //
 // A board move is one `PUT /api/notes/:docId/property` (the page's own `.md`
 // changes). The card moves at once and moves back, with the server's reason,
@@ -15,6 +16,8 @@ import { initials } from "./membersModel";
 import { itemTitle } from "./sidebarModel";
 import { agoFromIso } from "../components/versionFormat";
 import { ICON } from "./WebChrome";
+import { shownIcon } from "./iconModel";
+import { PageIcon } from "./PageIcon";
 import {
   cellText,
   displayValue,
@@ -23,6 +26,7 @@ import {
   laneStep,
   ownerOf,
   propertyKeys,
+  valuesOf,
   verifiedCell,
   type Lane,
   type SortColumn,
@@ -116,8 +120,11 @@ export function TableView({
   onOpen,
   onNew,
   newBusy,
+  newLabel = "+ New page",
   now,
 }: {
+  /** What the line under the last row says. */
+  newLabel?: string;
   items: ViewItem[];
   columns: TableColumn[];
   sort: SortState;
@@ -164,7 +171,8 @@ export function TableView({
             <tr key={it.docId} className={it.docId === selectedDocId ? "is-selected" : ""}>
               <td className="is-name">
                 <button type="button" className="web-view-open" onClick={() => onOpen(it.docId)}>
-                  {itemTitle(it.relPath)}
+                  <PageIcon icon={shownIcon(it.icon, it.type)} />
+                  <span>{itemTitle(it.relPath)}</span>
                 </button>
               </td>
               {columns.map((c) => (
@@ -176,7 +184,7 @@ export function TableView({
       </table>
       {onNew && (
         <button type="button" className="web-view-add" disabled={newBusy} onClick={onNew}>
-          {newBusy ? "Creating…" : "+ New page"}
+          {newBusy ? "Creating…" : newLabel}
         </button>
       )}
     </div>
@@ -200,10 +208,27 @@ function cell(it: ViewItem, c: TableColumn, now: number): ReactNode {
       </span>
     );
   }
-  const text = cellText(it, c.key);
-  if (text === null) return <span className="web-view-none">—</span>;
-  if (PILL_KEYS.has(c.key.toLowerCase()) && !text.includes(",")) return <ValuePill value={text} />;
-  if (c.key.toLowerCase() === "owner") return <Who name={text} />;
+  return <PropertyValue item={it} propKey={c.key} now={now} />;
+}
+
+/** One property of a page as a table cell or a list row draws it: a status pill, a person, tags as chips, a short date. */
+export function PropertyValue({ item, propKey, now, blank = true }: { item: ViewItem; propKey: string; now: number; blank?: boolean }) {
+  const text = cellText(item, propKey);
+  if (text === null) return blank ? <span className="web-view-none">—</span> : null;
+  const key = propKey.toLowerCase();
+  if (PILL_KEYS.has(key) && !text.includes(",")) return <ValuePill value={text} />;
+  if (key === "owner") return <Who name={text} />;
+  if (key === "tags") {
+    return (
+      <span className="web-view-chips">
+        {(valuesOf(item, propKey) ?? []).map((t) => (
+          <span key={t} className="web-list-tag">
+            {t}
+          </span>
+        ))}
+      </span>
+    );
+  }
   return <span>{displayValue(text, now)}</span>;
 }
 
@@ -212,22 +237,28 @@ export function ColumnsMenu({
   items,
   shown,
   onChange,
+  label = "Columns",
+  offered,
 }: {
   items: ViewItem[];
   shown: string[];
   onChange: (next: string[]) => void;
+  /** The button's word (a database page says "Properties"). */
+  label?: string;
+  /** The keys to offer, in order; absent = every property these rows carry. */
+  offered?: readonly string[];
 }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLSpanElement>(null);
   useOutside(ref, open, () => setOpen(false));
-  const keys = propertyKeys(items);
+  const keys = offered ? [...offered] : propertyKeys(items);
   return (
     <span className="web-view-menu" ref={ref}>
       <button type="button" className="web-btn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>
-        Columns
+        {label}
       </button>
       {open && (
-        <div className="web-view-pop" role="group" aria-label="Columns">
+        <div className="web-view-pop" role="group" aria-label={label}>
           {keys.length === 0 ? (
             <p className="web-view-muted">These pages have no properties yet.</p>
           ) : (
@@ -432,15 +463,9 @@ export function BoardView({
         </span>
         <span className="web-card-meta">
           {owner ? <Who name={owner} /> : <span />}
-          <span className="web-card-right">
-            {item.freshness === "overdue" && (
-              <span className="web-view-verified is-overdue">
-                <span className="web-view-dot" aria-hidden="true" />
-                Overdue
-              </span>
-            )}
-            {due && <span>{due}</span>}
-          </span>
+          {/* A card is the page's name, its owner and its date. Whether the page is due a review is the
+              page's own business: "Overdue" beside a due date read as the work being late. */}
+          <span className="web-card-right">{due && <span>{due}</span>}</span>
         </span>
       </button>
     );
