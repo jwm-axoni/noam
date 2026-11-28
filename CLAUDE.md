@@ -918,6 +918,21 @@ move shows readers that approved version meanwhile, which the dialog says. A pub
 its answer loads. Every decision is in the pure `kbModel.ts`. Browser proof: `scripts/web-e2e-kb.mjs` (demo
 seed; it WIPES its scratch db unless `WEB_E2E_SKIP_SEED=1`, and submits and publishes the showcase page).
 
+**The Mac app on the web screens** (flagged; `lib/desktopShell.ts`: `localStorage["noam.desktop.shell"] =
+"web"` or `VITE_NOAM_DESKTOP_SHELL=web`, never on iOS; the classic `App.tsx` stays the default until
+folders and saving to `.md` files land). `main.tsx` then boots `web/DesktopWebApp.tsx`, which hands
+`WebApp` everything a tab gets from being served by the server: `authManager` (the saved server address,
+asked for on `WebSignIn`'s one sign-in card through its `desktop` prop, picked option B in `docs/design/mac-signin/`: the server field on the card at first launch, then one line with Change; only the newest connect may change the saved server, and the bearer token in the keychain, never a
+cookie), and a `WebHost` (`web/host.ts`). Every place the shell used `window.location`, history, its own
+origin or `window.open` goes through `useWebHost()`: a tab's host is the URL path; the Mac's
+(`createHashHost`) keeps the route in the hash (`#/v/…`, so a reload never asks the asset server for an
+app path), names the SERVER's address in shareable links and opens outside URLs in the default browser.
+Images: `setBlobLoader` makes `blobUrl` fetch each blob once with the token into an object URL (a
+`tauri://localhost` page cannot load `/api/blobs/…`), and `onBlobSettled` redraws what waited on one.
+`data-host="desktop"` + `data-platform="macos"` adds a 28 px drag strip over the traffic lights.
+Browser proof: `scripts/web-e2e-mac-shell.mjs` (demo seed; a Tauri stand-in for the keychain and server
+setting, the built web bundle served on `localhost:1420`, a trusted origin).
+
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same
 Hocuspocus instance is also served on the HTTP port at `/sync` (`sync/http-upgrade.ts`) so the whole

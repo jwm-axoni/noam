@@ -34,9 +34,97 @@ export const UNAVAILABLE_ASSET = "data:,";
 const LOADABLE_SCHEME = /^(https?:|data:|blob:)/i;
 const ANY_SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
-/** The download route for one blob, relative to the page's own origin. */
-export function blobUrl(id: string): string {
+/** The download route for one blob, relative to the server's origin. */
+export function blobPath(id: string): string {
   return `/api/blobs/${encodeURIComponent(id)}`;
+}
+
+/**
+ * Bytes for one blob, for a host whose page is NOT served by the server: the
+ * Mac app's webview has no session cookie for the server's origin, so a plain
+ * `<img src="/api/blobs/…">` would neither reach the server nor carry the
+ * bearer token. There, each blob is fetched once with the token and drawn from
+ * an object URL. A tab sets no loader and keeps the plain route.
+ */
+/**
+ * Fetches one blob with the host's own credentials. Give the response's
+ * `type` when there is one: an object URL is drawn by its Blob's type, and
+ * an SVG with none is not an image to the browser.
+ */
+export type BlobLoader = (id: string) => Promise<Uint8Array | { bytes: Uint8Array; type: string }>;
+
+let blobLoader: BlobLoader | null = null;
+const objectUrls = new Map<string, string>();
+const loadingBlobs = new Set<string>();
+// id → when its fetch failed; it is tried again after BLOB_RETRY_MS, so one
+// dropped connection does not leave an image broken until the next launch.
+const failedBlobs = new Map<string, number>();
+export const BLOB_RETRY_MS = 30_000;
+const blobListeners = new Set<() => void>();
+
+/** Install (or with `null` remove) the loader; every cached object URL is let go. */
+export function setBlobLoader(next: BlobLoader | null): void {
+  blobLoader = next;
+  for (const url of objectUrls.values()) URL.revokeObjectURL(url);
+  objectUrls.clear();
+  loadingBlobs.clear();
+  failedBlobs.clear();
+}
+
+/**
+ * The type an object URL may carry: media only. A blob's stored type is the
+ * uploader's word, and a `text/html` object URL opened as a page would run in
+ * the app's own origin, so anything else is left untyped. (SVG is safe here:
+ * an `<img>` never runs its scripts.)
+ */
+export function drawableType(type: string): string {
+  const t = type.trim().toLowerCase();
+  return /^(image\/(png|jpeg|gif|webp|avif|bmp|svg\+xml)|video\/[a-z0-9.+-]+|audio\/[a-z0-9.+-]+|application\/pdf)$/.test(t)
+    ? t
+    : "";
+}
+
+/** Called each time a loader fetch settles, so the embeds that were "Loading…" redraw. */
+export function onBlobSettled(listener: () => void): () => void {
+  blobListeners.add(listener);
+  return () => blobListeners.delete(listener);
+}
+
+/**
+ * What an embed's `src` is for one blob: the download route in a tab; with a
+ * loader, its object URL once fetched, `""` (the widget's "Loading image…")
+ * while it is on the way, and the unavailable `data:` URL after a failure.
+ */
+export function blobUrl(id: string): string {
+  if (!blobLoader) return blobPath(id);
+  const hit = objectUrls.get(id);
+  if (hit) return hit;
+  const failedAt = failedBlobs.get(id);
+  if (failedAt !== undefined) {
+    if (Date.now() - failedAt < BLOB_RETRY_MS) return UNAVAILABLE_ASSET;
+    failedBlobs.delete(id);
+  }
+  if (!loadingBlobs.has(id)) {
+    loadingBlobs.add(id);
+    const loader = blobLoader;
+    loader(id)
+      .then(
+        (bytes) => {
+          if (blobLoader !== loader) return;
+          const file = bytes instanceof Uint8Array ? { bytes, type: "" } : bytes;
+          objectUrls.set(id, URL.createObjectURL(new Blob([file.bytes as BlobPart], { type: drawableType(file.type) })));
+        },
+        () => {
+          if (blobLoader === loader) failedBlobs.set(id, Date.now());
+        },
+      )
+      .finally(() => {
+        if (blobLoader !== loader) return;
+        loadingBlobs.delete(id);
+        for (const l of [...blobListeners]) l();
+      });
+  }
+  return "";
 }
 
 /**
@@ -130,6 +218,8 @@ export class WebAssetIndex {
     },
   ) {}
 
+  private unsubscribeBlobs: (() => void) | null = null;
+
   /** Has the first list answered? */
   get loaded(): boolean {
     return this.index !== null;
@@ -140,6 +230,19 @@ export class WebAssetIndex {
     const resolution = resolveWebAsset({ index: this.index, documentPath, source });
     if (resolution.kind === "missing") this.noteMiss(resolution.path);
     return assetSrc(resolution);
+  }
+
+  /**
+   * The server path of the blob an attachment link names (`/api/blobs/…`),
+   * for "Open", whatever the host draws embeds from; null when it names none
+   * this person may read.
+   */
+  attachmentPath(documentPath: string, source: string): string | null {
+    if (!this.index) return null;
+    const reference = resolveVaultReference({ documentPath, source });
+    const id = reference ? this.index.get(reference.path) : undefined;
+    if (reference && !id) this.noteMiss(reference.path);
+    return id ? blobPath(id) : null;
   }
 
   /**
@@ -157,6 +260,10 @@ export class WebAssetIndex {
   /** Fetch the list (again). Resolves once it has answered or failed. */
   load(): Promise<void> {
     if (this.destroyed) return Promise.resolve();
+    // A host that fetches blobs itself redraws as each one lands.
+    this.unsubscribeBlobs ??= onBlobSettled(() => {
+      if (!this.destroyed) this.deps.onChange();
+    });
     this.inflight ??= this.deps
       .list()
       .then(
@@ -193,6 +300,8 @@ export class WebAssetIndex {
 
   destroy(): void {
     this.destroyed = true;
+    this.unsubscribeBlobs?.();
+    this.unsubscribeBlobs = null;
     if (this.timer) (this.deps.clearTimeout ?? clearTimeout)(this.timer);
     this.timer = null;
   }

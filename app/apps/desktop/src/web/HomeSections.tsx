@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { OrgHome, WhatsNewFilter, WhatsNewItem } from "../lib/homeTypes";
-import { indexBlobs, resolveWebAsset } from "./blobAssets";
+import { indexBlobs, onBlobSettled, resolveWebAsset, UNAVAILABLE_ASSET } from "./blobAssets";
 import {
   featuredCards,
   feedRows,
@@ -73,15 +73,20 @@ export function useCoverImages(
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, vaultKeyList]);
+  // A host that fetches blobs itself (the Mac app) answers each cover later.
+  const [blobsSettled, setBlobsSettled] = useState(0);
+  useEffect(() => onBlobSettled(() => setBlobsSettled((n) => n + 1)), []);
   return useMemo(() => {
     const out = new Map<string, string>();
     for (const c of cards) {
       if (c.cover.kind !== "image") continue;
       const r = resolveWebAsset({ index: indexes.get(c.vaultId) ?? null, documentPath: "", source: c.cover.src });
-      if (r.kind === "url") out.set(c.docId, r.url);
+      // "" is still loading and `data:,` failed: neither is a picture to draw.
+      if (r.kind === "url" && r.url && r.url !== UNAVAILABLE_ASSET) out.set(c.docId, r.url);
     }
     return out;
-  }, [cards, indexes]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cards, indexes, blobsSettled]);
 }
 
 export function FeaturedCardView({
