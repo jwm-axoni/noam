@@ -695,12 +695,12 @@ explanation. Writes are `POST /api/shares` / `DELETE /api/shares/:id`, refusals 
 in the server's words. Every decision is in the pure `shareModel.ts`. Browser proof:
 `scripts/web-e2e-share.mjs` (demo seed; the showcase shares the managed HR "Remote work" by name and stars
 three notes for the owner; it also checks a My notes note and the folder-row confirm).
-**Page info** is the rail's fifth tool (`PageInfoPanel.tsx`, from the picked properties/page-info mockup;
+**Page info** is the rail's sixth tool, after Properties (`PageInfoPanel.tsx`, from the picked properties/page-info mockup;
 needs a note): "On this page" is the editor's own outline (`lib/editor/outline.ts` `extractOutline`, which
 `LiveNote` publishes for its bound AND reading views, so a fenced `#` is not a heading and neither is a `#` line inside the frontmatter; a click moves the
 cursor there) and "Linked from" is `GET …/notes/:docId/backlinks` (no context snippets yet). Indents and
 labels are in the pure `pageInfoModel.ts`. Browser proof: `scripts/web-e2e-info.mjs` (review seed).
-**Comments** (picked option B, mockups + parity list in `docs/design/comments/`) are the rail's seventh tool,
+**Comments** (picked option B, mockups + parity list in `docs/design/comments/`) are the rail's eighth tool,
 after the Verification shield, with an open-thread count (`NoteRail commentCount`; the ⋯ menu at phone width).
 `lib/editor/comments.ts` draws the yellow highlights (`setCommentRanges`, mapped through edits between pushes)
 and the selection toolbar: a CM tooltip BELOW the selection (the highlight-colour bar sits above), Bold +
@@ -746,7 +746,7 @@ menu takes focus on open, arrows walk it, Esc returns focus to its opener. Every
 **The row menu** (the picked list header mockup's right-click state, mockup + parity list in
 `docs/design/row-menu/`, `RowMenu.tsx`): a right-click, the menu key or Shift+F10 on a row of the middle list
 opens a menu at the pointer (portalled, pulled back inside the window; a bottom sheet after a 500 ms press
-below 700 px, where a short tap still opens the page): Open in new tab, Add to / Remove from Starred (the top
+below 700 px, where a short tap still opens the page): Open in new tab, Show related pages (the Properties panel, see Relationships below), Add to / Remove from Starred (the top
 bar's `toggleStar`), Rename, Change icon (the icon picker, see Outline icons above), Duplicate, Move to…,
 Copy link, Export… (the existing `ExportDialog`) and Delete.
 Rename and Move are the ordinary note PATCH (a rename keeps the folder and the doc id; a slash, an empty name
@@ -827,6 +827,36 @@ and the board). Agents: `create_database`, `update_database`, `set_page_property
 drawing: "+ Add view" (extra named views), a rule-based Filter, and a Databases group in the sidebar. Browser
 proof: `scripts/web-e2e-database.mjs` (demo seed, whose showcase adds "Projects tracker" over the nine
 project pages).
+**Relationships** (picked option A "Properties side panel", mockup + parity list in
+`docs/design/relationships/`, `PropertiesSidePanel.tsx`): the rail's fifth tool, Properties (two sliders;
+`drawer.ts` `"properties"`, needs a note; the ⋯ menu at phone width). A relationship is an ORDINARY frontmatter
+property whose values are page links, written the way Obsidian reads it (`related_to: ["[[Booking travel]]",
+"[[Company cards]]"]`); it is NOT the desktop's older `noam_relationships` (the `noam-related` view still
+reads those, and the panel does not show them). The panel is the shared `PropertiesPanel` in its `panel`
+layout (name left, value right, no box, "+ Add property"; the narrow-container stacking is switched off), a
+rule, one group per relationship (**Area**, **Belongs to**, **Related to** always, then what the page's type
+marks as `pages`, then every other property that holds only links, then ones just named here), a full-width
+outlined "+ Add relationship", a rule, and "Linked from" (`PageInfoPanel.tsx LinkedFrom`, shared with Page
+info). A group lists its pages as cards (the page's own icon via `GET …/page-faces`, name; a link nobody
+here can open reads "Not found") and ends in a dashed **Add** box, which opens a search over the tree's pages
+(`pickerRows`: not this page, not ones already there, not hidden kinds; arrows, Enter, Esc); Remove shows on a
+hovered or focused card (always below 700 px). Every change is ONE editor transaction planned against the
+editor's text at the click (`planAddTarget` / `planRemoveTarget` over `lib/frontmatter/edit.ts`; the last
+page out removes the property), so it reaches the `.md`, Yjs undo and teammates like typing. A new
+relationship's name becomes its key (`Depends on` → `depends_on`, `relationNameProblem` refuses a taken or
+reserved one in the window) and nothing is written until its first page. A link is the page's file name, or
+its whole path when another page shares the name (`linkFor`). Relationships are drawn ONCE: the row under the
+title and the panel's property list leave them out (`NoteHeaderOptions.hideEntry`, `isRelationEntry`).
+`LiveNote` publishes its view (bound or reading) through `propertiesHandle.ts` and bumps it when the
+frontmatter or editability changes; a knowledge base page's Published side publishes a detached, read-only
+view of the approved text (`KbPublishedDoc`), so the panel shows the published properties and offers no
+change, as it does for anyone who can only read. Unsupported YAML makes the panel read-only with "Show as
+YAML". "Show related pages" in the row menu (after Open in new tab) opens the page with the panel open. A
+list row's property chip shows a link as its page name (`listViewModel.ts plainLink`). Every decision is in
+the pure `relationsModel.ts`. Agents: `list_relationships`, `add_relationship`, `remove_relationship`. Not
+built: a "Has" inverse per relationship (Linked from covers incoming links) and auto-filing by relationship.
+Known gap: renaming the target breaks the link, as with any wikilink. Browser proof:
+`scripts/web-e2e-relations.mjs` (demo seed, whose showcase relates three HR policies to existing pages).
 **Page covers** (picked option A, a full-width banner, mockups + parity list in `docs/design/cover/`,
 `PageCover.tsx`): the banner runs edge to edge across the note column, 220 px, under the top bar; editors get
 Change cover / Reposition / Remove on hover (one "Cover" button and a bottom sheet below 700 px) and "Add
@@ -1069,6 +1099,22 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   characters, view one of three, ≤ 12 columns, never `type` or `noam_*`). `inbox/to-sort.ts` leaves database
   pages out (`isDatabaseHead`). Proofs: `tests/database-page.test.ts`. A group
   grant reaches nothing under an item set Private, as in the resolver.
+  **Relationships** (`knowledge/relationships.ts`, pure; the web's `relationsModel.ts` reads the same shape):
+  a frontmatter property whose values are ALL `[[page]]` links (never `type`, `tags`, `aliases`, `title` or
+  `noam_*`), resolved like any wikilink (path, then file name, then title). It points at pages and grants
+  nothing. MCP: `list_relationships { docId }` (`read_note`'s gates; each relationship with its pages, a link
+  the TOKEN cannot open or that names no page as `{ link, found: false }`, at most `LIST_RELATIONSHIPS_CAP`
+  resolved, resolved targets recorded with `mcpRecordListed`), `add_relationship { docId, relation, target }`
+  and `remove_relationship` (`edit_note`'s gates via `requireWritableContent`; `relation` is a name or key
+  matched by `relationSlug`, the page's own spelling kept, a new one written as its slug; `target` a docId or
+  name the token can open in the same vault, or for a removal the link text; the link is the file name, or
+  the whole path when a namesake the token reads exists). Each is ONE `frontmatter-set.ts planEditList` edit
+  of that property's line under the doc writer's per-doc lock (a flow list `[...]`, 50 items at most, every
+  other byte kept; the last item out removes the line; a property holding anything but links, or a
+  frontmatter the planner does not model, is refused with nothing written). `GET
+  /api/vaults/:vaultId/page-faces?ids=a,b` (member; ≤ `PAGE_FACES_MAX` 100 ids) answers `{ faces: [{ docId,
+  icon, type }] }` for the ids in the caller's readable set only (any other id is simply not answered), which
+  is what the web's relationship cards draw. Proofs: `tests/relationships.test.ts`.
   `http/routes/search.ts` — `GET /api/vaults/:vaultId/search?q=&cursor=&limit=` (member; default 20, max 50;
   q ≤ 200, blank 400 `query_required`): full-text over the readable set minus hidden kinds and deleted notes, on
   `note_index.search_tsv` (migration 042, a stored `to_tsvector('simple', title || left(body, 100k))`) via
@@ -1400,7 +1446,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page` (51; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page` (54; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an

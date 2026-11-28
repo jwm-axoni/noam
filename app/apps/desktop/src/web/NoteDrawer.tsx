@@ -35,6 +35,15 @@ const INFO = (
   </svg>
 );
 
+/** Properties: two sliders. */
+export const PROPERTIES_ICON = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M4.5 8h8M16.5 8h3M4.5 16h3M11.5 16h8" />
+    <circle cx="14.5" cy="8" r="2" />
+    <circle cx="9.5" cy="16" r="2" />
+  </svg>
+);
+
 /** Comments: a speech bubble. */
 export const COMMENT_ICON = (
   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -48,6 +57,7 @@ export const DRAWER_TAB_ICON: Record<DrawerTab, ReactNode> = {
   access: SHIELD,
   people: panelRegistry.presence.icon,
   ask: ICON.sparkle,
+  properties: PROPERTIES_ICON,
   info: INFO,
   comments: COMMENT_ICON,
 };
@@ -146,6 +156,7 @@ export const DRAWER_TAB_TITLE: Record<DrawerTab, string> = {
   access: DRAWER_TAB_LABEL.access,
   people: DRAWER_TAB_LABEL.people,
   ask: DRAWER_TAB_LABEL.ask,
+  properties: DRAWER_TAB_LABEL.properties,
   info: DRAWER_TAB_LABEL.info,
   comments: DRAWER_TAB_LABEL.comments,
 };
@@ -166,6 +177,7 @@ export function NoteDrawer({
   accessEntries,
   ask,
   info,
+  properties,
   comments,
 }: {
   /** The store has been bound to this vault (role known); the panels wait for it. */
@@ -183,6 +195,8 @@ export function NoteDrawer({
   ask?: ReactNode;
   /** The Page info tab's panel (no store binding either). */
   info?: ReactNode;
+  /** The Properties tab's panel (no store binding either). */
+  properties?: ReactNode;
   /** The Comments tab's panel (no store binding either). */
   comments?: ReactNode;
 }) {
@@ -230,6 +244,11 @@ export function NoteDrawer({
               <span className="web-drawer-title-icon is-muted">{INFO}</span>
               {DRAWER_TAB_TITLE.info}
             </>
+          ) : tab === "properties" ? (
+            <>
+              <span className="web-drawer-title-icon is-muted">{PROPERTIES_ICON}</span>
+              {DRAWER_TAB_TITLE.properties}
+            </>
           ) : tab === "comments" ? (
             <>
               <span className="web-drawer-title-icon">{COMMENT_ICON}</span>
@@ -248,8 +267,11 @@ export function NoteDrawer({
       <div className="web-drawer-body" id={DRAWER_PANEL_ID} role="region" aria-labelledby={headingId}>
         {tab === "ask" && ask}
         {tab === "info" && info}
+        {tab === "properties" && properties}
         {tab === "comments" && comments}
-        {!ready && tab !== "ask" && tab !== "info" && tab !== "comments" && <div className="muted version-panel-empty">Loading…</div>}
+        {!ready && tab !== "ask" && tab !== "info" && tab !== "properties" && tab !== "comments" && (
+          <div className="muted version-panel-empty">Loading…</div>
+        )}
         {ready && tab === "history" && docId && <HistoryTab key={docId} docId={docId} onClose={onClose} />}
         {ready && tab === "access" && (
           <AccessPanel

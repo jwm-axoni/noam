@@ -20,6 +20,8 @@ import { selectionAskOffered } from "./selectionAskModel";
 import { isAskShortcut, pageAskVisible } from "./pageAskModel";
 import { useNoteVerification, VerificationByline, VerificationDialog } from "./Verification";
 import { PageInfoPanel } from "./PageInfoPanel";
+import { PropertiesSidePanel } from "./PropertiesSidePanel";
+import { typeRelationKeys } from "./relationsModel";
 import { CommentsPanel, useNoteComments } from "./CommentsPanel";
 import { threadCounts, type MentionCandidate, type Placement, type ThreadTab } from "./commentsModel";
 import { resolveWikilink } from "./links";
@@ -1109,6 +1111,9 @@ function WebWorkspace({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [sheetOpen]);
+  // What a page's type says holds pages: those properties are relationships (the Properties panel draws them).
+  const pageTypeDefs = pageTypes.types;
+  const relationKeysFor = useCallback((type: string | null) => typeRelationKeys(pageTypeDefs, type), [pageTypeDefs]);
   const toggleTool = (tab: DrawerTab) => dispatchDrawer({ type: "toggle", tab });
   const openTool = (tab: DrawerTab) => {
     if (drawer !== tab) dispatchDrawer({ type: "toggle", tab });
@@ -1267,6 +1272,10 @@ function WebWorkspace({
     const href = noteHref(vaultKey(vault), target.docId);
     if (action === "open-tab") {
       window.open(href, "_blank", "noopener");
+    } else if (action === "related") {
+      // The page with its Properties panel open: its relationships are there.
+      openNote(target.docId);
+      openTool("properties");
     } else if (action === "star") {
       void toggleStar(target.docId);
     } else if (action === "copy-link") {
@@ -2223,6 +2232,7 @@ function WebWorkspace({
                 }}
                 versionPreview={drawer === "history" ? preview : null}
                 editHandle={editHandle}
+                relationKeysFor={relationKeysFor}
                 selectionAsk={selectionAsk}
                 byline={
                   kbNote ? (
@@ -2401,6 +2411,23 @@ function WebWorkspace({
                     }}
                     tab={commentTab}
                     onTab={setCommentTab}
+                  />
+                ) : null
+              }
+              properties={
+                drawer === "properties" && note ? (
+                  <PropertiesSidePanel
+                    key={note.docId}
+                    api={api}
+                    vaultId={vault.id}
+                    docId={note.docId}
+                    notes={notes}
+                    types={pageTypes.types}
+                    onOpenNote={openNote}
+                    onShowSource={() => {
+                      writePropertiesMode("source");
+                      setPropsMode("source");
+                    }}
                   />
                 ) : null
               }

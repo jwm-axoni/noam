@@ -40,13 +40,14 @@ describe("drawerReducer", () => {
 });
 
 describe("tabs without a note (empty vault, note not available)", () => {
-  it("only History, Page info and Comments need a note; People, Access and Ask stay usable", () => {
+  it("only History, Properties, Page info and Comments need a note; People, Access and Ask stay usable", () => {
     expect(drawerTabNeedsNote("history")).toBe(true);
+    expect(drawerTabNeedsNote("properties")).toBe(true);
     expect(drawerTabNeedsNote("info")).toBe(true);
     expect(drawerTabNeedsNote("comments")).toBe(true);
     expect(drawerTabNeedsNote("access")).toBe(false);
     expect(drawerTabNeedsNote("people")).toBe(false);
-    expect(enabledDrawerTabs(true)).toEqual(["history", "access", "people", "ask", "info", "comments"]);
+    expect(enabledDrawerTabs(true)).toEqual(["history", "access", "people", "ask", "properties", "info", "comments"]);
     expect(enabledDrawerTabs(false)).toEqual(["access", "people", "ask"]);
   });
 

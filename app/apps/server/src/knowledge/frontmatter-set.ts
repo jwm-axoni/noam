@@ -76,7 +76,10 @@ function validate(key: string, value: string | null): void {
   if (!PROPERTY_KEY.test(key) || RESERVED.test(key)) {
     throw new SetPropertyError("invalid_key", "property names are letters, digits, spaces, - and _ (not noam_*)");
   }
-  if (value === null) return;
+  if (value !== null) validateValue(value);
+}
+
+function validateValue(value: string): void {
   if (value.length > PROPERTY_VALUE_MAX) {
     throw new SetPropertyError("invalid_value", `a value is at most ${PROPERTY_VALUE_MAX} characters`);
   }
@@ -211,16 +214,28 @@ export function planSetReserved(markdown: string, key: string, value: string | n
   return planWrite(markdown, key, value, serialized);
 }
 
-function planWrite(markdown: string, key: string, value: string | null, serialized: string | null): TextOp[] {
-  const bom = markdown.startsWith("﻿") ? 1 : 0;
+interface Located {
+  bom: number;
+  lines: Line[];
+  eol: string;
+  /** The key as it is written on a new line. */
+  yamlKey: string;
+  /** Index of the closing fence's line; -1 when the note has no frontmatter block. */
+  close: number;
+  found: { index: number; valueAt: number } | null;
+}
+
+/**
+ * Find `key`'s line in a flat frontmatter block, refusing every shape in the
+ * block that makes a line look like a key it is not.
+ */
+function locate(markdown: string, key: string): Located {
+  const bom = markdown.startsWith("\uFEFF") ? 1 : 0;
   const lines = splitLines(markdown, bom);
   const eol = /\r\n/.test(markdown) ? "\r\n" : "\n";
   const yamlKey = PROPERTY_KEY.test(key) && !/[: #]/.test(key) ? key : JSON.stringify(key);
 
-  if (lines[0]?.text.trim() !== "---") {
-    if (serialized === null) return [];
-    return [{ index: bom, deleteLength: 0, insert: `---${eol}${yamlKey}: ${serialized}${eol}---${eol}` }];
-  }
+  if (lines[0]?.text.trim() !== "---") return { bom, lines, eol, yamlKey, close: -1, found: null };
   const close = lines.findIndex((line, i) => i > 0 && /^(---|\.\.\.)\s*$/.test(line.text));
   if (close < 0) {
     throw new SetPropertyError("unsupported_frontmatter", "the frontmatter block is not closed");
@@ -260,6 +275,15 @@ function planWrite(markdown: string, key: string, value: string | null, serializ
     if (k.key !== key) continue;
     if (found) throw new SetPropertyError("duplicate_key", `"${key}" appears more than once`);
     found = { index: i, valueAt: k.valueAt };
+  }
+  return { bom, lines, eol, yamlKey, close, found };
+}
+
+function planWrite(markdown: string, key: string, value: string | null, serialized: string | null): TextOp[] {
+  const { bom, lines, eol, yamlKey, close, found } = locate(markdown, key);
+  if (close < 0) {
+    if (serialized === null) return [];
+    return [{ index: bom, deleteLength: 0, insert: `---${eol}${yamlKey}: ${serialized}${eol}---${eol}` }];
   }
 
   if (!found) {
@@ -308,4 +332,167 @@ function planWrite(markdown: string, key: string, value: string | null, serializ
   // value when it is quoted; the plain spelling of a value is `serialized`.
   if (current === serialized || (/^["']/.test(current) && unquoted(current) === value)) return [];
   return [{ index: from, deleteLength: end, insert: serialized }];
+}
+
+/** How many items a list this writes may hold. */
+export const LIST_ITEMS_MAX = 50;
+/** Keys a list edit may touch: `PROPERTY_KEY` in any script (a key outside ASCII is written quoted). */
+export const LIST_KEY = /^[\p{L}\p{N}_](?:[\p{L}\p{N}_ -]{0,62}[\p{L}\p{N}_])?$/u;
+
+/** The items of a one-line flow list `[a, "b"]` with each item's own text, or null when it is no flat list. */
+function flowItems(tail: string): { items: Array<{ value: string; token: string }>; end: number } | null {
+  const items: Array<{ value: string; token: string }> = [];
+  let at = 1;
+  let start = 1;
+  const push = (to: number): boolean => {
+    const token = tail.slice(start, to).trim();
+    if (token === "") return items.length === 0 && tail.slice(1, to).trim() === "";
+    const end = scalarEnd(token);
+    if (end === null || end !== token.length) return false;
+    items.push({ value: unquoted(token), token });
+    return true;
+  };
+  while (at < tail.length) {
+    const c = tail[at]!;
+    if (c === '"' || c === "'") {
+      const e = quotedEnd(tail.slice(at));
+      if (e === null) return null;
+      at += e;
+      continue;
+    }
+    if (c === "[" || c === "{" || c === "}") return null;
+    if (c === ",") {
+      if (!push(at) || tail.slice(start, at).trim() === "") return null;
+      start = at + 1;
+    } else if (c === "]") {
+      if (!push(at)) return null;
+      // Only spaces or a comment may follow the list.
+      return /^(?:\s*|\s+#.*)$/.test(tail.slice(at + 1)) ? { items, end: at + 1 } : null;
+    }
+    at++;
+  }
+  return null;
+}
+
+/**
+ * Change the LIST one flat frontmatter key holds, as one minimal span edit:
+ * `change` gets the items the key has now (a single value counts as one, a
+ * missing or empty key as none) and returns the items it should have. No items
+ * left removes the key's lines. A one-line `[a, b]` and a block list of
+ * `- item` lines each keep their style, and an item that stays keeps its own
+ * text; a single value becomes a one-line list. Any other shape (a mapping, a
+ * block scalar, a list with comments or blank lines inside it) is refused and
+ * nothing is written. Throws {@link SetPropertyError}.
+ */
+export function planEditList(markdown: string, key: string, change: (items: string[]) => string[]): TextOp[] {
+  if (!LIST_KEY.test(key) || RESERVED.test(key)) {
+    throw new SetPropertyError("invalid_key", "property names are letters, digits, spaces, - and _ (not noam_*)");
+  }
+  const { bom, lines, eol, yamlKey, close, found } = locate(markdown, key);
+  const refuse = (): never => {
+    throw new SetPropertyError("unsupported_value", `"${key}" is written in a way this can't change`);
+  };
+  const wanted = (current: Array<{ value: string; token: string }>): { same: boolean; tokens: string[] } => {
+    const next = change(current.map((i) => i.value));
+    if (next.length > LIST_ITEMS_MAX) {
+      throw new SetPropertyError("invalid_value", `a list holds at most ${LIST_ITEMS_MAX} items`);
+    }
+    const left = [...current];
+    const tokens = next.map((value) => {
+      const at = left.findIndex((i) => i.value === value);
+      if (at >= 0) return left.splice(at, 1)[0]!.token;
+      validateValue(value);
+      return JSON.stringify(value);
+    });
+    const same = next.length === current.length && next.every((value, i) => value === current[i]!.value);
+    return { same, tokens };
+  };
+  const flow = (tokens: string[]) => `[${tokens.join(", ")}]`;
+  const shrink = (from: number, to: number, insert: string): TextOp[] => {
+    const span = markdown.slice(from, to);
+    if (span === insert) return [];
+    let prefix = 0;
+    const max = Math.min(span.length, insert.length);
+    while (prefix < max && span.charCodeAt(prefix) === insert.charCodeAt(prefix)) prefix++;
+    let suffix = 0;
+    while (suffix < max - prefix && span.charCodeAt(span.length - 1 - suffix) === insert.charCodeAt(insert.length - 1 - suffix)) suffix++;
+    return [{ index: from + prefix, deleteLength: span.length - prefix - suffix, insert: insert.slice(prefix, insert.length - suffix) }];
+  };
+
+  if (close < 0) {
+    const next = wanted([]);
+    if (next.tokens.length === 0) return [];
+    return [{ index: bom, deleteLength: 0, insert: `---${eol}${yamlKey}: ${flow(next.tokens)}${eol}---${eol}` }];
+  }
+  if (!found) {
+    const next = wanted([]);
+    if (next.tokens.length === 0) return [];
+    return [{ index: lines[close]!.start, deleteLength: 0, insert: `${yamlKey}: ${flow(next.tokens)}${eol}` }];
+  }
+
+  const line = lines[found.index]!;
+  const rest = line.text.slice(found.valueAt);
+  const lead = rest.length - rest.trimStart().length;
+  const tail = rest.slice(lead);
+  const empty = tail === "" || tail.startsWith("#");
+
+  // The `- item` lines right under the key, when its own line holds no value.
+  const block: Array<{ value: string; token: string; line: Line; indent: string }> = [];
+  let n = found.index + 1;
+  if (empty) {
+    for (; n < close; n++) {
+      const m = /^(\s*)-(?:\s+(.*))?$/.exec(lines[n]!.text);
+      if (!m) break;
+      const body = (m[2] ?? "").trim();
+      const end = body === "" ? null : scalarEnd(body);
+      // An item with a comment after it, an empty item or a nested value is not a plain list item.
+      if (end === null || end !== body.length) return refuse();
+      block.push({ value: unquoted(body), token: body, line: lines[n]!, indent: m[1]! });
+    }
+  }
+  // Whatever follows (past blank and comment lines) must be the next key: an
+  // indented line or another `- item` there means a shape this doesn't model.
+  let after = n;
+  while (after < close && (lines[after]!.text.trim() === "" || lines[after]!.text.trimStart().startsWith("#"))) after++;
+  if (after < close && (/^\s/.test(lines[after]!.text) || /^-(?:\s|$)/.test(lines[after]!.text))) return refuse();
+
+  const removeLines = (lastIndex: number): TextOp[] => [
+    { index: line.start, deleteLength: lines[lastIndex + 1]!.start - line.start, insert: "" },
+  ];
+
+  if (block.length > 0) {
+    const next = wanted(block);
+    if (next.same) return [];
+    if (next.tokens.length === 0) return removeLines(n - 1);
+    const indent = block[0]!.indent;
+    const from = block[0]!.line.start;
+    const to = block[block.length - 1]!.line.end;
+    return shrink(from, to, next.tokens.map((token) => `${indent}- ${token}`).join(eol));
+  }
+
+  if (empty) {
+    const next = wanted([]);
+    if (next.tokens.length === 0) return [];
+    // `key:` or `key: # note`: keep any comment after the new value.
+    return [{ index: line.start + found.valueAt, deleteLength: lead, insert: ` ${flow(next.tokens)}${tail === "" ? "" : " "}` }];
+  }
+
+  const from = line.start + found.valueAt + lead;
+  let current: Array<{ value: string; token: string }>;
+  let end: number;
+  if (tail.startsWith("[")) {
+    const parsed = flowItems(tail);
+    if (!parsed) return refuse();
+    current = parsed.items;
+    end = parsed.end;
+  } else {
+    const e = scalarEnd(tail);
+    if (e === null || e === 0) return refuse();
+    current = [{ value: unquoted(tail.slice(0, e)), token: tail.slice(0, e) }];
+    end = e;
+  }
+  const next = wanted(current);
+  if (next.same) return [];
+  if (next.tokens.length === 0) return removeLines(found.index);
+  return shrink(from, from + end, flow(next.tokens));
 }

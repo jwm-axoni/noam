@@ -64,6 +64,7 @@ Other built states: [built-rename-1280.png](built-rename-1280.png),
 |---|---|
 | Right-click a row opens a menu at the pointer | Built. It is pulled back inside the window near the right or bottom edge |
 | Open in new tab | Built |
+| Show related pages | Added later with relationships (`docs/design/relationships/`): it opens the page with its Properties panel open |
 | Add to Starred | Built, and it reads "Remove from Starred" on a starred page. Same star as the note's top bar |
 | Rename | Built: a small window with the name selected. A name with a slash, an empty name or a name already in the folder is refused in place |
 | Duplicate | Built: the copy lands beside the original and opens |

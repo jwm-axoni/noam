@@ -63,7 +63,10 @@ import {
  */
 
 /** The new property a `⌘;` just created, so the panel can focus its name. */
-const pendingFocus = new WeakMap<EditorView, { key: string; cell: "name" | "value"; at: number }>();
+const pendingFocus = new WeakMap<EditorView, { key: string; cell: "name" | "value"; at: number; side: boolean }>();
+
+/** Leaves a property out of a panel: given the property and every property of the page. */
+export type HideEntry = (entry: PropEntry, all: readonly PropEntry[]) => boolean;
 
 /** A pending focus older than this was not wanted any more (or never mounted). */
 const PENDING_FOCUS_TTL_MS = 2000;
@@ -71,6 +74,7 @@ const PENDING_FOCUS_TTL_MS = 2000;
 function docEntries(
   view: EditorView,
   hiddenKeys: readonly string[] = [],
+  hideEntry?: HideEntry,
 ): { entries: PropEntry[]; ok: boolean } {
   const fm = findFrontmatter(view.state.doc);
   if (!fm) return { entries: [], ok: true };
@@ -81,7 +85,8 @@ function docEntries(
           (entry) =>
             entry.key !== DOCUMENT_ID_KEY &&
             entry.key !== RELATIONSHIPS_KEY &&
-            !hiddenKeys.includes(entry.key),
+            !hiddenKeys.includes(entry.key) &&
+            !hideEntry?.(entry, parsed.entries),
         ),
         ok: true,
       }
@@ -140,7 +145,7 @@ function freeKey(taken: ReadonlySet<string>): string {
  * not in the file has nowhere to live — and a pending row would have to survive
  * a widget that does not exist yet when the note has no frontmatter at all.
  */
-export function addPropertyToNote(view: EditorView, name?: string): boolean {
+export function addPropertyToNote(view: EditorView, name?: string, side = false): boolean {
   if (view.state.readOnly) return false;
   const fm = findFrontmatter(view.state.doc);
   const parsed = fm ? parseFrontmatter(view.state.doc, fm) : null;
@@ -169,12 +174,13 @@ export function addPropertyToNote(view: EditorView, name?: string): boolean {
     : definition?.type.kind === "checkbox"
       ? { kind: "checkbox", value: false }
       : { kind: "text", value: "" };
-  getHeaderFocus(view).expandProperties?.();
+  // A property added from the side panel shows there: the row under the title stays as it is.
+  if (!side) getHeaderFocus(view).expandProperties?.();
   dispatch(
     view,
     planAddProperty(view.state.doc, fm, entries, key, value),
   );
-  if (!named) pendingFocus.set(view, { key, cell: definition ? "value" : "name", at: Date.now() });
+  if (!named) pendingFocus.set(view, { key, cell: definition ? "value" : "name", at: Date.now(), side });
   return true;
 }
 
@@ -196,10 +202,13 @@ export function AddPropertyField({
   view,
   className,
   placeholder,
+  side = false,
 }: {
   view: EditorView;
   className: string;
   placeholder: string;
+  /** Mounted in the browser's Properties side panel (see `PropertiesPanel` `layout: "panel"`). */
+  side?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -216,7 +225,7 @@ export function AddPropertyField({
       input.blur();
       return;
     }
-    if (addPropertyToNote(view, name)) {
+    if (addPropertyToNote(view, name, side)) {
       input.blur();
     } else {
       setRefused(true);
@@ -288,6 +297,7 @@ export function PropertiesPanel({
   layout = "table",
   onShowSource,
   hiddenKeys,
+  hideEntry,
 }: {
   view: EditorView;
   readOnly: boolean;
@@ -300,18 +310,27 @@ export function PropertiesPanel({
    * `row`: the same rows, laid out as one quiet inline row under the title
    * (name muted, value plain, no type icons or header). Edits are unchanged.
    */
-  layout?: "table" | "row" | "expandable";
+  /**
+   * `panel`: the browser's Properties side panel, a SECOND panel over the same
+   * editor: the expanded table with no header of its own. It never takes the
+   * editor's keyboard hand-offs (those belong to the panel under the title).
+   */
+  layout?: "table" | "row" | "expandable" | "panel";
   /** `expandable`: the expanded header's "Show as YAML". */
   onShowSource?: () => void;
   /** Properties left out of the panel (see `NoteHeaderOptions.hiddenKeys`). */
   hiddenKeys?: readonly string[];
+  /** Properties drawn somewhere else (the browser's relationships), by what they hold. */
+  hideEntry?: HideEntry;
 }) {
   // `expandable` (the browser): the quiet row while collapsed, the table with
   // its own header and the date picker once expanded.
-  const expandable = layout === "expandable";
+  const side = layout === "panel";
+  const expandable = layout === "expandable" || side;
+  if (side) collapsed = false;
   const row = layout === "row" || (expandable && collapsed);
   const showHeader = showHeaderProp && !row && !expandable;
-  const { entries } = docEntries(view, hiddenKeys);
+  const { entries } = docEntries(view, hiddenKeys, hideEntry);
   const activeEpoch = useStore((state) => state.vault?.epoch ?? null);
   const catalogSnapshot = getKnowledgeCatalogSnapshot();
   const catalog = catalogSnapshot.catalog;
@@ -366,6 +385,7 @@ export function PropertiesPanel({
 
   const keys = entries.map((e) => e.key);
   useEffect(() => {
+    if (side) return;
     const expand = () => {
       if (collapsed) onCollapsedChange(false);
     };
@@ -380,7 +400,7 @@ export function PropertiesPanel({
         return focusRow(keys[keys.length - 1], "value");
       },
     });
-  }, [view, collapsed, onCollapsedChange, focusRow, keys.join("\0")]);
+  }, [view, side, collapsed, onCollapsedChange, focusRow, keys.join("\0")]);
 
   // A row added by `⌘;` (possibly from the title widget, before this panel
   // existed) gets its name focused and selected, so typing replaces it.
@@ -388,7 +408,7 @@ export function PropertiesPanel({
     let frame = 0;
     const attempt = () => {
       const pending = pendingFocus.get(view);
-      if (!pending) return;
+      if (!pending || pending.side !== side) return;
       if (Date.now() - pending.at > PENDING_FOCUS_TTL_MS) {
         pendingFocus.delete(view);
         return;
@@ -402,6 +422,8 @@ export function PropertiesPanel({
 
   const move = (index: number, delta: number, cell: "name" | "value") => {
     const next = index + delta;
+    // The side panel is not above the text: its first and last rows are where the arrows stop.
+    if (side && (next < 0 || next >= keys.length)) return false;
     if (next < 0) return getHeaderFocus(view).focusTitle?.(true) ?? false;
     if (next >= keys.length) {
       toBody();
@@ -411,8 +433,8 @@ export function PropertiesPanel({
   };
 
   return (
-    <div className={`prop-panel${row ? " is-row" : ""}${expandable ? ` is-expandable${collapsed ? "" : " is-expanded"}` : ""}`}>
-      {expandable && !collapsed && (
+    <div className={`prop-panel${row ? " is-row" : ""}${expandable ? ` is-expandable${collapsed ? "" : " is-expanded"}` : ""}${side ? " is-side" : ""}`}>
+      {expandable && !collapsed && !side && (
         <div className="prop-panel-head">
           <button
             type="button"
@@ -475,7 +497,7 @@ export function PropertiesPanel({
           {!effectiveReadOnly && !(expandable && collapsed) && (!catalog || catalog.properties.some(
             (definition) => !entries.some((entry) => entry.key === definition.key),
           )) && (phoneAdd ? (
-            <AddPropertyField view={view} className="prop-add" placeholder="+ Add property" />
+            <AddPropertyField view={view} className="prop-add" placeholder="+ Add property" side={side} />
           ) : (
             <button
               type="button"
@@ -485,7 +507,7 @@ export function PropertiesPanel({
               // focus lands after the new row's name has been focused, and
               // the typing went into the body.
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => addPropertyToNote(view)}
+              onClick={() => addPropertyToNote(view, undefined, side)}
               aria-label={row ? "Add property" : undefined}
               title={row ? "Add property" : undefined}
             >
