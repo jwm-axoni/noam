@@ -4,6 +4,7 @@ import "../App.css";
 import "../components/file-tree.css";
 import "./web.css";
 import { cacheActionForSession, clearAllDocCache, clearOtherUsersDocCache, indexedDbBackend, type DocCacheBackend } from "./docCache";
+import { useLocalVault } from "./localNotes";
 import { LiveNote, type LiveEditHandle, type LiveSelectionAsk, type SelectionAskSession } from "./LiveNote";
 import { Toasts } from "../components/Toasts";
 import { agoFromIso } from "../components/versionFormat";
@@ -429,6 +430,9 @@ function WebWorkspace({
   // The vault's participant registry, for registry names/colours on carets
   // (as the desktop store's `participants` + `selfParticipantId`).
   const orgId = open?.vault.organizationId ?? null;
+  // The Mac app: start this vault's folder on this Mac and its sync to `.md`
+  // files (`./localNotes`). Nothing in a tab.
+  useLocalVault(orgId);
   const [registry, setRegistry] = useState<{ orgId: string; participants: Participant[]; self: string | null } | null>(
     null,
   );
@@ -2243,6 +2247,7 @@ function WebWorkspace({
                 key={note.docId}
                 api={api}
                 cache={cache}
+                orgId={orgId}
                 userId={userId}
                 userName={session.user.name}
                 identity={identity}

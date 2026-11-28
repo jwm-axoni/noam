@@ -427,3 +427,85 @@ describe("a host that fetches blobs itself (the Mac app)", () => {
     }
   });
 });
+
+describe("WebAssetIndex with the Mac app's folder", () => {
+  const folder = (files: Array<{ path: string; size: number }>) => {
+    const listeners = new Set<() => void>();
+    return {
+      files,
+      list: vi.fn(async () => files),
+      url: (rel: string) => `asset://localhost/vaults/Demo/${rel}`,
+      onChange: (cb: () => void) => {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+      fire: () => {
+        for (const l of [...listeners]) l();
+      },
+    };
+  };
+
+  it("draws a path that is a file in the folder from the folder, decoration kept", async () => {
+    const local = folder([{ path: "attachments/map.png", size: 99 }]);
+    const index = new WebAssetIndex({ list: async () => [meta("b-1", "attachments/map.png")], onChange: () => {}, local });
+    await index.load();
+    await vi.waitFor(() =>
+      expect(index.resolve("Docs/Plan.md", "/attachments/map.png#w=200")).toBe(
+        "asset://localhost/vaults/Demo/attachments/map.png#w=200",
+      ),
+    );
+    expect(index.info("Docs/Plan.md", "/attachments/map.png")).toEqual({ size: 99 });
+    // An outside URL is never rewritten to the folder.
+    expect(index.resolve("Docs/Plan.md", "https://example.com/a.png")).toBe("https://example.com/a.png");
+    index.destroy();
+  });
+
+  it("falls back to the blob store for a path the folder does not have yet", async () => {
+    const local = folder([]);
+    const index = new WebAssetIndex({ list: async () => [meta("b-2", "attachments/new.png")], onChange: () => {}, local });
+    await index.load();
+    expect(index.resolve("a.md", "/attachments/new.png")).toBe(blobPath("b-2"));
+    index.destroy();
+  });
+
+  it("still draws folder images when the server cannot be reached (offline)", async () => {
+    const local = folder([{ path: "attachments/map.png", size: 5 }]);
+    const onChange = vi.fn();
+    const index = new WebAssetIndex({
+      list: async () => {
+        throw new Error("offline");
+      },
+      onChange,
+      local,
+    });
+    await index.load();
+    await vi.waitFor(() => expect(index.resolve("a.md", "attachments/map.png")).toContain("/attachments/map.png"));
+    expect(index.resolve("a.md", "attachments/gone.png")).toBe(UNAVAILABLE_ASSET);
+    expect(onChange).toHaveBeenCalled();
+    index.destroy();
+  });
+
+  it("re-reads the folder when its attachments change, and redraws", async () => {
+    const local = folder([]);
+    const onChange = vi.fn();
+    const index = new WebAssetIndex({ list: async () => [], onChange, local });
+    await index.load();
+    await vi.waitFor(() => expect(local.list).toHaveBeenCalledTimes(1));
+    local.files.push({ path: "attachments/pasted.png", size: 3 });
+    onChange.mockClear();
+    local.fire();
+    await vi.waitFor(() => expect(onChange).toHaveBeenCalled());
+    expect(index.resolve("a.md", "/attachments/pasted.png")).toBe("asset://localhost/vaults/Demo/attachments/pasted.png");
+    index.destroy();
+    // A destroyed index stops listening.
+    local.fire();
+    expect(local.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("without a folder behaves exactly as in a tab", async () => {
+    const index = new WebAssetIndex({ list: async () => [meta("b-3", "attachments/x.png")], onChange: () => {}, local: null });
+    await index.load();
+    expect(index.resolve("a.md", "/attachments/x.png")).toBe(blobPath("b-3"));
+    index.destroy();
+  });
+});

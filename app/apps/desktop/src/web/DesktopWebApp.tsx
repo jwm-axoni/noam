@@ -10,8 +10,13 @@
 // - images: fetched once with the token and drawn from object URLs, because a
 //   webview at `tauri://localhost` cannot load `/api/blobs/…` by itself.
 //
-// Local folders, saving to `.md` files and offline opening come in their own
-// changes; until they do, `desktopShell.ts` keeps the classic app the default.
+// - notes on disk: each vault's folder on this Mac, kept current by the classic
+//   sync engine, and the open note edited through the desktop's own bridge so
+//   it lands in its `.md` file and opens offline (`./localVaultTauri`,
+//   provided to the screens as `LocalNotesContext`).
+//
+// The Folders section comes in its own change; until it does,
+// `desktopShell.ts` keeps the classic app the default.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authManager } from "../lib/auth/authManager";
@@ -23,10 +28,15 @@ import { setBlobLoader } from "./blobAssets";
 import { createHashHost, interceptLinks } from "./host";
 import { WebApp } from "./WebApp";
 import { WebSignIn } from "./WebSignIn";
+import { LocalNotesContext } from "./localNotes";
+import { createTauriLocalVault } from "./localVaultTauri";
 
 export function DesktopWebApp() {
   const [ready, setReady] = useState(false);
   const [serverUrl, setServerUrl] = useState("");
+  // One per app: the folder seam owns the singleton sync session and bridge.
+  const local = useMemo(() => createTauriLocalVault(), []);
+  useEffect(() => () => local.dispose(), [local]);
   const host = useMemo(
     () =>
       createHashHost({
@@ -117,10 +127,15 @@ export function DesktopWebApp() {
   return (
     <>
       {titlebar}
+      <LocalNotesContext.Provider value={local}>
       <WebApp
         host={host}
         api={authManager.api}
-        signOut={() => authManager.signOut()}
+        signOut={async () => {
+          // Stop the folder's sync before the token goes: nothing may push as nobody.
+          local.detach();
+          await authManager.signOut();
+        }}
         renderSignIn={({ next, onSignedIn }) => {
           signedIn.current = onSignedIn;
           return (
@@ -142,6 +157,7 @@ export function DesktopWebApp() {
           );
         }}
       />
+      </LocalNotesContext.Provider>
     </>
   );
 }
