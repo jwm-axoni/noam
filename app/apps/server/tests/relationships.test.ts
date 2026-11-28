@@ -338,6 +338,60 @@ describe("MCP remove_relationship with two pages of one name", () => {
   });
 });
 
+describe("MCP add_relationship: a page already linked under another spelling", () => {
+  const head = (list: string) => `---\ntype: Policy\nrelated_to: [${list}]\n---\n# Expense reimbursement\n`;
+  const updatedAt = async (docId: string) =>
+    (await pool.query<{ updated_at: Date }>("SELECT updated_at FROM notes WHERE id = $1", [docId])).rows[0]!.updated_at.toISOString();
+  // Adding must leave the note exactly as it was: same bytes, same revision, same updated_at.
+  async function expectNoOp(token: string, target: string, md: string) {
+    await body(f.expenses, md);
+    const read = await call(token, "read_note", { docId: f.expenses });
+    const stamp = await updatedAt(f.expenses);
+    const res = await call(token, "add_relationship", { docId: f.expenses, relation: "Related to", target });
+    expect(res.isError, res.text).toBe(false);
+    expect(res.data).toMatchObject({ relation: "related_to", changed: false, revision: read.data.revision, page: { docId: f.travel } });
+    expect(writer.store.get(f.expenses)).toBe(md);
+    expect(await updatedAt(f.expenses)).toBe(stamp);
+  }
+
+  it("knows the page by its whole path", async () => {
+    await expectNoOp(await f.token(f.alice), f.travel, head('"[[HR/Travel]]", "[[Gone page]]"'));
+  });
+
+  it("knows the page by its title", async () => {
+    await pool.query("UPDATE notes SET title = 'Booking travel' WHERE id = $1", [f.travel]);
+    await expectNoOp(await f.token(f.alice), f.travel, head('"[[Booking travel]]"'));
+  });
+
+  it("knows the page through a .md ending, a heading and an alias, and keeps that spelling", async () => {
+    const alice = await f.token(f.alice);
+    await expectNoOp(alice, "Travel", head('"[[HR/Travel.md#Booking|trips]]"'));
+    await expectNoOp(alice, "HR/Travel", head('"[[travel|Trips]]"'));
+  });
+
+  it("finds the page even when the property is full", async () => {
+    const fifty = Array.from({ length: 49 }, (_, i) => `"[[Page ${i}]]"`).concat('"[[HR/Travel]]"').join(", ");
+    await expectNoOp(await f.token(f.alice), f.travel, head(fifty));
+  });
+
+  it("still adds a different page that shares the name", async () => {
+    const alice = await f.token(f.alice);
+    // `[[Budget]]` is Finance/Budget for alice; HR/Budget is another page and gets its own link.
+    await body(f.expenses, head('"[[Budget]]"'));
+    const hr = await call(alice, "add_relationship", { docId: f.expenses, relation: "related_to", target: f.hrBudget });
+    expect(hr.isError, hr.text).toBe(false);
+    expect(hr.data.changed).toBe(true);
+    expect(writer.store.get(f.expenses)).toBe(head('"[[Budget]]", "[[HR/Budget]]"'));
+    // Finance/Budget is already there as `[[Budget]]`: no `[[Finance/Budget]]` beside it.
+    const fin = await call(alice, "add_relationship", { docId: f.expenses, relation: "related_to", target: f.finBudget });
+    expect(fin.isError, fin.text).toBe(false);
+    expect(fin.data.changed).toBe(false);
+    expect(writer.store.get(f.expenses)).toBe(head('"[[Budget]]", "[[HR/Budget]]"'));
+    const listed = await call(alice, "list_relationships", { docId: f.expenses });
+    expect(listed.data.relationships[0].pages.map((p: { docId?: string }) => p.docId)).toEqual([f.finBudget, f.hrBudget]);
+  });
+});
+
 describe("GET /api/vaults/:vaultId/page-faces", () => {
   const faces = async (user: TestUser, ids: string[]) => {
     const res = await app.fetch(

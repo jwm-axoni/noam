@@ -140,3 +140,8 @@ More built screens: [the page search behind Add](built-add-search-1440.png),
   logged under `read_note`.
 - For a service token whose model is not approved for a managed space, whether `add_relationship` writes a
   page's name or its whole path can show that a page of the same name exists in that space.
+- `add_relationship` knows a page that is already linked under another spelling (its path, its title, a
+  `.md` ending, a heading or an alias) by resolving each stored link for the caller, and then changes
+  nothing. The stored links are resolved on the text as it was when the call started, because the
+  writer's plan cannot wait on a lookup: a link written under a NEW spelling by someone else in that
+  moment is not seen, and the page can end up linked twice. Links already written twice are left alone.
