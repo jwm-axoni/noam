@@ -1,6 +1,7 @@
 import { pool } from "../db/pool.js";
 import { listTypeDefs, typeReaderFor, type Queryable } from "../pagetypes/store.js";
 import { excerptOf } from "../portal/excerpt.js";
+import { isDatabaseHead } from "../knowledge/database-page.js";
 import { FRONTMATTER_CHARS, scanHeads } from "../registry/note-kinds.js";
 import { suggestType, type TypeSuggestion } from "./suggest.js";
 
@@ -16,7 +17,8 @@ import { suggestType, type TypeSuggestion } from "./suggest.js";
  *     no set-up type files it;
  *   - not an import (a connected source's page) and not an Automation's output:
  *     those arrive in bulk and were never the person's own capture;
- *   - not a hidden kind, not deleted, not one they chose to leave without a type.
+ *   - not a hidden kind, not a database page (it lists pages of a type and is
+ *     never one itself), not deleted, not one they chose to leave without a type.
  *
  * A page whose text has not reached the index yet is listed as having no type
  * (with no excerpt): a new page shows at once. One made WITH a type says so in
@@ -137,7 +139,7 @@ export async function toSortList(
       looked.add(r.id);
       const types = reader.typesOf(r.head ?? "");
       // null is a hidden kind (an index page, a folder's companion); a type means it is filed.
-      if (types !== null && types.length === 0) kept.push(r);
+      if (types !== null && types.length === 0 && !isDatabaseHead(r.head ?? "")) kept.push(r);
     }
   }
   const items = kept.slice(0, TO_SORT_LIMIT).map((r): ToSortItem => ({

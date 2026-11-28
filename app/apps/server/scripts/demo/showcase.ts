@@ -37,6 +37,7 @@ import { ensurePersonalSpace } from "../../src/registry/personal-space.js";
 import { ensureFeatureDefaults } from "../../src/features/store.js";
 import { createFilter } from "../../src/filters/store.js";
 import { saveTypeDef } from "../../src/pagetypes/store.js";
+import { databaseText, type DatabaseViewMode } from "../../src/knowledge/database-page.js";
 import { noteTeams } from "../../src/groups/note-teams.js";
 import { seedGroup, seedGroupMember, seedGroupShare } from "../../tests/helpers/seed.js";
 import { mintScimToken } from "../../src/scim/tokens.js";
@@ -84,6 +85,11 @@ interface Planned {
    * stored in the frontmatter the web, desktop and public page all read.
    */
   cover?: { preset: string } | { image: keyof typeof COVER_IMAGES; y?: number };
+  /**
+   * A database page: its settings go where the frontmatter would, and `body` is
+   * its description. Its rows are the pages of `type` (`knowledge/database-page.ts`).
+   */
+  database?: { type: string; view?: DatabaseViewMode; columns?: string[]; group?: string; sort?: string };
 }
 
 /**
@@ -392,6 +398,15 @@ const PLAN: Planned[] = [
     approve: { daysAgo: 6, by: 2 },
     props: { status: "Done", due: dueIn(-6) },
   },
+  // A database page: the nine project pages above as a table or a board.
+  {
+    path: "Engineering/Projects tracker.md",
+    type: "",
+    author: 4,
+    body: "Everything Engineering is running this quarter. Each row is its own page.\n",
+    editedDaysAgo: 3,
+    database: { type: "project", view: "table", columns: ["status", "owner", "due", "tags"], group: "status", sort: "due" },
+  },
   {
     path: "Engineering/Decisions/Use Postgres for search.md",
     type: "decision",
@@ -523,6 +538,11 @@ const LIST_LOOK: Record<string, { tags?: string[]; icon?: string; color?: string
   "Engineering/Projects/Data warehouse migration.md": { tags: ["data"], icon: "warehouse", color: "violet" },
   "Engineering/Projects/Mobile app beta.md": { tags: ["mobile"], icon: "smartphone", color: "violet" },
   "Engineering/Projects/Single sign-on for all apps.md": { tags: ["security"], icon: "key-round", color: "violet" },
+  "Engineering/Projects/Wiki migration.md": { tags: ["wiki"], icon: "book-open", color: "violet" },
+  "Engineering/Projects/New hire laptop kit.md": { tags: ["it"], icon: "laptop", color: "violet" },
+  "Engineering/Projects/Expense tool rollout.md": { tags: ["ops"], icon: "receipt", color: "violet" },
+  "Engineering/Projects/Help center rewrite.md": { tags: ["support"], icon: "life-buoy", color: "violet" },
+  "Engineering/Projects/Benefits portal refresh.md": { tags: ["hr"], icon: "heart-handshake", color: "violet" },
   "IT/VPN setup on a new laptop.md": { tags: ["it"], icon: "shield-check", color: "slate" },
   "IT/Get a laptop.md": { tags: ["it", "onboarding"], icon: "laptop", color: "slate" },
   "Meetings/2026-11-24 Weekly team sync.md": { icon: "calendar-clock", color: "amber" },
@@ -724,7 +744,7 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
       [docId, vaultId, fid, titleOf(n.path), n.path, who(n.author), created, edited],
     );
     const head = frontmatter(n.type, nameOf(n.author), n.props, coverOf(n), LIST_LOOK[n.path]);
-    const live = head + n.body;
+    const live = n.database ? databaseText(n.database, n.body) : head + n.body;
     await writeBody(docId, live);
     liveByPath.set(n.path, live);
     if (n.approve) {

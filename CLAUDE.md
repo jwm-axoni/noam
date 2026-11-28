@@ -796,13 +796,37 @@ type's properties as empty keys (`typeSeedKeys`, `viewsModel.ts seedFrontmatter`
 the type counts and every list. Agents: `list_types` / `save_type` / `delete_type`. Every decision is in the
 pure `typesModel.ts`. Browser proof: `scripts/web-e2e-types.mjs` (demo seed, whose showcase sets up Meeting
 and three pages that say no type).
-**Table and board views are parked** (they were a List · Table · Board switch in this header, picked option A
-in `docs/design/table-board/`; the owner then moved them to a database page type, not built yet).
-`PropertyViewsPanel.tsx` is that column, moved verbatim and mounted nowhere, with `ListViews.tsx` and the pure
-`viewsModel.ts` (tests kept): Table = the pages' properties as sortable columns, Board = lanes of one
-single-valued property, each move ONE `PUT /api/notes/:docId/property` drawn over the fetched rows (`pending`)
-until a row shows it. Its browser proof `web-e2e-views.mjs` was retired with the switch and returns with the
-database page. The server side (`notes-list?properties=1`, the property PUT) is live and unchanged.
+**Database pages** (picked option A "Database is a page type, views as tabs", mockups + parity list in
+`docs/design/database/`, `DatabasePage.tsx`; this is where the table and board went after the List · Table ·
+Board switch left the list header). A database is an ORDINARY page whose frontmatter says so, and its rows
+are the pages of ONE type, each a normal page with its own permissions, history and approval; the database
+holds no rows of its own. Its settings are flat `noam_*` keys the `.md`, MCP and every client agree on:
+`noam_kind: database`, `noam_database_type` (which pages are its rows), `noam_database_view` (`list | table |
+board`, how it opens), `noam_database_columns` (a comma-separated line: the properties shown, in order),
+`noam_database_group` (the property a board's lanes come from) and `noam_database_sort` (`name | updated | a
+property`, a leading `-` = Z to A). The page's text under the frontmatter is its description. `LiveNote` reads
+them off the editor's text (`databaseModel.ts readDatabase`, in the same observer as the cover and the icon),
+draws a quiet "Database page" kicker over the title, hides the keys from Properties, goes full width, and
+mounts `DatabaseView` under the text (`database` render prop, given the settings and a `write` that is ONE
+editor transaction). The view: tabs List / Table / Board, then one quiet row (Filter = a text filter over the
+loaded rows, "Sort: X", Properties in list and table or "Group by: X" on the board) and a soft "+ New". Rows
+are `notes-list?type=&properties=1` (200 at a time, Load more), the database page itself left out; Table =
+the properties as sortable columns (the picked ones, else the set-up type's own, else what the rows carry),
+Board = lanes of one single-valued property, each move ONE `PUT /api/notes/:docId/property` drawn over the
+fetched rows (`pending`) until a row shows it; List = name and up to three values. "+ New", "+ New row (a new
+page)" and a lane's "+ New" make an ordinary page of the type (`newPageWith`: beside the other rows, else
+beside the database; the lane's value filled in; the type's properties as empty keys) and open it. **What a
+person clicks is theirs**: the tab, sort, properties and grouping are kept on the device
+(`noam.web.database.<docId>`), so flipping a tab never edits the page; when they differ from the page a quiet
+Reset and, for editors, "Save for everyone" appear, and Save is one `planSetLook` edit. A database with no
+type yet shows a small setup card to editors (pick a type or name a new one). **New** in the sidebar is one
+"+" with two items, Page and Database; Database opens a small window (name, "Rows are pages of type") and
+makes the page in the space's folder. Database pages never show in the Inbox's To sort. Every decision is in
+the pure `databaseModel.ts` (`viewsModel.ts` keeps lanes, moves and sorting; `ListViews.tsx` draws the table
+and the board). Agents: `create_database`, `update_database`, `set_page_property`. Not built from the
+drawing: "+ Add view" (extra named views), a rule-based Filter, and a Databases group in the sidebar. Browser
+proof: `scripts/web-e2e-database.mjs` (demo seed, whose showcase adds "Projects tracker" over the nine
+project pages).
 **Page covers** (picked option A, a full-width banner, mockups + parity list in `docs/design/cover/`,
 `PageCover.tsx`): the banner runs edge to edge across the note column, 220 px, under the top bar; editors get
 Change cover / Reposition / Remove on hover (one "Cover" button and a bottom sheet below 700 px) and "Add
@@ -824,7 +848,7 @@ device-local choice (`web/sidebarRail.ts`, `localStorage["noam.web.sidebar.rail"
 below 700 px (the sidebar is a sheet there, and a saved choice is ignored) and never on an Automation's review
 page (its sidebar is that Automation's requests). The bar is the sidebar's OWN rows drawn narrow by the
 stylesheet (`.is-rail` on `.web-workspace` and the `<aside>`): the space monogram (same menu, which opens past
-the bar, so the aside is `overflow: visible` there), Search, New note, Home, Inbox (its count kept as a badge),
+the bar, so the aside is `overflow: visible` there), Search, New (a page or a database), Home, Inbox (its count kept as a badge),
 Knowledge base, All notes and My notes, the settings rows on a settings page, the avatar. Row names stay in the
 DOM for screen readers (clipped; only text whose parent already carries the name in `aria-label` is hidden) and show on hover or keyboard focus
 (`SidebarRail.tsx useRailTips`: any element with `data-rail-tip`, or `data-tip` in the open sidebar too; one
@@ -1046,7 +1070,19 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   property route), under the doc writer's per-doc lock, so every other byte is kept and an unmodelled
   frontmatter is 409 with nothing written; 409 `content_not_on_server`; answers `{ revision, changed }`. MCP
   `set_page_icon` is the same plan behind `edit_note`'s gates (`requireWritableContent`: scope, egress, run
-  taint). Proofs: `tests/note-icon.test.ts`. A group
+  taint). Proofs: `tests/note-icon.test.ts`. **Database pages** (`knowledge/database-page.ts`, pure; the web's
+  `databaseModel.ts` reads the same keys): a page whose frontmatter says `noam_kind: database` shows the pages
+  of `noam_database_type` as a list, a table or a board (see **Database pages** under Web client pages). It is a
+  way of LOOKING at pages and grants nothing: the rows a viewer gets are the ordinary type list over what they
+  already read, and nothing under `src/permissions/` knows the kind. MCP: `create_database { vaultId, relPath,
+  type, view?, columns?, group?, sort?, description? }` is `createNote({ insertOnly })` with `databaseText`, so a
+  create's gates apply and a page already at the path is never adopted or overwritten; `update_database { docId,
+  type?, view?, columns?, group?, sort? }` plans minimal `planSetReserved` edits of only the settings named
+  (`null` clears columns, group or sort), behind `edit_note`'s gates, and refuses a page that is not a database;
+  `set_page_property { docId, key, value | null }` is the property PUT's `planSetProperty` behind the same gates
+  (a board's card move, a table's cell). Settings are validated by `parseDatabaseChanges` (type 1 to 40
+  characters, view one of three, ≤ 12 columns, never `type` or `noam_*`). `inbox/to-sort.ts` leaves database
+  pages out (`isDatabaseHead`). Proofs: `tests/database-page.test.ts`. A group
   grant reaches nothing under an item set Private, as in the resolver.
   `http/routes/search.ts` — `GET /api/vaults/:vaultId/search?q=&cursor=&limit=` (member; default 20, max 50;
   q ≤ 200, blank 400 `query_required`): full-text over the readable set minus hidden kinds and deleted notes, on
@@ -1379,7 +1415,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page` (48; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page` (51; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an

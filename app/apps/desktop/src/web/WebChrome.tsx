@@ -7,7 +7,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
-import { PanelLeftClose } from "lucide-react";
+import { FileText, PanelLeftClose, Table2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { nextRovingIndex } from "./drawer";
 import { breadcrumbFor, matchNotes, SEARCH_MIN_CHARS, searchShortcutLabel, snippetParts, textHits, vaultMonogram } from "./shell";
@@ -189,7 +189,18 @@ export function MenuButton({
   align = "end",
   menuClassName = "",
   onClosed,
+  wrapClassName = "",
+  tip,
+  disabled = false,
 }: {
+  /** Extra class on the wrapper (where a row sizes its menus). */
+  wrapClassName?: string;
+  /**
+   * The button's hover name where the sidebar's own tips draw it
+   * (`data-rail-tip`, see `SidebarRail.tsx`): given, the native tooltip is left out.
+   */
+  tip?: string;
+  disabled?: boolean;
   /** The button's accessible name. */
   label: string;
   className: string;
@@ -249,13 +260,15 @@ export function MenuButton({
   };
 
   return (
-    <div className="web-menu-wrap" ref={wrapRef}>
+    <div className={`web-menu-wrap${wrapClassName ? ` ${wrapClassName}` : ""}`} ref={wrapRef}>
       <button
         ref={buttonRef}
         type="button"
         className={className}
         aria-label={label}
-        title={label}
+        title={tip === undefined ? label : undefined}
+        data-rail-tip={tip}
+        disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
@@ -427,6 +440,7 @@ export function SidebarTop({
   settings = null,
   spaceSettings = null,
   onNewNote,
+  onNewDatabase,
   newNoteBusy,
   onSearch,
   onCloseSheet,
@@ -448,6 +462,8 @@ export function SidebarTop({
   /** The space in view's own settings (its knowledge base), for those who manage it. */
   spaceSettings?: { label: string; onSelect: () => void } | null;
   onNewNote: () => void;
+  /** "New" offers a page or a database (picked option A, docs/design/database/). */
+  onNewDatabase: () => void;
   newNoteBusy: boolean;
   onSearch: () => void;
   /** Phone width: the sidebar is a sheet, and this closes it. */
@@ -546,18 +562,21 @@ export function SidebarTop({
       ];
   const name = current ? current.name : vault.name;
   // Beside the switcher in the open sidebar; under Search in the slim bar (the drawing's order).
+  // One "+": a page, or a database page whose rows are pages.
   const newNoteButton = (
-    <button
-      type="button"
+    <MenuButton
+      label="New"
       className="icon-btn web-side-icon web-side-new"
-      aria-label="New note"
-      title={rail ? undefined : "New note"}
-      data-rail-tip="New note"
+      wrapClassName="web-side-new-wrap"
+      align={rail ? "start" : "end"}
+      tip={rail ? "New" : undefined}
       disabled={newNoteBusy}
-      onClick={onNewNote}
-    >
-      {ICON.plus}
-    </button>
+      content={ICON.plus}
+      items={[
+        { key: "page", label: "Page", icon: <FileText aria-hidden="true" />, onSelect: onNewNote },
+        { key: "database", label: "Database", icon: <Table2 aria-hidden="true" />, hint: "Rows are pages", onSelect: onNewDatabase },
+      ]}
+    />
   );
   return (
     <div className="web-side-top">

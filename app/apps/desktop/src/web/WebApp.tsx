@@ -124,6 +124,8 @@ import { ExportDialog } from "./ExportDialog";
 import { FilterDialog, useSavedFilters } from "./Filters";
 import { TypeDialog, usePageTypes } from "./Types";
 import { typeDefOf, typeKeyOf, typeNameProblem, typeSeedKeys, typeSummary } from "./typesModel";
+import { DatabaseView, NewDatabaseDialog } from "./DatabasePage";
+import { databaseSeed, typeChoices } from "./databaseModel";
 import { DeletePageDialog, MovePageDialog, RenamePageDialog, RowMenu, type RowTarget } from "./RowMenu";
 import { duplicateError, pageLink, type RowAction } from "./rowMenuModel";
 import { parentFolder } from "./exportModel";
@@ -628,9 +630,17 @@ function WebWorkspace({
   const pageTypes = usePageTypes(api, openVaultId);
   const [typeDialog, setTypeDialog] = useState<{ type: PageType | null; name: string | null } | null>(null);
   useEffect(() => setTypeDialog(null), [openVaultId]);
+  // "New" › Database: the small window that names it and says which pages are its rows.
+  const [dbDialog, setDbDialog] = useState(false);
+  useEffect(() => setDbDialog(false), [openVaultId]);
   // Which pages count as a type follows its setup, so the counts are read again after a save or a delete.
   const typesKey = (pageTypes.types ?? []).map((t) => `${t.key}:${t.updatedAt ?? ""}:${t.properties.length}`).join("|");
   const scopedTypes = useScopedTypes(api, openVaultId, currentSpace ? spaceScope(currentSpace) : null, `${typesKey}#${seedTick}`);
+  // What a database page can be pointed at: the set-up types, then every type a page of this space already says.
+  const databaseTypeNames = useMemo(
+    () => typeChoices(pageTypes.types, (scopedTypes ?? []).filter((t) => t.count > 0).map((t) => t.value)),
+    [pageTypes.types, scopedTypes],
+  );
   // The Inbox's "To sort": this person's new pages with no type, read again when the pages or the types change.
   // Keyed on every page's id and path, so a rename or a move re-reads it too.
   const treeKey = useMemo(() => {
@@ -1506,6 +1516,37 @@ function WebWorkspace({
       setCreating(false);
     }
   };
+  // "New" › Database: a page with the name typed, in the picked space, that says it is a database
+  // whose rows are the pages of one type. Resolves to why it couldn't, or null.
+  const newDatabase = async (name: string, type: string): Promise<string | null> => {
+    if (creating) return "Another page is being made. Try again in a moment.";
+    const target = currentSpace ? newNoteFolder(currentSpace) : null;
+    const relPath = `${target?.path ? `${target.path}/` : ""}${name}.md`;
+    const taken = "There is already a page with that name here.";
+    if (notes.some((n) => n.path.toLowerCase() === relPath.toLowerCase())) return taken;
+    setCreating(true);
+    try {
+      const docId = crypto.randomUUID();
+      const made = (await api.createNote({ vaultId: vault.id, relPath, folderId: target?.id ?? null, docId })) as {
+        docId?: string;
+        doc_id?: string;
+        id?: string;
+      };
+      // The server hands back the page already at a path: someone took the name meanwhile.
+      if ((made.docId ?? made.doc_id ?? made.id) !== docId) return taken;
+      pendingSeed.current = { docId, text: databaseSeed(type), until: Date.now() + 20_000 };
+      // It says what it is in text that reaches the server a moment after the page does.
+      toSort.hide(docId);
+      await reloadTree(vault);
+      setDbDialog(false);
+      openNote(docId);
+      return null;
+    } catch (e) {
+      return `Couldn't create the database: ${e instanceof Error ? e.message : String(e)}`;
+    } finally {
+      setCreating(false);
+    }
+  };
   // "+ New page" from a table or board: an Untitled page in the folder most of
   // the list's pages live in, opened, and seeded with the list's type (and the
   // board lane) as frontmatter typed into its editor once it is ready — an
@@ -1610,6 +1651,10 @@ function WebWorkspace({
         },
       }}
       onNewNote={() => void newNote()}
+      onNewDatabase={() => {
+        setSheetOpen(false);
+        setDbDialog(true);
+      }}
       newNoteBusy={creating}
       onSearch={() => {
         setSheetOpen(false);
@@ -2227,6 +2272,23 @@ function WebWorkspace({
                   )
                 }
                 changeMarks={kbSide === "draft" ? kbMarks : null}
+                database={(config, control) => (
+                  <DatabaseView
+                    api={api}
+                    vaultId={vault.id}
+                    docId={note.docId}
+                    docPath={note.path}
+                    config={config}
+                    control={control}
+                    typeDef={config.type ? typeDefOf(config.type, pageTypes.types) : null}
+                    typeNames={databaseTypeNames}
+                    refreshKey={`${treeKey}#${typesKey}#${seedTick}`}
+                    onOpen={openNote}
+                    onNewRow={(folder, props, emptyKeys) => void newPageWith(folder, props, emptyKeys)}
+                    newBusy={creating}
+                    onError={(m) => toast(m, "error")}
+                  />
+                )}
                 onChangeIcon={(at, face) =>
                   setIconPick({
                     docId: note.docId,
@@ -2482,6 +2544,14 @@ function WebWorkspace({
             setFilterDialog(null);
           }}
           onClose={() => setFilterDialog(null)}
+        />
+      )}
+      {dbDialog && (
+        <NewDatabaseDialog
+          typeNames={databaseTypeNames}
+          where={currentSpace && currentSpace.kind !== "company" ? `in ${currentSpace.name}` : ""}
+          onCreate={newDatabase}
+          onClose={() => setDbDialog(false)}
         />
       )}
       {typeDialog && (
