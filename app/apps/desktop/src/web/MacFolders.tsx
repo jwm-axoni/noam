@@ -181,16 +181,13 @@ export function MacFoldersBand({
           {folders === null ? null : rows.length === 0 ? (
             <p className="web-folders-empty">No folders yet.</p>
           ) : (
-            <div role="tree" aria-label="Folders" className="web-folders-tree">
+            <ul aria-label="Folders" className="web-folders-tree">
               {rows.map((row) => {
                 const active = row.id === activeFolderId;
                 return (
-                  <div
+                  <li
                     key={row.id}
-                    role="treeitem"
-                    aria-level={row.depth + 1}
-                    aria-expanded={row.hasChildren ? row.open : undefined}
-                    aria-selected={active}
+                    data-depth={row.depth + 1}
                     className={`web-folder-row${active ? " is-active" : ""}${menu?.folder.id === row.id ? " is-menu" : ""}`}
                     style={{ ["--folder-depth" as string]: row.depth }}
                     onContextMenu={(e) => rowMenu(e, row)}
@@ -200,6 +197,7 @@ export function MacFoldersBand({
                         type="button"
                         className={`web-folder-caret${row.open ? " is-open" : ""}`}
                         aria-label={row.open ? `Close ${row.label}` : `Open ${row.label}`}
+                        aria-expanded={row.open}
                         tabIndex={-1}
                         onClick={() => toggleOpen(row.id)}
                       >
@@ -219,10 +217,10 @@ export function MacFoldersBand({
                       {row.open ? <FolderOpen aria-hidden="true" /> : <Folder aria-hidden="true" />}
                       <span className="web-sec-label">{row.label}</span>
                     </button>
-                  </div>
+                  </li>
                 );
               })}
-            </div>
+            </ul>
           )}
         </div>
       )}

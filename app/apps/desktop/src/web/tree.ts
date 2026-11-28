@@ -110,7 +110,6 @@ export function flattenNotes(nodes: readonly WebTreeNode[]): WebTreeNote[] {
   return out;
 }
 
-/** The note a vault opens on when the URL names none: the first one shown. */
 /** Every folder the registry has a row for (ids only: a folder inferred from a note's path has none). */
 export function flattenFolders(nodes: readonly WebTreeNode[]): { id: string; path: string }[] {
   const out: { id: string; path: string }[] = [];
@@ -125,6 +124,7 @@ export function flattenFolders(nodes: readonly WebTreeNode[]): { id: string; pat
   return out;
 }
 
+/** The note a vault opens on when the URL names none: the first one shown. */
 export function firstNote(nodes: readonly WebTreeNode[]): WebTreeNote | null {
   return flattenNotes(nodes)[0] ?? null;
 }
