@@ -6,7 +6,7 @@ import * as Y from "yjs";
 import type { ApiClient, CommentAnchor, CommentThread } from "../lib/api";
 import type { NoteTitle } from "../lib/ipc";
 import { createEditorState, editableExtensions, presentationExtensions, readOnlyGuardedKeymap } from "../lib/editor";
-import { propertiesMode as propertiesModeFacet, type PropertiesMode } from "../lib/editor/frontmatter";
+import { frontmatterField, propertiesMode as propertiesModeFacet, type PropertiesMode } from "../lib/editor/frontmatter";
 import type { NoteHeaderOptions } from "../lib/editor/noteHeader";
 import {
   extractOutline,
@@ -55,6 +55,8 @@ import {
 import { shownIcon } from "./iconModel";
 import { PageIcon } from "./PageIcon";
 import { readPageFace, type PageFace } from "./pageFaceModel";
+import { clearPropertiesView, notifyPropertiesChanged, setPropertiesView } from "./propertiesHandle";
+import { isRelationEntry, pageTypeOf } from "./relationsModel";
 import { PageCover, type CoverActions } from "./PageCover";
 import { relFor, resolveRel } from "./commentAnchors";
 import { anchorAt, placeAnchor, type Placement } from "./commentsModel";
@@ -205,6 +207,7 @@ export function LiveNote({
   comments,
   selectionAsk,
   changeMarks,
+  relationKeysFor,
   onChangeIcon,
   database,
 }: {
@@ -272,6 +275,12 @@ export function LiveNote({
    * clears them.
    */
   changeMarks?: { forText: string; marks: readonly ChangeMarkSpec[] } | null;
+  /**
+   * The properties the page's type says hold pages (by the page's `type`). Those, and every
+   * property that holds only links to pages, are relationships: the Properties side panel
+   * draws them, and the row under the title leaves them out.
+   */
+  relationKeysFor?: (type: string | null) => readonly string[];
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   // The Mac app's folder seam (null in a tab), read through a ref: the doc
@@ -313,6 +322,8 @@ export function LiveNote({
   const currentView = useRef<EditorView | null>(null);
   const commentsRef = useRef(comments);
   commentsRef.current = comments;
+  const relationKeysRef = useRef(relationKeysFor);
+  relationKeysRef.current = relationKeysFor;
   const selectionAskRef = useRef(selectionAsk);
   selectionAskRef.current = selectionAsk;
   // Re-place every highlight in the current view (set per view below).
@@ -585,6 +596,8 @@ export function LiveNote({
       // The cover has its own UI above the title and the icon its picker
       // beside it; every presentation key stays out of Properties.
       hiddenKeys: HIDDEN_PROPERTY_KEYS,
+      // Relationships have their own place: the Properties side panel.
+      hideEntry: (entry, all) => isRelationEntry(entry, relationKeysRef.current?.(pageTypeOf(all)) ?? []),
       onShowSource: () => showSourceRef.current?.(),
     };
     let current: EditorView | null = null;
@@ -742,6 +755,16 @@ export function LiveNote({
     // Page info's outline reads the view on show; a doc change re-reads it.
     const outlineListener = EditorView.updateListener.of((u) => {
       if (u.docChanged) notifyEditorOutlineChanged();
+      // The Properties side panel re-reads when the properties block or the view's editability changed.
+      const locked = (st: typeof u.state) => st.readOnly || !st.facet(EditorView.editable);
+      if (locked(u.startState) !== locked(u.state)) notifyPropertiesChanged(u.view);
+      else if (u.docChanged) {
+        const head = (st: typeof u.state) => {
+          const fm = st.field(frontmatterField, false) ?? null;
+          return fm ? st.sliceDoc(0, fm.to) : "";
+        };
+        if (head(u.startState) !== head(u.state)) notifyPropertiesChanged(u.view);
+      }
     });
     const publishOutline = (view: EditorView): EditorOutlineHandle => {
       const handle: EditorOutlineHandle = {
@@ -754,6 +777,7 @@ export function LiveNote({
         topOf: (offset) => view.lineBlockAt(Math.max(0, Math.min(offset, view.state.doc.length))).top + view.contentDOM.getBoundingClientRect().top + view.documentPadding.top,
       };
       setActiveEditorOutlineHandle(handle);
+      setPropertiesView(view);
       return handle;
     };
     const unpublishOutline = (handle: EditorOutlineHandle) => {
@@ -841,6 +865,7 @@ export function LiveNote({
         liveView.current = null;
         if (editHandleRef.current?.current === handle) editHandleRef.current.current = null;
         unpublishOutline(outline);
+        clearPropertiesView(view);
         view.destroy();
         // No caret left behind for peers once this view is gone (a downgrade).
         awareness.setLocalStateField("cursor", null);
@@ -911,6 +936,7 @@ export function LiveNote({
       text.unobserve(render);
       if (editHandleRef.current?.current === handle) editHandleRef.current.current = null;
       unpublishOutline(outline);
+      clearPropertiesView(view);
       view.destroy();
     };
   }, [session, shape, assets, api, vaultId, docId]);
@@ -1066,7 +1092,7 @@ export interface LiveEditHandle {
  * Keys with their own UI, left out of the Properties row: the cover, the icon and a database's settings.
  * That includes `noam_kind` on every page (a marker the app reads, not something to edit in a table).
  */
-const HIDDEN_PROPERTY_KEYS: readonly string[] = [...PRESENTATION_PROPERTY_KEYS, ...DATABASE_PROPERTY_KEYS];
+export const HIDDEN_PROPERTY_KEYS: readonly string[] = [...PRESENTATION_PROPERTY_KEYS, ...DATABASE_PROPERTY_KEYS];
 
 /** How much of the note's start `readCover` looks at (frontmatter longer than this has no cover here). */
 const COVER_SCAN_CHARS = 64 * 1024;

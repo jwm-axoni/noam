@@ -9,6 +9,9 @@ import {
   duplicateNote,
   setPageIcon,
   setPageProperty,
+  listRelationships,
+  addRelationship,
+  removeRelationship,
   createDatabase,
   updateDatabase,
   deleteFolder,
@@ -651,6 +654,53 @@ export const TOOLS: McpTool[] = [
       additionalProperties: false,
     },
     handler: (ctx, a) => setPageProperty(ctx, reqStr(a, "docId"), reqStr(a, "key"), a.value),
+  },
+  {
+    name: "list_relationships",
+    description:
+      "The pages a note points at through its relationships: Area (the part of the company it is about), Belongs to (the page it sits under, like a project's programme), Related to (see also), and any other relationship people added. A relationship is an ordinary frontmatter property whose values are page links, e.g. `related_to: [\"[[Travel]]\"]`. Returns each relationship with its pages; a page you can't open, or that no longer exists, comes back as its link text with found: false. Same access as read_note.",
+    inputSchema: {
+      type: "object",
+      properties: { docId: S("Note docId") },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listRelationships(ctx, reqStr(a, "docId")),
+  },
+  {
+    name: "add_relationship",
+    description:
+      "Link a note to another page under one relationship, leaving every other byte of the note as it is. relation is area, belongs_to, related_to, or a name of your own (e.g. \"Depends on\"); target is the other page's docId or its name. The target must be a page you can open in the same vault. Adding a page that is already there changes nothing. Needs edit access to the note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        relation: S("area | belongs_to | related_to, or your own relationship's name"),
+        target: S("The page to link to: its docId, or its name"),
+      },
+      required: ["docId", "relation", "target"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => addRelationship(ctx, reqStr(a, "docId"), reqStr(a, "relation"), reqStr(a, "target")),
+  },
+  {
+    name: "remove_relationship",
+    description:
+      "Take one page out of one of a note's relationships; taking the last one out removes the property. target is the page's docId, its name, or the `link` text list_relationships returned (so a link to a page that is gone can be cleared). Needs edit access to the note.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        relation: S("The relationship, as list_relationships names it"),
+        target: S("The page to take out: its docId, its name, or the link text"),
+      },
+      required: ["docId", "relation", "target"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => removeRelationship(ctx, reqStr(a, "docId"), reqStr(a, "relation"), reqStr(a, "target")),
   },
   {
     name: "create_database",

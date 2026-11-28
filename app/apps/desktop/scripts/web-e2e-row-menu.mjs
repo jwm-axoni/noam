@@ -8,7 +8,7 @@
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium on the Policies list:
 //    - a right-click opens the menu at the pointer, inside the window, with
-//      its nine actions; arrows walk it, Esc hands focus back to the row;
+//      its ten actions; arrows walk it, Esc hands focus back to the row;
 //    - Add to / Remove from Starred, Rename (a bad and a taken name refused in
 //      place), Duplicate (a new page with the same text, opened), Move to…,
 //      Copy link, Export… and Delete (asked first), each checked in the
@@ -203,18 +203,18 @@ try {
   const menu = await rightClick(page, target);
   const labels = (await menu.getByRole("menuitem").allInnerTexts()).map((t) => t.trim());
   check(
-    "a right-click opens the menu with its nine actions",
-    JSON.stringify(labels) === JSON.stringify(["Open in new tab", "Add to Starred", "Rename", "Change icon", "Duplicate", "Move to…", "Copy link", "Export…", "Delete"]),
+    "a right-click opens the menu with its ten actions",
+    JSON.stringify(labels) === JSON.stringify(["Open in new tab", "Show related pages", "Add to Starred", "Rename", "Change icon", "Duplicate", "Move to…", "Copy link", "Export…", "Delete"]),
     labels.join(" | "),
   );
   check("…named after the page", (await menu.getAttribute("aria-label")) === `Actions for ${target}`);
   check("…inside the window", await insideWindow(page, menu));
   check("…with the row marked", (await item(page, target).getAttribute("class")).includes("is-menu"));
-  check("…and every action has an outline icon", (await menu.locator(".web-rowmenu-item svg").count()) === 9);
+  check("…and every action has an outline icon", (await menu.locator(".web-rowmenu-item svg").count()) === 10);
   const focused = () => page.evaluate(() => document.activeElement?.textContent?.trim() ?? "");
   check("the menu takes focus on its first action", (await focused()) === "Open in new tab");
   await page.keyboard.press("ArrowDown");
-  check("…Arrow Down moves to the next", (await focused()) === "Add to Starred");
+  check("…Arrow Down moves to the next", (await focused()) === "Show related pages");
   await page.keyboard.press("End");
   check("…End jumps to Delete", (await focused()) === "Delete");
   await page.keyboard.press("ArrowDown");
@@ -405,7 +405,7 @@ try {
   await sheet.waitFor({ timeout: 5000 });
   await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   await phone.waitForTimeout(500);
-  check("at 390 px a long press opens the menu", (await sheet.getByRole("menuitem").count()) === 9);
+  check("at 390 px a long press opens the menu", (await sheet.getByRole("menuitem").count()) === 10);
   check("…without opening the page", phone.url() === phoneUrl && (await sheet.isVisible()));
   const sheetBox = await sheet.evaluate((el) => {
     const r = el.getBoundingClientRect();

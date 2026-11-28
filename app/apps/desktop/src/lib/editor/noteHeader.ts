@@ -59,6 +59,7 @@ import { InlineTitle } from "../../components/InlineTitle";
 import {
   addPropertyToNote,
   PropertiesPanel,
+  type HideEntry,
 } from "../../components/properties/PropertiesPanel";
 import { bodyStart, getHeaderFocus } from "./headerFocus";
 import { ReactWidget } from "./reactWidget";
@@ -134,6 +135,8 @@ export interface NoteHeaderOptions {
    * The browser passes the page presentation keys: its cover has its own UI.
    */
   hiddenKeys?: readonly string[];
+  /** Properties drawn somewhere else, by what they hold (the browser's relationships have their own panel). */
+  hideEntry?: HideEntry;
 }
 
 class TitleWidget extends ReactWidget {
@@ -219,6 +222,7 @@ class PropertiesWidget extends ReactWidget {
       layout: this.opts.propertiesLayout ?? "table",
       onShowSource: this.opts.onShowSource,
       hiddenKeys: this.opts.hiddenKeys,
+      hideEntry: this.opts.hideEntry,
       onCollapsedChange: (collapsed) => {
         if (this.opts.propertiesLayout === "expandable") writePropertiesExpanded(this.opts.docId, !collapsed);
         else writePropertiesCollapsed(this.opts.vaultId, this.opts.path, collapsed, this.opts.docId);

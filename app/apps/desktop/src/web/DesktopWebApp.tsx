@@ -8,15 +8,16 @@
 // - the host: hash routes, links on the server's address, outside URLs in the
 //   default browser (`createHashHost`);
 // - images: fetched once with the token and drawn from object URLs, because a
-//   webview at `tauri://localhost` cannot load `/api/blobs/…` by itself.
-//
+//   webview at `tauri://localhost` cannot load `/api/blobs/…` by itself;
 // - notes on disk: each vault's folder on this Mac, kept current by the classic
 //   sync engine, and the open note edited through the desktop's own bridge so
 //   it lands in its `.md` file and opens offline (`./localVaultTauri`,
-//   provided to the screens as `LocalNotesContext`).
+//   provided to the screens as `LocalNotesContext`);
+// - folders: the sidebar's Folders section (`macFolders`), told where this
+//   workspace's folder is on this Mac (`localMacFolders`, over the same seam).
 //
-// The Folders section comes in its own change; until it does,
-// `desktopShell.ts` keeps the classic app the default.
+// `desktopShell.ts` still keeps the classic app the default until the Mac
+// app has been run for real.
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authManager } from "../lib/auth/authManager";
@@ -26,6 +27,7 @@ import { currentPlatform } from "../lib/platform/current";
 import { serverFailureMessage } from "../components/serverFailureMessage";
 import { setBlobLoader } from "./blobAssets";
 import { createHashHost, interceptLinks } from "./host";
+import { localMacFolders } from "./macFolders";
 import { WebApp } from "./WebApp";
 import { WebSignIn } from "./WebSignIn";
 import { LocalNotesContext } from "./localNotes";
@@ -52,6 +54,7 @@ export function DesktopWebApp() {
       }),
     [],
   );
+  const macFolders = useMemo(() => localMacFolders(), []);
 
   // `web.css` keys the macOS title-bar strip off this (a Mac browser tab has
   // the same `data-platform`, but no traffic lights over its page).
@@ -143,6 +146,7 @@ export function DesktopWebApp() {
           await local.detach();
           await authManager.signOut();
         }}
+        macFolders={macFolders}
         renderSignIn={({ next, onSignedIn }) => {
           signedIn.current = onSignedIn;
           return (

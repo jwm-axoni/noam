@@ -1,16 +1,17 @@
 // The browser build's note drawer: an icon rail on the right edge (History,
-// Access, People, Ask, Page info, Comments) and one slim panel beside it for the tool that is open.
+// Access, People, Ask, Properties, Page info, Comments) and one slim panel beside it for the tool that is open.
 // Pure state so the open/close rules are testable without a DOM.
 
-export type DrawerTab = "history" | "access" | "people" | "ask" | "info" | "comments";
+export type DrawerTab = "history" | "access" | "people" | "ask" | "properties" | "info" | "comments";
 
-export const DRAWER_TABS: readonly DrawerTab[] = ["history", "access", "people", "ask", "info", "comments"];
+export const DRAWER_TABS: readonly DrawerTab[] = ["history", "access", "people", "ask", "properties", "info", "comments"];
 
 export const DRAWER_TAB_LABEL: Record<DrawerTab, string> = {
   history: "History",
   access: "Access",
   people: "People",
   ask: "Ask",
+  properties: "Properties",
   info: "Page info",
   comments: "Comments",
 };
@@ -37,9 +38,9 @@ export function drawerReducer(state: DrawerState, action: DrawerAction): DrawerS
   }
 }
 
-/** History, Page info and Comments describe one note; Access, People and Ask (and the footer) work without one. */
+/** History, Properties, Page info and Comments describe one note; Access, People and Ask (and the footer) work without one. */
 export function drawerTabNeedsNote(tab: DrawerTab): boolean {
-  return tab === "history" || tab === "info" || tab === "comments";
+  return tab === "history" || tab === "properties" || tab === "info" || tab === "comments";
 }
 
 /** The tabs that can be chosen: all of them with a note open, else those that don't need one. */

@@ -5,7 +5,7 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Copy, Download, ExternalLink, FolderInput, Link2, PencilLine, Shapes, Star, StarOff, Trash2 } from "lucide-react";
+import { Copy, Download, ExternalLink, FolderInput, Link2, PencilLine, Shapes, Star, StarOff, Trash2, Waypoints } from "lucide-react";
 import type { NoteListIcon } from "../lib/sidebarTypes";
 import type { ApiClient } from "../lib/api";
 import { menuStep } from "./listViewModel";
@@ -36,6 +36,7 @@ export interface RowTarget {
 
 const ICONS: Record<RowAction, (starred: boolean) => ReactNode> = {
   "open-tab": () => <ExternalLink aria-hidden="true" />,
+  related: () => <Waypoints aria-hidden="true" />,
   star: (starred) => (starred ? <StarOff aria-hidden="true" /> : <Star aria-hidden="true" />),
   rename: () => <PencilLine aria-hidden="true" />,
   icon: () => <Shapes aria-hidden="true" />,

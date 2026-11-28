@@ -106,11 +106,19 @@ export function toggleRowProp(props: readonly string[], key: string, max = ROW_P
   return [...props, key].slice(-max);
 }
 
+/** A value that is one link to a page (a relationship) reads as the page's name: `[[HR/Travel|the trip page]]` is "Travel". */
+function plainLink(value: string): string {
+  const m = /^\[\[([^[\]|#]+)(?:#[^[\]|]*)?(?:\|[^[\]]*)?\]\]$/.exec(value);
+  if (!m) return value;
+  const target = m[1]!.trim().replace(/\.md$/i, "");
+  return target.slice(target.lastIndexOf("/") + 1) || value;
+}
+
 /** What a page says for each switched-on property, in that order; a property the page lacks is left out. */
 export function rowProps(item: NoteListItem, keys: readonly string[]): { key: string; value: string }[] {
   const out: { key: string; value: string }[] = [];
   for (const key of keys) {
-    const value = (valuesOf(item, key) ?? []).map((v) => (typeof v === "string" ? v.trim() : "")).filter(Boolean).join(", ");
+    const value = (valuesOf(item, key) ?? []).map((v) => (typeof v === "string" ? plainLink(v.trim()) : "")).filter(Boolean).join(", ");
     if (value) out.push({ key, value });
   }
   return out;
@@ -284,7 +292,7 @@ export function pagesLine(shown: number, total: number): string {
  * notes list can never drop a private page at the shared root.
  */
 export function newPageFolder(
-  kind: "all" | "type" | "team" | "mine" | "kb" | "filter",
+  kind: "all" | "type" | "team" | "mine" | "kb" | "filter" | "folder",
   rowsFolder: string | null,
   home: string | null,
 ): string | null {

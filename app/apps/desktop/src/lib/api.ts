@@ -746,6 +746,13 @@ export interface KnowledgeBaseTree {
 }
 
 /** One note linking to another: `GET /api/vaults/:id/notes/:docId/backlinks`. */
+/** One page's icon and type, as `GET …/page-faces` answers it. */
+export interface PageFaceRow {
+  docId: string;
+  icon: NoteListIcon | null;
+  type: string | null;
+}
+
 export interface NoteBacklink {
   id: string;
   path: string;
@@ -1681,6 +1688,19 @@ export class ApiClient {
       `/api/vaults/${encodeURIComponent(vaultId)}/notes/${encodeURIComponent(docId)}/backlinks`,
     );
     return { items: Array.isArray(data?.items) ? data.items : [], truncated: !!data?.truncated };
+  }
+
+  /**
+   * The icon and type of some pages (the Properties side panel's relationship cards). Only the ids
+   * this person can open come back, at most 100 a call.
+   */
+  async pageFaces(vaultId: string, docIds: readonly string[]): Promise<PageFaceRow[]> {
+    if (docIds.length === 0) return [];
+    const { data } = await this.request<{ faces: PageFaceRow[] }>(
+      "GET",
+      `/api/vaults/${encodeURIComponent(vaultId)}/page-faces?ids=${docIds.slice(0, 100).map(encodeURIComponent).join(",")}`,
+    );
+    return Array.isArray(data?.faces) ? data.faces : [];
   }
 
   /** The caller's own "Your helper" prefs (the defaults when they never saved any). */

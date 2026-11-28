@@ -9,7 +9,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Compartment } from "@codemirror/state";
+import { Compartment, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import type { ApiClient, KbPerson, KnowledgeBaseRow, KnowledgeBaseTree, NoteKnowledgeBase } from "../lib/api";
 import { createEditorState } from "../lib/editor";
@@ -50,6 +50,7 @@ import { shortDate } from "./reviewModel";
 import { initials } from "./verificationModel";
 import { webNoteStyle, type LiveEditHandle } from "./LiveNote";
 import { usePageWidth } from "./pageWidth";
+import { clearPropertiesView, setPropertiesView } from "./propertiesHandle";
 import type { WebTreeNote } from "./tree";
 import { ICON } from "./WebChrome";
 
@@ -432,6 +433,19 @@ export function KbPublishedDoc({
       view.destroy();
     };
   }, [content, assets, assetsVersion]);
+  // The Properties side panel reads a page's properties off an editor. The drawn view holds
+  // the body only, so the published properties go in a second view that is never drawn,
+  // never bound and never editable: the panel shows them and offers no change.
+  useEffect(() => {
+    const properties = new EditorView({
+      state: EditorState.create({ doc: content, extensions: [EditorState.readOnly.of(true), EditorView.editable.of(false)] }),
+    });
+    setPropertiesView(properties);
+    return () => {
+      clearPropertiesView(properties);
+      properties.destroy();
+    };
+  }, [content]);
   const pageWidth = usePageWidth();
   return (
     <div className="editor-column web-note web-kb-published" style={webNoteStyle(pageWidth)} data-width={pageWidth} data-readonly="true">

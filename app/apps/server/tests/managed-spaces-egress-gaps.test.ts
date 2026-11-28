@@ -231,6 +231,37 @@ describe("S3c fix round 1", () => {
     expect(toOrg).toMatchObject({ allowed: false, reason: "share_outside_department" });
   });
 
+  it("add_relationship cannot carry a managed page's name into a note outside its space", async () => {
+    const f = await base();
+    await manageHr(f);
+    const salesOther = await seedNote(f.vault, f.salesFolder, "Sales/Targets.md");
+    await persistBody(salesOther, "# Targets\n");
+    const hrOther = await seedNote(f.vault, f.hrFolder, "HR/Leave.md");
+    await persistBody(hrOther, "# Leave\n");
+    const bot = await hrBot(f);
+
+    // A clean run: a Sales page related to a Sales page is an ordinary write.
+    const plain = await mcp(bot.token, "add_relationship", { docId: f.salesNote, relation: "related_to", target: salesOther });
+    expect(plain.isError, plain.text).toBe(false);
+    const before = rec.docWriter.store.get(f.salesNote);
+    expect(before).toContain('related_to: ["[[Targets]]"]');
+
+    // Still a clean run, but the target is managed: its name may not land in Sales.
+    for (const target of [f.hrNote, "Policy", "[[HR/Policy]]"]) {
+      const leaked = await mcp(bot.token, "add_relationship", { docId: f.salesNote, relation: "related_to", target });
+      expect(leaked.isError, target).toBe(true);
+      expect(leaked.data, target).toEqual({ error: "egress_blocked", reason: "managed_taint" });
+    }
+    expect(rec.docWriter.store.get(f.salesNote)).toBe(before);
+    const rows = await refusals(f.org);
+    expect(rows.filter((r) => r.reason === "managed_taint" && r.tool === "add_relationship")).toHaveLength(3);
+
+    // Inside the managed space the same link is fine.
+    const inside = await mcp(bot.token, "add_relationship", { docId: hrOther, relation: "related_to", target: f.hrNote });
+    expect(inside.isError, inside.text).toBe(false);
+    expect(rec.docWriter.store.get(hrOther)).toContain('related_to: ["[[Policy]]"]');
+  });
+
   it("a tainted identity cannot rename a Sales note or folder in place, nor retitle it; renames inside HR still work", async () => {
     const f = await base();
     await manageHr(f);

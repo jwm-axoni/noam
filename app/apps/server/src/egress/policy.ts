@@ -903,10 +903,10 @@ export async function mcpRecordReturned(
   docIds: string[],
   tool: string,
   db: Queryable = defaultPool,
-): Promise<void> {
-  if (docIds.length === 0) return;
+): Promise<boolean> {
+  if (docIds.length === 0) return false;
   const managed = await managedRootsOfDocs([...new Set(docIds)], db);
-  if (managed.size === 0) return;
+  if (managed.size === 0) return false;
   await recordEgress(
     {
       principal: { kind: "mcp", auth },
@@ -920,6 +920,7 @@ export async function mcpRecordReturned(
     db,
   );
   await touchTaint(auth, [...managed.values()].flat(), db);
+  return true;
 }
 
 /**
@@ -929,16 +930,18 @@ export async function mcpRecordReturned(
  * who already sees those names in the sidebar, and tainting them on a listing
  * locked an ordinary assistant out of every write after one vault-wide list
  * (with two managed spaces, out of all writes). Reads, search and query still
- * taint every kind ({@link mcpRecordReturned}).
+ * taint every kind ({@link mcpRecordReturned}). Both answer whether the run
+ * was tainted, so a tool that is about to WRITE what it just listed (a page's
+ * name into another note) can check its destination again first.
  */
 export async function mcpRecordListed(
   auth: McpAuth,
   docIds: string[],
   tool: string,
   db: Queryable = defaultPool,
-): Promise<void> {
-  if (auth.kind !== "service") return;
-  await mcpRecordReturned(auth, docIds, tool, db);
+): Promise<boolean> {
+  if (auth.kind !== "service") return false;
+  return mcpRecordReturned(auth, docIds, tool, db);
 }
 
 /**
