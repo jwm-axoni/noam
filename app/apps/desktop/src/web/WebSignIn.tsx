@@ -302,8 +302,10 @@ export function WebSignIn({
                 setAddressDraft(keptServer);
                 setServerError(null);
                 setEditingServer(false);
-                // Leaving the field may already have connected another server.
-                if (keptServer !== serverUrl) void desktop.connect(keptServer).catch(() => {});
+                // Reconnecting the kept server is the newest connect, so one
+                // still running for the typed address can no longer land, and
+                // it undoes one that already did.
+                void desktop.connect(keptServer).catch(() => {});
               }}
             >
               Keep {serverHost(keptServer)}
