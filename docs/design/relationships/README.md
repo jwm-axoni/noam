@@ -44,7 +44,7 @@ MCP.
 - `add_relationship`: add a page to a relationship of a page, by the relationship's name ("Related to" or
   `related_to`) and the target's id, path or name. The relationship is made if the page has none by that
   name.
-- `remove_relationship`: take one page out. The last one removes the property.
+- `remove_relationship`: take one page out. The last one removes the property. When two pages share a name, only the links that point at the page asked for go.
 
 Both writes follow the same rules as an agent's other edits (the token must be able to edit the page), make
 one minimal change to the property's line, and refuse a property that holds something other than links.

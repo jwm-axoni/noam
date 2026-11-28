@@ -1683,6 +1683,13 @@ export async function addRelationship(ctx: McpContext, docId: string, relation: 
   const page = await relationTargetPage(ctx.auth, note.vault_id, target.trim(), "add_relationship");
   if (!page) throw new McpToolError("No page you can open matches that target", { code: "not_found" });
   if (page.docId === docId) throw new McpToolError("A page can't be related to itself", { code: "invalid" });
+  // The link writes the target's name and path into this note. A managed
+  // target taints a service token's run like a listing, and that has to be
+  // on the run BEFORE the write is judged: checked afterwards, a clean run
+  // could carry a managed page's name into a note outside its space.
+  if (await mcpRecordListed(ctx.auth, [page.docId], "add_relationship")) {
+    await egressGate(() => mcpWriteCheck(ctx.auth, note.folder_id, [docId], "add_relationship"));
+  }
   // A page that shares its file name with another this caller reads is linked by its whole path.
   const stem = relPathStem(page.relPath);
   const { rows: namesakes } = await pool.query<{ id: string }>(
@@ -1733,7 +1740,6 @@ export async function addRelationship(ctx: McpContext, docId: string, relation: 
     relationToolError(err);
   }
   if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
-  await mcpRecordListed(ctx.auth, [page.docId], "add_relationship");
   return { docId, relation: key, name: relationLabel(key), page: { ...page, link: linkTarget(link) }, changed, revision: result.revision };
 }
 
@@ -1745,18 +1751,24 @@ export async function addRelationship(ctx: McpContext, docId: string, relation: 
  */
 export async function removeRelationship(ctx: McpContext, docId: string, relation: string, target: string) {
   const note = await requireWritableContent(ctx.auth, docId, "remove_relationship");
-  if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
+  const before = await ctx.docWriter.peekContent(note.vault_id, docId);
+  if (before === null) {
     throw new McpToolError("This note's text has not reached the server yet, so its relationships can't be set", { code: "invalid" });
   }
-  const typed = (linkTarget(target) ?? target).trim().replace(/\.md$/i, "");
+  const typed = (linkTarget(target) ?? target).trim().replace(/\.md$/i, "").toLowerCase();
   const page = await relationTargetPage(ctx.auth, note.vault_id, target.trim(), "remove_relationship");
-  const names = new Set([typed.toLowerCase()]);
-  if (page) {
-    const noExt = page.relPath.replace(/\.md$/i, "");
-    names.add(noExt.toLowerCase());
-    names.add(relPathStem(page.relPath).toLowerCase());
-  }
   const slug = relationSlug(relation);
+  // Which of the stored links go: the one typed as it stands, and every link
+  // that names the SAME page for this caller. Each link is resolved rather
+  // than matched by file name, so taking out `[[HR/Travel]]` leaves a
+  // `[[Travel]]` that is another page.
+  const gone = new Set([typed]);
+  if (page) {
+    for (const link of readRelationships(before).find((r) => relationSlug(r.key) === slug)?.targets ?? []) {
+      const hit = await resolveNoteTarget(ctx.auth, note.vault_id, link, "remove_relationship");
+      if (hit?.docId === page.docId) gone.add(link.replace(/\.md$/i, "").toLowerCase());
+    }
+  }
   let changed = false;
   let key = relation.trim();
   let result: { revision: string };
@@ -1770,7 +1782,7 @@ export async function removeRelationship(ctx: McpContext, docId: string, relatio
           if (!held) return [];
           key = held.key;
           const ops = planEditList(current, key, (items) =>
-            items.filter((item) => !names.has((linkTarget(item) ?? "").toLowerCase())),
+            items.filter((item) => !gone.has((linkTarget(item) ?? "").replace(/\.md$/i, "").toLowerCase())),
           );
           changed = ops.length > 0;
           return ops;
@@ -1782,6 +1794,9 @@ export async function removeRelationship(ctx: McpContext, docId: string, relatio
     relationToolError(err);
   }
   if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  // `changed` says which stored links name the target, so a managed one
+  // taints a service token's run from here on (nothing of it was written).
+  if (page) await mcpRecordListed(ctx.auth, [page.docId], "remove_relationship");
   return { docId, relation: key, name: relationLabel(key), changed, revision: result.revision };
 }
 

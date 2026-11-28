@@ -313,6 +313,31 @@ describe("MCP add_relationship and remove_relationship", () => {
   });
 });
 
+describe("MCP remove_relationship with two pages of one name", () => {
+  it("takes out only the links that name the page asked for", async () => {
+    const alice = await f.token(f.alice);
+    // `[[Budget]]` is Finance/Budget for alice (the first she can open), `[[HR/Budget]]` the other one.
+    const head = (list: string) => `---\ntype: Policy\nrelated_to: [${list}]\n---\n# Expense reimbursement\n`;
+    await body(f.expenses, head('"[[Budget]]", "[[HR/Budget]]", "[[Travel]]"'));
+    const listed = await call(alice, "list_relationships", { docId: f.expenses });
+    expect(listed.data.relationships[0].pages.map((p: { docId?: string }) => p.docId)).toEqual([f.finBudget, f.hrBudget, f.travel]);
+
+    const byPath = await call(alice, "remove_relationship", { docId: f.expenses, relation: "related_to", target: "HR/Budget" });
+    expect(byPath.isError, byPath.text).toBe(false);
+    expect(byPath.data.changed).toBe(true);
+    expect(writer.store.get(f.expenses)).toBe(head('"[[Budget]]", "[[Travel]]"'));
+
+    // By id: every spelling that is that page goes, the namesake's stays.
+    await body(f.expenses, head('"[[Budget]]", "[[HR/Budget]]", "[[Finance/Budget]]"'));
+    const byId = await call(alice, "remove_relationship", { docId: f.expenses, relation: "related_to", target: f.finBudget });
+    expect(byId.data.changed).toBe(true);
+    expect(writer.store.get(f.expenses)).toBe(head('"[[HR/Budget]]"'));
+    const other = await call(alice, "remove_relationship", { docId: f.expenses, relation: "related_to", target: f.finBudget });
+    expect(other.data.changed).toBe(false);
+    expect(writer.store.get(f.expenses)).toBe(head('"[[HR/Budget]]"'));
+  });
+});
+
 describe("GET /api/vaults/:vaultId/page-faces", () => {
   const faces = async (user: TestUser, ids: string[]) => {
     const res = await app.fetch(

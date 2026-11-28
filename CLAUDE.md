@@ -1108,7 +1108,10 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   and `remove_relationship` (`edit_note`'s gates via `requireWritableContent`; `relation` is a name or key
   matched by `relationSlug`, the page's own spelling kept, a new one written as its slug; `target` a docId or
   name the token can open in the same vault, or for a removal the link text; the link is the file name, or
-  the whole path when a namesake the token reads exists). Each is ONE `frontmatter-set.ts planEditList` edit
+  the whole path when a namesake the token reads exists; a removal takes out the link as typed and every stored link
+  that RESOLVES to the same page, never a namesake's; an add records a managed target with `mcpRecordListed` BEFORE the
+  write and re-runs `mcpWriteCheck`, so a service token cannot carry a managed page's name into a note outside its space,
+  `managed_taint`). Each is ONE `frontmatter-set.ts planEditList` edit
   of that property's line under the doc writer's per-doc lock (a flow list `[...]`, 50 items at most, every
   other byte kept; the last item out removes the line; a property holding anything but links, or a
   frontmatter the planner does not model, is refused with nothing written). `GET
