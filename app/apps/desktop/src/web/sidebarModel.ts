@@ -158,12 +158,15 @@ export type ListSelection =
   /** The knowledge base of the space you are in, by section. Its rows come from the knowledge base itself. */
   | { kind: "kb" }
   /** One of the person's saved filters (filtersModel.ts): the pages that meet its rules. */
-  | { kind: "filter"; id: string; name: string };
+  | { kind: "filter"; id: string; name: string }
+  /** The Mac app's Folders section: the pages in one folder and the folders inside it. Never drawn in a browser. */
+  | { kind: "folder"; folderId: string; path: string };
 
 export function listKey(s: ListSelection): string {
   if (s.kind === "mine") return "mine";
   if (s.kind === "kb") return "kb";
   if (s.kind === "filter") return `filter:${s.id}`;
+  if (s.kind === "folder") return `folder:${s.folderId}`;
   return s.kind === "all" ? "all" : s.kind === "type" ? `type:${s.value}` : `team:${s.groupId}`;
 }
 
@@ -175,12 +178,14 @@ export function listTitle(s: ListSelection): string {
   if (s.kind === "mine") return "My notes";
   if (s.kind === "kb") return "Knowledge base";
   if (s.kind === "filter") return s.name;
+  if (s.kind === "folder") return s.path.split("/").filter(Boolean).pop() ?? s.path;
   return s.kind === "all" ? "All notes" : s.kind === "type" ? typeLabel(s.value) : s.name;
 }
 
 export function listQuery(s: ListSelection): { type?: string; teamGroupId?: string; folderId?: string; filterId?: string } {
   if (s.kind === "mine") return { folderId: s.folderId };
   if (s.kind === "filter") return { filterId: s.id };
+  if (s.kind === "folder") return { folderId: s.folderId };
   return s.kind === "type" ? { type: s.value } : s.kind === "team" ? { teamGroupId: s.groupId } : {};
 }
 
@@ -212,6 +217,9 @@ export function parseSelection(raw: unknown): ListSelection | null {
   if (r.kind === "type" && typeof r.value === "string" && r.value) return { kind: "type", value: r.value };
   if (r.kind === "filter" && typeof r.id === "string" && r.id && typeof r.name === "string") {
     return { kind: "filter", id: r.id, name: r.name };
+  }
+  if (r.kind === "folder" && typeof r.folderId === "string" && r.folderId && typeof r.path === "string" && r.path) {
+    return { kind: "folder", folderId: r.folderId, path: r.path };
   }
   if (r.kind === "team" && typeof r.groupId === "string" && typeof r.name === "string") {
     return { kind: "team", groupId: r.groupId, name: r.name };

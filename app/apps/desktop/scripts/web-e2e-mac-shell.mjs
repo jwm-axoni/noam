@@ -242,7 +242,7 @@ try {
       .then(() => true, () => false);
     check(`sidebar row "${name}"`, ok);
   }
-  check("no Folders section (that comes with folders on this Mac)", (await page.locator(".web-sec-label", { hasText: /^Folders$/ }).count()) === 0);
+  check("the Folders section is drawn (folders on this Mac)", (await page.locator(".web-sec-folders").count()) === 1);
 
   // ---- Home: covers through the token ---------------------------------------
   await page.locator(".web-side-nav-row", { hasText: "Home" }).first().click();

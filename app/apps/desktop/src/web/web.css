@@ -15157,3 +15157,129 @@ form.web-kbhome-card.is-add {
   align-self: center;
   margin-bottom: 4px;
 }
+
+/* ---- The Mac app's Folders section (picked option A "A Folders section in the
+   sidebar", docs/design/mac-folders/). Never drawn in a browser tab. ---- */
+.web-folders-loc {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin: 0 0 2px;
+  padding: 2px 6px 4px 8px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 18px;
+}
+.web-folders-loc span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-folders-loc svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+}
+.web-folders-loc.is-ok svg {
+  color: var(--success, #2f7d62);
+}
+.web-folders-loc.is-error svg {
+  color: var(--danger);
+}
+.web-folders-empty {
+  margin: 2px 0 0;
+  padding: 2px 8px 2px 30px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+.web-folders-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.web-folder-row {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  height: 30px;
+  padding-left: calc(var(--folder-depth, 0) * 22px);
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+.web-folder-row:hover,
+.web-folder-row.is-menu {
+  background: var(--bg-hover);
+}
+.web-folder-row.is-active {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 500;
+}
+.web-folder-caret {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  margin-left: 2px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text-tertiary);
+  cursor: pointer;
+}
+.web-folder-caret svg {
+  width: 13px;
+  height: 13px;
+  transition: transform 120ms ease;
+}
+.web-folder-caret.is-open svg {
+  transform: rotate(90deg);
+}
+.web-folder-caret.is-leaf {
+  cursor: default;
+}
+.web-folder-caret:hover:not(.is-leaf) {
+  color: var(--text-primary);
+}
+.web-folder-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 100%;
+  padding: 0 8px 0 4px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-folder-open svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--text-tertiary);
+}
+.web-folder-row.is-active .web-folder-open svg {
+  color: var(--accent);
+}
+.web-folder-open:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.web-folder-menu .web-rowmenu-item:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+.web-folder-menu .web-rowmenu-item:disabled:hover {
+  background: transparent;
+}

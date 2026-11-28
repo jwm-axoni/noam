@@ -277,8 +277,14 @@ export function SidebarSections({
   space = null,
   top = null,
   knowledgeBase = null,
+  folders = null,
   rail = false,
 }: {
+  /**
+   * The Mac app's Folders section (picked option A, docs/design/mac-folders/): drawn right under
+   * Filters, before Starred. A browser tab never passes it. `rail` is its group in the slim bar's menu.
+   */
+  folders?: { band: ReactNode; rail: RailMenuGroup | null } | null;
   /**
    * The slim bar (sidebarRail.ts): the page rows keep their icons, and every group below them
    * (Types, Starred, Automations, Agents, Sources) sits in ONE icon's menu.
@@ -568,6 +574,8 @@ export function SidebarSections({
           );
         })()
       : null;
+  const foldersBand = !rail && folders ? <Fragment key="folders">{folders.band}</Fragment> : null;
+  const foldersRail = rail && folders?.rail && folders.rail.rows.length > 0 ? folders.rail : null;
   let starredDrawn = false;
   for (const s of order) {
     if (!has[s]) continue;
@@ -638,6 +646,7 @@ export function SidebarSections({
       }
       railGroups.push({ key: s, label: SECTION_LABEL[s], rows });
       if (s === "types" && filtersRail) railGroups.push(filtersRail);
+      if (s === "types" && foldersRail) railGroups.push(foldersRail);
       if (s === "types" && starredRail) railGroups.push(starredRail);
       continue;
     }
@@ -671,6 +680,7 @@ export function SidebarSections({
     // Filters, then Starred, sit right under Types (the mockup's order).
     if (s === "types") {
       if (filtersBand) bands.push(filtersBand);
+      if (foldersBand) bands.push(foldersBand);
       if (starredBand) bands.push(starredBand);
       starredDrawn = true;
     }
@@ -678,9 +688,11 @@ export function SidebarSections({
   // With no Types band to follow (none yet, or hidden), Filters and Starred lead the groups.
   if (!starredDrawn) {
     if (starredBand) bands.unshift(starredBand);
+    if (foldersBand) bands.unshift(foldersBand);
     if (filtersBand) bands.unshift(filtersBand);
   }
   if (starredRail && !railGroups.includes(starredRail)) railGroups.unshift(starredRail);
+  if (foldersRail && !railGroups.includes(foldersRail)) railGroups.unshift(foldersRail);
   if (filtersRail && !railGroups.includes(filtersRail)) railGroups.unshift(filtersRail);
   if (railGroups.length > 0) {
     bands.push(

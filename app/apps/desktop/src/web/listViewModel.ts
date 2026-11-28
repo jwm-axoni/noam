@@ -292,7 +292,7 @@ export function pagesLine(shown: number, total: number): string {
  * notes list can never drop a private page at the shared root.
  */
 export function newPageFolder(
-  kind: "all" | "type" | "team" | "mine" | "kb" | "filter",
+  kind: "all" | "type" | "team" | "mine" | "kb" | "filter" | "folder",
   rowsFolder: string | null,
   home: string | null,
 ): string | null {
