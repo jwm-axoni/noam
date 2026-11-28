@@ -47,7 +47,8 @@ MCP.
 - `remove_relationship`: take one page out. The last one removes the property. When two pages share a name, only the links that point at the page asked for go.
 
 Both writes follow the same rules as an agent's other edits (the token must be able to edit the page), make
-one minimal change to the property's line, and refuse a property that holds something other than links.
+one minimal change to the property's line. Adding to a property that holds something other than links is
+refused; removing from one changes nothing.
 
 Every decision is in the pure, tested `app/apps/desktop/src/web/relationsModel.ts` (which properties are
 relationships, the groups, the one edit an add or a remove makes, the link text, what the search offers);
@@ -126,5 +127,16 @@ More built screens: [the page search behind Add](built-add-search-1440.png),
 - A relationship named in the panel is not saved until a page is added to it, so it is gone if the panel
   closes first.
 - Linked from follows the server's index, which trails an edit by a couple of seconds.
-- A property written in YAML that Noam does not rewrite (a block list, an anchor) makes the whole panel
-  read-only with "Show as YAML".
+- A property written in YAML that Noam does not rewrite (an anchor, for example) makes the whole panel read-only with "Show as YAML".
+- An agent cannot relate a page to a knowledge base page: agent tokens read a knowledge base's published
+  text only, so `add_relationship` answers that no page matches and `list_relationships` reports such a
+  link as not found.
+- A page that writes one relationship twice in two spellings (`Related-To` and `related_to`) shows two
+  groups, and Add or Remove in the second acts on the first.
+- `related_to: null` followed by an agent's add keeps the `null` in the list, and the panel then shows the
+  property as an ordinary list.
+- After a pick, Esc or Cancel in the Add search, keyboard focus does not go back to the Add box.
+- `list_relationships` is not counted against an agent's read budget, and its read of a managed page is
+  logged under `read_note`.
+- For a service token whose model is not approved for a managed space, whether `add_relationship` writes a
+  page's name or its whole path can show that a page of the same name exists in that space.
