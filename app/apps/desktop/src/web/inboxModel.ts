@@ -34,10 +34,15 @@ export function inboxCounts(sort: Pick<ToSortList, "items" | "total"> | null, re
   return { all: Math.max(0, s + a - both), sort: s, approve: a };
 }
 
-/** The number on the sidebar's Inbox row: null until the review feed is in (as before), then both lists. */
-export function inboxBadge(reviewTotal: number | null, sort: Pick<ToSortList, "items" | "total"> | null, review: readonly NeedsReviewItem[]): number | null {
-  if (reviewTotal === null) return null;
-  return inboxCounts(sort, { items: review, total: reviewTotal }).all;
+/**
+ * The number on the sidebar's Inbox row: what is waiting to be approved or
+ * checked, the To approve chip's own count. Pages to sort are not in it (the
+ * owner's call, 2026-11-27): they are the person's own new pages, and someone
+ * who uses no types would carry a number that never goes down. Null until the
+ * review feed is in.
+ */
+export function inboxBadge(reviewTotal: number | null): number | null {
+  return reviewTotal;
 }
 
 /**

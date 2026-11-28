@@ -201,7 +201,7 @@ try {
   check("/v/<vault id>/review settles on the slug URL", true);
   await page.locator(".web-side-nav-row", { hasText: "Inbox" }).locator(".web-sec-count").waitFor({ timeout: 15000 });
   const linkName = await page.locator(".web-side-nav-row", { hasText: "Inbox" }).evaluate((el) => el.textContent);
-  check("the row's text reads 'Inbox 4 waiting' for a screen reader", /Inbox\s*4 waiting/.test(linkName), linkName);
+  check("the row's text reads 'Inbox 4 to approve' for a screen reader", /Inbox\s*4 to approve/.test(linkName), linkName);
   await rows(page).first().waitFor({ timeout: 15000 });
   check("chips are toggle buttons", (await inbox(page).locator('.web-review-chip[aria-pressed="true"]').count()) === 1);
 

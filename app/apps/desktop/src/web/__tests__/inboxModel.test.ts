@@ -78,12 +78,15 @@ describe("the Inbox's rows", () => {
     expect(inboxCounts(list(both), { items: review, total: 3 })).toEqual({ all: 5, sort: 3, approve: 3 });
   });
 
-  it("counts the chips, and the sidebar's number once the review feed is in", () => {
+  it("counts the chips", () => {
     expect(inboxCounts(list(sort), { items: review, total: 3 })).toEqual({ all: 5, sort: 2, approve: 3 });
     expect(inboxCounts(null, null)).toEqual({ all: 0, sort: 0, approve: 0 });
-    expect(inboxBadge(null, list(sort), [])).toBeNull();
-    expect(inboxBadge(3, null, review)).toBe(3);
-    expect(inboxBadge(3, list(sort), review)).toBe(5);
+  });
+
+  it("puts the To approve count on the sidebar, never the pages to sort", () => {
+    expect(inboxBadge(null)).toBeNull();
+    expect(inboxBadge(3)).toBe(inboxCounts(list(sort), { items: review, total: 3 }).approve);
+    expect(inboxBadge(0)).toBe(0);
   });
 
   it("names a row by its file and says how long ago", () => {

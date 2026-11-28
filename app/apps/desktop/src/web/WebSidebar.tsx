@@ -587,7 +587,7 @@ export function SidebarSections({
           icon={<Inbox aria-hidden="true" />}
           label="Inbox"
           count={reviewCount ? String(reviewCount) : null}
-          srCount=" waiting"
+          srCount=" to approve"
           railBadge
           active={inboxActive}
           onClick={onInbox}
