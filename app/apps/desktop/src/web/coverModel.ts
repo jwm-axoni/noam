@@ -121,10 +121,12 @@ function toOps(changes: readonly SpanChange[]): CoverOp[] {
     .map((c) => ({ index: c.from, deleteLength: c.to - c.from, insert: c.insert }));
 }
 
-function plan(doc: Text, patch: PresentationPatch): CoverPlan {
+/** One frontmatter patch as editor ops (the database page's settings are written the same way). */
+export function planPatchOps(doc: Text, patch: PresentationPatch): CoverPlan {
   const result = planPresentationPatch(doc, patch);
   return result.ok ? { ok: true, ops: toOps(result.changes) } : { ok: false, reason: "unsupported_yaml" };
 }
+const plan = planPatchOps;
 
 /**
  * Choose a cover (`preset:<id>` or a stored `attachments/…` path). A new

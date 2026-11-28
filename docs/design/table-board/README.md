@@ -1,9 +1,9 @@
 # Table and board views: option A
 
-> **Parked.** The owner later moved tables and boards out of the list header and into a database page type
-> (not built yet); the header is now `docs/design/list-header/`. The column drawn here lives on, mounted
-> nowhere, as `app/apps/desktop/src/web/PropertyViewsPanel.tsx`, and its browser proof `web-e2e-views.mjs` was
-> retired with the switch. Everything below describes the build as it shipped.
+> **Moved.** The owner later moved tables and boards out of the list header and into a database page type
+> (`docs/design/database/`); the header is now `docs/design/list-header/`. The table and the board drawn here
+> live on in the database page (`app/apps/desktop/src/web/DatabasePage.tsx`, `ListViews.tsx`), and the browser
+> proof `web-e2e-views.mjs` was retired with the switch. Everything below describes the build as it first shipped.
 
 The owner picked **Option A: a List · Table · Board switch in the middle list.** The header above a type, a
 team or My notes gets the switch. Table and Board take the whole width beside the sidebar (the note opens when

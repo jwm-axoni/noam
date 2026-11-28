@@ -121,13 +121,15 @@ async function fixture() {
   const capture = await note(eng, "Eng/Call with Halden.md", alice.userId, "Rollout timeline and who signs off.");
   const partial = await note(eng, "Eng/Sync.md", alice.userId, "---\ndate: 2026-11-03\n---\nOnly a date.");
   const tagged = await note(ops, "Ops/Travel.md", alice.userId, "---\ntags: [policy]\n---\nFly economy.");
-  // Not To sort: it says its type, it is filed by its properties, it is someone else's, it is old, it is an index page.
+  // Not To sort: it says its type, it is filed by its properties, it is someone else's, it is old, it is an index page, it is a database page.
   const says = await note(eng, "Eng/Policy on travel.md", alice.userId, "---\ntype: policy\n---\nSays so.");
   const filed = await note(eng, "Eng/Standup.md", alice.userId, "---\ndate: 2026-11-02\nparticipants: [Ana]\n---\nHas both.");
   const theirs = await note(eng, "Eng/Owner idea.md", owner.userId, "The owner's own.");
   const old = await note(eng, "Eng/Old idea.md", alice.userId, "From the spring.");
   await pool.query("UPDATE notes SET created_at = now() - interval '45 days' WHERE id = $1", [old]);
   const index = await note(eng, "Eng/_Index.md", alice.userId, "---\nnoam_kind: index\n---\nIndex.");
+  // A database page lists pages of a type; it is never one itself, so it is never something to sort.
+  await note(eng, "Eng/Meetings tracker.md", alice.userId, "---\nnoam_kind: database\nnoam_database_type: Meeting\n---\nEvery meeting.");
   // Created one after another, so the newest-first order is known.
   let minutes = 0;
   for (const id of [tagged, partial, capture]) {

@@ -40,7 +40,7 @@ import {
 // is the picked option A "One View menu" (docs/design/list-header/): sort,
 // search, one View button (group by, sort by, what each row shows) and +.
 // Tables and boards are not here: they belong to the database page
-// (PropertyViewsPanel.tsx keeps that code).
+// (DatabasePage.tsx).
 
 type ListState =
   | { status: "loading" }

@@ -31,6 +31,7 @@ import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
 import { EDITOR_MEASURE_DEFAULT } from "../lib/prefs";
 import { pageWidthMeasure, usePageWidth, type PageWidth } from "./pageWidth";
+import { DATABASE_ICON, DATABASE_PROPERTY_KEYS, readDatabase, type DatabaseConfig } from "./databaseModel";
 import { presenceUser, withParticipantIdentity, type ParticipantIdentity } from "../lib/presence/color";
 import { resolveRemoteIdentity, type Participant } from "../lib/presence/participants";
 import type { DocSync } from "../lib/sync/syncManager";
@@ -83,6 +84,18 @@ export function webNoteStyle(width: PageWidth) {
     "--editor-measure": pageWidthMeasure(width),
     "--type-document-size": "15.5px",
   };
+}
+
+/** What a database page's own view (its tabs and rows, drawn under the text) gets from the open note. */
+export interface LiveDatabaseControl {
+  /** The page's text can be changed here, now. */
+  editable: boolean;
+  /**
+   * Write one settings change to the page as ONE editor transaction (Yjs
+   * undo, live sync), planned against the text right now. The refusal in
+   * plain words, or null.
+   */
+  write: (plan: (doc: EditorView["state"]["doc"]) => CoverPlan) => string | null;
 }
 
 /** The Comments panel's side of the open note (see `lib/editor/comments.ts`). */
@@ -179,7 +192,13 @@ export function LiveNote({
   selectionAsk,
   changeMarks,
   onChangeIcon,
+  database,
 }: {
+  /**
+   * A database page (`databaseModel.ts`): draws its tabs and rows under the
+   * page's text, from the settings read off the live text.
+   */
+  database?: (config: DatabaseConfig, control: LiveDatabaseControl) => ReactNode;
   /**
    * The icon beside the title was clicked (only offered while the page is
    * editable): open the picker at this point, starting from what is drawn.
@@ -373,14 +392,18 @@ export function LiveNote({
   const [cover, setCover] = useState<Cover | null>(null);
   // Its icon and type, read the same way, for the outline icon beside the title.
   const [face, setFace] = useState<PageFace>({ icon: null, type: null });
+  // A database page's settings, read the same way (null on every other page).
+  const [db, setDb] = useState<DatabaseConfig | null>(null);
   useEffect(() => {
     if (!session) {
       setCover(null);
       setFace({ icon: null, type: null });
+      setDb(null);
       return;
     }
     let last = "";
     let lastFace = "";
+    let lastDb = "";
     const read = () => {
       // The frontmatter is at the top: a long body never needs splitting.
       const head = textOf(session.text.toString().slice(0, COVER_SCAN_CHARS));
@@ -389,6 +412,12 @@ export function LiveNote({
       if (faceKey !== lastFace) {
         lastFace = faceKey;
         setFace(nextFace);
+      }
+      const nextDb = readDatabase(head);
+      const dbKey = JSON.stringify(nextDb);
+      if (dbKey !== lastDb) {
+        lastDb = dbKey;
+        setDb(nextDb);
       }
       const next = readCover(head);
       const key = JSON.stringify(next);
@@ -464,7 +493,7 @@ export function LiveNote({
       propertiesLayout: "expandable",
       // The cover has its own UI above the title and the icon its picker
       // beside it; every presentation key stays out of Properties.
-      hiddenKeys: PRESENTATION_PROPERTY_KEYS,
+      hiddenKeys: HIDDEN_PROPERTY_KEYS,
       onShowSource: () => showSourceRef.current?.(),
     };
     let current: EditorView | null = null;
@@ -795,7 +824,9 @@ export function LiveNote({
     };
   }, [session, shape, assets, api, vaultId, docId]);
 
-  const pageWidth = usePageWidth();
+  const chosenWidth = usePageWidth();
+  // A database's table and board use the pane, whatever width the person reads text at.
+  const pageWidth: PageWidth = db && database ? "full" : chosenWidth;
   const coverEditable = grantEditable(grant) && shape === "bound";
   const coverActions: CoverActions = {
     set: (value) => applyCoverPlan(liveView.current?.view ?? null, (doc) => planSetCover(doc, value)),
@@ -807,9 +838,13 @@ export function LiveNote({
     imageUrl: (p) => (assets ? assets.resolve(context.current.path, coverImageSrc(p)) : ""),
   };
 
+  // A database page names its kind in a small line over the title. While its icon is still the one a new
+  // database starts with, that line carries it and the title stands alone (as drawn); an icon someone
+  // picked shows beside the title like on any page.
+  const kickerIsIcon = !!db && !!database && face.icon?.kind === "lucide" && face.icon.id === DATABASE_ICON && !face.icon.color;
   return (
     <div
-      className="editor-column web-note"
+      className={`editor-column web-note${db && database ? " is-database" : ""}`}
       style={webNoteStyle(pageWidth)}
       data-width={pageWidth}
       data-readonly={grantEditable(grant) ? undefined : "true"}
@@ -817,8 +852,15 @@ export function LiveNote({
       {state !== "no-access" && <PageCover slot="banner" cover={cover} editable={coverEditable} actions={coverActions} />}
       <div className="web-note-head">
         {state !== "no-access" && <PageCover slot="add" cover={cover} editable={coverEditable} actions={coverActions} />}
+        {db && database && state !== "no-access" && (
+          <p className="web-db-kicker">
+            <PageIcon icon={{ id: DATABASE_ICON, color: "slate" }} />
+            Database page
+          </p>
+        )}
         <div className="web-note-titleline">
           {state !== "no-access" &&
+            !kickerIsIcon &&
             (coverEditable && onChangeIcon ? (
               <button
                 type="button"
@@ -852,6 +894,14 @@ export function LiveNote({
           />
         )}
       </div>
+      {db && database && state !== "no-access" && state !== "loading" && state !== "error" && (
+        <div className="web-db">
+          {database(db, {
+            editable: coverEditable,
+            write: (plan) => applyCoverPlan(liveView.current?.view ?? null, plan, "this database's settings can't change here", "input.database"),
+          })}
+        </div>
+      )}
       {state === "loading" && <EditorSkeleton />}
       {state === "no-access" && (
         <p className="web-note-message" role="status">
@@ -921,6 +971,12 @@ export interface LiveEditHandle {
   apply: (ops: readonly { index: number; deleteLength: number; insert: string }[]) => void;
 }
 
+/**
+ * Keys with their own UI, left out of the Properties row: the cover, the icon and a database's settings.
+ * That includes `noam_kind` on every page (a marker the app reads, not something to edit in a table).
+ */
+const HIDDEN_PROPERTY_KEYS: readonly string[] = [...PRESENTATION_PROPERTY_KEYS, ...DATABASE_PROPERTY_KEYS];
+
 /** How much of the note's start `readCover` looks at (frontmatter longer than this has no cover here). */
 const COVER_SCAN_CHARS = 64 * 1024;
 
@@ -929,11 +985,16 @@ const COVER_SCAN_CHARS = 64 * 1024;
  * live sync, the `.md`), planned against the editor's text right now.
  * Returns the refusal in plain words, or null.
  */
-function applyCoverPlan(view: EditorView | null, plan: (doc: EditorView["state"]["doc"]) => CoverPlan): string | null {
+function applyCoverPlan(
+  view: EditorView | null,
+  plan: (doc: EditorView["state"]["doc"]) => CoverPlan,
+  what = "the cover can't change here",
+  userEvent = "input.cover",
+): string | null {
   if (!view || view.state.readOnly || !view.state.facet(EditorView.editable)) return "You can't edit this page right now.";
   const result = plan(view.state.doc);
   if (!result.ok) {
-    return "This page's properties use YAML Noam won't rewrite, so the cover can't change here. Edit it in the YAML source instead.";
+    return `This page's properties use YAML Noam won't rewrite, so ${what}. Edit it in the YAML source instead.`;
   }
   if (result.ops.length === 0) return null;
   let changes = ChangeSet.empty(view.state.doc.length);
@@ -942,6 +1003,6 @@ function applyCoverPlan(view: EditorView | null, plan: (doc: EditorView["state"]
       ChangeSet.of({ from: op.index, to: op.index + op.deleteLength, insert: op.insert }, changes.newLength, "\n"),
     );
   }
-  view.dispatch({ changes, userEvent: "input.cover" });
+  view.dispatch({ changes, userEvent });
   return null;
 }

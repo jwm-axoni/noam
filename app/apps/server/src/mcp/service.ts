@@ -1,5 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
-import { hiddenNotesAmong } from "../registry/note-kinds.js";
+import { FRONTMATTER_CHARS, hiddenNotesAmong } from "../registry/note-kinds.js";
 import { applyFilterRules } from "../filters/apply.js";
 import { readFilter, type SavedFilter } from "../filters/store.js";
 import {
@@ -63,6 +63,16 @@ import { FileTypeError, fileTypeValue } from "../inbox/suggest.js";
 import { planSetProperty, SetPropertyError } from "../knowledge/frontmatter-set.js";
 import { listTypeDefs } from "../pagetypes/store.js";
 import { PageIconError, parsePageIcon, planSetPageIcon, type PageIconInput } from "../knowledge/page-icon.js";
+import {
+  applyOps as applyDatabaseOps,
+  databaseText,
+  DatabaseInputError,
+  isDatabaseHead,
+  parseDatabaseChanges,
+  planUpdateDatabase,
+  readDatabaseSettings,
+  type DatabaseChanges,
+} from "../knowledge/database-page.js";
 import {
   EgressBlockedError,
   managedMoveCheck,
@@ -1525,6 +1535,168 @@ export async function fileNoteUnderType(ctx: McpContext, docId: string, rawType:
   }
   if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
   return { docId, type, changed, revision: result.revision };
+}
+
+/**
+ * `set_page_property`: set or clear ONE flat frontmatter property of a note,
+ * the write the web's board makes when a card moves to another lane. The same
+ * minimal span edit as the HTTP property route (`frontmatter-set.ts`), behind
+ * `edit_note`'s gates; a frontmatter shape the planner does not model is
+ * refused and nothing is written.
+ */
+export async function setPageProperty(ctx: McpContext, docId: string, key: string, value: unknown) {
+  if (value !== null && typeof value !== "string") {
+    throw new McpToolError("value is one line of text, or null to clear the property", { code: "invalid" });
+  }
+  const note = await requireWritableContent(ctx.auth, docId, "set_page_property");
+  if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
+    throw new McpToolError("This note's text has not reached the server yet, so its properties can't be set", { code: "invalid" });
+  }
+  let changed = false;
+  let result: { revision: string };
+  try {
+    result = await writeOrToolError(() =>
+      ctx.docWriter.editContent(
+        note.vault_id,
+        docId,
+        (current) => {
+          const ops = planSetProperty(current, key.trim(), value);
+          changed = ops.length > 0;
+          return ops;
+        },
+        writeActor(ctx.auth),
+      ),
+    );
+  } catch (err) {
+    if (err instanceof SetPropertyError) {
+      throw new McpToolError(
+        err.code === "invalid_key" || err.code === "invalid_value"
+          ? err.message
+          : "This property is written in a way this tool can't change (a list, several lines, or a frontmatter it can't read); edit it with edit_note",
+        { code: "invalid" },
+      );
+    }
+    throw err;
+  }
+  if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  return { docId, key: key.trim(), value, changed, revision: result.revision };
+}
+
+function databaseChangesOrToolError(raw: Parameters<typeof parseDatabaseChanges>[0]): DatabaseChanges {
+  try {
+    return parseDatabaseChanges(raw);
+  } catch (err) {
+    if (err instanceof DatabaseInputError) throw new McpToolError(err.message, { code: "invalid" });
+    throw err;
+  }
+}
+
+/** A database page's description: plain Markdown under its settings. */
+const DATABASE_DESCRIPTION_MAX = 4000;
+
+/**
+ * `create_database`: a NEW page that says it is a database whose rows are the
+ * pages of one type (`knowledge/database-page.ts`). It is `createNote` with
+ * that text, so every gate of a create applies (folder permission, service
+ * placement, run taint, the frozen root), and it never adopts or overwrites a
+ * page already at the path.
+ */
+export async function createDatabase(
+  ctx: McpContext,
+  input: {
+    vaultId: string;
+    relPath: string;
+    type: unknown;
+    view?: unknown;
+    columns?: unknown;
+    group?: unknown;
+    sort?: unknown;
+    description?: string | null;
+  },
+) {
+  const changes = databaseChangesOrToolError({
+    type: input.type,
+    view: input.view,
+    columns: input.columns ?? undefined,
+    group: input.group ?? undefined,
+    sort: input.sort ?? undefined,
+  });
+  if (!changes.type) throw new McpToolError("type is required: the page type whose pages are the rows", { code: "invalid" });
+  const description = input.description ?? "";
+  if (description.length > DATABASE_DESCRIPTION_MAX) {
+    throw new McpToolError(`description is at most ${DATABASE_DESCRIPTION_MAX} characters`, { code: "invalid" });
+  }
+  // A description that opens its own frontmatter would be read as part of the page's.
+  if (/^\s*---/.test(description)) {
+    throw new McpToolError("description is plain Markdown; it can't start with ---", { code: "invalid" });
+  }
+  const content = databaseText({ ...changes, type: changes.type }, description);
+  try {
+    const made = await createNote(ctx, { vaultId: input.vaultId, relPath: input.relPath, content, insertOnly: true });
+    return { docId: made.docId, vaultId: made.vaultId, relPath: made.relPath, database: readDatabaseSettings(content) };
+  } catch (err) {
+    if (err instanceof PathTakenError || (err as { code?: string }).code === "23505") {
+      throw new McpToolError("A page already exists at that path. Pick another name, or change that page with update_database", {
+        code: "invalid",
+      });
+    }
+    throw err;
+  }
+}
+
+/** The note is not a database page. Internal: turned into a tool error. */
+class NotDatabaseError extends Error {}
+
+/**
+ * `update_database`: change a database page's settings (which pages are its
+ * rows, how it opens, the properties shown, the board's grouping, the sort).
+ * Minimal span edits of its frontmatter behind `edit_note`'s gates; a page
+ * that is not a database is refused, never turned into one.
+ */
+export async function updateDatabase(
+  ctx: McpContext,
+  docId: string,
+  raw: { type?: unknown; view?: unknown; columns?: unknown; group?: unknown; sort?: unknown },
+) {
+  const changes = databaseChangesOrToolError(raw);
+  if (Object.keys(changes).length === 0) {
+    throw new McpToolError("Nothing to change: pass at least one of type, view, columns, group, sort", { code: "invalid" });
+  }
+  const note = await requireWritableContent(ctx.auth, docId, "update_database");
+  if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
+    throw new McpToolError("This note's text has not reached the server yet, so it can't be changed", { code: "invalid" });
+  }
+  let changed = false;
+  let after = "";
+  let result: { revision: string };
+  try {
+    result = await writeOrToolError(() =>
+      ctx.docWriter.editContent(
+        note.vault_id,
+        docId,
+        (current) => {
+          if (!isDatabaseHead(current.slice(0, FRONTMATTER_CHARS))) throw new NotDatabaseError();
+          const ops = planUpdateDatabase(current, changes);
+          changed = ops.length > 0;
+          after = applyDatabaseOps(current, ops).slice(0, FRONTMATTER_CHARS);
+          return ops;
+        },
+        writeActor(ctx.auth),
+      ),
+    );
+  } catch (err) {
+    if (err instanceof NotDatabaseError) {
+      throw new McpToolError("This note is not a database page. Make one with create_database", { code: "invalid" });
+    }
+    if (err instanceof SetPropertyError) {
+      throw new McpToolError("This note's frontmatter is written in a way this tool can't change; edit it with edit_note", {
+        code: "invalid",
+      });
+    }
+    throw err;
+  }
+  if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+  return { docId, changed, revision: result.revision, database: readDatabaseSettings(after) };
 }
 
 // ── blocks (S2a) ─────────────────────────────────────────────────────────────

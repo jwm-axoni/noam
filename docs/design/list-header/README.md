@@ -7,8 +7,8 @@ Owner), *Sort by* (Last updated, Title A to Z, Date created) and *Show on each r
 text, Owner, then the page properties the list's pages have). The choice is remembered per list, on the device (`noam.web.listView.<vaultId>.<listKey>`).
 
 This replaces the List · Table · Board switch that sat in the same header. The column lists pages and nothing
-else; tables and boards move to a database page (picked separately, not built yet). Their code is parked in
-`app/apps/desktop/src/web/PropertyViewsPanel.tsx` (with `ListViews.tsx` and `viewsModel.ts`), mounted nowhere.
+else; tables and boards live on a database page (`docs/design/database/`), drawn by
+`app/apps/desktop/src/web/DatabasePage.tsx` with `ListViews.tsx` and `viewsModel.ts`.
 
 After the pick the owner asked for clean outline icons instead of emoji, so a row draws the page's own outline
 icon in its chosen colour (`noam_icon: lucide:<id>`, `noam_icon_color`), or a plain page outline (also for an
