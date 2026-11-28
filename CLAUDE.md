@@ -892,7 +892,7 @@ seed; it WIPES its scratch db unless `WEB_E2E_SKIP_SEED=1`, and submits and publ
 "web"` or `VITE_NOAM_DESKTOP_SHELL=web`, never on iOS; the classic `App.tsx` stays the default until
 folders and saving to `.md` files land). `main.tsx` then boots `web/DesktopWebApp.tsx`, which hands
 `WebApp` everything a tab gets from being served by the server: `authManager` (the saved server address,
-asked for in a server step of `WebSignIn`'s `desktop` prop, and the bearer token in the keychain, never a
+asked for on `WebSignIn`'s one sign-in card through its `desktop` prop, picked option B in `docs/design/mac-signin/`: the server field on the card at first launch, then one line with Change; only the newest connect may change the saved server, and the bearer token in the keychain, never a
 cookie), and a `WebHost` (`web/host.ts`). Every place the shell used `window.location`, history, its own
 origin or `window.open` goes through `useWebHost()`: a tab's host is the URL path; the Mac's
 (`createHashHost`) keeps the route in the hash (`#/v/…`, so a reload never asks the asset server for an

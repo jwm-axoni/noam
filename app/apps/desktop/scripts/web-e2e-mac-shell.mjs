@@ -351,6 +351,19 @@ try {
   await page.getByRole("button", { name: `Keep 127.0.0.1:${PORT}` }).click();
   await serverLine.waitFor();
   check("Keep folds it back without changing the server", (await standIn(page)).server === SERVER && (await page.getByLabel("Server address", { exact: true }).count()) === 0);
+  // Leaving the field connects the typed server; Keep must still go back.
+  const OTHER = `http://localhost:${PORT}`;
+  await serverLine.getByRole("button", { name: /Change server/ }).click();
+  await reopened.waitFor();
+  await reopened.fill(OTHER);
+  await reopened.press("Tab");
+  await page.waitForFunction((o) => JSON.parse(localStorage.getItem("__tauri_stand_in") || "{}").server === o, OTHER, { timeout: 15000 }).catch(() => {});
+  const switched = (await standIn(page)).server === OTHER;
+  const keep = page.getByRole("button", { name: `Keep 127.0.0.1:${PORT}` });
+  check("leaving the field connects the typed server, Keep still names the old one", switched && (await keep.count()) === 1);
+  await keep.click();
+  await page.waitForFunction((s) => JSON.parse(localStorage.getItem("__tauri_stand_in") || "{}").server === s, SERVER, { timeout: 15000 }).catch(() => {});
+  check("Keep goes back to the server saved before Change", (await standIn(page)).server === SERVER);
 
   check("no page errors", problems.length === 0, problems.slice(0, 5).join(" | "));
   console.log(`screenshots: ${SHOTS}`);

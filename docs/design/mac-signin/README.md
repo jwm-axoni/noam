@@ -26,8 +26,9 @@ Built as drawn:
   field is open it moves below the form.
 
 Added beyond the drawing:
-- "Keep <host>" under the form while Change is open, to fold the field back
-  without changing anything.
+- "Keep <host>" under the form while Change is open. It folds the field back
+  and returns to the server saved before Change, even if leaving the field
+  already connected another one.
 - The line "Google sign-in shows up here once the server says it is on." stays
   until the typed server has answered.
 - If the chosen server already has a saved session, picking it signs straight in.
@@ -36,3 +37,6 @@ Different from the drawing:
 - The Sign in button keeps the web sign-in's existing style (solid), not the
   soft one drawn, so both sign-in screens match.
 - The logo is the app's own mark, not the drawing's placeholder.
+
+Known gap: if a server ever reports email and password sign-in off, the
+form (and the server field inside it) is not drawn. No server does that today.

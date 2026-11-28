@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import { GoogleGlyph } from "../components/GoogleGlyph";
 import { Spinner } from "../components/Spinner";
@@ -71,6 +71,11 @@ export function WebSignIn({
   const [addressDraft, setAddressDraft] = useState(serverUrl);
   const [connectedDraft, setConnectedDraft] = useState<string | null>(null);
   const [serverError, setServerError] = useState<string | null>(null);
+  // The server that was saved when Change was pressed: Keep goes back to it,
+  // even after leaving the field already connected another one.
+  const [keptServer, setKeptServer] = useState(serverUrl);
+  const latestDraft = useRef(addressDraft);
+  latestDraft.current = addressDraft;
   const draftConnected = connectedDraft !== null && connectedDraft === addressDraft;
   const methodsFor = !desktop || (serverUrl && (!editingServer || draftConnected)) ? serverUrl || "web" : null;
 
@@ -95,7 +100,8 @@ export function WebSignIn({
     const draft = addressDraft;
     setServerError(null);
     const signedIn = await desktop.connect(draft);
-    setConnectedDraft(draft);
+    // A connect for text the person has since changed is not this field's.
+    if (latestDraft.current === draft) setConnectedDraft(draft);
     return signedIn;
   };
 
@@ -112,7 +118,9 @@ export function WebSignIn({
     setError(null);
     try {
       if (desktop) {
-        if (editingServer && !draftConnected) {
+        // Always connect the address on screen right before signing in, so a
+        // slower connect from an earlier blur can never pick the server.
+        if (editingServer) {
           try {
             if (await connectDraft()) return;
           } catch (err) {
@@ -197,6 +205,7 @@ export function WebSignIn({
               onClick={() => {
                 setAddressDraft(serverUrl);
                 setConnectedDraft(serverUrl);
+                setKeptServer(serverUrl);
                 setServerError(null);
                 setEditingServer(true);
               }}
@@ -284,18 +293,20 @@ export function WebSignIn({
             {error}
           </div>
         )}
-        {desktop && editingServer && serverUrl && (
+        {desktop && editingServer && keptServer && (
           <p className="auth-server-note">
             <button
               type="button"
               className="linkish"
               onClick={() => {
-                setAddressDraft(serverUrl);
+                setAddressDraft(keptServer);
                 setServerError(null);
                 setEditingServer(false);
+                // Leaving the field may already have connected another server.
+                if (keptServer !== serverUrl) void desktop.connect(keptServer).catch(() => {});
               }}
             >
-              Keep {serverHost(serverUrl)}
+              Keep {serverHost(keptServer)}
             </button>
           </p>
         )}

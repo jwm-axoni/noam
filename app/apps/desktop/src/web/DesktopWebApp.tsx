@@ -71,7 +71,12 @@ export function DesktopWebApp() {
   // can finish a sign-in when the chosen server already has a saved token.
   const signedIn = useRef<() => void>(() => {});
 
+  // Only the newest connect may change the saved server: a slow health check
+  // for an address the person has since edited must not land after it.
+  const connectSeq = useRef(0);
+
   const connect = useCallback(async (raw: string) => {
+    const seq = ++connectSeq.current;
     const url = normalizeServerUrl(raw);
     if (!url)
       throw new Error(
@@ -82,9 +87,11 @@ export function DesktopWebApp() {
     } catch (e) {
       throw new Error(serverFailureMessage(e, url));
     }
+    if (seq !== connectSeq.current) return false;
     writeServerChoice("custom");
     const session = await authManager.setServerUrl(url);
     setServerUrl(authManager.getServerUrl());
+    if (seq !== connectSeq.current) return false;
     if (session) signedIn.current();
     return Boolean(session);
   }, []);
