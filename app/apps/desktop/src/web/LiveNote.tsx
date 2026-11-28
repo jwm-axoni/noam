@@ -73,6 +73,18 @@ import {
   type WebGrant,
 } from "./liveNoteModel";
 import type { NoteLoadState } from "./noteLoad";
+import {
+  browserGrantStorage,
+  grantToRemember,
+  initialLocalGrant,
+  rememberedGrant,
+  rememberGrant,
+  useLocalNotes,
+  useLocalVault,
+  type LocalNotes,
+  type LocalOpenedNote,
+} from "./localNotes";
+import type { SyncStatus } from "../lib/sync/syncManager";
 import type { WebTreeNote } from "./tree";
 
 /**
@@ -176,6 +188,7 @@ interface OpenSession {
 export function LiveNote({
   api,
   cache,
+  orgId = null,
   userId,
   userName,
   identity,
@@ -210,6 +223,11 @@ export function LiveNote({
   onChangeIcon?: (at: { x: number; y: number }, face: PageFace) => void;
   api: ApiClient;
   cache: DocCacheBackend;
+  /**
+   * The open vault's organization. In the Mac app this is what finds the
+   * vault's folder on this Mac (`./localNotes`); a tab ignores it.
+   */
+  orgId?: string | null;
   userId: string;
   userName: string;
   /** This user's registry row in the vault's org, once known. */
@@ -265,6 +283,13 @@ export function LiveNote({
   relationKeysFor?: (type: string | null) => readonly string[];
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
+  // The Mac app's folder seam (null in a tab), read through a ref: the doc
+  // effect runs per note, not per render.
+  const local = useLocalNotes();
+  const localRef = useRef(local);
+  localRef.current = local;
+  // Bumped when a note opened from disk loses its bridge, to open it again.
+  const [reopen, setReopen] = useState(0);
   const [state, setState] = useState<NoteLoadState>("loading");
   const [grant, setGrant] = useState<WebGrant>("unknown");
   const [session, setSession] = useState<OpenSession | null>(null);
@@ -334,6 +359,9 @@ export function LiveNote({
   const webHost = useWebHost();
   // Bumped when the blob list answers, so the cover's image URL re-resolves.
   const [, setAssetsVersion] = useState(0);
+  // In the Mac app, a path that is a file in the vault's folder is drawn from
+  // there (offline too); the index is rebuilt once the folder is ready.
+  const localReady = useLocalVault(orgId).state === "ready";
   useEffect(() => {
     const index = new WebAssetIndex({
       list: () => api.listVaultBlobs(vaultId),
@@ -341,11 +369,12 @@ export function LiveNote({
         redrawEmbeds.current();
         setAssetsVersion((v) => v + 1);
       },
+      local: localReady ? (localRef.current?.attachments(vaultId) ?? null) : null,
     });
     setAssets(index);
     void index.load();
     return () => index.destroy();
-  }, [api, vaultId, docId]);
+  }, [api, vaultId, docId, localReady]);
 
   // The doc, its cache entry and its provider: once per note.
   useEffect(() => {
@@ -361,7 +390,13 @@ export function LiveNote({
     applyGrantRef.current("unknown");
     setSession(null);
 
-    void DocCacheBinding.open(cache, docCacheKey(userId, vaultId, docId), doc).then(({ binding: b, hadCache }) => {
+    // The Mac app, with this vault's folder on this Mac: the note is opened
+    // from its `.md` file through the desktop's own bridge (`./localNotes`),
+    // so edits land on disk and it opens offline. Anything else (a tab, no
+    // folder, a note not in it yet) keeps the browser path below.
+    let localNote: LocalOpenedNote | null = null;
+    const openBrowser = () =>
+      void DocCacheBinding.open(cache, docCacheKey(userId, vaultId, docId), doc).then(({ binding: b, hadCache }) => {
       if (disposed) {
         void b.destroy();
         return;
@@ -390,15 +425,69 @@ export function LiveNote({
       setSession({ doc, text, sync, undo });
     });
 
+    const openLocal = async (lc: LocalNotes, org: string) => {
+      const grants = browserGrantStorage();
+      let g: WebGrant = initialLocalGrant(rememberedGrant(grants, userId, docId));
+      let opened: LocalOpenedNote | null = null;
+      const onStatus = (status: SyncStatus) => {
+        if (disposed || !opened) return;
+        g = nextGrant(g, status, opened.sync.readOnly);
+        const keep = grantToRemember(status, opened.sync.readOnly);
+        if (keep) rememberGrant(grants, userId, docId, keep);
+        applyGrantRef.current(g);
+        // The folder's file is this Mac's copy: an empty note is empty, not unloaded.
+        setState(liveLoadState(status, true));
+      };
+      const onAccessRecheck = () => {
+        if (disposed) return;
+        g = grantOnRecheck(g);
+        applyGrantRef.current(g);
+      };
+      try {
+        opened = await lc.open({ orgId: org, vaultId, docId, onStatus, onAccessRecheck, cancelled: () => disposed });
+      } catch (e) {
+        console.warn("[mac-folder] opening the note from disk failed; using the server copy", e);
+        opened = null;
+      }
+      if (disposed) {
+        opened?.close();
+        return;
+      }
+      if (!opened) {
+        openBrowser();
+        return;
+      }
+      localNote = opened;
+      // The bridge went away under the note (a rename, a delete, a vault
+      // switch): open it again on whatever is true now.
+      opened.onLost(() => {
+        if (!disposed) setReopen((n) => n + 1);
+      });
+      undo.destroy();
+      doc.destroy();
+      applyGrantRef.current(g);
+      onStatus(opened.sync.status);
+      setSession({ doc: opened.doc, text: opened.text, sync: opened.sync, undo: opened.undo });
+    };
+
+    const lc = localRef.current;
+    if (lc && orgId) void openLocal(lc, orgId);
+    else openBrowser();
+
     return () => {
       disposed = true;
+      if (localNote) {
+        // The bridge owns its doc and undo; closing flushes the `.md` write.
+        localNote.close();
+        return;
+      }
       sync?.destroy();
       // `destroy` encodes the final state synchronously before awaiting the write.
       void binding?.destroy();
       undo.destroy();
       doc.destroy();
     };
-  }, [api, cache, userId, vaultId, docId]);
+  }, [api, cache, userId, vaultId, docId, orgId, reopen]);
 
   // The page's cover, read from its frontmatter in the live text (so a
   // teammate's change, an agent's edit or the YAML source all redraw it).

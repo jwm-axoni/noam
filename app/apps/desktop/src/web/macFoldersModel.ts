@@ -9,6 +9,7 @@
 // decision is here and pure; `MacFolders.tsx` draws it.
 
 /** A folder as the tree needs it: its registry id and its vault-relative path. */
+import type { LocalVaultInfo } from "./localNotes";
 export interface FolderRef {
   id: string;
   path: string;
@@ -232,3 +233,22 @@ export function folderMenuEntries(revealLabel: string, onThisMac: boolean): { ac
     },
   ];
 }
+
+/**
+ * Where the Mac app's own folder seam (`localNotes.ts useLocalVault`) says the
+ * workspace lives. "none" there means the seam has not been asked yet (it
+ * moves to "opening" on attach), so it reads as still loading here.
+ */
+export function macLocationFromLocal(info: LocalVaultInfo): MacLocation {
+  switch (info.state) {
+    case "none":
+      return { state: "loading" };
+    case "opening":
+      return { state: "opening", path: info.path };
+    case "ready":
+      return info.path ? { state: "ready", path: info.path } : { state: "opening", path: null };
+    case "error":
+      return { state: "error", path: info.path, error: info.error };
+  }
+}
+

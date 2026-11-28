@@ -28,7 +28,7 @@ import { collectCrdtGarbage } from "./crdtGc";
 import { runPool } from "./pool";
 import { SyncProgressReporter } from "./progress";
 import { decideSeed } from "./startup";
-import { DocSync, type SyncStatus } from "./syncManager";
+import { DocSync, type AccessRecheckReason, type SyncStatus } from "./syncManager";
 import { VaultRegistry, type InboundHost } from "./registry";
 import { VaultDocStore, createIpcManifestStore } from "./vaultDocStore";
 import {
@@ -3089,7 +3089,16 @@ export class SyncManager implements InboundHost {
    * Open a doc-session for a freshly-opened bridge. Assumes the caller opened the
    * bridge with `seedFromFile: !willSync(relPath)`.
    */
-  async openDoc(bridge: NoteBridge, relPath: string): Promise<OpenedDoc> {
+  async openDoc(
+    bridge: NoteBridge,
+    relPath: string,
+    extras: {
+      /** Also told every status of this doc's provider (after the indicator is). */
+      onStatus?: (status: SyncStatus) => void;
+      /** Passed to the provider: the server put the grant in question (see `DocSync`). */
+      onAccessRecheck?: (reason: AccessRecheckReason) => void;
+    } = {},
+  ): Promise<OpenedDoc> {
     this.closeCurrent();
 
     const mapping = this.syncable() ? this.registry.getMapping(relPath) : null;
@@ -3121,9 +3130,13 @@ export class SyncManager implements InboundHost {
       doc: bridge.doc,
       docId: mapping.docId,
       vaultId: mapping.vaultId,
-      onStatus: (s) => this.handleDocStatus(s),
+      onStatus: (s) => {
+        this.handleDocStatus(s);
+        extras.onStatus?.(s);
+      },
       onPending: this.onPending,
       onFlushed: this.onFlushed,
+      onAccessRecheck: extras.onAccessRecheck,
     });
     this.current = sync;
     this.currentDocId = mapping.docId;

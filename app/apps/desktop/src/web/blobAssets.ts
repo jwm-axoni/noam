@@ -208,10 +208,23 @@ export class WebAssetIndex {
   private inflight: Promise<void> | null = null;
   private destroyed = false;
 
+  /**
+   * The Mac app's folder for this vault (`./localNotes`): a path that is a
+   * file there is drawn from the folder, so a note's images show offline and
+   * without a download. Everything else still resolves through the blob list.
+   */
+  private localFiles: Map<string, number> | null = null;
+  private unsubscribeLocal: (() => void) | null = null;
+
   constructor(
     private readonly deps: {
       list: () => Promise<BlobMeta[]>;
       onChange: () => void;
+      local?: {
+        list: () => Promise<Array<{ path: string; size: number }>>;
+        url: (relPath: string) => string;
+        onChange?: (cb: () => void) => () => void;
+      } | null;
       delaysMs?: readonly number[];
       setTimeout?: (fn: () => void, ms: number) => ReturnType<typeof setTimeout>;
       clearTimeout?: (t: ReturnType<typeof setTimeout>) => void;
@@ -225,8 +238,20 @@ export class WebAssetIndex {
     return this.index !== null;
   }
 
+  /** The folder copy of an embed, when the Mac app has one for its path. */
+  private localUrl(documentPath: string, source: string): string | null {
+    const local = this.deps.local;
+    if (!local || !this.localFiles || !source || LOADABLE_SCHEME.test(source) || ANY_SCHEME.test(source)) return null;
+    const reference = resolveVaultReference({ documentPath, source });
+    if (!reference || !this.localFiles.has(reference.path)) return null;
+    const url = local.url(reference.path);
+    return url ? `${url}${reference.decoration}` : null;
+  }
+
   /** `resolveAsset` for the editor of the note at `documentPath`. */
   resolve(documentPath: string, source: string): string {
+    const onDisk = this.localUrl(documentPath, source);
+    if (onDisk) return onDisk;
     const resolution = resolveWebAsset({ index: this.index, documentPath, source });
     if (resolution.kind === "missing") this.noteMiss(resolution.path);
     return assetSrc(resolution);
@@ -250,6 +275,11 @@ export class WebAssetIndex {
    * person may read (the same list `resolve` uses), else null.
    */
   info(documentPath: string, source: string): { size: number } | null {
+    if (this.localUrl(documentPath, source)) {
+      const reference = resolveVaultReference({ documentPath, source });
+      const size = reference ? this.localFiles?.get(reference.path) : undefined;
+      if (size !== undefined) return { size };
+    }
     const resolution = resolveWebAsset({ index: this.index, documentPath, source });
     if (resolution.kind !== "url") return null;
     const reference = resolveVaultReference({ documentPath, source });
@@ -257,9 +287,30 @@ export class WebAssetIndex {
     return size === undefined ? null : { size };
   }
 
+  /** Read the folder's attachment list (again); redraws when it changed what resolves. */
+  private loadLocal(): Promise<void> {
+    const local = this.deps.local;
+    if (!local) return Promise.resolve();
+    this.unsubscribeLocal ??= local.onChange?.(() => void this.loadLocal()) ?? null;
+    return local.list().then(
+      (files) => {
+        if (this.destroyed) return;
+        const next = new Map(files.map((f) => [f.path, f.size] as const));
+        const prev = this.localFiles;
+        this.localFiles = next;
+        const changed = !prev || prev.size !== next.size || [...next.keys()].some((p) => !prev.has(p));
+        if (changed) this.deps.onChange();
+      },
+      () => {
+        // No folder list: every embed resolves through the server, as in a tab.
+      },
+    );
+  }
+
   /** Fetch the list (again). Resolves once it has answered or failed. */
   load(): Promise<void> {
     if (this.destroyed) return Promise.resolve();
+    void this.loadLocal();
     // A host that fetches blobs itself redraws as each one lands.
     this.unsubscribeBlobs ??= onBlobSettled(() => {
       if (!this.destroyed) this.deps.onChange();
@@ -300,6 +351,8 @@ export class WebAssetIndex {
 
   destroy(): void {
     this.destroyed = true;
+    this.unsubscribeLocal?.();
+    this.unsubscribeLocal = null;
     this.unsubscribeBlobs?.();
     this.unsubscribeBlobs = null;
     if (this.timer) (this.deps.clearTimeout ?? clearTimeout)(this.timer);

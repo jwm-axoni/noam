@@ -11,8 +11,7 @@ import {
   parentOf,
   siblingNames,
   tildePath,
-  visibleRows,
-} from "../macFoldersModel";
+  visibleRows, macLocationFromLocal } from "../macFoldersModel";
 import { listKey, listQuery, listTitle, parseSelection, sameList } from "../sidebarModel";
 import { listInSpace } from "../spacesModel";
 import { flattenFolders, buildTree } from "../tree";
@@ -152,5 +151,15 @@ describe("flattenFolders", () => {
       [{ id: "n1", docId: "n1", relPath: "Loose/Note.md" } as never],
     );
     expect(flattenFolders(tree)).toEqual([{ id: "hr", path: "HR" }]);
+  });
+});
+
+describe("macLocationFromLocal", () => {
+  it("maps the folder seam's states", () => {
+    expect(macLocationFromLocal({ state: "none", path: null })).toEqual({ state: "loading" });
+    expect(macLocationFromLocal({ state: "opening", path: null })).toEqual({ state: "opening", path: null });
+    expect(macLocationFromLocal({ state: "ready", path: "/v/Demo" })).toEqual({ state: "ready", path: "/v/Demo" });
+    expect(macLocationFromLocal({ state: "ready", path: null })).toEqual({ state: "opening", path: null });
+    expect(macLocationFromLocal({ state: "error", path: null, error: "No" })).toEqual({ state: "error", path: null, error: "No" });
   });
 });

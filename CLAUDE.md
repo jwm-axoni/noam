@@ -920,7 +920,7 @@ seed; it WIPES its scratch db unless `WEB_E2E_SKIP_SEED=1`, and submits and publ
 
 **The Mac app on the web screens** (flagged; `lib/desktopShell.ts`: `localStorage["noam.desktop.shell"] =
 "web"` or `VITE_NOAM_DESKTOP_SHELL=web`, never on iOS; the classic `App.tsx` stays the default until
-folders and saving to `.md` files land). `main.tsx` then boots `web/DesktopWebApp.tsx`, which hands
+the Mac app has been run for real). `main.tsx` then boots `web/DesktopWebApp.tsx`, which hands
 `WebApp` everything a tab gets from being served by the server: `authManager` (the saved server address,
 asked for on `WebSignIn`'s one sign-in card through its `desktop` prop, picked option B in `docs/design/mac-signin/`: the server field on the card at first launch, then one line with Change; only the newest connect may change the saved server, and the bearer token in the keychain, never a
 cookie), and a `WebHost` (`web/host.ts`). Every place the shell used `window.location`, history, its own
@@ -930,6 +930,30 @@ app path), names the SERVER's address in shareable links and opens outside URLs 
 Images: `setBlobLoader` makes `blobUrl` fetch each blob once with the token into an object URL (a
 `tauri://localhost` page cannot load `/api/blobs/…`), and `onBlobSettled` redraws what waited on one.
 `data-host="desktop"` + `data-platform="macos"` adds a 28 px drag strip over the traffic lights.
+**Notes on disk** (`web/localNotes.ts` + `web/localVault.ts`, wired in `web/localVaultTauri.ts`, provided as
+`LocalNotesContext` by `DesktopWebApp`; null in a tab, so a tab's behaviour is unchanged): `WebApp` calls
+`useLocalVault(orgId)`, which runs the CLASSIC vault switch (`store.setActiveOrganization`: the folder bound
+to that vault, else one it finds, else a new one under the vaults root) and so the classic sync engine
+(`syncManager.enable`: registry, vault channel, attachments) keeps every readable note's `.md` current.
+`LiveNote` (given `orgId`) asks `local.open` for the note: when the folder is primed for THIS vault and the
+registry maps the doc id, the note opens through the singleton `bridgeManager.openNote` + `syncManager.openDoc`
+(the classic editor's two calls; `openDoc` now takes `extras.onStatus/onAccessRecheck`), so edits egest to
+the `.md`, the background feed skips it, and it opens offline from SQLite + the file; otherwise (no folder,
+another vault, not mapped yet, still reconciling: `PRIME_GRACE_MS` after the folder opens, `LOCAL_READY_WAIT_MS`
+at most) it takes the browser path (IndexedDB cache + its own `DocSync`). Only the newest open owns the bridge
+slot and only it may close it; a bridge that goes away under the note (a registry rename or delete, a vault
+switch, sign-out, checked every `LOST_CHECK_MS`) reopens it. A folder note opens EDITABLE before the server
+answers only when the server's last confirmed grant on it for this person was edit (`localNotes.ts
+rememberGrant`, `localStorage["noam.mac.lastGrant"]`, 2000 notes); otherwise it waits like a tab. Rust's
+`files-changed` / `vault-opened` are routed in `localVault.ts` as `App.tsx` routes them (no classic sidebar
+refresh). Images: `WebAssetIndex`'s `local` option draws a path that is a file in the folder (`list_attachments`)
+from it as an `asset:` URL, else the blob store; re-read on an `attachments/` change. Sign-out `detach()`es
+(sync off, and it waits for the bridge's last write) before the token goes. The attachment listing is read
+once per folder until `attachments/` changes (Rust hashes every file for it). Offline it opens only once the
+folder was ready this session: a cold start offline shows sign-in, and a vault switch with no network fails
+(the classic switch asks the server), so the note takes the server path. Proof: `src/web/__tests__/localVault.test.ts` (real
+`BridgeManager` + `NoteBridge` over the in-memory bridge IO). Known gap: no run in the real Tauri app yet
+(the browser run's stand-in has no folder, so it proves the fallback only).
 Browser proof: `scripts/web-e2e-mac-shell.mjs` (demo seed; a Tauri stand-in for the keychain and server
 setting, the built web bundle served on `localhost:1420`, a trusted origin).
 **Folders on the Mac** (picked option A "A Folders section in the sidebar", mockups + parity list in
@@ -943,8 +967,10 @@ as a tree whose open folders are remembered per vault (`noam.mac.folders.open.<v
 `ListSelection { kind: "folder", folderId, path }` (`notes-list?folderId=`, subtree), resolved by id against
 the tree on every render, so a rename keeps it open and a gone folder is All notes. Right-click / Shift+F10:
 New page (`newPageWith`), New folder (`POST /api/folders`), Rename (folder PATCH `name`), Reveal in Finder
-(off with no folder here). `standInMacFolders` reads `store.ts readOrgVaults` without opening anything, so it
-reports `linked`, never `ready`. Agents already have every write: `list_folders`, `create_folder`,
+(off with no folder here). The Mac app passes `localMacFolders`, whose `useLocation` is the folder seam's
+`useLocalVault` (`macFoldersModel.ts macLocationFromLocal`), so `ready` means the folder is open and syncing;
+`standInMacFolders` (reads `store.ts readOrgVaults` without opening anything, so `linked`, never `ready`) is kept
+for a shell with no seam. Agents already have every write: `list_folders`, `create_folder`,
 `move_folder`, `list_notes` `folderId`; Reveal is local. Browser proof: `scripts/web-e2e-mac-folders.mjs`.
 
 ### Server (`app/apps/server/src/`)
