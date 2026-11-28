@@ -5,7 +5,7 @@ import type { Participant } from "../lib/presence/participants";
 import { BookOpenCheck, Files, Inbox, LayoutGrid, ListFilter, Lock, Plus } from "lucide-react";
 import { ICON } from "./WebChrome";
 import { PageIcon } from "./PageIcon";
-import { RailMenu, type RailMenuGroup, type RailMenuRow } from "./SidebarRail";
+import { RailMenu, type RailMenuGroup, type RailMenuRow } from "./SidebarRailMenu";
 import { railMenuLabel, railTip } from "./sidebarRail";
 import { sectionsFor, type Space } from "./spacesModel";
 import {

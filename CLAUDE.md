@@ -881,7 +881,7 @@ stylesheet (`.is-rail` on `.web-workspace` and the `<aside>`): the space monogra
 the bar, so the aside is `overflow: visible` there), Search, New (a page or a database), Home, Inbox (its count kept as a badge),
 Knowledge base, All notes and My notes, the settings rows on a settings page, the avatar. Row names stay in the
 DOM for screen readers (clipped; only text whose parent already carries the name in `aria-label` is hidden) and show on hover or keyboard focus
-(`SidebarRail.tsx useRailTips`: any element with `data-rail-tip`, or `data-tip` in the open sidebar too; one
+(`SidebarRailMenu.tsx useRailTips`: any element with `data-rail-tip`, or `data-tip` in the open sidebar too; one
 portalled tip placed by the pure `railTipPosition`). Every group below the top rows sits in ONE icon's menu
 (`RailMenu`, "Types and more", portalled, just past the bar's edge): Types with icon and colour, Starred,
 then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
@@ -957,7 +957,7 @@ folder was ready this session: a cold start offline shows sign-in, and a vault s
 Browser proof: `scripts/web-e2e-mac-shell.mjs` (demo seed; a Tauri stand-in for the keychain and server
 setting, the built web bundle served on `localhost:1420`, a trusted origin).
 **Folders on the Mac** (picked option A "A Folders section in the sidebar", mockups + parity list in
-`docs/design/mac-folders/`, `web/MacFolders.tsx`, decisions in the pure `web/macFoldersModel.ts`): only when
+`docs/design/mac-folders/`, `web/MacFoldersBand.tsx`, decisions in the pure `web/macFoldersModel.ts`): only when
 `WebApp` gets a `macFolders` host (`web/macFolders.ts MacFoldersHost`: `useLocation(orgId)`, `reveal`,
 `revealLabel`), which only `DesktopWebApp` passes, and only in the company space. A band under Filters and before
 Starred: a FOLDERS head with "+" (New folder at the top), the line saying where the workspace lives on this Mac
