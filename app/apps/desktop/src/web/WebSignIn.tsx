@@ -298,6 +298,9 @@ export function WebSignIn({
             <button
               type="button"
               className="linkish"
+              // Not while signing in: moving the server then could send the
+              // password to one server and file the session under another.
+              disabled={busy}
               onClick={() => {
                 setAddressDraft(keptServer);
                 setServerError(null);
