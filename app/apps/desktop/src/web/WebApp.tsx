@@ -1895,8 +1895,11 @@ function WebWorkspace({
                           }}
                           onCreate={async (parentPath, name) => {
                             const parent = parentPath ? macFolderRefs.find((f) => f.path.toLowerCase() === parentPath.toLowerCase()) : null;
-                            await api.createFolder({ vaultId: vault.id, name, path: childPath(parentPath, name), parentId: parent?.id ?? null });
-                            await reloadTree(vault);
+                            const made = await api.createFolder({ vaultId: vault.id, name, path: childPath(parentPath, name), parentId: parent?.id ?? null });
+                            const next = await reloadTree(vault);
+                            // The server adopts a folder already at that path, even one this person cannot see:
+                            // a folder that does not show up afterwards is a name that is taken, not a success.
+                            if (!flattenFolders(next).some((f) => f.id === made.id)) throw { status: 409 };
                           }}
                           onRename={async (f, name) => {
                             await api.updateFolder(f.id, { name });

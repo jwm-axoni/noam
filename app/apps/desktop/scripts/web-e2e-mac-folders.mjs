@@ -245,14 +245,14 @@ try {
   const bearer = (await standIn(page)).keychain[`session-v2:${SERVER}`];
   const seen = await (await fetch(`${SERVER}/api/folders?vaultId=${vault.id}`, { headers: { authorization: `Bearer ${bearer}` } })).json();
   const tops = seen.folders.map((f) => f.path).filter((p) => !p.includes("/"));
-  const drawnTops = await page.$$eval('.web-folder-row[aria-level="1"] .web-sec-label', (els) => els.map((e) => e.textContent.trim()));
+  const drawnTops = await page.$$eval('.web-folder-row[data-depth="1"] .web-sec-label', (els) => els.map((e) => e.textContent.trim()));
   check("the top of the tree is the workspace's top folders", tops.length > 0 && tops.every((t) => drawnTops.includes(t)) && drawnTops.length === tops.length, `${drawnTops.join(",")} vs ${tops.join(",")}`);
   check("in Finder's order", JSON.stringify(drawnTops) === JSON.stringify([...drawnTops].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" }))));
 
   // ---- The tree opens and folds ------------------------------------------------
   await page.getByRole("button", { name: "Open HR" }).click();
   await folderRow("Policies").waitFor({ timeout: 5000 });
-  check("opening HR shows its folders one level in", (await folderRow("Policies").getAttribute("aria-level")) === "2");
+  check("opening HR shows its folders one level in", (await folderRow("Policies").getAttribute("data-depth")) === "2");
 
   // ---- A folder fills the list -------------------------------------------------
   const policies = await folderByPath("HR/Policies");
@@ -265,7 +265,7 @@ try {
   const api = await (await fetch(`${SERVER}/api/vaults/${vault.id}/notes-list?folderId=${policies.id}&limit=200`, { headers: { authorization: `Bearer ${token}` } })).json();
   const drawn = await page.locator(".web-list-col .web-list-item").count();
   check("every page the server lists for the folder is drawn", drawn === api.total, `${drawn} vs ${api.total}`);
-  check("the folder's row is the open one", (await folderRow("Policies").getAttribute("aria-selected")) === "true");
+  check("the folder's row is the open one", (await folderRow("Policies").evaluate((el) => el.classList.contains("is-active"))));
   await page.locator(".web-list-col .web-list-item", { hasText: "Expense reimbursement" }).first().click();
   await page.locator(".cm-content").first().waitFor({ timeout: 20000 });
   await page.waitForTimeout(600);
@@ -274,7 +274,7 @@ try {
   // A reload keeps the folder open, and its parents unfolded.
   await page.reload({ waitUntil: "load" });
   await folderRow("Policies").waitFor({ timeout: 20000 });
-  check("a reload keeps the folder's list and opens its parents", (await folderRow("Policies").getAttribute("aria-selected")) === "true");
+  check("a reload keeps the folder's list and opens its parents", (await folderRow("Policies").evaluate((el) => el.classList.contains("is-active"))));
 
   // ---- The right-click menu ----------------------------------------------------
   await folderRow("Policies").click({ button: "right" });
