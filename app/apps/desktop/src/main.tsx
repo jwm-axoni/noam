@@ -22,6 +22,7 @@ import "./styles/graphite-chrome.css";
 import { lazy, Suspense } from "react";
 import App from "./App";
 import { platformKind } from "./lib/platform/current";
+import { desktopShell } from "./lib/desktopShell";
 import { initPlatform } from "./lib/platform";
 import { initHeadingColor } from "./lib/prefs";
 import { initTheme } from "./lib/theme";
@@ -46,15 +47,19 @@ mirrorConsoleToTerminal();
 // desktop `App` is built around a vault folder on disk. Lazy, so the desktop
 // never loads it.
 const WebApp = lazy(() => import("./web/WebApp").then((m) => ({ default: m.WebApp })));
+// The Mac app can host those same screens instead of the classic app
+// (`lib/desktopShell.ts`: opt-in per Mac until local folders reach them).
+const DesktopWebApp = lazy(() => import("./web/DesktopWebApp").then((m) => ({ default: m.DesktopWebApp })));
+const shell = platformKind() === "web" ? "browser" : desktopShell() === "web" ? "desktop-web" : "classic";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    {platformKind() === "web" ? (
-      <Suspense fallback={<div className="booting">Loading…</div>}>
-        <WebApp />
-      </Suspense>
-    ) : (
+    {shell === "classic" ? (
       <App />
+    ) : (
+      <Suspense fallback={<div className="booting">Loading…</div>}>
+        {shell === "browser" ? <WebApp /> : <DesktopWebApp />}
+      </Suspense>
     )}
   </React.StrictMode>,
 );

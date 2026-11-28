@@ -10,10 +10,15 @@ import { resolveVaultAsset } from "../../lib/fileTypes/assetResolver";
 import {
   BLOB_RELIST_DELAYS_MS,
   UNAVAILABLE_ASSET,
+  BLOB_RETRY_MS,
+  drawableType,
   WebAssetIndex,
   assetSrc,
   blobUrl,
+  blobPath,
   indexBlobs,
+  onBlobSettled,
+  setBlobLoader,
   resolveWebAsset,
   uploadWebAttachment,
   importWebImage,
@@ -270,5 +275,155 @@ describe("pasted web images on the web", () => {
       new Response(JSON.stringify(meta("x", "../etc/passwd")), { status: 201 })) as unknown as typeof fetch;
     const api = new ApiClient({ baseUrl: "https://notes.example.com", cookieSession: true, fetchImpl });
     await expect(importWebImage(api, "v", "https://cdn.example/a.png")).rejects.toThrow();
+  });
+});
+
+describe("a host that fetches blobs itself (the Mac app)", () => {
+  const flush = () => new Promise((r) => setTimeout(r, 0));
+
+  it("without a loader, an embed is the plain download route", () => {
+    setBlobLoader(null);
+    expect(blobUrl("b-1")).toBe("/api/blobs/b-1");
+    expect(blobPath("a b")).toBe("/api/blobs/a%20b");
+  });
+
+  it("fetches each blob once, says Loading until it lands, then draws an object URL", async () => {
+    const loader = vi.fn(async () => new Uint8Array([137, 80, 78, 71]));
+    setBlobLoader(loader);
+    const settled = vi.fn();
+    const off = onBlobSettled(settled);
+    try {
+      expect(blobUrl("b-1")).toBe("");
+      expect(blobUrl("b-1")).toBe("");
+      expect(loader).toHaveBeenCalledTimes(1);
+      await flush();
+      expect(settled).toHaveBeenCalledTimes(1);
+      const url = blobUrl("b-1");
+      expect(url.startsWith("blob:")).toBe(true);
+      expect(blobUrl("b-1")).toBe(url);
+      expect(loader).toHaveBeenCalledTimes(1);
+    } finally {
+      off();
+      setBlobLoader(null);
+    }
+  });
+
+  it("a failed fetch is the unavailable embed, not Loading forever", async () => {
+    setBlobLoader(async () => {
+      throw new Error("403");
+    });
+    try {
+      expect(blobUrl("b-2")).toBe("");
+      await flush();
+      expect(blobUrl("b-2")).toBe(UNAVAILABLE_ASSET);
+    } finally {
+      setBlobLoader(null);
+    }
+  });
+
+  it("an object URL keeps a media type (an SVG needs one to draw) and nothing else", async () => {
+    expect(drawableType("image/svg+xml")).toBe("image/svg+xml");
+    expect(drawableType("IMAGE/PNG")).toBe("image/png");
+    expect(drawableType("video/mp4")).toBe("video/mp4");
+    expect(drawableType("application/pdf")).toBe("application/pdf");
+    for (const t of ["text/html", "application/xhtml+xml", "text/javascript", "image/svg+xml; x", ""]) {
+      expect(drawableType(t)).toBe("");
+    }
+    const made: Blob[] = [];
+    const create = vi.spyOn(URL, "createObjectURL").mockImplementation((b) => {
+      made.push(b as Blob);
+      return `blob:test/${made.length}`;
+    });
+    setBlobLoader(async (id) => ({ bytes: new Uint8Array([60]), type: id === "svg" ? "image/svg+xml" : "text/html" }));
+    try {
+      blobUrl("svg");
+      blobUrl("html");
+      await flush();
+      expect(made.map((b) => b.type)).toEqual(["image/svg+xml", ""]);
+    } finally {
+      setBlobLoader(null);
+      create.mockRestore();
+    }
+  });
+
+  it("a failed fetch is tried again after a while, so one dropped connection is not permanent", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+    let fail = true;
+    const loader = vi.fn(async () => {
+      if (fail) throw new Error("offline");
+      return new Uint8Array([1]);
+    });
+    setBlobLoader(loader);
+    try {
+      expect(blobUrl("b-9")).toBe("");
+      await flush();
+      expect(blobUrl("b-9")).toBe(UNAVAILABLE_ASSET);
+      now.mockReturnValue(1_000_000 + BLOB_RETRY_MS - 1);
+      expect(blobUrl("b-9")).toBe(UNAVAILABLE_ASSET);
+      expect(loader).toHaveBeenCalledTimes(1);
+      fail = false;
+      now.mockReturnValue(1_000_000 + BLOB_RETRY_MS);
+      expect(blobUrl("b-9")).toBe("");
+      await flush();
+      expect(blobUrl("b-9").startsWith("blob:")).toBe(true);
+      expect(loader).toHaveBeenCalledTimes(2);
+    } finally {
+      now.mockRestore();
+      setBlobLoader(null);
+    }
+  });
+
+  it("a fetch that lands after the loader was swapped is dropped", async () => {
+    let release: (b: Uint8Array) => void = () => {};
+    setBlobLoader(() => new Promise<Uint8Array>((r) => (release = r)));
+    const settled = vi.fn();
+    const off = onBlobSettled(settled);
+    try {
+      expect(blobUrl("b-3")).toBe("");
+      setBlobLoader(async () => new Uint8Array([1]));
+      release(new Uint8Array([2]));
+      await flush();
+      expect(settled).not.toHaveBeenCalled();
+      expect(blobUrl("b-3")).toBe("");
+    } finally {
+      off();
+      setBlobLoader(null);
+    }
+  });
+
+  it("an index redraws its embeds as each fetched blob lands, and stops once destroyed", async () => {
+    setBlobLoader(async () => new Uint8Array([1, 2, 3]));
+    const onChange = vi.fn();
+    const index = new WebAssetIndex({ list: async () => [meta("b-9", "attachments/x.png")], onChange });
+    try {
+      await index.load();
+      expect(onChange).toHaveBeenCalledTimes(1);
+      expect(index.resolve("Note.md", "attachments/x.png")).toBe("");
+      await flush();
+      expect(onChange).toHaveBeenCalledTimes(2);
+      expect(index.resolve("Note.md", "attachments/x.png").startsWith("blob:")).toBe(true);
+      index.destroy();
+      setBlobLoader(async () => new Uint8Array([4]));
+      expect(index.resolve("Note.md", "attachments/x.png")).toBe("");
+      await flush();
+      expect(onChange).toHaveBeenCalledTimes(2);
+    } finally {
+      setBlobLoader(null);
+    }
+  });
+
+  it("an attachment's Open gets the server path whatever draws the embed", async () => {
+    setBlobLoader(async () => new Uint8Array([1]));
+    const index = new WebAssetIndex({ list: async () => [meta("b-7", "attachments/brief.pdf")], onChange: () => {} });
+    try {
+      expect(index.attachmentPath("Note.md", "attachments/brief.pdf")).toBeNull();
+      await index.load();
+      expect(index.attachmentPath("Note.md", "attachments/brief.pdf")).toBe("/api/blobs/b-7");
+      expect(index.attachmentPath("Note.md", "attachments/none.pdf")).toBeNull();
+      expect(index.attachmentPath("Note.md", "https://example.org/a.pdf")).toBeNull();
+    } finally {
+      index.destroy();
+      setBlobLoader(null);
+    }
   });
 });
