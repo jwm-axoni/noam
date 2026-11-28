@@ -6,7 +6,7 @@
 //
 // The tree is the server's folder registry (`GET /api/folders`), which is what
 // the Mac app writes to disk, so a folder here is the folder in Finder. Every
-// decision is here and pure; `MacFolders.tsx` draws it.
+// decision is here and pure; `MacFoldersBand.tsx` draws it.
 
 /** A folder as the tree needs it: its registry id and its vault-relative path. */
 import type { LocalVaultInfo } from "./localNotes";

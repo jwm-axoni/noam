@@ -33,7 +33,7 @@ Nothing new, on purpose: this is how one person's own screen is drawn on one dev
 workspace. There is no page, setting or server state for an agent to change.
 
 Every decision is in the pure, tested `app/apps/desktop/src/web/sidebarRail.ts` (when the bar applies, the
-shortcut, the names and where they go); `SidebarRail.tsx` holds the hover names and the menu. Browser proof:
+shortcut, the names and where they go); `SidebarRailMenu.tsx` holds the hover names and the menu. Browser proof:
 `app/apps/desktop/scripts/web-e2e-sidebar-rail.mjs` (demo seed, 54 checks at 1280 and 390 px).
 
 ## Mockups

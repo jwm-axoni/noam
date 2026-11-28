@@ -197,7 +197,7 @@ export function MenuButton({
   wrapClassName?: string;
   /**
    * The button's hover name where the sidebar's own tips draw it
-   * (`data-rail-tip`, see `SidebarRail.tsx`): given, the native tooltip is left out.
+   * (`data-rail-tip`, see `SidebarRailMenu.tsx`): given, the native tooltip is left out.
    */
   tip?: string;
   disabled?: boolean;

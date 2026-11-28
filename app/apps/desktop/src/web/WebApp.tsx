@@ -72,7 +72,7 @@ import {
   type WebTreeNode,
 } from "./tree";
 import { WebSignIn } from "./WebSignIn";
-import { MacFoldersBand } from "./MacFolders";
+import { MacFoldersBand } from "./MacFoldersBand";
 import type { MacFoldersHost } from "./macFolders";
 import { childPath } from "./macFoldersModel";
 import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, type WebHost } from "./host";
@@ -149,7 +149,7 @@ import {
   useRailPhone,
   useSidebarRail,
 } from "./sidebarRail";
-import { useRailTips } from "./SidebarRail";
+import { useRailTips } from "./SidebarRailMenu";
 import { noteLabel } from "../lib/notePath";
 import {
   KbActions,
