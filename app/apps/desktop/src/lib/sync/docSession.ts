@@ -12,7 +12,15 @@
 
 import { Awareness } from "y-protocols/awareness";
 import { NoteBridge } from "../bridge";
-import { BridgeManager, bridgeManager, createTauriBridgeIO, diskDocumentId, sha256Hex } from "../bridge/adapter";
+import {
+  BridgeManager,
+  bridgeManager,
+  createTauriBridgeIO,
+  makeDiskIdResolver,
+  setDiskIdResolver,
+  sha256Hex,
+} from "../bridge/adapter";
+import { desktopShell } from "../desktopShell";
 import type { BridgeIO } from "../bridge/types";
 import type { NoteLastEdited, SessionInfo } from "../api";
 import * as ipc from "../ipc";
@@ -2930,16 +2938,7 @@ export class SyncManager implements InboundHost {
       // IO to this vault's epoch so a cold apply that lands after a vault switch
       // is refused by Rust instead of overwriting the new vault's file at the
       // same relative path.
-      io: createTauriBridgeIO(scope.vaultEpoch, {
-        // These bridges are keyed by the server's doc id, which is not the id
-        // the index gave a note this Mac materialized.
-        diskIdFor: async (path, docId) => {
-          const mappedPath = this.registry.pathForDocId(docId);
-          if (mappedPath !== path) return docId;
-          const meta = await ipc.getNoteMeta(path, scope.vaultEpoch).catch(() => null);
-          return diskDocumentId({ docId, path, mappedPath, indexId: meta?.id ?? null });
-        },
-      }),
+      io: createTauriBridgeIO(scope.vaultEpoch),
       // Durable state-vector manifest in this vault's own `.context/index.sqlite`,
       // epoch-pinned for the same reason. Without it the engine's `hello` was empty
       // on every launch and the server re-sent the full state of every doc, forever.
@@ -3270,3 +3269,24 @@ export class SyncManager implements InboundHost {
 
 /** Process-wide singleton (parallels `bridgeManager`). */
 export const syncManager = new SyncManager();
+
+// On the new Mac screens, every bridge write asks the registry whether its doc
+// is mapped to exactly that file, and if so names the id the folder's index
+// holds for it. A note this Mac materialized from the server is indexed under a
+// LOCAL id, and those screens key every bridge (the open note's and the
+// background feed's) by the server's id, so `write_note` refused each save as
+// "note identity changed". The bridges stay keyed by the server's id: that is
+// what their CRDT history is stored under, and the open note and the feed share
+// that one history there.
+//
+// Never on the classic screens. Their editor keys the open note by the LOCAL
+// id, so a note has a second history there; letting the feed's writes land
+// would have a reopened note ingest the feed's text into the stale local
+// history and then receive the same edits again from the server: doubled text.
+setDiskIdResolver(
+  makeDiskIdResolver({
+    shell: () => desktopShell(),
+    pathForDocId: (docId) => syncManager.registry.pathForDocId(docId),
+    indexId: async (path, epoch) => (await ipc.getNoteMeta(path, epoch))?.id ?? null,
+  }),
+);

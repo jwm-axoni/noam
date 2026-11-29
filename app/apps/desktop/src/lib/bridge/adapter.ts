@@ -84,19 +84,48 @@ export function diskDocumentId(input: {
  * the write instead of putting it in the wrong folder. Omit it only where no
  * vault identity is knowable (tests inject their own IO anyway).
  */
-export function createTauriBridgeIO(
-  epoch?: ipc.VaultEpoch,
-  opts: {
-    /**
-     * The id Rust's index must hold for `path` for this bridge's write to go
-     * through. A bridge keyed by the SERVER's doc id (the background feed) names
-     * a note this Mac materialized by an id its index never had: the index minted
-     * a local one for the file. Without this every such write was refused as
-     * "note identity changed" and toasted. See {@link diskDocumentId}.
-     */
-    diskIdFor?: (path: string, docId: string) => Promise<string>;
-  } = {},
-): BridgeIO {
+/**
+ * Asks the sync layer which id Rust's index holds for a mapped note's file.
+ * Set once by `docSession.ts` (the registry lives there; importing it here would
+ * be a cycle). Unset, every write names the bridge's own doc id, as before.
+ */
+type DiskIdResolver = (path: string, docId: string, epoch: ipc.VaultEpoch | undefined) => Promise<string>;
+let diskIdResolver: DiskIdResolver | null = null;
+
+/**
+ * Install (or clear) the resolver every production bridge write goes through.
+ *
+ * A bridge keyed by the SERVER's doc id (the background feed, the new Mac
+ * screens) names a note this Mac materialized by an id its index never had:
+ * the index minted a local one for the file, so `write_note` refused every such
+ * write as "note identity changed". The bridge keeps the server's id, which is
+ * what its CRDT history is stored under, and only the write's identity check is
+ * translated. See {@link diskDocumentId}.
+ */
+export function setDiskIdResolver(fn: DiskIdResolver | null): void {
+  diskIdResolver = fn;
+}
+
+/**
+ * The resolver `docSession.ts` installs: only on the new Mac screens, and only
+ * for a doc the registry maps to exactly the file being written. See the note
+ * where it is installed for why the classic screens are left alone.
+ */
+export function makeDiskIdResolver(deps: {
+  shell(): string;
+  pathForDocId(docId: string): string | null;
+  indexId(path: string, epoch: ipc.VaultEpoch | undefined): Promise<string | null>;
+}): DiskIdResolver {
+  return async (path, docId, epoch) => {
+    if (deps.shell() !== "web") return docId;
+    const mappedPath = deps.pathForDocId(docId);
+    if (mappedPath !== path) return docId;
+    const indexId = await deps.indexId(path, epoch).catch(() => null);
+    return diskDocumentId({ docId, path, mappedPath, indexId });
+  };
+}
+
+export function createTauriBridgeIO(epoch?: ipc.VaultEpoch): BridgeIO {
   return {
     readFile: (path) => ipc.readNote(path, epoch),
     readFileSnapshot: (path) => ipc.readNoteSnapshot(path, epoch),
@@ -113,8 +142,8 @@ export function createTauriBridgeIO(
         path,
         content,
         epoch,
-        expectedDocumentId && opts.diskIdFor
-          ? await opts.diskIdFor(path, expectedDocumentId)
+        expectedDocumentId && diskIdResolver
+          ? await diskIdResolver(path, expectedDocumentId, epoch).catch(() => expectedDocumentId)
           : expectedDocumentId,
         expectedSourceRevision,
         expectedFileIdentity,

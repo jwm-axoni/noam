@@ -53,15 +53,6 @@ export interface LocalVaultDeps {
     isSyncable(): boolean;
     registryVaultId(): string | null;
     pathForDocId(docId: string): string | null;
-    /**
-     * The id the folder's own index gives the note at `relPath` (Rust
-     * `get_note_meta`), or null when it is not indexed. A note this Mac got
-     * from the server is indexed under a LOCAL id that is not the server's
-     * doc id, and the bridge must be keyed by the local one, as the classic
-     * editor keys it: Rust refuses a write whose id is not the index's for
-     * that path ("note identity changed").
-     */
-    noteIdForPath(relPath: string): Promise<string | null>;
     willSync(relPath: string): boolean;
     openDoc(
       bridge: NoteBridge,
@@ -350,20 +341,9 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
       if (stale()) return null;
       const relPath = deps.sync.pathForDocId(docId);
       if (!relPath) return browserPath();
-      // The bridge is keyed by the index's id for this file, never the server's
-      // doc id (they differ for every note this Mac materialized). The provider
-      // still connects under the server's id: `openDoc` maps it by path.
-      let localId: string | null = null;
-      try {
-        localId = await deps.sync.noteIdForPath(relPath);
-      } catch (e) {
-        log(`could not read the index for ${relPath}`, e);
-      }
-      if (stale()) return null;
-      if (!localId) return browserPath();
       // Pull before seed (spec 03 §5): a mapped note never seeds from its file
       // until the server has answered (`confirmOpenDoc`).
-      const bridge = await deps.bridges.openNote(relPath, localId, { seedFromFile: !deps.sync.willSync(relPath) });
+      const bridge = await deps.bridges.openNote(relPath, docId, { seedFromFile: !deps.sync.willSync(relPath) });
       // A newer open took the slot (and retired this bridge), or this one was
       // dropped while it opened: whoever is newest owns the slot now.
       if (gen !== latestOpen || deps.bridges.currentBridge() !== bridge) return null;
