@@ -28,6 +28,12 @@ export function createTauriLocalVault() {
       isSyncable: () => syncManager.isSyncable(),
       registryVaultId: () => syncManager.registry.vaultId,
       pathForDocId: (docId) => syncManager.registry.pathForDocId(docId),
+      noteIdForPath: async (relPath) =>
+        (await ipc.getNoteMeta(relPath, useStore.getState().vault?.epoch))?.id ?? null,
+      hasHistory: async (docId) => {
+        const state = await ipc.loadYjsState(docId, useStore.getState().vault?.epoch);
+        return Boolean(state.snapshot) || state.updates.length > 0;
+      },
       willSync: (relPath) => syncManager.willSync(relPath),
       openDoc: (bridge, relPath, extras) => syncManager.openDoc(bridge, relPath, extras),
       closeCurrent: () => syncManager.closeCurrent(),

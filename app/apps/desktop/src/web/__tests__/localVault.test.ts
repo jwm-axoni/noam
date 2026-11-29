@@ -15,7 +15,15 @@ import { createLocalVault, type LocalStoreView } from "../localVault";
 const VAULT: VaultInfo = { path: "/vaults/Demo", name: "Demo", epoch: 7 };
 const SESSION = { user: { id: "u1", name: "Me", email: "me@example.com" }, activeOrganizationId: "org1" } as unknown as SessionInfo;
 
-function setup(opts: { files?: Record<string, string>; map?: Record<string, string>; crdt?: Record<string, string> } = {}) {
+function setup(
+  opts: {
+    files?: Record<string, string>;
+    map?: Record<string, string>;
+    crdt?: Record<string, string>;
+    /** path -> the folder index's own id; defaults to the server's id (a note made on this Mac). */
+    index?: Record<string, string>;
+  } = {},
+) {
   const harness = makeHarness(opts.files ?? {});
   // A note this Mac already synced has its CRDT in SQLite: seed the fake.
   for (const [docId, content] of Object.entries(opts.crdt ?? {})) {
@@ -59,6 +67,11 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
       isSyncable: () => syncable,
       registryVaultId: () => (syncable ? "vault1" : null),
       pathForDocId: (docId) => [...map].find(([, d]) => d === docId)?.[0] ?? null,
+      noteIdForPath: async (p) => (opts.index ? (opts.index[p] ?? null) : (map.get(p) ?? null)),
+      hasHistory: async (docId) => {
+        const st = await harness.persistence.loadState(docId);
+        return Boolean(st.snapshot) || st.updates.length > 0;
+      },
       willSync: (p) => map.has(p),
       openDoc: async (_bridge, relPath) => {
         current = { status: "offline", readOnly: false };
@@ -222,6 +235,50 @@ describe("a note opened from the folder", () => {
     note!.close();
     await vi.waitFor(() => expect(t.bridges.currentBridge()).toBeNull());
     expect(t.current()).toBeNull();
+  });
+
+  it("keeps a note this Mac got from the server under the server's id, the history the feed shares", async () => {
+    const t = setup({
+      files: { "Your first week.md": "Welcome" },
+      map: { "Your first week.md": "server-1" },
+      index: { "Your first week.md": "local-1" },
+      crdt: { "server-1": "Welcome" },
+    });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    const note = await t.openNote("server-1");
+    expect(note).not.toBeNull();
+    expect(t.bridges.currentBridge()!.docId).toBe("server-1");
+    // Offline, it opens from that history, never empty.
+    expect(note!.text.toString()).toBe("Welcome");
+    note!.close();
+  });
+
+  it("opens a note the classic editor has a history for under that history", async () => {
+    // Classic keyed it by the index's local id. Opening it anywhere else would
+    // leave classic a stale history to ingest the file into on the next switch.
+    const t = setup({
+      files: { "Your first week.md": "Welcome aboard" },
+      map: { "Your first week.md": "server-1" },
+      index: { "Your first week.md": "local-1" },
+      crdt: { "local-1": "Welcome aboard", "server-1": "Welcome" },
+    });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    const note = await t.openNote("server-1");
+    expect(t.bridges.currentBridge()!.docId).toBe("local-1");
+    expect(note!.text.toString()).toBe("Welcome aboard");
+    await new Promise((r) => setTimeout(r, 400));
+    note!.doc.transact(() => note!.text.insert(note!.text.length, "!"), "editor");
+    await vi.waitFor(() => expect(t.harness.fs.get("Your first week.md")).toBe("Welcome aboard!"), { timeout: 2000 });
+    // The write names the id the index holds, so Rust takes it as it is.
+    expect(t.harness.fs.lastExpectedDocumentId).toBe("local-1");
+    // The registry still names the note by the server's id.
+    let lost = 0;
+    note!.onLost(() => lost++);
+    t.inbound().onNoteRemoved?.("server-1");
+    expect(lost).toBe(1);
+    note!.close();
   });
 
   it("flushes a pending write when the note closes", async () => {

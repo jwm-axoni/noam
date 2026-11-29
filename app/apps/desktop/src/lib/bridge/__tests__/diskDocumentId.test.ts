@@ -20,20 +20,37 @@ afterEach(() => {
 });
 
 describe("diskDocumentId", () => {
+  const base = {
+    docId: "server-1",
+    path: "A.md",
+    mappedPath: "A.md",
+    mappedDocId: "server-1",
+    indexId: "local-1",
+    indexIdHasHistory: false,
+  };
+
   it("borrows the index's id for a server doc the registry maps to this path", () => {
-    expect(diskDocumentId({ docId: "server-1", path: "A.md", mappedPath: "A.md", indexId: "local-1" })).toBe("local-1");
+    expect(diskDocumentId(base)).toBe("local-1");
   });
 
   it("keeps the doc's own id when the registry maps it elsewhere, so Rust still refuses", () => {
-    expect(diskDocumentId({ docId: "server-1", path: "A.md", mappedPath: "B.md", indexId: "local-1" })).toBe("server-1");
+    expect(diskDocumentId({ ...base, mappedPath: "B.md" })).toBe("server-1");
+  });
+
+  it("keeps the doc's own id when the path is mapped to another doc", () => {
+    expect(diskDocumentId({ ...base, mappedDocId: "server-2" })).toBe("server-1");
   });
 
   it("keeps the doc's own id for a bridge the registry does not map (the classic editor's)", () => {
-    expect(diskDocumentId({ docId: "local-1", path: "A.md", mappedPath: null, indexId: "local-1" })).toBe("local-1");
+    expect(diskDocumentId({ ...base, docId: "local-1", mappedPath: null, mappedDocId: "server-1" })).toBe("local-1");
   });
 
   it("keeps the doc's own id when the file is not indexed", () => {
-    expect(diskDocumentId({ docId: "server-1", path: "A.md", mappedPath: "A.md", indexId: null })).toBe("server-1");
+    expect(diskDocumentId({ ...base, indexId: null })).toBe("server-1");
+  });
+
+  it("never borrows an id the classic editor keeps a history under", () => {
+    expect(diskDocumentId({ ...base, indexIdHasHistory: true })).toBe("server-1");
   });
 });
 
@@ -68,10 +85,12 @@ describe("a production bridge write", () => {
 });
 
 describe("the resolver the sync layer installs", () => {
-  const deps = (shell: string) => ({
+  const deps = (shell: string, history: Record<string, boolean> = {}) => ({
     shell: () => shell,
     pathForDocId: (docId: string) => (docId === "server-1" ? "A.md" : null),
+    docIdForPath: (path: string) => (path === "A.md" ? "server-1" : null),
     indexId: async (path: string, epoch: unknown) => (path === "A.md" && epoch === 7 ? "local-1" : null),
+    hasHistory: vi.fn(async (docId: string) => history[docId] ?? false),
   });
 
   it("borrows the index's id on the new screens for a doc mapped to that file", async () => {
@@ -81,8 +100,26 @@ describe("the resolver the sync layer installs", () => {
     expect(await resolve("A.md", "local-9", 7)).toBe("local-9");
   });
 
-  it("changes nothing on the classic screens, whose open note keeps a second, local history", async () => {
+  it("changes nothing on the classic screens", async () => {
     expect(await makeDiskIdResolver(deps("classic"))("A.md", "server-1", 7)).toBe("server-1");
+  });
+
+  it("refuses to move a file on under a classic history, and asks only once", async () => {
+    const d = deps("web", { "local-1": true });
+    const resolve = makeDiskIdResolver(d);
+    expect(await resolve("A.md", "server-1", 7)).toBe("server-1");
+    expect(await resolve("A.md", "server-1", 7)).toBe("server-1");
+    expect(d.hasHistory).toHaveBeenCalledTimes(1);
+  });
+
+  it("refuses when it cannot tell whether a classic history exists", async () => {
+    const resolve = makeDiskIdResolver({
+      ...deps("web"),
+      hasHistory: async () => {
+        throw new Error("index unavailable");
+      },
+    });
+    expect(await resolve("A.md", "server-1", 7)).toBe("server-1");
   });
 
   it("keeps the doc's own id when the index cannot be read", async () => {

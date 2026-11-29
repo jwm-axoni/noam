@@ -57,19 +57,29 @@ export async function sha256Hex(text: string): Promise<string> {
 /**
  * Which id a write for `docId` at `path` should ask Rust's index to hold.
  *
- * Only a doc the registry maps to exactly this path may borrow the index's id
- * for it: that mapping is what joins the server's doc id to the local file. A
- * doc the registry does not map here (a classic editor bridge, already keyed by
- * the index's id, or a note that moved) keeps its own id, so Rust's guard still
- * refuses a write over a file that belongs to another note.
+ * Only a doc the registry maps to exactly this path (both ways) may borrow the
+ * index's id for it: that mapping is what joins the server's doc id to the
+ * local file. A doc the registry does not map here (a classic editor bridge,
+ * already keyed by the index's id, or a note that moved) keeps its own id, so
+ * Rust's guard still refuses a write over a file that belongs to another note.
+ *
+ * Nor when the index's id has a CRDT history of its own: the classic editor
+ * opened the note under that id, and a file moved on by the server-keyed
+ * history would be ingested into the stale local one the next time classic
+ * opens it, then arrive again from the server. Doubled text. The new screens
+ * open such a note under the index's id instead (`localVault.ts`), so its
+ * writes need no translation.
  */
 export function diskDocumentId(input: {
   docId: string;
   path: string;
   mappedPath: string | null;
+  mappedDocId: string | null;
   indexId: string | null;
+  indexIdHasHistory: boolean;
 }): string {
-  if (input.mappedPath !== input.path || !input.indexId) return input.docId;
+  if (input.mappedPath !== input.path || input.mappedDocId !== input.docId) return input.docId;
+  if (!input.indexId || input.indexId === input.docId || input.indexIdHasHistory) return input.docId;
   return input.indexId;
 }
 
@@ -108,20 +118,39 @@ export function setDiskIdResolver(fn: DiskIdResolver | null): void {
 
 /**
  * The resolver `docSession.ts` installs: only on the new Mac screens, and only
- * for a doc the registry maps to exactly the file being written. See the note
- * where it is installed for why the classic screens are left alone.
+ * for a doc the registry maps to exactly the file being written. See
+ * {@link diskDocumentId} and the note where it is installed.
  */
 export function makeDiskIdResolver(deps: {
   shell(): string;
   pathForDocId(docId: string): string | null;
+  docIdForPath(path: string): string | null;
   indexId(path: string, epoch: ipc.VaultEpoch | undefined): Promise<string | null>;
+  hasHistory(docId: string, epoch: ipc.VaultEpoch | undefined): Promise<boolean>;
 }): DiskIdResolver {
+  // Whether an id has a CRDT history cannot change under these screens: they
+  // only write one under an index id that already had one, and switching to
+  // the classic screens reloads the app.
+  const history = new Map<string, Promise<boolean>>();
+  const hasHistory = (id: string, epoch: ipc.VaultEpoch | undefined) => {
+    const key = `${epoch ?? ""}:${id}`;
+    let known = history.get(key);
+    if (!known) {
+      // Unreadable counts as "has one": refusing the write is the safe side.
+      known = deps.hasHistory(id, epoch).catch(() => true);
+      history.set(key, known);
+    }
+    return known;
+  };
   return async (path, docId, epoch) => {
     if (deps.shell() !== "web") return docId;
     const mappedPath = deps.pathForDocId(docId);
-    if (mappedPath !== path) return docId;
+    const mappedDocId = deps.docIdForPath(path);
+    if (mappedPath !== path || mappedDocId !== docId) return docId;
     const indexId = await deps.indexId(path, epoch).catch(() => null);
-    return diskDocumentId({ docId, path, mappedPath, indexId });
+    if (!indexId || indexId === docId) return docId;
+    const indexIdHasHistory = await hasHistory(indexId, epoch);
+    return diskDocumentId({ docId, path, mappedPath, mappedDocId, indexId, indexIdHasHistory });
   };
 }
 

@@ -3279,14 +3279,20 @@ export const syncManager = new SyncManager();
 // what their CRDT history is stored under, and the open note and the feed share
 // that one history there.
 //
-// Never on the classic screens. Their editor keys the open note by the LOCAL
-// id, so a note has a second history there; letting the feed's writes land
-// would have a reopened note ingest the feed's text into the stale local
-// history and then receive the same edits again from the server: doubled text.
+// Never on the classic screens, and never for a note the classic editor has a
+// history for (see `diskDocumentId`). Classic keys the open note by the LOCAL
+// id, so a note can have a second history there; moving the file on under it
+// would have classic ingest the new text into the stale local history and then
+// receive the same edits again from the server: doubled text.
 setDiskIdResolver(
   makeDiskIdResolver({
     shell: () => desktopShell(),
     pathForDocId: (docId) => syncManager.registry.pathForDocId(docId),
+    docIdForPath: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
     indexId: async (path, epoch) => (await ipc.getNoteMeta(path, epoch))?.id ?? null,
+    hasHistory: async (docId, epoch) => {
+      const state = await ipc.loadYjsState(docId, epoch);
+      return Boolean(state.snapshot) || state.updates.length > 0;
+    },
   }),
 );
