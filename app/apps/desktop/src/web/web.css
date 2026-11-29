@@ -15630,3 +15630,15 @@ form.web-kbhome-card.is-add {
 .web-conn-error {
   padding: 4px 0 12px;
 }
+
+/* The open page's name, editable for someone who can edit the page (PageTitle.tsx).
+   It looks exactly like the plain heading: only the text caret says it is a box. */
+.web-note-titlebox {
+  flex: 1;
+  min-width: 0;
+}
+.web-note-title-text.is-editable {
+  display: block;
+  outline: none;
+  cursor: text;
+}
