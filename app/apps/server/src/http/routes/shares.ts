@@ -13,6 +13,8 @@ import {
   isDenied,
   resolveAccessForUser,
 } from "../../permissions/resolver.js";
+import { auditByUser } from "../../system/audit.js";
+import { shareSummary } from "../../system/describe.js";
 import { getSession } from "../session.js";
 import { stewardCapFor } from "../../groups/store.js";
 import { personalSpaceOwner } from "../../permissions/personal-spaces.js";
@@ -658,6 +660,16 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     // A new grant can expand a user's readable set — tell background subscribers.
     for (const v of gate.vaultIds ?? []) deps.onAclChanged?.(v);
 
+    const shareRow = { resourceType, resourceId, principalType, principalId, permission };
+    await auditByUser(session.userId, {
+      orgId: gate.organizationId!,
+      area: resourceType === "vault" ? "permissions" : principalType === "agent" ? "agents" : "sharing",
+      action: "share.set",
+      summary: await shareSummary("set", shareRow),
+      target: { type: "share", id: rows[0].id },
+      details: shareRow,
+    });
+
     return c.json(
       { id: rows[0].id, resourceType, resourceId, principalType, principalId, permission },
       201,
@@ -980,6 +992,18 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     // vault-channel subscriber in every collection recompute its readable set
     // for nothing.
     if (cleared > 0 || postureChanged) for (const v of vaultIds) deps.onAclChanged?.(v);
+
+    if (cleared > 0 || postureChanged) {
+      const word = mode === "open" ? "Shared" : mode === "readonly" ? "Read-only" : "Private";
+      await auditByUser(session.userId, {
+        orgId,
+        area: "permissions",
+        action: "team_access.set",
+        summary: `Set the whole workspace to ${word}${cleared > 0 ? ` and cleared ${cleared} item setting${cleared === 1 ? "" : "s"}` : ""}`,
+        target: { type: "vault", id: orgId },
+        details: { mode, cleared, postureChanged },
+      });
+    }
 
     return c.json({ mode, cleared, postureChanged, disconnectedDocs: disconnected });
   });
@@ -1460,6 +1484,16 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     }
     // Compute affected docs BEFORE deleting (folder subtree join needs the rows).
     const docs = await docsForResource(share.resource_type, share.resource_id);
+    // Named BEFORE the delete, while the row still says who it was for.
+    const { rows: who } = await pool.query<{ principal_id: string | null }>(`SELECT principal_id FROM shares WHERE id = $1`, [shareId]);
+    const removedRow = {
+      resourceType: share.resource_type,
+      resourceId: share.resource_id,
+      principalType: share.principal_type,
+      principalId: who[0]?.principal_id ?? null,
+      permission: share.permission,
+    };
+    const removedSummary = await shareSummary("removed", removedRow);
     // A steward deletes only a view/edit row they created (removing a lock or
     // a block WIDENS access, and an admin's grant is the admin's). The rule is
     // part of the DELETE itself, so a row an admin turned into a lock after
@@ -1483,6 +1517,16 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     // Revoking a grant can shrink a user's readable set — background subscribers
     // re-evaluate and drop the now-inaccessible docs.
     for (const v of gate.vaultIds ?? []) deps.onAclChanged?.(v);
+    if (gate.organizationId) {
+      await auditByUser(session.userId, {
+        orgId: gate.organizationId,
+        area: share.resource_type === "vault" ? "permissions" : share.principal_type === "agent" ? "agents" : "sharing",
+        action: "share.remove",
+        summary: removedSummary,
+        target: { type: "share", id: shareId },
+        details: removedRow,
+      });
+    }
     return c.json({ revoked: shareId, disconnectedDocs: docs.length });
   });
 

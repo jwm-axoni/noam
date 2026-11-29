@@ -1,4 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { auditByUser } from "../../system/audit.js";
+import { resourceLabel } from "../../system/describe.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { pool } from "../../db/pool.js";
@@ -187,6 +189,15 @@ publicLinkApiRoutes.post("/notes/:docId/public-link", async (c) => {
       )
     ).rows[0];
   if (!row) return c.json({ error: "Unknown note" }, 404);
+  if (created) {
+    await auditByUser(session.userId, {
+      orgId: g.note.organizationId,
+      area: "sharing",
+      action: "public_link.create",
+      summary: `Published ${await resourceLabel("file", docId)} to the web`,
+      target: { type: "note", id: docId },
+    });
+  }
   return c.json(
     {
       id: row.id,
@@ -232,7 +243,16 @@ publicLinkApiRoutes.delete("/notes/:docId/public-link", async (c) => {
   const g = await gate(session.userId, docId);
   if (!g.ok) return c.json({ error: g.error, ...(g.code ? { code: g.code } : {}) }, g.status);
 
-  await pool.query("DELETE FROM public_links WHERE doc_id = $1", [docId]);
+  const removed = await pool.query("DELETE FROM public_links WHERE doc_id = $1", [docId]);
+  if (removed.rowCount) {
+    await auditByUser(session.userId, {
+      orgId: g.note.organizationId,
+      area: "sharing",
+      action: "public_link.revoke",
+      summary: `Stopped publishing ${await resourceLabel("file", docId)} to the web`,
+      target: { type: "note", id: docId },
+    });
+  }
   // No disconnectDoc/onAclChanged: viewers are stateless HTTP requests, and no
   // sync-visible ACL changed. The next GET /p/<token> simply misses.
   return c.json({ revoked: true });

@@ -488,6 +488,11 @@ export function scheduleKnowledgeCatalogReprojection(
  * can still read the previous generation. Debounced indexing remains
  * best-effort and logs its own failures.
  */
+/** Pages waiting for their debounced re-index on this process (Settings > System, /metrics). */
+export function pendingIndexCount(): number {
+  return pending.size;
+}
+
 export async function scheduleIndex(
   docId: string,
   delayMs: number = DEBOUNCE_MS,

@@ -56,6 +56,9 @@ import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
 import type { AskLimits } from "../ask/service.js";
 import { createFeatureRoutes } from "./routes/features.js";
 import type { LiveConnection } from "../sync/hocuspocus.js";
+import { createSystemRoutes } from "./routes/system.js";
+import { metricsAuthorized, renderMetrics, requestMetricsMiddleware } from "../system/metrics.js";
+import { pendingIndexCount } from "../index/indexer.js";
 
 export interface AppDeps extends ShareDeps {
   /** Server-side note writer for the MCP tools (backed by the sync server). */
@@ -204,6 +207,9 @@ function allowedOrigins(): string[] {
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
 
+  // Request counts and speed for GET /metrics (method + status class only).
+  app.use("*", requestMetricsMiddleware());
+
   // CORS must run before any route (incl. Better Auth) so cross-origin browser
   // clients — chiefly the Tauri webview — succeed and can read auth headers.
   // Applied to everything; also answers OPTIONS preflights for /api/*.
@@ -251,6 +257,22 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.get("/health", (c) => c.json({ ok: true }));
+
+  // Prometheus scrape (src/system/metrics.ts): bearer METRICS_TOKEN or a token
+  // minted in Settings > System > Connect monitoring. Numbers about the server only.
+  app.get("/metrics", async (c) => {
+    if (!(await metricsAuthorized(c.req.header("authorization")))) {
+      c.header("www-authenticate", 'Bearer realm="noam-metrics"');
+      return c.json({ error: "metrics_token_required" }, 401);
+    }
+    const body = await renderMetrics({
+      liveConnections: deps.liveConnections?.().length ?? 0,
+      searchPending: pendingIndexCount(),
+    });
+    c.header("content-type", "text/plain; version=0.0.4; charset=utf-8");
+    c.header("cache-control", "no-store");
+    return c.body(body);
+  });
 
   // ── MCP OAuth discovery (RFC 8414 / RFC 9728) ─────────────────────────────
   // These MUST sit at the origin root: our protected-resource metadata names
@@ -380,6 +402,8 @@ export function createApp(deps: AppDeps): Hono {
       onParticipantGone: deps.onParticipantGone,
     }),
   );
+  // Settings > System: server health, problems, the admin audit log, monitoring (migration 055).
+  app.route("/api", createSystemRoutes({ liveConnections: deps.liveConnections }));
   // Feature presets (visibility only), sidebar prefs, personal spaces (migration 037).
   app.route("/api", createFeatureRoutes({
       onRegistryChanged: deps.onRegistryChanged,

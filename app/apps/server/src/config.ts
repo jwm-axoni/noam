@@ -325,7 +325,60 @@ export const config = {
   askMaxQuestionChars: int("ASK_MAX_QUESTION_CHARS", 4_000),
   /** Ceiling on note text sent to the model per ask, in characters. */
   askMaxContextChars: int("ASK_MAX_CONTEXT_CHARS", 48_000),
+
+  // ---- System health for IT (src/system/) ----
+  /** Minutes between vital-sign samples (CPU, memory, storage); 0 = off. */
+  systemSampleMinutes: int("SYSTEM_SAMPLE_MINUTES", 5),
+  /** Samples older than this are pruned. */
+  systemSampleRetentionDays: int("SYSTEM_SAMPLE_RETENTION_DAYS", 90),
+  /** Problems (grouped warnings/errors/crashes) not seen for this long are pruned. */
+  systemProblemRetentionDays: int("SYSTEM_PROBLEM_RETENTION_DAYS", 90),
+  /** Admin audit rows older than this are pruned; never below 30 (the table refuses younger deletes). */
+  adminAuditRetentionDays: Math.max(30, int("ADMIN_AUDIT_RETENTION_DAYS", 365)),
+  /**
+   * The storage the database may use, in GB, for "31 of 50 GB" and the
+   * storage alert. Noam keeps pages, history and files in Postgres, whose disk
+   * the app server cannot see, so this is the operator's number. Unset = sizes
+   * and growth only, no "full in" and no storage alert.
+   */
+  storageLimitGb: optionalNumber("STORAGE_LIMIT_GB"),
+  /**
+   * Who may see SERVER-WIDE health (CPU, memory, storage, problems, /metrics
+   * tokens): comma-separated emails, each also an owner or admin of a
+   * workspace. Unset: any owner or admin, but only while this server holds a
+   * single workspace (the usual self-host). A host with several workspaces
+   * must set it, or nobody sees server health (the audit log is per
+   * workspace and needs no setting).
+   */
+  systemAdminEmails: emailList("SYSTEM_ADMIN_EMAILS"),
+  /** A fixed bearer for GET /metrics, besides tokens minted in Settings. Unset = minted tokens only. */
+  metricsToken: optional("METRICS_TOKEN"),
+  /** `json` (default: one JSON object per line) or `pretty` (plain text, for local dev). */
+  logFormat: process.env.LOG_FORMAT === "pretty" ? ("pretty" as const) : ("json" as const),
+  /** debug | info | warn | error (default info). */
+  logLevel: logLevel(process.env.LOG_LEVEL),
 } as const;
+
+function optionalNumber(name: string): number | null {
+  const raw = process.env[name];
+  if (raw === undefined || raw === "") return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) throw new Error(`Env var ${name} must be a positive number`);
+  return n;
+}
+
+function emailList(name: string): string[] | null {
+  const raw = process.env[name];
+  if (raw === undefined || raw.trim() === "") return null;
+  return raw
+    .split(",")
+    .map((s) => s.trim().toLowerCase())
+    .filter((s) => s.length > 0);
+}
+
+function logLevel(raw: string | undefined): "debug" | "info" | "warn" | "error" {
+  return raw === "debug" || raw === "warn" || raw === "error" ? raw : "info";
+}
 
 /**
  * Billing is enabled iff a Polar access token is configured — mirrors the

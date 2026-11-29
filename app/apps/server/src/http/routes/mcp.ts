@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { auditByUser, q } from "../../system/audit.js";
 import { pool } from "../../db/pool.js";
 import { config } from "../../config.js";
 import { orgRole } from "../../permissions/lookup.js";
@@ -369,6 +370,13 @@ export function createMcpRoutes(deps: McpDeps): Hono {
         scopes: requestedScopes(body, org),
         expiresInDays,
       });
+      await auditByUser(session.userId, {
+        orgId: org,
+        area: "tokens",
+        action: "agent_token.create",
+        summary: `Created the agent token ${q(name)}`,
+        target: { type: "mcp_token", id: row.id },
+      });
       // The plaintext token is returned exactly once.
       return c.json({ token, ...row }, 201);
     } catch (err) {
@@ -412,6 +420,16 @@ export function createMcpRoutes(deps: McpDeps): Hono {
       outcome: "revoked",
       bytesOut: 0,
     });
+    const revoker = await getSession(c);
+    if (revoker) {
+      await auditByUser(revoker.userId, {
+        orgId: organizationId,
+        area: "tokens",
+        action: "mcp_token.revoke",
+        summary: `Revoked the ${row.kind === "agent" ? "agent" : "personal"} token ${q(row.name)}`,
+        target: { type: "mcp_token", id: row.id },
+      });
+    }
     return c.json({ revoked: row.id, kind: row.kind, participantId: row.participantId });
   });
 
@@ -433,6 +451,16 @@ export function createMcpRoutes(deps: McpDeps): Hono {
     if (found.row.kind !== "agent") return c.json({ error: "not_an_agent_token" }, 400);
     try {
       const { token, row } = await rotateMcpToken(found.row.id);
+      const rotator = await getSession(c);
+      if (rotator) {
+        await auditByUser(rotator.userId, {
+          orgId: found.organizationId,
+          area: "tokens",
+          action: "agent_token.rotate",
+          summary: `Replaced the agent token ${q(found.row.name)} with a new one`,
+          target: { type: "mcp_token", id: row.id },
+        });
+      }
       return c.json({ token, ...row }, 201);
     } catch (err) {
       const r = refusal(err);
