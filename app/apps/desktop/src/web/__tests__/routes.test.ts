@@ -219,13 +219,14 @@ describe("decideLanding", () => {
       "Members",
       "Groups & departments",
       "Managed spaces",
+      "Usage",
       "Service identities",
       "Egress allowlist",
       "Governance",
       "Features",
       "Billing",
     ]);
-    for (const tab of ["managed", "service", "egress", "billing"] as const) {
+    for (const tab of ["managed", "usage", "service", "egress", "billing"] as const) {
       expect(parseRoute(`/v/a/settings/${tab}`)).toEqual({ kind: "settings", vault: "a", tab });
       expect(settingsHref("a", tab)).toBe(`/v/a/settings/${tab}`);
     }

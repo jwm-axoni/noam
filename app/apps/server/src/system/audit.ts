@@ -12,7 +12,7 @@ type Queryable = Pick<pg.Pool, "query">;
  * One writer, `recordAdminAudit`, called by each admin route AFTER its change
  * committed. It never throws: a failed audit write is logged as a problem and
  * the change stands (the change is already made; failing the request would
- * only make the person retry it). The table is append-only (migration 055).
+ * only make the person retry it). The table is append-only (migration 056).
  *
  * `summary` is the line people read ("Made the space “Finance” private"),
  * written by the route in plain words. `details` holds the ids and values an

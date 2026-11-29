@@ -24,6 +24,7 @@ tags: [thread, status, roadmap]
   deleting a vault cancels at period end before it deletes, subscriptions survive as tombstones, and an
   owner can transfer one between their vaults from Vault Settings → Billing.
 - **GitHub vault sync:** 🟡 Desktop + iOS (2026-10-06): device-flow sign-in, link a vault to a repo, three-way sync with one commit per pass (Settings → GitHub). iOS shares the same code; it syncs while the app is open (no background sync).
+- **Analytics:** 🟢 Page views, helpful thumbs and the admin Usage report (2026-11-29): the note rail's Activity tool, thumbs in the top bar, Settings › Usage (counts only), and MCP `get_page_activity` / `get_usage_report` / `rate_page`.
 - **Next action:** Phase 4 polish / launch decisions (WYSIWYG, vector search, OAuth, iOS).
 
 > **Requirement coverage:** Phases 0–3 deliver **10 of the 12** core requirements,

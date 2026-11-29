@@ -12,7 +12,15 @@
 
 import { Awareness } from "y-protocols/awareness";
 import { NoteBridge } from "../bridge";
-import { BridgeManager, bridgeManager, createTauriBridgeIO, sha256Hex } from "../bridge/adapter";
+import {
+  BridgeManager,
+  bridgeManager,
+  createTauriBridgeIO,
+  makeAdoptServerId,
+  setBeforeWrite,
+  sha256Hex,
+} from "../bridge/adapter";
+import { desktopShell } from "../desktopShell";
 import type { BridgeIO } from "../bridge/types";
 import type { NoteLastEdited, SessionInfo } from "../api";
 import * as ipc from "../ipc";
@@ -3261,3 +3269,20 @@ export class SyncManager implements InboundHost {
 
 /** Process-wide singleton (parallels `bridgeManager`). */
 export const syncManager = new SyncManager();
+
+// On the new Mac screens, a note this Mac materialized from the server has its
+// index row re-keyed to the server's doc id (`adapter.ts shouldAdoptServerId`),
+// before each bridge write and before the note opens there. Those screens key
+// every bridge by the server's id, and Rust's `write_note` refused each save of
+// such a note as "note identity changed" because the index had minted a LOCAL
+// id for the file. Once re-keyed, the classic editor (which opens a note under
+// the index's id) opens that same history, so the two screens never keep two
+// histories of one note. Never on the classic screens.
+export const adoptServerId = makeAdoptServerId({
+  shell: () => desktopShell(),
+  pathForDocId: (docId) => syncManager.registry.pathForDocId(docId),
+  docIdForPath: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
+  indexId: async (path, epoch) => (await ipc.getNoteMeta(path, epoch))?.id ?? null,
+  rebind: (path, docId, epoch) => ipc.rebindNoteId(path, docId, epoch),
+});
+setBeforeWrite(adoptServerId);

@@ -6,7 +6,7 @@ import { hintFor, areaLabel } from "../src/system/hints.js";
 import { auditCsv, type AuditRow } from "../src/system/audit.js";
 import { fingerprintOf } from "../src/system/problems.js";
 
-/** Pure parts of Settings > System (migration 055): redaction, grouping, forecast, CSV. */
+/** Pure parts of Settings > System (migration 056): redaction, grouping, forecast, CSV. */
 
 describe("redaction", () => {
   it("removes credentials from strings", () => {

@@ -1,0 +1,171 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Noam analytics</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0}
+body{font:14px/1.45 -apple-system,"Inter","Segoe UI",system-ui,sans-serif;color:#1c1c1c;background:#fff;-webkit-font-smoothing:antialiased}
+.app{display:none;height:900px;width:1440px;overflow:hidden;position:relative}
+.app.show{display:flex}
+svg.i{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.side{width:248px;background:#f6f6f4;border-right:1px solid #e6e6e2;display:flex;flex-direction:column;flex:none}
+.sw{display:flex;align-items:center;gap:10px;padding:16px 16px 12px}
+.sw .lg{width:28px;height:28px;border-radius:7px;background:#1c1c1c;color:#fff;display:grid;place-items:center;font-weight:700;font-size:13px}
+.sw b{display:block;font-size:14.5px}.sw small{color:#777;font-size:12px}
+.srch{margin:0 12px 8px;padding:7px 10px;border-radius:7px;display:flex;align-items:center;gap:9px;color:#555}
+.srch kbd{margin-left:auto;font:11px inherit;color:#999}
+.band{padding:6px 10px;border-top:1px solid #e6e6e2}
+.row{display:flex;align-items:center;gap:10px;padding:6px 8px;border-radius:7px;color:#2a2a2a;font-size:14px}
+.row .n{margin-left:auto;font-size:11.5px;color:#666;background:#e9e9e5;border-radius:9px;padding:1px 7px}
+.row.on{background:#e4ebf3;color:#1f4f82;font-weight:600}
+.bh{padding:6px 8px 4px;font-size:11px;letter-spacing:.08em;color:#888;font-weight:600}
+.list{width:340px;border-right:1px solid #e6e6e2;flex:none}
+.lh{display:flex;align-items:center;gap:6px;padding:0 18px;height:52px;border-bottom:1px solid #e6e6e2}
+.lh b{font-size:15.5px}.lh .c{color:#888;font-size:13px}
+.it{padding:13px 18px 12px;border-bottom:1px solid #eeeeea;position:relative}
+.it.sel{background:#f1f5f9}.it.sel:before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:#1f4f82}
+.it .t{font-weight:600;font-size:14.5px}.it .x{color:#666;font-size:13px;margin-top:4px}
+.it .m{color:#8a8a86;font-size:12.5px;margin-top:6px;text-align:right}
+.doc{flex:1;display:flex;flex-direction:column;min-width:0;position:relative}
+.top{height:52px;border-bottom:1px solid #e6e6e2;display:flex;align-items:center;gap:8px;padding:0 20px 0 26px;color:#666;font-size:14px;flex:none}
+.top b{color:#1c1c1c;font-weight:600}.top .sp{flex:1}
+.btn{border:1px solid #dcdcd8;border-radius:7px;padding:5px 12px;color:#1c1c1c;font-size:13px;background:#fff;display:inline-flex;align-items:center;gap:6px}
+.btn.soft{background:#e4ebf3;border-color:#c9d7e6;color:#1f4f82}
+.ib{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;color:#555}
+.ib.on{background:#e4ebf3;color:#1f4f82}
+.main{display:flex;flex:1;min-height:0}
+.body{padding:40px 64px;max-width:780px;flex:1}
+.body h1{font-size:32px;margin:0 0 10px;letter-spacing:-.01em;display:flex;align-items:center;gap:12px}
+.body h1 svg.i{width:28px;height:28px;color:#1f4f82}
+.props{color:#777;font-size:13px;display:flex;gap:18px;margin-bottom:22px;align-items:center}.props b{color:#1c1c1c;font-weight:600}
+.seen{display:inline-flex;align-items:center;gap:6px;color:#555;border-radius:6px;padding:2px 7px;background:#f1f1ee}
+.seen svg.i{width:14px;height:14px}
+.body p{font-size:15.5px;line-height:1.65;margin:0 0 14px}.body h3{margin:22px 0 8px;font-size:17px}
+.fb{margin-top:30px;border-top:1px solid #eeeeea;padding-top:18px;display:flex;align-items:center;gap:12px;color:#555;font-size:14px}
+.th{display:inline-flex;align-items:center;gap:7px;border:1px solid #dcdcd8;border-radius:18px;padding:6px 14px;background:#fff;color:#333}
+.th.on{background:#e8f3ec;border-color:#b9dcc6;color:#2e7d52}
+.th.no{background:#f1f1ee;border-color:#c9c9c4;color:#1c1c1c;font-weight:600}
+.th svg.i{width:16px;height:16px}
+.label{position:absolute;left:12px;bottom:12px;background:#1c1c1c;color:#fff;font-weight:600;font-size:13px;padding:7px 12px;border-radius:7px;z-index:9}
+.note{position:absolute;right:16px;bottom:14px;width:480px;background:#fff8dc;border:1px solid #e8d48a;border-radius:9px;padding:12px 14px;font-size:13px;line-height:1.5;color:#4a3d00;z-index:9}
+.note b{color:#2b2300}
+.pop{position:absolute;background:#fff;border:1px solid #dcdcd8;border-radius:11px;box-shadow:0 12px 34px rgba(0,0,0,.14);z-index:8;padding:16px}
+.pop h4{margin:0 0 10px;font-size:11px;letter-spacing:.08em;color:#888}
+.kpis{display:flex;gap:22px;margin-bottom:12px}.kpis div{font-size:12px;color:#777}.kpis b{display:block;font-size:20px;color:#1c1c1c}
+.bars{display:flex;align-items:flex-end;gap:3px;height:56px;border-bottom:1px solid #e6e6e2}
+.bars i{flex:1;background:#9bb6d4;border-radius:2px 2px 0 0;display:block}
+.axis{display:flex;justify-content:space-between;font-size:11px;color:#999;margin-top:4px}
+.muted{color:#888;font-size:12.5px}
+.fbq{border-top:1px solid #eeeeea;margin-top:12px;padding-top:10px;font-size:13px}
+.fbq .q{background:#fafaf8;border:1px solid #eeeeea;border-radius:8px;padding:8px 10px;margin-top:6px;color:#333}
+textarea{width:100%;border:1px solid #dcdcd8;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;height:64px;resize:none;color:#999}
+.panel{width:330px;border-left:1px solid #e6e6e2;padding:18px 20px;flex:none;background:#fff;overflow:hidden}
+.panel h5{font-size:11px;letter-spacing:.08em;color:#888;margin:18px 0 8px;font-weight:600}
+.panel h5:first-child{margin-top:0}
+.kv{display:flex;justify-content:space-between;font-size:13.5px;padding:4px 0;color:#444}.kv b{color:#1c1c1c;font-weight:600}
+.avs{display:flex;align-items:center;margin-top:6px}.avs span{flex:none;width:26px;height:26px;border-radius:50%;border:2px solid #fff;margin-right:-6px;display:grid;place-items:center;color:#fff;font-size:10.5px;font-weight:600}
+.tl{font-size:13px;color:#444}.tl div{padding:5px 0;border-bottom:1px solid #f1f1ee}.tl small{color:#999;float:right}
+.tabs{display:flex;gap:4px;border-bottom:1px solid #e6e6e2;margin-bottom:18px}.tabs span{padding:8px 12px;color:#666;font-size:14px}.tabs .on{color:#1c1c1c;font-weight:600;border-bottom:2px solid #1c1c1c}
+/* settings */
+.set{width:248px;background:#f6f6f4;border-right:1px solid #e6e6e2;padding:16px 10px;flex:none}
+.set .back{color:#666;font-size:13px;padding:4px 8px 14px;display:flex;gap:6px;align-items:center}
+.content{flex:1;padding:30px 44px;overflow:hidden;position:relative}
+.content h2{margin:0 0 4px;font-size:24px}.sub{color:#777;margin-bottom:18px;font-size:14px}
+.hdr{display:flex;align-items:flex-start;gap:12px}.hdr .sp{flex:1}
+.rng{border:1px solid #dcdcd8;border-radius:7px;padding:5px 10px;font-size:13px;display:inline-flex;gap:6px;align-items:center;background:#fff}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}
+.tile{border:1px solid #e6e6e2;border-radius:10px;padding:14px 16px}.tile small{color:#777;font-size:12.5px}.tile b{display:block;font-size:26px;margin:2px 0}.tile .d{font-size:12px;color:#2e7d52}.tile .d.dn{color:#a3412a}
+.card{border:1px solid #e6e6e2;border-radius:10px;padding:14px 16px}
+.card h6{margin:0 0 10px;font-size:14px}
+.two{display:grid;grid-template-columns:1.25fr 1fr;gap:14px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}th{text-align:left;color:#888;font-weight:600;font-size:11.5px;letter-spacing:.04em;padding:6px 8px;border-bottom:1px solid #e6e6e2}td{padding:7px 8px;border-bottom:1px solid #f1f1ee}td.r,th.r{text-align:right}
+.pill{font-size:11.5px;border-radius:9px;padding:1px 8px;background:#f1f1ee;color:#666}.pill.w{background:#fbefd9;color:#8a5a0c}.pill.g{background:#e8f3ec;color:#2e7d52}
+</style></head><body>
+<svg style="display:none"><defs>
+<symbol id="eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="up" viewBox="0 0 24 24"><path d="M7 10v11H4V10h3zM7 10l4-8c1.7 0 3 1.3 3 3v4h5.5a2 2 0 0 1 2 2.3l-1.4 8A2 2 0 0 1 18.1 21H7"/></symbol>
+<symbol id="down" viewBox="0 0 24 24"><path d="M17 14V3h3v11h-3zM17 14l-4 8c-1.7 0-3-1.3-3-3v-4H4.5a2 2 0 0 1-2-2.3l1.4-8A2 2 0 0 1 5.9 3H17"/></symbol>
+<symbol id="lap" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5"/><path d="M2 19h20"/></symbol>
+<symbol id="home" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></symbol>
+<symbol id="inbox" viewBox="0 0 24 24"><path d="M3 13l3-8h12l3 8v6H3z"/><path d="M3 13h5l1 3h6l1-3h5"/></symbol>
+<symbol id="book" viewBox="0 0 24 24"><path d="M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"/></symbol>
+<symbol id="all" viewBox="0 0 24 24"><rect x="6" y="3" width="13" height="16" rx="2"/><path d="M4 7v12a2 2 0 0 0 2 2h10"/></symbol>
+<symbol id="star" viewBox="0 0 24 24"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/></symbol>
+<symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+<symbol id="chart" viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></symbol>
+<symbol id="dl" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M4 20h16"/></symbol>
+<symbol id="chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
+<symbol id="left" viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></symbol>
+<symbol id="lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></symbol>
+</defs></svg>
+
+<template id="sidebar"><div class="side">
+ <div class="sw"><div class="lg">D</div><div><b>Demo Team</b><small>Company space</small></div></div>
+ <div class="srch"><svg class="i"><use href="#eye"/></svg>Search<kbd>⌘K</kbd></div>
+ <div class="band"><div class="row"><svg class="i"><use href="#home"/></svg>Home</div><div class="row"><svg class="i"><use href="#inbox"/></svg>Inbox<span class="n">4</span></div><div class="row"><svg class="i"><use href="#book"/></svg>Knowledge base</div><div class="row on"><svg class="i"><use href="#all"/></svg>All notes</div></div>
+ <div class="band"><div class="bh">TYPES</div><div class="row">Policies</div><div class="row">Docs</div><div class="row">Meetings</div><div class="row">Projects</div></div>
+</div></template>
+<template id="listcol"><div class="list">
+ <div class="lh"><b>All notes</b><span class="c">228 pages</span></div>
+ <div class="it"><div class="t">Expense reimbursement</div><div class="x">How to file a claim and what we cover.</div><div class="m">2h ago</div></div>
+ <div class="it sel"><div class="t">Remote work</div><div class="x">Who can work remotely, core hours, home office.</div><div class="m">2d ago</div></div>
+ <div class="it"><div class="t">Acceptable use of AI</div><div class="x">Which assistants are approved, and for what.</div><div class="m">3d ago</div></div>
+ <div class="it"><div class="t">Data retention</div><div class="x">Retention periods by record type.</div><div class="m">4d ago</div></div>
+ <div class="it"><div class="t">Working hours</div><div class="x">Standard hours, overtime, time off.</div><div class="m">5d ago</div></div>
+</div></template>
+<template id="pagebody">
+ <h1><svg class="i"><use href="#lap"/></svg>Remote work</h1>
+ <div class="props SEEN"><span>Owner <b>Priya Nair</b></span><span>Updated 2d ago</span></div>
+ <p>Everyone can work from home up to three days a week. Core hours are 10:00 to 15:00 in your own time zone, which is when meetings go.</p>
+ <h3>Home office</h3>
+ <p>The company covers a desk, a chair and a monitor, up to $600 in your first year. Order through the equipment form and keep the receipt.</p>
+ <h3>Working abroad</h3>
+ <p>You can work from another country for up to 30 days a year. Tell your manager two weeks ahead.</p>
+</template>
+
+<!-- A1 page -->
+<div class="app" id="A1"></div>
+<!-- A2 thumbs down -->
+<div class="app" id="A2"></div>
+<!-- B1 page -->
+<div class="app" id="B1"></div>
+<!-- A3 admin -->
+<div class="app" id="A3"></div>
+<!-- B3 admin -->
+<div class="app" id="B3"></div>
+
+<script>
+const T=id=>document.getElementById(id).innerHTML;
+const bars=(arr,h=56)=>'<div class="bars" style="height:'+h+'px">'+arr.map(v=>'<i style="height:'+v+'%"></i>').join('')+'</div>';
+const d30=[30,42,38,55,20,12,48,60,52,58,44,18,10,62,70,66,58,50,22,15,64,72,80,68,60,25,18,74,88,76];
+const seen='<span class="seen"><svg class="i"><use href="#eye"/></svg>Seen by 214 people</span>';
+const topbar=(extra)=>'<div class="top">Policies › <b>Remote work</b><span class="sp"></span>'+extra+'<span class="btn">Share</span><span class="ib"><svg class="i"><use href="#star"/></svg></span></div>';
+const fb=(sel)=>'<div class="fb">Was this page helpful?<span class="th'+(sel==='up'?' on':'')+'"><svg class="i"><use href="#up"/></svg>Yes</span><span class="th'+(sel==='down'?' no':'')+'"><svg class="i"><use href="#down"/></svg>No</span><span class="muted" style="margin-left:6px">38 people found this helpful</span></div>';
+function pageApp(id,{props,after='',extraTop='',panel='',label,note}){
+  const body=T('pagebody').replace('props SEEN','props').replace('</span></div>\n <p>','</span>'+props+'</div>\n <p>');
+  document.getElementById(id).innerHTML=T('sidebar')+T('listcol')+'<div class="doc">'+topbar(extraTop)+'<div class="main"><div class="body">'+body+after+'</div>'+panel+'</div></div><div class="label">'+label+'</div>'+(note?'<div class="note">'+note+'</div>':'');
+}
+// A1
+pageApp('A1',{props:seen,after:fb(''),label:'Option A · 1 of 3 · Page: "Seen by" + helpful footer (optA-1-page-stats.png)',
+ note:'<b>A:</b> a small "Seen by 214 people" chip under the title. Click it for 30-day views. Everyone sees the numbers; <b>only the page owner and admins see names</b>. The Yes / No question sits at the end of the page, where people finish reading.'});
+document.querySelector('#A1 .doc').insertAdjacentHTML('beforeend','<div class="pop" style="left:80px;top:178px;width:390px"><h4>LAST 30 DAYS</h4><div class="kpis"><div><b>612</b>views</div><div><b>214</b>people</div><div><b>93%</b>helpful (38 of 41)</div></div>'+bars(d30)+'<div class="axis"><span>Oct 30</span><span>Today</span></div><div class="fbq"><b>Recent people who viewed</b> <span class="muted">· owner and admins only</span><div class="avs" style="margin-top:8px"><span style="background:#6a5acd">PN</span><span style="background:#2e7d8a">MK</span><span style="background:#5b7f2e">JL</span><span style="background:#8a5a2e">SO</span><span style="background:#4a6aa5">AT</span><span style="background:#999;margin-left:4px">+209</span></div></div></div>');
+// A2 thumbs down state
+pageApp('A2',{props:seen,after:fb('down')+'<div class="card" style="margin-top:12px;max-width:520px"><b style="font-size:14px">What was missing?</b> <span class="muted">Optional. Goes to Priya Nair, the page owner.</span><textarea style="margin-top:8px">It doesn\'t say whether the $600 covers a standing desk…</textarea><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px"><span class="btn">Skip</span><span class="btn soft">Send</span></div></div>',label:'Option A · 2 of 3 · Page: after "No" (optA-2-thumbs-down.png)',
+ note:'<b>A, after No:</b> one optional box. The note lands in the owner\'s Inbox under To approve, so a weak page gets fixed instead of just scored. Votes are counted per person, one each, and can be changed.'});
+// B1 info panel
+const panel='<div class="panel"><div class="tabs" style="margin:-4px 0 14px"><span>Info</span><span class="on">Activity</span><span>History</span></div><h5>LAST 30 DAYS</h5><div class="kv"><span>Views</span><b>612</b></div><div class="kv"><span>People</span><b>214</b></div><div class="kv"><span>Helpful</span><b>93% · 38 of 41</b></div><div style="margin-top:8px">'+bars(d30,48)+'</div><div class="axis"><span>Oct 30</span><span>Today</span></div><h5>WHO VIEWED <svg class="i" style="width:12px;height:12px;vertical-align:-1px"><use href="#lock"/></svg> OWNER AND ADMINS</h5><div class="avs"><span style="background:#6a5acd">PN</span><span style="background:#2e7d8a">MK</span><span style="background:#5b7f2e">JL</span><span style="background:#8a5a2e">SO</span><span style="background:#4a6aa5">AT</span><span style="background:#999;margin-left:4px">+209</span></div><h5>RECENT ACTIVITY</h5><div class="tl"><div>Priya Nair edited<small>2d</small></div><div>Marco Kim commented<small>3d</small></div><div>An agent read it 41 times<small>7d</small></div><div>Verified by Sam Okafor<small>12d</small></div></div><h5>FEEDBACK</h5><div class="tl"><div>"Doesn\'t say if a standing desk counts"<small>1d</small></div></div></div>';
+pageApp('B1',{props:'',extraTop:'<span class="ib"><svg class="i"><use href="#up"/></svg></span><span class="ib"><svg class="i"><use href="#down"/></svg></span>',panel,label:'Option B · 1 of 2 · Page: Activity tab in the side panel (optB-1-page-activity.png)',
+ note:'<b>B:</b> nothing new on the page itself. Thumbs sit in the top bar, and the numbers live in an <b>Activity</b> tab next to Info and History. Includes agent reads, edits, comments and feedback in one timeline.'});
+// admin shells
+const setSide=(on)=>'<div class="set"><div class="back"><svg class="i"><use href="#left"/></svg>Back to notes</div><div class="bh">WORKSPACE</div><div class="row">General</div><div class="row">People</div><div class="row">Groups</div><div class="row">Spaces</div><div class="row on">'+on+'</div><div class="bh" style="margin-top:10px">SECURITY</div><div class="row">Sign-in</div><div class="row">Agents</div><div class="row">AI models</div><div class="row">Billing</div></div>';
+const dau=[40,46,44,50,22,14,52,58,55,61,57,20,16,63,66,64,70,62,24,18,68,71,74,72,69,26,21,76,80,78];
+document.getElementById('A3').innerHTML=setSide('Usage')+'<div class="content"><div class="hdr"><div><h2>Usage</h2><div class="sub">Who is using Noam and which pages help. Admins only.</div></div><span class="sp"></span><span class="rng">Last 30 days<svg class="i" style="width:14px;height:14px"><use href="#chev"/></svg></span><span class="btn"><svg class="i" style="width:14px;height:14px"><use href="#dl"/></svg>Download CSV</span></div>'+
+'<div class="tiles"><div class="tile"><small>Active people</small><b>486</b><span class="d">of 712 members · 68%</span></div><div class="tile"><small>Page views</small><b>18,240</b><span class="d">+12% vs last 30 days</span></div><div class="tile"><small>Pages edited</small><b>342</b><span class="d">by 97 people</span></div><div class="tile"><small>Agent reads</small><b>9,410</b><span class="d">from 38 agents</span></div></div>'+
+'<div class="two"><div class="card"><h6>Active people per day</h6>'+bars(dau,140)+'<div class="axis"><span>Oct 30</span><span>Today</span></div></div><div class="card"><h6>Spaces</h6><table><tr><th>Space</th><th class="r">People</th><th class="r">Views</th><th class="r">Helpful</th></tr><tr><td>Company</td><td class="r">451</td><td class="r">9,820</td><td class="r">91%</td></tr><tr><td>Sales</td><td class="r">128</td><td class="r">3,410</td><td class="r">84%</td></tr><tr><td>Engineering</td><td class="r">203</td><td class="r">3,050</td><td class="r">88%</td></tr><tr><td>People team</td><td class="r">39</td><td class="r">1,240</td><td class="r">95%</td></tr><tr><td>Finance</td><td class="r">22</td><td class="r">720</td><td class="r">—</td></tr></table></div></div>'+
+'<div class="two" style="grid-template-columns:1fr 1fr"><div class="card"><h6>Most viewed pages</h6><table><tr><th>Page</th><th class="r">People</th><th class="r">Helpful</th></tr><tr><td>Remote work</td><td class="r">214</td><td class="r">93%</td></tr><tr><td>Expense reimbursement</td><td class="r">188</td><td class="r">71%</td></tr><tr><td>Onboarding checklist</td><td class="r">142</td><td class="r">97%</td></tr><tr><td>Acceptable use of AI</td><td class="r">131</td><td class="r">88%</td></tr></table></div><div class="card"><h6>Needs attention</h6><table><tr><th>Page</th><th>Why</th></tr><tr><td>Expense reimbursement</td><td><span class="pill w">9 said not helpful</span></td></tr><tr><td>VPN setup</td><td><span class="pill w">Searched a lot, few views</span></td></tr><tr><td>Travel policy</td><td><span class="pill">No views in 90 days</span></td></tr><tr><td>Holiday calendar 2025</td><td><span class="pill">No views in 90 days</span></td></tr></table></div></div>'+
+'</div><div class="label">Option A · 3 of 3 · Admin: one Usage page (optA-3-admin-usage.png)</div><div class="note" style="width:430px"><b>A, admin:</b> one page in Settings, four numbers, one chart, three short lists. Counts only, no names. "Needs attention" is the to-do list. Per-person activity is in Option B; it can be added here too.</div>';
+document.getElementById('B3').innerHTML=setSide('Reports')+'<div class="content"><div class="hdr"><div><h2>Reports</h2><div class="sub">Admins only.</div></div><span class="sp"></span><span class="rng">Last 30 days<svg class="i" style="width:14px;height:14px"><use href="#chev"/></svg></span><span class="btn"><svg class="i" style="width:14px;height:14px"><use href="#dl"/></svg>Download CSV</span></div>'+
+'<div class="tabs"><span>Overview</span><span>Pages</span><span>Spaces</span><span class="on">People</span><span>Agents</span></div>'+
+'<div class="tiles"><div class="tile"><small>Active this week</small><b>402</b></div><div class="tile"><small>Active this month</small><b>486</b></div><div class="tile"><small>Never signed in</small><b>61</b></div><div class="tile"><small>Not seen in 30 days</small><b>165</b></div></div>'+
+'<div class="card"><table><tr><th>Person</th><th>Team</th><th>Last active</th><th class="r">Pages viewed</th><th class="r">Pages edited</th><th class="r">Asks</th><th>Uses</th></tr>'+
+[['Priya Nair','People team','Today','86','14','22','Web, Mac'],['Marco Kim','Sales','Today','143','3','41','Web, Claude'],['Sam Okafor','Engineering','Yesterday','64','27','9','Mac, Claude'],['Jo Lee','Finance','3 days ago','12','0','2','Web'],['Ana Torres','Sales','12 days ago','5','0','0','Web'],['Dev Patel','Engineering','Never','0','0','0','<span class="pill">Invited Nov 2</span>']].map(r=>'<tr>'+r.map((c,i)=>'<td'+(i>=3&&i<=5?' class="r"':'')+'>'+c+'</td>').join('')+'</tr>').join('')+
+'</table></div></div><div class="label">Option B · 2 of 2 · Admin: Reports with tabs, People shown (optB-2-admin-reports.png)</div><div class="note" style="width:440px"><b>B, admin:</b> Overview / Pages / Spaces / People / Agents tabs, each a sortable table with CSV. People shows <b>per-person</b> activity (last active, counts only, never which pages). More power, more to look at. "Uses" shows web, Mac or an agent like Claude.</div>';
+const s=new URLSearchParams(location.search).get('s');document.getElementById(s).classList.add('show');
+</script></body></html>

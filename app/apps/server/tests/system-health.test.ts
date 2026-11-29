@@ -11,7 +11,7 @@ import { pool, resetDb } from "./helpers/db.js";
 import { seedAgentParticipant, seedFolder, seedMember, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
 /**
- * Settings > System (migration 055): who sees server health, the problems log
+ * Settings > System (migration 056): who sees server health, the problems log
  * and crash detection, /metrics auth, the append-only audit log and the rows
  * admin changes write, and the three read-only MCP tools.
  */

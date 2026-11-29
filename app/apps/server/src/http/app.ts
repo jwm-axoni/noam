@@ -53,6 +53,7 @@ import { createFilterRoutes } from "./routes/filters.js";
 import { createPageTypeRoutes } from "./routes/page-types.js";
 import { createInboxRoutes } from "./routes/inbox.js";
 import { createReadRoutes } from "./routes/reads.js";
+import { createAnalyticsRoutes } from "./routes/analytics.js";
 import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
 import type { AskLimits } from "../ask/service.js";
 import { createFeatureRoutes } from "./routes/features.js";
@@ -342,6 +343,7 @@ export function createApp(deps: AppDeps): Hono {
   );
   // Who last read a note and what it said then: the Ask's "what changed since I last read it" (migration 045).
   app.route("/api", createReadRoutes({ docWriter: deps.docWriter }));
+  app.route("/api", createAnalyticsRoutes());
   // Your helper: the caller's own Ask mascot and style (GET/PUT /api/me/helper).
   app.route("/api", createHelperPrefsRoutes());
   app.route("/api", createMyConnectionsRoutes());
