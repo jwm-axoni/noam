@@ -7093,10 +7093,6 @@ button.web-rel-open {
   height: 16px;
   flex: none;
 }
-.web-verify-mark:hover span {
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
 .web-verify-mark:focus-visible {
   outline: 2px solid var(--verified-ink);
   outline-offset: 2px;

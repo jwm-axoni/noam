@@ -289,6 +289,8 @@ export function VerifiedEditControl({
         ref={buttonRef}
         type="button"
         className={`web-btn web-verify-edit${open ? " is-open" : ""}`}
+        aria-label="Edit"
+        title="Edit this verified page"
         aria-haspopup="dialog"
         aria-expanded={open}
         onClick={toggle}
