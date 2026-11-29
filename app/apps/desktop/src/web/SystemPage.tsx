@@ -574,16 +574,21 @@ function MonitoringTab({ api, orgId }: { api: ApiClient; orgId: string }) {
       setError(errText(e, "Couldn't revoke the token."));
     }
   };
+  // One save at a time: the server replaces both settings, so overlapping saves could land out of order.
+  const [savingAlerts, setSavingAlerts] = useState(false);
   const saveAlerts = async (enabled: boolean, storagePct: number) => {
-    if (!alerts) return;
+    if (!alerts || savingAlerts) return;
     const before = alerts;
     setAlerts({ ...alerts, enabled, storagePct });
     setError(null);
+    setSavingAlerts(true);
     try {
       setAlerts(await api.setSystemAlerts(orgId, enabled, storagePct));
     } catch (e) {
       setAlerts(before);
       setError(errText(e, "Couldn't save the alert setting."));
+    } finally {
+      setSavingAlerts(false);
     }
   };
   const alertPcts: number[] = alerts && !ALERT_PCTS.includes(alerts.storagePct as (typeof ALERT_PCTS)[number]) ? [...ALERT_PCTS, alerts.storagePct].sort((a, b) => a - b) : [...ALERT_PCTS];
@@ -600,12 +605,13 @@ function MonitoringTab({ api, orgId }: { api: ApiClient; orgId: string }) {
         <section className="web-usage-card web-system-card" aria-labelledby="web-system-metrics">
           <h2 id="web-system-metrics">Metrics for Grafana, Datadog or Prometheus</h2>
           <p className="web-system-p">Point your monitoring at this address. It needs the token below.</p>
+          {/* Outside the loaded branch: a failed re-read after minting must not hide the only copy. */}
+          {minted && <OnceToken token={minted} onDone={() => setMinted(null)}>Send it as <code>Authorization: Bearer …</code></OnceToken>}
           {!m ? (
             load.status === "error" ? <Status load={load} /> : <p className="web-review-quiet">Loading…</p>
           ) : (
             <>
               <code className="web-system-code web-system-url">{m.metricsUrl}</code>
-              {minted && <OnceToken token={minted} onDone={() => setMinted(null)}>Send it as <code>Authorization: Bearer …</code></OnceToken>}
               <div className="web-system-actions">
                 <button type="button" className="web-btn primary-soft" disabled={busy} onClick={() => void mint()}>
                   {busy ? "Creating…" : "Create metrics token"}
@@ -668,7 +674,7 @@ function MonitoringTab({ api, orgId }: { api: ApiClient; orgId: string }) {
           ) : (
             <>
               <div className="web-system-actions">
-                <select aria-label="Storage alert at" value={alerts.storagePct} onChange={(e) => void saveAlerts(alerts.enabled, Number(e.target.value))}>
+                <select aria-label="Storage alert at" value={alerts.storagePct} disabled={savingAlerts} onChange={(e) => void saveAlerts(alerts.enabled, Number(e.target.value))}>
                   {alertPcts.map((v) => (
                     <option key={v} value={v}>
                       {v}%
@@ -679,6 +685,7 @@ function MonitoringTab({ api, orgId }: { api: ApiClient; orgId: string }) {
                   type="button"
                   className={`web-btn${alerts.enabled ? " primary-soft" : ""}`}
                   aria-pressed={alerts.enabled}
+                  disabled={savingAlerts}
                   onClick={() => void saveAlerts(!alerts.enabled, alerts.storagePct)}
                 >
                   {alerts.enabled ? "On" : "Off"}
