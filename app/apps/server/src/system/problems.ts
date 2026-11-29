@@ -83,30 +83,41 @@ function sink(rec: LogRecord): void {
 }
 
 /** Write what `noteProblem` counted. Safe to call any time; a failure keeps nothing (logged to stderr). */
+/** Add one group's occurrences to the stored problem and its per-day counts. */
+async function storeProblem(
+  db: Pick<typeof pool, "query">,
+  fp: string,
+  p: Pick<Pending, "level" | "area" | "message" | "count" | "first" | "last">,
+  detail: Record<string, unknown>,
+  days: Map<string, number>,
+): Promise<void> {
+  await db.query(
+    `INSERT INTO system_problems (fingerprint, level, area, message, count, first_seen, last_seen, detail)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+     ON CONFLICT (fingerprint) DO UPDATE SET
+       count = system_problems.count + EXCLUDED.count,
+       first_seen = LEAST(system_problems.first_seen, EXCLUDED.first_seen),
+       message = CASE WHEN EXCLUDED.last_seen >= system_problems.last_seen THEN EXCLUDED.message ELSE system_problems.message END,
+       detail = CASE WHEN EXCLUDED.last_seen >= system_problems.last_seen THEN EXCLUDED.detail ELSE system_problems.detail END,
+       last_seen = GREATEST(system_problems.last_seen, EXCLUDED.last_seen)`,
+    [fp, p.level, p.area.slice(0, 60), p.message.slice(0, 2000), p.count, p.first, p.last, JSON.stringify(redact(detail))],
+  );
+  for (const [day, n] of days) {
+    await db.query(
+      `INSERT INTO system_problem_days (fingerprint, day, count) VALUES ($1, $2, $3)
+       ON CONFLICT (fingerprint, day) DO UPDATE SET count = system_problem_days.count + EXCLUDED.count`,
+      [fp, day, n],
+    );
+  }
+}
+
 export async function flushProblems(): Promise<void> {
   if (pending.size === 0) return;
   const batch = [...pending.entries()];
   pending.clear();
   for (const [fp, p] of batch) {
     try {
-      await pool.query(
-        `INSERT INTO system_problems (fingerprint, level, area, message, count, first_seen, last_seen, detail)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         ON CONFLICT (fingerprint) DO UPDATE SET
-           count = system_problems.count + EXCLUDED.count,
-           first_seen = LEAST(system_problems.first_seen, EXCLUDED.first_seen),
-           message = CASE WHEN EXCLUDED.last_seen >= system_problems.last_seen THEN EXCLUDED.message ELSE system_problems.message END,
-           detail = CASE WHEN EXCLUDED.last_seen >= system_problems.last_seen THEN EXCLUDED.detail ELSE system_problems.detail END,
-           last_seen = GREATEST(system_problems.last_seen, EXCLUDED.last_seen)`,
-        [fp, p.level, p.area.slice(0, 60), p.message.slice(0, 2000), p.count, p.first, p.last, JSON.stringify(redact(p.detail))],
-      );
-      for (const [day, n] of p.days) {
-        await pool.query(
-          `INSERT INTO system_problem_days (fingerprint, day, count) VALUES ($1, $2, $3)
-           ON CONFLICT (fingerprint, day) DO UPDATE SET count = system_problem_days.count + EXCLUDED.count`,
-          [fp, day, n],
-        );
-      }
+      await storeProblem(pool, fp, p, p.detail, p.days);
     } catch (err) {
       process.stderr.write(
         `${JSON.stringify({ t: new Date().toISOString(), level: "error", area: "system-problems", msg: "could not save a problem", err: String((err as Error)?.message ?? err) })}\n`,
@@ -148,39 +159,49 @@ export async function heartbeat(): Promise<void> {
  * the same run.
  */
 export async function detectCrashedRuns(now: Date = new Date()): Promise<number> {
-  const { rows } = await pool.query<{
-    id: string;
-    started_at: Date;
-    last_seen_at: Date;
-    version: string;
-    hostname: string;
-  }>(
-    `UPDATE system_runs SET checked = true
-      WHERE checked = false AND stopped_at IS NULL AND id <> $1 AND last_seen_at < $2
-      RETURNING id, started_at, last_seen_at, version, hostname`,
-    [runId ?? "", new Date(now.getTime() - RUN_STALE_MS)],
-  );
-  for (const r of rows) {
-    // Was it near its memory ceiling? The last sample of that run tells.
-    const { rows: s } = await pool.query<{ rss_bytes: string; mem_limit_bytes: string; heap_used_bytes: string }>(
-      `SELECT rss_bytes, mem_limit_bytes, heap_used_bytes FROM system_samples WHERE run_id = $1 ORDER BY taken_at DESC LIMIT 1`,
-      [r.id],
+  // The claim and the crash problem commit together: a run is only marked
+  // checked once its crash is stored, so a failed write leaves it for the next
+  // look instead of losing the crash.
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const { rows } = await client.query<{
+      id: string;
+      started_at: Date;
+      last_seen_at: Date;
+      version: string;
+      hostname: string;
+    }>(
+      `UPDATE system_runs SET checked = true
+        WHERE checked = false AND stopped_at IS NULL AND id <> $1 AND last_seen_at < $2
+        RETURNING id, started_at, last_seen_at, version, hostname`,
+      [runId ?? "", new Date(now.getTime() - RUN_STALE_MS)],
     );
-    const sample = s[0];
-    const nearLimit = sample && Number(sample.mem_limit_bytes) > 0 && Number(sample.rss_bytes) / Number(sample.mem_limit_bytes) > 0.85;
-    const message = nearLimit
-      ? "Server restarted: probably ran out of memory"
-      : "Server restarted without a clean shutdown";
-    noteProblem(
-      "crash",
-      "crash",
-      message,
-      { run: { startedAt: r.started_at, lastSeenAt: r.last_seen_at, version: r.version, host: r.hostname } },
-      r.last_seen_at,
-    );
+    for (const r of rows) {
+      // Was it near its memory ceiling? The last sample of that run tells.
+      const { rows: s } = await client.query<{ rss_bytes: string; mem_limit_bytes: string }>(
+        `SELECT rss_bytes, mem_limit_bytes FROM system_samples WHERE run_id = $1 ORDER BY taken_at DESC LIMIT 1`,
+        [r.id],
+      );
+      const sample = s[0];
+      const nearLimit = sample && Number(sample.mem_limit_bytes) > 0 && Number(sample.rss_bytes) / Number(sample.mem_limit_bytes) > 0.85;
+      const message = nearLimit ? "Server restarted: probably ran out of memory" : "Server restarted without a clean shutdown";
+      await storeProblem(
+        client,
+        fingerprintOf("crash", "crash", message),
+        { level: "crash", area: "crash", message, count: 1, first: r.last_seen_at, last: r.last_seen_at },
+        { run: { startedAt: r.started_at, lastSeenAt: r.last_seen_at, version: r.version, host: r.hostname } },
+        new Map([[dayOf(r.last_seen_at), 1]]),
+      );
+    }
+    await client.query("COMMIT");
+    return rows.length;
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
   }
-  if (rows.length) await flushProblems();
-  return rows.length;
 }
 
 export async function stopRun(): Promise<void> {

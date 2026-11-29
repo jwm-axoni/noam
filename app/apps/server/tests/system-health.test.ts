@@ -195,6 +195,10 @@ describe("/metrics", () => {
     (config as any).metricsToken = "env-metrics-token-value";
     const env = await app.fetch(new Request("http://local/metrics", { headers: { authorization: "Bearer env-metrics-token-value" } }));
     expect(env.status).toBe(200);
+    // A short METRICS_TOKEN is guessable, so it is never accepted.
+    (config as any).metricsToken = "short";
+    const short = await app.fetch(new Request("http://local/metrics", { headers: { authorization: "Bearer short" } }));
+    expect(short.status).toBe(401);
     // A member cannot mint one.
     expect((await req(f.member, "POST", `/orgs/${f.org}/system/metrics-tokens`, {})).status).toBe(403);
   });

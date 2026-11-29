@@ -1,0 +1,128 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Noam system health</title>
+<style>
+*{box-sizing:border-box}html,body{margin:0}
+body{font:14px/1.45 -apple-system,"Inter","Segoe UI",system-ui,sans-serif;color:#1c1c1c;background:#fff;-webkit-font-smoothing:antialiased}
+.app{display:none;height:900px;width:1440px;overflow:hidden;position:relative}.app.show{display:flex}
+.side{width:248px;background:#f6f6f4;border-right:1px solid #e6e6e2;flex:none;padding:20px 10px}
+.back{color:#444;padding:4px 8px 18px;font-size:14px}
+.bh{padding:6px 8px 4px;font-size:11px;letter-spacing:.08em;color:#888;font-weight:600;margin-top:10px}
+.row{padding:6px 8px;border-radius:7px;color:#2a2a2a;font-size:14px}.row.on{background:#e4ebf3;color:#1f4f82;font-weight:600}
+.content{flex:1;padding:34px 44px;overflow:hidden;min-width:0}
+.hdr{display:flex;align-items:flex-start;gap:10px;margin-bottom:22px}.hdr h2{margin:0;font-size:24px}.sub{color:#777;margin-top:4px}
+.sp{flex:1}.btn{border:1px solid #dcdcd8;border-radius:7px;padding:6px 12px;font-size:13px;background:#fff;display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+.btn.soft{background:#e4ebf3;border-color:#c9d7e6;color:#1f4f82}
+.tabs{display:flex;gap:4px;border-bottom:1px solid #e6e6e2;margin:-6px 0 20px}.tabs span{padding:8px 12px;color:#666}.tabs .on{color:#1f4f82;font-weight:600;border-bottom:2px solid #1f4f82;margin-bottom:-1px}
+.grid{display:grid;gap:16px}.g4{grid-template-columns:repeat(4,1fr)}.g2{grid-template-columns:1.4fr 1fr}.g2e{grid-template-columns:1fr 1fr}
+.card{border:1px solid #e6e6e2;border-radius:10px;padding:16px 18px;background:#fff}
+.card h3{margin:0 0 12px;font-size:15px}.k{color:#777;font-size:13px}.v{font-size:26px;font-weight:700;margin:4px 0 2px}.s{font-size:12.5px;color:#666}
+.ok{color:#2e7d52}.warn{color:#9a6a00}.bad{color:#b3261e}
+.meter{height:7px;background:#eeeeea;border-radius:4px;margin-top:8px;overflow:hidden}.meter i{display:block;height:100%;background:#9bb6d4}.meter i.w{background:#e0b64a}
+.bars{display:flex;align-items:flex-end;gap:3px;height:120px;border-bottom:1px solid #e6e6e2}.bars i{flex:1;display:block;border-radius:2px 2px 0 0;background:#9bb6d4}
+.bars i.f{background:#c9d7e6}
+.axis{display:flex;justify-content:space-between;font-size:11.5px;color:#999;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}th{text-align:left;color:#888;font-weight:600;font-size:12.5px;padding:6px 10px;border-bottom:1px solid #e6e6e2}td{padding:9px 10px;border-bottom:1px solid #f0f0ec;vertical-align:top}
+td.n,th.n{text-align:right}
+.chip{display:inline-block;border-radius:10px;padding:1px 8px;font-size:12px;background:#f1f1ee;color:#555}
+.chip.ok{background:#e8f3ec;color:#2e7d52}.chip.warn{background:#fbf0d2;color:#8a5d00}.chip.bad{background:#fbe4e2;color:#a3221b}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#2e9a5e;margin-right:7px}.dot.w{background:#d9a62c}.dot.b{background:#c9372c}
+.banner{border-radius:10px;padding:12px 16px;margin-bottom:18px;display:flex;align-items:center;gap:10px;font-size:14px}
+.banner.ok{background:#eef6f1;border:1px solid #cfe6d8;color:#1f5e3c}.banner.warn{background:#fdf6e3;border:1px solid #ecd9a0;color:#6b4a00}
+.mono{font:12.5px/1.5 ui-monospace,Menlo,monospace;background:#f7f7f5;border:1px solid #ececE8;border-radius:8px;padding:10px 12px;color:#333;white-space:pre-wrap}
+.filters{display:flex;gap:8px;margin-bottom:14px}.filters .btn{color:#444}
+.who{font-weight:600}.muted{color:#888}
+.label{position:absolute;left:12px;bottom:12px;background:#1c1c1c;color:#fff;font-weight:600;font-size:13px;padding:7px 12px;border-radius:7px;z-index:9}
+.note{position:absolute;right:16px;bottom:14px;width:460px;background:#fff8dc;border:1px solid #e8d48a;border-radius:9px;padding:12px 14px;font-size:13px;line-height:1.5;color:#4a3d00;z-index:9}
+.drawer{position:absolute;top:0;right:0;bottom:0;width:470px;background:#fff;border-left:1px solid #dcdcd8;box-shadow:-12px 0 34px rgba(0,0,0,.10);padding:26px 26px;z-index:5}
+.drawer h3{margin:0 0 6px;font-size:18px}.kv{display:flex;justify-content:space-between;padding:5px 0;font-size:13.5px;color:#555;border-bottom:1px solid #f3f3ef}.kv b{color:#1c1c1c;font-weight:600}
+.check{display:flex;align-items:center;gap:12px;padding:13px 4px;border-bottom:1px solid #f0f0ec;font-size:14.5px}.check .r{margin-left:auto;color:#666;font-size:13.5px}
+</style></head><body>
+<div class="app" id="A1"></div><div class="app" id="A2"></div>
+<div class="app" id="B1"></div><div class="app" id="B2"></div><div class="app" id="B3"></div><div class="app" id="B4"></div>
+<div class="app" id="C1"></div><div class="app" id="C2"></div>
+<script>
+const rows=(extra,on)=>{const base=['General','Members','Groups & departments','Managed spaces','Service identities','Egress allowlist','Governance','Features','Usage'];
+return '<div class="side"><div class="back">‹ Back to notes</div><div class="bh">SETTINGS</div>'+base.map(r=>`<div class="row">${r}</div>`).join('')+extra.map(r=>`<div class="row${r===on?' on':''}">${r}</div>`).join('')+'<div class="row">Billing</div></div>';};
+const bars=(vals,fut)=>'<div class="bars">'+vals.map((v,i)=>`<i class="${fut&&i>=vals.length-fut?'f':''}" style="height:${v}%"></i>`).join('')+'</div>';
+const storage=[40,41,41,42,43,43,44,45,46,46,47,48,49,49,50,51,52,52,53,54,55,56,56,57,58,59,60,61,61,62];
+const cpu=[18,22,35,41,30,24,20,19,17,25,48,62,55,40,33,28,22,21,26,38,44,37,29,23,20,18,22,27,24,23];
+const lab=(id,t,n,w)=>{document.getElementById(id).insertAdjacentHTML('beforeend',`<div class="label">${t}</div><div class="note" style="width:${w||460}px">${n}</div>`)};
+const kpis=`<div class="grid g4" style="margin-bottom:16px">
+<div class="card"><div class="k">Status</div><div class="v ok">Healthy</div><div class="s">Version 0.1.72 · up 12 days</div></div>
+<div class="card"><div class="k">CPU</div><div class="v">23%</div><div class="s">of 4 cores · peak 62% Tue 10am</div><div class="meter"><i style="width:23%"></i></div></div>
+<div class="card"><div class="k">Memory</div><div class="v">1.1 GB</div><div class="s">of 2 GB · 55%</div><div class="meter"><i style="width:55%"></i></div></div>
+<div class="card"><div class="k">Storage</div><div class="v">31 GB</div><div class="s warn">of 50 GB · full in about 9 months</div><div class="meter"><i class="w" style="width:62%"></i></div></div></div>`;
+const growth=`<div class="card"><h3>Storage over 30 days</h3>${bars(storage)}<div class="axis"><span>Oct 30</span><span>Today</span></div>
+<table style="margin-top:12px"><tr><th>What</th><th class="n">Size</th><th class="n">Last 30 days</th></tr>
+<tr><td>Files and images</td><td class="n">24.6 GB</td><td class="n">+2.9 GB</td></tr><tr><td>Database (pages, history)</td><td class="n">5.8 GB</td><td class="n">+0.6 GB</td></tr><tr><td>Backups kept on this server</td><td class="n">0.6 GB</td><td class="n">+0.1 GB</td></tr></table></div>`;
+const jobs=`<div class="card"><h3>Background work</h3><table>
+<tr><td><span class="dot"></span>Live editing</td><td class="n">312 people connected</td></tr>
+<tr><td><span class="dot"></span>Search updates</td><td class="n">0 waiting</td></tr>
+<tr><td><span class="dot w"></span>Email</td><td class="n warn">14 failed today</td></tr>
+<tr><td><span class="dot"></span>Imports from sources</td><td class="n">ran 10 min ago</td></tr>
+<tr><td><span class="dot"></span>Last backup</td><td class="n">today 2:00 AM</td></tr>
+<tr><td><span class="dot"></span>Directory sync (SCIM)</td><td class="n">1 hour ago</td></tr></table></div>`;
+const errs=`<table><tr><th>Problem</th><th>Where</th><th class="n">Times</th><th class="n">Last seen</th><th></th></tr>
+<tr><td><span class="chip bad">Crash</span> Server restarted: ran out of memory</td><td>Server</td><td class="n">1</td><td class="n">Nov 27, 3:12 AM</td><td class="n"><span class="btn">Copy for support</span></td></tr>
+<tr><td><span class="chip warn">Error</span> Couldn't send email: mail server timed out</td><td>Email</td><td class="n">14</td><td class="n">11 min ago</td><td class="n"><span class="btn">Copy for support</span></td></tr>
+<tr><td><span class="chip warn">Error</span> Page too large to save (over 10 MB)</td><td>Sync</td><td class="n">3</td><td class="n">Today, 9:40 AM</td><td class="n"><span class="btn">Copy for support</span></td></tr>
+<tr><td><span class="chip">Warning</span> Sign-in provider answered slowly (over 3 s)</td><td>Sign-in</td><td class="n">22</td><td class="n">Yesterday</td><td class="n"><span class="btn">Copy for support</span></td></tr>
+<tr><td><span class="chip">Warning</span> Import from Google Drive skipped 2 files</td><td>Sources</td><td class="n">2</td><td class="n">Nov 26</td><td class="n"><span class="btn">Copy for support</span></td></tr></table>`;
+const audit=`<table><tr><th style="width:140px">When</th><th style="width:150px">Who</th><th>What changed</th><th style="width:150px">Area</th></tr>
+<tr><td>Today, 2:14 PM</td><td class="who">Dana Ortiz</td><td>Turned on Okta sign-in and turned off email + password</td><td><span class="chip">Sign-in</span></td></tr>
+<tr><td>Today, 11:02 AM</td><td class="who">Sam Lee</td><td>Made the space “Finance” private</td><td><span class="chip">Permissions</span></td></tr>
+<tr><td>Today, 9:30 AM</td><td class="who">Priya Nair</td><td>Created agent token “Support bot” (read only, Company space)</td><td><span class="chip">Tokens</span></td></tr>
+<tr><td>Yesterday</td><td class="who">Dana Ortiz</td><td>Changed Alex Kim from Member to Admin</td><td><span class="chip">Members</span></td></tr>
+<tr><td>Yesterday</td><td class="who">Sam Lee</td><td>Verified “Expense reimbursement” for 90 days</td><td><span class="chip">Verification</span></td></tr>
+<tr><td>Nov 27</td><td class="who">Directory sync</td><td>Removed 3 people who left the company</td><td><span class="chip">Members</span></td></tr>
+<tr><td>Nov 26</td><td class="who">Priya Nair</td><td>Added api.example.com to the egress allowlist</td><td><span class="chip">Egress</span></td></tr>
+<tr><td>Nov 26</td><td class="who">Dana Ortiz</td><td>Revoked public link on “Q3 roadmap”</td><td><span class="chip">Sharing</span></td></tr></table>`;
+const filt=`<div class="filters"><span class="btn">Last 30 days ▾</span><span class="btn">Anyone ▾</span><span class="btn">All areas ▾</span><span class="sp"></span><span class="btn">Download CSV</span></div>`;
+
+// A: two pages
+document.getElementById('A1').innerHTML=rows(['System health','Audit log'],'System health')+`<div class="content"><div class="hdr"><div><h2>System health</h2><div class="sub">How the server is doing. Admins only.</div></div><span class="sp"></span><span class="btn">Last 30 days ▾</span></div>${kpis}<div class="grid g2" style="margin-bottom:16px">${growth}${jobs}</div><div class="card"><h3>Recent problems</h3>${errs.replace(/<tr><td><span class="chip">Warning<\/span> Import[\s\S]*?<\/tr>/,'').replace(/<tr><td><span class="chip">Warning<\/span> Sign-in[\s\S]*?<\/tr>/,'')}</div></div>`;
+lab('A1','Option A · 1 of 2 · Two pages: System health (optA-1-system-health.png)','<b>A:</b> two new rows in Settings. Everything about the server on one scrolling page: four numbers, storage trend, background work, recent problems with a Copy for support button.');
+document.getElementById('A2').innerHTML=rows(['System health','Audit log'],'Audit log')+`<div class="content"><div class="hdr"><div><h2>Audit log</h2><div class="sub">Every admin change: who, what and when. Kept 1 year. Nobody can edit it.</div></div></div>${filt}<div class="card" style="padding:4px 8px">${audit}</div></div>`;
+lab('A2','Option A · 2 of 2 · Two pages: Audit log (optA-2-audit-log.png)','<b>A:</b> its own page. Settings, sign-in, permissions, tokens, members and verification changes. Page views and edits stay in Usage, not here.');
+
+// B: one System row with tabs
+const tabs=on=>'<div class="tabs">'+['Overview','Problems','Audit log','Connect monitoring'].map(t=>`<span class="${t===on?'on':''}">${t}</span>`).join('')+'</div>';
+const bhead=`<div class="hdr"><div><h2>System</h2><div class="sub">Server health, problems and admin changes. Admins only.</div></div></div>`;
+document.getElementById('B1').innerHTML=rows(['System'],'System')+`<div class="content">${bhead}${tabs('Overview')}<div class="banner warn"><span class="dot w"></span>Email is failing (14 today). Everything else is fine. <span class="sp"></span><u>See problems</u></div>${kpis}<div class="grid g2e"><div class="card"><h3>CPU over 30 days</h3>${bars(cpu)}<div class="axis"><span>Oct 30</span><span>Today</span></div></div>${growth.replace('Storage over 30 days','Storage over 30 days').replace(/<table[\s\S]*<\/table>/,'<div class="s" style="margin-top:10px">+3.6 GB in 30 days · files 24.6 GB · database 5.8 GB</div>')}</div></div>`;
+lab('B1','Option B · 1 of 4 · One “System” row, Overview tab (optB-1-overview.png)','<b>B:</b> one new row in Settings, four tabs. A yellow line at the top says in plain words if anything needs you. Trends for CPU and storage.');
+document.getElementById('B2').innerHTML=rows(['System'],'System')+`<div class="content">${bhead}${tabs('Problems')}<div class="filters"><span class="btn">Last 7 days ▾</span><span class="btn">All kinds ▾</span></div><div class="card" style="padding:4px 8px">${errs}</div></div>
+<div class="drawer"><h3>Couldn't send email</h3><div class="muted" style="margin-bottom:14px">14 times today · first 8:02 AM · last 11 min ago</div>
+<div class="kv"><span>Where</span><b>Email</b></div><div class="kv"><span>What it means</span><b>Invites and resets aren't arriving</b></div><div class="kv"><span>Likely fix</span><b>Check SMTP_URL host and port</b></div>
+<h4 style="margin:18px 0 8px;font-size:12px;color:#888;letter-spacing:.06em">FOR SUPPORT</h4><div class="mono">noam 0.1.72 · node 22.11 · linux x64
+2026-11-29T19:44:10Z error email.send
+  code=ETIMEDOUT host=smtp.example.com:587
+  attempts=3 request=req_8f21c
+(passwords, tokens and page text are never included)</div>
+<div style="margin-top:14px;display:flex;gap:8px"><span class="btn soft">Copy for support</span><span class="btn">Download last 24h log</span></div></div>`;
+lab('B2','Option B · 2 of 4 · Problems tab, one opened (optB-2-problems.png)','<b>B:</b> same problems grouped by kind, with counts. Click one for what it means, a likely fix, and a copy block with secrets removed.',420);
+document.getElementById('B3').innerHTML=rows(['System'],'System')+`<div class="content">${bhead}${tabs('Audit log')}${filt}<div class="card" style="padding:4px 8px">${audit}</div></div>`;
+lab('B3','Option B · 3 of 4 · Audit log tab (optB-3-audit-log.png)','<b>B:</b> the same audit log as A, as a tab. Admin changes only. Page activity lives in Usage.');
+document.getElementById('B4').innerHTML=rows(['System'],'System')+`<div class="content">${bhead}${tabs('Connect monitoring')}<div class="grid g2e">
+<div class="card"><h3>Metrics for Grafana, Datadog or Prometheus</h3><div class="s" style="margin-bottom:10px">Point your monitoring at this address. It needs the token below.</div><div class="mono">https://noam.example.com/metrics</div><div style="margin-top:12px;display:flex;gap:8px"><span class="btn soft">Create metrics token</span><span class="btn">Copy address</span></div><div class="s" style="margin-top:12px">Includes CPU, memory, storage, connected people, request speed and error counts. Never page text or names.</div></div>
+<div class="card"><h3>Server logs</h3><div class="s" style="margin-bottom:10px">The server writes one JSON line per event to its standard output, so Docker, Kubernetes or your log tool picks it up.</div><div class="mono">{"t":"2026-11-29T19:44:10Z","level":"error",
+ "area":"email","msg":"send failed",
+ "code":"ETIMEDOUT","request":"req_8f21c"}</div><div class="s" style="margin-top:12px">Set LOG_LEVEL to debug, info, warn or error.</div></div>
+<div class="card"><h3>Alerts</h3><div class="s">Email admins when the server is unhealthy or storage passes</div><div style="margin-top:10px;display:flex;gap:8px"><span class="btn">80% ▾</span><span class="btn soft">On</span></div></div>
+<div class="card"><h3>For agents</h3><div class="s">Agents with an admin token can read the same health, problems and audit log over MCP. Read only.</div></div></div></div>`;
+lab('B4','Option B · 4 of 4 · Connect monitoring tab (optB-4-connect-monitoring.png)','<b>B:</b> where IT hooks Noam into the tools they already run. A and C get this card too, at the bottom of their health page.');
+
+// C: lean checklist
+document.getElementById('C1').innerHTML=rows(['Status','Audit log'],'Status')+`<div class="content"><div class="hdr"><div><h2>Status</h2><div class="sub">A quick check that everything works. For charts, connect your monitoring tool.</div></div><span class="sp"></span><span class="btn">Copy report for support</span></div>
+<div class="banner warn"><span class="dot w"></span>2 things need attention: email is failing, storage is filling up</div><div class="card" style="padding:4px 16px">
+<div class="check"><span class="dot"></span>Server<span class="r">0.1.72 · up 12 days</span></div>
+<div class="check"><span class="dot"></span>Database<span class="r">answering in 4 ms · 5.8 GB</span></div>
+<div class="check"><span class="dot w"></span>Storage<span class="r warn">31 of 50 GB · +3.6 GB this month · full in about 9 months</span></div>
+<div class="check"><span class="dot"></span>Memory and CPU<span class="r">1.1 of 2 GB · 23% CPU</span></div>
+<div class="check"><span class="dot b"></span>Email<span class="r bad">failing: mail server timed out (14 today)</span></div>
+<div class="check"><span class="dot"></span>Live editing<span class="r">312 people connected</span></div>
+<div class="check"><span class="dot"></span>Last backup<span class="r">today 2:00 AM</span></div>
+<div class="check" style="border:0"><span class="dot"></span>Crashes<span class="r">1 in 30 days · Nov 27, out of memory</span></div></div>
+<div class="card" style="margin-top:16px;display:flex;align-items:center;gap:12px"><div><b>Connect monitoring</b><div class="s">Metrics address and JSON logs for Grafana, Datadog or Prometheus</div></div><span class="sp"></span><span class="btn">Set up</span></div></div>`;
+lab('C1','Option C · 1 of 2 · Lean status checklist (optC-1-status.png)','<b>C:</b> least to build and read. One line per part, green or not. No charts in Noam: trends live in IT’s own tool. Audit log page is the same as A.');
+document.getElementById('C2').innerHTML=rows(['Status','Audit log'],'Audit log')+`<div class="content"><div class="hdr"><div><h2>Audit log</h2><div class="sub">Every admin change: who, what and when. Kept 1 year. Nobody can edit it.</div></div></div>${filt}<div class="card" style="padding:4px 8px">${audit}</div></div>`;
+lab('C2','Option C · 2 of 2 · Audit log (optC-2-audit-log.png)','<b>C:</b> same audit log as A.');
+</script></body></html>

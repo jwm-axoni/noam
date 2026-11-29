@@ -19,7 +19,7 @@ import {
   q,
   type AuditArea,
 } from "../../system/audit.js";
-import { listMetricsTokens, mintMetricsToken, revokeMetricsToken } from "../../system/metrics.js";
+import { listMetricsTokens, mintMetricsToken, revokeMetricsToken, METRICS_TOKEN_MIN } from "../../system/metrics.js";
 import { readAlertSettings, writeAlertSettings } from "../../system/alerts.js";
 
 /**
@@ -169,7 +169,7 @@ export function createSystemRoutes(deps: SystemRouteDeps = {}): Hono {
     if (g instanceof Response) return g;
     return c.json({
       metricsUrl: `${config.betterAuthUrl.replace(/\/+$/, "")}/metrics`,
-      envTokenSet: Boolean(config.metricsToken),
+      envTokenSet: (config.metricsToken?.length ?? 0) >= METRICS_TOKEN_MIN,
       tokens: await listMetricsTokens(),
       logFormat: config.logFormat,
       logLevel: config.logLevel,

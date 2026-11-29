@@ -5,7 +5,7 @@ import { config } from "../../config.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { getSession } from "../session.js";
 import { auditByUser, q } from "../../system/audit.js";
-import { resourceLabel } from "../../system/describe.js";
+import { inPersonalSpace, resourceLabel } from "../../system/describe.js";
 import { readAllowlist } from "../../egress/policy.js";
 import {
   ServiceIdentityError,
@@ -185,7 +185,7 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
       area: "egress",
       action: "managed_space.remove",
       summary: `Stopped managing ${await resourceLabel("folder", c.req.param("folderId"))}`,
-      target: { type: "folder", id: c.req.param("folderId") },
+      target: (await inPersonalSpace("folder", c.req.param("folderId")).catch(() => true)) ? null : { type: "folder", id: c.req.param("folderId") },
     });
     return c.json({ unmanaged: c.req.param("folderId") });
   });

@@ -896,6 +896,16 @@ portalled tip placed by the pure `railTipPosition`). Every group below the top r
 then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
 agent tool: it is a per-device display choice. Every decision is in the pure `sidebarRail.ts`. Browser proof:
 `scripts/web-e2e-sidebar-rail.mjs` (demo seed).
+**Settings › System** (picked option B "one System row with tabs", mockups + parity list in
+`docs/design/system-health/`, `SystemPage.tsx`, `/v/:vault/settings/system?tab=overview|problems|audit|monitoring`):
+the row after Features. Overview (a yellow line naming what needs a look, status Healthy unless the server says
+trouble, CPU / Memory / Storage / Uptime tiles, CPU and storage over 30 days), Problems (period and kind, a drawer
+with what it means, what to do, Copy for support and Download the last 24 h log), Audit log (period, who, area,
+Download CSV, Load more) and Connect monitoring (the `/metrics` address, metrics tokens shown once, server logs,
+storage and crash email alerts, the agent tools). An admin whose server view is off (`serverWide: false`) gets the
+Audit log alone and the reason in plain words; a member never reaches the page. Every decision is in the pure
+`systemModel.ts`. Browser proof: `scripts/web-e2e-system.mjs` (demo seed, whose showcase adds 29 days of samples,
+five problems and ten admin changes, `server/scripts/demo/systemShowcase.ts`).
 **Page and usage analytics** (picked option B for the page + option A for the admin view, mockups + parity
 list in `docs/design/analytics/`): the note top bar gains two thumbs (`PageActivity.tsx HelpfulThumbs`, the
 `NoteTopBar` `feedback` slot; the same thumb again takes the vote back, a "no" opens an optional "What was
@@ -2220,7 +2230,8 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `system_runs` row and a 60 s heartbeat; a run that went quiet with no clean stop is claimed once
   (`detectCrashedRuns`, `checked`) and becomes a `crash` problem, "probably ran out of memory" when its
   last sample was past 85 % of its memory limit; `uncaughtException`/`unhandledRejection` record a crash and
-  exit. `stats.ts` samples CPU (cgroup-aware), memory (cgroup limit, else total), heap, event-loop delay and
+  exit. A crashed run is claimed and its problem stored in ONE transaction; CPU cores keep a fractional quota; a
+  `METRICS_TOKEN` under 16 characters is ignored. `stats.ts` samples CPU (cgroup-aware), memory (cgroup limit, else total), heap, event-loop delay and
   storage (`pg_database_size`, blobs, CRDT history) every `SYSTEM_SAMPLE_MINUTES` into `system_samples`;
   `forecast` is the pure growth / "fills in N days" rule, which needs `STORAGE_LIMIT_GB` (the app cannot see
   the database disk). `overview.ts` turns it into status healthy | attention | trouble with plain-word

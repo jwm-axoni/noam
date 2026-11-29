@@ -23,6 +23,7 @@ import { useNoteVerification, VerificationByline, VerificationDialog } from "./V
 import { PageInfoPanel } from "./PageInfoPanel";
 import { ActivityPanel, ACTIVITY_ICON, HelpfulThumbs, usePublishedView } from "./PageActivity";
 import { UsagePage } from "./UsagePage";
+import { SystemPage } from "./SystemPage";
 import { PropertiesSidePanel } from "./PropertiesSidePanel";
 import { typeRelationKeys } from "./relationsModel";
 import { CommentsPanel, useNoteComments } from "./CommentsPanel";
@@ -318,6 +319,15 @@ export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: 
 
 const NO_PARTICIPANTS: Participant[] = [];
 
+/** Settings › System: a server rack, drawn like the other outline icons. */
+const SYSTEM_ICON = (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="3" y="4" width="18" height="7" rx="2" />
+    <rect x="3" y="13" width="18" height="7" rx="2" />
+    <path d="M7 7.5h.01M7 16.5h.01" />
+  </svg>
+);
+
 /** The Vault settings rows' icons, as the picked mockup draws them. */
 const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
   me: ICON.person,
@@ -332,6 +342,7 @@ const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
   egress: ICON.check,
   governance: ICON.shield,
   features: ICON.sliders,
+  system: SYSTEM_ICON,
   billing: ICON.card,
 };
 
@@ -2236,6 +2247,14 @@ function WebWorkspace({
                       const v = (vaults ?? []).find((x) => x.id === vaultId) ?? vault;
                       navigate(noteHref(vaultKey(v), docId));
                     }}
+                  />
+                ) : settingsTab === "system" ? (
+                  <SystemPage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    initialSearch={webHost.readLocation().search}
+                    onTabChange={(tab) => navigate(`${settingsHref(vaultKey(vault), "system")}?tab=${tab}`, true)}
                   />
                 ) : settingsTab === "service" ? (
                   <ServicePage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)} />
