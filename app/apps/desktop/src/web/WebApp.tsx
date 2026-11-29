@@ -21,6 +21,8 @@ import { selectionAskOffered } from "./selectionAskModel";
 import { isAskShortcut, pageAskVisible } from "./pageAskModel";
 import { useNoteVerification, VerificationByline, VerificationDialog } from "./Verification";
 import { PageInfoPanel } from "./PageInfoPanel";
+import { ActivityPanel, ACTIVITY_ICON, HelpfulThumbs, usePublishedView } from "./PageActivity";
+import { UsagePage } from "./UsagePage";
 import { PropertiesSidePanel } from "./PropertiesSidePanel";
 import { typeRelationKeys } from "./relationsModel";
 import { CommentsPanel, useNoteComments } from "./CommentsPanel";
@@ -325,6 +327,7 @@ const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
   members: ICON.users,
   groups: ICON.grid,
   managed: ICON.folderLock,
+  usage: ACTIVITY_ICON,
   service: ICON.agent,
   egress: ICON.check,
   governance: ICON.shield,
@@ -1189,6 +1192,7 @@ function WebWorkspace({
     (knowledgeBases === null || (!!openVaultId && inKnowledgeBasePath(knowledgeBases, openVaultId, note.path)));
   const onPublishedSide = !!kbNote?.published && (kbNote.access === "published" || kbSide === "published");
   const noteReads = useNoteReads(api, !isPage && note && !onPublishedSide && !kbHoldEditor ? note.docId : null);
+  usePublishedView(api, !isPage && note && onPublishedSide ? note.docId : null);
   const showPageAsk = pageAskVisible({ hasNote: !!note, isPage, drawer });
   const [askCardOpen, setAskCardOpen] = useState(false);
   // The Personalize window (Your helper, option A), opened from the card's mascot.
@@ -2127,6 +2131,7 @@ function WebWorkspace({
                 ? { on: isStarred(sidebarPrefs, note.docId), busy: starBusy, onToggle: () => void toggleStar(note.docId) }
                 : null
             }
+            feedback={!isPage && note ? <HelpfulThumbs key={note.docId} api={api} docId={note.docId} /> : null}
             share={
               !isPage && note ? (
                 <ShareButton
@@ -2221,6 +2226,16 @@ function WebWorkspace({
                     vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)}
                     onOpenLog={() => navigate(`${settingsHref(vaultKey(vault), "egress")}?tab=log`)}
                     onOpenAllowlist={() => navigate(settingsHref(vaultKey(vault), "egress"))}
+                  />
+                ) : settingsTab === "usage" ? (
+                  <UsagePage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    onOpenNote={(vaultId, docId) => {
+                      const v = (vaults ?? []).find((x) => x.id === vaultId) ?? vault;
+                      navigate(noteHref(vaultKey(v), docId));
+                    }}
                   />
                 ) : settingsTab === "service" ? (
                   <ServicePage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)} />
@@ -2558,6 +2573,7 @@ function WebWorkspace({
                   />
                 ) : null
               }
+              activity={drawer === "activity" && note ? <ActivityPanel key={note.docId} api={api} docId={note.docId} /> : null}
               info={
                 drawer === "info" && note ? (
                   <PageInfoPanel api={api} vaultId={vault.id} docId={note.docId} onOpenNote={openNote} />

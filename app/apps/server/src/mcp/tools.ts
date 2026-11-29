@@ -57,6 +57,7 @@ import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
 import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
 import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
 import { filePageTool, listInboxTool } from "../inbox/mcp.js";
+import { getPageActivityTool, getUsageReportTool, ratePageTool } from "../analytics/mcp.js";
 import { listMyConnectionsTool } from "../connections/mcp.js";
 
 /**
@@ -1128,6 +1129,49 @@ export const TOOLS: McpTool[] = [
       additionalProperties: false,
     },
     handler: (ctx, a) => filePageTool(ctx, reqStr(a, "docId"), a.type),
+  },
+  // ── page and usage analytics (src/analytics/) ── views, helpful votes, the workspace report.
+  {
+    name: "get_page_activity",
+    description:
+      "How a page is used: views and the number of people who opened it in the last `days` (7, 30 or 90; default 30), views per day, how many said it was helpful (yes/no), agent reads, and the latest edits and comments. `viewers` (who opened it) and `feedback` (what people said was missing) are filled only when the token's person owns the page or is a workspace owner/admin, else null. Returns no page text.",
+    inputSchema: {
+      type: "object",
+      properties: { docId: S("Note docId"), days: { type: "number", enum: [7, 30, 90], description: "Window in days (default 30)" } },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => getPageActivityTool(ctx, reqStr(a, "docId"), a.days),
+  },
+  {
+    name: "get_usage_report",
+    description:
+      "The workspace's usage report, as owners and admins see it in Settings > Usage: active people (of all members), page views (and the window before), pages edited and by how many people, agent reads, active people per day, views and helpful votes per space, the most viewed pages, and pages that need attention (several people said not helpful, or nobody opened them in 90 days). Counts only, no person is named. For an owner/admin's own token, or an agent token they made for the whole workspace.",
+    inputSchema: {
+      type: "object",
+      properties: { days: { type: "number", enum: [7, 30, 90], description: "Window in days (default 30)" } },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => getUsageReportTool(ctx, a.days),
+  },
+  {
+    name: "rate_page",
+    description:
+      "Say whether a page was helpful, as the token's person: `helpful` true or false (one vote per person, a new one replaces it), or null to take the vote back. With false you may add `note`, a short line (up to 500 characters) on what was missing, which the page's owner sees on its Activity tab. Needs read access to the page.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        helpful: { type: ["boolean", "null"], description: "true = helpful, false = not helpful, null = remove the vote" },
+        note: S("Optional, with helpful: false: what was missing"),
+      },
+      required: ["docId", "helpful"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => ratePageTool(ctx, reqStr(a, "docId"), a.helpful, a.note),
   },
   // ── Your settings › Connections (src/connections/) ── the AI tools connected as the person.
   {
