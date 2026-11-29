@@ -220,6 +220,7 @@ describe("decideLanding", () => {
       "Groups & departments",
       "Managed spaces",
       "Service identities",
+      "Connections",
       "Egress allowlist",
       "Governance",
       "Features",

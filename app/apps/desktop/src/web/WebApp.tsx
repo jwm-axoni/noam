@@ -117,6 +117,7 @@ import { KnowledgeBaseSettingsPage } from "./KnowledgeBaseSettingsPage";
 import { spaceSettingsTarget } from "./kbSettingsModel";
 import type { KnowledgeBaseListItem } from "../lib/knowledgeBaseTypes";
 import { HelperPrefsProvider } from "./HelperPrefs";
+import { AdminConnectionsPage } from "./AdminConnectionsPage";
 import { MyConnectionsPage } from "./MyConnectionsPage";
 import { HelperSettingsPage, HelperWindow } from "./HelperEditor";
 import { GeneralPage } from "./GeneralPage";
@@ -326,6 +327,7 @@ const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
   groups: ICON.grid,
   managed: ICON.folderLock,
   service: ICON.agent,
+  connections: ICON.plug,
   egress: ICON.check,
   governance: ICON.shield,
   features: ICON.sliders,
@@ -2168,7 +2170,7 @@ function WebWorkspace({
             ) : showSpaceSettings ? (
               <KnowledgeBaseSettingsPage api={api} folderId={spaceSettingsFolder} onOpenNote={openNote} />
             ) : showSettings && settingsTab === "my-connections" ? (
-              <MyConnectionsPage key={vault.organizationId} api={api} orgId={vault.organizationId} />
+              <MyConnectionsPage key={vault.organizationId} api={api} orgId={vault.organizationId} workspaceName={vault.name} />
             ) : showSettings && settingsTab === "helper" ? (
               <HelperSettingsPage notes={shownNotes} />
             ) : showSettings && settingsTab === "me" ? (
@@ -2224,6 +2226,14 @@ function WebWorkspace({
                   />
                 ) : settingsTab === "service" ? (
                   <ServicePage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)} />
+                ) : settingsTab === "connections" ? (
+                  <AdminConnectionsPage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    workspaceName={vault.name}
+                    onOpenPage={(page) => navigate(settingsHref(vaultKey(vault), page))}
+                  />
                 ) : settingsTab === "egress" ? (
                   <EgressPage
                     key={`${vault.organizationId}:${webHost.readLocation().search}`}

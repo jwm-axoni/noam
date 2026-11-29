@@ -2,6 +2,7 @@ import type pg from "pg";
 import { config } from "../config.js";
 import { pool as defaultPool } from "../db/pool.js";
 import { listMcpTokens } from "../mcp/tokens.js";
+import { personalToolsBlocked } from "./ai-settings.js";
 
 /**
  * "Your settings › Connections": the AI tools a person has connected to ONE
@@ -53,6 +54,8 @@ export type MyConnection = SignInConnection | TokenConnection;
 export interface MyConnections {
   /** The address an MCP client is pointed at. */
   mcpUrl: string;
+  /** False when the workspace allows only the company's AI (`connections/ai-settings.ts`). */
+  ownToolsAllowed: boolean;
   connections: MyConnection[];
 }
 
@@ -111,7 +114,8 @@ export async function listMyConnections(userId: string, orgId: string, db: Query
       lastClient: t.lastClient,
       expiresAt: t.expiresAt,
     }));
-  return { mcpUrl: mcpServerUrl(), connections: [...signins, ...tokens] };
+  const ownToolsAllowed = !(await personalToolsBlocked(orgId, db));
+  return { mcpUrl: mcpServerUrl(), ownToolsAllowed, connections: [...signins, ...tokens] };
 }
 
 /**

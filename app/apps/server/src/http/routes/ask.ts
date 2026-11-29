@@ -31,13 +31,19 @@ import { getSession } from "../session.js";
 
 export interface AskRouteDeps {
   docWriter: DocWriter;
-  /** null = Ask is off on this server. */
-  provider: AskProvider | null;
+  /**
+   * null = Ask is off on this server. A function picks the provider per
+   * workspace (the server's key, else the workspace's stored one,
+   * `connections/ai-settings.ts askProviderForOrg`).
+   */
+  provider: AskProvider | null | ((orgId: string) => Promise<AskProvider | null>);
   limits?: Partial<AskLimits>;
 }
 
 export function createAskRoutes(deps: AskRouteDeps): Hono {
   const routes = new Hono();
+  const providerFor = async (orgId: string): Promise<AskProvider | null> =>
+    typeof deps.provider === "function" ? deps.provider(orgId) : deps.provider;
 
   async function memberGate(c: Context): Promise<{ userId: string; orgId: string } | Response> {
     const session = await getSession(c);
@@ -50,24 +56,26 @@ export function createAskRoutes(deps: AskRouteDeps): Hono {
   routes.get("/orgs/:orgId/ask/status", async (c) => {
     const gate = await memberGate(c);
     if (gate instanceof Response) return gate;
-    if (!deps.provider) return c.json({ configured: false, model: null, allowed: false });
+    const provider = await providerFor(gate.orgId);
+    if (!provider) return c.json({ configured: false, model: null, allowed: false });
     return c.json({
       configured: true,
-      model: deps.provider.model,
+      model: provider.model,
       // False when this org's egress allowlist names models but not this one.
-      allowed: await orgAllowsModel(gate.orgId, deps.provider.model),
+      allowed: await orgAllowsModel(gate.orgId, provider.model),
     });
   });
 
   routes.post("/orgs/:orgId/ask", async (c) => {
     const gate = await memberGate(c);
     if (gate instanceof Response) return gate;
-    if (!deps.provider) return c.json({ error: "ask_not_configured" }, 503);
+    const provider = await providerFor(gate.orgId);
+    if (!provider) return c.json({ error: "ask_not_configured" }, 503);
     const limits = { ...defaultAskLimits(), ...deps.limits };
     try {
       const input = parseAskInput(await c.req.json().catch(() => undefined), limits);
       const result = await runAsk(
-        { provider: deps.provider, docWriter: deps.docWriter, limits },
+        { provider, docWriter: deps.docWriter, limits },
         { userId: gate.userId, orgId: gate.orgId },
         input,
       );

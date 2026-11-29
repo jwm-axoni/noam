@@ -53,6 +53,7 @@ export type SettingsTab =
   | "groups"
   | "managed"
   | "service"
+  | "connections"
   | "egress"
   | "governance"
   | "features"
@@ -64,6 +65,7 @@ const SETTINGS_TABS: readonly SettingsTab[] = [
   "groups",
   "managed",
   "service",
+  "connections",
   "egress",
   "governance",
   "features",
@@ -84,6 +86,7 @@ export const VAULT_SETTINGS_ROWS: readonly { tab: Exclude<SettingsTab, "me" | "h
   { tab: "groups", label: "Groups & departments" },
   { tab: "managed", label: "Managed spaces" },
   { tab: "service", label: "Service identities" },
+  { tab: "connections", label: "Connections" },
   { tab: "egress", label: "Egress allowlist" },
   { tab: "governance", label: "Governance" },
   { tab: "features", label: "Features" },

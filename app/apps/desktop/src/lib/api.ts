@@ -1,5 +1,5 @@
 import type { AskHistoryTurn, AskReply, AskStatus, HelperPrefsResponse, HelperPrefsWire, NoteReadState } from "./askTypes";
-import type { MyConnections } from "./connectionsTypes";
+import type { ConnectionsOverview, MyConnections, PersonalTools } from "./connectionsTypes";
 import type {
   FactorySummary,
   FilterOptions,
@@ -1707,7 +1707,7 @@ export class ApiClient {
   /** Your settings › Connections: the AI tools acting as the caller in this workspace. */
   async myConnections(organizationId: string): Promise<MyConnections> {
     const { data } = await this.request<MyConnections>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/connections/me`);
-    return { mcpUrl: data?.mcpUrl ?? "", connections: Array.isArray(data?.connections) ? data.connections : [] };
+    return { mcpUrl: data?.mcpUrl ?? "", ownToolsAllowed: data?.ownToolsAllowed !== false, connections: Array.isArray(data?.connections) ? data.connections : [] };
   }
 
   /** Sign a tool out (`signin`) or revoke a personal token (`token`); answers the new list. */
@@ -1716,7 +1716,35 @@ export class ApiClient {
       "DELETE",
       `/api/orgs/${encodeURIComponent(organizationId)}/connections/me/${kind}/${encodeURIComponent(id)}`,
     );
-    return { mcpUrl: data?.mcpUrl ?? "", connections: Array.isArray(data?.connections) ? data.connections : [] };
+    return { mcpUrl: data?.mcpUrl ?? "", ownToolsAllowed: data?.ownToolsAllowed !== false, connections: Array.isArray(data?.connections) ? data.connections : [] };
+  }
+
+  /** The admin Connections page in one read (owner/admin). */
+  async connectionsOverview(organizationId: string): Promise<ConnectionsOverview> {
+    const { data } = await this.request<ConnectionsOverview>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/connections`);
+    return data as ConnectionsOverview;
+  }
+
+  /** Set whose AI people can use; "company_only" signs people's own tools out. */
+  async setPersonalTools(
+    organizationId: string,
+    personalTools: PersonalTools,
+  ): Promise<{ signedOut: { tools: number; people: number }; overview: ConnectionsOverview }> {
+    const { data } = await this.request<{ signedOut: { tools: number; people: number }; overview: ConnectionsOverview }>(
+      "PUT",
+      `/api/orgs/${encodeURIComponent(organizationId)}/connections/ai`,
+      { body: { personalTools } },
+    );
+    return data as { signedOut: { tools: number; people: number }; overview: ConnectionsOverview };
+  }
+
+  /** Store the workspace's Anthropic key for the Ask (null removes it). Never answers the key. */
+  async setAskKey(organizationId: string, key: string | null): Promise<ConnectionsOverview> {
+    const path = `/api/orgs/${encodeURIComponent(organizationId)}/connections/ai/key`;
+    const { data } = key === null
+      ? await this.request<{ overview: ConnectionsOverview }>("DELETE", path)
+      : await this.request<{ overview: ConnectionsOverview }>("PUT", path, { body: { key } });
+    return (data as { overview: ConnectionsOverview }).overview;
   }
 
   /** The caller's own "Your helper" prefs (the defaults when they never saved any). */

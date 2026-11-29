@@ -7,6 +7,7 @@ import type { DocWriter } from "../../mcp/doc-writer.js";
 import { auditRefusedCall, handleMcpMessage, type JsonRpcRequest } from "../../mcp/protocol.js";
 import type { McpContext } from "../../mcp/service.js";
 import { resolveOAuthMcpAuth } from "../../mcp/oauth.js";
+import { personalToolsBlocked } from "../../connections/ai-settings.js";
 import {
   McpTokenError,
   bumpMcpTokenUsage,
@@ -232,6 +233,24 @@ export function createMcpRoutes(deps: McpDeps): Hono {
           error: { code: -32001, message: "Unauthorized: authentication required" },
         },
         401,
+      );
+    }
+
+    // "Only the company's AI" (Connections, migration 055): a person's own tool
+    // (an OAuth sign-in or a personal token, both `kind: "user"`) is refused.
+    // Company agents (agent and service tokens) are not personal tools.
+    if (auth.kind === "user" && (await personalToolsBlocked(auth.organizationId))) {
+      return c.json(
+        {
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: -32003,
+            message: "This workspace allows only the company's AI. Ask a workspace admin to allow your own tools.",
+            data: { code: "personal_tools_off" },
+          },
+        },
+        403,
       );
     }
 
