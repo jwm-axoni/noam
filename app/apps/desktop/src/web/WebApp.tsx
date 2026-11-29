@@ -2402,6 +2402,7 @@ function WebWorkspace({
                   }
                   return null;
                 }}
+                onTitleRefused={(m) => toast(m, "error")}
                 onChangeIcon={(at, face) =>
                   setIconPick({
                     docId: note.docId,

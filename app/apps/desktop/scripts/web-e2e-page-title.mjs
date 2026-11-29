@@ -16,9 +16,11 @@
 //      file is renamed in place (same doc id, same folder), and the heading,
 //      the top bar's trail and the URL follow;
 //    - Esc puts the name back; an empty name, a slash and a taken name are
-//      refused in plain words with nothing renamed;
+//      refused in plain words (the app's toast) with nothing renamed;
+//    - while a rename is out the heading takes no typing (a held PATCH);
 //    - an ordinary page outside the knowledge base renames the same way;
-//    - a page the person can only read (the Published side) has a plain heading;
+//    - a published knowledge base page opens on its Published side, whose
+//      heading is plain (read-only);
 //    - 390 px.
 // Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
 // Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-page-title).
@@ -138,10 +140,16 @@ const one = async (sql, params) => (await db.query(sql, params)).rows[0];
 const noteRow = (id) => one("SELECT rel_path, folder_id FROM notes WHERE id = $1", [id]);
 const titleBox = (page) => page.locator(".web-note-head").getByRole("textbox", { name: "Page title" });
 const heading = (page) => page.locator(".web-note-head .web-note-title");
-const alertText = async (page) => {
-  const a = page.locator(".web-note-head [role='alert']");
-  return (await a.count()) ? (await a.innerText()).trim() : null;
+// A refusal is said in the app's ordinary toast (the heading gains no new look).
+const toastWith = async (page, text) => {
+  try {
+    await page.locator(".toast-text", { hasText: text }).first().waitFor({ timeout: 8000 });
+    return true;
+  } catch {
+    return false;
+  }
 };
+const noTitleAlert = async (page) => (await page.locator(".web-note-head [role='alert']").count()) === 0;
 const docIdFromUrl = (page) => decodeURIComponent(new URL(page.url()).pathname.split("/n/")[1] ?? "");
 const selectedText = (page) => page.evaluate(() => window.getSelection()?.toString() ?? "");
 
@@ -188,6 +196,7 @@ try {
   check("New page makes an Untitled draft in the knowledge base", !!made && made.rel_path.startsWith(`${kb.path}/Untitled`), made?.rel_path);
   await page.screenshot({ path: join(SHOTS, "title-1-new-untitled-1280.png") });
   check("its title is an editable Page title box", (await titleBox(page).count()) === 1);
+  check("…inside the page's one level-1 heading", (await page.locator(".web-note-head").getByRole("heading", { level: 1 }).count()) === 1);
   await titleBox(page).click();
   check("a click on Untitled selects the whole name", (await selectedText(page)) === (await titleBox(page).innerText()).trim(), await selectedText(page));
   await page.keyboard.type("Expense policy");
@@ -217,33 +226,59 @@ try {
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.type("Travel/abroad");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
-  const slash = await alertText(page);
-  check("a slash is refused in plain words", !!slash && /\//.test(slash), slash);
+  check("a slash is refused in plain words, in a toast", await toastWith(page, "A name can't contain /"));
+  check("…the heading itself gains no error line", await noTitleAlert(page));
   check("…and the box keeps what was typed", (await titleBox(page).innerText()).trim() === "Travel/abroad");
+  check("…with nothing renamed", (await noteRow(id)).rel_path === `${kb.path}/Expense policy.md`);
   await page.screenshot({ path: join(SHOTS, "title-4-refused-1280.png") });
   await page.keyboard.press("Escape");
   await page.waitForTimeout(300);
-  check("…Esc clears the refusal", (await alertText(page)) === null);
+  check("…Esc puts the name back", (await heading(page).innerText()).trim() === "Expense policy");
+
+  // A slow rename: the heading takes no typing until it is saved, so nothing typed meanwhile is lost.
+  let release;
+  const held = new Promise((r) => (release = r));
+  await page.route(/\/api\/notes\/[^/]+$/, async (route) => {
+    if (route.request().method() === "PATCH") await held;
+    await route.fallback();
+  });
+  await titleBox(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Expense rules");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  check("while a rename is out the heading takes no typing", (await page.locator(".web-note-head .web-note-title-text").getAttribute("contenteditable")) === "false");
+  check("…and says it is busy", (await page.locator(".web-note-head .web-note-title-text").getAttribute("aria-busy")) === "true");
+  release();
+  const slow = await waitPath(id, (p) => p === `${kb.path}/Expense rules.md`);
+  await page.unroute(/\/api\/notes\/[^/]+$/);
+  check("…then the rename lands", slow.rel_path === `${kb.path}/Expense rules.md`, slow.rel_path);
+  await page.waitForFunction(() => document.querySelector(".web-note-head .web-note-title-text")?.getAttribute("contenteditable") === "plaintext-only", null, { timeout: 10000 });
+  check("…and the heading is editable again", true);
+  await page.waitForFunction(() => document.querySelector(".web-note-head .web-note-title")?.textContent === "Expense rules", null, { timeout: 10000 });
+  // Back to the name the rest of the run uses.
+  await titleBox(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Expense policy");
+  await page.keyboard.press("Enter");
+  check("…and renames back", (await waitPath(id, (p) => p === `${kb.path}/Expense policy.md`)).rel_path === `${kb.path}/Expense policy.md`);
 
   // A second new page, named like the first: the folder already has one.
   const id2 = await newKbPage(page);
   await titleBox(page).click();
   await page.keyboard.type("Expense policy");
   await page.keyboard.press("Enter");
-  await page.locator(".web-note-head [role='alert']").waitFor({ timeout: 10000 });
-  const taken = await alertText(page);
-  check("a taken name is refused in plain words", !!taken && /already/i.test(taken), taken);
+  check("a taken name is refused in plain words", await toastWith(page, "A page with that name is already in this folder."));
   check("…and nothing is renamed", (await noteRow(id2)).rel_path.startsWith(`${kb.path}/Untitled`), (await noteRow(id2)).rel_path);
+  await page.waitForTimeout(300);
+  check("…and the heading shows the page's real name again", (await heading(page).innerText()).trim().startsWith("Untitled"), await heading(page).innerText());
   await page.keyboard.press("Escape");
   // Empty: refused, the old name stays.
   await titleBox(page).click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Backspace");
   await page.keyboard.press("Enter");
-  await page.waitForTimeout(400);
-  const emptyMsg = await alertText(page);
-  check("an empty name is refused in plain words", !!emptyMsg, emptyMsg);
+  check("an empty name is refused in plain words", await toastWith(page, "A page needs a name."));
   await page.keyboard.press("Escape");
   // Clicking away saves, like Enter.
   await titleBox(page).click();
@@ -269,20 +304,17 @@ try {
   const plainAfter = await waitPath(plain.id, (p) => p === `${dir}/Renamed from its title.md`);
   check("an ordinary page renames from its title too", plainAfter.rel_path === `${dir}/Renamed from its title.md`, plainAfter.rel_path);
 
-  // ── Read-only: a verified page's Published side ───────────────────────────
-  const verified = await one(
-    `SELECT n.id FROM notes n WHERE n.deleted_at IS NULL AND n.rel_path ILIKE $1
-       AND EXISTS (SELECT 1 FROM note_knowledge_state s WHERE s.doc_id = n.id) ORDER BY n.rel_path LIMIT 1`,
-    [`${kb.path}/%`],
-  );
-  if (verified) {
-    await page.goto(`${ORIGIN}/v/demo-vault/n/${verified.id}`, { waitUntil: "load" });
-    await page.locator(".web-kb-published, .web-note .cm-content").first().waitFor({ timeout: 20000 });
-    await page.waitForTimeout(800);
-    if ((await page.locator(".web-kb-published").count()) > 0) {
-      check("the Published side's heading is plain, not a box", (await page.getByRole("textbox", { name: "Page title" }).count()) === 0);
-    }
-  }
+  // ── Read-only: a published knowledge base page opens on its Published side ──
+  const RULES = "Sales/Knowledge base/Pricing/Pricing approval rules.md";
+  const rules = await one(`SELECT id FROM notes WHERE rel_path = $1 AND deleted_at IS NULL`, [RULES]);
+  check("the demo seed has a published knowledge base page", !!rules, RULES);
+  await page.goto(`${ORIGIN}/v/demo-vault/n/${rules.id}`, { waitUntil: "load" });
+  await page.locator(".web-kb-published .cm-content").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  check("…it opens on the Published side", (await page.locator(".web-kb-published").count()) === 1);
+  check("…whose heading is plain, not a box", (await page.getByRole("textbox", { name: "Page title" }).count()) === 0);
+  check("…and not editable", (await page.locator(".web-note-head [contenteditable]").count()) === 0);
+  await page.screenshot({ path: join(SHOTS, "title-6-published-1280.png") });
 
   // ── 390 px ───────────────────────────────────────────────────────────────
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", hasTouch: true });

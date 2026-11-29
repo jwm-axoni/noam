@@ -211,8 +211,11 @@ export function LiveNote({
   relationKeysFor,
   onChangeIcon,
   onRename,
+  onTitleRefused,
   database,
 }: {
+  /** Say why a typed title was not saved (the app's toast). */
+  onTitleRefused?: (message: string) => void;
   /**
    * Rename the page to `nextPath` (same folder, same doc id). Given, the
    * heading is where an editor renames the page (`PageTitle`); resolves to why
@@ -1004,7 +1007,7 @@ export function LiveNote({
                 <PageIcon icon={shownIcon(face.icon, face.type)} />
               </span>
             ))}
-          <PageTitle title={title} path={path} editable={coverEditable && state !== "no-access"} onRename={onRename} />
+          <PageTitle title={title} path={path} editable={coverEditable && state !== "no-access"} onRename={onRename} onRefuse={onTitleRefused} />
         </div>
         {byline}
       </div>

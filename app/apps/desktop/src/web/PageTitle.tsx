@@ -1,8 +1,9 @@
 // The open page's name, on its heading. It looks exactly like the plain
 // heading; for someone who can edit the page it is also where the page is
 // renamed: Enter or clicking away saves (the ordinary note PATCH, same folder,
-// same doc id), Esc puts the name back. The name is the file's stem, as
-// everywhere on the web, so a rename is never a CRDT edit.
+// same doc id), Esc puts the name back. A name that can't be used is said in
+// the app's ordinary toast, so the heading gains no new look. The name is the
+// file's stem, as everywhere on the web, so a rename is never a CRDT edit.
 
 import { useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import { planTitleCommit, selectsWholeName } from "./pageTitleModel";
@@ -12,6 +13,7 @@ export function PageTitle({
   path,
   editable,
   onRename,
+  onRefuse,
 }: {
   title: string;
   /** The page's vault-relative path, which the new name replaces the stem of. */
@@ -19,22 +21,30 @@ export function PageTitle({
   editable: boolean;
   /** Rename to `nextPath`. Resolves to why it couldn't, in plain words, or null. */
   onRename?: (nextPath: string) => Promise<string | null>;
+  /** Say why a name was not saved (the app's toast). */
+  onRefuse?: (message: string) => void;
 }) {
   if (!editable || !onRename) return <h1 className="web-note-title">{title}</h1>;
-  return <EditableTitle title={title} path={path} onRename={onRename} />;
+  return <EditableTitle title={title} path={path} onRename={onRename} onRefuse={onRefuse ?? (() => {})} />;
 }
 
 function EditableTitle({
   title,
   path,
   onRename,
+  onRefuse,
 }: {
   title: string;
   path: string;
   onRename: (nextPath: string) => Promise<string | null>;
+  onRefuse: (message: string) => void;
 }) {
-  const ref = useRef<HTMLHeadingElement>(null);
-  const [error, setError] = useState<string | null>(null);
+  const ref = useRef<HTMLSpanElement>(null);
+  // The latest name from the tree, for code that runs after an await.
+  const latest = useRef(title);
+  latest.current = title;
+  // While a rename is out the heading takes no typing, so nothing typed meanwhile can be lost.
+  const [saving, setSaving] = useState(false);
   const busy = useRef(false);
   // Set by Esc and by a save that already ran, so the blur that follows does nothing more.
   const skipBlur = useRef(false);
@@ -61,7 +71,7 @@ function EditableTitle({
 
   const typed = () => ref.current?.textContent ?? "";
   const revert = () => {
-    if (ref.current) ref.current.textContent = title;
+    if (ref.current) ref.current.textContent = latest.current;
   };
 
   const commit = async (how: "enter" | "blur") => {
@@ -69,26 +79,34 @@ function EditableTitle({
     const plan = planTitleCommit(path, typed());
     if (plan.kind === "unchanged") {
       revert();
-      setError(null);
       if (how === "enter") leave();
       return;
     }
     if (plan.kind === "refused") {
-      setError(plan.message);
+      onRefuse(plan.message);
       // Clicking away gives up on a name that can't be saved; Enter keeps it to fix.
       if (how === "blur") revert();
       return;
     }
     busy.current = true;
-    setError(null);
-    const why = await onRename(plan.nextPath);
+    setSaving(true);
+    let why: string | null;
+    try {
+      why = await onRename(plan.nextPath);
+    } catch {
+      why = "Couldn't rename the page. Try again.";
+    }
     busy.current = false;
+    setSaving(false);
     if (why) {
-      setError(why);
-      if (how === "blur") revert();
+      onRefuse(why);
+      // The name on screen is the one that was not saved: put back the page's real name.
+      revert();
       return;
     }
     if (how === "enter") leave();
+    // The tree re-read while the box still had focus: show the saved name, not the raw typing.
+    if (ref.current && document.activeElement !== ref.current) revert();
   };
 
   const leave = () => {
@@ -97,35 +115,36 @@ function EditableTitle({
     skipBlur.current = false;
   };
 
-  const onKeyDown = (e: KeyboardEvent<HTMLHeadingElement>) => {
-    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+  const onKeyDown = (e: KeyboardEvent<HTMLSpanElement>) => {
+    // WebKit (Safari, the Mac app) sends the Enter that confirms an IME conversion as keyCode 229.
+    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+    if (e.key === "Enter") {
       e.preventDefault();
       void commit("enter");
     } else if (e.key === "Escape") {
       e.preventDefault();
       e.stopPropagation();
+      if (busy.current) return;
       revert();
-      setError(null);
       leave();
     }
   };
 
   return (
-    <div className="web-note-titlebox">
-      <h1
+    // The heading stays a heading for screen readers; the box is the text inside it.
+    <h1 className="web-note-title web-note-titlebox">
+      <span
         ref={ref}
-        className="web-note-title is-editable"
-        contentEditable="plaintext-only"
+        className="web-note-title-text is-editable"
+        contentEditable={saving ? "false" : "plaintext-only"}
+        aria-busy={saving || undefined}
         role="textbox"
         aria-label="Page title"
         aria-multiline="false"
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? "web-note-title-error" : undefined}
         spellCheck={false}
         suppressContentEditableWarning
         onKeyDown={onKeyDown}
         onFocus={() => {
-          setError(null);
           // A page still called Untitled is about to be named: select the name, so typing replaces it.
           if (!selectsWholeName(title)) return;
           justFocused.current = true;
@@ -144,11 +163,6 @@ function EditableTitle({
           void commit("blur");
         }}
       />
-      {error && (
-        <p id="web-note-title-error" className="web-note-title-error" role="alert">
-          {error}
-        </p>
-      )}
-    </div>
+    </h1>
   );
 }
