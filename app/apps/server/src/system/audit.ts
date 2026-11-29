@@ -83,8 +83,11 @@ export interface AuditEntry {
 
 /** A signed-in person, named as the workspace knows them. */
 export async function userActor(userId: string, db: Queryable = pool): Promise<AuditActor> {
-  const { rows } = await db.query<{ name: string | null; email: string }>(`SELECT name, email FROM "user" WHERE id = $1`, [userId]);
-  const r = rows[0];
+  // Never throws: a lookup that fails must not fail the change being recorded.
+  const r = await db
+    .query<{ name: string | null; email: string }>(`SELECT name, email FROM "user" WHERE id = $1`, [userId])
+    .then((res) => res.rows[0])
+    .catch(() => undefined);
   return { kind: "user", id: userId, name: (r?.name?.trim() || r?.email || "Someone").slice(0, 200) };
 }
 

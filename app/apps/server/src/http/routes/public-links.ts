@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { auditByUser } from "../../system/audit.js";
-import { resourceLabel } from "../../system/describe.js";
+import { inPersonalSpace, resourceLabel } from "../../system/describe.js";
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { pool } from "../../db/pool.js";
@@ -195,7 +195,7 @@ publicLinkApiRoutes.post("/notes/:docId/public-link", async (c) => {
       area: "sharing",
       action: "public_link.create",
       summary: `Published ${await resourceLabel("file", docId)} to the web`,
-      target: { type: "note", id: docId },
+      target: (await inPersonalSpace("file", docId).catch(() => true)) ? null : { type: "note", id: docId },
     });
   }
   return c.json(
@@ -250,7 +250,7 @@ publicLinkApiRoutes.delete("/notes/:docId/public-link", async (c) => {
       area: "sharing",
       action: "public_link.revoke",
       summary: `Stopped publishing ${await resourceLabel("file", docId)} to the web`,
-      target: { type: "note", id: docId },
+      target: (await inPersonalSpace("file", docId).catch(() => true)) ? null : { type: "note", id: docId },
     });
   }
   // No disconnectDoc/onAclChanged: viewers are stateless HTTP requests, and no

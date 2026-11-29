@@ -3,7 +3,7 @@ import { hostname } from "node:os";
 import { pool } from "../db/pool.js";
 import { config } from "../config.js";
 import { setProblemSink, type LogRecord } from "./log.js";
-import { messageShape, redact, supportSafe } from "./redact.js";
+import { messageShape, redact, scrubString, supportSafe } from "./redact.js";
 import { areaLabel, hintFor, type ProblemHint } from "./hints.js";
 import { serverVersion } from "./version.js";
 
@@ -56,6 +56,9 @@ export function noteProblem(
   detail: Record<string, unknown> = {},
   at: Date = new Date(),
 ): void {
+  // Scrubbed here, at the one way in: the message is stored and returned by
+  // the problems API and MCP as is, and a crash's message is never a log line.
+  message = scrubString(message);
   const fp = fingerprintOf(level, area, message);
   let p = pending.get(fp);
   if (!p) {
@@ -293,8 +296,8 @@ function toRow(
     level: r.level,
     area: r.area,
     where: areaLabel(r.area),
-    title: hint?.title ?? r.message.split("\n")[0].slice(0, 120),
-    message: r.message,
+    title: hint?.title ?? supportSafe(r.message.split("\n")[0].slice(0, 120)),
+    message: supportSafe(r.message),
     count: window,
     today,
     total: Number(r.total),

@@ -8,7 +8,8 @@ import { recordAdminAudit } from "../src/system/audit.js";
 import { memoryDocWriter, testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
-import { seedAgentParticipant, seedFolder, seedMember, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+import { ensurePersonalSpace } from "../src/registry/personal-space.js";
+import { seedAgentParticipant, seedFolder, seedNote, seedMember, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
 /**
  * Settings > System (migration 056): who sees server health, the problems log
@@ -109,10 +110,14 @@ describe("who sees Settings > System", () => {
   it("SYSTEM_ADMIN_EMAILS names who sees server health, still only through their own workspace", async () => {
     const f = await fixture();
     (config as any).systemAdminEmails = [f.admin.email.toLowerCase()];
+    // Not verified yet: anyone could have registered the address first.
+    expect((await req(f.admin, "GET", `/orgs/${f.org}/system/overview`)).status).toBe(403);
+    await pool.query(`UPDATE "user" SET "emailVerified" = true WHERE id = $1`, [f.admin.userId]);
     expect((await req(f.admin, "GET", `/orgs/${f.org}/system/overview`)).status).toBe(200);
     expect((await req(f.owner, "GET", `/orgs/${f.org}/system/overview`)).status).toBe(403);
     // Named but a plain member: still refused.
     (config as any).systemAdminEmails = [f.member.email.toLowerCase()];
+    await pool.query(`UPDATE "user" SET "emailVerified" = true WHERE id = $1`, [f.member.userId]);
     expect((await req(f.member, "GET", `/orgs/${f.org}/system/overview`)).status).toBe(403);
   });
 });
@@ -133,6 +138,18 @@ describe("problems log", () => {
     expect(one.body.support).not.toMatch(/@example\./);
     expect(one.body.support).not.toContain("secretsecret");
     expect((await req(f.owner, "GET", `/orgs/${f.org}/system/problems?level=nope`)).status).toBe(400);
+  });
+
+  it("a crash's message is scrubbed before it is stored", async () => {
+    const f = await fixture();
+    noteProblem("crash", "crash", "connect failed: postgres://app:hunter2secret@db:5432/x for ops@example.com");
+    await flushProblems();
+    const list = await req(f.owner, "GET", `/orgs/${f.org}/system/problems?level=crash`);
+    const text = JSON.stringify(list.body);
+    expect(text).not.toContain("hunter2secret");
+    expect(text).not.toContain("ops@example.com");
+    const { rows } = await pool.query<{ message: string }>(`SELECT message FROM system_problems`);
+    expect(rows[0].message).not.toContain("hunter2secret");
   });
 
   it("a run that stopped answering without a clean stop becomes a crash, reported once", async () => {
@@ -196,6 +213,26 @@ describe("audit log", () => {
     await expect(pool.query("UPDATE admin_audit SET summary = 'x'")).rejects.toThrow();
     await expect(pool.query("DELETE FROM admin_audit")).rejects.toThrow();
     await expect(pool.query("TRUNCATE admin_audit")).rejects.toThrow();
+  });
+
+  it("a share inside someone's My notes names no page and keeps no resource id", async () => {
+    const f = await fixture();
+    const space = await ensurePersonalSpace(f.vault, f.org, f.member.userId);
+    if (!space.ok) throw new Error("no personal space");
+    const note = await seedNote(f.vault, space.folderId, `${space.path}/Salary talk.md`, f.member.userId);
+    const share = await req(f.member, "POST", `/shares`, {
+      resourceType: "file",
+      resourceId: note,
+      principalType: "user",
+      principalId: f.admin.userId,
+      permission: "view",
+    });
+    expect(share.status).toBe(201);
+    const log = await req(f.owner, "GET", `/orgs/${f.org}/system/audit`);
+    const row = log.body.items.find((i: any) => i.action === "share.set");
+    expect(row.summary).toContain("someone's My notes");
+    expect(JSON.stringify(row)).not.toContain("Salary");
+    expect(JSON.stringify(row)).not.toContain(note);
   });
 
   it("admin changes write a row in plain words, scoped to their workspace, with CSV", async () => {

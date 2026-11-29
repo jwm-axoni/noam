@@ -27,9 +27,18 @@ export async function workspaceCount(): Promise<number> {
   return Number(rows[0].n);
 }
 
-async function emailOf(userId: string): Promise<string | null> {
-  const { rows } = await pool.query<{ email: string }>(`SELECT email FROM "user" WHERE id = $1`, [userId]);
-  return rows[0]?.email?.toLowerCase() ?? null;
+/**
+ * The person's email, only once it is VERIFIED: password sign-up does not
+ * verify, so anyone could register a listed address nobody has claimed yet
+ * and make their own workspace. Verified means the sign-up email was
+ * confirmed, the address came through SSO or SCIM, or an admin set it.
+ */
+async function verifiedEmailOf(userId: string): Promise<string | null> {
+  const { rows } = await pool.query<{ email: string; emailVerified: boolean }>(
+    `SELECT email, "emailVerified" FROM "user" WHERE id = $1`,
+    [userId],
+  );
+  return rows[0]?.emailVerified ? (rows[0].email?.toLowerCase() ?? null) : null;
 }
 
 export async function systemAccess(userId: string, orgId: string): Promise<SystemAccess> {
@@ -38,13 +47,15 @@ export async function systemAccess(userId: string, orgId: string): Promise<Syste
   if (role !== "owner" && role !== "admin") return { ok: false, status: 403, error: "owner_or_admin_required" };
   const list = config.systemAdminEmails;
   if (list) {
-    const email = await emailOf(userId);
+    const email = await verifiedEmailOf(userId);
     const serverWide = email !== null && list.includes(email);
     return {
       ok: true,
       role,
       serverWide,
-      serverWideReason: serverWide ? null : "Server health is for the people named in SYSTEM_ADMIN_EMAILS.",
+      serverWideReason: serverWide
+        ? null
+        : "Server health is for the people named in SYSTEM_ADMIN_EMAILS, once their email is verified.",
     };
   }
   const single = (await workspaceCount()) <= 1;

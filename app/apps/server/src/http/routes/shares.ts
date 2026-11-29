@@ -14,7 +14,7 @@ import {
   resolveAccessForUser,
 } from "../../permissions/resolver.js";
 import { auditByUser } from "../../system/audit.js";
-import { shareSummary } from "../../system/describe.js";
+import { inPersonalSpace, shareSummary } from "../../system/describe.js";
 import { getSession } from "../session.js";
 import { stewardCapFor } from "../../groups/store.js";
 import { personalSpaceOwner } from "../../permissions/personal-spaces.js";
@@ -667,7 +667,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       action: "share.set",
       summary: await shareSummary("set", shareRow),
       target: { type: "share", id: rows[0].id },
-      details: shareRow,
+      details: (await inPersonalSpace(resourceType, resourceId).catch(() => true)) ? { ...shareRow, resourceId: null } : shareRow,
     });
 
     return c.json(
@@ -1494,6 +1494,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
       permission: share.permission,
     };
     const removedSummary = await shareSummary("removed", removedRow);
+    const removedPrivate = await inPersonalSpace(removedRow.resourceType, removedRow.resourceId).catch(() => true);
     // A steward deletes only a view/edit row they created (removing a lock or
     // a block WIDENS access, and an admin's grant is the admin's). The rule is
     // part of the DELETE itself, so a row an admin turned into a lock after
@@ -1524,7 +1525,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         action: "share.remove",
         summary: removedSummary,
         target: { type: "share", id: shareId },
-        details: removedRow,
+        details: removedPrivate ? { ...removedRow, resourceId: null } : removedRow,
       });
     }
     return c.json({ revoked: shareId, disconnectedDocs: docs.length });

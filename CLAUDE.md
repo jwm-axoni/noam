@@ -2226,7 +2226,7 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   the database disk). `overview.ts` turns it into status healthy | attention | trouble with plain-word
   reasons; `hints.ts` gives each problem a title, what it means and what to do. **Who**: `access.ts
   systemAccess` — owner/admin of the workspace; SERVER-wide data (overview, problems, log download,
-  monitoring, metrics tokens, alerts) also needs `serverWide`: the email in `SYSTEM_ADMIN_EMAILS`, or with
+  monitoring, metrics tokens, alerts) also needs `serverWide`: the VERIFIED email in `SYSTEM_ADMIN_EMAILS`, or with
   that unset a server holding exactly one workspace, so one tenant's admin never sees a shared server.
   Routes under `/api/orgs/:orgId/system/`: `access`, `overview?days`, `problems?days&level`,
   `problems/:id` (+ `support`, scrubbed, no emails), `log` (this instance's last 2000 lines as NDJSON),
@@ -2238,7 +2238,7 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   level and area. **Admin audit log** (`system/audit.ts`, `admin_audit`): append-only (triggers refuse
   UPDATE, TRUNCATE and a DELETE of any row younger than 30 days; `ADMIN_AUDIT_RETENTION_DAYS` prunes older
   ones); `recordAdminAudit` never throws, and every row is one plain sentence (`describe.ts shareSummary`
-  etc.) with the actor (`user | agent | service | directory | system`). Written by member join / remove /
+  etc.; a resource inside someone's My notes is never named, `describe.ts inPersonalSpace`, and its id is dropped) with the actor (`user | agent | service | directory | system`). Written by member join / remove /
   leave / role / invitations / join code (`orgs.ts`, `auth.ts` hooks), shares and team access
   (`shares.ts`), managed spaces, the allowlist and service identities (`egress.ts`), SCIM tokens, stewards
   and Directory sync add / deactivate / reactivate / remove (`scim/service.ts`, actor "Directory sync"),

@@ -97,7 +97,7 @@ export async function listAdminAuditTool(ctx: McpContext, args: { days?: unknown
   }
   const page = await listAdminAudit({
     orgId: ctx.auth.organizationId,
-    days: typeof args.days === "number" ? args.days : 30,
+    days: typeof args.days === "number" && Number.isFinite(args.days) ? Math.floor(args.days) : 30,
     area: (args.area as AuditArea | undefined) ?? null,
     before: typeof args.cursor === "string" ? args.cursor : null,
     limit: typeof args.limit === "number" ? Math.min(Math.max(1, Math.floor(args.limit)), 200) : 50,

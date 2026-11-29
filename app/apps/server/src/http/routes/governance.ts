@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { auditByUser } from "../../system/audit.js";
-import { resourceLabel } from "../../system/describe.js";
+import { inPersonalSpace, resourceLabel } from "../../system/describe.js";
 import { pool } from "../../db/pool.js";
 import {
   checkReferences,
@@ -484,7 +484,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         area: "verification",
         action: rule ? "page_rule.set" : "page_rule.clear",
         summary: `${rule ? "Changed how" : "Reset how"} ${await resourceLabel("file", g.docId)} is verified`,
-        target: { type: "note", id: g.docId },
+        target: (await inPersonalSpace("file", g.docId).catch(() => true)) ? null : { type: "note", id: g.docId },
         details: rule ? { mode: rule.mode } : undefined,
       });
     } catch (err) {
