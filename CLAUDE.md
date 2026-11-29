@@ -1530,7 +1530,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/list_my_connections/get_page_activity/get_usage_report/rate_page` (58; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/list_my_connections/get_page_activity/get_usage_report/rate_page/get_system_health/list_system_problems/list_admin_audit` (61; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -2209,6 +2209,46 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   doc-scoped `comments` pubsub frame (`PS_COMMENTS`, `vault-channel.ts publishCommentsChanged`), which the
   vault channel forwards as `{t:"comments", docId}` only to sockets whose readable set holds the doc. Proofs:
   `tests/comments.test.ts`, `tests/vault-channel.test.ts`.
+- `system/` + `http/routes/system.ts` — **System health, problems and the admin audit log** (migration
+  056; the web's Settings > System is its client, picked option B "one System row with tabs"). Logging:
+  `system/boot.ts` is `index.ts`'s first import and installs a console bridge (`log.ts`), so every
+  `console.*` becomes one JSON line (`LOG_FORMAT`, `LOG_LEVEL`) with an `area` read off a leading
+  `[tag]`, scrubbed by `redact.ts` (secret-named keys, URL passwords, bearer values, `mcp_/svc_/scim_/nmx_`
+  tokens, JWTs, long key-like runs) before it is written. Warns and errors also feed `problems.ts`: grouped
+  in memory by `fingerprintOf` (level + area + `messageShape`, which blanks ids, numbers, emails and quoted
+  values), flushed every 5 s into `system_problems` / `system_problem_days`. Crashes: each process writes a
+  `system_runs` row and a 60 s heartbeat; a run that went quiet with no clean stop is claimed once
+  (`detectCrashedRuns`, `checked`) and becomes a `crash` problem, "probably ran out of memory" when its
+  last sample was past 85 % of its memory limit; `uncaughtException`/`unhandledRejection` record a crash and
+  exit. `stats.ts` samples CPU (cgroup-aware), memory (cgroup limit, else total), heap, event-loop delay and
+  storage (`pg_database_size`, blobs, CRDT history) every `SYSTEM_SAMPLE_MINUTES` into `system_samples`;
+  `forecast` is the pure growth / "fills in N days" rule, which needs `STORAGE_LIMIT_GB` (the app cannot see
+  the database disk). `overview.ts` turns it into status healthy | attention | trouble with plain-word
+  reasons; `hints.ts` gives each problem a title, what it means and what to do. **Who**: `access.ts
+  systemAccess` — owner/admin of the workspace; SERVER-wide data (overview, problems, log download,
+  monitoring, metrics tokens, alerts) also needs `serverWide`: the VERIFIED email in `SYSTEM_ADMIN_EMAILS`, or with
+  that unset a server holding exactly one workspace, so one tenant's admin never sees a shared server.
+  Routes under `/api/orgs/:orgId/system/`: `access`, `overview?days`, `problems?days&level`,
+  `problems/:id` (+ `support`, scrubbed, no emails), `log` (this instance's last 2000 lines as NDJSON),
+  `audit?days&area&actor&before` + `audit.csv` (formula-safe), `monitoring`, `metrics-tokens` (POST mints
+  an `nmx_` token, plaintext once, sha256 stored; DELETE revokes), `alerts` (GET/PUT: one storage and one
+  crash email a day at most, `alerts.ts checkAlerts` after each sample). `GET /metrics` (Prometheus text;
+  `METRICS_TOKEN` or a minted token, else 401) covers uptime, CPU, memory, heap, event loop, storage, live
+  connections, search backlog, HTTP requests by status class with a duration histogram, and problems by
+  level and area. **Admin audit log** (`system/audit.ts`, `admin_audit`): append-only (triggers refuse
+  UPDATE, TRUNCATE and a DELETE of any row younger than 30 days; `ADMIN_AUDIT_RETENTION_DAYS` prunes older
+  ones); `recordAdminAudit` never throws, and every row is one plain sentence (`describe.ts shareSummary`
+  etc.; a resource inside someone's My notes is never named, `describe.ts inPersonalSpace`, and its id is dropped) with the actor (`user | agent | service | directory | system`). Written by member join / remove /
+  leave / role / invitations / join code (`orgs.ts`, `auth.ts` hooks), shares and team access
+  (`shares.ts`), managed spaces, the allowlist and service identities (`egress.ts`), SCIM tokens, stewards
+  and Directory sync add / deactivate / reactivate / remove (`scim/service.ts`, actor "Directory sync"),
+  agent tokens, review rules and page rules, public links, features and the System page's own changes. MCP:
+  `get_system_health`, `list_system_problems`, `list_admin_audit` (`system/mcp.ts`, read-only; a person's
+  token/OAuth with the role, or an agent token one minted that reaches every collection whole; never a
+  service identity or the Ask). Known gaps: backups are outside the server and not shown; sign-in settings
+  are env-only, so turning on SSO is not audited; the log download and request counters are per instance;
+  page types, knowledge base settings, team placement and billing changes are not audited yet. Proofs:
+  `tests/system-health.test.ts`, `tests/system-units.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -2226,7 +2266,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). `page_view_days` / `page_feedback` (migration 055; page views per person per day and helpful votes, see `analytics/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). `page_view_days` / `page_feedback` (migration 055; page views per person per day and helpful votes, see `analytics/` above). `system_runs` / `system_samples` / `system_problems` / `system_problem_days` / `system_tokens` / `system_settings` / `admin_audit` (migration 056; System health and the append-only admin audit log, see `system/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -2248,7 +2288,10 @@ agent presence UI is picked) ·
 `ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000) · `EXPORT_RENDER_TIMEOUT_MS` (60000) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
 `SOURCES_ALLOW_PRIVATE_NETWORKS` (off) · `SOURCES_UPLOAD_MAX_MB` (50) · `SOURCES_MAX_ITEMS` (5000) ·
 `SOURCES_SECRET_KEY` (optional; else `JWT_SECRET`) · `SOURCES_EXPORT_MAX_UNZIPPED_MB` (100) ·
-`SOURCES_EXPORT_MAX_ENTRIES` (20000).
+`SOURCES_EXPORT_MAX_ENTRIES` (20000) · `LOG_FORMAT` (`json` | `pretty`) · `LOG_LEVEL` (info) ·
+`METRICS_TOKEN` (optional) · `SYSTEM_ADMIN_EMAILS` (optional) · `STORAGE_LIMIT_GB` (optional) ·
+`SYSTEM_SAMPLE_MINUTES` (5) · `SYSTEM_SAMPLE_RETENTION_DAYS` (90) · `SYSTEM_PROBLEM_RETENTION_DAYS` (90) ·
+`ADMIN_AUDIT_RETENTION_DAYS` (365).
 
 ## Conventions & gotchas
 

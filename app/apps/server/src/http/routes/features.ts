@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { auditByUser } from "../../system/audit.js";
 import { pool } from "../../db/pool.js";
 import { docsForResource, orgRole, vaultOrg } from "../../permissions/lookup.js";
 import { FEATURE_CATALOG, FEATURE_CATALOG_VERSION } from "../../features/catalog.js";
@@ -149,6 +150,12 @@ export function createFeatureRoutes(deps: FeatureRouteDeps = {}): Hono {
       await client.query("BEGIN");
       await saveFeatureConfig(client, orgId, session.userId, patch);
       await client.query("COMMIT");
+      await auditByUser(session.userId, {
+        orgId,
+        area: "settings",
+        action: "features.set",
+        summary: `Changed features: ${Object.keys(patch).join(", ") || "nothing"}`,
+      });
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});
       if (err instanceof FeatureConfigError) return c.json({ error: err.message, code: err.code }, 400);

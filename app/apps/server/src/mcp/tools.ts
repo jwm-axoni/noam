@@ -57,6 +57,7 @@ import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
 import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
 import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
 import { filePageTool, listInboxTool } from "../inbox/mcp.js";
+import { getSystemHealthTool, listAdminAuditTool, listSystemProblemsTool } from "../system/mcp.js";
 import { getPageActivityTool, getUsageReportTool, ratePageTool } from "../analytics/mcp.js";
 import { listMyConnectionsTool } from "../connections/mcp.js";
 
@@ -1129,6 +1130,51 @@ export const TOOLS: McpTool[] = [
       additionalProperties: false,
     },
     handler: (ctx, a) => filePageTool(ctx, reqStr(a, "docId"), a.type),
+  },
+  // ── system health (src/system/) ── what Settings > System shows, read-only, for owners/admins.
+  {
+    name: "get_system_health",
+    description:
+      "Read the server's health as Settings > System > Overview shows it: status and what needs attention in plain words, version and uptime, CPU, memory, storage (size, what it is made of, growth and when it fills at this rate), background work (live editing, search updates, email, imports, automations, directory sync) and a day-by-day trend. Numbers only, no names or page text. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace); on a server with several workspaces only for the people in SYSTEM_ADMIN_EMAILS.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => getSystemHealthTool(ctx),
+  },
+  {
+    name: "list_system_problems",
+    description:
+      "List the warnings, errors and crashes the server recorded, grouped (one entry per kind of problem, with how often it happened), worst and newest first. Each has where it happened, what it means for people and the likely fix when Noam knows one. Secrets, emails and page text are never included. Same access as get_system_health.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 90, description: "How far back, in days (default 7)" },
+        level: { type: "string", enum: ["warning", "error", "crash"], description: "Only this kind" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listSystemProblemsTool(ctx, a),
+  },
+  {
+    name: "list_admin_audit",
+    description:
+      "Read the workspace's admin audit log, newest first: who changed members, permissions, sharing, sign-in, tokens, agents, egress rules, verification or settings, and when, each in one plain sentence. Page views and edits are not here. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace). Pass nextCursor back as cursor for the next page.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 3650, description: "How far back, in days (default 30)" },
+        area: {
+          type: "string",
+          enum: ["members", "permissions", "sharing", "tokens", "agents", "sign_in", "egress", "verification", "settings", "groups", "billing", "system"],
+          description: "Only this area",
+        },
+        cursor: S("nextCursor from the previous page"),
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Entries per page (default 50)" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listAdminAuditTool(ctx, a),
   },
   // ── page and usage analytics (src/analytics/) ── views, helpful votes, the workspace report.
   {
