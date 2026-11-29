@@ -1677,7 +1677,8 @@ async function relationTargetPage(auth: McpAuth, vaultId: string, target: string
  */
 export async function addRelationship(ctx: McpContext, docId: string, relation: string, target: string) {
   const note = await requireWritableContent(ctx.auth, docId, "add_relationship");
-  if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
+  const before = await ctx.docWriter.peekContent(note.vault_id, docId);
+  if (before === null) {
     throw new McpToolError("This note's text has not reached the server yet, so its relationships can't be set", { code: "invalid" });
   }
   const page = await relationTargetPage(ctx.auth, note.vault_id, target.trim(), "add_relationship");
@@ -1712,7 +1713,21 @@ export async function addRelationship(ctx: McpContext, docId: string, relation: 
   } catch (err) {
     relationToolError(err);
   }
-  const wanted = linkTarget(link)!.toLowerCase();
+  // The stored links that already name this page for this caller, whatever
+  // their spelling (`[[HR/Travel]]`, `[[Travel.md#Booking|trips]]`, its title):
+  // each is resolved like `remove_relationship` does, so the page is never
+  // linked twice and a namesake's link never counts as this one. Resolved on
+  // the text as it is now, outside the writer's lock (the plan cannot await).
+  const same = new Set([linkTarget(link)!.toLowerCase()]);
+  const slug = relationSlug(relation);
+  const looked = new Set<string>();
+  for (const stored of readRelationships(before).find((r) => relationSlug(r.key) === slug)?.targets ?? []) {
+    const spelling = stored.toLowerCase();
+    if (same.has(spelling) || looked.has(spelling) || looked.size >= LIST_RELATIONSHIPS_CAP) continue;
+    looked.add(spelling);
+    const hit = await resolveNoteTarget(ctx.auth, note.vault_id, stored, "add_relationship");
+    if (hit?.docId === page.docId) same.add(spelling);
+  }
   let changed = false;
   let key = "";
   let result: { revision: string };
@@ -1724,7 +1739,7 @@ export async function addRelationship(ctx: McpContext, docId: string, relation: 
         (current) => {
           key = relationKeyOn(current, relation);
           const ops = planEditList(current, key, (items) => {
-            if (items.some((item) => linkTarget(item)?.toLowerCase() === wanted)) return items;
+            if (items.some((item) => same.has(linkTarget(item)?.toLowerCase() ?? ""))) return items;
             if (items.length >= RELATION_PAGES_MAX) {
               throw new RelationInputError("invalid_target", `a relationship holds at most ${RELATION_PAGES_MAX} pages`);
             }

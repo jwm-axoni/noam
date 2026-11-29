@@ -262,6 +262,21 @@ describe("S3c fix round 1", () => {
     expect(rec.docWriter.store.get(hrOther)).toContain('related_to: ["[[Policy]]"]');
   });
 
+  it("add_relationship of a managed page already linked from a Sales note is still refused, not a quiet no-op", async () => {
+    const f = await base();
+    await manageHr(f);
+    const bot = await hrBot(f);
+    // Someone already wrote the managed page's path into the Sales note by hand.
+    const held = '---\nrelated_to: ["[[HR/Policy]]"]\n---\n# Pipeline\n';
+    await persistBody(f.salesNote, held);
+    for (const target of [f.hrNote, "HR/Policy", "Policy"]) {
+      const res = await mcp(bot.token, "add_relationship", { docId: f.salesNote, relation: "related_to", target });
+      expect(res.isError, target).toBe(true);
+      expect(res.data, target).toEqual({ error: "egress_blocked", reason: "managed_taint" });
+    }
+    expect(rec.docWriter.store.get(f.salesNote)).toBe(held);
+  });
+
   it("a tainted identity cannot rename a Sales note or folder in place, nor retitle it; renames inside HR still work", async () => {
     const f = await base();
     await manageHr(f);
