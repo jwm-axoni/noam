@@ -650,6 +650,15 @@ failed save shows the server's words and keeps the draft. The tone is applied se
 is unchanged. Every decision is in the pure `helperModel.ts`. Browser proof: `scripts/web-e2e-helper.mjs`
 (demo seed; the browser answers the two Ask routes and checks the request keeps its shape, and delays or
 fails `GET /api/me/helper` to prove the load gate).
+**Your settings › Connections** (picked option B, mockups + parity list in `docs/design/connections/`,
+`MyConnectionsPage.tsx`, `/v/:vault/settings/me/connections`, the third row under YOUR SETTINGS, tab
+`my-connections`): the AI tools that act as the person in this workspace (`GET /api/orgs/:orgId/connections/me`):
+each browser sign-in (an MCP OAuth client: Claude Code, Codex, Claude Desktop…) and each older personal token,
+with Disconnect behind an inline confirm (`DELETE …/connections/me/{signin|token}/:id`, the answer replaces the
+list). "Add a tool" gives copy-ready setup pointed at the server's own `/api/mcp` (Claude Code's `claude mcp add` + `claude mcp login`,
+Codex's `config.toml` block + `codex mcp login`, Claude Desktop's custom connector address, any other MCP tool
+that signs in). No token is minted here: personal tokens are retired. Every decision is in the pure
+`myConnectionsModel.ts`. Browser proof: `scripts/web-e2e-connections.mjs` (demo seed plus a seeded sign-in).
 **Ask on a selection** (picked option B2, mockups + parity list in `docs/design/ask-b2/`): the comments
 selection toolbar (`lib/editor/comments.ts`, `CommentCallbacks.onAsk`) gains a sparkle **Ask** after Comment,
 only while the page's Ask is set up and its model allowed (`selectionAskOffered`, which the web reads with the
@@ -899,6 +908,19 @@ portalled tip placed by the pure `railTipPosition`). Every group below the top r
 then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
 agent tool: it is a per-device display choice. Every decision is in the pure `sidebarRail.ts`. Browser proof:
 `scripts/web-e2e-sidebar-rail.mjs` (demo seed).
+**Page and usage analytics** (picked option B for the page + option A for the admin view, mockups + parity
+list in `docs/design/analytics/`): the note top bar gains two thumbs (`PageActivity.tsx HelpfulThumbs`, the
+`NoteTopBar` `feedback` slot; the same thumb again takes the vote back, a "no" opens an optional "What was
+missing?" box, ≤ 500 characters) and the rail gains an **Activity** tool after Page info (`drawer.ts`
+`"activity"`, `ActivityPanel`): the last 30 days' views, people and helpful share with a bar per day, Who viewed
+(only for the page's creator and owners/admins, which the server decides), Recent activity (edits, comments,
+agent reads) and the notes left with a "no". **Settings › Usage** (`UsagePage.tsx`, `/settings/usage`, owner/admin)
+is one page: Active people, Page views (vs the window before), Pages edited, Agent reads, active people per day,
+Spaces, Most viewed pages and Needs attention (≥ 3 said not helpful, or no views in 90 days), over 7 / 30 / 90 days,
+with Download CSV (formula-looking cells defused). Counts only: no person is named, every My notes is one "My
+notes" row, and the page lists name only pages this admin can open. Every decision is in the pure
+`analyticsModel.ts`. Browser proof: `scripts/web-e2e-analytics.mjs` (demo seed, whose showcase adds 30 days of
+views, votes and agent reads, `server/scripts/demo/analyticsShowcase.ts`).
 **Page width** (picked option A, mockups + parity list in `docs/design/page-width/`): a ↔ button before the
 ⋯ menu (`NoteTopBar` `width` slot, none below 700 px) flips every note between the 660 px column and full
 width, and Your settings › Appearance › Page width sets the same choice. One device-local setting
@@ -952,7 +974,7 @@ to that vault, else one it finds, else a new one under the vaults root) and so t
 (`syncManager.enable`: registry, vault channel, attachments) keeps every readable note's `.md` current.
 `LiveNote` (given `orgId`) asks `local.open` for the note: when the folder is primed for THIS vault and the
 registry maps the doc id, the note opens through the singleton `bridgeManager.openNote` + `syncManager.openDoc`
-(the classic editor's two calls; `openDoc` now takes `extras.onStatus/onAccessRecheck`), so edits egest to
+(the classic editor's two calls; `openDoc` now takes `extras.onStatus/onAccessRecheck`), the bridge keyed by the SERVER's doc id like the background feed's (one CRDT history). A note this Mac materialized is indexed under a LOCAL id and Rust's `write_note` refuses any other id as "note identity changed", so on the new screens the index row is re-keyed to the server's id before the note opens and before each bridge write (`adapter.ts shouldAdoptServerId` + `makeAdoptServerId` + `setBeforeWrite`, installed in `docSession.ts adoptServerId` → `rebind_note_id`; never on the classic screens, only for a doc the registry maps to exactly that path both ways). The classic editor opens a note under the index's id, so it then opens that same history: two histories of one note double text (a file moved on by one is ingested into the other, and the same edits arrive again from the server). A classic history left under the old local id is abandoned, never merged (a demo reset re-creates notes under new ids at the same paths, so it may be another lineage); its text is in the file, which the server-keyed bridge ingests as an ordinary edit, so edits egest to
 the `.md`, the background feed skips it, and it opens offline from SQLite + the file; otherwise (no folder,
 another vault, not mapped yet, still reconciling: `PRIME_GRACE_MS` after the folder opens, `LOCAL_READY_WAIT_MS`
 at most) it takes the browser path (IndexedDB cache + its own `DocSync`). Only the newest open owns the bridge
@@ -1520,7 +1542,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page` (54; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/list_my_connections/get_page_activity/get_usage_report/rate_page/get_system_health/list_system_problems/list_admin_audit` (61; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1873,7 +1895,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `withLifecycleLock`, so a request whose text read raced an `obsolete` is 409 `note_obsolete` instead of
   un-retiring it). `effective.reviewer` of a group carries its `name` (null once the group is gone). Proofs:
   `tests/verification.test.ts`, `tests/verification-races.test.ts`.
-  **Verified lock** (migration 055, `governance/verified-lock.ts`; its UI is **The verified lock** above). A page is
+  **Verified lock** (migration 057, `governance/verified-lock.ts`; its UI is **The verified lock** above). A page is
   *verified* when it is governed, its mode is `recurring` or `approval`, it has no lifecycle, its freshness is `fresh`
   and it has a review date (`isVerified`). It is *locked* when it is verified and sits in neither a personal space nor
   a knowledge base (`isVerifiedLocked`; KB pages have their own review flow). `GET /api/notes/:docId/verification`
@@ -1973,6 +1995,16 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   every ask (suggestions withheld off that space) or, when its model is not allowed, writes a refused
   `egress_audit` row per ask; anyone who can edit a shared style page can steer that asker's tone (fenced to
   tone/format by the system prompt); an obsolete style page is still used. Proofs: `tests/helper-prefs.test.ts`.
+  **Your connections** (`connections/mine.ts`, `http/routes/my-connections.ts`; no migration): `GET
+  /api/orgs/:orgId/connections/me` (session, member else 403 `not_a_member`) answers `{ mcpUrl, connections }`,
+  the caller's OWN credentials that act in that org: OAuth clients (`kind: "signin"`, id = client id) holding an
+  unexpired refresh token, bound to the org in `mcp_oauth_vault` or unbound while it is the person's only org
+  (the `resolveOAuthMcpAuth` fallback); and their `user`-kind `mcp_` tokens (`kind: "token"`). Agent tokens are
+  never listed (they are company agents). `DELETE …/connections/me/signin/:clientId` deletes that client's
+  `oauthAccessToken`, `oauthConsent` and `mcp_oauth_vault` rows for the caller in one transaction, only when it
+  acts in this org (another org's binding is 404 `connection_not_found`); `…/token/:id` revokes one of the
+  caller's own personal tokens. MCP `list_my_connections` (read only) answers the same list for a person's own
+  token or OAuth session; agent and service tokens and the Ask are refused. Proofs: `tests/my-connections.test.ts`.
   **What changed since I last read it** (migration 045, `reads/`, `http/routes/reads.ts`): `POST
   /api/notes/:id/reads { phase: open | leave }` (session; 404 unknown/deleted, 403 `no_access` when
   `effectivePermission` is `none`) records the caller's view with the text the server holds
@@ -2169,6 +2201,25 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   team only (`memberCount: null` for other groups), and an agent token gets no live `relPath` in `pageRules`.
   Known gaps: "Team only" reading and two reviewers to publish are not built
   (`readScope` accepts `company` only). Proofs: `tests/knowledge-base-settings.test.ts`.
+- `analytics/` + `http/routes/analytics.ts` — **page and usage analytics** (migration 055). `page_view_days`
+  (one row per page, person and UTC day, `views` = visits: opens less than 30 min apart are one) is written by
+  `POST /api/notes/:id/reads` on `open` (`recordPageView`, best effort); `page_feedback` holds one helpful vote per (page, person), a `note` only with
+  a no (≤ 500, control characters stripped). `GET /api/notes/:id/activity?days=7|30|90` (any reader, else 404):
+  views, people, a daily series, helpful yes/no, `myVote`, `agentReads` (`mcp_audit` ok reads), recent edits and
+  comments, and `viewers` + `feedback` only for the page's creator or an owner/admin (`canSeeNames`).
+  `PUT /api/notes/:id/feedback { helpful: boolean | null, note? }` (any reader; `null` clears; 413 over 4 KB).
+  `POST /api/notes/:id/view` (any reader) counts a view.
+  `GET /api/orgs/:orgId/usage?days=` (owner/admin, else 403 `not_admin`; 400 `invalid_days`): counts only, page
+  lists AND Spaces over `listReadableDocsInVault` for the caller (page lists also drop hidden kinds, database
+  pages and every My notes page; the caller's own My notes is one "My notes" row in Spaces); "no views in 90 days"
+  waits until the org has 90 days of counted views. `get_page_activity` / `rate_page` pass `mcpReadEgress` (and
+  `stale_hidden`; a `rate_page` note also `mcpWriteCheck`). A published-only knowledge base reader counts once the
+  page has an approval (`readerAccess`): `POST /api/notes/:id/view` (the web's published side, `usePublishedView`),
+  their vote, and the counts, never the draft's recent edits and comments. Views are a
+  view, never a grant: nothing under `src/permissions/` reads these tables. MCP (`analytics/mcp.ts`):
+  `get_page_activity` (names only for the creator or an owner/admin, never for a service identity or the Ask),
+  `get_usage_report` (a person's own owner/admin credential with vault-wide scope) and `rate_page`
+  (person-only). Proofs: `tests/analytics.test.ts`.
 - `comments/` + `http/routes/comments.ts` — **inline comments** (migration 044; the web's Comments panel and
   four MCP tools are its clients). `comment_threads` (anchor = `quote` ≤ 1000 chars, NULL for the whole page,
   plus `prefix`/`suffix` ≤ 64 and the web's opaque Yjs relative positions `anchor_rel` ≤ 2048, which the
@@ -2194,6 +2245,46 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   doc-scoped `comments` pubsub frame (`PS_COMMENTS`, `vault-channel.ts publishCommentsChanged`), which the
   vault channel forwards as `{t:"comments", docId}` only to sockets whose readable set holds the doc. Proofs:
   `tests/comments.test.ts`, `tests/vault-channel.test.ts`.
+- `system/` + `http/routes/system.ts` — **System health, problems and the admin audit log** (migration
+  056; the web's Settings > System is its client, picked option B "one System row with tabs"). Logging:
+  `system/boot.ts` is `index.ts`'s first import and installs a console bridge (`log.ts`), so every
+  `console.*` becomes one JSON line (`LOG_FORMAT`, `LOG_LEVEL`) with an `area` read off a leading
+  `[tag]`, scrubbed by `redact.ts` (secret-named keys, URL passwords, bearer values, `mcp_/svc_/scim_/nmx_`
+  tokens, JWTs, long key-like runs) before it is written. Warns and errors also feed `problems.ts`: grouped
+  in memory by `fingerprintOf` (level + area + `messageShape`, which blanks ids, numbers, emails and quoted
+  values), flushed every 5 s into `system_problems` / `system_problem_days`. Crashes: each process writes a
+  `system_runs` row and a 60 s heartbeat; a run that went quiet with no clean stop is claimed once
+  (`detectCrashedRuns`, `checked`) and becomes a `crash` problem, "probably ran out of memory" when its
+  last sample was past 85 % of its memory limit; `uncaughtException`/`unhandledRejection` record a crash and
+  exit. `stats.ts` samples CPU (cgroup-aware), memory (cgroup limit, else total), heap, event-loop delay and
+  storage (`pg_database_size`, blobs, CRDT history) every `SYSTEM_SAMPLE_MINUTES` into `system_samples`;
+  `forecast` is the pure growth / "fills in N days" rule, which needs `STORAGE_LIMIT_GB` (the app cannot see
+  the database disk). `overview.ts` turns it into status healthy | attention | trouble with plain-word
+  reasons; `hints.ts` gives each problem a title, what it means and what to do. **Who**: `access.ts
+  systemAccess` — owner/admin of the workspace; SERVER-wide data (overview, problems, log download,
+  monitoring, metrics tokens, alerts) also needs `serverWide`: the VERIFIED email in `SYSTEM_ADMIN_EMAILS`, or with
+  that unset a server holding exactly one workspace, so one tenant's admin never sees a shared server.
+  Routes under `/api/orgs/:orgId/system/`: `access`, `overview?days`, `problems?days&level`,
+  `problems/:id` (+ `support`, scrubbed, no emails), `log` (this instance's last 2000 lines as NDJSON),
+  `audit?days&area&actor&before` + `audit.csv` (formula-safe), `monitoring`, `metrics-tokens` (POST mints
+  an `nmx_` token, plaintext once, sha256 stored; DELETE revokes), `alerts` (GET/PUT: one storage and one
+  crash email a day at most, `alerts.ts checkAlerts` after each sample). `GET /metrics` (Prometheus text;
+  `METRICS_TOKEN` or a minted token, else 401) covers uptime, CPU, memory, heap, event loop, storage, live
+  connections, search backlog, HTTP requests by status class with a duration histogram, and problems by
+  level and area. **Admin audit log** (`system/audit.ts`, `admin_audit`): append-only (triggers refuse
+  UPDATE, TRUNCATE and a DELETE of any row younger than 30 days; `ADMIN_AUDIT_RETENTION_DAYS` prunes older
+  ones); `recordAdminAudit` never throws, and every row is one plain sentence (`describe.ts shareSummary`
+  etc.; a resource inside someone's My notes is never named, `describe.ts inPersonalSpace`, and its id is dropped) with the actor (`user | agent | service | directory | system`). Written by member join / remove /
+  leave / role / invitations / join code (`orgs.ts`, `auth.ts` hooks), shares and team access
+  (`shares.ts`), managed spaces, the allowlist and service identities (`egress.ts`), SCIM tokens, stewards
+  and Directory sync add / deactivate / reactivate / remove (`scim/service.ts`, actor "Directory sync"),
+  agent tokens, review rules and page rules, public links, features and the System page's own changes. MCP:
+  `get_system_health`, `list_system_problems`, `list_admin_audit` (`system/mcp.ts`, read-only; a person's
+  token/OAuth with the role, or an agent token one minted that reaches every collection whole; never a
+  service identity or the Ask). Known gaps: backups are outside the server and not shown; sign-in settings
+  are env-only, so turning on SSO is not audited; the log download and request counters are per instance;
+  page types, knowledge base settings, team placement and billing changes are not audited yet. Proofs:
+  `tests/system-health.test.ts`, `tests/system-units.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
@@ -2211,7 +2302,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). `page_view_days` / `page_feedback` (migration 055; page views per person per day and helpful votes, see `analytics/` above). `system_runs` / `system_samples` / `system_problems` / `system_problem_days` / `system_tokens` / `system_settings` / `admin_audit` (migration 056; System health and the append-only admin audit log, see `system/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger.
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -2233,7 +2324,10 @@ agent presence UI is picked) ·
 `ASK_REQUESTS_PER_MINUTE` (10) · `ASK_MAX_QUESTION_CHARS` (4000) · `ASK_MAX_CONTEXT_CHARS` (48000) · `EXPORT_RENDER_TIMEOUT_MS` (60000) · `SOURCES_POLL_SECONDS` (300; 0 = off) ·
 `SOURCES_ALLOW_PRIVATE_NETWORKS` (off) · `SOURCES_UPLOAD_MAX_MB` (50) · `SOURCES_MAX_ITEMS` (5000) ·
 `SOURCES_SECRET_KEY` (optional; else `JWT_SECRET`) · `SOURCES_EXPORT_MAX_UNZIPPED_MB` (100) ·
-`SOURCES_EXPORT_MAX_ENTRIES` (20000).
+`SOURCES_EXPORT_MAX_ENTRIES` (20000) · `LOG_FORMAT` (`json` | `pretty`) · `LOG_LEVEL` (info) ·
+`METRICS_TOKEN` (optional) · `SYSTEM_ADMIN_EMAILS` (optional) · `STORAGE_LIMIT_GB` (optional) ·
+`SYSTEM_SAMPLE_MINUTES` (5) · `SYSTEM_SAMPLE_RETENTION_DAYS` (90) · `SYSTEM_PROBLEM_RETENTION_DAYS` (90) ·
+`ADMIN_AUDIT_RETENTION_DAYS` (365).
 
 ## Conventions & gotchas
 

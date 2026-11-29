@@ -48,14 +48,19 @@ import { createEgressRoutes } from "./routes/egress.js";
 import { createSourceRoutes, type SourceRouteDeps } from "./routes/sources.js";
 import { createAskRoutes } from "./routes/ask.js";
 import { createHelperPrefsRoutes } from "./routes/helper-prefs.js";
+import { createMyConnectionsRoutes } from "./routes/my-connections.js";
 import { createFilterRoutes } from "./routes/filters.js";
 import { createPageTypeRoutes } from "./routes/page-types.js";
 import { createInboxRoutes } from "./routes/inbox.js";
 import { createReadRoutes } from "./routes/reads.js";
+import { createAnalyticsRoutes } from "./routes/analytics.js";
 import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
 import type { AskLimits } from "../ask/service.js";
 import { createFeatureRoutes } from "./routes/features.js";
 import type { LiveConnection } from "../sync/hocuspocus.js";
+import { createSystemRoutes } from "./routes/system.js";
+import { metricsAuthorized, renderMetrics, requestMetricsMiddleware } from "../system/metrics.js";
+import { pendingIndexCount } from "../index/indexer.js";
 
 export interface AppDeps extends ShareDeps {
   /** Server-side note writer for the MCP tools (backed by the sync server). */
@@ -204,6 +209,9 @@ function allowedOrigins(): string[] {
 export function createApp(deps: AppDeps): Hono {
   const app = new Hono();
 
+  // Request counts and speed for GET /metrics (method + status class only).
+  app.use("*", requestMetricsMiddleware());
+
   // CORS must run before any route (incl. Better Auth) so cross-origin browser
   // clients — chiefly the Tauri webview — succeed and can read auth headers.
   // Applied to everything; also answers OPTIONS preflights for /api/*.
@@ -251,6 +259,22 @@ export function createApp(deps: AppDeps): Hono {
   });
 
   app.get("/health", (c) => c.json({ ok: true }));
+
+  // Prometheus scrape (src/system/metrics.ts): bearer METRICS_TOKEN or a token
+  // minted in Settings > System > Connect monitoring. Numbers about the server only.
+  app.get("/metrics", async (c) => {
+    if (!(await metricsAuthorized(c.req.header("authorization")))) {
+      c.header("www-authenticate", 'Bearer realm="noam-metrics"');
+      return c.json({ error: "metrics_token_required" }, 401);
+    }
+    const body = await renderMetrics({
+      liveConnections: deps.liveConnections?.().length ?? 0,
+      searchPending: pendingIndexCount(),
+    });
+    c.header("content-type", "text/plain; version=0.0.4; charset=utf-8");
+    c.header("cache-control", "no-store");
+    return c.body(body);
+  });
 
   // ── MCP OAuth discovery (RFC 8414 / RFC 9728) ─────────────────────────────
   // These MUST sit at the origin root: our protected-resource metadata names
@@ -319,8 +343,10 @@ export function createApp(deps: AppDeps): Hono {
   );
   // Who last read a note and what it said then: the Ask's "what changed since I last read it" (migration 045).
   app.route("/api", createReadRoutes({ docWriter: deps.docWriter }));
+  app.route("/api", createAnalyticsRoutes());
   // Your helper: the caller's own Ask mascot and style (GET/PUT /api/me/helper).
   app.route("/api", createHelperPrefsRoutes());
+  app.route("/api", createMyConnectionsRoutes());
   app.route("/api", createFilterRoutes());
   app.route("/api", createPageTypeRoutes());
   app.route("/api", createInboxRoutes());
@@ -380,6 +406,8 @@ export function createApp(deps: AppDeps): Hono {
       onParticipantGone: deps.onParticipantGone,
     }),
   );
+  // Settings > System: server health, problems, the admin audit log, monitoring (migration 055).
+  app.route("/api", createSystemRoutes({ liveConnections: deps.liveConnections }));
   // Feature presets (visibility only), sidebar prefs, personal spaces (migration 037).
   app.route("/api", createFeatureRoutes({
       onRegistryChanged: deps.onRegistryChanged,

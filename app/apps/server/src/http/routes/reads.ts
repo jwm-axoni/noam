@@ -4,6 +4,7 @@ import type { DocWriter } from "../../mcp/doc-writer.js";
 import { effectivePermission } from "../../permissions/resolver.js";
 import { recordRead, type ReadPhase } from "../../reads/store.js";
 import { getSession } from "../session.js";
+import { recordPageView } from "../../analytics/store.js";
 
 /**
  * Read tracking (session-authenticated), behind the web Ask's "What changed
@@ -54,6 +55,13 @@ export function createReadRoutes(deps: ReadRouteDeps): Hono {
       content,
       phase: phase as ReadPhase,
     });
+    // A view for the page's analytics (src/analytics/): one per visit start.
+    // Best effort: a failed count never fails the read.
+    if (phase === "open") {
+      await recordPageView({ docId, userId: session.userId, vaultId: note.vault_id }).catch((e) =>
+        console.error("[analytics] view not counted", e),
+      );
+    }
     return c.json({ lastReadAt: state.lastReadAt ? state.lastReadAt.toISOString() : null, edits: state.edits });
   });
 

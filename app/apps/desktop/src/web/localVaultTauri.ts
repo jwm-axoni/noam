@@ -5,7 +5,7 @@ import { authManager } from "../lib/auth/authManager";
 import { bridgeManager } from "../lib/bridge";
 import { resolveVaultAsset } from "../lib/fileTypes/assetResolver";
 import * as ipc from "../lib/ipc";
-import { syncManager } from "../lib/sync/docSession";
+import { adoptServerId, syncManager } from "../lib/sync/docSession";
 import { useStore } from "../store";
 import { createLocalVault } from "./localVault";
 
@@ -28,6 +28,8 @@ export function createTauriLocalVault() {
       isSyncable: () => syncManager.isSyncable(),
       registryVaultId: () => syncManager.registry.vaultId,
       pathForDocId: (docId) => syncManager.registry.pathForDocId(docId),
+      adoptServerId: (relPath, docId) =>
+        adoptServerId(relPath, docId, useStore.getState().vault?.epoch),
       willSync: (relPath) => syncManager.willSync(relPath),
       openDoc: (bridge, relPath, extras) => syncManager.openDoc(bridge, relPath, extras),
       closeCurrent: () => syncManager.closeCurrent(),

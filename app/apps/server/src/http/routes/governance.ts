@@ -1,4 +1,6 @@
 import { Hono, type Context } from "hono";
+import { auditByUser } from "../../system/audit.js";
+import { inPersonalSpace, resourceLabel } from "../../system/describe.js";
 import { pool } from "../../db/pool.js";
 import {
   checkReferences,
@@ -113,6 +115,12 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       const policy = parsePolicy(body);
       await checkReferences(gate.orgId, policy);
       await writePolicy(gate.orgId, policy, gate.userId);
+      await auditByUser(gate.userId, {
+        orgId: gate.orgId,
+        area: "verification",
+        action: "review_rules.set",
+        summary: "Changed the workspace's review rules",
+      });
     } catch (err) {
       if (err instanceof PolicyValidationError) return c.json({ error: err.message, code: err.code }, 400);
       throw err;
@@ -498,6 +506,14 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       }
       if (rule) await checkVerifierRefs(g.note.organization_id, rule.verifiers);
       await writePageRule(g.docId, g.note.organization_id, rule, g.userId, adminSet);
+      await auditByUser(g.userId, {
+        orgId: g.note.organization_id,
+        area: "verification",
+        action: rule ? "page_rule.set" : "page_rule.clear",
+        summary: `${rule ? "Changed how" : "Reset how"} ${await resourceLabel("file", g.docId)} is verified`,
+        target: (await inPersonalSpace("file", g.docId).catch(() => true)) ? null : { type: "note", id: g.docId },
+        details: rule ? { mode: rule.mode } : undefined,
+      });
     } catch (err) {
       if (err instanceof PolicyValidationError) return c.json({ error: err.message, code: err.code }, 400);
       throw err;

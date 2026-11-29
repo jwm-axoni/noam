@@ -4,7 +4,7 @@ import { resweepNotes } from "./sweep.js";
 import { setLifecycle, withLifecycleLock, type Verifier } from "./verification.js";
 
 /**
- * The verified lock (migration 055; the web's byline + Edit button, MCP's
+ * The verified lock (migration 057; the web's byline + Edit button, MCP's
  * `editVerified`). A page whose badge says Verified is LOCKED: it opens
  * read-only on the web, agents must say `editVerified: true` to write it, and
  * the first real change to it sends it back to review

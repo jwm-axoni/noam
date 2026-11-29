@@ -58,6 +58,9 @@ import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
 import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
 import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
 import { filePageTool, listInboxTool } from "../inbox/mcp.js";
+import { getSystemHealthTool, listAdminAuditTool, listSystemProblemsTool } from "../system/mcp.js";
+import { getPageActivityTool, getUsageReportTool, ratePageTool } from "../analytics/mcp.js";
+import { listMyConnectionsTool } from "../connections/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -1128,6 +1131,103 @@ const BASE_TOOLS: McpTool[] = [
       additionalProperties: false,
     },
     handler: (ctx, a) => filePageTool(ctx, reqStr(a, "docId"), a.type),
+  },
+  // ── system health (src/system/) ── what Settings > System shows, read-only, for owners/admins.
+  {
+    name: "get_system_health",
+    description:
+      "Read the server's health as Settings > System > Overview shows it: status and what needs attention in plain words, version and uptime, CPU, memory, storage (size, what it is made of, growth and when it fills at this rate), background work (live editing, search updates, email, imports, automations, directory sync) and a day-by-day trend. Numbers only, no names or page text. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace); on a server with several workspaces only for the people in SYSTEM_ADMIN_EMAILS.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => getSystemHealthTool(ctx),
+  },
+  {
+    name: "list_system_problems",
+    description:
+      "List the warnings, errors and crashes the server recorded, grouped (one entry per kind of problem, with how often it happened), worst and newest first. Each has where it happened, what it means for people and the likely fix when Noam knows one. Secrets, emails and page text are never included. Same access as get_system_health.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 90, description: "How far back, in days (default 7)" },
+        level: { type: "string", enum: ["warning", "error", "crash"], description: "Only this kind" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listSystemProblemsTool(ctx, a),
+  },
+  {
+    name: "list_admin_audit",
+    description:
+      "Read the workspace's admin audit log, newest first: who changed members, permissions, sharing, sign-in, tokens, agents, egress rules, verification or settings, and when, each in one plain sentence. Page views and edits are not here. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace). Pass nextCursor back as cursor for the next page.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 3650, description: "How far back, in days (default 30)" },
+        area: {
+          type: "string",
+          enum: ["members", "permissions", "sharing", "tokens", "agents", "sign_in", "egress", "verification", "settings", "groups", "billing", "system"],
+          description: "Only this area",
+        },
+        cursor: S("nextCursor from the previous page"),
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Entries per page (default 50)" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listAdminAuditTool(ctx, a),
+  },
+  // ── page and usage analytics (src/analytics/) ── views, helpful votes, the workspace report.
+  {
+    name: "get_page_activity",
+    description:
+      "How a page is used: views and the number of people who opened it in the last `days` (7, 30 or 90; default 30), views per day, how many said it was helpful (yes/no), agent reads, and the latest edits and comments. `viewers` (who opened it) and `feedback` (what people said was missing) are filled only when the token's person owns the page or is a workspace owner/admin, else null. Returns no page text.",
+    inputSchema: {
+      type: "object",
+      properties: { docId: S("Note docId"), days: { type: "number", enum: [7, 30, 90], description: "Window in days (default 30)" } },
+      required: ["docId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => getPageActivityTool(ctx, reqStr(a, "docId"), a.days),
+  },
+  {
+    name: "get_usage_report",
+    description:
+      "The workspace's usage report, as owners and admins see it in Settings > Usage: active people (of all members), page views (and the window before), pages edited and by how many people, agent reads, active people per day, views and helpful votes per space, the most viewed pages, and pages that need attention (several people said not helpful, or nobody opened them in 90 days). Counts only, no person is named. For an owner/admin's own token, or an agent token they made for the whole workspace.",
+    inputSchema: {
+      type: "object",
+      properties: { days: { type: "number", enum: [7, 30, 90], description: "Window in days (default 30)" } },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => getUsageReportTool(ctx, a.days),
+  },
+  {
+    name: "rate_page",
+    description:
+      "Say whether a page was helpful, as the token's person: `helpful` true or false (one vote per person, a new one replaces it), or null to take the vote back. With false you may add `note`, a short line (up to 500 characters) on what was missing, which the page's owner sees on its Activity tab. Needs read access to the page.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        docId: S("Note docId"),
+        helpful: { type: ["boolean", "null"], description: "true = helpful, false = not helpful, null = remove the vote" },
+        note: S("Optional, with helpful: false: what was missing"),
+      },
+      required: ["docId", "helpful"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => ratePageTool(ctx, reqStr(a, "docId"), a.helpful, a.note),
+  },
+  // ── Your settings › Connections (src/connections/) ── the AI tools connected as the person.
+  {
+    name: "list_my_connections",
+    description:
+      "List the AI tools connected to this workspace as the person: each MCP client that signed in through the browser (Claude Code, Codex, Claude Desktop and others) and each older personal token, with when it connected and was last used. Also gives the MCP server address to connect another tool to. Read only: a tool is signed out from Your settings › Connections. For the person's own sign-in or token only, not agent or service tokens.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => listMyConnectionsTool(ctx),
   },
   // ── the company Home page (src/portal/) ── what everyone sees first: Featured pages and News.
   {

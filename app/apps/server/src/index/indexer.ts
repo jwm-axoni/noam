@@ -480,6 +480,11 @@ export function scheduleKnowledgeCatalogReprojection(
   return recovery.promise;
 }
 
+/** Pages waiting for their debounced re-index on this process (Settings > System, /metrics). */
+export function pendingIndexCount(): number {
+  return pending.size;
+}
+
 /**
  * Schedule a debounced (re)index for a doc. Called from the sync server's store
  * hook — repeated calls within the window reset the timer so only the last one
@@ -488,6 +493,7 @@ export function scheduleKnowledgeCatalogReprojection(
  * can still read the previous generation. Debounced indexing remains
  * best-effort and logs its own failures.
  */
+
 export async function scheduleIndex(
   docId: string,
   delayMs: number = DEBOUNCE_MS,

@@ -3,6 +3,7 @@ import { Hono } from "hono";
 import type { Context } from "hono";
 import { pool } from "../../db/pool.js";
 import { orgRole } from "../../permissions/lookup.js";
+import { auditByUser, personName } from "../../system/audit.js";
 import { getSession } from "../session.js";
 import { canAddMember } from "../../billing/entitlements.js";
 import {
@@ -309,6 +310,14 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     );
     const displayName = who.rows[0]?.name?.trim() || session.email;
     void announceMemberJoined(organizationId, displayName);
+    await auditByUser(session.userId, {
+      orgId: organizationId,
+      area: "members",
+      action: "member.join_code",
+      summary: `Joined with the join code as ${roleWord(role)}`,
+      target: { type: "user", id: session.userId },
+      details: { role },
+    });
 
     return c.json({ organizationId, name: target.name, alreadyMember: false, role });
   });
@@ -500,7 +509,16 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
       return c.json({ error: "Only the owner can remove an admin" }, 403);
     }
 
+    const removedName = await personName(targetUserId);
     await revokeMembership(deps, orgId, targetUserId);
+    await auditByUser(session.userId, {
+      orgId,
+      area: "members",
+      action: "member.remove",
+      summary: `Removed ${removedName} from the workspace`,
+      target: { type: "user", id: targetUserId },
+      details: { role: targetRole },
+    });
     return c.json({ removed: true });
   });
 
@@ -549,6 +567,14 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     const orgName = people[0]?.org_name ?? "your workspace";
 
     await revokeMembership(deps, orgId, session.userId);
+    await auditByUser(session.userId, {
+      orgId,
+      area: "members",
+      action: "member.leave",
+      summary: "Left the workspace",
+      target: { type: "user", id: session.userId },
+      details: { role },
+    });
 
     // Fire-and-forget, after the commit: a mail failure must never undo or
     // block a leave, and nothing here is a link the reader has to follow.
@@ -642,10 +668,22 @@ export function createOrgRoutes(deps: OrgDeps): Hono {
     for (const d of docs.rows) deps.disconnectDoc(d.vault_id, d.id);
     for (const vaultId of vaultIds) deps.onAclChanged(vaultId);
 
+    await auditByUser(session.userId, {
+      orgId,
+      area: "members",
+      action: "member.role",
+      summary: `Changed ${await personName(targetUserId)} from ${roleWord(targetRole)} to ${roleWord(role)}`,
+      target: { type: "user", id: targetUserId },
+      details: { from: targetRole, to: role },
+    });
     return c.json({ updated: true, role });
   });
 
   return orgRoutes;
+}
+
+function roleWord(role: string): string {
+  return role === "admin" ? "Admin" : role === "owner" ? "Owner" : "Member";
 }
 
 /**

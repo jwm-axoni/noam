@@ -53,6 +53,12 @@ export interface LocalVaultDeps {
     isSyncable(): boolean;
     registryVaultId(): string | null;
     pathForDocId(docId: string): string | null;
+    /**
+     * Before a note opens from the folder: make the folder's index know it by
+     * the server's doc id (`docSession.ts adoptServerId`), so this note has one
+     * CRDT history on both screens.
+     */
+    adoptServerId(relPath: string, docId: string): Promise<void>;
     willSync(relPath: string): boolean;
     openDoc(
       bridge: NoteBridge,
@@ -341,6 +347,14 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
       if (stale()) return null;
       const relPath = deps.sync.pathForDocId(docId);
       if (!relPath) return browserPath();
+      // Before the bridge loads its history: one history per note on both
+      // screens, keyed by the server's id (see `adoptServerId`).
+      try {
+        await deps.sync.adoptServerId(relPath, docId);
+      } catch (e) {
+        log(`could not adopt the server's id for ${relPath}`, e);
+      }
+      if (stale()) return null;
       // Pull before seed (spec 03 §5): a mapped note never seeds from its file
       // until the server has answered (`confirmOpenDoc`).
       const bridge = await deps.bridges.openNote(relPath, docId, { seedFromFile: !deps.sync.willSync(relPath) });

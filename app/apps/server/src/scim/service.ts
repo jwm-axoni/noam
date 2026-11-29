@@ -19,6 +19,7 @@ import {
   type GroupRow,
   lockUsers,
 } from "../groups/store.js";
+import { DIRECTORY_ACTOR, personName, recordAdminAudit } from "../system/audit.js";
 
 /** The SCIM Users collection path; kept as one constant so routes, `location` and `$ref` agree. */
 export const USERS = "/Users";
@@ -330,7 +331,17 @@ export async function createUser(deps: ScimDeps, orgId: string, body: Json): Pro
   } finally {
     client.release();
   }
-  if (active) await broadcastOrg(deps, orgId);
+  if (active) {
+    await recordAdminAudit({
+      orgId,
+      actor: DIRECTORY_ACTOR,
+      area: "members",
+      action: "scim.add",
+      summary: `Directory sync added ${await personName(userId)}`,
+      target: { type: "user", id: userId },
+    });
+    await broadcastOrg(deps, orgId);
+  }
   // Linking an existing member as inactive is a deactivation, and takes the
   // same path a later `active: false` would (membership, sessions, tokens).
   else await setActive(deps, orgId, userId, false);
@@ -382,6 +393,15 @@ async function deactivate(deps: ScimDeps, orgId: string, userId: string): Promis
     // Group MEMBERSHIPS are kept (the IdP owns them and may not re-send them
     // on reactivation; inert while the member row is gone); stewardships go.
     await revokeMembership(deps, orgId, userId, { keepGroupMemberships: true });
+    await recordAdminAudit({
+      orgId,
+      actor: DIRECTORY_ACTOR,
+      area: "members",
+      action: "scim.deactivate",
+      summary: `Directory sync deactivated ${await personName(userId)}`,
+      target: { type: "user", id: userId },
+      details: { role },
+    });
   } else {
     // Not a member (already deactivated, or removed by hand): redo the
     // database half of `revokeMembership` — its socket kick has nothing left
@@ -464,7 +484,17 @@ async function reactivate(deps: ScimDeps, orgId: string, userId: string): Promis
   } finally {
     client.release();
   }
-  if (added) await broadcastOrg(deps, orgId);
+  if (added) {
+    await recordAdminAudit({
+      orgId,
+      actor: DIRECTORY_ACTOR,
+      area: "members",
+      action: "scim.reactivate",
+      summary: `Directory sync reactivated ${await personName(userId)}`,
+      target: { type: "user", id: userId },
+    });
+    await broadcastOrg(deps, orgId);
+  }
 }
 
 interface UserPatch {
@@ -615,6 +645,14 @@ export async function deleteUser(deps: ScimDeps, orgId: string, userId: string):
       await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
       await client.query("DELETE FROM scim_users WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
       await client.query("COMMIT");
+      await recordAdminAudit({
+        orgId,
+        actor: DIRECTORY_ACTOR,
+        area: "members",
+        action: "scim.delete",
+        summary: `Directory sync removed ${await personName(userId)}`,
+        target: { type: "user", id: userId },
+      });
       return;
     } catch (err) {
       await client.query("ROLLBACK").catch(() => {});

@@ -22,6 +22,8 @@ import { isAskShortcut, pageAskVisible } from "./pageAskModel";
 import { useNoteVerification, VerificationByline, VerificationDialog, VerifiedEditControl } from "./Verification";
 import { verifiedLockUi } from "./verificationModel";
 import { PageInfoPanel } from "./PageInfoPanel";
+import { ActivityPanel, ACTIVITY_ICON, HelpfulThumbs, usePublishedView } from "./PageActivity";
+import { UsagePage } from "./UsagePage";
 import { PropertiesSidePanel } from "./PropertiesSidePanel";
 import { typeRelationKeys } from "./relationsModel";
 import { CommentsPanel, useNoteComments } from "./CommentsPanel";
@@ -118,6 +120,7 @@ import { KnowledgeBaseSettingsPage } from "./KnowledgeBaseSettingsPage";
 import { spaceSettingsTarget } from "./kbSettingsModel";
 import type { KnowledgeBaseListItem } from "../lib/knowledgeBaseTypes";
 import { HelperPrefsProvider } from "./HelperPrefs";
+import { MyConnectionsPage } from "./MyConnectionsPage";
 import { HelperSettingsPage, HelperWindow } from "./HelperEditor";
 import { GeneralPage } from "./GeneralPage";
 import { MembersPage } from "./MembersPage";
@@ -135,7 +138,7 @@ import { typeDefOf, typeKeyOf, typeNameProblem, typeSeedKeys, typeSummary } from
 import { DatabaseView, NewDatabaseDialog } from "./DatabasePage";
 import { databaseSeed, typeChoices } from "./databaseModel";
 import { DeletePageDialog, MovePageDialog, RenamePageDialog, RowMenu, type RowTarget } from "./RowMenu";
-import { duplicateError, pageLink, type RowAction } from "./rowMenuModel";
+import { duplicateError, pageLink, renameError, type RowAction } from "./rowMenuModel";
 import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
@@ -320,10 +323,12 @@ const NO_PARTICIPANTS: Participant[] = [];
 const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
   me: ICON.person,
   helper: ICON.sparkle,
+  "my-connections": ICON.plug,
   general: ICON.gear,
   members: ICON.users,
   groups: ICON.grid,
   managed: ICON.folderLock,
+  usage: ACTIVITY_ICON,
   service: ICON.agent,
   egress: ICON.check,
   governance: ICON.shield,
@@ -1213,6 +1218,7 @@ function WebWorkspace({
     (knowledgeBases === null || (!!openVaultId && inKnowledgeBasePath(knowledgeBases, openVaultId, note.path)));
   const onPublishedSide = !!kbNote?.published && (kbNote.access === "published" || kbSide === "published");
   const noteReads = useNoteReads(api, !isPage && note && !onPublishedSide && !kbHoldEditor ? note.docId : null);
+  usePublishedView(api, !isPage && note && onPublishedSide ? note.docId : null);
   const showPageAsk = pageAskVisible({ hasNote: !!note, isPage, drawer });
   const [askCardOpen, setAskCardOpen] = useState(false);
   // The Personalize window (Your helper, option A), opened from the card's mascot.
@@ -1792,6 +1798,21 @@ function WebWorkspace({
                 {SETTINGS_ICON.helper}
                 <span className="web-side-row-label">Your helper</span>
               </a>
+              <a
+                href={settingsHref(vaultKey(vault), "my-connections")}
+                className={`web-side-nav-row${settingsTab === "my-connections" ? " is-active" : ""}`}
+                aria-current={settingsTab === "my-connections" ? "page" : undefined}
+                data-rail-tip="Connections"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setSheetOpen(false);
+                  navigate(settingsHref(vaultKey(vault), "my-connections"));
+                }}
+              >
+                {SETTINGS_ICON["my-connections"]}
+                <span className="web-side-row-label">Connections</span>
+              </a>
               {isVaultAdmin && <div className="web-side-label">Workspace settings</div>}
               {isVaultAdmin && VAULT_SETTINGS_ROWS.map(({ tab, label }) => (
                 <a
@@ -2121,6 +2142,8 @@ function WebWorkspace({
                       ? { label: "Your settings", icon: ICON.person }
                       : settingsTab === "helper"
                         ? { label: "Your helper", icon: SETTINGS_ICON.helper }
+                        : settingsTab === "my-connections"
+                          ? { label: "Connections", icon: SETTINGS_ICON["my-connections"] }
                         : {
                           label: VAULT_SETTINGS_ROWS.find((r) => r.tab === settingsTab)?.label ?? "Settings",
                           icon: SETTINGS_ICON[settingsTab],
@@ -2152,6 +2175,7 @@ function WebWorkspace({
                 />
               ) : null
             }
+            feedback={!isPage && note ? <HelpfulThumbs key={note.docId} api={api} docId={note.docId} /> : null}
             share={
               !isPage && note ? (
                 <ShareButton
@@ -2192,6 +2216,8 @@ function WebWorkspace({
               />
             ) : showSpaceSettings ? (
               <KnowledgeBaseSettingsPage api={api} folderId={spaceSettingsFolder} onOpenNote={openNote} />
+            ) : showSettings && settingsTab === "my-connections" ? (
+              <MyConnectionsPage key={vault.organizationId} api={api} orgId={vault.organizationId} />
             ) : showSettings && settingsTab === "helper" ? (
               <HelperSettingsPage notes={shownNotes} />
             ) : showSettings && settingsTab === "me" ? (
@@ -2244,6 +2270,16 @@ function WebWorkspace({
                     vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)}
                     onOpenLog={() => navigate(`${settingsHref(vaultKey(vault), "egress")}?tab=log`)}
                     onOpenAllowlist={() => navigate(settingsHref(vaultKey(vault), "egress"))}
+                  />
+                ) : settingsTab === "usage" ? (
+                  <UsagePage
+                    key={vault.organizationId}
+                    api={api}
+                    orgId={vault.organizationId}
+                    onOpenNote={(vaultId, docId) => {
+                      const v = (vaults ?? []).find((x) => x.id === vaultId) ?? vault;
+                      navigate(noteHref(vaultKey(v), docId));
+                    }}
                   />
                 ) : settingsTab === "service" ? (
                   <ServicePage key={vault.organizationId} api={api} orgId={vault.organizationId} vaultIds={(vaults ?? [vault]).filter((v) => v.organizationId === vault.organizationId).map((v) => v.id)} />
@@ -2413,6 +2449,20 @@ function WebWorkspace({
                     onError={(m) => toast(m, "error")}
                   />
                 )}
+                onRename={async (nextPath) => {
+                  try {
+                    await api.updateNote(note.docId, { relPath: nextPath });
+                  } catch (e) {
+                    return renameError(e);
+                  }
+                  try {
+                    await reloadTree(vault);
+                  } catch {
+                    /* the rename is saved; the next read of the tree shows it */
+                  }
+                  return null;
+                }}
+                onTitleRefused={(m) => toast(m, "error")}
                 onChangeIcon={(at, face) =>
                   setIconPick({
                     docId: note.docId,
@@ -2582,6 +2632,7 @@ function WebWorkspace({
                   />
                 ) : null
               }
+              activity={drawer === "activity" && note ? <ActivityPanel key={note.docId} api={api} docId={note.docId} /> : null}
               info={
                 drawer === "info" && note ? (
                   <PageInfoPanel api={api} vaultId={vault.id} docId={note.docId} onOpenNote={openNote} />

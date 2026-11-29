@@ -18,6 +18,12 @@ const TABLES = [
   "mcp_audit",
   "egress_audit",
   "ask_audit",
+  "admin_audit",
+  "system_samples",
+  "system_runs",
+  "system_problem_days",
+  "system_problems",
+  "system_tokens",
   "mcp_tokens",
   "shares",
   "notes",
@@ -53,9 +59,15 @@ export async function resetDb(): Promise<void> {
     await client.query("BEGIN");
     await client.query("ALTER TABLE egress_audit DISABLE TRIGGER egress_audit_no_truncate");
     await client.query("ALTER TABLE ask_audit DISABLE TRIGGER ask_audit_no_truncate");
+    await client.query("ALTER TABLE admin_audit DISABLE TRIGGER admin_audit_no_truncate");
     await client.query(`TRUNCATE ${TABLES.join(", ")} RESTART IDENTITY CASCADE`);
     await client.query("ALTER TABLE egress_audit ENABLE TRIGGER egress_audit_no_truncate");
     await client.query("ALTER TABLE ask_audit ENABLE TRIGGER ask_audit_no_truncate");
+    await client.query("ALTER TABLE admin_audit ENABLE TRIGGER admin_audit_no_truncate");
+    await client.query(
+      `UPDATE system_settings SET alerts_enabled = true, storage_alert_pct = 80,
+              last_storage_alert_at = NULL, last_crash_alert_at = NULL, updated_by = NULL, updated_at = now()`,
+    );
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

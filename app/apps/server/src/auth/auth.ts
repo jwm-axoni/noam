@@ -283,6 +283,36 @@ export const auth = betterAuth({
         afterAcceptInvitation: async (data) => {
           const name = data.user.name?.trim() || data.user.email;
           await announceMemberJoined(data.organization.id, name);
+          const { auditByUser } = await import("../system/audit.js");
+          await auditByUser(data.user.id, {
+            orgId: data.organization.id,
+            area: "members",
+            action: "invitation.accept",
+            summary: `Accepted an invitation as ${data.invitation.role === "admin" ? "Admin" : "Member"}`,
+            target: { type: "invitation", id: data.invitation.id },
+          });
+        },
+        // The admin audit log (src/system/audit.ts). Lazy: auth.ts loads first.
+        afterCreateInvitation: async (data) => {
+          const { auditByUser } = await import("../system/audit.js");
+          await auditByUser(data.inviter.id, {
+            orgId: data.organization.id,
+            area: "members",
+            action: "invitation.create",
+            summary: `Invited ${data.invitation.email} as ${data.invitation.role === "admin" ? "Admin" : "Member"}`,
+            target: { type: "invitation", id: data.invitation.id },
+            details: { role: data.invitation.role },
+          });
+        },
+        afterCancelInvitation: async (data) => {
+          const { auditByUser } = await import("../system/audit.js");
+          await auditByUser(data.cancelledBy.id, {
+            orgId: data.organization.id,
+            area: "members",
+            action: "invitation.cancel",
+            summary: `Cancelled the invitation to ${data.invitation.email}`,
+            target: { type: "invitation", id: data.invitation.id },
+          });
         },
         // Role changes must go through PATCH /api/orgs/:orgId/members/:userId,
         // which enforces our stricter matrix (an admin may not touch another

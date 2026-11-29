@@ -25,7 +25,7 @@ import { pool, resetDb } from "./helpers/db.js";
 import { seedFolder, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
 /**
- * The verified lock (migration 055, `governance/verified-lock.ts`): a verified
+ * The verified lock (migration 057, `governance/verified-lock.ts`): a verified
  * page outside My notes and every knowledge base is locked; the web asks once
  * before editing it, agents must pass `editVerified: true`, and the first real
  * change sends it back to review, which the reviewer's check ends.

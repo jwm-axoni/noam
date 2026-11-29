@@ -319,7 +319,7 @@ export interface Lifecycle {
   setAt: string;
   /**
    * Why it is in review: null when someone asked for one, `edited_after_verified`
-   * when the page was edited while it was verified (migration 055, `verified-lock.ts`).
+   * when the page was edited while it was verified (migration 057, `verified-lock.ts`).
    */
   origin: LifecycleOrigin | null;
 }
