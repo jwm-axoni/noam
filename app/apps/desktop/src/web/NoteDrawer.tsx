@@ -19,6 +19,7 @@ import {
 } from "./drawer";
 import { ICON } from "./WebChrome";
 import { SHIELD_CHECK } from "./Verification";
+import { ACTIVITY_ICON } from "./PageActivity";
 
 /** The Access panel's own shield (`AccessPanel` ICON.shield), at tab size. */
 const SHIELD = (
@@ -59,6 +60,7 @@ export const DRAWER_TAB_ICON: Record<DrawerTab, ReactNode> = {
   ask: ICON.sparkle,
   properties: PROPERTIES_ICON,
   info: INFO,
+  activity: ACTIVITY_ICON,
   comments: COMMENT_ICON,
 };
 
@@ -158,6 +160,7 @@ export const DRAWER_TAB_TITLE: Record<DrawerTab, string> = {
   ask: DRAWER_TAB_LABEL.ask,
   properties: DRAWER_TAB_LABEL.properties,
   info: DRAWER_TAB_LABEL.info,
+  activity: DRAWER_TAB_LABEL.activity,
   comments: DRAWER_TAB_LABEL.comments,
 };
 
@@ -177,6 +180,7 @@ export function NoteDrawer({
   accessEntries,
   ask,
   info,
+  activity,
   properties,
   comments,
 }: {
@@ -195,6 +199,8 @@ export function NoteDrawer({
   ask?: ReactNode;
   /** The Page info tab's panel (no store binding either). */
   info?: ReactNode;
+  /** The Activity tab's panel (no store binding either). */
+  activity?: ReactNode;
   /** The Properties tab's panel (no store binding either). */
   properties?: ReactNode;
   /** The Comments tab's panel (no store binding either). */
@@ -244,6 +250,11 @@ export function NoteDrawer({
               <span className="web-drawer-title-icon is-muted">{INFO}</span>
               {DRAWER_TAB_TITLE.info}
             </>
+          ) : tab === "activity" ? (
+            <>
+              <span className="web-drawer-title-icon is-muted">{ACTIVITY_ICON}</span>
+              {DRAWER_TAB_TITLE.activity}
+            </>
           ) : tab === "properties" ? (
             <>
               <span className="web-drawer-title-icon is-muted">{PROPERTIES_ICON}</span>
@@ -267,9 +278,10 @@ export function NoteDrawer({
       <div className="web-drawer-body" id={DRAWER_PANEL_ID} role="region" aria-labelledby={headingId}>
         {tab === "ask" && ask}
         {tab === "info" && info}
+        {tab === "activity" && activity}
         {tab === "properties" && properties}
         {tab === "comments" && comments}
-        {!ready && tab !== "ask" && tab !== "info" && tab !== "properties" && tab !== "comments" && (
+        {!ready && tab !== "ask" && tab !== "info" && tab !== "activity" && tab !== "properties" && tab !== "comments" && (
           <div className="muted version-panel-empty">Loading…</div>
         )}
         {ready && tab === "history" && docId && <HistoryTab key={docId} docId={docId} onClose={onClose} />}

@@ -753,6 +753,48 @@ export interface PageFaceRow {
   type: string | null;
 }
 
+/** Page analytics (server `src/analytics/`, `GET /api/notes/:id/activity`). */
+export interface PageActivity {
+  days: 7 | 30 | 90;
+  views: number;
+  people: number;
+  daily: { day: string; views: number }[];
+  helpful: { yes: number; no: number };
+  myVote: boolean | null;
+  agentReads: number;
+  recent: { kind: "edited" | "commented"; name: string | null; at: string }[];
+  /** Only for the page's owner and workspace admins; null otherwise. */
+  viewers: { total: number; people: { userId: string; name: string | null; lastViewedAt: string }[] } | null;
+  /** Only for the page's owner and workspace admins; null otherwise. */
+  feedback: { name: string | null; note: string; at: string }[] | null;
+}
+
+export interface UsagePageRow {
+  docId: string;
+  vaultId: string;
+  relPath: string;
+  people: number;
+  views: number;
+  helpful: { yes: number; no: number };
+}
+
+/** The workspace Usage report (`GET /api/orgs/:orgId/usage`, owners/admins). Counts only. */
+export interface UsageReport {
+  days: 7 | 30 | 90;
+  members: number;
+  activePeople: number;
+  pageViews: number;
+  previousPageViews: number;
+  pagesEdited: number;
+  editors: number;
+  agentReads: number;
+  agents: number;
+  daily: { day: string; people: number }[];
+  spaces: { name: string; people: number; views: number; helpful: { yes: number; no: number } }[];
+  topPages: UsagePageRow[];
+  needsAttention: (UsagePageRow & { reason: "not_helpful" | "unread"; notHelpful: number; lastViewedAt: string | null })[];
+}
+
 export interface NoteBacklink {
   id: string;
   path: string;
@@ -1679,6 +1721,30 @@ export class ApiClient {
       `/api/vaults/${encodeURIComponent(vaultId)}/search?${params}`,
     );
     return { items: Array.isArray(data?.items) ? data.items : [], nextCursor: data?.nextCursor ?? null, total: Number(data?.total ?? 0) };
+  }
+
+  /** How a page is used: views, people, helpful votes, recent activity (names only for its owner and admins). */
+  async pageActivity(docId: string, days: 7 | 30 | 90 = 30): Promise<PageActivity> {
+    const { data } = await this.request<PageActivity>("GET", `/api/notes/${encodeURIComponent(docId)}/activity`, {
+      query: { days: String(days) },
+    });
+    return data;
+  }
+
+  /** Say whether a page was helpful (null takes the vote back); a note only goes with a "no". */
+  async setPageFeedback(docId: string, helpful: boolean | null, note?: string | null): Promise<{ helpful: boolean | null }> {
+    const { data } = await this.request<{ helpful: boolean | null }>("PUT", `/api/notes/${encodeURIComponent(docId)}/feedback`, {
+      body: { helpful, ...(note ? { note } : {}) },
+    });
+    return data;
+  }
+
+  /** The workspace Usage report (owners and admins). */
+  async orgUsage(orgId: string, days: 7 | 30 | 90 = 30): Promise<UsageReport> {
+    const { data } = await this.request<UsageReport>("GET", `/api/orgs/${encodeURIComponent(orgId)}/usage`, {
+      query: { days: String(days) },
+    });
+    return data;
   }
 
   /** The readable notes whose wikilinks resolve to this one (server stand-in for the desktop index). */

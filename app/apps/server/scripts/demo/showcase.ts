@@ -24,6 +24,7 @@
 //  Generic sample data only: no real company, product or person.
 // ============================================================================
 
+import { seedAnalyticsShowcase } from "./analyticsShowcase.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as Y from "yjs";
@@ -1260,6 +1261,9 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
     { key: "Related to", kind: "pages", required: false },
     { key: "tags", kind: "tags", required: false },
   ]);
+
+  // Page views and helpful votes for the Activity tab and Settings › Usage.
+  await seedAnalyticsShowcase({ vaultId, userIds: [ownerId, ...userIds], docIdByPath });
 
   return { docIdByPath };
 }

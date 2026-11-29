@@ -47,7 +47,7 @@ describe("tabs without a note (empty vault, note not available)", () => {
     expect(drawerTabNeedsNote("comments")).toBe(true);
     expect(drawerTabNeedsNote("access")).toBe(false);
     expect(drawerTabNeedsNote("people")).toBe(false);
-    expect(enabledDrawerTabs(true)).toEqual(["history", "access", "people", "ask", "properties", "info", "comments"]);
+    expect(enabledDrawerTabs(true)).toEqual(["history", "access", "people", "ask", "properties", "info", "activity", "comments"]);
     expect(enabledDrawerTabs(false)).toEqual(["access", "people", "ask"]);
   });
 
