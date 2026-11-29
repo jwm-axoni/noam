@@ -22,7 +22,7 @@ import "./styles/graphite-chrome.css";
 import { lazy, Suspense } from "react";
 import App from "./App";
 import { platformKind } from "./lib/platform/current";
-import { desktopShell } from "./lib/desktopShell";
+import { resolveDesktopShell } from "./lib/desktopShell";
 import { initPlatform } from "./lib/platform";
 import { initHeadingColor } from "./lib/prefs";
 import { initTheme } from "./lib/theme";
@@ -47,25 +47,30 @@ mirrorConsoleToTerminal();
 // desktop `App` is built around a vault folder on disk. Lazy, so the desktop
 // never loads it.
 const WebApp = lazy(() => import("./web/WebApp").then((m) => ({ default: m.WebApp })));
-// The Mac app can host those same screens instead of the classic app
-// (`lib/desktopShell.ts`: opt-in per Mac until local folders reach them).
+// The Mac app hosts those same screens instead of the classic app, unless this
+// Mac has no server saved (`lib/desktopShell.ts`: the classic app runs locally).
 const DesktopWebApp = lazy(() => import("./web/DesktopWebApp").then((m) => ({ default: m.DesktopWebApp })));
-const shell = platformKind() === "web" ? "browser" : desktopShell() === "web" ? "desktop-web" : "classic";
 
-ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
-  <React.StrictMode>
-    {shell === "classic" ? (
-      <App />
-    ) : (
-      <Suspense fallback={<div className="booting">Loading…</div>}>
-        {shell === "browser" ? <WebApp /> : <DesktopWebApp />}
-      </Suspense>
-    )}
-  </React.StrictMode>,
-);
-// Render is synchronous up to the first commit's paint, so this is the cost of
-// parsing + evaluating the bundle plus React's first render.
-perf.mark("react-mount");
+async function boot() {
+  const shell =
+    platformKind() === "web" ? "browser" : (await resolveDesktopShell()) === "web" ? "desktop-web" : "classic";
+  ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
+    <React.StrictMode>
+      {shell === "classic" ? (
+        <App />
+      ) : (
+        <Suspense fallback={<div className="booting">Loading…</div>}>
+          {shell === "browser" ? <WebApp /> : <DesktopWebApp />}
+        </Suspense>
+      )}
+    </React.StrictMode>,
+  );
+  // Render is synchronous up to the first commit's paint, so this is the cost of
+  // parsing + evaluating the bundle plus React's first render (plus, on a Mac
+  // with no saved screens choice, one IPC read of the saved server).
+  perf.mark("react-mount");
+}
+void boot();
 // The native menu bar (File, Edit, Insert, Format, View …). One async IPC
 // call, after the first paint so it never delays it; its items dispatch to
 // `menu/menuActions.ts`, which App installs on mount.

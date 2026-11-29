@@ -9,7 +9,13 @@
 //
 // or for a whole build, `VITE_NOAM_DESKTOP_SHELL=classic`. A saved choice beats
 // the build's. iPhone and iPad always keep the classic app's phone shell.
+//
+// With no choice either way, a Mac that has never saved a server opens the
+// classic app: the web screens always need a server, and the classic app is
+// the one that runs on this Mac alone (the owner's call, 2026-11-29: "a user
+// should be able to run locally if they want").
 
+import { getServerUrl } from "./ipc";
 import { isMobileOS } from "./shellMode";
 
 export const DESKTOP_SHELL_KEY = "noam.desktop.shell";
@@ -20,27 +26,54 @@ function asShell(value: string | null | undefined): DesktopShell | null {
   return value === "web" || value === "classic" ? value : null;
 }
 
-/** Pure: the saved choice, else the build's, else the web screens; always classic on a phone or tablet. */
+/**
+ * Pure: the saved choice, else the build's, else the web screens when this Mac
+ * has a server saved and the classic app when it does not; always classic on a
+ * phone or tablet.
+ */
 export function decideDesktopShell(input: {
   stored: string | null | undefined;
   build: string | null | undefined;
   mobile: boolean;
+  hasServer: boolean;
 }): DesktopShell {
   if (input.mobile) return "classic";
-  return asShell(input.stored) ?? asShell(input.build) ?? "web";
+  return asShell(input.stored) ?? asShell(input.build) ?? (input.hasServer ? "web" : "classic");
 }
 
-/** This Mac's shell, read once at boot. */
-export function desktopShell(): DesktopShell {
+/** Only a non-blank saved address counts as a server. */
+export function isSavedServer(url: string | null | undefined): boolean {
+  return Boolean(url && url.trim());
+}
+
+let bootShell: DesktopShell | null = null;
+
+/**
+ * This Mac's shell, decided once at boot. The saved server is read only when
+ * nothing else decides, and a failed read counts as none (the local app).
+ */
+export async function resolveDesktopShell(): Promise<DesktopShell> {
   let stored: string | null = null;
   try {
     stored = window.localStorage.getItem(DESKTOP_SHELL_KEY);
   } catch {
     /* storage unavailable: no saved choice */
   }
-  return decideDesktopShell({
-    stored,
-    build: import.meta.env.VITE_NOAM_DESKTOP_SHELL as string | undefined,
-    mobile: isMobileOS(navigator.userAgent, navigator.maxTouchPoints ?? 0),
-  });
+  const build = import.meta.env.VITE_NOAM_DESKTOP_SHELL as string | undefined;
+  const mobile = isMobileOS(navigator.userAgent, navigator.maxTouchPoints ?? 0);
+  let hasServer = false;
+  if (!mobile && !asShell(stored) && !asShell(build)) {
+    try {
+      hasServer = isSavedServer(await getServerUrl());
+    } catch {
+      hasServer = false;
+    }
+  }
+  bootShell = decideDesktopShell({ stored, build, mobile, hasServer });
+  return bootShell;
+}
+
+/** The shell this run booted into (classic before boot has decided). */
+export function desktopShell(): DesktopShell {
+  return bootShell ?? "classic";
 }
