@@ -16,7 +16,7 @@ describe("Your settings › Connections", () => {
   it("gives copy-ready setup for each tool, pointed at this server", () => {
     const rows = toolSetups(URL);
     expect(rows.map((r) => r.name)).toEqual(["Claude Code", "Codex", "Claude Desktop and Cowork", "Another tool"]);
-    expect(rows[0].copy).toBe(`claude mcp add --transport http noam ${URL}`);
+    expect(rows[0].copy).toBe(`claude mcp add --transport http noam ${URL}\nclaude mcp login noam`);
     expect(rows[1].copy).toBe(`[mcp_servers.noam]\nurl = "${URL}"`);
     expect(rows[2].copy).toBe(URL);
     for (const r of rows) expect(r.copy).toContain(URL);

@@ -64,8 +64,8 @@ export function toolSetups(mcpUrl: string): ToolSetup[] {
       id: "claude-code",
       name: "Claude Code",
       badge: "CC",
-      how: "Paste this in your terminal. It opens your browser to sign in, so there's no token to copy.",
-      copy: `claude mcp add --transport http noam ${mcpUrl}`,
+      how: "Paste these two lines in your terminal. The second opens your browser to sign in, so there's no token to copy.",
+      copy: `claude mcp add --transport http noam ${mcpUrl}\nclaude mcp login noam`,
     },
     {
       id: "codex",

@@ -643,7 +643,7 @@ fails `GET /api/me/helper` to prove the load gate).
 `my-connections`): the AI tools that act as the person in this workspace (`GET /api/orgs/:orgId/connections/me`):
 each browser sign-in (an MCP OAuth client: Claude Code, Codex, Claude Desktop…) and each older personal token,
 with Disconnect behind an inline confirm (`DELETE …/connections/me/{signin|token}/:id`, the answer replaces the
-list). "Add a tool" gives copy-ready setup pointed at the server's own `/api/mcp` (Claude Code's `claude mcp add`,
+list). "Add a tool" gives copy-ready setup pointed at the server's own `/api/mcp` (Claude Code's `claude mcp add` + `claude mcp login`,
 Codex's `config.toml` block + `codex mcp login`, Claude Desktop's custom connector address, any other MCP tool
 that signs in). No token is minted here: personal tokens are retired. Every decision is in the pure
 `myConnectionsModel.ts`. Browser proof: `scripts/web-e2e-connections.mjs` (demo seed plus a seeded sign-in).
