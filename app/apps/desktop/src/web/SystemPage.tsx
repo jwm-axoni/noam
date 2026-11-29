@@ -422,22 +422,24 @@ function AuditTab({ api, orgId }: { api: ApiClient; orgId: string }) {
   const [actor, setActor] = useState<string | null>(null);
   const [area, setArea] = useState<string | null>(null);
   const [load] = useLoad<SystemAuditPage>(() => api.systemAudit(orgId, { days, actor, area }), [api, orgId, days, actor, area]);
-  const [more, setMore] = useState<{ items: SystemAuditRow[]; cursor: string | null; busy: boolean }>({ items: [], cursor: null, busy: false });
+  // `gen` changes with every first page, so a Load more answer for an earlier filter is dropped even when its cursor matches.
+  const [more, setMore] = useState<{ items: SystemAuditRow[]; cursor: string | null; busy: boolean; gen: number }>({ items: [], cursor: null, busy: false, gen: 0 });
   const [csv, setCsv] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const page = load.status === "ready" ? load.data : null;
   useEffect(() => {
-    setMore({ items: [], cursor: page?.nextCursor ?? null, busy: false });
+    setMore((m) => ({ items: [], cursor: page?.nextCursor ?? null, busy: false, gen: m.gen + 1 }));
   }, [page]);
   const filter = { days, actor, area };
   const loadMore = async () => {
     if (!more.cursor) return;
     const asked = more.cursor;
+    const gen = more.gen;
     setMore((m) => ({ ...m, busy: true }));
     try {
       const next = await api.systemAudit(orgId, filter, asked);
-      setMore((m) => (m.cursor === asked ? { items: [...m.items, ...next.items], cursor: next.nextCursor, busy: false } : m));
+      setMore((m) => (m.gen === gen && m.cursor === asked ? { ...m, items: [...m.items, ...next.items], cursor: next.nextCursor, busy: false } : m));
     } catch {
-      setMore((m) => ({ ...m, busy: false }));
+      setMore((m) => (m.gen === gen ? { ...m, busy: false } : m));
     }
   };
   const download = async () => {
