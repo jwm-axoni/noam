@@ -117,6 +117,7 @@ import { KnowledgeBaseSettingsPage } from "./KnowledgeBaseSettingsPage";
 import { spaceSettingsTarget } from "./kbSettingsModel";
 import type { KnowledgeBaseListItem } from "../lib/knowledgeBaseTypes";
 import { HelperPrefsProvider } from "./HelperPrefs";
+import { MyConnectionsPage } from "./MyConnectionsPage";
 import { HelperSettingsPage, HelperWindow } from "./HelperEditor";
 import { GeneralPage } from "./GeneralPage";
 import { MembersPage } from "./MembersPage";
@@ -319,6 +320,7 @@ const NO_PARTICIPANTS: Participant[] = [];
 const SETTINGS_ICON: Record<SettingsTab, ReactNode> = {
   me: ICON.person,
   helper: ICON.sparkle,
+  "my-connections": ICON.plug,
   general: ICON.gear,
   members: ICON.users,
   groups: ICON.grid,
@@ -1766,6 +1768,21 @@ function WebWorkspace({
                 {SETTINGS_ICON.helper}
                 <span className="web-side-row-label">Your helper</span>
               </a>
+              <a
+                href={settingsHref(vaultKey(vault), "my-connections")}
+                className={`web-side-nav-row${settingsTab === "my-connections" ? " is-active" : ""}`}
+                aria-current={settingsTab === "my-connections" ? "page" : undefined}
+                data-rail-tip="Connections"
+                onClick={(e) => {
+                  if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                  e.preventDefault();
+                  setSheetOpen(false);
+                  navigate(settingsHref(vaultKey(vault), "my-connections"));
+                }}
+              >
+                {SETTINGS_ICON["my-connections"]}
+                <span className="web-side-row-label">Connections</span>
+              </a>
               {isVaultAdmin && <div className="web-side-label">Workspace settings</div>}
               {isVaultAdmin && VAULT_SETTINGS_ROWS.map(({ tab, label }) => (
                 <a
@@ -2095,6 +2112,8 @@ function WebWorkspace({
                       ? { label: "Your settings", icon: ICON.person }
                       : settingsTab === "helper"
                         ? { label: "Your helper", icon: SETTINGS_ICON.helper }
+                        : settingsTab === "my-connections"
+                          ? { label: "Connections", icon: SETTINGS_ICON["my-connections"] }
                         : {
                           label: VAULT_SETTINGS_ROWS.find((r) => r.tab === settingsTab)?.label ?? "Settings",
                           icon: SETTINGS_ICON[settingsTab],
@@ -2148,6 +2167,8 @@ function WebWorkspace({
               />
             ) : showSpaceSettings ? (
               <KnowledgeBaseSettingsPage api={api} folderId={spaceSettingsFolder} onOpenNote={openNote} />
+            ) : showSettings && settingsTab === "my-connections" ? (
+              <MyConnectionsPage key={vault.organizationId} api={api} orgId={vault.organizationId} />
             ) : showSettings && settingsTab === "helper" ? (
               <HelperSettingsPage notes={shownNotes} />
             ) : showSettings && settingsTab === "me" ? (

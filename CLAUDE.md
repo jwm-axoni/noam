@@ -638,6 +638,15 @@ failed save shows the server's words and keeps the draft. The tone is applied se
 is unchanged. Every decision is in the pure `helperModel.ts`. Browser proof: `scripts/web-e2e-helper.mjs`
 (demo seed; the browser answers the two Ask routes and checks the request keeps its shape, and delays or
 fails `GET /api/me/helper` to prove the load gate).
+**Your settings › Connections** (picked option B, mockups + parity list in `docs/design/connections/`,
+`MyConnectionsPage.tsx`, `/v/:vault/settings/me/connections`, the third row under YOUR SETTINGS, tab
+`my-connections`): the AI tools that act as the person in this workspace (`GET /api/orgs/:orgId/connections/me`):
+each browser sign-in (an MCP OAuth client: Claude Code, Codex, Claude Desktop…) and each older personal token,
+with Disconnect behind an inline confirm (`DELETE …/connections/me/{signin|token}/:id`, the answer replaces the
+list). "Add a tool" gives copy-ready setup pointed at the server's own `/api/mcp` (Claude Code's `claude mcp add` + `claude mcp login`,
+Codex's `config.toml` block + `codex mcp login`, Claude Desktop's custom connector address, any other MCP tool
+that signs in). No token is minted here: personal tokens are retired. Every decision is in the pure
+`myConnectionsModel.ts`. Browser proof: `scripts/web-e2e-connections.mjs` (demo seed plus a seeded sign-in).
 **Ask on a selection** (picked option B2, mockups + parity list in `docs/design/ask-b2/`): the comments
 selection toolbar (`lib/editor/comments.ts`, `CommentCallbacks.onAsk`) gains a sparkle **Ask** after Comment,
 only while the page's Ask is set up and its model allowed (`selectionAskOffered`, which the web reads with the
@@ -1508,7 +1517,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/get_system_health/list_system_problems/list_admin_audit` (57; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/list_my_connections/get_system_health/list_system_problems/list_admin_audit` (58; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -1937,6 +1946,16 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   every ask (suggestions withheld off that space) or, when its model is not allowed, writes a refused
   `egress_audit` row per ask; anyone who can edit a shared style page can steer that asker's tone (fenced to
   tone/format by the system prompt); an obsolete style page is still used. Proofs: `tests/helper-prefs.test.ts`.
+  **Your connections** (`connections/mine.ts`, `http/routes/my-connections.ts`; no migration): `GET
+  /api/orgs/:orgId/connections/me` (session, member else 403 `not_a_member`) answers `{ mcpUrl, connections }`,
+  the caller's OWN credentials that act in that org: OAuth clients (`kind: "signin"`, id = client id) holding an
+  unexpired refresh token, bound to the org in `mcp_oauth_vault` or unbound while it is the person's only org
+  (the `resolveOAuthMcpAuth` fallback); and their `user`-kind `mcp_` tokens (`kind: "token"`). Agent tokens are
+  never listed (they are company agents). `DELETE …/connections/me/signin/:clientId` deletes that client's
+  `oauthAccessToken`, `oauthConsent` and `mcp_oauth_vault` rows for the caller in one transaction, only when it
+  acts in this org (another org's binding is 404 `connection_not_found`); `…/token/:id` revokes one of the
+  caller's own personal tokens. MCP `list_my_connections` (read only) answers the same list for a person's own
+  token or OAuth session; agent and service tokens and the Ask are refused. Proofs: `tests/my-connections.test.ts`.
   **What changed since I last read it** (migration 045, `reads/`, `http/routes/reads.ts`): `POST
   /api/notes/:id/reads { phase: open | leave }` (session; 404 unknown/deleted, 403 `no_access` when
   `effectivePermission` is `none`) records the caller's view with the text the server holds
