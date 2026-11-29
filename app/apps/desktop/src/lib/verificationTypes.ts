@@ -26,12 +26,28 @@ export interface NoteLifecycle {
   message: string | null;
   setBy: string | null;
   setAt: string;
+  /** `edited_after_verified`: it went back to review because it was edited while verified. */
+  origin?: "edited_after_verified" | null;
 }
 
 /** `GET /api/notes/:docId/verification` (and the answer of its PUT and of a lifecycle POST). */
 export interface NoteVerification {
   /** The org has a governance policy; without one no rule applies and nothing can be set. */
   governed: boolean;
+  /**
+   * The verified lock (server `governance/verified-lock.ts`): a verified page
+   * outside My notes and every knowledge base opens read-only, and an edit
+   * sends it back to `reviewer`. Absent from an older server.
+   */
+  locked?: boolean;
+  /** Who reviews a change, in plain words ("Priya Nair", "the workspace admins"). */
+  reviewer?: string | null;
+  /** The page's owner: its creator as the server knows them. */
+  owner?: { userId: string; name: string } | null;
+  /** Who last confirmed or approved it, while it is verified. */
+  verifiedBy?: string | null;
+  /** The caller has edit access to the page. */
+  canEdit?: boolean;
   /** The sweep's verdict for this note; null before the first sweep. */
   effective: {
     source: RuleSource | null;

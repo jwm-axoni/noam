@@ -677,7 +677,10 @@ export function NoteTopBar({
   width = null,
   kb = null,
   crumbs = null,
+  edit = null,
 }: {
+  /** A verified page's Edit / Done (`VerifiedEditControl`), after the share button. */
+  edit?: ReactNode;
   note: { path: string; label: string } | null;
   /** A page that isn't a note (Needs review): the bar names it and has no note tools. */
   page?: {
@@ -794,6 +797,7 @@ export function NoteTopBar({
       {page?.action}
       {!page && kb}
       {!page && share}
+      {!page && edit}
       {!page && width && (
         <button
           type="button"

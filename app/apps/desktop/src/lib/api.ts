@@ -2068,6 +2068,16 @@ export class ApiClient {
     return data;
   }
 
+  /**
+   * The knowing "Edit page" on a verified page (needs edit): records the choice
+   * and answers the view. The page stays Verified until a real change lands,
+   * which the server then sends back to review.
+   */
+  async editVerifiedNote(docId: string): Promise<NoteVerification> {
+    const { data } = await this.request<NoteVerification>("POST", `/api/notes/${encodeURIComponent(docId)}/verification/edit`);
+    return data;
+  }
+
   /** Register an agent participant (owner/admin). 409 `duplicate_agent_name` on a taken name. */
   async createAgentParticipant(
     organizationId: string,

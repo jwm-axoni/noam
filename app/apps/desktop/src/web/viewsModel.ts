@@ -285,6 +285,8 @@ export function moveErrorText(code: string | undefined): string {
       return "You can read this page but not change it.";
     case "content_not_on_server":
       return "This page hasn't finished syncing yet. Try again in a moment.";
+    case "verified_locked":
+      return "This page is verified. Open it and choose Edit to change it.";
     case "unsupported_value":
     case "duplicate_key":
     case "unsupported_frontmatter":

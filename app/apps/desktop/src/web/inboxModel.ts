@@ -186,6 +186,7 @@ export function fileErrorText(error: unknown): string {
   const e = error as Refusal;
   const code = e?.body?.code;
   if (e?.status === 409 && code === "content_not_on_server") return "This page's text hasn't reached the server yet. Open it once, then file it.";
+  if (code === "verified_locked") return "This page is verified. Open it and choose Edit to change it.";
   if (e?.status === 409) return "This page's properties are written in a way that can't be changed from here. Open it and set its type there.";
   if (e?.status === 403) return "You can read this page but can't change it.";
   if (e?.status === 404) return "This page is gone.";

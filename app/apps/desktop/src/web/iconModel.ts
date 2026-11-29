@@ -237,6 +237,7 @@ export function iconSaveError(error: unknown): string {
   const e = error as { status?: number; body?: { code?: string } } | null;
   const code = e?.body && typeof e.body === "object" ? e.body.code : undefined;
   if (e?.status === 403 || code === "no_write_access") return "You can't change this page, so its icon stays as it is.";
+  if (code === "verified_locked") return "This page is verified. Open it and choose Edit to change it.";
   if (e?.status === 404) return "This page is gone, or you can no longer open it.";
   if (code === "content_not_on_server") return "This page hasn't finished syncing yet. Try again in a moment.";
   if (e?.status === 409) return "This page's properties are written in a way Noam won't rewrite. Set the icon in the YAML source instead.";

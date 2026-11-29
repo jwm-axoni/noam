@@ -11,9 +11,14 @@ import type { OrgGroup } from "../lib/featureTypes";
 import type { LifecycleAction, NoteVerification } from "../lib/verificationTypes";
 import { sha256Text } from "../lib/workflows/packages/bytes";
 import type { LiveEditHandle } from "./LiveNote";
+import { colorForUser, textOn } from "../lib/presence/color";
 import { ICON } from "./WebChrome";
 import {
   badgeFor,
+  bylineAuthor,
+  editConfirmText,
+  verifiedTooltip,
+  type LockUi,
   bannerFor,
   canNameVerifiers,
   confirmKind,
@@ -119,24 +124,216 @@ export function useNoteVerification(api: ApiClient, docId: string | null) {
   return { state: value, reload, refresh, refreshing, set };
 }
 
-/** The byline under the title: the badge, which opens the setup window. Nothing when no rule applies. */
+/** A filled shield with a tick: the byline's blue "Verified" (picked option A, docs/design/verified-lock/). */
+const SHIELD_FILLED = (
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor" />
+    <path d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke="var(--bg-surface, #fff)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+  </svg>
+);
+
+/**
+ * The byline under the title: the author (initials on their registry colour,
+ * "By <name>"), then the page's state. Verified is a blue shield and the word,
+ * no box, with a tooltip (when, by whom, next check); any other state is a
+ * soft tinted chip. Either opens the setup window. Nothing when no rule applies.
+ */
 export function VerificationByline({ state, onOpen }: { state: VerificationState; onOpen: () => void }) {
+  const tipId = useId();
   if (state.status !== "ready") return null;
-  const badge = badgeFor(state.view, state.approval, Date.now());
+  const now = Date.now();
+  const badge = badgeFor(state.view, state.approval, now);
   if (!badge) return null;
+  const author = bylineAuthor(state.view);
+  const tip = badge.tone === "verified" ? verifiedTooltip(state.view, state.approval, now) : null;
   return (
-    <div className="web-note-byline">
-      <button
-        type="button"
-        className={`web-verify-badge is-${badge.tone}`}
-        onClick={onOpen}
-        aria-haspopup="dialog"
-        title="How this page stays accurate"
-      >
-        {SHIELD_CHECK}
-        <span>{badge.label}</span>
-      </button>
+    <div className="web-note-byline web-verify-byline">
+      {author && (
+        <>
+          <span
+            className="web-verify-avatar"
+            style={{ background: colorForUser(author.id), color: textOn(colorForUser(author.id)) }}
+            aria-hidden="true"
+          >
+            {author.initials}
+          </span>
+          <span className="web-verify-by">By {author.name}</span>
+          <span className="web-verify-sep" aria-hidden="true">
+            ·
+          </span>
+        </>
+      )}
+      {badge.tone === "verified" ? (
+        <span className="web-verify-mark-wrap">
+          <button
+            type="button"
+            className="web-verify-mark"
+            onClick={onOpen}
+            aria-haspopup="dialog"
+            aria-describedby={tip ? tipId : undefined}
+          >
+            {SHIELD_FILLED}
+            <span>Verified</span>
+          </button>
+          {tip && (
+            <span className="web-verify-tip" role="tooltip" id={tipId}>
+              <strong>{tip.title}</strong>
+              {tip.detail && <span>{tip.detail}</span>}
+              <span>{tip.hint}</span>
+            </span>
+          )}
+        </span>
+      ) : (
+        <button
+          type="button"
+          className={`web-verify-badge is-${badge.tone}`}
+          onClick={onOpen}
+          aria-haspopup="dialog"
+          title="How this page stays accurate"
+        >
+          {SHIELD_CHECK}
+          <span>{badge.label}</span>
+        </button>
+      )}
     </div>
+  );
+}
+
+/**
+ * The top bar's Edit / Done for a verified page (`verifiedLockUi`). Edit opens
+ * a small confirm (a bottom sheet below 700 px); "Edit page" tells the server
+ * (`POST …/verification/edit`) and unlocks the editor for this person. Cancel,
+ * Esc or a click outside closes it and nothing changes. Done locks the view
+ * again; once an edit has sent the page back to review it is not locked anyway.
+ */
+export function VerifiedEditControl({
+  view,
+  ui,
+  onConfirm,
+  onDone,
+}: {
+  view: NoteVerification | null;
+  ui: LockUi;
+  onConfirm: () => Promise<void>;
+  onDone: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [at, setAt] = useState<{ top: number; right: number } | null>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const primaryRef = useRef<HTMLButtonElement>(null);
+  const titleId = useId();
+  const bodyId = useId();
+  const close = useCallback(() => {
+    setOpen(false);
+    setError(null);
+    buttonRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (ui.button !== "edit") setOpen(false);
+  }, [ui.button]);
+  useEffect(() => {
+    if (!open) return;
+    primaryRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+      }
+    };
+    const onDown = (e: PointerEvent) => {
+      const t = e.target as Node;
+      if (popRef.current?.contains(t) || buttonRef.current?.contains(t)) return;
+      close();
+    };
+    document.addEventListener("keydown", onKey, true);
+    document.addEventListener("pointerdown", onDown, true);
+    return () => {
+      document.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("pointerdown", onDown, true);
+    };
+  }, [open, close]);
+  if (ui.button === null) return null;
+  if (ui.button === "done") {
+    return (
+      <button type="button" className="web-btn web-verify-done" onClick={onDone}>
+        Done
+      </button>
+    );
+  }
+  const text = editConfirmText(view);
+  const toggle = () => {
+    if (open) return close();
+    const r = buttonRef.current?.getBoundingClientRect();
+    setAt(r ? { top: r.bottom + 8, right: Math.max(8, window.innerWidth - r.right) } : null);
+    setError(null);
+    setOpen(true);
+  };
+  const confirm = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onConfirm();
+      setOpen(false);
+    } catch (e) {
+      setError(verificationErrorText(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <>
+      <button
+        ref={buttonRef}
+        type="button"
+        className={`web-btn web-verify-edit${open ? " is-open" : ""}`}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={toggle}
+      >
+        {ICON.pencil}
+        <span>Edit</span>
+      </button>
+      {open &&
+        createPortal(
+          <>
+            <div className="web-verify-edit-scrim" aria-hidden="true" />
+            <div
+              ref={popRef}
+              className="web-verify-edit-pop"
+              role="dialog"
+              aria-modal="false"
+              aria-labelledby={titleId}
+              aria-describedby={bodyId}
+              style={at ? { top: at.top, right: at.right } : undefined}
+            >
+              <p className="web-verify-edit-title" id={titleId}>
+                {SHIELD_FILLED}
+                {text.title}
+              </p>
+              <p className="web-verify-edit-body" id={bodyId}>
+                {text.body}
+              </p>
+              {error && (
+                <p className="web-verify-edit-error" role="alert">
+                  {error}
+                </p>
+              )}
+              <div className="web-verify-edit-actions">
+                <button type="button" className="web-btn" onClick={close} disabled={busy}>
+                  Cancel
+                </button>
+                <button ref={primaryRef} type="button" className="web-btn web-verify-edit-go" onClick={() => void confirm()} disabled={busy}>
+                  {busy ? "Opening…" : "Edit page"}
+                </button>
+              </div>
+            </div>
+          </>,
+          document.body,
+        )}
+    </>
   );
 }
 
