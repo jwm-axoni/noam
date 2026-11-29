@@ -920,7 +920,7 @@ seed; it WIPES its scratch db unless `WEB_E2E_SKIP_SEED=1`, and submits and publ
 
 **The Mac app on the web screens** (the default since 0.1.71, the owner's call 2026-11-29;
 `lib/desktopShell.ts`: `localStorage["noam.desktop.shell"] = "classic"` or `VITE_NOAM_DESKTOP_SHELL=classic`
-brings back the classic `App.tsx`; never on iOS). Both shells share the updater: `components/UpdateGate.tsx`
+brings back the classic `App.tsx`; never on iOS). With no choice either way, a Mac that has never saved a server boots the classic app, which runs on that Mac alone (`resolveDesktopShell` reads `get_server_url` once at boot; the owner's call 2026-11-29, "a user should be able to run locally"); View → Switch Between New and Classic Screens saves a choice. Both shells share the updater: `components/UpdateGate.tsx`
 (`startUpdatePolling` = launch check + 15-minute poll, never in dev; `UpdateGate` = the required-update wall,
 portalled to `<body>` at z-index 2000 so no fixed layer takes its clicks; `acceptFirstMouse` in
 `tauri.conf.json` so the first click on an inactive window reaches it). `main.tsx` then boots `web/DesktopWebApp.tsx`, which hands
