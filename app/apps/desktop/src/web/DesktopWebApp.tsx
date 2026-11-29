@@ -28,6 +28,8 @@ import { writeServerChoice } from "../lib/prefs";
 import { currentPlatform } from "../lib/platform/current";
 import { serverFailureMessage } from "../components/serverFailureMessage";
 import { startUpdatePolling, UpdateGate } from "../components/UpdateGate";
+import { installMenuActions, SHELL_INDEPENDENT_MENU_ACTIONS } from "../menu/menuActions";
+import { bridgeManager } from "../lib/bridge";
 import { setBlobLoader } from "./blobAssets";
 import { createHashHost, interceptLinks } from "./host";
 import { localMacFolders } from "./macFolders";
@@ -69,6 +71,28 @@ export function DesktopWebApp() {
   // New releases: the same launch check, 15-minute poll and required-update
   // wall as the classic app, or this shell would never hear of one.
   useEffect(() => startUpdatePolling(), []);
+
+  // The native menu bar dispatches every item as a `noam:menu-action`; these
+  // screens serve the ones that need no classic store or editor (zoom and its
+  // ⌘= / ⌘- / ⌘0 keys, force reload, full screen, help). The rest stay inert.
+  useEffect(
+    () =>
+      installMenuActions(
+        {
+          closeActiveTab: () => {},
+          reload: async () => {
+            try {
+              await bridgeManager.currentBridge()?.flushEgest();
+            } catch {
+              // Best-effort: notes are already on disk.
+            }
+            window.location.reload();
+          },
+        },
+        { only: SHELL_INDEPENDENT_MENU_ACTIONS },
+      ),
+    [],
+  );
 
   // Links the shell's own handlers leave to the browser (an outside URL, a
   // cmd-click, `target="_blank"`) go through the host here instead.

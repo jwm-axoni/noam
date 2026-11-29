@@ -41,7 +41,7 @@ vi.mock("../store", () => ({
 }));
 
 import { MENU_ACTION_EVENT, menuActionIds, menuBarSpec, type Platform } from "./menuSpec";
-import { installMenuActions, MENU_ACTION_IDS } from "./menuActions";
+import { installMenuActions, MENU_ACTION_IDS, SHELL_INDEPENDENT_MENU_ACTIONS } from "./menuActions";
 
 const PLATFORMS: Platform[] = ["macos", "windows", "linux", "other"];
 
@@ -116,6 +116,18 @@ describe("installMenuActions", () => {
     return event;
   };
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("serves only the listed actions when a shell narrows it", async () => {
+    uninstall();
+    uninstall = installMenuActions(host, { only: SHELL_INDEPENDENT_MENU_ACTIONS });
+    fire("file.new-note");
+    fire("file.close-tab");
+    fire("view.force-reload");
+    await flush();
+    expect(mocks.createNoteIn).not.toHaveBeenCalled();
+    expect(host.closeActiveTab).not.toHaveBeenCalled();
+    expect(host.reload).toHaveBeenCalledTimes(1);
+  });
 
   it("routes host-owned actions to the host", async () => {
     fire("file.close-tab");

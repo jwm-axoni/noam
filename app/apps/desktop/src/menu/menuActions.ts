@@ -21,6 +21,7 @@ import { toast } from "../lib/toast";
 import { useLayoutStore } from "../layout/store";
 import { applyTilingAction, type TilingAction } from "../layout/workspaceActions";
 import { useStore } from "../store";
+import { desktopShell, DESKTOP_SHELL_KEY } from "../lib/desktopShell";
 import { MENU_ACTION_EVENT, type MenuActionId } from "./menuSpec";
 import { DEFAULT_ZOOM, readStoredZoom, stepZoom, storeZoom, zoomActionForKey } from "./zoom";
 
@@ -139,6 +140,17 @@ const ACTIONS: Record<MenuActionId, (host: MenuActionHost) => void | Promise<voi
       else await document.documentElement.requestFullscreen();
     }
   },
+  // The way back (and forward) between the Mac app's two shells, since a
+  // release build has no devtools to edit the saved choice by hand.
+  "view.switch-screens": async (host) => {
+    const next = desktopShell() === "web" ? "classic" : "web";
+    try {
+      localStorage.setItem(DESKTOP_SHELL_KEY, next);
+    } catch {
+      return; // storage unavailable: nothing to remember the choice in
+    }
+    await host.reload();
+  },
   "help.documentation": async () => {
     try {
       await openUrl("https://noamapp.io");
@@ -159,8 +171,25 @@ export function isMenuActionId(id: unknown): id is MenuActionId {
  * Listen for menu actions and the zoom-key fallback; restore the saved zoom.
  * Returns the uninstaller (App's effect cleanup).
  */
-export function installMenuActions(host: MenuActionHost): () => void {
+/** The actions that need nothing from the classic app's store or editor, so a
+ *  shell without them (the Mac app's web screens) can still serve them. */
+export const SHELL_INDEPENDENT_MENU_ACTIONS: readonly MenuActionId[] = [
+  "view.zoom-reset",
+  "view.zoom-in",
+  "view.zoom-out",
+  "view.force-reload",
+  "view.fullscreen",
+  "view.switch-screens",
+  "help.documentation",
+];
+
+export function installMenuActions(
+  host: MenuActionHost,
+  options: { only?: readonly MenuActionId[] } = {},
+): () => void {
+  const allowed = options.only ? new Set<MenuActionId>(options.only) : null;
   const run = (id: MenuActionId) => {
+    if (allowed && !allowed.has(id)) return;
     Promise.resolve(ACTIONS[id](host)).catch((err) => console.error(`menu action ${id} failed`, err));
   };
 
