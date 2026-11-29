@@ -1,0 +1,319 @@
+// Browser run for the open page's title: a page's name is edited right on its
+// heading (the filename stem, as everywhere on the web), and saving it is the
+// ordinary rename (note PATCH, same folder, same doc id). No visible change:
+// the heading looks as it did; it only becomes editable for someone who can
+// edit the page.
+//
+//   pnpm --filter desktop build:web && node scripts/web-e2e-page-title.mjs
+//
+// 1. Seeds a scratch database (WIPES it) with the demo seed. Skip the seed
+//    with WEB_E2E_SKIP_SEED=1.
+// 2. Starts the real server with WEB_APP_DIR = ./dist-web.
+// 3. Drives headless Chromium as the demo owner:
+//    - "New page" on the company knowledge base's front page opens an
+//      Untitled draft whose title is an editable "Page title" box;
+//    - a click on "Untitled" selects it, typing replaces it, Enter saves: the
+//      file is renamed in place (same doc id, same folder), and the heading,
+//      the top bar's trail and the URL follow;
+//    - Esc puts the name back; an empty name, a slash and a taken name are
+//      refused in plain words with nothing renamed;
+//    - an ordinary page outside the knowledge base renames the same way;
+//    - a page the person can only read (the Published side) has a plain heading;
+//    - 390 px.
+// Every screenshot also runs the shared layout check (web-e2e-layout.mjs).
+// Saves screenshots to WEB_E2E_SHOTS (default <tmpdir>/noam-web-e2e-page-title).
+//
+// Env: DATABASE_URL (a scratch db; it is WIPED), WEB_E2E_PORT (4471).
+
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { checkLayoutOnScreenshots } from "./web-e2e-layout.mjs";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require("playwright");
+
+const desktopDir = fileURLToPath(new URL("..", import.meta.url));
+const serverDir = join(desktopDir, "..", "server");
+const serverRequire = createRequire(join(serverDir, "package.json"));
+const pg = serverRequire("pg");
+
+const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_title";
+const PORT = Number(process.env.WEB_E2E_PORT || 4471);
+const ORIGIN = `http://127.0.0.1:${PORT}`;
+const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-page-title");
+const WEB_APP_DIR = join(desktopDir, "dist-web");
+const PASSWORD = "demopass1234";
+const OWNER = "demo-owner@example.invalid";
+
+if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
+  console.error("dist-web/index.html is missing; run `pnpm build:web` first");
+  process.exit(1);
+}
+
+function check(name, ok, detail = "") {
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+  if (!ok) throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+}
+
+function run(args) {
+  const r = spawnSync("pnpm", ["exec", "tsx", ...args], {
+    cwd: serverDir,
+    env: { ...process.env, DATABASE_URL },
+    encoding: "utf8",
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.status !== 0) {
+    console.error(r.stdout, r.stderr);
+    process.exit(1);
+  }
+}
+run(["src/db/migrate.ts"]);
+if (process.env.WEB_E2E_SKIP_SEED !== "1") run(["scripts/demo/seed-demo-org.ts", "--reset"]);
+
+const db = new pg.Pool({ connectionString: DATABASE_URL });
+const server = spawn("pnpm", ["exec", "tsx", "src/index.ts"], {
+  cwd: serverDir,
+  env: {
+    ...process.env,
+    DATABASE_URL,
+    PORT: String(PORT),
+    HOCUSPOCUS_PORT: String(PORT + 1),
+    BETTER_AUTH_URL: ORIGIN,
+    WEB_APP_DIR,
+    FRESHNESS_SWEEP_MINUTES: "0",
+    FACTORY_TRIGGER_POLL_SECONDS: "0",
+    SOURCES_POLL_SECONDS: "0",
+    NODE_ENV: "development",
+  },
+  stdio: ["ignore", "pipe", "pipe"],
+  detached: true,
+});
+let serverLog = "";
+server.stdout.on("data", (d) => (serverLog += d));
+server.stderr.on("data", (d) => (serverLog += d));
+
+async function waitForHealth(ms = 30000) {
+  const start = Date.now();
+  while (Date.now() - start < ms) {
+    try {
+      if ((await fetch(`${ORIGIN}/health`)).ok) return;
+    } catch {
+      /* not up yet */
+    }
+    await new Promise((r) => setTimeout(r, 200));
+  }
+  throw new Error(`server did not start:\n${serverLog}`);
+}
+
+const problems = [];
+let browser;
+let exitCode = 0;
+const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+
+async function signIn(context, email) {
+  const page = await context.newPage();
+  page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
+  page.on("console", (msg) => {
+    if (msg.type() !== "error") return;
+    const url = msg.location()?.url ?? "";
+    const text = msg.text();
+    // The run asks for one refusal on purpose: the taken name (the PATCH's 400 path_taken). A new page has no reads yet (404).
+    if (/status of 400/.test(text) && /\/api\/notes\/[^/]+$/.test(url)) return;
+    if (/status of 404/.test(text) && /\/reads$/.test(url)) return;
+    problems.push(`console.error: ${text} ${url}`);
+  });
+  await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
+  await page.getByLabel("Email").fill(email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await page.waitForURL(/\/v\/demo-vault/, { timeout: 20000 });
+  return page;
+}
+
+const one = async (sql, params) => (await db.query(sql, params)).rows[0];
+const noteRow = (id) => one("SELECT rel_path, folder_id FROM notes WHERE id = $1", [id]);
+const titleBox = (page) => page.locator(".web-note-head").getByRole("textbox", { name: "Page title" });
+const heading = (page) => page.locator(".web-note-head .web-note-title");
+const alertText = async (page) => {
+  const a = page.locator(".web-note-head [role='alert']");
+  return (await a.count()) ? (await a.innerText()).trim() : null;
+};
+const docIdFromUrl = (page) => decodeURIComponent(new URL(page.url()).pathname.split("/n/")[1] ?? "");
+const selectedText = (page) => page.evaluate(() => window.getSelection()?.toString() ?? "");
+
+async function newKbPage(page) {
+  await page.goto(`${ORIGIN}/v/demo-vault/kb`, { waitUntil: "load" });
+  await page.locator(".web-kbhome-card").first().waitFor({ timeout: 20000 });
+  const before = page.url();
+  await page.locator(".web-topbar-action", { hasText: "New page" }).click();
+  await page.waitForURL((u) => u.toString() !== before && /\/n\//.test(u.toString()), { timeout: 20000 });
+  await page.locator(".web-note .cm-content").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  return docIdFromUrl(page);
+}
+async function waitPath(id, pred, ms = 10000) {
+  const start = Date.now();
+  let row;
+  while (Date.now() - start < ms) {
+    row = await noteRow(id);
+    if (pred(row.rel_path)) return row;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  return row;
+}
+
+try {
+  await waitForHealth();
+  const org = await one(`SELECT id FROM organization WHERE slug = 'demo-vault'`);
+  const kb = await one(
+    `SELECT k.folder_id, f.path FROM knowledge_bases k JOIN folders f ON f.id = k.folder_id
+      WHERE k.org_id = $1 AND k.group_id IS NULL`,
+    [org.id],
+  );
+  check("the demo seed gives the company a knowledge base", !!kb, kb?.path);
+
+  mkdirSync(SHOTS, { recursive: true });
+  browser = await chromium.launch();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "light" });
+  const page = await signIn(context, OWNER);
+  checkLayoutOnScreenshots(page, problems, "owner ");
+
+  // ── A new knowledge base page (the reported bug) ──────────────────────────
+  const id = await newKbPage(page);
+  const made = await noteRow(id);
+  check("New page makes an Untitled draft in the knowledge base", !!made && made.rel_path.startsWith(`${kb.path}/Untitled`), made?.rel_path);
+  await page.screenshot({ path: join(SHOTS, "title-1-new-untitled-1280.png") });
+  check("its title is an editable Page title box", (await titleBox(page).count()) === 1);
+  await titleBox(page).click();
+  check("a click on Untitled selects the whole name", (await selectedText(page)) === (await titleBox(page).innerText()).trim(), await selectedText(page));
+  await page.keyboard.type("Expense policy");
+  await page.screenshot({ path: join(SHOTS, "title-2-typing-1280.png") });
+  await page.keyboard.press("Enter");
+  const renamed = await waitPath(id, (p) => p === `${kb.path}/Expense policy.md`);
+  check("Enter renames the file in place", renamed.rel_path === `${kb.path}/Expense policy.md`, renamed.rel_path);
+  check("…in the same folder", renamed.folder_id === made.folder_id);
+  await page.waitForFunction(() => document.querySelector(".web-topbar")?.textContent?.includes("Expense policy"), null, { timeout: 10000 });
+  check("…the heading shows the new name", (await heading(page).innerText()).trim() === "Expense policy");
+  check("…the trail follows", (await page.locator(".web-topbar").innerText()).includes("Expense policy"));
+  check("…and the same page stays open", docIdFromUrl(page) === id);
+  check("…the editor no longer has focus in the title", !(await titleBox(page).evaluate((el) => el === document.activeElement)));
+  await page.screenshot({ path: join(SHOTS, "title-3-renamed-1280.png") });
+
+  // Esc puts it back.
+  await titleBox(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Not this");
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(600);
+  check("Esc puts the name back", (await heading(page).innerText()).trim() === "Expense policy");
+  check("…and renames nothing", (await noteRow(id)).rel_path === `${kb.path}/Expense policy.md`);
+
+  // Refusals, in plain words, with nothing renamed.
+  await titleBox(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Travel/abroad");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+  const slash = await alertText(page);
+  check("a slash is refused in plain words", !!slash && /\//.test(slash), slash);
+  check("…and the box keeps what was typed", (await titleBox(page).innerText()).trim() === "Travel/abroad");
+  await page.screenshot({ path: join(SHOTS, "title-4-refused-1280.png") });
+  await page.keyboard.press("Escape");
+  await page.waitForTimeout(300);
+  check("…Esc clears the refusal", (await alertText(page)) === null);
+
+  // A second new page, named like the first: the folder already has one.
+  const id2 = await newKbPage(page);
+  await titleBox(page).click();
+  await page.keyboard.type("Expense policy");
+  await page.keyboard.press("Enter");
+  await page.locator(".web-note-head [role='alert']").waitFor({ timeout: 10000 });
+  const taken = await alertText(page);
+  check("a taken name is refused in plain words", !!taken && /already/i.test(taken), taken);
+  check("…and nothing is renamed", (await noteRow(id2)).rel_path.startsWith(`${kb.path}/Untitled`), (await noteRow(id2)).rel_path);
+  await page.keyboard.press("Escape");
+  // Empty: refused, the old name stays.
+  await titleBox(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(400);
+  const emptyMsg = await alertText(page);
+  check("an empty name is refused in plain words", !!emptyMsg, emptyMsg);
+  await page.keyboard.press("Escape");
+  // Clicking away saves, like Enter.
+  await titleBox(page).click();
+  await page.keyboard.type("Expense FAQ");
+  await page.locator(".web-note .cm-content").click();
+  const blurred = await waitPath(id2, (p) => p.endsWith("/Expense FAQ.md"));
+  check("clicking away saves the name too", blurred.rel_path === `${kb.path}/Expense FAQ.md`, blurred.rel_path);
+
+  // ── An ordinary page, outside every knowledge base ────────────────────────
+  const plain = await one(
+    `SELECT id, rel_path FROM notes WHERE deleted_at IS NULL AND rel_path ILIKE 'HR/%.md' AND rel_path NOT ILIKE '%knowledge base%'
+       AND rel_path NOT LIKE '%/\\_%' ORDER BY rel_path LIMIT 1`,
+  );
+  check("the demo seed has an ordinary HR page", !!plain, plain?.rel_path);
+  await page.goto(`${ORIGIN}/v/demo-vault/n/${plain.id}`, { waitUntil: "load" });
+  await page.locator(".web-note .cm-content").waitFor({ timeout: 20000 });
+  await titleBox(page).waitFor({ timeout: 10000 });
+  const dir = plain.rel_path.slice(0, plain.rel_path.lastIndexOf("/"));
+  await titleBox(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("Renamed from its title");
+  await page.keyboard.press("Enter");
+  const plainAfter = await waitPath(plain.id, (p) => p === `${dir}/Renamed from its title.md`);
+  check("an ordinary page renames from its title too", plainAfter.rel_path === `${dir}/Renamed from its title.md`, plainAfter.rel_path);
+
+  // ── Read-only: a verified page's Published side ───────────────────────────
+  const verified = await one(
+    `SELECT n.id FROM notes n WHERE n.deleted_at IS NULL AND n.rel_path ILIKE $1
+       AND EXISTS (SELECT 1 FROM note_knowledge_state s WHERE s.doc_id = n.id) ORDER BY n.rel_path LIMIT 1`,
+    [`${kb.path}/%`],
+  );
+  if (verified) {
+    await page.goto(`${ORIGIN}/v/demo-vault/n/${verified.id}`, { waitUntil: "load" });
+    await page.locator(".web-kb-published, .web-note .cm-content").first().waitFor({ timeout: 20000 });
+    await page.waitForTimeout(800);
+    if ((await page.locator(".web-kb-published").count()) > 0) {
+      check("the Published side's heading is plain, not a box", (await page.getByRole("textbox", { name: "Page title" }).count()) === 0);
+    }
+  }
+
+  // ── 390 px ───────────────────────────────────────────────────────────────
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, colorScheme: "light", hasTouch: true });
+  const pp = await signIn(phone, OWNER);
+  checkLayoutOnScreenshots(pp, problems, "phone ");
+  await pp.goto(`${ORIGIN}/v/demo-vault/n/${id}`, { waitUntil: "load" });
+  await pp.locator(".web-note .cm-content").waitFor({ timeout: 20000 });
+  await titleBox(pp).waitFor({ timeout: 10000 });
+  await titleBox(pp).click();
+  await pp.keyboard.press("ControlOrMeta+a");
+  await pp.keyboard.type("Expense policy for everyone");
+  await pp.keyboard.press("Enter");
+  const phoneAfter = await waitPath(id, (p) => p.endsWith("/Expense policy for everyone.md"));
+  check("390 px: the title renames too", phoneAfter.rel_path === `${kb.path}/Expense policy for everyone.md`, phoneAfter.rel_path);
+  await pp.waitForTimeout(400);
+  await pp.screenshot({ path: join(SHOTS, "title-5-phone-390.png") });
+  await phone.close();
+
+  check("no page, console or layout errors", problems.length === 0, problems.join(" | "));
+} catch (e) {
+  console.error(e);
+  if (problems.length) console.error(problems.join("\n"));
+  exitCode = 1;
+} finally {
+  await browser?.close();
+  await db.end();
+  try {
+    process.kill(-server.pid, "SIGTERM");
+  } catch {
+    /* already gone */
+  }
+}
+console.log(exitCode === 0 ? `ALL PASS (shots in ${SHOTS})` : "FAILED");
+process.exit(exitCode);

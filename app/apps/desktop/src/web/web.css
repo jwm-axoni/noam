@@ -15286,3 +15286,27 @@ form.web-kbhome-card.is-add {
 .web-folder-menu .web-rowmenu-item:disabled:hover {
   background: transparent;
 }
+
+/* The open page's name, editable for someone who can edit the page (PageTitle.tsx).
+   It looks like the plain heading; only the caret and a quiet focus line say it is a box. */
+.web-note-titlebox {
+  flex: 1;
+  min-width: 0;
+}
+.web-note-title.is-editable {
+  outline: none;
+  cursor: text;
+  border-radius: 4px;
+}
+.web-note-title.is-editable:focus-visible {
+  box-shadow: 0 2px 0 0 var(--border);
+}
+.web-note-title.is-editable[aria-invalid="true"] {
+  box-shadow: 0 2px 0 0 var(--danger);
+}
+.web-note-title-error {
+  margin: 4px 0 0;
+  font-size: 13px;
+  line-height: 1.4;
+  color: var(--danger);
+}

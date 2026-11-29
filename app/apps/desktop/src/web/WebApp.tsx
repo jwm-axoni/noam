@@ -134,7 +134,7 @@ import { typeDefOf, typeKeyOf, typeNameProblem, typeSeedKeys, typeSummary } from
 import { DatabaseView, NewDatabaseDialog } from "./DatabasePage";
 import { databaseSeed, typeChoices } from "./databaseModel";
 import { DeletePageDialog, MovePageDialog, RenamePageDialog, RowMenu, type RowTarget } from "./RowMenu";
-import { duplicateError, pageLink, type RowAction } from "./rowMenuModel";
+import { duplicateError, pageLink, renameError, type RowAction } from "./rowMenuModel";
 import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
@@ -2368,6 +2368,19 @@ function WebWorkspace({
                     onError={(m) => toast(m, "error")}
                   />
                 )}
+                onRename={async (nextPath) => {
+                  try {
+                    await api.updateNote(note.docId, { relPath: nextPath });
+                  } catch (e) {
+                    return renameError(e);
+                  }
+                  try {
+                    await reloadTree(vault);
+                  } catch {
+                    /* the rename is saved; the next read of the tree shows it */
+                  }
+                  return null;
+                }}
                 onChangeIcon={(at, face) =>
                   setIconPick({
                     docId: note.docId,

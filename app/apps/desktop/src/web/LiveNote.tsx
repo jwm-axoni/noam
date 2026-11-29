@@ -30,6 +30,7 @@ import { remoteCursors } from "../lib/editor/remoteCursors";
 import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
 import { EDITOR_MEASURE_DEFAULT } from "../lib/prefs";
+import { PageTitle } from "./PageTitle";
 import { pageWidthMeasure, usePageWidth, type PageWidth } from "./pageWidth";
 import { DATABASE_ICON, DATABASE_PROPERTY_KEYS, readDatabase, type DatabaseConfig } from "./databaseModel";
 import { presenceUser, withParticipantIdentity, type ParticipantIdentity } from "../lib/presence/color";
@@ -209,8 +210,15 @@ export function LiveNote({
   changeMarks,
   relationKeysFor,
   onChangeIcon,
+  onRename,
   database,
 }: {
+  /**
+   * Rename the page to `nextPath` (same folder, same doc id). Given, the
+   * heading is where an editor renames the page (`PageTitle`); resolves to why
+   * it couldn't, in plain words, or null.
+   */
+  onRename?: (nextPath: string) => Promise<string | null>;
   /**
    * A database page (`databaseModel.ts`): draws its tabs and rows under the
    * page's text, from the settings read off the live text.
@@ -579,8 +587,8 @@ export function LiveNote({
 
     const presentation = new Compartment();
     // Properties above the body: the shared note header without its title
-    // widget (the title is the page's own heading, and renaming is a desktop
-    // action), the panel as one collapsed row that expands into the full
+    // widget (the title is the page's own heading, `PageTitle`, which renames
+    // the page), the panel as one collapsed row that expands into the full
     // table (the picked properties-expanded mockup). Its edits are the panel's
     // usual span replacements, i.e. ordinary transactions on this view.
     const header: NoteHeaderOptions = {
@@ -996,7 +1004,7 @@ export function LiveNote({
                 <PageIcon icon={shownIcon(face.icon, face.type)} />
               </span>
             ))}
-          <h1 className="web-note-title">{title}</h1>
+          <PageTitle title={title} path={path} editable={coverEditable && state !== "no-access"} onRename={onRename} />
         </div>
         {byline}
       </div>
