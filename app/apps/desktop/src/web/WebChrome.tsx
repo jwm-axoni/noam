@@ -123,6 +123,7 @@ export const ICON = {
   ),
   card: stroke(<path d="M3.5 6.5h17v11h-17zM3.5 10h17M7 14.5h3" />),
   link: stroke(<path d="M10 14a4 4 0 0 0 5.7 0l2.8-2.8a4 4 0 0 0-5.7-5.7L11.5 6.8M14 10a4 4 0 0 0-5.7 0l-2.8 2.8a4 4 0 0 0 5.7 5.7l1.3-1.3" />),
+  plug: stroke(<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0V8zM12 17v4" />),
   info: stroke(
     <>
       <circle cx="12" cy="12" r="8.5" />

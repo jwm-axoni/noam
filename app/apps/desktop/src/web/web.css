@@ -15548,3 +15548,85 @@ form.web-kbhome-card.is-add {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* ---- Your settings › Connections (picked option B, docs/design/connections/) ---- */
+.web-conn .web-me-card {
+  padding-bottom: 8px;
+}
+.web-conn-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.web-conn-head .web-features-muted {
+  font-size: 13px;
+}
+.web-conn-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.web-conn-row > .web-btn {
+  flex: none;
+}
+.web-conn-badge {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-hover);
+  font-size: 12px;
+  font-weight: 600;
+}
+.web-conn-text {
+  flex: 1;
+  min-width: 0;
+}
+.web-conn-text .web-features-muted {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.web-conn-name {
+  font-weight: 600;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.web-conn-code {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 6px 6px 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-subtle);
+}
+.web-conn-code code {
+  flex: 1;
+  min-width: 0;
+  font-size: 12.5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.web-conn-copy {
+  flex: none;
+}
+.web-conn-confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  font-size: 13px;
+}
+.web-conn-empty,
+.web-conn-error {
+  padding: 4px 0 12px;
+}

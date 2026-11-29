@@ -58,6 +58,7 @@ import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mc
 import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
 import { filePageTool, listInboxTool } from "../inbox/mcp.js";
 import { getPageActivityTool, getUsageReportTool, ratePageTool } from "../analytics/mcp.js";
+import { listMyConnectionsTool } from "../connections/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -1171,6 +1172,15 @@ export const TOOLS: McpTool[] = [
     },
     annotations: { idempotentHint: true },
     handler: (ctx, a) => ratePageTool(ctx, reqStr(a, "docId"), a.helpful, a.note),
+  },
+  // ── Your settings › Connections (src/connections/) ── the AI tools connected as the person.
+  {
+    name: "list_my_connections",
+    description:
+      "List the AI tools connected to this workspace as the person: each MCP client that signed in through the browser (Claude Code, Codex, Claude Desktop and others) and each older personal token, with when it connected and was last used. Also gives the MCP server address to connect another tool to. Read only: a tool is signed out from Your settings › Connections. For the person's own sign-in or token only, not agent or service tokens.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => listMyConnectionsTool(ctx),
   },
   // ── the company Home page (src/portal/) ── what everyone sees first: Featured pages and News.
   {

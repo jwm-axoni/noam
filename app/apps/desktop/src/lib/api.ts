@@ -1,4 +1,5 @@
 import type { AskHistoryTurn, AskReply, AskStatus, HelperPrefsResponse, HelperPrefsWire, NoteReadState } from "./askTypes";
+import type { MyConnections } from "./connectionsTypes";
 import type {
   FactorySummary,
   FilterOptions,
@@ -1767,6 +1768,21 @@ export class ApiClient {
       `/api/vaults/${encodeURIComponent(vaultId)}/page-faces?ids=${docIds.slice(0, 100).map(encodeURIComponent).join(",")}`,
     );
     return Array.isArray(data?.faces) ? data.faces : [];
+  }
+
+  /** Your settings › Connections: the AI tools acting as the caller in this workspace. */
+  async myConnections(organizationId: string): Promise<MyConnections> {
+    const { data } = await this.request<MyConnections>("GET", `/api/orgs/${encodeURIComponent(organizationId)}/connections/me`);
+    return { mcpUrl: data?.mcpUrl ?? "", connections: Array.isArray(data?.connections) ? data.connections : [] };
+  }
+
+  /** Sign a tool out (`signin`) or revoke a personal token (`token`); answers the new list. */
+  async disconnectMyConnection(organizationId: string, kind: "signin" | "token", id: string): Promise<MyConnections> {
+    const { data } = await this.request<MyConnections>(
+      "DELETE",
+      `/api/orgs/${encodeURIComponent(organizationId)}/connections/me/${kind}/${encodeURIComponent(id)}`,
+    );
+    return { mcpUrl: data?.mcpUrl ?? "", connections: Array.isArray(data?.connections) ? data.connections : [] };
   }
 
   /** The caller's own "Your helper" prefs (the defaults when they never saved any). */
