@@ -1,14 +1,14 @@
 // Which screens the Mac app draws: the classic desktop app (`App`), or the
 // browser shell's screens hosted by the Mac app (`web/DesktopWebApp`).
 //
-// The classic app stays the default until the Mac shell has the parts only
-// the classic app has today (folders on this Mac, saving to the `.md` files,
-// opening offline). Until then the web screens are opt-in, per Mac:
+// The web screens are the default since 0.1.71 (the owner's call, 2026-11-29),
+// now that they have folders on this Mac, saving to the `.md` files, offline
+// open and the updater. The classic app is still one switch away, per Mac:
 //
-//   localStorage["noam.desktop.shell"] = "web"      (or "classic" to go back)
+//   localStorage["noam.desktop.shell"] = "classic"  (or "web")
 //
-// or for a whole build, `VITE_NOAM_DESKTOP_SHELL=web`. A saved choice beats the
-// build's. iPhone and iPad always keep the classic app's phone shell.
+// or for a whole build, `VITE_NOAM_DESKTOP_SHELL=classic`. A saved choice beats
+// the build's. iPhone and iPad always keep the classic app's phone shell.
 
 import { isMobileOS } from "./shellMode";
 
@@ -20,14 +20,14 @@ function asShell(value: string | null | undefined): DesktopShell | null {
   return value === "web" || value === "classic" ? value : null;
 }
 
-/** Pure: the saved choice, else the build's, else classic; always classic on a phone or tablet. */
+/** Pure: the saved choice, else the build's, else the web screens; always classic on a phone or tablet. */
 export function decideDesktopShell(input: {
   stored: string | null | undefined;
   build: string | null | undefined;
   mobile: boolean;
 }): DesktopShell {
   if (input.mobile) return "classic";
-  return asShell(input.stored) ?? asShell(input.build) ?? "classic";
+  return asShell(input.stored) ?? asShell(input.build) ?? "web";
 }
 
 /** This Mac's shell, read once at boot. */

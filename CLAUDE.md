@@ -918,9 +918,12 @@ move shows readers that approved version meanwhile, which the dialog says. A pub
 its answer loads. Every decision is in the pure `kbModel.ts`. Browser proof: `scripts/web-e2e-kb.mjs` (demo
 seed; it WIPES its scratch db unless `WEB_E2E_SKIP_SEED=1`, and submits and publishes the showcase page).
 
-**The Mac app on the web screens** (flagged; `lib/desktopShell.ts`: `localStorage["noam.desktop.shell"] =
-"web"` or `VITE_NOAM_DESKTOP_SHELL=web`, never on iOS; the classic `App.tsx` stays the default until
-the Mac app has been run for real). `main.tsx` then boots `web/DesktopWebApp.tsx`, which hands
+**The Mac app on the web screens** (the default since 0.1.71, the owner's call 2026-11-29;
+`lib/desktopShell.ts`: `localStorage["noam.desktop.shell"] = "classic"` or `VITE_NOAM_DESKTOP_SHELL=classic`
+brings back the classic `App.tsx`; never on iOS). Both shells share the updater: `components/UpdateGate.tsx`
+(`startUpdatePolling` = launch check + 15-minute poll, never in dev; `UpdateGate` = the required-update wall,
+portalled to `<body>` at z-index 2000 so no fixed layer takes its clicks; `acceptFirstMouse` in
+`tauri.conf.json` so the first click on an inactive window reaches it). `main.tsx` then boots `web/DesktopWebApp.tsx`, which hands
 `WebApp` everything a tab gets from being served by the server: `authManager` (the saved server address,
 asked for on `WebSignIn`'s one sign-in card through its `desktop` prop, picked option B in `docs/design/mac-signin/`: the server field on the card at first launch, then one line with Change; only the newest connect may change the saved server, and the bearer token in the keychain, never a
 cookie), and a `WebHost` (`web/host.ts`). Every place the shell used `window.location`, history, its own

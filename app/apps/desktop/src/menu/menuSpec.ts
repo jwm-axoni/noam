@@ -57,6 +57,7 @@ export type MenuActionId =
   | "view.zoom-out"
   | "view.force-reload"
   | "view.fullscreen"
+  | "view.switch-screens"
   | "help.documentation";
 
 export type Platform = ReturnType<typeof platformClass>;
@@ -189,6 +190,7 @@ export function menuBarSpec(platform: Platform, version?: string): MenuSection[]
       action("view.zoom-out", "Zoom Out", "CmdOrCtrl+-"),
       separator(),
       action("view.force-reload", "Force Reload", "CmdOrCtrl+R"),
+      action("view.switch-screens", "Switch Between New and Classic Screens"),
       mac
         ? predefined("Fullscreen", "Toggle Full Screen")
         : action("view.fullscreen", "Toggle Full Screen", "F11"),

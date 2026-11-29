@@ -5178,13 +5178,16 @@ button.is-done:disabled {
 }
 
 /* ---- Required-update wall ----
-   Covers the whole window above everything else (modals top out at 300):
-   updates are mandatory, so nothing behind this may be reachable until the
-   install lands. The card stays calm — this is routine, not an emergency. */
+   Covers the whole window above everything else: updates are mandatory, so
+   nothing behind this may be reachable until the install lands. It is
+   portalled to <body> and outranks every fixed layer that takes clicks (menu
+   portals 400, the review session and the web title-bar strip 1000); the
+   confetti above it never takes clicks. The card stays calm — this is
+   routine, not an emergency. */
 .update-gate {
   position: fixed;
   inset: 0;
-  z-index: 400;
+  z-index: 2000;
   display: grid;
   place-items: center;
   padding: var(--sp-6);

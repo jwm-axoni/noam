@@ -53,7 +53,13 @@ xcrun notarytool submit "$notary_zip" --keychain-profile "$NOTARY_PROFILE" --wai
 xcrun stapler staple "$app"
 xcrun stapler validate "$app"
 spctl --assess --type execute "$app"
-tar -czf "$archive" -C "$(dirname "$app")" "$(basename "$app")"
+# macOS tar writes extended attributes (the built app carries com.apple.provenance) as
+# AppleDouble "._" entries, which the Tauri updater cannot unpack. Keep them out.
+COPYFILE_DISABLE=1 tar --no-mac-metadata --no-xattrs -czf "$archive" -C "$(dirname "$app")" "$(basename "$app")"
+archive_listing="$(tar -tzf "$archive")"
+if grep -Eq '(^|/)\._' <<<"$archive_listing"; then
+  echo "Updater archive still contains AppleDouble ._ entries" >&2; exit 1;
+fi
 unset TAURI_SIGNING_PRIVATE_KEY
 pnpm tauri signer sign --private-key-path "$updater_key" "$archive"
 
