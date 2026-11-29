@@ -167,8 +167,12 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
     }
 
     const role = await orgRole(note.organization_id, session.userId);
+    const lc = await readLifecycle(docId);
+    const ownEdit = lc?.state === "in_review" && lc.origin === "edited_after_verified" && lc.setBy === session.userId;
     const canApprove =
-      role === "owner" || role === "admin" || (role !== null && (await isNamedVerifier(session.userId, docId)));
+      role === "owner" ||
+      role === "admin" ||
+      (role !== null && !ownEdit && (await isNamedVerifier(session.userId, docId)));
     const live = await deps.docWriter.peekContent(note.vault_id, docId);
     const liveRevision = live === null ? null : revisionOf(live);
     const withContent = c.req.query("content") === "1";

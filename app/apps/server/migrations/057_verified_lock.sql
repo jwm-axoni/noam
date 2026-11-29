@@ -15,11 +15,14 @@
 --                           chose to edit a verified page, when, and how. An
 --                           audit trail only; it grants nothing and the lock
 --                           never reads it.
+--
+-- Idempotent: a dev database that ran this file under its first number (055,
+-- before main took 055/056) already has both, and migrates cleanly.
 
 ALTER TABLE note_lifecycle
-  ADD COLUMN origin TEXT CHECK (origin IS NULL OR (origin = 'edited_after_verified' AND state = 'in_review'));
+  ADD COLUMN IF NOT EXISTS origin TEXT CHECK (origin IS NULL OR (origin = 'edited_after_verified' AND state = 'in_review'));
 
-CREATE TABLE verified_edit_unlocks (
+CREATE TABLE IF NOT EXISTS verified_edit_unlocks (
   id             BIGSERIAL PRIMARY KEY,
   doc_id         TEXT NOT NULL REFERENCES notes (id) ON DELETE CASCADE,
   org_id         TEXT NOT NULL REFERENCES organization (id) ON DELETE CASCADE,
@@ -28,4 +31,4 @@ CREATE TABLE verified_edit_unlocks (
   channel        TEXT NOT NULL CHECK (channel IN ('web', 'mcp', 'http')),
   unlocked_at    TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-CREATE INDEX verified_edit_unlocks_doc_idx ON verified_edit_unlocks (doc_id, unlocked_at DESC);
+CREATE INDEX IF NOT EXISTS verified_edit_unlocks_doc_idx ON verified_edit_unlocks (doc_id, unlocked_at DESC);

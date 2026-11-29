@@ -19,6 +19,7 @@ import {
   MAX_LIFECYCLE_MESSAGE,
   parseRule,
   readLifecycle,
+  type Lifecycle,
   readPageRule,
   readTypeRules,
   setLifecycle,
@@ -28,6 +29,7 @@ import {
 } from "../../governance/verification.js";
 import {
   lastVerifiedBy,
+  EDITOR_IS_REVIEWER_SQL,
   maySignOffEdit,
   readVerifiedLock,
   recordUnlock,
@@ -182,8 +184,10 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       `WITH m AS (
        SELECT f.doc_id, f.vault_id, n.title, n.rel_path, f.state, f.reasons, f.since,
               f.last_reviewed_at, f.review_due_at, n.last_edited_at, f.rule_source, f.mode,
-              -- The approvals POST's own gate for this caller: an owner or admin, or a named verifier.
-              ($4 OR ${NAMED_VERIFIER_SQL}) AS can_approve,
+              -- The approvals POST's own gate for this caller: an owner or admin, or a named verifier
+              -- who is not the editor of an edited-after-verified review (nobody approves their own change).
+              ($4 OR (${NAMED_VERIFIER_SQL}
+                      AND NOT (lc.origin IS NOT DISTINCT FROM 'edited_after_verified' AND lc.set_by IS NOT DISTINCT FROM $3))) AS can_approve,
               -- Who asked for this version to be approved, while the request stands.
               ru.name AS requested_by, lc.set_at AS requested_at, lc.message AS request_message
          FROM note_freshness f
@@ -204,6 +208,8 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
              OR (f.reviewer_kind = 'verifiers' AND ${NAMED_VERIFIER_SQL})
              OR ('note_owner' = ANY(p.feed_recipients) AND n.created_by = $3)
              OR ('admins' = ANY(p.feed_recipients) AND $4)
+             -- Edited after it was verified by the very person it routes to: the admins sign it off.
+             OR (${EDITOR_IS_REVIEWER_SQL} AND $4)
           )
           AND NOT EXISTS (
                 SELECT 1 FROM note_reviews r
@@ -447,7 +453,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       canEditRule: g.governed && canEditRule(g),
       canTurnOff: g.governed && g.isAdmin,
       canVerify: g.perm === "edit" || named,
-      canApprove: g.isAdmin || named,
+      canApprove: g.isAdmin || (named && !editedBy(lifecycle, g.userId)),
       canRetire: g.isAdmin || named,
     };
   }
@@ -625,6 +631,11 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
   });
 
   return routes;
+}
+
+/** The review is for a change this person made while the page was verified. */
+function editedBy(lifecycle: Lifecycle | null, userId: string): boolean {
+  return lifecycle?.state === "in_review" && lifecycle.origin === "edited_after_verified" && lifecycle.setBy === userId;
 }
 
 async function groupName(orgId: string, groupId: string | null): Promise<string | null> {

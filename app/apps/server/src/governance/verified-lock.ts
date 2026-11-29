@@ -108,6 +108,18 @@ export function reviewerExcludingEditor(r: {
   return { verifiers: [], editorIsReviewer: r.reviewerKind === "owner" && r.ownerId === r.editorId };
 }
 
+/**
+ * SQL over `f` (note_freshness), `n` (notes) and `lc` (note_lifecycle, in
+ * review): the review is for an edit made while verified, and the person it
+ * routes to IS its editor (the owner the rule routes to, or every named
+ * verifier) — who cannot sign it off, so it goes to the owners and admins.
+ */
+export const EDITOR_IS_REVIEWER_SQL = `(lc.origin = 'edited_after_verified' AND lc.set_by IS NOT NULL AND (
+     (jsonb_array_length(f.verifiers) = 0 AND f.reviewer_kind = 'owner' AND n.created_by = lc.set_by)
+  OR (jsonb_array_length(f.verifiers) > 0 AND NOT EXISTS (
+        SELECT 1 FROM jsonb_array_elements(f.verifiers) ev
+         WHERE NOT (ev->>'kind' = 'user' AND ev->>'id' = lc.set_by)))))`;
+
 export interface VerifiedLock {
   docId: string;
   orgId: string;
@@ -267,8 +279,11 @@ export async function maySignOffEdit(
   docId: string,
   isAdmin: boolean,
   db: Queryable = defaultPool,
+  /** The editor, when the change is not (yet) on the lifecycle row: the watcher's pending edit. */
+  editorId: string | null = null,
 ): Promise<boolean> {
   if (isAdmin) return true;
+  if (editorId !== null && editorId === userId) return false;
   const { rows } = await db.query<{ ok: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM note_freshness f JOIN notes n ON n.id = f.doc_id
@@ -328,7 +343,9 @@ export async function sendBackToReview(
     if (current) return false;
     const lock = await readVerifiedLock(docId, db);
     if (!lock?.locked) return false;
-    if (editedAt && editedBeforeVerified(editedAt, lock.lastReviewedAt)) return false;
+    if (editedAt && editedBeforeVerified(editedAt, lock.lastReviewedAt) && (await confirmationCovers(docId, lock.orgId, actor.userId, db))) {
+      return false;
+    }
     orgId = lock.orgId;
     await setLifecycle(
       docId,
@@ -341,6 +358,32 @@ export async function sendBackToReview(
   });
   if (wrote && orgId) await resweepNotes(orgId, [docId]);
   return wrote === true;
+}
+
+/**
+ * Does the latest confirmation or approval cover an edit by `editorId`? Only
+ * when its author may sign off that editor's change (`maySignOffEdit`): an
+ * editor's own "Still accurate", pressed before the back-to-review check
+ * ran, covers nothing unless they are a workspace owner or admin.
+ */
+export async function confirmationCovers(
+  docId: string,
+  orgId: string,
+  editorId: string | null,
+  db: Queryable = defaultPool,
+): Promise<boolean> {
+  const { rows } = await db.query<{ uid: string | null; role: string | null }>(
+    `SELECT x.uid, m.role FROM (
+        SELECT user_id AS uid, created_at AS at FROM note_reviews WHERE doc_id = $1 AND action = 'still_accurate'
+        UNION ALL
+        SELECT approved_by, approved_at FROM note_approvals WHERE doc_id = $1
+     ) x LEFT JOIN member m ON m."userId" = x.uid AND m."organizationId" = $2
+     ORDER BY x.at DESC LIMIT 1`,
+    [docId, orgId],
+  );
+  const r = rows[0];
+  if (!r?.uid) return false;
+  return maySignOffEdit(r.uid, docId, r.role === "owner" || r.role === "admin", db, editorId);
 }
 
 /** The edit landed before (or at) the latest confirmation or approval, which therefore covered it. */
@@ -372,13 +415,13 @@ export function createVerifiedEditWatcher(deps: {
   delayMs?: number;
   /** Test seam: what a check does (default: read the lock, send it back). */
   onSentBack?: (docId: string) => void;
-  /** How long a vault whose org has no governance policy skips the lock query (default 30 s). */
+  /** How long a vault whose org has no governance policy skips the lock query (default 5 s). */
   ungovernedTtlMs?: number;
   /** Test seam for the clock. */
   now?: () => number;
 }): VerifiedEditWatcher {
   const delay = deps.delayMs ?? 1000;
-  const ungovernedTtl = deps.ungovernedTtlMs ?? 30_000;
+  const ungovernedTtl = deps.ungovernedTtlMs ?? 5_000;
   const now = deps.now ?? Date.now;
   const pending = new Map<
     string,
@@ -413,7 +456,6 @@ export function createVerifiedEditWatcher(deps: {
       const lock = await readVerifiedLock(docId);
       if (!lock?.locked) return;
       const editedAt = new Date(lastEditAt);
-      if (editedBeforeVerified(editedAt, lock.lastReviewedAt)) return;
       const text = await deps.peekContent(vaultId, docId);
       if (await sendBackToReview(docId, actor, text === null ? null : deps.revisionOf(text), editedAt)) {
         deps.onSentBack?.(docId);

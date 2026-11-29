@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import type { Server } from "@hocuspocus/server";
@@ -498,6 +499,73 @@ describe("verified lock: server", () => {
     watcher.stop();
     expect(sqls.filter((q) => q.includes("WITH RECURSIVE chain"))).toHaveLength(0);
     expect(sqls.filter((q) => q.includes("governance_policies"))).toHaveLength(1);
+  });
+
+  it("an edit by the person it routes to reaches the admins' Needs review, and they get no Approve", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f); // the author owns it; the rule routes to the owner
+    const token = (await createMcpToken({ userId: f.author.userId, organizationId: f.org }, "t")).token;
+    await call(token, "append_note", { docId, text: "Bring your ID.\n", editVerified: true });
+
+    const admins = await req(f.owner, "GET", `/orgs/${f.org}/needs-review`);
+    expect(admins.body.items.map((i: any) => i.docId)).toContain(docId);
+    const own = await req(f.author, "GET", `/orgs/${f.org}/needs-review`);
+    const item = own.body.items.find((i: any) => i.docId === docId);
+    expect(item?.canApprove ?? false).toBe(false);
+    // Someone who is neither the editor nor an admin still does not get it.
+    expect((await req(f.editor, "GET", `/orgs/${f.org}/needs-review`)).body.items.map((i: any) => i.docId)).not.toContain(docId);
+  });
+
+  it("a named verifier who changed the page is offered no Approve for it", async () => {
+    const f = await fixture();
+    const docId = await seedNote(f.vault, f.hr, "HR/Leave.md", f.author.userId);
+    await writeBody(docId, TEXT);
+    await req(f.owner, "PUT", `/notes/${docId}/verification`, {
+      rule: { mode: "approval", reviewIntervalDays: 365, verifiers: [{ kind: "user", id: f.author.userId }] },
+    });
+    expect((await req(f.author, "POST", `/notes/${docId}/approvals`, { expectedRevision: revisionOf(TEXT) })).status).toBe(201);
+    const token = (await createMcpToken({ userId: f.author.userId, organizationId: f.org }, "t")).token;
+    await call(token, "append_note", { docId, text: "Bring your ID.\n", editVerified: true });
+    expect((await req(f.author, "GET", `/notes/${docId}/verification`)).body.canApprove).toBe(false);
+    expect((await req(f.author, "GET", `/notes/${docId}/approval`)).body.canApprove).toBe(false);
+    // The sole verifier was the editor: the admins get it, and may approve.
+    const admins = await req(f.owner, "GET", `/orgs/${f.org}/needs-review`);
+    expect(admins.body.items.find((i: any) => i.docId === docId)?.canApprove).toBe(true);
+  });
+
+  it("the editor's own Still accurate, pressed before the check runs, does not keep their change Verified", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const sent: string[] = [];
+    const watcher = createVerifiedEditWatcher({ peekContent: docWriter.peekContent, revisionOf, delayMs: 10_000, onSentBack: (d) => sent.push(d) });
+    await writeBody(docId, "Typed on the socket.\n");
+    watcher.touch(f.vault, docId, { userId: f.editor.userId, participantId: null });
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await req(f.editor, "POST", `/notes/${docId}/review`, { action: "still_accurate" })).status).toBe(201);
+    await watcher.flush();
+    expect(sent).toEqual([docId]);
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review", origin: "edited_after_verified", set_by: f.editor.userId });
+    watcher.stop();
+  });
+
+  it("the reviewer's Still accurate, pressed after the edit, does cover it", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const sent: string[] = [];
+    const watcher = createVerifiedEditWatcher({ peekContent: docWriter.peekContent, revisionOf, delayMs: 10_000, onSentBack: (d) => sent.push(d) });
+    await writeBody(docId, "Typed on the socket.\n");
+    watcher.touch(f.vault, docId, { userId: f.editor.userId, participantId: null });
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await req(f.author, "POST", `/notes/${docId}/review`, { action: "still_accurate" })).status).toBe(201);
+    await watcher.flush();
+    expect(sent).toEqual([]);
+    expect(await lifecycle(docId)).toBeUndefined();
+    watcher.stop();
+  });
+
+  it("migration 057 runs again cleanly (dev databases that ran it as 055)", async () => {
+    const sql = readFileSync(new URL("../migrations/057_verified_lock.sql", import.meta.url), "utf8");
+    await expect(pool.query(sql)).resolves.toBeDefined();
   });
 
   it("a review someone asked for is not ended by Still accurate", async () => {

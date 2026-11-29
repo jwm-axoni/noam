@@ -1909,9 +1909,10 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `verified_edit_unlocks` (channel `web`/`mcp`/`http`) and changes nothing else. **Back to review happens
   server-side on the first real content change, never on the unlock**: `createVerifiedEditWatcher` hangs off
   `noteEdited` (Hocuspocus `onDocEdited` + the doc writer's `onDocWritten`), throttled per doc, keeps the first
-  actor and swallows its own errors. It skips a vault whose org has no governance policy (cached for 30 s, so an
+  actor and swallows its own errors. It skips a vault whose org has no governance policy (cached for 5 s, so an
   ungoverned org pays no lock query per edit), and an edit that landed before the page's latest confirmation or
-  approval (`editedBeforeVerified`): that one was covered by it. `sendBackToReview` then re-reads the lock under `withLifecycleLock` and sets
+  approval (`editedBeforeVerified`) — but only when that confirmation's author may sign off the editor's change
+  (`confirmationCovers`): the editor's own "Still accurate", pressed before the check ran, covers nothing. `sendBackToReview` then re-reads the lock under `withLifecycleLock` and sets
   `in_review` with `origin = 'edited_after_verified'` and the message "Edited after it was verified", then
   resweeps. **The sync socket is NOT hard-locked**: the read-only editor is a UI lock only, so any socket edit
   (an old client, a script) goes through and just sends the page back to review. Agents and HTTP are hard-locked:
@@ -1929,9 +1930,13 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `request_review` on it keeps its origin and editor (`setLifecycle` never drops `edited_after_verified` while
   the row stays in review), so re-asking and withdrawing cannot launder it. The `reviewer` the UI names leaves
   the editor out too (`reviewerExcludingEditor`): the other named verifiers, else the workspace admins when the
-  editor was the only one or is the owner the rule routes to. An explicit request is never ended by Still
-  accurate. Known gaps: MCP `delete_note`/`move_note` are not gated by the lock (it covers content writes), and
-  the owner's email is shown when their name is empty. Proofs: `tests/verified-lock.test.ts`.
+  editor was the only one or is the owner the rule routes to. Needs review follows that: such a review also
+  reaches the workspace owners and admins (`EDITOR_IS_REVIEWER_SQL`), and the editor's `canApprove` is false on
+  the feed, the verification GET and the approval GET. An explicit request is never ended by Still accurate.
+  Migration 057 is idempotent (a dev DB that ran it as 055 migrates). Known gaps: MCP `delete_note`/`move_note`
+  are not gated by the lock (it covers content writes); the owner's email is shown when their name is empty; on
+  stacked edits only the FIRST editor is excluded from signing off; the edit time is the app's clock and the
+  verification time the database's. Proofs: `tests/verified-lock.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
   → `{ answer, model, citations: [{ docId, title, relPath, revision, approved }], suggestions?, suggestionsWithheld? }` and
