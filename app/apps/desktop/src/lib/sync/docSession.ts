@@ -3270,29 +3270,19 @@ export class SyncManager implements InboundHost {
 /** Process-wide singleton (parallels `bridgeManager`). */
 export const syncManager = new SyncManager();
 
-// On the new Mac screens, before a bridge write, a note this Mac materialized
-// from the server has its index row re-keyed to the server's doc id
-// (`adapter.ts shouldAdoptServerId`). Those screens key every bridge (the open
-// note's and the background feed's) by the server's id, and Rust's
-// `write_note` refused each save of such a note as "note identity changed"
-// because the index had minted a LOCAL id for the file. Once re-keyed, the
-// classic editor opens the same CRDT history too.
-//
-// Never on the classic screens, and never for a note the classic editor
-// already keeps a history for under the local id: moving that file on would
-// have classic ingest it into the stale history and then get the same edits
-// again from the server (doubled text). The new screens open such a note under
-// that history instead (`localVault.ts historyIdFor`).
-setBeforeWrite(
-  makeAdoptServerId({
-    shell: () => desktopShell(),
-    pathForDocId: (docId) => syncManager.registry.pathForDocId(docId),
-    docIdForPath: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
-    indexId: async (path, epoch) => (await ipc.getNoteMeta(path, epoch))?.id ?? null,
-    hasHistory: async (docId, epoch) => {
-      const state = await ipc.loadYjsState(docId, epoch);
-      return Boolean(state.snapshot) || state.updates.length > 0;
-    },
-    rebind: (path, docId, epoch) => ipc.rebindNoteId(path, docId, epoch),
-  }),
-);
+// On the new Mac screens, a note this Mac materialized from the server has its
+// index row re-keyed to the server's doc id (`adapter.ts shouldAdoptServerId`),
+// before each bridge write and before the note opens there. Those screens key
+// every bridge by the server's id, and Rust's `write_note` refused each save of
+// such a note as "note identity changed" because the index had minted a LOCAL
+// id for the file. Once re-keyed, the classic editor (which opens a note under
+// the index's id) opens that same history, so the two screens never keep two
+// histories of one note. Never on the classic screens.
+export const adoptServerId = makeAdoptServerId({
+  shell: () => desktopShell(),
+  pathForDocId: (docId) => syncManager.registry.pathForDocId(docId),
+  docIdForPath: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
+  indexId: async (path, epoch) => (await ipc.getNoteMeta(path, epoch))?.id ?? null,
+  rebind: (path, docId, epoch) => ipc.rebindNoteId(path, docId, epoch),
+});
+setBeforeWrite(adoptServerId);

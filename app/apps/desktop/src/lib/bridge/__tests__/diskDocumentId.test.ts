@@ -25,7 +25,6 @@ describe("shouldAdoptServerId", () => {
     mappedPath: "A.md",
     mappedDocId: "server-1",
     indexId: "local-1",
-    indexIdHasHistory: false,
   };
 
   it("re-keys a file the registry maps to this server doc both ways", () => {
@@ -45,19 +44,14 @@ describe("shouldAdoptServerId", () => {
     expect(shouldAdoptServerId({ ...base, indexId: null })).toBe(false);
     expect(shouldAdoptServerId({ ...base, indexId: "server-1" })).toBe(false);
   });
-
-  it("never re-keys a note the classic editor keeps a history for", () => {
-    expect(shouldAdoptServerId({ ...base, indexIdHasHistory: true })).toBe(false);
-  });
 });
 
 describe("the hook the sync layer installs", () => {
-  const deps = (shell: string, history: Record<string, boolean> = {}) => ({
+  const deps = (shell: string) => ({
     shell: () => shell,
     pathForDocId: (docId: string) => (docId === "server-1" ? "A.md" : null),
     docIdForPath: (path: string) => (path === "A.md" ? "server-1" : null),
     indexId: async (path: string, epoch: unknown) => (path === "A.md" && epoch === 7 ? "local-1" : null),
-    hasHistory: vi.fn(async (docId: string) => history[docId] ?? false),
     rebind: vi.fn(async (path: string, docId: string) => {
       calls.push(`rebind ${path} ${docId}`);
       return true;
@@ -65,8 +59,7 @@ describe("the hook the sync layer installs", () => {
   });
 
   it("re-keys the index on the new screens before the write lands", async () => {
-    const d = deps("web");
-    setBeforeWrite(makeAdoptServerId(d));
+    setBeforeWrite(makeAdoptServerId(deps("web")));
     await createTauriBridgeIO(7).writeFileAtomic("A.md", "x", "server-1");
     expect(calls).toEqual(["rebind A.md server-1", "write A.md server-1"]);
   });
@@ -77,23 +70,15 @@ describe("the hook the sync layer installs", () => {
     expect(d.rebind).not.toHaveBeenCalled();
   });
 
-  it("does nothing for a doc mapped elsewhere", async () => {
+  it("does nothing for a doc mapped elsewhere, or a classic bridge's local id", async () => {
     const d = deps("web");
     await makeAdoptServerId(d)("B.md", "server-1", 7);
+    await makeAdoptServerId(d)("A.md", "local-1", 7);
     expect(d.rebind).not.toHaveBeenCalled();
   });
 
-  it("leaves a note with a classic history alone, and asks only once", async () => {
-    const d = deps("web", { "local-1": true });
-    const hook = makeAdoptServerId(d);
-    await hook("A.md", "server-1", 7);
-    await hook("A.md", "server-1", 7);
-    expect(d.rebind).not.toHaveBeenCalled();
-    expect(d.hasHistory).toHaveBeenCalledTimes(1);
-  });
-
-  it("leaves the row alone when it cannot tell whether a classic history exists", async () => {
-    const d = { ...deps("web"), hasHistory: vi.fn(async () => Promise.reject(new Error("index unavailable"))) };
+  it("does nothing when the index cannot be read", async () => {
+    const d = { ...deps("web"), indexId: vi.fn(async () => Promise.reject(new Error("index unavailable"))) };
     await makeAdoptServerId(d)("A.md", "server-1", 7);
     expect(d.rebind).not.toHaveBeenCalled();
   });

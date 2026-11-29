@@ -54,13 +54,11 @@ export interface LocalVaultDeps {
     registryVaultId(): string | null;
     pathForDocId(docId: string): string | null;
     /**
-     * The id the folder's own index gives the note at `relPath` (Rust
-     * `get_note_meta`), or null when it is not indexed. For a note this Mac got
-     * from the server it is a LOCAL id, not the server's doc id.
+     * Before a note opens from the folder: make the folder's index know it by
+     * the server's doc id (`docSession.ts adoptServerId`), so this note has one
+     * CRDT history on both screens.
      */
-    noteIdForPath(relPath: string): Promise<string | null>;
-    /** Whether a CRDT history is stored under `docId` in this folder. */
-    hasHistory(docId: string): Promise<boolean>;
+    adoptServerId(relPath: string, docId: string): Promise<void>;
     willSync(relPath: string): boolean;
     openDoc(
       bridge: NoteBridge,
@@ -295,24 +293,6 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
     });
   }
 
-  /**
-   * Which CRDT history the open note's bridge uses. Normally the server's doc
-   * id, shared with the background feed. But when the classic editor already
-   * opened this note it did so under the index's LOCAL id, and that history is
-   * the one the file is in step with: open it there too, so switching between
-   * the two screens never leaves classic a stale history to ingest the file
-   * into (doubled text). Its writes then match the index as they are.
-   */
-  async function historyIdFor(relPath: string, docId: string): Promise<string> {
-    try {
-      const localId = await deps.sync.noteIdForPath(relPath);
-      if (localId && localId !== docId && (await deps.sync.hasHistory(localId))) return localId;
-    } catch (e) {
-      log(`could not read the index for ${relPath}`, e);
-    }
-    return docId;
-  }
-
   return {
     attach(orgId) {
       if (attachedOrg === orgId && !attachFailed) return;
@@ -367,11 +347,17 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
       if (stale()) return null;
       const relPath = deps.sync.pathForDocId(docId);
       if (!relPath) return browserPath();
-      const bridgeId = await historyIdFor(relPath, docId);
+      // Before the bridge loads its history: one history per note on both
+      // screens, keyed by the server's id (see `adoptServerId`).
+      try {
+        await deps.sync.adoptServerId(relPath, docId);
+      } catch (e) {
+        log(`could not adopt the server's id for ${relPath}`, e);
+      }
       if (stale()) return null;
       // Pull before seed (spec 03 §5): a mapped note never seeds from its file
       // until the server has answered (`confirmOpenDoc`).
-      const bridge = await deps.bridges.openNote(relPath, bridgeId, { seedFromFile: !deps.sync.willSync(relPath) });
+      const bridge = await deps.bridges.openNote(relPath, docId, { seedFromFile: !deps.sync.willSync(relPath) });
       // A newer open took the slot (and retired this bridge), or this one was
       // dropped while it opened: whoever is newest owns the slot now.
       if (gen !== latestOpen || deps.bridges.currentBridge() !== bridge) return null;
