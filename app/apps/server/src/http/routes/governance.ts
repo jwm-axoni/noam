@@ -307,15 +307,20 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         [docId, note.organization_id, note.vault_id, session.userId, live === null ? null : revisionOf(live)],
       );
       // A page sent back to review because it was edited while verified has
-      // nothing to approve under a recurring check: its reviewer's "Still
+      // nothing to approve under a RECURRING check: its reviewer's "Still
       // accurate" ends that request. Only theirs (`maySignOffEdit`), never the
-      // editor's own; a request someone ASKED for still needs an approval.
+      // editor's own; under approval steps the new revision needs a real
+      // approval, and a request someone ASKED for always does.
       const role = await orgRole(note.organization_id, session.userId);
       if (await maySignOffEdit(session.userId, docId, role === "owner" || role === "admin")) {
         await withLifecycleLock(docId, async (current, db) => {
-          if (current?.state === "in_review" && current.origin === "edited_after_verified") {
-            await setLifecycle(docId, note.organization_id, null, { userId: session.userId }, db);
-          }
+          if (current?.state !== "in_review" || current.origin !== "edited_after_verified") return;
+          const { rows: m } = await db.query<{ mode: string | null }>(
+            "SELECT mode FROM note_freshness WHERE doc_id = $1",
+            [docId],
+          );
+          if (m[0]?.mode !== "recurring") return;
+          await setLifecycle(docId, note.organization_id, null, { userId: session.userId }, db);
         });
       }
       await resweepNotes(note.organization_id, [docId]);
@@ -407,7 +412,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const named = g.governed ? await isNamedVerifier(g.userId, g.docId) : false;
     const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
     const inheritedType = f?.rule_source === "type" || f?.rule_source === "page" ? await typeRuleOf(g) : null;
-    const lock = await readVerifiedLock(g.docId);
+    const lock = await readVerifiedLock(g.docId, pool, { viewerId: g.userId });
     return {
       governed: g.governed,
       // The verified lock (governance/verified-lock.ts): `locked` pages open
@@ -587,11 +592,22 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         await setLifecycle(g.docId, org, "in_review", { revision: revisionOf(live!), message, userId: g.userId }, db);
       } else if (action === "withdraw") {
         if (current?.state !== "in_review") return c.json({ error: "No review is pending", code: "not_in_review" }, 409);
-        // A page sent back because it was edited is ended by the people it went
-        // to; the editor withdrawing it would put "Verified" back on text nobody checked.
-        const requester = current.origin !== "edited_after_verified" && current.setBy === g.userId;
-        if (!(g.isAdmin || named || requester || (current.origin === "edited_after_verified" && (await maySignOffEdit(g.userId, g.docId, false, db))))) {
-          return c.json({ error: "Only the requester, a verifier or an admin can withdraw it", code: "not_allowed" }, 403);
+        // A page sent back because it was edited is ended only by the people it
+        // went to (`maySignOffEdit`: never its editor, unless an owner/admin);
+        // the editor withdrawing it would put "Verified" back on text nobody
+        // checked. No requester exemption there, and a named verifier who made
+        // the change is the editor too.
+        const allowed =
+          current.origin === "edited_after_verified"
+            ? await maySignOffEdit(g.userId, g.docId, g.isAdmin, db)
+            : g.isAdmin || named || current.setBy === g.userId;
+        if (!allowed) {
+          return c.json(
+            current.origin === "edited_after_verified"
+              ? { error: "Someone other than the person who changed it has to review this page", code: "self_sign_off" }
+              : { error: "Only the requester, a verifier or an admin can withdraw it", code: "not_allowed" },
+            403,
+          );
         }
         await setLifecycle(g.docId, org, null, { userId: g.userId }, db);
       } else if (action === "obsolete") {

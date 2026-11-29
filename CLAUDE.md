@@ -460,6 +460,11 @@ waiting on <reviewer>" for an `edited_after_verified` review. When the GET says 
 (the LiveNote `locked` prop drives the editability compartment), and editors (`canEdit`) get an "Edit" button in the
 top bar. It opens a confirm, portalled, a bottom sheet below 700 px, whose "Edit page" POSTs
 `/verification/edit` and turns the button into "Done". Unlocking changes nothing on the server except an audit row.
+The unlock belongs to that page: opening another page (or coming back) clears it. While it holds, the web's
+HTTP writes to that page (`setNoteIcon`, `setNoteProperty`) send `editVerified: true` (`editVerifiedFor`); a
+`verified_locked` refusal anywhere else (a sidebar row, a database row, the Inbox) says to open the page and
+choose Edit, and on the open page it points at its Edit button (`verifiedLockedText`). Done right after typing
+reads the verification again once the server's window has passed (`recheckAfterDone`).
 The page goes back to review only when the text really changes (see Verified lock below). The page is editable
 for the moment between opening and the verification GET answering. Every decision is in the pure
 `verifiedLockUi` / `verifiedTooltip` / `bylineAuthor` / `editConfirmText` in `verificationModel.ts`. Browser proof:
@@ -1904,7 +1909,9 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `verified_edit_unlocks` (channel `web`/`mcp`/`http`) and changes nothing else. **Back to review happens
   server-side on the first real content change, never on the unlock**: `createVerifiedEditWatcher` hangs off
   `noteEdited` (Hocuspocus `onDocEdited` + the doc writer's `onDocWritten`), throttled per doc, keeps the first
-  actor and swallows its own errors. `sendBackToReview` then re-reads the lock under `withLifecycleLock` and sets
+  actor and swallows its own errors. It skips a vault whose org has no governance policy (cached for 30 s, so an
+  ungoverned org pays no lock query per edit), and an edit that landed before the page's latest confirmation or
+  approval (`editedBeforeVerified`): that one was covered by it. `sendBackToReview` then re-reads the lock under `withLifecycleLock` and sets
   `in_review` with `origin = 'edited_after_verified'` and the message "Edited after it was verified", then
   resweeps. **The sync socket is NOT hard-locked**: the read-only editor is a UI lock only, so any socket edit
   (an old client, a script) goes through and just sends the page back to review. Agents and HTTP are hard-locked:
@@ -1913,10 +1920,18 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   editVerified: true to edit it; the page goes back to review." unless the call passes `editVerified: true`. An
   MCP write compares revisions before and after (`settleVerifiedWrites`), so a no-op leaves the page Verified, and
   a real one returns `sentBackToReview: true`. `read_note` reports `verified` and `locked` (+ `reviewer` when
-  locked). "Still accurate" ends an `edited_after_verified` review only for someone `maySignOffEdit` allows (an
-  admin, a named verifier, or, when none is named, the owner or a member of the reviewer group), so the editor
-  cannot wave their own change through. The same people may withdraw it; the requester exemption does not
-  apply. An explicit request is never ended by Still accurate. Proofs: `tests/verified-lock.test.ts`.
+  locked). **Nobody signs off their own change** (`maySignOffEdit`): an `edited_after_verified` review is ended
+  only by a named verifier, a member of the reviewer group (never a deleted one), or the owner when the rule routes
+  to them, and never by its editor (`note_lifecycle.set_by`) even when they are one of those. Workspace owners and
+  admins are the one exception: they can change the rules anyway, and a one-person workspace must not be stuck.
+  That holds for "Still accurate" (which ends it only under a RECURRING check; under approval steps the new text
+  needs a real approval), for withdraw (no requester exemption) and for approve (403 `self_sign_off`). A
+  `request_review` on it keeps its origin and editor (`setLifecycle` never drops `edited_after_verified` while
+  the row stays in review), so re-asking and withdrawing cannot launder it. The `reviewer` the UI names leaves
+  the editor out too (`reviewerExcludingEditor`): the other named verifiers, else the workspace admins when the
+  editor was the only one or is the owner the rule routes to. An explicit request is never ended by Still
+  accurate. Known gaps: MCP `delete_note`/`move_note` are not gated by the lock (it covers content writes), and
+  the owner's email is shown when their name is empty. Proofs: `tests/verified-lock.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
   → `{ answer, model, citations: [{ docId, title, relPath, revision, approved }], suggestions?, suggestionsWithheld? }` and

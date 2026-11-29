@@ -4,7 +4,9 @@ import {
   badgeFor,
   bylineAuthor,
   editConfirmText,
+  editVerifiedFor,
   longDate,
+  recheckAfterDone,
   verificationErrorText,
   verifiedLockUi,
   verifiedTooltip,
@@ -112,9 +114,26 @@ describe("verified lock: Edit and Done", () => {
   it("a server refusal of a locked page reads as a person would act on it", () => {
     const e = { status: 409, body: { code: "verified_locked", error: "This page is verified. Pass editVerified: true …" } };
     const said = "This page is verified. Open it and choose Edit to change it.";
-    expect(verificationErrorText(e)).toBe(said);
+    const onPage = "This page is verified. Choose Edit at the top of the page to change it.";
+    // The open page points at its own Edit button; anything else has to be opened first.
+    expect(verificationErrorText(e)).toBe(onPage);
+    expect(iconSaveError(e, "open")).toBe(onPage);
     expect(iconSaveError(e)).toBe(said);
     expect(moveErrorText("verified_locked")).toBe(said);
     expect(fileErrorText(e)).toBe(said);
+  });
+
+  it("only the page unlocked with Edit sends editVerified", () => {
+    expect(editVerifiedFor("a", "a")).toBe(true);
+    expect(editVerifiedFor("a", "b")).toBe(false);
+    expect(editVerifiedFor("a", null)).toBe(false);
+    expect(editVerifiedFor("a", undefined)).toBe(false);
+  });
+
+  it("Done right after a change reads the verification again after the server's window", () => {
+    expect(recheckAfterDone("x", "x")).toEqual([0]);
+    expect(recheckAfterDone("x", "xy")).toEqual([0, 2500]);
+    expect(recheckAfterDone(null, "xy")).toEqual([0]);
+    expect(recheckAfterDone("x", null)).toEqual([0]);
   });
 });

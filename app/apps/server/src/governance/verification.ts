@@ -347,6 +347,14 @@ export async function readLifecycle(docId: string, db: Queryable = defaultPool):
   };
 }
 
+/**
+ * An in-review row that was sent back for an edit stays that, under the same
+ * editor, when it is asked for again: otherwise the editor could re-ask
+ * (taking `set_by`, dropping the origin) and then withdraw their own request,
+ * putting "Verified" back on text nobody reviewed.
+ */
+const KEEP_EDITED = `(EXCLUDED.state = 'in_review' AND note_lifecycle.state = 'in_review' AND note_lifecycle.origin = 'edited_after_verified')`;
+
 export async function setLifecycle(
   docId: string,
   orgId: string,
@@ -369,7 +377,10 @@ export async function setLifecycle(
      VALUES ($1, $2, $3, $4, $5, $6, now(), $7)
      ON CONFLICT (doc_id) DO UPDATE SET
        org_id = EXCLUDED.org_id, state = EXCLUDED.state, revision = EXCLUDED.revision,
-       message = EXCLUDED.message, set_by = EXCLUDED.set_by, set_at = now(), origin = EXCLUDED.origin`,
+       message = CASE WHEN ${KEEP_EDITED} THEN COALESCE(EXCLUDED.message, note_lifecycle.message) ELSE EXCLUDED.message END,
+       set_by = CASE WHEN ${KEEP_EDITED} THEN note_lifecycle.set_by ELSE EXCLUDED.set_by END,
+       set_at = now(),
+       origin = CASE WHEN ${KEEP_EDITED} THEN note_lifecycle.origin ELSE EXCLUDED.origin END`,
     [docId, orgId, state, fields.revision ?? null, fields.message ?? null, fields.userId, state === "in_review" ? (fields.origin ?? null) : null],
   );
 }

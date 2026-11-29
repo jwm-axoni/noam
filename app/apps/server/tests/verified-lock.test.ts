@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import type { Server } from "@hocuspocus/server";
 import { createApp } from "../src/http/app.js";
@@ -10,9 +10,12 @@ import { TOOLS, VERIFIED_EDIT_TOOLS } from "../src/mcp/tools.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
 import {
   createVerifiedEditWatcher,
+  editedBeforeVerified,
   isVerified,
   isVerifiedLocked,
   readVerifiedLock,
+  maySignOffEdit,
+  reviewerExcludingEditor,
   reviewerLabel,
   VERIFIED_LOCKED_MESSAGE,
   type VerifiedLockInput,
@@ -22,7 +25,16 @@ import { appendUpdate } from "../src/yjs/persistence.js";
 import { testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
-import { seedFolder, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+import {
+  seedFolder,
+  seedGroup,
+  seedGroupMember,
+  seedMember,
+  seedNote,
+  seedOrg,
+  seedVault,
+  seedVaultGrant,
+} from "./helpers/seed.js";
 
 /**
  * The verified lock (migration 057, `governance/verified-lock.ts`): a verified
@@ -165,6 +177,33 @@ describe("verified lock: the pure decision", () => {
       expect(tool!.description, name).toContain("editVerified");
     }
     expect((TOOLS.find((t) => t.name === "read_note")!.inputSchema as any).properties.editVerified).toBeUndefined();
+  });
+});
+
+describe("verified lock: who signs off a change", () => {
+  const u = (id: string) => ({ kind: "user" as const, id });
+  it("never routes a change back to the person who made it", () => {
+    // Named verifiers other than the editor.
+    expect(reviewerExcludingEditor({ verifiers: [u("a"), u("b")], reviewerKind: "verifiers", ownerId: "o", editorId: "a" }))
+      .toEqual({ verifiers: [u("b")], editorIsReviewer: false });
+    // The editor was the only verifier: the admins.
+    expect(reviewerExcludingEditor({ verifiers: [u("a")], reviewerKind: "verifiers", ownerId: "o", editorId: "a" }))
+      .toEqual({ verifiers: [], editorIsReviewer: true });
+    // The owner reviews, and the owner made the change: the admins.
+    expect(reviewerExcludingEditor({ verifiers: [], reviewerKind: "owner", ownerId: "o", editorId: "o" }))
+      .toEqual({ verifiers: [], editorIsReviewer: true });
+    expect(reviewerExcludingEditor({ verifiers: [], reviewerKind: "owner", ownerId: "o", editorId: "x" }))
+      .toEqual({ verifiers: [], editorIsReviewer: false });
+    expect(reviewerLabel({ verifierNames: [], reviewerKind: "owner", groupName: null, ownerName: "Priya Nair", editorIsReviewer: true }))
+      .toBe("the workspace admins");
+  });
+
+  it("an edit made before the latest verification was covered by it", () => {
+    const at = new Date("2026-11-06T10:00:00Z");
+    expect(editedBeforeVerified(new Date("2026-11-06T09:59:59Z"), at)).toBe(true);
+    expect(editedBeforeVerified(at, at)).toBe(true);
+    expect(editedBeforeVerified(new Date("2026-11-06T10:00:01Z"), at)).toBe(false);
+    expect(editedBeforeVerified(at, null)).toBe(false);
   });
 });
 
@@ -346,6 +385,119 @@ describe("verified lock: server", () => {
     expect(await lifecycle(docId)).toBeUndefined();
     const v = await req(f.editor, "GET", `/notes/${docId}/verification`);
     expect(v.body.locked).toBe(true);
+  });
+
+  it("the editor cannot launder their change: re-asking keeps the origin and they still cannot withdraw it", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const token = (await createMcpToken({ userId: f.editor.userId, organizationId: f.org }, "t")).token;
+    await call(token, "append_note", { docId, text: "Bring your ID.\n", editVerified: true });
+    expect(await lifecycle(docId)).toMatchObject({ origin: "edited_after_verified", set_by: f.editor.userId });
+
+    const asked = await req(f.editor, "POST", `/notes/${docId}/lifecycle`, { action: "request_review", message: "please look" });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review", origin: "edited_after_verified", set_by: f.editor.userId });
+    const withdraw = await req(f.editor, "POST", `/notes/${docId}/lifecycle`, { action: "withdraw" });
+    expect(withdraw.status).toBe(403);
+    expect(withdraw.body.code).toBe("self_sign_off");
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review", origin: "edited_after_verified" });
+    expect((await req(f.editor, "GET", `/notes/${docId}/verification`)).body.locked).toBe(false);
+  });
+
+  it("the owner who edits their own page cannot sign it off; a workspace admin can, and the UI names the admins", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f); // the author owns it and the rule routes to the owner
+    const before = await req(f.author, "GET", `/notes/${docId}/verification`);
+    expect(before.body.reviewer).toBe("the workspace admins");
+    expect((await req(f.editor, "GET", `/notes/${docId}/verification`)).body.reviewer).toBe("Priya Nair");
+
+    const token = (await createMcpToken({ userId: f.author.userId, organizationId: f.org }, "t")).token;
+    await call(token, "append_note", { docId, text: "Bring your ID.\n", editVerified: true });
+    expect(await lifecycle(docId)).toMatchObject({ origin: "edited_after_verified", set_by: f.author.userId });
+    expect((await req(f.editor, "GET", `/notes/${docId}/verification`)).body.reviewer).toBe("the workspace admins");
+    expect(await maySignOffEdit(f.author.userId, docId, false)).toBe(false);
+
+    expect((await req(f.author, "POST", `/notes/${docId}/review`, { action: "still_accurate" })).status).toBe(201);
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review" });
+    expect((await req(f.author, "POST", `/notes/${docId}/lifecycle`, { action: "withdraw" })).status).toBe(403);
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review" });
+
+    // The workspace owner is the exception.
+    expect((await req(f.owner, "POST", `/notes/${docId}/review`, { action: "still_accurate" })).status).toBe(201);
+    expect(await lifecycle(docId)).toBeUndefined();
+  });
+
+  it("under approval steps a named verifier cannot approve their own change, and Still accurate does not end it", async () => {
+    const f = await fixture();
+    const docId = await seedNote(f.vault, f.hr, "HR/Leave.md", f.author.userId);
+    await writeBody(docId, TEXT);
+    const rule = await req(f.owner, "PUT", `/notes/${docId}/verification`, {
+      rule: { mode: "approval", reviewIntervalDays: 365, verifiers: [{ kind: "user", id: f.author.userId }, { kind: "user", id: f.editor.userId }] },
+    });
+    expect(rule.status, JSON.stringify(rule.body)).toBe(200);
+    expect((await req(f.author, "POST", `/notes/${docId}/approvals`, { expectedRevision: revisionOf(TEXT) })).status).toBe(201);
+    expect((await req(f.author, "GET", `/notes/${docId}/verification`)).body.locked).toBe(true);
+
+    const token = (await createMcpToken({ userId: f.author.userId, organizationId: f.org }, "t")).token;
+    const w = await call(token, "append_note", { docId, text: "Bring your ID.\n", editVerified: true });
+    expect(w.isError, w.text).toBe(false);
+    const changed = (await docWriter.peekContent(f.vault, docId))!;
+    expect((await req(f.editor, "GET", `/notes/${docId}/verification`)).body.reviewer).toBe("Dana Ruiz");
+
+    const self = await req(f.author, "POST", `/notes/${docId}/approvals`, { expectedRevision: revisionOf(changed) });
+    expect(self.status).toBe(403);
+    expect(self.body.code).toBe("self_sign_off");
+    // The other verifier's Still accurate is not an approval of the new text.
+    expect((await req(f.editor, "POST", `/notes/${docId}/review`, { action: "still_accurate" })).status).toBe(201);
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review", origin: "edited_after_verified" });
+    expect((await req(f.editor, "POST", `/notes/${docId}/approvals`, { expectedRevision: revisionOf(changed) })).status).toBe(201);
+    expect(await lifecycle(docId)).toBeUndefined();
+  });
+
+  it("a deleted reviewer group signs nothing off", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const g = await seedGroup(f.org, "Stewards");
+    await seedGroupMember(g, f.editor.userId);
+    await pool.query("UPDATE note_freshness SET reviewer_kind = 'group', reviewer_group_id = $2, verifiers = '[]' WHERE doc_id = $1", [docId, g]);
+    expect(await maySignOffEdit(f.editor.userId, docId, false)).toBe(true);
+    await pool.query("UPDATE groups SET deleted_at = now() WHERE id = $1", [g]);
+    expect(await maySignOffEdit(f.editor.userId, docId, false)).toBe(false);
+  });
+
+  it("an edit that landed before the latest verification does not send the page back", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const sent: string[] = [];
+    const watcher = createVerifiedEditWatcher({
+      peekContent: docWriter.peekContent,
+      revisionOf,
+      delayMs: 10_000,
+      now: () => Date.now() - 60_000, // the edit is a minute older than the Still accurate
+      onSentBack: (d) => sent.push(d),
+    });
+    watcher.touch(f.vault, docId, { userId: f.editor.userId, participantId: null });
+    await watcher.flush();
+    expect(sent).toEqual([]);
+    expect(await lifecycle(docId)).toBeUndefined();
+    watcher.stop();
+  });
+
+  it("an ungoverned vault skips the lock query, and remembers that for a while", async () => {
+    const org = await seedOrg("Plain", `plain-${randomUUID()}`);
+    const vault = await seedVault(org);
+    const docId = await seedNote(vault, null, "a.md", null);
+    const spy = vi.spyOn(pool, "query");
+    const watcher = createVerifiedEditWatcher({ peekContent: docWriter.peekContent, revisionOf, delayMs: 10_000 });
+    for (let i = 0; i < 3; i++) {
+      watcher.touch(vault, docId, { userId: null, participantId: null });
+      await watcher.flush();
+    }
+    const sqls = spy.mock.calls.map((c) => String(c[0]));
+    spy.mockRestore();
+    watcher.stop();
+    expect(sqls.filter((q) => q.includes("WITH RECURSIVE chain"))).toHaveLength(0);
+    expect(sqls.filter((q) => q.includes("governance_policies"))).toHaveLength(1);
   });
 
   it("a review someone asked for is not ended by Still accurate", async () => {

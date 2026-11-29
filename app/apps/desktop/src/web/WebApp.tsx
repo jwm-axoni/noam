@@ -20,7 +20,7 @@ import { SelectionAsk } from "./SelectionAsk";
 import { selectionAskOffered } from "./selectionAskModel";
 import { isAskShortcut, pageAskVisible } from "./pageAskModel";
 import { useNoteVerification, VerificationByline, VerificationDialog, VerifiedEditControl } from "./Verification";
-import { verifiedLockUi } from "./verificationModel";
+import { editVerifiedFor, recheckAfterDone, verifiedLockUi } from "./verificationModel";
 import { PageInfoPanel } from "./PageInfoPanel";
 import { ActivityPanel, ACTIVITY_ICON, HelpfulThumbs, usePublishedView } from "./PageActivity";
 import { UsagePage } from "./UsagePage";
@@ -831,6 +831,8 @@ function WebWorkspace({
     !!verifyDocId && unlockedDoc?.docId === verifyDocId,
   );
   const reloadVerification = verification.reload;
+  // The unlock belongs to the page it was given on: another page (or coming back) asks again.
+  useEffect(() => setUnlockedDoc(null), [verifyDocId]);
   // The server sends a verified page back to review on its first real change (about a second
   // after it lands): once the unlocked editor's text moves, re-read so the byline says so.
   useEffect(() => {
@@ -1412,7 +1414,9 @@ function WebWorkspace({
     const pick = iconPick;
     if (!pick || pick.busy) return;
     setIconPick({ ...pick, busy: true, error: null });
-    api.setNoteIcon(pick.docId, choice ? choice.icon : null, choice ? choice.color : null).then(
+    api.setNoteIcon(pick.docId, choice ? choice.icon : null, choice ? choice.color : null, {
+      editVerified: editVerifiedFor(pick.docId, unlockedDoc?.docId),
+    }).then(
       () => {
         const icon: NoteListIcon | null = choice ? { kind: "lucide", id: choice.icon, color: choice.color } : null;
         setIconEdits((m) => ({ ...m, [pick.docId]: icon }));
@@ -1426,7 +1430,12 @@ function WebWorkspace({
             : cur,
         );
       },
-      (e) => setIconPick((cur) => (cur && cur.docId === pick.docId ? { ...cur, busy: false, error: iconSaveError(e) } : cur)),
+      (e) =>
+        setIconPick((cur) =>
+          cur && cur.docId === pick.docId
+            ? { ...cur, busy: false, error: iconSaveError(e, pick.docId === verifyDocId ? "open" : "elsewhere") }
+            : cur,
+        ),
     );
   };
   // The Knowledge base row: the front page of the picked space's knowledge base. Its list is
@@ -2169,8 +2178,15 @@ function WebWorkspace({
                     setUnlockedDoc({ docId: note.docId, text: h && h.docId === note.docId ? h.text() : null });
                   }}
                   onDone={() => {
+                    const h = editHandle.current;
+                    const now = h && h.docId === note.docId ? h.text() : null;
+                    // Done right after typing beats the server's back-to-review (about a second
+                    // later), so read again once that window has passed.
+                    for (const ms of recheckAfterDone(unlockedDoc?.text ?? null, now)) {
+                      if (ms === 0) reloadVerification();
+                      else window.setTimeout(() => reloadVerification(), ms);
+                    }
                     setUnlockedDoc(null);
-                    reloadVerification();
                   }}
                 />
               ) : null

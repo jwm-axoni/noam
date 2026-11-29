@@ -1697,11 +1697,18 @@ export class ApiClient {
    * table/board views' write. The server plans one minimal span edit under the
    * doc lock; `changed` is false when the value was already there.
    */
-  async setNoteProperty(docId: string, key: string, value: string | null): Promise<{ revision: string; changed: boolean }> {
+  async setNoteProperty(
+    docId: string,
+    key: string,
+    value: string | null,
+    opts: { editVerified?: boolean } = {},
+  ): Promise<{ revision: string; changed: boolean }> {
+    // `editVerified` only for a verified page this person unlocked with Edit (the server refuses
+    // a locked page without it, 409 `verified_locked`).
     const { data } = await this.request<{ revision: string; changed: boolean }>(
       "PUT",
       `/api/notes/${encodeURIComponent(docId)}/property`,
-      { body: { key, value } },
+      { body: opts.editVerified ? { key, value, editVerified: true } : { key, value } },
     );
     return { revision: String(data?.revision ?? ""), changed: Boolean(data?.changed) };
   }
@@ -2768,11 +2775,16 @@ export class ApiClient {
   }
 
   /** Give a page its own outline icon and colour; `icon: null` goes back to its type's icon. */
-  async setNoteIcon(id: string, icon: string | null, color: string | null): Promise<{ revision: string; changed: boolean }> {
+  async setNoteIcon(
+    id: string,
+    icon: string | null,
+    color: string | null,
+    opts: { editVerified?: boolean } = {},
+  ): Promise<{ revision: string; changed: boolean }> {
     const { data } = await this.request<{ revision: string; changed: boolean }>(
       "PUT",
       `/api/notes/${encodeURIComponent(id)}/icon`,
-      { body: { icon, color } },
+      { body: opts.editVerified ? { icon, color, editVerified: true } : { icon, color } },
     );
     return data;
   }

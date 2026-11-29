@@ -219,6 +219,37 @@ export function verifiedLockUi(view: NoteVerification | null, unlocked: boolean)
   return { readOnly: true, button: view.canEdit ? "edit" : null };
 }
 
+/**
+ * Whether a write from the web to `docId` says it knows the page is verified
+ * (`editVerified: true`): only for the page this person unlocked with Edit,
+ * which the web forgets on Done or when another page opens.
+ */
+export function editVerifiedFor(docId: string, unlockedDocId: string | null | undefined): boolean {
+  return !!unlockedDocId && unlockedDocId === docId;
+}
+
+/**
+ * What a write refused with `verified_locked` tells the person. The open page
+ * says where the Edit button is; any other page (a sidebar row, a database
+ * row, the Inbox) has to be opened first. Never "press Edit" to someone who
+ * already did: a page they unlocked sends `editVerified` and is not refused.
+ */
+export function verifiedLockedText(where: "open" | "elsewhere" = "elsewhere"): string {
+  return where === "open"
+    ? "This page is verified. Choose Edit at the top of the page to change it."
+    : "This page is verified. Open it and choose Edit to change it.";
+}
+
+/**
+ * When to read the verification again after Done: the server sends a changed
+ * page back to review about a second after the edit lands, so a Done pressed
+ * right after typing reads once now and once after that window.
+ */
+export function recheckAfterDone(textAtUnlock: string | null, textNow: string | null): number[] {
+  if (textAtUnlock === null || textNow === null || textAtUnlock === textNow) return [0];
+  return [0, 2500];
+}
+
 /** The Edit confirm's words. */
 export function editConfirmText(view: NoteVerification | null): { title: string; body: string } {
   const who = view?.reviewer || "a reviewer";
@@ -498,7 +529,7 @@ export function verificationErrorText(e: unknown): string {
     case "page_not_loaded":
       return "Wait for the page to finish loading, then approve again.";
     case "verified_locked":
-      return "This page is verified. Open it and choose Edit to change it.";
+      return verifiedLockedText("open");
   }
   if (typeof said === "string" && said.trim() !== "" && (status === 400 || status === 403 || status === 409)) {
     return said.endsWith(".") ? said : `${said}.`;

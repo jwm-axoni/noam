@@ -174,7 +174,9 @@ try {
     );
   const start = await asPriya(`/api/notes/${docId}/verification`, { method: "GET" });
   check("seed: the page is verified and locked", start.body?.locked === true, JSON.stringify(start.body?.effective?.state));
-  check("seed: owner Priya Nair reviews a change", start.body?.owner?.name === "Priya Nair" && start.body?.reviewer === "Priya Nair");
+  // Priya owns it and the rule routes a change to the owner, so a change of HER OWN would go to the
+  // workspace admins: nobody signs off their own edit (the Demo Owner's confirm names Priya below).
+  check("seed: owner Priya Nair; her own change would go to the admins", start.body?.owner?.name === "Priya Nair" && start.body?.reviewer === "the workspace admins", JSON.stringify(start.body?.reviewer));
 
   const variants = [
     { width: 1280, theme: "light", full: true },
@@ -260,6 +262,14 @@ try {
     await page.mouse.move(0, 0);
     await page.screenshot({ path: join(SHOTS, `editing-changed-${tag}.png`) });
     check(`${tag}: no sideways scroll while editing`, await noOverflow(page));
+    // Take the sentence out again, so the next pass (and its screenshots) starts from the seed text.
+    // Measured again: on a phone the sentence wrapped onto a new row.
+    const grown = await line.boundingBox();
+    await page.mouse.click(grown.x + grown.width - 2, grown.y + grown.height - 4);
+    for (let i = 0; i < TYPED.length; i++) await page.keyboard.press("Backspace");
+    await until(async () => !(await editorText(page)).includes(TYPED.trim()), "the typed sentence to go");
+    await page.waitForTimeout(1500); // let the removal reach the server before the next check
+    await page.locator(".web-note .cm-content").evaluate((el) => el.blur());
 
     if (v.full) {
       const feed = await asPriya(`/api/orgs/${org.id}/needs-review`, { method: "GET" });
@@ -273,6 +283,60 @@ try {
     check(`${tag}: Priya's Still accurate`, ok.status === 201, JSON.stringify(ok.body));
     const after = await asPriya(`/api/notes/${docId}/verification`, { method: "GET" });
     check(`${tag}: verified and locked again`, after.body?.locked === true && !after.body?.lifecycle);
+    await ctx.close();
+  }
+
+  // Round 2 proofs on the 1280 light page: the unlock ends with the page, an icon saved on an
+  // unlocked page is not refused, and Done right after typing still ends on "Changed since verified".
+  {
+    const { ctx, page } = await signIn(OWNER, { width: 1280, height: 860, theme: "light" });
+    await page.goto(url, { waitUntil: "load" });
+    await page.locator(".web-verify-mark").waitFor({ timeout: 15000 });
+    const edit = page.getByRole("button", { name: "Edit", exact: true });
+    const unlock = async () => {
+      await edit.click();
+      await page.locator(".web-verify-edit-pop").getByRole("button", { name: "Edit page" }).click();
+      await page.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 5000 });
+      await until(async () => (await page.locator(".web-note[data-readonly='true']").count()) === 0, "the editor to unlock");
+    };
+    await unlock();
+    // Another page, then back: locked again, and Edit asks again.
+    await page.locator(".web-side-nav").getByRole("link", { name: "Home" }).first().click();
+    await page.waitForURL((u) => !u.pathname.includes(docId), { timeout: 10000 });
+    await page.goBack();
+    await page.locator(".web-verify-mark").waitFor({ timeout: 15000 });
+    await page.locator(".web-note[data-readonly='true']").waitFor({ timeout: 10000 });
+    check("navigate away and back: locked again", (await edit.count()) === 1 && (await page.getByRole("button", { name: "Done", exact: true }).count()) === 0);
+
+    await unlock();
+    await page.locator(".web-note-icon.is-button").click();
+    const picker = page.getByRole("dialog", { name: /^Icon for / });
+    await picker.waitFor({ timeout: 5000 });
+    await picker.getByRole("button", { name: "Star", exact: true }).click();
+    await until(async () => {
+      const row = await one("SELECT state, origin FROM note_lifecycle WHERE doc_id = $1", [docId]);
+      return row?.state === "in_review";
+    }, "the icon change to send the page back to review");
+    check("icon on an unlocked page: saved, not refused", (await picker.locator(".web-iconpick-error").count()) === 0);
+    const lc = await one("SELECT origin, set_by FROM note_lifecycle WHERE doc_id = $1", [docId]);
+    check("icon on an unlocked page: back to review as the editor", lc.origin === "edited_after_verified" && lc.set_by === owner.id, JSON.stringify(lc));
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Done", exact: true }).click().catch(() => {});
+    const ok = await asPriya(`/api/notes/${docId}/review`, { method: "POST", body: JSON.stringify({ action: "still_accurate" }) });
+    check("Priya's Still accurate after the icon", ok.status === 201);
+    await page.reload({ waitUntil: "load" });
+    await page.locator(".web-verify-mark").waitFor({ timeout: 15000 });
+
+    // Done within a second of typing: the byline still turns to "Changed since verified".
+    await unlock();
+    const line = page.locator(".web-note .cm-line", { hasText: "Welcome aboard" });
+    const lineBox = await line.boundingBox();
+    await page.mouse.click(lineBox.x + lineBox.width - 2, lineBox.y + lineBox.height - 4);
+    await page.keyboard.type("!");
+    await page.waitForTimeout(250);
+    await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.locator(".web-verify-badge.is-changed").waitFor({ timeout: 8000 });
+    check("Done right after typing: Changed since verified", true);
     await ctx.close();
   }
 

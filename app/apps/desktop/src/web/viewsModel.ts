@@ -10,6 +10,7 @@
 
 import { noteLabel } from "../lib/notePath";
 import type { NoteListItem } from "../lib/sidebarTypes";
+import { verifiedLockedText } from "./verificationModel";
 
 export type ViewMode = "list" | "table" | "board";
 
@@ -286,7 +287,7 @@ export function moveErrorText(code: string | undefined): string {
     case "content_not_on_server":
       return "This page hasn't finished syncing yet. Try again in a moment.";
     case "verified_locked":
-      return "This page is verified. Open it and choose Edit to change it.";
+      return verifiedLockedText();
     case "unsupported_value":
     case "duplicate_key":
     case "unsupported_frontmatter":

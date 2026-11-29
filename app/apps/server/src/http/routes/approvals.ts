@@ -7,7 +7,7 @@ import {
 } from "../../approvals/store.js";
 import { pool } from "../../db/pool.js";
 import { resweepNotes } from "../../governance/sweep.js";
-import { clearInReview, dbNow, isNamedVerifier } from "../../governance/verification.js";
+import { clearInReview, dbNow, isNamedVerifier, readLifecycle } from "../../governance/verification.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
@@ -83,6 +83,18 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
     const expectedRevision = body?.expectedRevision;
     if (typeof expectedRevision !== "string" || expectedRevision.length === 0) {
       return c.json({ error: "expectedRevision is required", code: "expected_revision_required" }, 400);
+    }
+
+    // The person who changed a verified page never approves their own change
+    // (`maySignOffEdit`), unless they are a workspace owner or admin.
+    if (!(role === "owner" || role === "admin")) {
+      const lc = await readLifecycle(docId);
+      if (lc?.state === "in_review" && lc.origin === "edited_after_verified" && lc.setBy === session.userId) {
+        return c.json(
+          { error: "Someone other than the person who changed it has to approve this page", code: "self_sign_off" },
+          403,
+        );
+      }
     }
 
     // Taken BEFORE the read: a review request made after it is for text this

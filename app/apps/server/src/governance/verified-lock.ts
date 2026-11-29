@@ -76,12 +76,36 @@ export function reviewerLabel(r: {
   reviewerKind: string | null;
   groupName: string | null;
   ownerName: string | null;
+  /**
+   * The person whose change is (or would be) reviewed is the owner the rule
+   * routes to, or was its only named verifier: they cannot sign off their own
+   * change, so it goes to the workspace admins (`maySignOffEdit`).
+   */
+  editorIsReviewer?: boolean;
 }): string {
   const names = r.verifierNames.map((n) => n ?? "a former member");
   if (names.length > 0) return names.length <= 2 ? names.join(", ") : `${names[0]} and ${names.length - 1} more`;
+  if (r.editorIsReviewer) return "the workspace admins";
   if (r.reviewerKind === "group" && r.groupName) return r.groupName;
   if (r.reviewerKind === "admins" || (r.reviewerKind === "group" && !r.groupName)) return "the workspace admins";
   return r.ownerName ?? "the workspace admins";
+}
+
+/**
+ * Who reviews a change once the editor is taken out of the list: the named
+ * verifiers other than them; when they were the only one, or the rule routes
+ * to the owner and they ARE the owner, the workspace admins.
+ */
+export function reviewerExcludingEditor(r: {
+  verifiers: readonly Verifier[];
+  reviewerKind: string | null;
+  ownerId: string | null;
+  editorId: string | null;
+}): { verifiers: Verifier[]; editorIsReviewer: boolean } {
+  if (!r.editorId) return { verifiers: [...r.verifiers], editorIsReviewer: false };
+  const others = r.verifiers.filter((v) => !(v.kind === "user" && v.id === r.editorId));
+  if (r.verifiers.length > 0) return { verifiers: others, editorIsReviewer: others.length === 0 };
+  return { verifiers: [], editorIsReviewer: r.reviewerKind === "owner" && r.ownerId === r.editorId };
 }
 
 export interface VerifiedLock {
@@ -90,16 +114,27 @@ export interface VerifiedLock {
   vaultId: string;
   verified: boolean;
   locked: boolean;
-  /** Who reviews a change (`reviewerLabel`). */
+  /** Who reviews a change (`reviewerLabel`), never the editor themselves. */
   reviewer: string;
+  /** The newest confirmation or approval (`note_freshness.last_reviewed_at`). */
+  lastReviewedAt: Date | null;
   /** The note's owner: its creator as the registry knows them. */
   owner: { userId: string; name: string } | null;
   inPersonalSpace: boolean;
   inKnowledgeBase: boolean;
 }
 
-/** The lock of one live note, or null when there is no such note. One round trip, plus names. */
-export async function readVerifiedLock(docId: string, db: Queryable = defaultPool): Promise<VerifiedLock | null> {
+/**
+ * The lock of one live note, or null when there is no such note. One round
+ * trip, plus names. `reviewer` leaves the editor out: the person who sent it
+ * back when it is in review for an edit, else `viewerId` (the person who
+ * would be editing it).
+ */
+export async function readVerifiedLock(
+  docId: string,
+  db: Queryable = defaultPool,
+  opts: { viewerId?: string | null } = {},
+): Promise<VerifiedLock | null> {
   const { rows } = await db.query<{
     vault_id: string;
     org_id: string;
@@ -114,6 +149,8 @@ export async function readVerifiedLock(docId: string, db: Queryable = defaultPoo
     reviewer_kind: string | null;
     group_name: string | null;
     lifecycle: string | null;
+    lifecycle_origin: string | null;
+    lifecycle_set_by: string | null;
     personal: boolean;
     kb: boolean;
   }>(
@@ -127,7 +164,7 @@ export async function readVerifiedLock(docId: string, db: Queryable = defaultPoo
             EXISTS (SELECT 1 FROM governance_policies gp WHERE gp.org_id = v.organization_id) AS governed,
             f.mode, f.state, f.last_reviewed_at, f.verifiers, f.reviewer_kind,
             (SELECT g.name FROM groups g WHERE g.id = f.reviewer_group_id AND g.deleted_at IS NULL) AS group_name,
-            lc.state AS lifecycle,
+            lc.state AS lifecycle, lc.origin AS lifecycle_origin, lc.set_by AS lifecycle_set_by,
             EXISTS (SELECT 1 FROM chain c JOIN personal_spaces ps ON ps.folder_id = c.id) AS personal,
             EXISTS (SELECT 1 FROM chain c JOIN knowledge_bases k ON k.folder_id = c.id) AS kb
        FROM notes n
@@ -150,7 +187,13 @@ export async function readVerifiedLock(docId: string, db: Queryable = defaultPoo
     inKnowledgeBase: r.kb,
   };
   const ownerName = r.created_by ? r.owner_name || r.owner_email || null : null;
-  const verifiers = r.verifiers ?? [];
+  const editorId = r.lifecycle_origin === "edited_after_verified" ? r.lifecycle_set_by : (opts.viewerId ?? null);
+  const routed = reviewerExcludingEditor({
+    verifiers: r.verifiers ?? [],
+    reviewerKind: r.reviewer_kind,
+    ownerId: r.created_by,
+    editorId,
+  });
   return {
     docId,
     orgId: r.org_id,
@@ -158,11 +201,13 @@ export async function readVerifiedLock(docId: string, db: Queryable = defaultPoo
     verified: isVerified(input),
     locked: isVerifiedLocked(input),
     reviewer: reviewerLabel({
-      verifierNames: await verifierDisplayNames(r.org_id, verifiers, db),
+      verifierNames: await verifierDisplayNames(r.org_id, routed.verifiers, db),
       reviewerKind: r.reviewer_kind,
       groupName: r.group_name,
       ownerName,
+      editorIsReviewer: routed.editorIsReviewer,
     }),
+    lastReviewedAt: r.last_reviewed_at,
     owner: r.created_by && ownerName ? { userId: r.created_by, name: ownerName } : null,
     inPersonalSpace: r.personal,
     inKnowledgeBase: r.kb,
@@ -209,11 +254,13 @@ export async function lastVerifiedBy(docId: string, db: Queryable = defaultPool)
 }
 
 /**
- * May `userId` end an `edited_after_verified` review (with "Still accurate", or
- * by withdrawing it)? The people the change went to: an owner/admin, a named
+ * May `userId` end an `edited_after_verified` review (with "Still accurate",
+ * an approval, or by withdrawing it)? The people the change went to: a named
  * verifier of the effective rule, a member of the folder or vault rule's
- * group, or the note's owner when the rule routes to them. Not just anyone
- * with edit: the person who made the change cannot wave it through.
+ * group, or the note's owner when the rule routes to them — but NEVER the
+ * person who made the change (`note_lifecycle.set_by`), whatever else they
+ * are. Workspace owners and admins are the one exception: they can change
+ * the rules anyway, and a one-person workspace must not be stuck.
  */
 export async function maySignOffEdit(
   userId: string,
@@ -225,7 +272,11 @@ export async function maySignOffEdit(
   const { rows } = await db.query<{ ok: boolean }>(
     `SELECT EXISTS (
        SELECT 1 FROM note_freshness f JOIN notes n ON n.id = f.doc_id
-        WHERE f.doc_id = $1 AND (
+        WHERE f.doc_id = $1
+          AND NOT EXISTS (
+                SELECT 1 FROM note_lifecycle lc
+                 WHERE lc.doc_id = $1 AND lc.origin = 'edited_after_verified' AND lc.set_by = $2)
+          AND (
               EXISTS (
                 SELECT 1 FROM jsonb_array_elements(f.verifiers) vf
                  WHERE (vf->>'kind' = 'user' AND vf->>'id' = $2)
@@ -234,7 +285,8 @@ export async function maySignOffEdit(
                            WHERE gm.group_id = vf->>'id' AND gm.user_id = $2)))
            OR (jsonb_array_length(f.verifiers) = 0 AND f.reviewer_kind = 'owner' AND n.created_by = $2)
            OR (jsonb_array_length(f.verifiers) = 0 AND f.reviewer_kind = 'group' AND EXISTS (
-                 SELECT 1 FROM group_members gm WHERE gm.group_id = f.reviewer_group_id AND gm.user_id = $2))
+                 SELECT 1 FROM group_members gm JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
+                  WHERE gm.group_id = f.reviewer_group_id AND gm.user_id = $2))
         )
      ) AS ok`,
     [docId, userId],
@@ -268,12 +320,15 @@ export async function sendBackToReview(
   docId: string,
   actor: { userId: string | null },
   revision: string | null,
+  /** When the edit landed. An edit older than the page's latest verification was seen by it, so it is left alone. */
+  editedAt?: Date,
 ): Promise<boolean> {
   let orgId: string | null = null;
   const wrote = await withLifecycleLock(docId, async (current, db) => {
     if (current) return false;
     const lock = await readVerifiedLock(docId, db);
     if (!lock?.locked) return false;
+    if (editedAt && editedBeforeVerified(editedAt, lock.lastReviewedAt)) return false;
     orgId = lock.orgId;
     await setLifecycle(
       docId,
@@ -286,6 +341,13 @@ export async function sendBackToReview(
   });
   if (wrote && orgId) await resweepNotes(orgId, [docId]);
   return wrote === true;
+}
+
+/** The edit landed before (or at) the latest confirmation or approval, which therefore covered it. */
+export function editedBeforeVerified(editedAt: Date, lastReviewedAt: Date | string | null): boolean {
+  if (!lastReviewedAt) return false;
+  const t = new Date(lastReviewedAt).getTime();
+  return !Number.isNaN(t) && editedAt.getTime() <= t;
 }
 
 export interface VerifiedEditWatcher {
@@ -310,17 +372,52 @@ export function createVerifiedEditWatcher(deps: {
   delayMs?: number;
   /** Test seam: what a check does (default: read the lock, send it back). */
   onSentBack?: (docId: string) => void;
+  /** How long a vault whose org has no governance policy skips the lock query (default 30 s). */
+  ungovernedTtlMs?: number;
+  /** Test seam for the clock. */
+  now?: () => number;
 }): VerifiedEditWatcher {
   const delay = deps.delayMs ?? 1000;
-  const pending = new Map<string, { vaultId: string; actor: { userId: string | null }; timer: ReturnType<typeof setTimeout> }>();
+  const ungovernedTtl = deps.ungovernedTtlMs ?? 30_000;
+  const now = deps.now ?? Date.now;
+  const pending = new Map<
+    string,
+    { vaultId: string; actor: { userId: string | null }; lastEditAt: number; timer: ReturnType<typeof setTimeout> }
+  >();
   const running = new Set<Promise<void>>();
+  // vaultId -> until when it is known ungoverned. Only "no policy" is cached:
+  // nothing in such an org can be verified, and a policy that appears is
+  // picked up within the TTL, long before the first sweep could verify a page.
+  const ungoverned = new Map<string, number>();
 
-  async function check(vaultId: string, docId: string, actor: { userId: string | null }) {
+  async function governed(vaultId: string): Promise<boolean> {
+    const until = ungoverned.get(vaultId);
+    if (until !== undefined && until > now()) return false;
+    const { rows } = await defaultPool.query<{ ok: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM vaults v JOIN governance_policies gp ON gp.org_id = v.organization_id WHERE v.id = $1
+       ) AS ok`,
+      [vaultId],
+    );
+    if (rows[0]?.ok) {
+      ungoverned.delete(vaultId);
+      return true;
+    }
+    ungoverned.set(vaultId, now() + ungovernedTtl);
+    return false;
+  }
+
+  async function check(vaultId: string, docId: string, actor: { userId: string | null }, lastEditAt: number) {
     try {
+      if (!(await governed(vaultId))) return;
       const lock = await readVerifiedLock(docId);
       if (!lock?.locked) return;
+      const editedAt = new Date(lastEditAt);
+      if (editedBeforeVerified(editedAt, lock.lastReviewedAt)) return;
       const text = await deps.peekContent(vaultId, docId);
-      if (await sendBackToReview(docId, actor, text === null ? null : deps.revisionOf(text))) deps.onSentBack?.(docId);
+      if (await sendBackToReview(docId, actor, text === null ? null : deps.revisionOf(text), editedAt)) {
+        deps.onSentBack?.(docId);
+      }
     } catch (err) {
       console.error(`[verified-lock] back-to-review check failed for ${docId}:`, err);
     }
@@ -330,17 +427,21 @@ export function createVerifiedEditWatcher(deps: {
     const p = pending.get(docId);
     if (!p) return;
     pending.delete(docId);
-    const run = check(p.vaultId, docId, p.actor).finally(() => running.delete(run));
+    const run = check(p.vaultId, docId, p.actor, p.lastEditAt).finally(() => running.delete(run));
     running.add(run);
   }
 
   return {
     touch(vaultId, docId, actor) {
       try {
-        if (pending.has(docId)) return;
+        const p = pending.get(docId);
+        if (p) {
+          p.lastEditAt = now();
+          return;
+        }
         const timer = setTimeout(() => fire(docId), delay);
         timer.unref?.();
-        pending.set(docId, { vaultId, actor: { userId: actor.userId }, timer });
+        pending.set(docId, { vaultId, actor: { userId: actor.userId }, lastEditAt: now(), timer });
       } catch (err) {
         console.error("[verified-lock] touch failed:", err);
       }
