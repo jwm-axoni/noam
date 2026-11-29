@@ -55,102 +55,79 @@ export async function sha256Hex(text: string): Promise<string> {
 }
 
 /**
- * Which id a write for `docId` at `path` should ask Rust's index to hold.
+ * Whether the folder's index should take the server's doc id for a file before
+ * a bridge keyed by that id writes it.
  *
- * Only a doc the registry maps to exactly this path (both ways) may borrow the
- * index's id for it: that mapping is what joins the server's doc id to the
- * local file. A doc the registry does not map here (a classic editor bridge,
- * already keyed by the index's id, or a note that moved) keeps its own id, so
- * Rust's guard still refuses a write over a file that belongs to another note.
+ * A note this Mac materialized from the server is indexed under a fresh LOCAL
+ * id, and Rust's `write_note` refuses a write that names any other id ("note
+ * identity changed"). The new screens key every bridge by the server's id, so
+ * every save of such a note was refused. Re-keying the index row
+ * (`rebind_note_id`) fixes the note for good, on both screens: the classic
+ * editor opens a note under the index's id, so it then opens the SAME CRDT
+ * history the new screens and the background feed write, instead of a second
+ * one that a moved-on file would be ingested into (doubled text).
  *
- * Nor when the index's id has a CRDT history of its own: the classic editor
- * opened the note under that id, and a file moved on by the server-keyed
- * history would be ingested into the stale local one the next time classic
- * opens it, then arrive again from the server. Doubled text. The new screens
- * open such a note under the index's id instead (`localVault.ts`), so its
- * writes need no translation.
+ * Only for a doc the registry maps to exactly this path both ways (that mapping
+ * is what joins the server's id to the file; a doc mapped anywhere else keeps
+ * being refused). Never when the local id already has a CRDT history: the
+ * classic editor opened the note under it, the file is in step with that
+ * history, and the new screens open the note there too (`localVault.ts`).
  */
-export function diskDocumentId(input: {
+export function shouldAdoptServerId(input: {
   docId: string;
   path: string;
   mappedPath: string | null;
   mappedDocId: string | null;
   indexId: string | null;
   indexIdHasHistory: boolean;
-}): string {
-  if (input.mappedPath !== input.path || input.mappedDocId !== input.docId) return input.docId;
-  if (!input.indexId || input.indexId === input.docId || input.indexIdHasHistory) return input.docId;
-  return input.indexId;
+}): boolean {
+  if (input.mappedPath !== input.path || input.mappedDocId !== input.docId) return false;
+  if (!input.indexId || input.indexId === input.docId) return false;
+  return !input.indexIdHasHistory;
+}
+
+/** Runs before every production bridge write. Set once by `docSession.ts`
+ *  (the registry lives there; importing it here would be a cycle). */
+type BeforeWrite = (path: string, docId: string, epoch: ipc.VaultEpoch | undefined) => Promise<void>;
+let beforeWrite: BeforeWrite | null = null;
+
+/** Install (or clear) the hook every production bridge write awaits first. */
+export function setBeforeWrite(fn: BeforeWrite | null): void {
+  beforeWrite = fn;
 }
 
 /**
- * Build the production BridgeIO backed by Rust commands.
- *
- * `epoch` pins every disk/CRDT call to ONE vault (see `state::Inner::vault_epoch`).
- * It matters most on teardown: closing a note flushes its pending egest, and that
- * flush can land *after* Rust has swapped to another vault — writing note A's
- * text over the same relative path in vault B (both vaults have `Welcome.md`).
- * Pass the epoch that was current when the bridge was opened; Rust then refuses
- * the write instead of putting it in the wrong folder. Omit it only where no
- * vault identity is knowable (tests inject their own IO anyway).
+ * The hook `docSession.ts` installs: on the new Mac screens only, re-key the
+ * index row to the server's id when {@link shouldAdoptServerId} says so.
  */
-/**
- * Asks the sync layer which id Rust's index holds for a mapped note's file.
- * Set once by `docSession.ts` (the registry lives there; importing it here would
- * be a cycle). Unset, every write names the bridge's own doc id, as before.
- */
-type DiskIdResolver = (path: string, docId: string, epoch: ipc.VaultEpoch | undefined) => Promise<string>;
-let diskIdResolver: DiskIdResolver | null = null;
-
-/**
- * Install (or clear) the resolver every production bridge write goes through.
- *
- * A bridge keyed by the SERVER's doc id (the background feed, the new Mac
- * screens) names a note this Mac materialized by an id its index never had:
- * the index minted a local one for the file, so `write_note` refused every such
- * write as "note identity changed". The bridge keeps the server's id, which is
- * what its CRDT history is stored under, and only the write's identity check is
- * translated. See {@link diskDocumentId}.
- */
-export function setDiskIdResolver(fn: DiskIdResolver | null): void {
-  diskIdResolver = fn;
-}
-
-/**
- * The resolver `docSession.ts` installs: only on the new Mac screens, and only
- * for a doc the registry maps to exactly the file being written. See
- * {@link diskDocumentId} and the note where it is installed.
- */
-export function makeDiskIdResolver(deps: {
+export function makeAdoptServerId(deps: {
   shell(): string;
   pathForDocId(docId: string): string | null;
   docIdForPath(path: string): string | null;
   indexId(path: string, epoch: ipc.VaultEpoch | undefined): Promise<string | null>;
   hasHistory(docId: string, epoch: ipc.VaultEpoch | undefined): Promise<boolean>;
-}): DiskIdResolver {
-  // Whether an id has a CRDT history cannot change under these screens: they
-  // only write one under an index id that already had one, and switching to
-  // the classic screens reloads the app.
-  const history = new Map<string, Promise<boolean>>();
-  const hasHistory = (id: string, epoch: ipc.VaultEpoch | undefined) => {
-    const key = `${epoch ?? ""}:${id}`;
-    let known = history.get(key);
-    if (!known) {
-      // Unreadable counts as "has one": refusing the write is the safe side.
-      known = deps.hasHistory(id, epoch).catch(() => true);
-      history.set(key, known);
-    }
-    return known;
-  };
+  rebind(path: string, docId: string, epoch: ipc.VaultEpoch | undefined): Promise<boolean>;
+}): BeforeWrite {
+  // A local id found to have a history keeps it for the session (these screens
+  // never clear one, and switching to classic reloads the app), so a feed write
+  // for such a note does not load that history again every time.
+  const withHistory = new Set<string>();
   return async (path, docId, epoch) => {
-    if (deps.shell() !== "web") return docId;
+    if (deps.shell() !== "web") return;
     const mappedPath = deps.pathForDocId(docId);
     const mappedDocId = deps.docIdForPath(path);
-    if (mappedPath !== path || mappedDocId !== docId) return docId;
+    if (mappedPath !== path || mappedDocId !== docId) return;
     const indexId = await deps.indexId(path, epoch).catch(() => null);
-    if (!indexId || indexId === docId) return docId;
-    const indexIdHasHistory = await hasHistory(indexId, epoch);
-    return diskDocumentId({ docId, path, mappedPath, mappedDocId, indexId, indexIdHasHistory });
+    if (!indexId || indexId === docId) return;
+    const key = `${epoch ?? ""}:${indexId}`;
+    if (withHistory.has(key)) return;
+    // Unreadable counts as "has one": leaving the row alone is the safe side.
+    const indexIdHasHistory = await deps.hasHistory(indexId, epoch).catch(() => true);
+    if (indexIdHasHistory) withHistory.add(key);
+    if (!shouldAdoptServerId({ docId, path, mappedPath, mappedDocId, indexId, indexIdHasHistory })) return;
+    // False when another row already holds the server's id: the write is then
+    // refused exactly as before.
+    await deps.rebind(path, docId, epoch).catch(() => false);
   };
 }
 
@@ -166,17 +143,19 @@ export function createTauriBridgeIO(epoch?: ipc.VaultEpoch): BridgeIO {
       expectedDocumentId,
       expectedSourceRevision,
       expectedFileIdentity,
-    ) => (async () =>
-      ipc.writeNoteWithIdentity(
+    ) => (async () => {
+      if (expectedDocumentId && beforeWrite) {
+        await beforeWrite(path, expectedDocumentId, epoch).catch(() => undefined);
+      }
+      return ipc.writeNoteWithIdentity(
         path,
         content,
         epoch,
-        expectedDocumentId && diskIdResolver
-          ? await diskIdResolver(path, expectedDocumentId, epoch).catch(() => expectedDocumentId)
-          : expectedDocumentId,
+        expectedDocumentId,
         expectedSourceRevision,
         expectedFileIdentity,
-      ))(),
+      );
+    })(),
     sha256: sha256Hex,
     // A failed write is the one bridge error a person must see (#81): the .md is
     // the durable copy, and "nothing happened" is how it would otherwise read.

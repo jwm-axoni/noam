@@ -16,8 +16,8 @@ import {
   BridgeManager,
   bridgeManager,
   createTauriBridgeIO,
-  makeDiskIdResolver,
-  setDiskIdResolver,
+  makeAdoptServerId,
+  setBeforeWrite,
   sha256Hex,
 } from "../bridge/adapter";
 import { desktopShell } from "../desktopShell";
@@ -3270,22 +3270,21 @@ export class SyncManager implements InboundHost {
 /** Process-wide singleton (parallels `bridgeManager`). */
 export const syncManager = new SyncManager();
 
-// On the new Mac screens, every bridge write asks the registry whether its doc
-// is mapped to exactly that file, and if so names the id the folder's index
-// holds for it. A note this Mac materialized from the server is indexed under a
-// LOCAL id, and those screens key every bridge (the open note's and the
-// background feed's) by the server's id, so `write_note` refused each save as
-// "note identity changed". The bridges stay keyed by the server's id: that is
-// what their CRDT history is stored under, and the open note and the feed share
-// that one history there.
+// On the new Mac screens, before a bridge write, a note this Mac materialized
+// from the server has its index row re-keyed to the server's doc id
+// (`adapter.ts shouldAdoptServerId`). Those screens key every bridge (the open
+// note's and the background feed's) by the server's id, and Rust's
+// `write_note` refused each save of such a note as "note identity changed"
+// because the index had minted a LOCAL id for the file. Once re-keyed, the
+// classic editor opens the same CRDT history too.
 //
-// Never on the classic screens, and never for a note the classic editor has a
-// history for (see `diskDocumentId`). Classic keys the open note by the LOCAL
-// id, so a note can have a second history there; moving the file on under it
-// would have classic ingest the new text into the stale local history and then
-// receive the same edits again from the server: doubled text.
-setDiskIdResolver(
-  makeDiskIdResolver({
+// Never on the classic screens, and never for a note the classic editor
+// already keeps a history for under the local id: moving that file on would
+// have classic ingest it into the stale history and then get the same edits
+// again from the server (doubled text). The new screens open such a note under
+// that history instead (`localVault.ts historyIdFor`).
+setBeforeWrite(
+  makeAdoptServerId({
     shell: () => desktopShell(),
     pathForDocId: (docId) => syncManager.registry.pathForDocId(docId),
     docIdForPath: (path) => syncManager.registry.getMapping(path)?.docId ?? null,
@@ -3294,5 +3293,6 @@ setDiskIdResolver(
       const state = await ipc.loadYjsState(docId, epoch);
       return Boolean(state.snapshot) || state.updates.length > 0;
     },
+    rebind: (path, docId, epoch) => ipc.rebindNoteId(path, docId, epoch),
   }),
 );
