@@ -1740,6 +1740,11 @@ export class ApiClient {
     return data;
   }
 
+  /** Count a view of a page (one per visit); used for a knowledge base page's published side. */
+  async recordPageView(docId: string): Promise<void> {
+    await this.request("POST", `/api/notes/${encodeURIComponent(docId)}/view`, { body: {} });
+  }
+
   /** The workspace Usage report (owners and admins). */
   async orgUsage(orgId: string, days: 7 | 30 | 90 = 30): Promise<UsageReport> {
     const { data } = await this.request<UsageReport>("GET", `/api/orgs/${encodeURIComponent(orgId)}/usage`, {

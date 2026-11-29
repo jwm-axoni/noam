@@ -5,6 +5,7 @@ import { createMcpToken } from "../src/mcp/tokens.js";
 import { ensurePersonalSpace } from "../src/registry/personal-space.js";
 import { memoryDocWriter, testAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
+import { createHash } from "node:crypto";
 import { pool, resetDb } from "./helpers/db.js";
 import { seedFolder, seedMember, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
 
@@ -239,6 +240,26 @@ describe("page and usage analytics", () => {
     const ok = await call(await mint("approved-model"), "get_page_activity", { docId: f.page });
     expect(ok.isError).toBe(false);
     expect(ok.data.viewers).toBeNull();
+  });
+
+  it("counts a published-only knowledge base reader once the page is published, without the draft's activity", async () => {
+    await pool.query("UPDATE shares SET permission = 'view' WHERE resource_type = 'vault'");
+    const made = await req(f.owner, "POST", `/vaults/${f.vault}/knowledge-base`, {});
+    expect(made.status).toBe(201);
+    const kbPage = await seedNote(f.vault, made.body.folderId, "Knowledge base/Travel.md", f.alice.userId);
+    const text = "# Travel\n";
+    docWriter.store.set(kbPage, text);
+    // Never published: it does not exist for Bob.
+    expect((await req(f.bob, "POST", `/notes/${kbPage}/view`)).status).toBe(404);
+    expect((await req(f.bob, "GET", `/notes/${kbPage}/activity`)).status).toBe(404);
+    const rev = createHash("sha256").update(text).digest("hex");
+    expect((await req(f.owner, "POST", `/notes/${kbPage}/approvals`, { expectedRevision: rev })).status).toBe(201);
+    expect((await req(f.bob, "POST", `/notes/${kbPage}/view`)).status).toBe(200);
+    expect((await req(f.bob, "PUT", `/notes/${kbPage}/feedback`, { helpful: true })).status).toBe(200);
+    const a = await req(f.bob, "GET", `/notes/${kbPage}/activity`);
+    expect(a.status).toBe(200);
+    expect(a.body).toMatchObject({ views: 1, people: 1, myVote: true, recent: [], viewers: null, feedback: null });
+    expect((await req(f.outsider, "POST", `/notes/${kbPage}/view`)).status).toBe(404);
   });
 
   it("gives agents the same reads and the vote over MCP", async () => {

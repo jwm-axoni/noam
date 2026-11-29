@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { pool } from "../../db/pool.js";
 import { orgRole } from "../../permissions/lookup.js";
-import { effectivePermission } from "../../permissions/resolver.js";
+import { effectivePermission, publishedReadPermission } from "../../permissions/resolver.js";
 import { listReadableDocsInVault } from "../../permissions/vault-docs.js";
 import {
   FeedbackError,
@@ -9,6 +9,7 @@ import {
   pageActivity,
   parseFeedback,
   parseWindow,
+  recordPageView,
   setPageFeedback,
 } from "../../analytics/store.js";
 import { getSession } from "../session.js";
@@ -30,7 +31,14 @@ import { getSession } from "../session.js";
  *         most viewed pages and pages that need attention. The pages it names
  *         are only ones the caller can open; no person is named.
  *
- * Views themselves are counted by the reads route on `open`.
+ *   POST /api/notes/:id/view                   any reader; counts a view (one
+ *       per visit). The reads route counts live readers' views on `open`; this
+ *       is how a knowledge base page's published side is counted.
+ *
+ * A published-only knowledge base reader (who reads the approved text, never
+ * the draft) counts as a reader here once the page has been approved: they get
+ * the counts and their own vote, never the recent edits and comments, which
+ * are about the draft.
  */
 
 async function noteRow(docId: string) {
@@ -41,6 +49,14 @@ async function noteRow(docId: string) {
     [docId],
   );
   return rows[0] ?? null;
+}
+
+/** How the caller reads the page: its live text, only its published text, or not at all. */
+export async function readerAccess(userId: string, docId: string): Promise<"live" | "published" | null> {
+  if ((await effectivePermission(userId, docId)) !== "none") return "live";
+  if ((await publishedReadPermission(userId, docId)) === "none") return null;
+  const { rows } = await pool.query("SELECT 1 FROM note_approvals WHERE doc_id = $1 LIMIT 1", [docId]);
+  return rows.length > 0 ? "published" : null;
 }
 
 export async function canSeeNames(userId: string, note: { created_by: string | null; organization_id: string }): Promise<boolean> {
@@ -60,7 +76,12 @@ export function createAnalyticsRoutes(): Hono {
     if (!days) return c.json({ error: "days must be 7, 30 or 90", code: "invalid_days" }, 400);
     const note = await noteRow(docId);
     if (!note) return c.json({ error: "Unknown note" }, 404);
-    if ((await effectivePermission(session.userId, docId)) === "none") return c.json({ error: "Unknown note" }, 404);
+    const access = await readerAccess(session.userId, docId);
+    if (!access) return c.json({ error: "Unknown note" }, 404);
+    if (access === "published") {
+      const a = await pageActivity({ docId, viewerId: session.userId, days, showNames: false });
+      return c.json({ ...a, recent: [], viewers: null, feedback: null });
+    }
     const showNames = await canSeeNames(session.userId, note);
     return c.json(await pageActivity({ docId, viewerId: session.userId, days, showNames }));
   });
@@ -80,8 +101,18 @@ export function createAnalyticsRoutes(): Hono {
     }
     const note = await noteRow(docId);
     if (!note) return c.json({ error: "Unknown note" }, 404);
-    if ((await effectivePermission(session.userId, docId)) === "none") return c.json({ error: "Unknown note" }, 404);
+    if (!(await readerAccess(session.userId, docId))) return c.json({ error: "Unknown note" }, 404);
     return c.json(await setPageFeedback({ docId, userId: session.userId, vaultId: note.vault_id, ...parsed }));
+  });
+
+  routes.post("/notes/:id/view", async (c) => {
+    const session = await getSession(c);
+    if (!session) return c.json({ error: "Authentication required" }, 401);
+    const docId = c.req.param("id");
+    const note = await noteRow(docId);
+    if (!note || !(await readerAccess(session.userId, docId))) return c.json({ error: "Unknown note" }, 404);
+    await recordPageView({ docId, userId: session.userId, vaultId: note.vault_id });
+    return c.json({ ok: true });
   });
 
   routes.get("/orgs/:orgId/usage", async (c) => {

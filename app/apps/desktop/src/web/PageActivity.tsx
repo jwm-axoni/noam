@@ -166,6 +166,29 @@ export function ActivityPanel({ api, docId }: { api: ApiClient; docId: string })
 }
 
 /**
+ * Counts a view of a page whose published side is open (the reads route only
+ * hears the live editor): once, 1.5 s after it opens with the tab visible.
+ */
+export function usePublishedView(api: ApiClient, docId: string | null): void {
+  useEffect(() => {
+    if (!docId) return;
+    let sent = false;
+    const send = () => {
+      if (sent || document.visibilityState !== "visible") return;
+      sent = true;
+      api.recordPageView(docId).catch(() => undefined);
+    };
+    const t = setTimeout(send, 1500);
+    const vis = () => document.visibilityState === "visible" && setTimeout(send, 1500);
+    document.addEventListener("visibilitychange", vis);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("visibilitychange", vis);
+    };
+  }, [api, docId]);
+}
+
+/**
  * The person's helpful vote, two thumbs in the note's top bar. The same thumb
  * again takes the vote back. A "no" opens a small box for what was missing
  * (optional), which the page's owner reads on the Activity tab.

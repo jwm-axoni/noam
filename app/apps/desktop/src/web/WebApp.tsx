@@ -21,7 +21,7 @@ import { selectionAskOffered } from "./selectionAskModel";
 import { isAskShortcut, pageAskVisible } from "./pageAskModel";
 import { useNoteVerification, VerificationByline, VerificationDialog } from "./Verification";
 import { PageInfoPanel } from "./PageInfoPanel";
-import { ActivityPanel, ACTIVITY_ICON, HelpfulThumbs } from "./PageActivity";
+import { ActivityPanel, ACTIVITY_ICON, HelpfulThumbs, usePublishedView } from "./PageActivity";
 import { UsagePage } from "./UsagePage";
 import { PropertiesSidePanel } from "./PropertiesSidePanel";
 import { typeRelationKeys } from "./relationsModel";
@@ -1192,6 +1192,7 @@ function WebWorkspace({
     (knowledgeBases === null || (!!openVaultId && inKnowledgeBasePath(knowledgeBases, openVaultId, note.path)));
   const onPublishedSide = !!kbNote?.published && (kbNote.access === "published" || kbSide === "published");
   const noteReads = useNoteReads(api, !isPage && note && !onPublishedSide && !kbHoldEditor ? note.docId : null);
+  usePublishedView(api, !isPage && note && onPublishedSide ? note.docId : null);
   const showPageAsk = pageAskVisible({ hasNote: !!note, isPage, drawer });
   const [askCardOpen, setAskCardOpen] = useState(false);
   // The Personalize window (Your helper, option A), opened from the card's mascot.
