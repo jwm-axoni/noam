@@ -15,7 +15,15 @@ import { createLocalVault, type LocalStoreView } from "../localVault";
 const VAULT: VaultInfo = { path: "/vaults/Demo", name: "Demo", epoch: 7 };
 const SESSION = { user: { id: "u1", name: "Me", email: "me@example.com" }, activeOrganizationId: "org1" } as unknown as SessionInfo;
 
-function setup(opts: { files?: Record<string, string>; map?: Record<string, string>; crdt?: Record<string, string> } = {}) {
+function setup(
+  opts: {
+    files?: Record<string, string>;
+    map?: Record<string, string>;
+    crdt?: Record<string, string>;
+    /** path -> the folder index's own id; defaults to the server's id (a note made on this Mac). */
+    index?: Record<string, string>;
+  } = {},
+) {
   const harness = makeHarness(opts.files ?? {});
   // A note this Mac already synced has its CRDT in SQLite: seed the fake.
   for (const [docId, content] of Object.entries(opts.crdt ?? {})) {
@@ -36,6 +44,7 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
   let inbound: { onNotePathChanged?: (d: string) => void; onNoteRemoved?: (d: string) => void } = {};
   let filesCb: ((c: FileChanged[]) => void) | null = null;
   const synced: FileChanged[][] = [];
+  const adopted: string[] = [];
   const attachmentPings: number[] = [];
   const listings: number[] = [];
   const currentSession = vi.fn(async (): Promise<SessionInfo | null> => SESSION);
@@ -59,6 +68,9 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
       isSyncable: () => syncable,
       registryVaultId: () => (syncable ? "vault1" : null),
       pathForDocId: (docId) => [...map].find(([, d]) => d === docId)?.[0] ?? null,
+      adoptServerId: async (relPath, docId) => {
+        adopted.push(`${relPath} ${docId}`);
+      },
       willSync: (p) => map.has(p),
       openDoc: async (_bridge, relPath) => {
         current = { status: "offline", readOnly: false };
@@ -109,6 +121,7 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
     local.open({ orgId: "org1", vaultId: "vault1", docId, onStatus: () => {}, onAccessRecheck: () => {}, cancelled });
   return {
     listings,
+    adopted,
     harness,
     bridges,
     local,
@@ -222,6 +235,22 @@ describe("a note opened from the folder", () => {
     note!.close();
     await vi.waitFor(() => expect(t.bridges.currentBridge()).toBeNull());
     expect(t.current()).toBeNull();
+  });
+
+  it("adopts the server's id in the folder's index before a note opens, and keys the bridge by it", async () => {
+    const t = setup({
+      files: { "Your first week.md": "Welcome" },
+      map: { "Your first week.md": "server-1" },
+      crdt: { "server-1": "Welcome" },
+    });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    const note = await t.openNote("server-1");
+    expect(t.adopted).toEqual(["Your first week.md server-1"]);
+    expect(t.bridges.currentBridge()!.docId).toBe("server-1");
+    // Offline, it opens from that history, never empty.
+    expect(note!.text.toString()).toBe("Welcome");
+    note!.close();
   });
 
   it("flushes a pending write when the note closes", async () => {
