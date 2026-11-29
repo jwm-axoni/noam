@@ -169,6 +169,16 @@ export async function setPersonalTools(
       signedOut = await signOutPreview(orgId, client);
       const { rows } = await client.query<{ user_id: string; client_id: string }>(ACTING_CLIENTS(false), [orgId]);
       for (const r of rows) {
+        // Hold the client's workspace pick and check it still acts here, so a
+        // re-consent into another workspace landing meanwhile is left alone
+        // (as `disconnectSignIn` does).
+        await client.query(`SELECT 1 FROM mcp_oauth_vault WHERE client_id = $1 AND user_id = $2 FOR UPDATE`, [r.client_id, r.user_id]);
+        const still = await client.query(`SELECT 1 FROM (${ACTING_CLIENTS(false)}) a WHERE a.user_id = $2 AND a.client_id = $3`, [
+          orgId,
+          r.user_id,
+          r.client_id,
+        ]);
+        if (still.rowCount === 0) continue;
         await client.query(`DELETE FROM "oauthAccessToken" WHERE "userId" = $1 AND "clientId" = $2`, [r.user_id, r.client_id]);
         await client.query(`DELETE FROM "oauthConsent" WHERE "userId" = $1 AND "clientId" = $2`, [r.user_id, r.client_id]);
         await client.query(`DELETE FROM mcp_oauth_vault WHERE user_id = $1 AND client_id = $2`, [r.user_id, r.client_id]);

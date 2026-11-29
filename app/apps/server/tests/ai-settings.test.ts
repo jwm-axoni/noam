@@ -280,4 +280,24 @@ describe("admin Connections", () => {
     expect((await call(memberTok.token, "list_vaults")).status).toBe(401);
     expect((await call(tok.token, "set_ai_policy", { personalTools: "maybe" })).isError).toBe(true);
   });
+
+  it("a person's own sign-in stops right after the call that switches to company AI only", async () => {
+    const clientId = await seedSignIn(owner.userId, org);
+    const { accessToken } = (
+      await pool.query(`SELECT "accessToken" AS "accessToken" FROM "oauthAccessToken" WHERE "clientId" = $1`, [clientId])
+    ).rows[0];
+    const res = await app.fetch(
+      new Request("http://local/api/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${accessToken}` },
+        body: JSON.stringify([
+          { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "set_ai_policy", arguments: { personalTools: "company_only" } } },
+          { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "list_vaults", arguments: {} } },
+        ]),
+      }),
+    );
+    const [first, second] = (await res.json()) as any[];
+    expect(first.result?.structuredContent ?? first).toMatchObject({ personalTools: "company_only" });
+    expect(second.error.data.code).toBe("personal_tools_off");
+  });
 });

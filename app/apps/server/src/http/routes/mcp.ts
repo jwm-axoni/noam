@@ -304,6 +304,21 @@ export function createMcpRoutes(deps: McpDeps): Hono {
           });
           continue;
         }
+        // A person's own tool stops after its current call once the workspace
+        // switches to "Only the company's AI" (OAuth has no token row to recheck).
+        if (toolCalls > 0 && auth.kind === "user" && (await personalToolsBlocked(auth.organizationId))) {
+          await auditRefusedCall(ctx, m as JsonRpcRequest, "denied");
+          responses.push({
+            jsonrpc: "2.0" as const,
+            id: (m as JsonRpcRequest).id ?? null,
+            error: {
+              code: -32003,
+              message: "This workspace allows only the company's AI. Ask a workspace admin to allow your own tools.",
+              data: { code: "personal_tools_off" },
+            },
+          });
+          continue;
+        }
         toolCalls++;
       }
       const res = await handleMcpMessage(m as JsonRpcRequest, ctx);
