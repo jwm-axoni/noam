@@ -50,7 +50,7 @@ export function Drawer({
   badge?: ReactNode;
   icon?: ReactNode;
   onClose: () => void;
-  footer: ReactNode;
+  footer?: ReactNode;
   children: ReactNode;
 }) {
   const titleId = useId();
@@ -80,7 +80,7 @@ export function Drawer({
           </button>
         </header>
         <div className="web-admin-drawer-body">{children}</div>
-        <footer className="web-admin-drawer-foot">{footer}</footer>
+        {footer && <footer className="web-admin-drawer-foot">{footer}</footer>}
       </div>
     </div>,
     document.body,

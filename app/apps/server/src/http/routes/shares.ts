@@ -1511,6 +1511,8 @@ export function createShareRoutes(deps: ShareDeps): Hono {
         403,
       );
     }
+    // Someone else removed it first: nothing changed, so nothing to kick or log.
+    if (!rowCount) return c.json({ error: "Share not found" }, 404);
 
     for (const d of docs) {
       deps.disconnectDoc(d.vaultId, d.docId);

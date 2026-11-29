@@ -25,6 +25,7 @@
 // ============================================================================
 
 import { seedAnalyticsShowcase } from "./analyticsShowcase.js";
+import { seedSystemShowcase } from "./systemShowcase.js";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import * as Y from "yjs";
@@ -1264,6 +1265,9 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
 
   // Page views and helpful votes for the Activity tab and Settings › Usage.
   await seedAnalyticsShowcase({ vaultId, userIds: [ownerId, ...userIds], docIdByPath });
+
+  // Server health, problems and admin changes for Settings › System.
+  await seedSystemShowcase({ orgId, ownerId, userIds, names });
 
   return { docIdByPath };
 }

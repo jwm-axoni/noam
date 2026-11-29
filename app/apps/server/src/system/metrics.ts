@@ -54,6 +54,7 @@ export function resetRequestMetrics(): void {
 
 // ── tokens ───────────────────────────────────────────────────────────────────
 export const METRICS_TOKEN_PREFIX = "nmx_";
+export const METRICS_TOKEN_MIN = 16;
 
 function sha256(s: string): string {
   return createHash("sha256").update(s).digest("hex");
@@ -107,7 +108,8 @@ export async function metricsAuthorized(header: string | undefined): Promise<boo
   const m = /^Bearer\s+(\S+)$/i.exec(header ?? "");
   if (!m) return false;
   const token = m[1];
-  if (config.metricsToken && sameSecret(token, config.metricsToken)) return true;
+  // A short METRICS_TOKEN is guessable, so it is never accepted (DEPLOY.md: at least 16 characters).
+  if (config.metricsToken && config.metricsToken.length >= METRICS_TOKEN_MIN && sameSecret(token, config.metricsToken)) return true;
   if (!token.startsWith(METRICS_TOKEN_PREFIX)) return false;
   const { rows } = await pool.query<{ id: string }>(
     `UPDATE system_tokens SET last_used_at = now()

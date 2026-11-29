@@ -41,7 +41,8 @@ export function cpuCores(): number {
   try {
     const [quota, period] = readFileSync("/sys/fs/cgroup/cpu.max", "utf8").trim().split(/\s+/);
     if (quota !== "max" && Number(quota) > 0 && Number(period) > 0) {
-      return Math.max(1, Math.round((Number(quota) / Number(period)) * 10) / 10);
+      // A fractional quota (half a core) is kept: rounding it up would halve the CPU percent.
+      return Math.max(0.1, Math.round((Number(quota) / Number(period)) * 10) / 10);
     }
   } catch {
     /* no cgroup v2 cpu limit */
@@ -154,7 +155,7 @@ export async function takeSample(liveConnections: number): Promise<void> {
     [
       currentRunId() ?? "none",
       v.cpuPct,
-      Math.round(v.cpuCores),
+      Math.max(1, Math.round(v.cpuCores)),
       v.rssBytes,
       v.heapUsedBytes,
       v.rssBytes,
