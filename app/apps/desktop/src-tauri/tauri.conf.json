@@ -15,6 +15,7 @@
         "title": "Noam",
         "hiddenTitle": true,
         "titleBarStyle": "Overlay",
+        "acceptFirstMouse": true,
         "width": 1200,
         "height": 800,
         "minWidth": 720,

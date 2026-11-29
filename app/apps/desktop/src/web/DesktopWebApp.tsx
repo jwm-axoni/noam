@@ -16,8 +16,10 @@
 // - folders: the sidebar's Folders section (`macFolders`), told where this
 //   workspace's folder is on this Mac (`localMacFolders`, over the same seam).
 //
-// `desktopShell.ts` still keeps the classic app the default until the Mac
-// app has been run for real.
+// - updates: the classic app's launch check, poll and required-update wall
+//   (`components/UpdateGate`).
+//
+// These screens are the Mac app's default since 0.1.71 (`desktopShell.ts`).
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { authManager } from "../lib/auth/authManager";
@@ -25,6 +27,7 @@ import { normalizeServerUrl } from "../lib/auth/serverChoice";
 import { writeServerChoice } from "../lib/prefs";
 import { currentPlatform } from "../lib/platform/current";
 import { serverFailureMessage } from "../components/serverFailureMessage";
+import { startUpdatePolling, UpdateGate } from "../components/UpdateGate";
 import { setBlobLoader } from "./blobAssets";
 import { createHashHost, interceptLinks } from "./host";
 import { localMacFolders } from "./macFolders";
@@ -62,6 +65,10 @@ export function DesktopWebApp() {
     document.documentElement.setAttribute("data-host", "desktop");
     return () => document.documentElement.removeAttribute("data-host");
   }, []);
+
+  // New releases: the same launch check, 15-minute poll and required-update
+  // wall as the classic app, or this shell would never hear of one.
+  useEffect(() => startUpdatePolling(), []);
 
   // Links the shell's own handlers leave to the browser (an outside URL, a
   // cmd-click, `target="_blank"`) go through the host here instead.
@@ -130,6 +137,7 @@ export function DesktopWebApp() {
     return (
       <>
         {titlebar}
+        <UpdateGate />
         <div className="booting">Loading…</div>
       </>
     );
@@ -137,6 +145,7 @@ export function DesktopWebApp() {
   return (
     <>
       {titlebar}
+      <UpdateGate />
       <LocalNotesContext.Provider value={local}>
       <WebApp
         host={host}
