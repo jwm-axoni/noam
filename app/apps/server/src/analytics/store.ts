@@ -1,5 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
+import { isDatabaseHead } from "../knowledge/database-page.js";
+import { isHiddenHead, scanHeads } from "../registry/note-kinds.js";
 
 /**
  * Page and usage analytics (migration 055).
@@ -47,10 +49,18 @@ export async function recordPageView(
   await db.query(
     `INSERT INTO page_view_days (doc_id, user_id, vault_id, day, views, last_at)
      VALUES ($1, $2, $3, (now() AT TIME ZONE 'UTC')::date, 1, now())
-     ON CONFLICT (doc_id, user_id, day) DO UPDATE SET views = page_view_days.views + 1, last_at = now()`,
+     ON CONFLICT (doc_id, user_id, day) DO UPDATE
+       SET views = page_view_days.views + CASE WHEN page_view_days.last_at < now() - interval '${VISIT_GAP_MINUTES} minutes' THEN 1 ELSE 0 END,
+           last_at = now()`,
     [input.docId, input.userId, input.vaultId],
   );
 }
+
+/**
+ * One view per visit: opens of the same page by the same person less than this
+ * far apart are one visit (as the reads route's "since I last read it").
+ */
+const VISIT_GAP_MINUTES = 30;
 
 export class FeedbackError extends Error {
   constructor(
@@ -71,7 +81,11 @@ export function parseFeedback(body: unknown): { helpful: boolean | null; note: s
   if (b.note !== undefined && b.note !== null) {
     if (typeof b.note !== "string") throw new FeedbackError("note must be text", "invalid_note");
     // eslint-disable-next-line no-control-regex
-    const t = b.note.replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "").trim();
+    // Control characters, bidi controls and zero-width characters are dropped:
+    // the note is shown to the page's owner as written.
+    const t = b.note
+      .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2060-\u2069\ufeff]/g, "")
+      .trim();
     if (t.length > FEEDBACK_NOTE_MAX) {
       throw new FeedbackError(`A note can be at most ${FEEDBACK_NOTE_MAX} characters`, "invalid_note");
     }
@@ -301,7 +315,15 @@ export async function orgUsage(
 ): Promise<UsageReport> {
   const { orgId, days, vaultNames, readable } = input;
   const today = "(now() AT TIME ZONE 'UTC')::date";
+  // Spaces count only pages this admin can open. The page lists also leave out
+  // scaffolding (index pages, folder companions), database pages, and pages
+  // inside someone's My notes, whose path would name its owner.
   const readableIds = [...readable];
+  const unlisted = new Set<string>();
+  await scanHeads(readableIds, "noam_kind", (id, head) => {
+    if (isHiddenHead(head) || isDatabaseHead(head)) unlisted.add(id);
+  });
+  const listedIds = readableIds.filter((id) => !unlisted.has(id));
   const [members, active, daily, views, edits, agent, spaces, top, notHelpful, unread] = await Promise.all([
     db.query<{ n: string }>(`SELECT count(*) AS n FROM member WHERE "organizationId" = $1`, [orgId]),
     db.query<{ n: string }>(`SELECT count(DISTINCT user_id) AS n FROM (${activitySql()}) x`, [orgId, days]),
@@ -336,11 +358,13 @@ export async function orgUsage(
                 pv.user_id, pv.views
            FROM page_view_days pv JOIN notes n ON n.id = pv.doc_id
           WHERE pv.vault_id IN (SELECT id FROM vaults WHERE organization_id = $1) AND pv.day > ${today} - $2::int
+            AND n.deleted_at IS NULL AND n.id = ANY($3::text[])
        ), f AS (
          SELECT n.vault_id, ${SPACE_OF} AS space,
                 count(*) FILTER (WHERE pf.helpful) AS yes, count(*) FILTER (WHERE NOT pf.helpful) AS no
            FROM page_feedback pf JOIN notes n ON n.id = pf.doc_id
           WHERE pf.vault_id IN (SELECT id FROM vaults WHERE organization_id = $1) AND n.deleted_at IS NULL
+            AND n.id = ANY($3::text[])
           GROUP BY 1, 2
        )
        SELECT v.vault_id, v.space, count(DISTINCT v.user_id) AS people, sum(v.views) AS views,
@@ -348,7 +372,7 @@ export async function orgUsage(
          FROM v LEFT JOIN f ON f.vault_id = v.vault_id AND f.space IS NOT DISTINCT FROM v.space
         GROUP BY v.vault_id, v.space
         ORDER BY count(DISTINCT v.user_id) DESC, sum(v.views) DESC LIMIT ${SPACES_SHOWN}`,
-      [orgId, days],
+      [orgId, days, readableIds],
     ),
     db.query<{ doc_id: string; vault_id: string; rel_path: string; people: string; views: string; yes: string; no: string }>(
       `SELECT n.id AS doc_id, n.vault_id, n.rel_path, count(DISTINCT pv.user_id) AS people, sum(pv.views) AS views,
@@ -356,8 +380,9 @@ export async function orgUsage(
               (SELECT count(*) FROM page_feedback f WHERE f.doc_id = n.id AND NOT f.helpful) AS no
          FROM page_view_days pv JOIN notes n ON n.id = pv.doc_id
         WHERE n.id = ANY($2::text[]) AND n.deleted_at IS NULL AND pv.day > ${today} - $1::int
+          AND (${SPACE_OF}) IS DISTINCT FROM '${PERSONAL_SPACE}'
         GROUP BY n.id ORDER BY count(DISTINCT pv.user_id) DESC, sum(pv.views) DESC, n.rel_path LIMIT ${TOP_PAGES}`,
-      [days, readableIds],
+      [days, listedIds],
     ),
     db.query<{ doc_id: string; vault_id: string; rel_path: string; yes: string; no: string; last_at: Date | null }>(
       `SELECT n.id AS doc_id, n.vault_id, n.rel_path,
@@ -365,11 +390,12 @@ export async function orgUsage(
               (SELECT max(last_at) FROM page_view_days pv WHERE pv.doc_id = n.id) AS last_at
          FROM page_feedback f JOIN notes n ON n.id = f.doc_id
         WHERE n.id = ANY($1::text[]) AND n.deleted_at IS NULL
+          AND (${SPACE_OF}) IS DISTINCT FROM '${PERSONAL_SPACE}'
         GROUP BY n.id
        HAVING count(*) FILTER (WHERE NOT f.helpful) >= $2
           AND count(*) FILTER (WHERE f.helpful)::float / count(*) < $3
         ORDER BY count(*) FILTER (WHERE NOT f.helpful) DESC LIMIT ${ATTENTION_PAGES}`,
-      [readableIds, NOT_HELPFUL_MIN, HELPFUL_RATIO_FLOOR],
+      [listedIds, NOT_HELPFUL_MIN, HELPFUL_RATIO_FLOOR],
     ),
     db.query<{ doc_id: string; vault_id: string; rel_path: string; last_at: Date | null }>(
       `SELECT n.id AS doc_id, n.vault_id, n.rel_path, (SELECT max(last_at) FROM page_view_days pv WHERE pv.doc_id = n.id) AS last_at
@@ -377,8 +403,13 @@ export async function orgUsage(
         WHERE n.id = ANY($1::text[]) AND n.deleted_at IS NULL
           AND n.created_at < now() - make_interval(days => $2::int)
           AND NOT EXISTS (SELECT 1 FROM page_view_days pv WHERE pv.doc_id = n.id AND pv.day > ${today} - $2::int)
+          AND (${SPACE_OF}) IS DISTINCT FROM '${PERSONAL_SPACE}'
+          -- Only once views have been counted that long: right after the
+          -- feature ships, every older page would read as unread.
+          AND (SELECT min(day) FROM page_view_days WHERE vault_id IN (SELECT id FROM vaults WHERE organization_id = $3))
+              <= ${today} - $2::int
         ORDER BY n.updated_at ASC, n.rel_path LIMIT ${ATTENTION_PAGES}`,
-      [readableIds, UNREAD_DAYS],
+      [listedIds, UNREAD_DAYS, orgId],
     ),
   ]);
 

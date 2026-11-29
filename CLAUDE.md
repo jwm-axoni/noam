@@ -2166,14 +2166,18 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   Known gaps: "Team only" reading and two reviewers to publish are not built
   (`readScope` accepts `company` only). Proofs: `tests/knowledge-base-settings.test.ts`.
 - `analytics/` + `http/routes/analytics.ts` — **page and usage analytics** (migration 055). `page_view_days`
-  (one row per page, person and UTC day, `views` counted) is written by `POST /api/notes/:id/reads` on `open`
-  (`recordPageView`, best effort); `page_feedback` holds one helpful vote per (page, person), a `note` only with
+  (one row per page, person and UTC day, `views` = visits: opens less than 30 min apart are one) is written by
+  `POST /api/notes/:id/reads` on `open` (`recordPageView`, best effort); `page_feedback` holds one helpful vote per (page, person), a `note` only with
   a no (≤ 500, control characters stripped). `GET /api/notes/:id/activity?days=7|30|90` (any reader, else 404):
   views, people, a daily series, helpful yes/no, `myVote`, `agentReads` (`mcp_audit` ok reads), recent edits and
   comments, and `viewers` + `feedback` only for the page's creator or an owner/admin (`canSeeNames`).
   `PUT /api/notes/:id/feedback { helpful: boolean | null, note? }` (any reader; `null` clears; 413 over 4 KB).
   `GET /api/orgs/:orgId/usage?days=` (owner/admin, else 403 `not_admin`; 400 `invalid_days`): counts only, page
-  lists over `listReadableDocsInVault` for the caller, personal spaces folded into one "My notes" row. Views are a
+  lists AND Spaces over `listReadableDocsInVault` for the caller (page lists also drop hidden kinds, database
+  pages and every My notes page; the caller's own My notes is one "My notes" row in Spaces); "no views in 90 days"
+  waits until the org has 90 days of counted views. `get_page_activity` / `rate_page` pass `mcpReadEgress` (and
+  `stale_hidden`; a `rate_page` note also `mcpWriteCheck`). Known gaps: published-only knowledge base readers'
+  views and votes are not counted (their reads route answers 403). Views are a
   view, never a grant: nothing under `src/permissions/` reads these tables. MCP (`analytics/mcp.ts`):
   `get_page_activity` (names only for the creator or an owner/admin, never for a service identity or the Ask),
   `get_usage_report` (a person's own owner/admin credential with vault-wide scope) and `rate_page`

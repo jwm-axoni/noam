@@ -104,17 +104,23 @@ describe("page and usage analytics", () => {
     return req(user, "POST", `/notes/${docId}/reads`, { phase: "open" });
   }
 
-  it("counts a view on open, not on leave, per person per day", async () => {
+  it("counts one view per visit on open, not on leave, per person per day", async () => {
     expect((await open(f.bob, f.page)).status).toBe(200);
+    // A reopen within the same visit is the same view.
     await open(f.bob, f.page);
     await req(f.bob, "POST", `/notes/${f.page}/reads`, { phase: "leave" });
     await open(f.alice, f.page);
-    const a = await req(f.bob, "GET", `/notes/${f.page}/activity`);
+    let a = await req(f.bob, "GET", `/notes/${f.page}/activity`);
     expect(a.status).toBe(200);
-    expect(a.body.views).toBe(3);
+    expect(a.body.views).toBe(2);
     expect(a.body.people).toBe(2);
     expect(a.body.daily).toHaveLength(30);
-    expect(a.body.daily.at(-1).views).toBe(3);
+    expect(a.body.daily.at(-1).views).toBe(2);
+    // Back after the visit gap: a new view.
+    await pool.query("UPDATE page_view_days SET last_at = now() - interval '31 minutes' WHERE user_id = $1", [f.bob.userId]);
+    await open(f.bob, f.page);
+    a = await req(f.bob, "GET", `/notes/${f.page}/activity`);
+    expect(a.body.views).toBe(3);
   });
 
   it("shows who viewed only to the page's owner and admins", async () => {
@@ -163,6 +169,12 @@ describe("page and usage analytics", () => {
     await open(f.alice, f.page);
     expect((await open(f.alice, f.secret)).status).toBe(200);
     for (const u of [f.bob, f.alice, f.owner]) await req(u, "PUT", `/notes/${f.page}/feedback`, { helpful: false });
+    // "No views in 90 days" waits until views have been counted that long.
+    await pool.query(
+      `INSERT INTO page_view_days (doc_id, user_id, vault_id, day, views, last_at)
+       VALUES ($1, $2, $3, (now() AT TIME ZONE 'UTC')::date - 120, 1, now() - interval '120 days')`,
+      [f.page, f.bob.userId, f.vault],
+    );
     expect((await req(f.bob, "GET", `/orgs/${f.org}/usage`)).status).toBe(403);
     expect((await req(f.outsider, "GET", `/orgs/${f.org}/usage`)).status).toBe(403);
     expect((await req(f.owner, "GET", `/orgs/${f.org}/usage?days=14`)).body.code).toBe("invalid_days");
@@ -177,24 +189,56 @@ describe("page and usage analytics", () => {
     expect(r.body.topPages.map((p: any) => p.relPath)).toEqual(["HR/Remote work.md"]);
     expect(r.body.topPages[0]).toMatchObject({ people: 2, views: 2 });
     expect(r.body.spaces).toEqual(
-      expect.arrayContaining([expect.objectContaining({ name: "HR", people: 2, views: 2 }), expect.objectContaining({ name: "Acme", views: 1 })]),
+      expect.arrayContaining([expect.objectContaining({ name: "HR", people: 2, views: 2 })]),
     );
     const reasons = r.body.needsAttention.map((p: any) => [p.relPath, p.reason]);
     expect(reasons).toEqual(expect.arrayContaining([["HR/Remote work.md", "not_helpful"], ["HR/Old policy.md", "unread"]]));
     expect(reasons.find((x: string[]) => x[0] === "Secret plan.md")).toBeUndefined();
+    // The Spaces table counts only pages the owner can open (not Alice's private page).
+    expect(r.body.spaces.find((x: any) => x.name === "Acme")).toBeUndefined();
     expect(JSON.stringify(r.body)).not.toContain("Bob Reader");
   });
 
-  it("folds every personal My notes space into one unnamed row", async () => {
-    const space = await ensurePersonalSpace(f.vault, f.org, f.bob.userId);
+  it("folds a My notes space into one unnamed row and never lists its pages", async () => {
+    const space = await ensurePersonalSpace(f.vault, f.org, f.owner.userId);
     if (!space.ok) throw new Error("no personal space");
-    const rows = [{ path: space.path }];
-    const mine = await seedNote(f.vault, space.folderId, `${space.path}/Ideas.md`, f.bob.userId);
+    const mine = await seedNote(f.vault, space.folderId, `${space.path}/Ideas.md`, f.owner.userId);
     docWriter.store.set(mine, "# Ideas\n");
-    expect((await open(f.bob, mine)).status).toBe(200);
+    expect((await open(f.owner, mine)).status).toBe(200);
+    // Someone else's My notes, which the owner cannot open, is not counted in Spaces at all.
+    const bobs = await ensurePersonalSpace(f.vault, f.org, f.bob.userId);
+    if (!bobs.ok) throw new Error("no personal space");
+    const theirs = await seedNote(f.vault, bobs.folderId, `${bobs.path}/Diary.md`, f.bob.userId);
+    docWriter.store.set(theirs, "# Diary\n");
+    expect((await open(f.bob, theirs)).status).toBe(200);
     const r = await req(f.owner, "GET", `/orgs/${f.org}/usage`);
     expect(r.body.spaces).toEqual([expect.objectContaining({ name: "My notes", people: 1, views: 1 })]);
-    expect(JSON.stringify(r.body)).not.toContain(rows[0].path);
+    expect(r.body.topPages).toEqual([]);
+    expect(JSON.stringify(r.body)).not.toContain(space.path);
+    expect(JSON.stringify(r.body)).not.toContain(bobs.path);
+  });
+
+  it("waits 90 days of counting before calling a page unread, and drops bidi characters from a note", async () => {
+    const r = await req(f.owner, "GET", `/orgs/${f.org}/usage`);
+    expect(r.body.needsAttention).toEqual([]);
+    await req(f.bob, "PUT", `/notes/${f.page}/feedback`, { helpful: false, note: "a\u202eb\u200bc" });
+    expect((await req(f.alice, "GET", `/notes/${f.page}/activity`)).body.feedback[0].note).toBe("abc");
+  });
+
+  it("refuses a managed page's activity to a service token whose model is not approved", async () => {
+    const hr = (await pool.query<{ folder_id: string }>("SELECT folder_id FROM notes WHERE id = $1", [f.page])).rows[0].folder_id;
+    expect((await req(f.owner, "PUT", `/orgs/${f.org}/managed-folders/${hr}`, {})).status).toBe(200);
+    expect((await req(f.owner, "PUT", `/orgs/${f.org}/egress-allowlist`, { models: ["approved-model"], tools: [] })).status).toBe(200);
+    const created = await req(f.owner, "POST", `/orgs/${f.org}/service-identities`, { name: "Bot", maxPermission: "view", folderIds: [hr] });
+    expect(created.status).toBe(201);
+    const mint = async (model: string) =>
+      (await req(f.owner, "POST", `/orgs/${f.org}/service-identities/${created.body.id}/tokens`, { model })).body.token as string;
+    const refused = await call(await mint("other-model"), "get_page_activity", { docId: f.page });
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain("egress_blocked");
+    const ok = await call(await mint("approved-model"), "get_page_activity", { docId: f.page });
+    expect(ok.isError).toBe(false);
+    expect(ok.data.viewers).toBeNull();
   });
 
   it("gives agents the same reads and the vote over MCP", async () => {

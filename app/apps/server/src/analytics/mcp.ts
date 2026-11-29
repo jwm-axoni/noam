@@ -1,5 +1,7 @@
 import { pool } from "../db/pool.js";
-import { McpToolError, type McpContext } from "../mcp/service.js";
+import { mcpReadEgress, mcpWriteCheck } from "../egress/policy.js";
+import { aiGovernance } from "../governance/ai.js";
+import { McpToolError, egressGate, type McpContext } from "../mcp/service.js";
 import { mcpDocPermission, mcpReadableDocsInVault, mcpScopeIsVaultWide } from "../permissions/mcp-access.js";
 import { orgRole } from "../permissions/lookup.js";
 import { orgUsage, pageActivity, parseFeedback, parseWindow, setPageFeedback, FeedbackError } from "./store.js";
@@ -26,8 +28,8 @@ function personOnly(ctx: McpContext, what: string): void {
 }
 
 async function locate(ctx: McpContext, docId: string) {
-  const { rows } = await pool.query<{ vault_id: string; created_by: string | null; organization_id: string }>(
-    `SELECT n.vault_id, n.created_by, v.organization_id FROM notes n JOIN vaults v ON v.id = n.vault_id
+  const { rows } = await pool.query<{ vault_id: string; folder_id: string | null; created_by: string | null; organization_id: string }>(
+    `SELECT n.vault_id, n.folder_id, n.created_by, v.organization_id FROM notes n JOIN vaults v ON v.id = n.vault_id
       WHERE n.id = $1 AND n.deleted_at IS NULL`,
     [docId],
   );
@@ -47,6 +49,16 @@ function windowArg(raw: unknown) {
 export async function getPageActivityTool(ctx: McpContext, docId: string, rawDays: unknown) {
   const days = windowArg(rawDays);
   const note = await locate(ctx, docId);
+  // Gated like every other MCP read of a page: a managed page needs an
+  // approved model, and a stale page the AI policy hides stays hidden.
+  await egressGate(() => mcpReadEgress(ctx.auth, [docId], "get_page_activity"));
+  const gov = await aiGovernance(ctx.auth.organizationId, [docId]);
+  if (gov?.isHidden(docId)) {
+    throw new McpToolError(
+      "stale_hidden: this note is stale and this vault's policy keeps stale notes from AI reads until it is reviewed",
+      { code: "forbidden", data: { code: "stale_hidden", freshness: gov.freshness(docId) } },
+    );
+  }
   let showNames = false;
   if (ctx.auth.kind !== "service" && ctx.auth.channel !== "ask") {
     if (note.created_by === ctx.auth.userId) showNames = true;
@@ -90,6 +102,10 @@ export async function ratePageTool(ctx: McpContext, docId: string, helpful: unkn
     throw e;
   }
   const row = await locate(ctx, docId);
+  await egressGate(() => mcpReadEgress(ctx.auth, [docId], "rate_page"));
+  // A note is words an agent writes, so a run tainted by a managed read may
+  // only leave one on a page inside that space.
+  if (parsed.note) await egressGate(() => mcpWriteCheck(ctx.auth, row.folder_id, [docId], "rate_page"));
   const r = await setPageFeedback({ docId, userId: ctx.auth.userId, vaultId: row.vault_id, ...parsed });
   return { docId, helpful: r.helpful };
 }
