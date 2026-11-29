@@ -940,7 +940,7 @@ to that vault, else one it finds, else a new one under the vaults root) and so t
 (`syncManager.enable`: registry, vault channel, attachments) keeps every readable note's `.md` current.
 `LiveNote` (given `orgId`) asks `local.open` for the note: when the folder is primed for THIS vault and the
 registry maps the doc id, the note opens through the singleton `bridgeManager.openNote` + `syncManager.openDoc`
-(the classic editor's two calls; `openDoc` now takes `extras.onStatus/onAccessRecheck`), so edits egest to
+(the classic editor's two calls; `openDoc` now takes `extras.onStatus/onAccessRecheck`), the bridge keyed by the folder index's OWN id for the file (`noteIdForPath`, as the classic editor keys it; a note this Mac materialized has a local id that is not the server's, and Rust's `write_note` refuses any other id as "note identity changed"), so edits egest to
 the `.md`, the background feed skips it, and it opens offline from SQLite + the file; otherwise (no folder,
 another vault, not mapped yet, still reconciling: `PRIME_GRACE_MS` after the folder opens, `LOCAL_READY_WAIT_MS`
 at most) it takes the browser path (IndexedDB cache + its own `DocSync`). Only the newest open owns the bridge

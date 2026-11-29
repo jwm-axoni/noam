@@ -15,7 +15,15 @@ import { createLocalVault, type LocalStoreView } from "../localVault";
 const VAULT: VaultInfo = { path: "/vaults/Demo", name: "Demo", epoch: 7 };
 const SESSION = { user: { id: "u1", name: "Me", email: "me@example.com" }, activeOrganizationId: "org1" } as unknown as SessionInfo;
 
-function setup(opts: { files?: Record<string, string>; map?: Record<string, string>; crdt?: Record<string, string> } = {}) {
+function setup(
+  opts: {
+    files?: Record<string, string>;
+    map?: Record<string, string>;
+    crdt?: Record<string, string>;
+    /** path -> the folder index's own id; defaults to the server's id (a note made on this Mac). */
+    index?: Record<string, string>;
+  } = {},
+) {
   const harness = makeHarness(opts.files ?? {});
   // A note this Mac already synced has its CRDT in SQLite: seed the fake.
   for (const [docId, content] of Object.entries(opts.crdt ?? {})) {
@@ -59,6 +67,7 @@ function setup(opts: { files?: Record<string, string>; map?: Record<string, stri
       isSyncable: () => syncable,
       registryVaultId: () => (syncable ? "vault1" : null),
       pathForDocId: (docId) => [...map].find(([, d]) => d === docId)?.[0] ?? null,
+      noteIdForPath: async (p) => (opts.index ? (opts.index[p] ?? null) : (map.get(p) ?? null)),
       willSync: (p) => map.has(p),
       openDoc: async (_bridge, relPath) => {
         current = { status: "offline", readOnly: false };
@@ -222,6 +231,38 @@ describe("a note opened from the folder", () => {
     note!.close();
     await vi.waitFor(() => expect(t.bridges.currentBridge()).toBeNull());
     expect(t.current()).toBeNull();
+  });
+
+  it("keys the bridge by the folder's own id when the server's differs, so its writes are not refused", async () => {
+    // A note this Mac got from the server: the index minted a local id for the
+    // file, and Rust refuses a write that names any other id ("note identity
+    // changed"). The classic editor keys the bridge the same way.
+    const t = setup({
+      files: { "Your first week.md": "Welcome" },
+      map: { "Your first week.md": "server-1" },
+      index: { "Your first week.md": "local-1" },
+      crdt: { "local-1": "Welcome" },
+    });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    const note = await t.openNote("server-1");
+    expect(note).not.toBeNull();
+    expect(t.bridges.currentBridge()!.docId).toBe("local-1");
+    await new Promise((r) => setTimeout(r, 400));
+    note!.doc.transact(() => note!.text.insert(note!.text.length, " aboard"), "editor");
+    await vi.waitFor(() => expect(t.harness.fs.get("Your first week.md")).toBe("Welcome aboard"), { timeout: 2000 });
+    expect(t.harness.fs.lastExpectedDocumentId).toBe("local-1");
+    // The registry still names the note by the server's id.
+    t.inbound().onNoteRemoved?.("server-1");
+    note!.close();
+  });
+
+  it("takes the server path for a mapped note the folder has not indexed", async () => {
+    const t = setup({ files: { "New.md": "" }, map: { "New.md": "server-2" }, index: {} });
+    disposers.push(t.local.dispose);
+    await t.ready();
+    expect(await t.openNote("server-2")).toBeNull();
+    expect(t.bridges.currentBridge()).toBeNull();
   });
 
   it("flushes a pending write when the note closes", async () => {

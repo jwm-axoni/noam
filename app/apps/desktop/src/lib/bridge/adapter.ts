@@ -55,6 +55,25 @@ export async function sha256Hex(text: string): Promise<string> {
 }
 
 /**
+ * Which id a write for `docId` at `path` should ask Rust's index to hold.
+ *
+ * Only a doc the registry maps to exactly this path may borrow the index's id
+ * for it: that mapping is what joins the server's doc id to the local file. A
+ * doc the registry does not map here (a classic editor bridge, already keyed by
+ * the index's id, or a note that moved) keeps its own id, so Rust's guard still
+ * refuses a write over a file that belongs to another note.
+ */
+export function diskDocumentId(input: {
+  docId: string;
+  path: string;
+  mappedPath: string | null;
+  indexId: string | null;
+}): string {
+  if (input.mappedPath !== input.path || !input.indexId) return input.docId;
+  return input.indexId;
+}
+
+/**
  * Build the production BridgeIO backed by Rust commands.
  *
  * `epoch` pins every disk/CRDT call to ONE vault (see `state::Inner::vault_epoch`).
@@ -65,7 +84,19 @@ export async function sha256Hex(text: string): Promise<string> {
  * the write instead of putting it in the wrong folder. Omit it only where no
  * vault identity is knowable (tests inject their own IO anyway).
  */
-export function createTauriBridgeIO(epoch?: ipc.VaultEpoch): BridgeIO {
+export function createTauriBridgeIO(
+  epoch?: ipc.VaultEpoch,
+  opts: {
+    /**
+     * The id Rust's index must hold for `path` for this bridge's write to go
+     * through. A bridge keyed by the SERVER's doc id (the background feed) names
+     * a note this Mac materialized by an id its index never had: the index minted
+     * a local one for the file. Without this every such write was refused as
+     * "note identity changed" and toasted. See {@link diskDocumentId}.
+     */
+    diskIdFor?: (path: string, docId: string) => Promise<string>;
+  } = {},
+): BridgeIO {
   return {
     readFile: (path) => ipc.readNote(path, epoch),
     readFileSnapshot: (path) => ipc.readNoteSnapshot(path, epoch),
@@ -77,14 +108,17 @@ export function createTauriBridgeIO(epoch?: ipc.VaultEpoch): BridgeIO {
       expectedDocumentId,
       expectedSourceRevision,
       expectedFileIdentity,
-    ) => ipc.writeNoteWithIdentity(
-      path,
-      content,
-      epoch,
-      expectedDocumentId,
-      expectedSourceRevision,
-      expectedFileIdentity,
-    ),
+    ) => (async () =>
+      ipc.writeNoteWithIdentity(
+        path,
+        content,
+        epoch,
+        expectedDocumentId && opts.diskIdFor
+          ? await opts.diskIdFor(path, expectedDocumentId)
+          : expectedDocumentId,
+        expectedSourceRevision,
+        expectedFileIdentity,
+      ))(),
     sha256: sha256Hex,
     // A failed write is the one bridge error a person must see (#81): the .md is
     // the durable copy, and "nothing happened" is how it would otherwise read.

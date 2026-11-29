@@ -12,7 +12,7 @@
 
 import { Awareness } from "y-protocols/awareness";
 import { NoteBridge } from "../bridge";
-import { BridgeManager, bridgeManager, createTauriBridgeIO, sha256Hex } from "../bridge/adapter";
+import { BridgeManager, bridgeManager, createTauriBridgeIO, diskDocumentId, sha256Hex } from "../bridge/adapter";
 import type { BridgeIO } from "../bridge/types";
 import type { NoteLastEdited, SessionInfo } from "../api";
 import * as ipc from "../ipc";
@@ -2930,7 +2930,16 @@ export class SyncManager implements InboundHost {
       // IO to this vault's epoch so a cold apply that lands after a vault switch
       // is refused by Rust instead of overwriting the new vault's file at the
       // same relative path.
-      io: createTauriBridgeIO(scope.vaultEpoch),
+      io: createTauriBridgeIO(scope.vaultEpoch, {
+        // These bridges are keyed by the server's doc id, which is not the id
+        // the index gave a note this Mac materialized.
+        diskIdFor: async (path, docId) => {
+          const mappedPath = this.registry.pathForDocId(docId);
+          if (mappedPath !== path) return docId;
+          const meta = await ipc.getNoteMeta(path, scope.vaultEpoch).catch(() => null);
+          return diskDocumentId({ docId, path, mappedPath, indexId: meta?.id ?? null });
+        },
+      }),
       // Durable state-vector manifest in this vault's own `.context/index.sqlite`,
       // epoch-pinned for the same reason. Without it the engine's `hello` was empty
       // on every launch and the server re-sent the full state of every doc, forever.
