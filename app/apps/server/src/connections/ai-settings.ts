@@ -28,7 +28,8 @@ export type PersonalTools = "allowed" | "company_only";
 
 export interface AiSettingsView {
   personalTools: PersonalTools;
-  anthropicKey: { source: "server" | "workspace" | null; last4: string | null };
+  /** `unreadable`: a stored key the server can no longer decrypt (its secret was rotated); the Ask is off. */
+  anthropicKey: { source: "server" | "workspace" | null; last4: string | null; unreadable: boolean };
   /** The model the Ask runs on (ASK_MODEL, else the default). */
   model: string;
   updatedAt: string | null;
@@ -48,18 +49,21 @@ function keyMaterial(): Buffer {
   return Buffer.from(hkdfSync("sha256", material, "noam-ai-settings", "anthropic-key-v1", 32));
 }
 
-function encrypt(plain: string): string {
+// The workspace id is the GCM additional data, so a ciphertext copied into another workspace's row does not decrypt.
+function encrypt(plain: string, orgId: string): string {
   const iv = randomBytes(12);
   const c = createCipheriv("aes-256-gcm", keyMaterial(), iv);
+  c.setAAD(Buffer.from(orgId, "utf8"));
   const ct = Buffer.concat([c.update(plain, "utf8"), c.final()]);
   return `v1:${Buffer.concat([iv, c.getAuthTag(), ct]).toString("base64")}`;
 }
 
-function decrypt(stored: string): string | null {
+function decrypt(stored: string, orgId: string): string | null {
   try {
     if (!stored.startsWith("v1:")) return null;
     const raw = Buffer.from(stored.slice(3), "base64");
     const d = createDecipheriv("aes-256-gcm", keyMaterial(), raw.subarray(0, 12));
+    d.setAAD(Buffer.from(orgId, "utf8"));
     d.setAuthTag(raw.subarray(12, 28));
     return Buffer.concat([d.update(raw.subarray(28)), d.final()]).toString("utf8");
   } catch {
@@ -91,7 +95,11 @@ export async function readAiSettings(orgId: string, db: Queryable = defaultPool)
   const source = serverKeySet() ? "server" : r?.anthropic_key_enc ? "workspace" : null;
   return {
     personalTools: r?.personal_tools ?? "allowed",
-    anthropicKey: { source, last4: source === "workspace" ? (r?.anthropic_key_last4 ?? null) : null },
+    anthropicKey: {
+      source,
+      last4: source === "workspace" ? (r?.anthropic_key_last4 ?? null) : null,
+      unreadable: source === "workspace" && r?.anthropic_key_enc ? decrypt(r.anthropic_key_enc, orgId) === null : false,
+    },
     model: askModel(),
     updatedAt: r ? r.updated_at.toISOString() : null,
   };
@@ -199,7 +207,7 @@ export async function setAnthropicKey(orgId: string, key: string | null, by: str
      VALUES ($1, $2, $3, $4, now())
      ON CONFLICT (org_id) DO UPDATE SET anthropic_key_enc = EXCLUDED.anthropic_key_enc,
        anthropic_key_last4 = EXCLUDED.anthropic_key_last4, updated_by = EXCLUDED.updated_by, updated_at = now()`,
-    [orgId, key === null ? null : encrypt(key), key === null ? null : key.slice(-4), by],
+    [orgId, key === null ? null : encrypt(key, orgId), key === null ? null : key.slice(-4), by],
   );
   providerCache.delete(orgId);
 }
@@ -222,7 +230,7 @@ export async function askProviderForOrg(orgId: string, db: Queryable = defaultPo
   const fingerprint = createHash("sha256").update(r.anthropic_key_enc).digest("hex");
   const hit = providerCache.get(orgId);
   if (hit && hit.fingerprint === fingerprint) return hit.provider;
-  const apiKey = decrypt(r.anthropic_key_enc);
+  const apiKey = decrypt(r.anthropic_key_enc, orgId);
   if (!apiKey) return null;
   const provider = createAnthropicAskProvider({ apiKey, model: askModel() });
   providerCache.set(orgId, { fingerprint, provider });

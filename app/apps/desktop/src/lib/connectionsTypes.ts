@@ -27,7 +27,7 @@ export type PersonalTools = "allowed" | "company_only";
 export interface ConnectionsOverview {
   ai: {
     personalTools: PersonalTools;
-    anthropicKey: { source: "server" | "workspace" | null; last4: string | null };
+    anthropicKey: { source: "server" | "workspace" | null; last4: string | null; unreadable?: boolean };
     model: string;
     updatedAt: string | null;
     signOutPreview: { tools: number; people: number };

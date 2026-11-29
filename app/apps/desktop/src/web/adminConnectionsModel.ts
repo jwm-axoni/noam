@@ -71,16 +71,21 @@ export function signInCards(o: ConnectionsOverview, now: number): Card[] {
 }
 
 export function aiCards(o: ConnectionsOverview): Card[] {
-  const { source } = o.ai.anthropicKey;
+  const { source, unreadable } = o.ai.anthropicKey;
   const agents = o.agents.serviceIdentities;
+  const broken = source === "workspace" && Boolean(unreadable);
   return [
     {
       id: "anthropic",
       title: "Anthropic",
       badge: "A",
-      sub: source === "server" ? "Powers everyone's Ask helper · key set on the server" : "Powers everyone's Ask helper",
-      pill: source ? { text: "On", tone: "green" } : { text: "Not set up", tone: "amber" },
-      action: { kind: "drawer", drawer: "key", label: source ? "Manage" : "Add API key", soft: !source },
+      sub: broken
+        ? "The saved key can't be read on this server. Add it again."
+        : source === "server"
+          ? "Powers everyone's Ask helper · key set on the server"
+          : "Powers everyone's Ask helper",
+      pill: broken ? { text: "Key can't be read", tone: "amber" } : source ? { text: "On", tone: "green" } : { text: "Not set up", tone: "amber" },
+      action: { kind: "drawer", drawer: "key", label: broken ? "Add again" : source ? "Manage" : "Add API key", soft: broken || !source },
     },
     {
       id: "agents",

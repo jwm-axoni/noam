@@ -159,6 +159,20 @@ function PolicyCard({
   useEffect(() => setPick(saved), [saved]);
   const dirty = pick !== saved;
 
+  const [fresh, setFresh] = useState<ConnectionsOverview | null>(null);
+  const askConfirm = async () => {
+    setBusy(true);
+    setStatus(null);
+    try {
+      setFresh(await api.connectionsOverview(orgId));
+    } catch {
+      setFresh(null);
+    } finally {
+      setBusy(false);
+      setConfirming(true);
+    }
+  };
+
   const save = async () => {
     setBusy(true);
     setStatus(null);
@@ -205,9 +219,14 @@ function PolicyCard({
         </div>
         {confirming && (
           <div className="web-admin-confirm is-danger web-aconn-confirm" role="group" aria-label="Confirm switch">
-            <span>{policyConfirm(data)}</span>
+            <span>{policyConfirm(fresh ?? data)}</span>
+            {status?.error && (
+              <span className="web-features-muted web-conn-error" role="alert">
+                {status.text}
+              </span>
+            )}
             <div className="web-aconn-actions">
-              <button type="button" className="web-btn" disabled={busy} onClick={() => setConfirming(false)}>
+              <button type="button" className="web-btn" disabled={busy} onClick={() => { setConfirming(false); setStatus(null); }}>
                 Cancel
               </button>
               <button type="button" className="web-btn primary-soft" disabled={busy} onClick={() => void save()}>
@@ -230,7 +249,7 @@ function PolicyCard({
               type="button"
               className="web-btn primary-soft"
               disabled={!dirty || busy}
-              onClick={() => (pick === "company_only" ? setConfirming(true) : void save())}
+              onClick={() => void (pick === "company_only" ? askConfirm() : save())}
             >
               {busy ? "Saving…" : "Save"}
             </button>
@@ -319,13 +338,14 @@ function SsoDrawer({ data, onClose, onOpenSync }: { data: ConnectionsOverview; o
         <Step n={3} title="Test it">
           {sso.on ? (
             <>
-              <p className="web-features-muted">Opens the sign-in in a new tab. You stay signed in here whatever happens.</p>
-              <a className="web-btn primary-soft is-sm" href={sso.startUrl} target="_blank" rel="noreferrer">
-                Test sign-in
-              </a>
+              <p className="web-features-muted">
+                Open this address in a private window and sign in there. Signing in here would replace your own session, so test with a
+                second account.
+              </p>
+              <CopyLine label="Test sign-in" value={sso.startUrl} />
             </>
           ) : (
-            <p className="web-features-muted">Once the server restarts, this card says On and a Test sign-in button shows here.</p>
+            <p className="web-features-muted">Once the server restarts, this card says On and the test address shows here.</p>
           )}
         </Step>
       </ol>
@@ -410,7 +430,15 @@ function KeyDrawer({
     <Drawer
       title={source ? "Anthropic" : "Add an Anthropic API key"}
       icon={<span aria-hidden="true">A</span>}
-      badge={source ? <span className="web-admin-pill is-green">On</span> : <span className="web-admin-pill is-amber">Not set up</span>}
+      badge={
+        data.ai.anthropicKey.unreadable ? (
+          <span className="web-admin-pill is-amber">Key can't be read</span>
+        ) : source ? (
+          <span className="web-admin-pill is-green">On</span>
+        ) : (
+          <span className="web-admin-pill is-amber">Not set up</span>
+        )
+      }
       onClose={onClose}
       footer={
         source === "server" ? (

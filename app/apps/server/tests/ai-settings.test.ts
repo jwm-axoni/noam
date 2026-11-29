@@ -128,7 +128,7 @@ describe("admin Connections", () => {
     expect(r.status).toBe(200);
     expect(r.body.ai).toMatchObject({
       personalTools: "allowed",
-      anthropicKey: { source: null, last4: null },
+      anthropicKey: { source: null, last4: null, unreadable: false },
       signOutPreview: { tools: 0, people: 0 },
     });
     expect(r.body.signIn.emailPassword).toBe(true);
@@ -206,7 +206,7 @@ describe("admin Connections", () => {
 
     const r = await req(owner, "PUT", `/orgs/${org}/connections/ai/key`, { key: `  ${KEY}  ` });
     expect(r.status).toBe(200);
-    expect(r.body.overview.ai.anthropicKey).toEqual({ source: "workspace", last4: "WXYZ" });
+    expect(r.body.overview.ai.anthropicKey).toEqual({ source: "workspace", last4: "WXYZ", unreadable: false });
     expect(r.text).not.toContain(KEY);
     expect((await req(owner, "GET", `/orgs/${org}/connections`)).text).not.toContain(KEY.slice(0, 30));
 
@@ -219,16 +219,30 @@ describe("admin Connections", () => {
     expect((await req(member, "GET", `/orgs/${org}/ask/status`)).body.configured).toBe(true);
     expect((await req(owner, "GET", `/orgs/${other}/ask/status`)).status).not.toBe(200);
 
+    // A key copied to another workspace's row does not decrypt there (the org id is bound in), and
+    // a key the server can no longer read says so instead of claiming the Ask is on.
+    await pool.query(
+      `INSERT INTO org_ai_settings (org_id, anthropic_key_enc, anthropic_key_last4) VALUES ($1, $2, 'WXYZ')
+       ON CONFLICT (org_id) DO UPDATE SET anthropic_key_enc = EXCLUDED.anthropic_key_enc`,
+      [other, stored.anthropic_key_enc],
+    );
+    expect(await askProviderForOrg(other)).toBeNull();
+    const copied = await req(owner, "GET", `/orgs/${other}/connections`);
+    if (copied.status === 200) expect(copied.body.ai.anthropicKey.unreadable).toBe(true);
+    await pool.query(`UPDATE org_ai_settings SET anthropic_key_enc = 'v1:garbage' WHERE org_id = $1`, [org]);
+    expect((await req(owner, "GET", `/orgs/${org}/connections`)).body.ai.anthropicKey).toEqual({ source: "workspace", last4: "WXYZ", unreadable: true });
+    expect(await askProviderForOrg(org)).toBeNull();
+
     const del = await req(owner, "DELETE", `/orgs/${org}/connections/ai/key`);
     expect(del.status).toBe(200);
-    expect(del.body.overview.ai.anthropicKey).toEqual({ source: null, last4: null });
+    expect(del.body.overview.ai.anthropicKey).toEqual({ source: null, last4: null, unreadable: false });
     expect(await askProviderForOrg(org)).toBeNull();
   });
 
   it("the server's own key wins, and the key routes say so", async () => {
     process.env.ASK_ANTHROPIC_API_KEY = KEY;
     const r = await req(owner, "GET", `/orgs/${org}/connections`);
-    expect(r.body.ai.anthropicKey).toEqual({ source: "server", last4: null });
+    expect(r.body.ai.anthropicKey).toEqual({ source: "server", last4: null, unreadable: false });
     const put = await req(owner, "PUT", `/orgs/${org}/connections/ai/key`, { key: KEY });
     expect(put.status).toBe(409);
     expect(put.body.code).toBe("server_key_set");

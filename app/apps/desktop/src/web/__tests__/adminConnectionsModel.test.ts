@@ -83,6 +83,13 @@ describe("admin Connections model", () => {
     expect(on[1]).toMatchObject({ sub: "2 agents with their own tokens", pill: { text: "2 live" }, action: { label: "Manage" } });
   });
 
+  it("says so when the saved key can no longer be read", () => {
+    const broken = aiCards(overview({ ai: { anthropicKey: { source: "workspace", last4: "WXYZ", unreadable: true } } }))[0];
+    expect(broken.pill).toEqual({ text: "Key can't be read", tone: "amber" });
+    expect(broken.sub).toMatch(/Add it again/);
+    expect(broken.action).toMatchObject({ label: "Add again", soft: true });
+  });
+
   it("words the policy choice, its note and its confirm with real counts", () => {
     expect(policyChoices().map((c) => c.value)).toEqual(["company_only", "allowed"]);
     expect(policyNote(overview())).toMatch(/signs nobody out right now/);
