@@ -5,7 +5,7 @@ import { config } from "../config.js";
 import { pool as defaultPool } from "../db/pool.js";
 
 /**
- * Workspace AI settings (migration 055), set on the admin Connections page:
+ * Workspace AI settings (migration 056), set on the admin Connections page:
  *
  *   - whose AI people may use (picked option A, one company-wide choice):
  *     `allowed` = the Ask and people's own MCP tools; `company_only` = the

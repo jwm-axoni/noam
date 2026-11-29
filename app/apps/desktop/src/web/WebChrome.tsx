@@ -674,6 +674,7 @@ export function NoteTopBar({
   onOpenSidebar,
   menuItems,
   star = null,
+  feedback = null,
   share = null,
   width = null,
   kb = null,
@@ -695,6 +696,8 @@ export function NoteTopBar({
   menuItems: readonly MenuEntry[];
   /** The star right after the path (a sidebar pin). */
   star?: { on: boolean; busy: boolean; onToggle: () => void } | null;
+  /** The person's helpful thumbs (picked analytics option B), before the share button. */
+  feedback?: ReactNode;
   /** The "who can see this" avatars and share button, before the ⋯ menu. */
   share?: ReactNode;
   /** The page width button (picked option A), right before the ⋯ menu. Hidden
@@ -794,6 +797,7 @@ export function NoteTopBar({
       <span className="web-topbar-space" />
       {page?.action}
       {!page && kb}
+      {!page && feedback}
       {!page && share}
       {!page && width && (
         <button

@@ -236,7 +236,7 @@ export function createMcpRoutes(deps: McpDeps): Hono {
       );
     }
 
-    // "Only the company's AI" (Connections, migration 055): a person's own tool
+    // "Only the company's AI" (Connections, migration 056): a person's own tool
     // (an OAuth sign-in or a personal token, both `kind: "user"`) is refused.
     // Company agents (agent and service tokens) are not personal tools.
     if (auth.kind === "user" && (await personalToolsBlocked(auth.organizationId))) {
