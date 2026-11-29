@@ -41,7 +41,11 @@ async function call(token: string, name: string) {
 }
 
 /** An OAuth client the user signed in with, as the Better Auth `mcp` plugin stores it. */
-async function seedSignIn(userId: string, name: string, opts: { orgId?: string; expired?: boolean } = {}): Promise<string> {
+async function seedSignIn(
+  userId: string,
+  name: string,
+  opts: { orgId?: string; expired?: boolean; scopes?: string; accessExpired?: boolean } = {},
+): Promise<string> {
   const clientId = `client-${randomUUID()}`;
   await pool.query(
     `INSERT INTO "oauthApplication" (id, name, "clientId", "redirectUrls", type, "userId")
@@ -49,10 +53,11 @@ async function seedSignIn(userId: string, name: string, opts: { orgId?: string; 
     [randomUUID(), name, clientId, userId],
   );
   const refreshEnds = opts.expired ? "now() - interval '1 day'" : "now() + interval '30 days'";
+  const accessEnds = opts.expired || opts.accessExpired ? "now() - interval '1 hour'" : "now() + interval '1 hour'";
   await pool.query(
     `INSERT INTO "oauthAccessToken" (id, "accessToken", "refreshToken", "accessTokenExpiresAt", "refreshTokenExpiresAt", "clientId", "userId", scopes)
-     VALUES ($1, $2, $3, now() + interval '1 hour', ${refreshEnds}, $4, $5, 'openid')`,
-    [randomUUID(), randomUUID(), randomUUID(), clientId, userId],
+     VALUES ($1, $2, $3, ${accessEnds}, ${refreshEnds}, $4, $5, $6)`,
+    [randomUUID(), randomUUID(), randomUUID(), clientId, userId, opts.scopes ?? "openid offline_access"],
   );
   await pool.query(
     `INSERT INTO "oauthConsent" (id, "clientId", "userId", scopes, "consentGiven") VALUES ($1, $2, $3, 'openid', true)`,
@@ -92,6 +97,8 @@ describe("Your settings › Connections", () => {
     const claude = await seedSignIn(member.userId, "Claude Code", { orgId: org });
     await seedSignIn(member.userId, "Elsewhere", { orgId: other });
     await seedSignIn(member.userId, "Old", { orgId: org, expired: true });
+    // An access token gone stale with a refresh token it may not use is no connection.
+    await seedSignIn(member.userId, "No refresh", { orgId: org, accessExpired: true, scopes: "openid" });
     await seedSignIn(owner.userId, "Owner's Codex", { orgId: org });
     await createMcpToken({ userId: member.userId, organizationId: org }, "Laptop script");
     const agent = await seedAgentParticipant(org, "Docs bot", owner.userId);

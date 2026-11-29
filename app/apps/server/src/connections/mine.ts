@@ -63,8 +63,9 @@ export function mcpServerUrl(): string {
 /**
  * The OAuth clients whose tokens act in `orgId` for `userId`: those bound to
  * it, plus unbound ones while it is the person's only workspace (the same
- * fallback `resolveOAuthMcpAuth` uses). Only clients holding a refresh token
- * that has not expired are connected.
+ * fallback `resolveOAuthMcpAuth` uses). A client is connected while it holds an
+ * access token that has not expired, or a refresh token that has not expired
+ * and can be used (issued with `offline_access`).
  */
 const SIGNIN_SQL = `
   SELECT a."clientId" AS id, a.name,
@@ -75,7 +76,8 @@ const SIGNIN_SQL = `
     JOIN "oauthApplication" a ON a."clientId" = t."clientId"
     LEFT JOIN mcp_oauth_vault b ON b.client_id = t."clientId" AND b.user_id = t."userId"
    WHERE t."userId" = $1
-     AND t."refreshTokenExpiresAt" > now()
+     AND (t."accessTokenExpiresAt" > now()
+          OR (t."refreshTokenExpiresAt" > now() AND ' ' || t.scopes || ' ' LIKE '% offline\_access %'))
      AND (b.organization_id = $2
           OR (b.organization_id IS NULL
               AND (SELECT array_agg(m."organizationId") FROM member m WHERE m."userId" = $1) = ARRAY[$2::text]))
@@ -98,7 +100,7 @@ export async function listMyConnections(userId: string, orgId: string, db: Query
     expiresAt: iso(r.expires_at),
   }));
   const tokens: TokenConnection[] = (await listMcpTokens({ userId, organizationId: orgId }, db))
-    .filter((t) => t.kind === "user" && t.userId === userId)
+    .filter((t) => t.kind === "user" && t.userId === userId && !(t.expiresAt && Date.parse(t.expiresAt) <= Date.now()))
     .map((t) => ({
       kind: "token",
       id: t.id,
@@ -114,8 +116,9 @@ export async function listMyConnections(userId: string, orgId: string, db: Query
 
 /**
  * Sign a client out of `orgId` for `userId`: its access and refresh tokens,
- * its consent and its workspace pick go, in one transaction, so it has to sign
- * in (and consent) again. Only a client that acts in `orgId` (the listing's
+ * its consent and its workspace pick go, in one transaction, so it has to go
+ * through sign-in again (while the person's browser is still signed in to
+ * Noam that can be one click, which is why the page says "sign back in"). Only a client that acts in `orgId` (the listing's
  * rule) is touched: disconnecting in one workspace never signs a client out of
  * another. False when there was nothing to disconnect.
  */
@@ -123,6 +126,9 @@ export async function disconnectSignIn(userId: string, orgId: string, clientId: 
   const client = await db.connect();
   try {
     await client.query("BEGIN");
+    // Hold the client's workspace pick, so a re-consent into another workspace
+    // cannot land between the check and the deletes.
+    await client.query(`SELECT 1 FROM mcp_oauth_vault WHERE client_id = $1 AND user_id = $2 FOR UPDATE`, [clientId, userId]);
     const { rows } = await client.query<{ id: string }>(
       `SELECT id FROM (${SIGNIN_SQL}) s WHERE s.id = $3`,
       [userId, orgId, clientId],

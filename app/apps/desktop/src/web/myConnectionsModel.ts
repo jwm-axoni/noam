@@ -95,7 +95,7 @@ export function toolSetups(mcpUrl: string): ToolSetup[] {
 export function disconnectQuestion(c: MyConnection): string {
   const name = c.name.trim() || (c.kind === "token" ? "this token" : "this tool");
   return c.kind === "signin"
-    ? `Sign ${name} out of this workspace? It will need to sign in again to reach your notes.`
+    ? `Sign ${name} out of this workspace? It stops reaching your notes until you sign it back in.`
     : `Revoke ${name}? Anything using it stops working right away.`;
 }
 
