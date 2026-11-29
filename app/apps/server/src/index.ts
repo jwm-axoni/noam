@@ -16,8 +16,9 @@ import { createPubSub } from "./sync/pubsub.js";
 import { VaultChannel } from "./sync/vault-channel.js";
 import { setMemberJoinedPublisher } from "./sync/member-events.js";
 import { backfillIndex } from "./index/indexer.js";
-import { createDocWriter } from "./mcp/doc-writer.js";
+import { createDocWriter, revisionOf } from "./mcp/doc-writer.js";
 import { createAgentPresence } from "./sync/agent-presence.js";
+import { createVerifiedEditWatcher, type VerifiedEditWatcher } from "./governance/verified-lock.js";
 import { createVersionCapture, type EditActor, type VersionCapture } from "./versions/capture.js";
 import { maybeDailyCheckpoint } from "./versions/checkpoints.js";
 import { createFactoryWorker } from "./factory/worker.js";
@@ -63,6 +64,9 @@ async function main() {
   // sync server, which needs this hook) — hence the late binding. Every edit,
   // however it arrived, ends up in exactly one place.
   let versionCapture: VersionCapture | null = null;
+  // The verified lock's back-to-review (governance/verified-lock.ts): any edit of a
+  // verified page, from a socket or the doc writer, sends it back to review.
+  let verifiedEdits: VerifiedEditWatcher | null = null;
   // Agent writes announce the agent's presence (registry-stamped), since an
   // agent holds no vault-channel socket of its own (migration 041).
   const agentPresence = createAgentPresence({
@@ -70,6 +74,7 @@ async function main() {
   });
   const noteEdited = (vaultId: string, docId: string, actor: EditActor) => {
     versionCapture?.touch(vaultId, docId, actor);
+    verifiedEdits?.touch(vaultId, docId, actor);
     void agentPresence
       .touch(vaultId, docId, actor.participantId)
       .catch(broadcastFailed("agent-presence"));
@@ -98,6 +103,8 @@ async function main() {
     (vaultId, docId, update) => vaultChannel.publishDocUpdate(vaultId, docId, update),
     noteEdited,
   );
+
+  verifiedEdits = createVerifiedEditWatcher({ peekContent: docWriter.peekContent, revisionOf });
 
   versionCapture = createVersionCapture({
     docWriter,
@@ -214,6 +221,7 @@ async function main() {
   const shutdown = async () => {
     console.log("Shutting down…");
     versionCapture?.stop();
+    verifiedEdits?.stop();
     await factoryWorker?.stop();
     freshnessSweeper?.stop();
     triggerScheduler?.stop();
