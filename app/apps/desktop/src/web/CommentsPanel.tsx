@@ -15,6 +15,7 @@ import {
   mentionMatches,
   mentionQuery,
   mentionsInBody,
+  quoteDisplayText,
   relativeTime,
   replySummary,
   selectionProblem,
@@ -366,7 +367,7 @@ function Quote({ thread, placement }: { thread: CommentThread; placement: Placem
   return (
     <>
       <div className={`web-cmt-quote${thread.resolved ? " is-resolved" : ""}${orphaned ? " is-orphaned" : ""}`}>
-        {thread.anchor.quote}
+        {quoteDisplayText(thread.anchor.quote)}
       </div>
       {orphaned && !thread.resolved && (
         <p className="web-cmt-orphan">The text this was on has changed or been removed.</p>
@@ -475,7 +476,7 @@ export function CommentsPanel({
 
       {draft && data.canComment && (
         <section className="web-cmt-card is-active is-draft" aria-label="New comment">
-          <div className="web-cmt-quote is-draft">{draft.quote ?? "On the whole page"}</div>
+          <div className="web-cmt-quote is-draft">{draft.quote ? quoteDisplayText(draft.quote) : "On the whole page"}</div>
           <div className="web-cmt">
             <AuthorAvatar author={{ kind: "human", name: self.name, color: self.color }} />
             <div className="web-cmt-main">

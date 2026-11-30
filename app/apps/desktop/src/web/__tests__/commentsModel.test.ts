@@ -21,6 +21,7 @@ import {
   threadMeta,
   visibleThreads,
   type Placement,
+  quoteDisplayText,
 } from "../commentsModel";
 
 const author = (name: string, kind: "human" | "agent" = "human") => ({
@@ -226,4 +227,62 @@ describe("bodies and mentions", () => {
     expect(authorTag({ author: { kind: "human" }, via: "mcp" })).toBe("via MCP");
     expect(authorTag({ author: { kind: "human" }, via: "web" })).toBeNull();
   });
+});
+
+describe("quoteDisplayText", () => {
+  it.each([
+    ["## Rollout plan", "Rollout plan"],
+    ["**Owner:** Dana", "Owner: Dana"],
+    ["Ship it *today*, not _tomorrow_", "Ship it today, not tomorrow"],
+    ["See [the runbook](https://example.com/rb) first", "See the runbook first"],
+    ["Ask [[Paul Johnson|Paul]] or [[Kerry]]", "Ask Paul or Kerry"],
+    ["Run `pnpm test` now", "Run pnpm test now"],
+    ["> [!note] Read this\n> twice", "Read this twice"],
+    ["- [ ] Draft the memo\n- [x] Book the room", "Draft the memo Book the room"],
+    ["1. First\n2. Second", "First Second"],
+    ["~~old~~ ==new==", "old new"],
+    ["| Name | Role |\n| --- | --- |\n| Dana | Lead |", "Name · Role Dana · Lead"],
+    ["text\n\n---\n\nmore", "text more"],
+    ["Hi <b>there</b> %%hidden%%", "Hi there"],
+    ["**half a bold", "half a bold"],
+  ])("%j reads as %j", (raw, shown) => {
+    expect(quoteDisplayText(raw)).toBe(shown);
+  });
+
+  it("keeps escaped characters and plain symbols as written", () => {
+    expect(quoteDisplayText("2 \\* 3 = 6 and a < b > c")).toBe("2 * 3 = 6 and a < b > c");
+    expect(quoteDisplayText("snake_case_name stays")).toBe("snake_case_name stays");
+  });
+
+  it("falls back to the raw quote when only markers were selected", () => {
+    expect(quoteDisplayText("**")).toBe("**");
+    expect(quoteDisplayText("## ")).toBe("## ");
+  });
+});
+
+describe("quoteDisplayText keeps technical text", () => {
+  it.each([
+    ["`Array<string>` here", "Array<string> here"],
+    ["Array<string> type", "Array<string> type"],
+    ["a<b && c>d", "a<b && c>d"],
+    ["`**x**` stays", "**x** stays"],
+    ["use `==` here", "use == here"],
+    ["a == b", "a == b"],
+    ["[link](https://x.com/a_(b)) after", "link after"],
+    ["`a`b`c`", "abc"],
+    ["file__init__.py stays", "file__init__.py stays"],
+    ["__Bold__ word", "Bold word"],
+    ["Run `\\*` here", "Run \\* here"],
+    ["share `\\\\srv\\a` and \\*", "share \\\\srv\\a and *"],
+  ])("%j reads as %j", (raw, shown) => {
+    expect(quoteDisplayText(raw)).toBe(shown);
+  });
+});
+
+it("quoteDisplayText stays fast on a hostile 1000-character quote", () => {
+  for (const s of ["<b" + " ".repeat(998), "<b" + " a".repeat(499), "**".repeat(500), "[".repeat(500) + "(".repeat(500), "`".repeat(1000), "<span" + " x=1".repeat(248) + " &", "_a ".repeat(333)]) {
+    const t = performance.now();
+    quoteDisplayText(s);
+    expect(performance.now() - t).toBeLessThan(100);
+  }
 });
