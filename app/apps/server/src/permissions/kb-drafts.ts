@@ -17,6 +17,7 @@ type Queryable = Pick<pg.Pool, "query">;
  * Never capped: workspace owners and admins (they manage the knowledge base and
  * can always change the setting back), and the knowledge base's reviewers
  * (who publish pages and so must be able to fix them). Reviewers are the
+ * resource's section's own list when it has one (migration 061), else the
  * stored list, people directly or through a live group; with no stored list
  * the team's leads (its department stewards).
  *
@@ -38,13 +39,25 @@ export async function kbDraftWriteAllowed(
   if (folderIds.length === 0) return true;
   if (role === "owner" || role === "admin") return true;
   const { rows } = await db.query<{ writers: string; group_id: string | null; reviewer: boolean; on_team: boolean }>(
-    `WITH kb AS (
-       SELECT kb.folder_id, kb.group_id, s.draft_writers, s.reviewers
+    `WITH kb0 AS (
+       SELECT kb.folder_id, kb.group_id, s.draft_writers, s.reviewers,
+              array_position($1::text[], kb.folder_id) AS pos
          FROM knowledge_bases kb
          LEFT JOIN knowledge_base_settings s ON s.folder_id = kb.folder_id
         WHERE kb.folder_id = ANY($1::text[]) AND kb.org_id = $2
         ORDER BY array_position($1::text[], kb.folder_id)
         LIMIT 1
+     ),
+     -- The resource's section (migration 061): the folder right under the
+     -- knowledge base on the chain, or the knowledge base itself ("General").
+     -- Its own reviewers replace the knowledge base's.
+     kb AS (
+       SELECT kb0.folder_id, kb0.group_id, kb0.draft_writers,
+              COALESCE(NULLIF(sr.reviewers, '[]'::jsonb), kb0.reviewers) AS reviewers
+         FROM kb0
+         LEFT JOIN knowledge_base_section_reviewers sr
+                ON sr.kb_folder_id = kb0.folder_id
+               AND sr.section_folder_id = CASE WHEN kb0.pos = 1 THEN kb0.folder_id ELSE ($1::text[])[kb0.pos - 1] END
      )
      SELECT COALESCE(kb.draft_writers, 'team') AS writers,
             kb.group_id,

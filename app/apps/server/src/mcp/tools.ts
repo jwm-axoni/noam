@@ -134,7 +134,7 @@ function optStrOrNull(args: Args, key: string): string | null | undefined {
 
 const S = (description: string) => ({ type: "string", description });
 
-const KB_SETTING_KEYS = new Set(["reviewers", "draftWriters", "recheckDays", "overdueMode", "reviewersRequired", "typeRules"]);
+const KB_SETTING_KEYS = new Set(["reviewers", "draftWriters", "recheckDays", "overdueMode", "reviewersRequired", "typeRules", "sectionReviewers", "alsoNotify"]);
 
 /** update_knowledge_base_settings' `changes`: an object of known keys only. */
 function reqChanges(args: Args): Record<string, unknown> {
@@ -1433,7 +1433,7 @@ const BASE_TOOLS: McpTool[] = [
   {
     name: "get_knowledge_base_settings",
     description:
-      "Read a knowledge base's settings: its reviewers (null = the default, the team's leads, else workspace owners and admins), who can read published pages, who can write drafts (team | reviewers | company), how often pages are re-checked (recheckDays), reviewers needed to publish, what happens to an overdue page (label | hide from search, Ask and agents), rules per page type, and how many pages have a rule of their own. folderId is the knowledge base's folder. Only for a workspace owner or admin or the team's leads. includeDirectory adds the workspace's people and groups (ids to name reviewers with).",
+      "Read a knowledge base's settings: its reviewers (null = the default, the team's leads, else workspace owners and admins), who can read published pages, who can write drafts (team | reviewers | company), how often pages are re-checked (recheckDays), reviewers needed to publish, what happens to an overdue page (label | hide from search, Ask and agents), rules per page type, and how many pages have a rule of their own, the reviewers per section (sectionReviewers, with the sections listed), and who else is told when pages need a check (alsoNotify). folderId is the knowledge base's folder. Only for a workspace owner or admin or the space's admins. includeDirectory adds the workspace's people and groups (ids to name reviewers with).",
     inputSchema: {
       type: "object",
       properties: {
@@ -1449,7 +1449,7 @@ const BASE_TOOLS: McpTool[] = [
   {
     name: "update_knowledge_base_settings",
     description:
-      "Change a knowledge base's settings, the same as its Space settings page. Pass only the fields to change in `changes`; the rest are kept. reviewers: an array of {kind: user | group, id} (null = back to the default); draftWriters: team | reviewers | company; recheckDays: 1 to 3650; overdueMode: label | hide; reviewersRequired: 1 or 2; typeRules: the FULL list of [{type, recheckDays (null = never), reviewersRequired (null = as the knowledge base)}]. Pages are re-checked against the new rules right away. Only for a workspace owner or admin or the team's leads.",
+      "Change a knowledge base's settings, the same as its Space settings page. Pass only the fields to change in `changes`; the rest are kept. reviewers: an array of {kind: user | group, id} (null = back to the default); draftWriters: team | reviewers | company; recheckDays: 1 to 3650; overdueMode: label | hide; reviewersRequired: 1 or 2; typeRules: the FULL list of [{type, recheckDays (null = never), reviewersRequired (null = as the knowledge base)}]; sectionReviewers: the FULL list of [{folderId, reviewers}] for sections whose pages go to their own reviewers (folderId = a folder right under the knowledge base, or the knowledge base's own folder for General; get_knowledge_base_settings lists them under sections); alsoNotify: people and groups who see pages needing a check in their Inbox but cannot publish. Pages are re-checked against the new rules right away. Only for a workspace owner or admin or the space's admins.",
     inputSchema: {
       type: "object",
       properties: {
@@ -1484,6 +1484,19 @@ const BASE_TOOLS: McpTool[] = [
                 additionalProperties: false,
               },
             },
+            sectionReviewers: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  folderId: { type: "string" },
+                  reviewers: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["user", "group"] }, id: { type: "string" } }, required: ["kind", "id"], additionalProperties: false } },
+                },
+                required: ["folderId", "reviewers"],
+                additionalProperties: false,
+              },
+            },
+            alsoNotify: { type: "array", items: { type: "object", properties: { kind: { type: "string", enum: ["user", "group"] }, id: { type: "string" } }, required: ["kind", "id"], additionalProperties: false } },
           },
           additionalProperties: false,
         },

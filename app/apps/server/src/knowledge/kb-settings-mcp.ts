@@ -85,7 +85,7 @@ export async function updateKnowledgeBaseSettingsTool(
   const { updatedBy: _by, updatedAt: _at, ...stored } = before;
   let next;
   try {
-    next = await checkKbRefs(kb.orgId, parseKbSettings({ ...stored, ...changes }), before.reviewers);
+    next = await checkKbRefs(kb, parseKbSettings({ ...stored, ...changes }), before);
   } catch (err) {
     if (err instanceof PolicyValidationError) {
       throw new McpToolError(err.message, { code: "invalid", data: { code: err.code } });

@@ -8,6 +8,7 @@ import {
   parseKbSettings,
   readKbSettings,
   readKnowledgeBase,
+  type KbSettings,
   type KnowledgeBaseRow,
 } from "../../knowledge/base-settings.js";
 import { getSession } from "../session.js";
@@ -27,6 +28,22 @@ import { getSession } from "../session.js";
  */
 
 export type KnowledgeBaseSettingsDeps = KbSettingsEffects;
+
+/**
+ * The PUT replaces the settings in full, except the two lists added later
+ * (migration 061): a body that does not name `sectionReviewers` or
+ * `alsoNotify` keeps the stored ones, so an older client's save (a Mac app
+ * bundle that predates them) never wipes them.
+ */
+function keepUnsent(body: unknown, before: KbSettings): unknown {
+  if (typeof body !== "object" || body === null || Array.isArray(body)) return body;
+  const b = body as Record<string, unknown>;
+  return {
+    ...b,
+    sectionReviewers: b.sectionReviewers === undefined ? before.sectionReviewers : b.sectionReviewers,
+    alsoNotify: b.alsoNotify === undefined ? before.alsoNotify : b.alsoNotify,
+  };
+}
 
 export function createKnowledgeBaseSettingsRoutes(deps: KnowledgeBaseSettingsDeps): Hono {
   const routes = new Hono();
@@ -69,7 +86,7 @@ export function createKnowledgeBaseSettingsRoutes(deps: KnowledgeBaseSettingsDep
     const before = await readKbSettings(g.kb.folderId);
     let next;
     try {
-      next = await checkKbRefs(g.kb.orgId, parseKbSettings(body), before.reviewers);
+      next = await checkKbRefs(g.kb, parseKbSettings(keepUnsent(body, before)), before);
     } catch (err) {
       if (err instanceof PolicyValidationError) return c.json({ error: err.message, code: err.code }, 400);
       throw err;
