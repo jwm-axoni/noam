@@ -62,39 +62,57 @@ const SavedRevision = createContext(0);
  *  stops saying "Saved" beside a number that was never stored. */
 const RefusedEdit = createContext<() => void>(() => {});
 
-/** The inline "Remove / Keep" confirm every other settings removal uses
- *  (`web-admin-confirm-inline`); `label` names the rule for screen readers. */
-function RemoveRule({
+/** The × on a rule's row. It only asks: the row then turns into the question (`ConfirmRuleRow`). */
+function RemoveRule({ label, busy, onAsk }: { label: string; busy: boolean; onAsk: () => void }) {
+  return (
+    <button type="button" className="web-icon-btn" aria-label={`Remove the rule for ${label}`} disabled={busy} onClick={onAsk}>
+      {ICON.close}
+    </button>
+  );
+}
+
+/** Picked option B (`docs/design/remove-confirm/`): the rule's row becomes the question, with
+ *  Remove / Keep. Focus lands on Keep, the safe choice, and Escape keeps the rule. */
+function ConfirmRuleRow({
   label,
-  open,
+  consequence,
+  cols,
   busy,
-  onAsk,
   onKeep,
   onRemove,
 }: {
   label: string;
-  open: boolean;
+  consequence: string;
+  cols: number;
   busy: boolean;
-  onAsk: () => void;
   onKeep: () => void;
   onRemove: () => void;
 }) {
-  if (!open) {
-    return (
-      <button type="button" className="web-icon-btn" aria-label={`Remove the rule for ${label}`} disabled={busy} onClick={onAsk}>
-        {ICON.close}
-      </button>
-    );
-  }
   return (
-    <span className="web-admin-confirm-inline">
-      <button type="button" className="web-btn is-sm web-admin-danger" aria-label={`Yes, remove the rule for ${label}`} disabled={busy} onClick={onRemove}>
-        Remove
-      </button>
-      <button type="button" className="web-btn is-sm" onClick={onKeep}>
-        Keep
-      </button>
-    </span>
+    <tr className="web-gov-confirm-row">
+      <td colSpan={cols}>
+        <div
+          className="web-gov-confirm"
+          role="group"
+          aria-label={`Remove the rule for ${label}?`}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") onKeep();
+          }}
+        >
+          <span>
+            <strong>Remove the rule for {label}?</strong> <span className="web-features-muted">{consequence}</span>
+          </span>
+          <span className="web-gov-confirm-actions">
+            <button type="button" className="web-btn is-sm web-admin-danger" aria-label={`Yes, remove the rule for ${label}`} disabled={busy} onClick={onRemove}>
+              Remove
+            </button>
+            <button type="button" className="web-btn is-sm" autoFocus onClick={onKeep}>
+              Keep
+            </button>
+          </span>
+        </div>
+      </td>
+    </tr>
   );
 }
 
@@ -240,12 +258,12 @@ export function GovernancePage({
       const stored = await api.putGovernance(orgId, next);
       setLoad({ ...ready, stored });
       setStatus({ kind: "saved", text: sweepLine(stored.sweep) });
-      setConfirmRemove(null);
       reloadFeed();
     } catch (e) {
       setStatus({ kind: "error", text: governanceErrorText(e) });
     } finally {
       inFlight.current = false;
+      setConfirmRemove(null);
       setRevision((r) => r + 1);
     }
   };
@@ -329,7 +347,18 @@ export function GovernancePage({
                   </tr>
                 </thead>
                 <tbody>
-                  {tRows.map((r) => (
+                  {tRows.map((r) =>
+                    confirmRemove === `type:${r.type}` ? (
+                      <ConfirmRuleRow
+                        key={r.type}
+                        label={r.label}
+                        consequence="Its pages follow their folder's rule again."
+                        cols={5}
+                        busy={busy}
+                        onKeep={() => setConfirmRemove(null)}
+                        onRemove={() => void save(removeTypeRule(policy, r.type))}
+                      />
+                    ) : (
                     <tr key={r.type}>
                       <th scope="row">{r.label}</th>
                       <td>
@@ -379,17 +408,11 @@ export function GovernancePage({
                         )}
                       </td>
                       <td>
-                        <RemoveRule
-                          label={r.label}
-                          open={confirmRemove === `type:${r.type}`}
-                          busy={busy}
-                          onAsk={() => setConfirmRemove(`type:${r.type}`)}
-                          onKeep={() => setConfirmRemove(null)}
-                          onRemove={() => void save(removeTypeRule(policy, r.type))}
-                        />
+                        <RemoveRule label={r.label} busy={busy} onAsk={() => setConfirmRemove(`type:${r.type}`)} />
                       </td>
                     </tr>
-                  ))}
+                    ),
+                  )}
                 </tbody>
               </table>
             )}
@@ -501,7 +524,18 @@ export function GovernancePage({
                   </td>
                   <td />
                 </tr>
-                {rows.map((r) => (
+                {rows.map((r) =>
+                  confirmRemove === `folder:${r.folderId}` ? (
+                    <ConfirmRuleRow
+                      key={r.folderId}
+                      label={r.label}
+                      consequence="Its notes follow the next rule up again."
+                      cols={4}
+                      busy={busy}
+                      onKeep={() => setConfirmRemove(null)}
+                      onRemove={() => void save(removeFolderRule(policy, r.folderId))}
+                    />
+                  ) : (
                   <tr key={r.folderId}>
                     <th scope="row">
                       {r.label}
@@ -545,17 +579,11 @@ export function GovernancePage({
                       )}
                     </td>
                     <td>
-                      <RemoveRule
-                        label={r.label}
-                        open={confirmRemove === `folder:${r.folderId}`}
-                        busy={busy}
-                        onAsk={() => setConfirmRemove(`folder:${r.folderId}`)}
-                        onKeep={() => setConfirmRemove(null)}
-                        onRemove={() => void save(removeFolderRule(policy, r.folderId))}
-                      />
+                      <RemoveRule label={r.label} busy={busy} onAsk={() => setConfirmRemove(`folder:${r.folderId}`)} />
                     </td>
                   </tr>
-                ))}
+                  ),
+                )}
               </tbody>
             </table>
             {adding ? (

@@ -16216,3 +16216,19 @@ form.web-kbhome-card.is-add {
   outline: none;
   cursor: text;
 }
+
+/* Governance: a rule's row turned into "Remove the rule for X?" (picked option B, docs/design/remove-confirm/). */
+.web-gov-confirm-row > td {
+  background: var(--bg-subtle);
+}
+.web-gov-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.web-gov-confirm-actions {
+  display: inline-flex;
+  gap: 8px;
+}

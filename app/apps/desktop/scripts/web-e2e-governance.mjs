@@ -288,8 +288,16 @@ try {
   await page.getByRole("button", { name: "Yes, remove the rule for IT" }).waitFor({ timeout: 10000 });
   await page.screenshot({ path: join(SHOTS, "governance-remove-confirm.png") });
   check("× asks first and removes nothing yet", (await ruleRows()).some((r) => r.path === "IT"));
-  await page.locator(".web-gov-table .web-admin-confirm-inline").getByRole("button", { name: "Keep" }).click();
-  check("Keep closes the question", (await page.locator(".web-gov-table .web-admin-confirm-inline").count()) === 0);
+  {
+    const q = await page.locator(".web-gov-confirm").innerText();
+    check("the row turns into the question", q.includes("Remove the rule for IT?") && q.includes("next rule up"), q);
+  }
+  check("…with focus on Keep", await page.evaluate(() => document.activeElement?.textContent === "Keep"));
+  await page.keyboard.press("Escape");
+  check("Escape keeps the rule", (await page.locator(".web-gov-confirm").count()) === 0 && (await ruleRows()).some((r) => r.path === "IT"));
+  await page.getByRole("button", { name: "Remove the rule for IT" }).click();
+  await page.locator(".web-gov-confirm").getByRole("button", { name: "Keep" }).click();
+  check("Keep closes the question", (await page.locator(".web-gov-confirm").count()) === 0);
   check("…and keeps the rule", (await ruleRows()).some((r) => r.path === "IT"));
   await page.getByRole("button", { name: "Remove the rule for IT" }).click();
   await page.getByRole("button", { name: "Yes, remove the rule for IT" }).click();
