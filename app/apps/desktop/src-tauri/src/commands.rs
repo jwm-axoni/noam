@@ -1471,6 +1471,22 @@ pub async fn list_children(
     tree::list_children(&vault, &path)
 }
 
+/// What one folder holds that the sidebar does not show (see `tree::hidden_files`).
+#[tauri::command]
+pub async fn list_hidden_files(
+    state: State<'_, AppState>,
+    path: String,
+    expected_epoch: Option<u64>,
+) -> AppResult<tree::HiddenFiles> {
+    let (vault, _) = require_vault_at(&state, expected_epoch)?;
+    let dir = if path.is_empty() {
+        vault.clone()
+    } else {
+        crate::vault::resolve_in_vault(&vault, &path)?
+    };
+    Ok(tree::hidden_files(&dir))
+}
+
 #[tauri::command]
 pub async fn read_note(
     state: State<'_, AppState>,

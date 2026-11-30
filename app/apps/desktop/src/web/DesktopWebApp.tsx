@@ -18,12 +18,22 @@
 // - folders: the sidebar's Folders section (`macFolders`), told where this
 //   workspace's folder is on this Mac (`localMacFolders`, over the same seam).
 //
+// - folders on this Mac (`macFolders.local`, picked options A + C): any folder
+//   opened in Noam with no server (`LocalFolderApp`), while the workspace
+//   screens step aside; the classic store holds that folder with sync off.
+//
 // - updates: the classic app's launch check, poll and required-update wall
 //   (`components/UpdateGate`).
 //
 // These screens are the Mac app's default since 0.1.71 (`desktopShell.ts`).
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Toasts } from "../components/Toasts";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { getRecentVaults, pickFolder, type RecentVault } from "../lib/ipc";
+import { readOrgVaults, useStore } from "../store";
+import { LocalFolderApp } from "./LocalFolderApp";
+import { LOCAL_FOLDER_KEY, planOpenFolder, recentLocalFolders } from "./localFolderModel";
+import type { LocalFolderEntry, MacLocalFolders } from "./macFolders";
 import { authManager } from "../lib/auth/authManager";
 import { normalizeServerUrl } from "../lib/auth/serverChoice";
 import { writeServerChoice } from "../lib/prefs";
@@ -47,6 +57,51 @@ function tauriLocalVault() {
   return localVault;
 }
 
+// The folders this Mac opened before (Rust's recents list), read once and again
+// after each open, shared by every menu that lists them.
+let recentList: RecentVault[] = [];
+const recentListeners = new Set<() => void>();
+function refreshRecents() {
+  getRecentVaults().then(
+    (list) => {
+      recentList = Array.isArray(list) ? list : [];
+      for (const l of [...recentListeners]) l();
+    },
+    () => {},
+  );
+}
+function useRecentLocalFolders(): LocalFolderEntry[] {
+  const list = useSyncExternalStore(
+    (cb) => {
+      recentListeners.add(cb);
+      return () => recentListeners.delete(cb);
+    },
+    () => recentList,
+  );
+  return useMemo(() => recentLocalFolders(list, readOrgVaults()), [list]);
+}
+
+function readSavedFolder(): string | null {
+  try {
+    return localStorage.getItem(LOCAL_FOLDER_KEY) || null;
+  } catch {
+    return null;
+  }
+}
+function saveFolder(path: string | null) {
+  try {
+    if (path) localStorage.setItem(LOCAL_FOLDER_KEY, path);
+    else localStorage.removeItem(LOCAL_FOLDER_KEY);
+  } catch {
+    /* private storage: the folder lasts this visit */
+  }
+}
+
+function errorText(e: unknown): string {
+  const raw = e instanceof Error ? e.message : typeof e === "string" ? e : "";
+  return raw ? `Couldn't open that folder: ${raw}` : "Couldn't open that folder.";
+}
+
 export function DesktopWebApp() {
   const [ready, setReady] = useState(false);
   const [serverUrl, setServerUrl] = useState("");
@@ -62,7 +117,59 @@ export function DesktopWebApp() {
       }),
     [],
   );
-  const macFolders = useMemo(() => localMacFolders(), []);
+  // A folder on this Mac open in place of the workspace screens; `switching`
+  // while the classic store swaps folders (the workspace screens are unmounted
+  // meanwhile, so they attach again from scratch when they come back).
+  const [localFolder, setLocalFolder] = useState<string | null>(() => readSavedFolder());
+  const [switching, setSwitching] = useState<string | null>(() => readSavedFolder());
+  const [folderNotice, setFolderNotice] = useState<string | null>(null);
+  const [userName, setUserName] = useState<string | null>(null);
+
+  const enterFolder = useCallback(
+    async (raw: string | null): Promise<string | null> => {
+      const plan = planOpenFolder(raw, readOrgVaults());
+      if (plan.kind === "cancelled") return null;
+      if (plan.kind === "workspace") return plan.message;
+      setSwitching(plan.path);
+      try {
+        // Stop the workspace folder's sync before the store holds another folder.
+        await local.detach();
+        await useStore.getState().openLocalVault(plan.path);
+      } catch (e) {
+        saveFolder(null);
+        setLocalFolder(null);
+        setSwitching(null);
+        return errorText(e);
+      }
+      saveFolder(plan.path);
+      void authManager
+        .currentSession()
+        .then((s) => setUserName(s?.user.name || s?.user.email || null), () => {});
+      setLocalFolder(plan.path);
+      setFolderNotice(null);
+      setSwitching(null);
+      refreshRecents();
+      return null;
+    },
+    [local],
+  );
+
+  const leaveFolder = useCallback(() => {
+    useStore.getState().closeNote();
+    saveFolder(null);
+    setLocalFolder(null);
+  }, []);
+
+  const localFolders = useMemo<MacLocalFolders>(
+    () => ({
+      useRecents: useRecentLocalFolders,
+      pick: async () => enterFolder(await pickFolder()),
+      open: (path) => enterFolder(path),
+    }),
+    [enterFolder],
+  );
+  const macFolders = useMemo(() => ({ ...localMacFolders(), local: localFolders }), [localFolders]);
+  useEffect(() => refreshRecents(), []);
   const localAsk = useMemo(() => tauriLocalAsk(), []);
 
   // `web.css` keys the macOS title-bar strip off this (a Mac browser tab has
@@ -122,6 +229,29 @@ export function DesktopWebApp() {
     };
   }, []);
 
+  // A folder left open at the last quit opens again (no sign-in needed for it).
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (!ready || reopened.current) return;
+    reopened.current = true;
+    void authManager
+      .currentSession()
+      .then((s) => setUserName(s?.user.name || s?.user.email || null), () => setUserName(null));
+    const saved = readSavedFolder();
+    if (!saved) return;
+    void useStore
+      .getState()
+      .openLocalVault(saved)
+      .then(
+        () => setSwitching(null),
+        () => {
+          saveFolder(null);
+          setLocalFolder(null);
+          setSwitching(null);
+        },
+      );
+  }, [ready]);
+
   // The sign-in card's `onSignedIn` for the render in flight, so "Connect"
   // can finish a sign-in when the chosen server already has a saved token.
   const signedIn = useRef<() => void>(() => {});
@@ -167,6 +297,40 @@ export function DesktopWebApp() {
         {titlebar}
         <UpdateGate />
         <div className="booting">Loading…</div>
+      </>
+    );
+  }
+  if (switching) {
+    return (
+      <>
+        {titlebar}
+        <UpdateGate />
+        <div className="booting">Opening {switching.split(/[\\/]/).filter(Boolean).pop()}…</div>
+      </>
+    );
+  }
+  if (localFolder) {
+    return (
+      <>
+        {titlebar}
+        <UpdateGate />
+        <LocalFolderApp
+          key={localFolder}
+          path={localFolder}
+          local={localFolders}
+          userName={userName}
+          backLabel={serverUrl ? "Back to your workspace" : "Back to sign-in"}
+          onBack={leaveFolder}
+          onMessage={setFolderNotice}
+        />
+        {/* WebApp (and its toast viewport) is unmounted here, and the bridge reports a failed
+            save through lib/toast, so the folder view mounts the viewport itself. */}
+        <Toasts />
+        {folderNotice && (
+          <div className="web-localfolder-toast" role="alert" onClick={() => setFolderNotice(null)}>
+            {folderNotice}
+          </div>
+        )}
       </>
     );
   }

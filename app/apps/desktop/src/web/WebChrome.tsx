@@ -4,9 +4,11 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { FileText, PanelLeftClose, Table2 } from "lucide-react";
 import { Avatar } from "../components/Avatar";
 import { nextRovingIndex } from "./drawer";
@@ -143,6 +145,8 @@ export interface MenuItem {
   disabled?: boolean;
   /** A short secondary line or hint at the end of the row. */
   hint?: string;
+  /** A second line under the name ("Stays on this Mac, nothing is uploaded"). */
+  sub?: string;
   /** An icon ahead of the name, in the check's place (a plain action only). */
   icon?: ReactNode;
   /** Drawn as a space card (picked B1): a monogram, a second line and a count pill. */
@@ -193,7 +197,13 @@ export function MenuButton({
   wrapClassName = "",
   tip,
   disabled = false,
+  fixed = false,
 }: {
+  /**
+   * Place the menu on the window (position: fixed) under, or with `is-up`
+   * above, the button: for a button inside a scrolling box that would cut it off.
+   */
+  fixed?: boolean;
   /** Extra class on the wrapper (where a row sizes its menus). */
   wrapClassName?: string;
   /**
@@ -216,6 +226,7 @@ export function MenuButton({
   onClosed?: () => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [at, setAt] = useState<CSSProperties | undefined>(undefined);
   const menuId = useId();
   const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -230,16 +241,37 @@ export function MenuButton({
     }
     menuRef.current?.querySelector<HTMLElement>('[role^="menuitem"]:not(:disabled)')?.focus();
     const onDown = (e: PointerEvent) => {
-      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+      const t = e.target as Node;
+      if (!wrapRef.current?.contains(t) && !menuRef.current?.contains(t)) setOpen(false);
     };
     document.addEventListener("pointerdown", onDown);
-    return () => document.removeEventListener("pointerdown", onDown);
-  }, [open]);
+    // A menu placed on the window follows its button while the sidebar under it
+    // scrolls or its sections load and move the button.
+    const up = menuClassName.split(" ").includes("is-up");
+    let frame = 0;
+    let last = "";
+    const follow = () => {
+      const r = buttonRef.current?.getBoundingClientRect();
+      const key = r ? `${r.left},${r.top},${r.right},${r.bottom}` : "";
+      if (key !== last) {
+        last = key;
+        setAt(fixedSpot(buttonRef.current, align, up));
+      }
+      frame = requestAnimationFrame(follow);
+    };
+    if (fixed) frame = requestAnimationFrame(follow);
+    return () => {
+      document.removeEventListener("pointerdown", onDown);
+      cancelAnimationFrame(frame);
+    };
+  }, [open, fixed, align, menuClassName]);
 
   const close = (refocus: boolean) => {
     setOpen(false);
     if (refocus) buttonRef.current?.focus();
   };
+  // A `fixed` menu lives on <body>, so no scrolling or clipping box above the button cuts it off.
+  const place = (el: ReactNode) => (fixed ? createPortal(el, document.body) : el);
 
   const onMenuKey = (e: ReactKeyboardEvent<HTMLDivElement>) => {
     if (e.key === "Escape") {
@@ -273,19 +305,24 @@ export function MenuButton({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => {
+          if (!open && fixed) setAt(fixedSpot(buttonRef.current, align, menuClassName.split(" ").includes("is-up")));
+          setOpen((o) => !o);
+        }}
         onKeyDown={(e) => {
           if (e.key === "ArrowDown" && !open) {
             e.preventDefault();
+            if (fixed) setAt(fixedSpot(buttonRef.current, align, menuClassName.split(" ").includes("is-up")));
             setOpen(true);
           }
         }}
       >
         {content}
       </button>
-      {open && (
+      {open && place(
         <div
-          className={`web-menu align-${align}${menuClassName ? ` ${menuClassName}` : ""}`}
+          className={`web-menu align-${align}${fixed ? " is-fixed" : ""}${menuClassName ? ` ${menuClassName}` : ""}`}
+          style={fixed ? at : undefined}
           role="menu"
           id={menuId}
           aria-label={label}
@@ -399,7 +436,14 @@ export function MenuButton({
                 <span className="web-menu-check" aria-hidden="true">
                   {item.icon ?? (item.checked ? ICON.check : null)}
                 </span>
-                <span className="web-menu-label">{item.label}</span>
+                {item.sub ? (
+                  <span className="web-menu-label has-sub">
+                    <span>{item.label}</span>
+                    <span className="web-menu-sub">{item.sub}</span>
+                  </span>
+                ) : (
+                  <span className="web-menu-label">{item.label}</span>
+                )}
                 {item.hint && <span className="web-menu-hint">{item.hint}</span>}
               </button>
             ),
@@ -408,6 +452,17 @@ export function MenuButton({
       )}
     </div>
   );
+}
+
+/** Where a `fixed` menu goes: lined up with the button's start or end edge, below it or above it. */
+function fixedSpot(button: HTMLElement | null, align: "start" | "end", up: boolean): CSSProperties | undefined {
+  if (!button) return undefined;
+  const r = button.getBoundingClientRect();
+  const v = { width: window.innerWidth, height: window.innerHeight };
+  return {
+    ...(up ? { top: "auto", bottom: v.height - r.top + 6 } : { top: r.bottom + 4, bottom: "auto" }),
+    ...(align === "start" ? { left: Math.max(8, r.left), right: "auto" } : { right: Math.max(8, v.width - r.right), left: "auto" }),
+  };
 }
 
 const platform = typeof navigator !== "undefined" ? navigator.platform || navigator.userAgent : "";

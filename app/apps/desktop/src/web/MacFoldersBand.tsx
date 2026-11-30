@@ -8,7 +8,7 @@
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ChevronRight, CloudCheck, CloudOff, Folder, FolderOpen, FolderPlus, FolderSearch, PencilLine, FilePlus, Plus, TriangleAlert } from "lucide-react";
+import { ChevronRight, CloudCheck, CloudOff, Folder, FolderOpen, FolderPlus, FolderSearch, Laptop, PencilLine, FilePlus, Plus, TriangleAlert } from "lucide-react";
 import type { MacFoldersHost } from "./macFolders";
 import { menuStep } from "./listViewModel";
 import {
@@ -29,7 +29,8 @@ import {
 } from "./macFoldersModel";
 import { BACKDROP_GRACE_MS, menuPosition } from "./rowMenuModel";
 import { useDialog } from "./RowMenu";
-import { ICON } from "./WebChrome";
+import { ICON, MenuButton } from "./WebChrome";
+import { runLocalOpen } from "./LocalFolderMenus";
 
 const FOLD_KEY = "noam.mac.folders.fold";
 const openKey = (vaultId: string) => `noam.mac.folders.open.${vaultId}`;
@@ -79,7 +80,7 @@ export function MacFoldersBand({
   onNewPage: (folderPath: string) => void;
   onCreate: (parentPath: string, name: string) => Promise<void>;
   onRename: (f: FolderTarget, name: string) => Promise<void>;
-  /** Finder could not show it (the folder is not on disk yet, say). */
+  /** A message to show: Finder could not show a folder, or a folder on this Mac could not open. */
   onRevealFailed: (message: string) => void;
 }) {
   const location = host.useLocation(orgId);
@@ -154,15 +155,44 @@ export function MacFoldersBand({
           <span className={`web-sec-caret${closed ? "" : " is-open"}`}>{ICON.chevron}</span>
           Folders
         </button>
-        <button
-          type="button"
-          className={`web-sec-add${dialog?.kind === "new" && dialog.parentPath === "" ? " is-on" : ""}`}
-          aria-label="New folder"
-          data-tip="New folder"
-          onClick={() => setDialog({ kind: "new", parentPath: "", inName: null })}
-        >
-          <Plus aria-hidden="true" />
-        </button>
+        {host.local ? (
+          <MenuButton
+            label="Add a folder"
+            tip="Add a folder"
+            className={`web-sec-add${dialog?.kind === "new" && dialog.parentPath === "" ? " is-on" : ""}`}
+            wrapClassName="web-sec-add-wrap"
+            content={<Plus aria-hidden="true" />}
+            menuClassName="web-folders-add-menu"
+            align="start"
+            fixed
+            items={[
+              {
+                key: "new",
+                label: "New folder",
+                sub: "In this workspace, synced",
+                icon: <FolderPlus aria-hidden="true" />,
+                onSelect: () => setDialog({ kind: "new", parentPath: "", inName: null }),
+              },
+              {
+                key: "open",
+                label: "Open a folder on this Mac…",
+                sub: "Stays on this Mac, nothing is uploaded",
+                icon: <FolderOpen aria-hidden="true" />,
+                onSelect: () => runLocalOpen(host.local!.pick(), onRevealFailed),
+              },
+            ]}
+          />
+        ) : (
+          <button
+            type="button"
+            className={`web-sec-add${dialog?.kind === "new" && dialog.parentPath === "" ? " is-on" : ""}`}
+            aria-label="New folder"
+            data-tip="New folder"
+            onClick={() => setDialog({ kind: "new", parentPath: "", inName: null })}
+          >
+            <Plus aria-hidden="true" />
+          </button>
+        )}
       </div>
       {!closed && (
         <div id="web-sec-folders" className="web-sec-body">
@@ -224,6 +254,7 @@ export function MacFoldersBand({
           )}
         </div>
       )}
+      {!closed && host.local && <OnThisMac local={host.local} onMessage={onRevealFailed} />}
       {menu && (
         <FolderMenu
           folder={menu.folder}
@@ -475,5 +506,34 @@ function FolderNameDialog({
       </form>
     </div>,
     document.body,
+  );
+}
+
+/** The band's "On this Mac" list (option A): the folders opened before, to jump back. */
+function OnThisMac({ local, onMessage }: { local: NonNullable<MacFoldersHost["local"]>; onMessage: (m: string) => void }) {
+  const recents = local.useRecents();
+  if (recents.length === 0) return null;
+  return (
+    <div className="web-folders-local">
+      <p className="web-folders-local-head" id="web-folders-local-head">
+        On this Mac
+      </p>
+      <ul aria-labelledby="web-folders-local-head" className="web-folders-tree">
+        {recents.map((r) => (
+          <li key={r.path} className="web-folder-row" style={{ ["--folder-depth" as string]: 0 }}>
+            <button
+              type="button"
+              className="web-folder-open"
+              title={r.where}
+              data-rail-tip={r.name}
+              onClick={() => runLocalOpen(local.open(r.path), onMessage)}
+            >
+              <Laptop aria-hidden="true" className="web-localfolder-icon" />
+              <span className="web-sec-label">{r.name}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
   );
 }

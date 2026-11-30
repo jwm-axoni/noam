@@ -332,8 +332,10 @@ try {
   const made = (await db.query("select rel_path from notes where vault_id = $1 and rel_path like 'HR/Starters 2027/%' and deleted_at is null", [vault.id])).rows;
   check("New page makes a page in that folder", made.length === 1, made.map((r) => r.rel_path).join(","));
 
-  // The head's "+" adds a folder at the top (the owner may).
-  await band.getByRole("button", { name: "New folder" }).click();
+  // The head's "+" adds a folder at the top (the owner may). On the Mac it is a
+  // small menu: New folder, or Open a folder on this Mac (web-e2e-open-folder.mjs).
+  await band.getByRole("button", { name: "Add a folder" }).click();
+  await page.getByRole("menuitem", { name: /^New folder/ }).click();
   await dialog.getByLabel("Folder name").fill("Operations");
   await dialog.getByRole("button", { name: "Make folder" }).click();
   await folderRow("Operations").waitFor({ timeout: 10000 });
