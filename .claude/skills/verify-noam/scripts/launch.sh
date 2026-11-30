@@ -71,14 +71,17 @@ if [ "$seed" != none ]; then
 fi
 
 # 4. The web bundle the server serves. Stale when older than the HEAD commit or than any
-#    file under the desktop's src/ or app/packages/.
+#    input of the web build: everything under app/apps/desktop (its config, public/, src/...)
+#    except the bundle itself, the Rust shell and node_modules, plus app/packages/ and the
+#    workspace's own config files.
 head_time="$(git -C "$repo" log -1 --format=%ct)"
 bundle="$desktop_dir/dist-web/index.html"
 bundle_time=0
 [ -f "$bundle" ] && bundle_time="$(date -r "$bundle" +%s 2>/dev/null || stat -c %Y "$bundle")"
 if [ "${VERIFY_NOAM_BUILD:-0}" = 1 ] || [ "$bundle_time" -lt "$head_time" ] \
-   || [ -n "$(find "$desktop_dir/src" "$desktop_dir/index.html" "$app/packages" -newer "$bundle" \
-          -type f -not -path '*/node_modules/*' -print -quit 2>/dev/null)" ]; then
+   || [ -n "$(find "$desktop_dir" "$app/packages" "$app/package.json" "$app/pnpm-lock.yaml" \
+          \( -path "$desktop_dir/dist-web" -o -path "$desktop_dir/src-tauri" -o -name node_modules \) -prune \
+          -o -type f -newer "$bundle" -print -quit 2>/dev/null)" ]; then
   say "building the web bundle"
   (cd "$app" && pnpm --filter desktop build:web >"$state/build-web.log" 2>&1) \
     || fail "build:web failed, see $state/build-web.log"
@@ -102,13 +105,15 @@ say "starting the server on $origin"
   fi
   echo $! >"$state/server.pid"
 )
+source="$(source_fingerprint "$repo")"
+[ -n "$source" ] || fail "could not fingerprint the checkout (needs git and sha256sum or shasum)"
 {
   echo "origin=$origin"
   echo "port=$port"
   echo "database_url=$database_url"
   echo "repo=$repo"
   echo "head=$(git -C "$repo" rev-parse HEAD)"
-  echo "source=$(source_fingerprint "$repo")"
+  echo "source=$source"
   echo "seed=$seed"
   echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } >"$state/instance.env"
