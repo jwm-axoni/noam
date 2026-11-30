@@ -248,13 +248,14 @@ async function main() {
     await stopRun();
     await stopProblemStore().catch(() => {});
     versionCapture?.stop();
-    verifiedEdits?.stop();
     await factoryWorker?.stop();
     freshnessSweeper?.stop();
     triggerScheduler?.stop();
     sourcesScheduler?.stop();
     syncWss.close();
     vaultWss.close();
+    // Before the sync server goes: a pending back-to-review check reads the live doc.
+    await verifiedEdits?.close();
     await pubsub.close();
     await sync.destroy();
     process.exit(0);
