@@ -60,8 +60,8 @@ export function quoteDisplayText(quote: string): string {
     .filter((l) => l.trim().length > 0)
     .join(" ")
     .replace(/[\u0000\u0001]/g, "")
-    .replace(/\\([\\`*_{}\[\]()#+\-.!|~=<>%])/g, (_, c: string) => park(c))
-    .replace(/(`+)([^`]+?)\1/g, (_, _ticks: string, code: string) => park(code)); // inline code
+    .replace(/(`+)([^`]+?)\1/g, (_, _ticks: string, code: string) => park(code)) // inline code, backslashes literal
+    .replace(/\\([\\`*_{}\[\]()#+\-.!|~=<>%])/g, (_, c: string) => park(c));
   t = t
     .replace(/%%[\s\S]*?%%/g, "") // hidden comments
     .replace(HTML_TAG_RE, "") // inline HTML tags, known names only

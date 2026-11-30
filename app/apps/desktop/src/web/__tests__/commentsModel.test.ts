@@ -272,6 +272,8 @@ describe("quoteDisplayText keeps technical text", () => {
     ["`a`b`c`", "abc"],
     ["file__init__.py stays", "file__init__.py stays"],
     ["__Bold__ word", "Bold word"],
+    ["Run `\\*` here", "Run \\* here"],
+    ["share `\\\\srv\\a` and \\*", "share \\\\srv\\a and *"],
   ])("%j reads as %j", (raw, shown) => {
     expect(quoteDisplayText(raw)).toBe(shown);
   });
