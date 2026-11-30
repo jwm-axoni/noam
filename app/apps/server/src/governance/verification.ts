@@ -322,6 +322,12 @@ export interface Lifecycle {
    * when the page was edited while it was verified (migration 057, `verified-lock.ts`).
    */
   origin: LifecycleOrigin | null;
+  /**
+   * The page's path before the rename that sent it (or kept it) in review
+   * (migration 059, `rename-review.ts`); null when the review is for a text
+   * edit only, or someone asked for it.
+   */
+  renamedFrom: string | null;
 }
 
 export type LifecycleOrigin = "edited_after_verified";
@@ -334,7 +340,8 @@ export async function readLifecycle(docId: string, db: Queryable = defaultPool):
     set_by: string | null;
     set_at: Date;
     origin: LifecycleOrigin | null;
-  }>("SELECT state, revision, message, set_by, set_at, origin FROM note_lifecycle WHERE doc_id = $1", [docId]);
+    renamed_from: string | null;
+  }>("SELECT state, revision, message, set_by, set_at, origin, renamed_from FROM note_lifecycle WHERE doc_id = $1", [docId]);
   const r = rows[0];
   if (!r) return null;
   return {
@@ -344,6 +351,7 @@ export async function readLifecycle(docId: string, db: Queryable = defaultPool):
     setBy: r.set_by,
     setAt: new Date(r.set_at).toISOString(),
     origin: r.origin ?? null,
+    renamedFrom: r.renamed_from ?? null,
   };
 }
 
@@ -380,7 +388,8 @@ export async function setLifecycle(
        message = CASE WHEN ${KEEP_EDITED} THEN COALESCE(EXCLUDED.message, note_lifecycle.message) ELSE EXCLUDED.message END,
        set_by = CASE WHEN ${KEEP_EDITED} THEN note_lifecycle.set_by ELSE EXCLUDED.set_by END,
        set_at = now(),
-       origin = CASE WHEN ${KEEP_EDITED} THEN note_lifecycle.origin ELSE EXCLUDED.origin END`,
+       origin = CASE WHEN ${KEEP_EDITED} THEN note_lifecycle.origin ELSE EXCLUDED.origin END,
+       renamed_from = CASE WHEN ${KEEP_EDITED} THEN note_lifecycle.renamed_from ELSE NULL END`,
     [docId, orgId, state, fields.revision ?? null, fields.message ?? null, fields.userId, state === "in_review" ? (fields.origin ?? null) : null],
   );
 }

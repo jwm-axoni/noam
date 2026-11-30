@@ -1,3 +1,4 @@
+import { renamesNeedReviewFor } from "../../governance/rename-review.js";
 import { Hono, type Context } from "hono";
 import { auditByUser } from "../../system/audit.js";
 import { inPersonalSpace, resourceLabel } from "../../system/describe.js";
@@ -179,6 +180,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       requested_by: string | null;
       requested_at: Date | null;
       request_message: string | null;
+      renamed_from: string | null;
       counts: Record<string, number>;
     }>(
       `WITH m AS (
@@ -189,7 +191,8 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
               ($4 OR (${NAMED_VERIFIER_SQL}
                       AND NOT (lc.origin IS NOT DISTINCT FROM 'edited_after_verified' AND lc.set_by IS NOT DISTINCT FROM $3))) AS can_approve,
               -- Who asked for this version to be approved, while the request stands.
-              ru.name AS requested_by, lc.set_at AS requested_at, lc.message AS request_message
+              ru.name AS requested_by, lc.set_at AS requested_at, lc.message AS request_message,
+              lc.renamed_from
          FROM note_freshness f
          JOIN notes n ON n.id = f.doc_id AND n.deleted_at IS NULL
          JOIN governance_policies p ON p.org_id = f.org_id
@@ -272,7 +275,9 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         canApprove: r.can_approve,
         // A page that has gone stale keeps that state while a request stands (stale outranks it), so
         // the request is told by itself: it is what "waiting on your approval" means.
-        request: r.requested_at ? { by: r.requested_by, at: iso(r.requested_at), message: r.request_message } : null,
+        request: r.requested_at
+          ? { by: r.requested_by, at: iso(r.requested_at), message: r.request_message, renamedFrom: r.renamed_from }
+          : null,
       })),
       counts,
       truncated: rows.length > FEED_LIMIT,
@@ -432,6 +437,10 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       // read-only and an edit sends them back to `reviewer`.
       locked: lock?.locked ?? false,
       reviewer: lock?.reviewer ?? null,
+      // Renaming it now would send it to `reviewer` (governance/rename-review.ts): the web's rename window says so first.
+      renameNeedsReview: lock?.locked
+        ? await renamesNeedReviewFor({ docId: g.docId, vaultId: lock.vaultId, orgId: lock.orgId })
+        : false,
       owner: lock?.owner ?? null,
       verifiedBy: lock?.verified ? await lastVerifiedBy(g.docId) : null,
       canEdit: g.perm === "edit",

@@ -26,7 +26,13 @@ export interface NeedsReviewItem {
   /** Optional, newer servers: whether this person may approve the page (an owner, an admin or a named verifier). */
   canApprove?: boolean;
   /** Optional, newer servers: who asked for this version to be approved, while the request stands. */
-  request?: { by: string | null; at: string; message: string | null } | null;
+  request?: {
+    by: string | null;
+    at: string;
+    message: string | null;
+    /** The page's path before a rename sent it back to review (newer servers). */
+    renamedFrom?: string | null;
+  } | null;
 }
 
 export interface NeedsReviewCounts {

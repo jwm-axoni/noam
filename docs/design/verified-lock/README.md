@@ -51,6 +51,6 @@ Saved by `app/apps/desktop/scripts/web-e2e-verified-lock.mjs` from the real buil
   still accepted and sends the page back to review. Agents and HTTP writes are hard-locked (`verified_locked`
   unless `editVerified: true`).
 - The page is editable for a moment while the verification GET is loading.
-- Agents can still move or delete a verified page: MCP `delete_note` and `move_note` are not gated by the lock,
-  which covers content writes.
+- Agents can still delete a verified page or move it to another folder: MCP `delete_note` and a `move_note` that keeps the name are not gated by the lock,
+  which covers content writes. A `move_note` that renames is gated (see `docs/design/rename-review/`).
 - When the owner has no name, the byline shows their email.

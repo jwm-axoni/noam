@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
-import type { NeedsReviewItem, ToSortItem, ToSortList } from "../lib/reviewTypes";
+import type {
+  NeedsReviewItem,
+  ToSortItem,
+  ToSortList,
+} from "../lib/reviewTypes";
 import { toast } from "../lib/toast";
 import type { ReviewFeedState } from "./ReviewPage";
 import { ICON, MenuButton, type MenuEntry } from "./WebChrome";
@@ -28,13 +32,17 @@ import {
   withType,
 } from "./inboxModel";
 import { reviewErrorText, SNOOZE_DAYS } from "./reviewModel";
+import { inboxRenamed } from "./renameReviewModel";
 
 // The Inbox (picked option A): one list in the middle column with three chips.
 // "To sort" is this person's new pages with no type, each with a suggested
 // type and one click to file it. "To approve" is what waits on their approval
 // or their check. The page itself opens beside the list.
 
-function withoutHidden(list: ToSortList, hidden: Map<string, number>): ToSortList {
+function withoutHidden(
+  list: ToSortList,
+  hidden: Map<string, number>,
+): ToSortList {
   const now = Date.now();
   let out = list;
   for (const [id, until] of hidden) {
@@ -44,7 +52,10 @@ function withoutHidden(list: ToSortList, hidden: Map<string, number>): ToSortLis
   return out;
 }
 
-export type ToSortState = { status: "loading" } | { status: "error"; message: string } | ({ status: "ready" } & ToSortList);
+export type ToSortState =
+  | { status: "loading" }
+  | { status: "error"; message: string }
+  | ({ status: "ready" } & ToSortList);
 
 /**
  * The "To sort" list of one workspace, in the open space's scope. Shared by
@@ -57,9 +68,13 @@ export function useToSort(
   scope: { teamGroupId?: string; folderId?: string; subteams?: 1 } | null,
   refreshKey: string,
 ) {
-  const scopeKey = scope ? `${scope.teamGroupId ?? ""}|${scope.folderId ?? ""}|${scope.subteams ?? ""}` : "";
+  const scopeKey = scope
+    ? `${scope.teamGroupId ?? ""}|${scope.folderId ?? ""}|${scope.subteams ?? ""}`
+    : "";
   const key = vaultId ? `${vaultId}#${scopeKey}` : null;
-  const [state, setState] = useState<{ key: string; list: ToSortState } | null>(null);
+  const [state, setState] = useState<{ key: string; list: ToSortState } | null>(
+    null,
+  );
   const seq = useRef(0);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
@@ -77,7 +92,11 @@ export function useToSort(
     const live = () => mine === seq.current && keyRef.current === k;
     api.toSort(vaultId, scopeRef.current ?? {}).then(
       (list) => {
-        if (live()) setState({ key: k, list: { status: "ready", ...withoutHidden(list, hidden.current) } });
+        if (live())
+          setState({
+            key: k,
+            list: { status: "ready", ...withoutHidden(list, hidden.current) },
+          });
       },
       (e) => {
         if (!live()) return;
@@ -85,7 +104,13 @@ export function useToSort(
         setState((prev) =>
           prev && prev.key === k && prev.list.status === "ready"
             ? prev
-            : { key: k, list: { status: "error", message: e instanceof Error ? e.message : String(e) } },
+            : {
+                key: k,
+                list: {
+                  status: "error",
+                  message: e instanceof Error ? e.message : String(e),
+                },
+              },
         );
       },
     );
@@ -93,7 +118,8 @@ export function useToSort(
   useEffect(() => {
     load();
   }, [load, key, refreshKey]);
-  const list: ToSortState = state && state.key === key ? state.list : { status: "loading" };
+  const list: ToSortState =
+    state && state.key === key ? state.list : { status: "loading" };
   /**
    * Apply a local change (a page filed or left) and drop any read already out, which predates it.
    * Bound to the list it was made for: an action that finishes after a switch to another workspace
@@ -104,7 +130,8 @@ export function useToSort(
       if (key === null || keyRef.current !== key) return;
       seq.current += 1;
       setState((prev) => {
-        if (!prev || prev.key !== key || prev.list.status !== "ready") return prev;
+        if (!prev || prev.key !== key || prev.list.status !== "ready")
+          return prev;
         const { status: _status, ...rest } = prev.list;
         return { key: prev.key, list: { status: "ready", ...fn(rest) } };
       });
@@ -173,12 +200,20 @@ export function InboxColumn({
   const reviewItems = feed.status === "ready" ? feed.items : EMPTY_REVIEW;
   const counts = inboxCounts(
     sort.status === "ready" ? sort : null,
-    feed.status === "ready" ? { items: feed.items, total: feed.counts.total } : null,
+    feed.status === "ready"
+      ? { items: feed.items, total: feed.counts.total }
+      : null,
   );
-  const rows = useMemo(() => inboxRows(sortItems, reviewItems, tab), [sortItems, reviewItems, tab]);
+  const rows = useMemo(
+    () => inboxRows(sortItems, reviewItems, tab),
+    [sortItems, reviewItems, tab],
+  );
   const types = sort.status === "ready" ? sort.types : [];
   const loading = sort.status === "loading" || feed.status === "loading";
-  const loadError = loadErrorText(tab, { sort: sort.status === "error", approve: feed.status === "error" });
+  const loadError = loadErrorText(tab, {
+    sort: sort.status === "error",
+    approve: feed.status === "error",
+  });
 
   const run = async (docId: string, work: () => Promise<void>) => {
     if (inFlight.current) return;
@@ -201,7 +236,10 @@ export function InboxColumn({
         return;
       }
       hideSorted(item.docId, (l) => withType(l, type));
-      toast(`Filed “${rowTitle({ kind: "sort", key: "", item })}” under ${typeShown(type)}.`, "success");
+      toast(
+        `Filed “${rowTitle({ kind: "sort", key: "", item })}” under ${typeShown(type)}.`,
+        "success",
+      );
       onFiled(item.docId);
     });
 
@@ -214,7 +252,10 @@ export function InboxColumn({
         return;
       }
       hideSorted(item.docId);
-      toast(`Left “${rowTitle({ kind: "sort", key: "", item })}” without a type.`, "success");
+      toast(
+        `Left “${rowTitle({ kind: "sort", key: "", item })}” without a type.`,
+        "success",
+      );
       reloadSort();
     });
 
@@ -222,7 +263,11 @@ export function InboxColumn({
     run(item.docId, async () => {
       try {
         const status = await api.getNoteApproval(item.docId);
-        if (!status.liveRevision) throw Object.assign(new Error("not on server"), { status: 409, body: { code: "content_not_on_server" } });
+        if (!status.liveRevision)
+          throw Object.assign(new Error("not on server"), {
+            status: 409,
+            body: { code: "content_not_on_server" },
+          });
         await api.approveNote(item.docId, status.liveRevision);
       } catch (e) {
         toast(approveErrorText(e), "error");
@@ -231,12 +276,18 @@ export function InboxColumn({
         setConfirming(null);
       }
       removeFromFeed(item.docId);
-      toast(`Approved and published “${rowTitle({ kind: "review", key: "", item })}”.`, "success");
+      toast(
+        `Approved and published “${rowTitle({ kind: "review", key: "", item })}”.`,
+        "success",
+      );
       onApproved(item.docId);
       reloadFeed();
     });
 
-  const check = (item: NeedsReviewItem, action: { action: "still_accurate" } | { action: "snooze"; days: number }) =>
+  const check = (
+    item: NeedsReviewItem,
+    action: { action: "still_accurate" } | { action: "snooze"; days: number },
+  ) =>
     run(item.docId, async () => {
       try {
         await api.reviewNote(item.docId, action);
@@ -246,7 +297,12 @@ export function InboxColumn({
       }
       removeFromFeed(item.docId);
       const name = rowTitle({ kind: "review", key: "", item });
-      toast(action.action === "still_accurate" ? `Marked “${name}” as still accurate.` : `Snoozed “${name}” for ${action.days} days.`, "success");
+      toast(
+        action.action === "still_accurate"
+          ? `Marked “${name}” as still accurate.`
+          : `Snoozed “${name}” for ${action.days} days.`,
+        "success",
+      );
       reloadFeed();
     });
 
@@ -261,12 +317,20 @@ export function InboxColumn({
         onSelect: () => void file(item, t),
       })),
       ...(types.length > 0 ? (["separator"] as const) : []),
-      { key: "leave", label: "Leave it without a type", disabled: off, onSelect: () => void leave(item) },
+      {
+        key: "leave",
+        label: "Leave it without a type",
+        disabled: off,
+        onSelect: () => void leave(item),
+      },
     ];
     return (
       <div className="web-inbox-strip" data-strip="sort">
         {words ? (
-          <span className="web-inbox-strip-text" title={suggestionWhy(item.suggestion!)}>
+          <span
+            className="web-inbox-strip-text"
+            title={suggestionWhy(item.suggestion!)}
+          >
             {words.lead} <strong>{words.type}</strong>
           </span>
         ) : (
@@ -274,14 +338,23 @@ export function InboxColumn({
         )}
         <span className="web-inbox-strip-actions">
           <MenuButton
-            label={words ? `Change the type for ${rowTitle({ kind: "sort", key: "", item })}` : `Choose a type for ${rowTitle({ kind: "sort", key: "", item })}`}
+            label={
+              words
+                ? `Change the type for ${rowTitle({ kind: "sort", key: "", item })}`
+                : `Choose a type for ${rowTitle({ kind: "sort", key: "", item })}`
+            }
             className="web-btn web-inbox-btn"
             menuClassName="web-inbox-menu"
             content={words ? "Change" : "Choose type"}
             items={menu}
           />
           {words && (
-            <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => void file(item, item.suggestion!.type)}>
+            <button
+              type="button"
+              className="web-btn primary-soft web-inbox-btn"
+              disabled={off}
+              onClick={() => void file(item, item.suggestion!.type)}
+            >
               File it
             </button>
           )}
@@ -294,20 +367,40 @@ export function InboxColumn({
     const strip = reviewStrip(item, now);
     const off = busy !== null;
     const open = (
-      <button type="button" className="web-btn web-inbox-btn" onClick={() => onOpen(item)}>
+      <button
+        type="button"
+        className="web-btn web-inbox-btn"
+        onClick={() => onOpen(item)}
+      >
         Open
       </button>
     );
     if (strip.kind === "waiting") {
       if (confirming === item.docId) {
         return (
-          <div className="web-inbox-strip is-waiting is-confirming" data-strip="confirm" role="group" aria-label="Approve and publish">
+          <div
+            className="web-inbox-strip is-waiting is-confirming"
+            data-strip="confirm"
+            role="group"
+            aria-label="Approve and publish"
+          >
             <span className="web-inbox-strip-text">Publish this version?</span>
             <span className="web-inbox-strip-actions">
-              <button type="button" className="web-btn web-inbox-btn" disabled={off} onClick={() => setConfirming(null)}>
+              <button
+                type="button"
+                className="web-btn web-inbox-btn"
+                disabled={off}
+                onClick={() => setConfirming(null)}
+              >
                 Cancel
               </button>
-              <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} autoFocus onClick={() => void approve(item)}>
+              <button
+                type="button"
+                className="web-btn primary-soft web-inbox-btn"
+                disabled={off}
+                autoFocus
+                onClick={() => void approve(item)}
+              >
                 Publish
               </button>
             </span>
@@ -322,9 +415,25 @@ export function InboxColumn({
           </span>
           <span className="web-inbox-strip-actions">
             {open}
-            <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => setConfirming(item.docId)}>
-              Approve and publish
-            </button>
+            {strip.stillAccurate ? (
+              <button
+                type="button"
+                className="web-btn primary-soft web-inbox-btn"
+                disabled={off}
+                onClick={() => void check(item, { action: "still_accurate" })}
+              >
+                Still accurate
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="web-btn primary-soft web-inbox-btn"
+                disabled={off}
+                onClick={() => setConfirming(item.docId)}
+              >
+                Approve and publish
+              </button>
+            )}
           </span>
         </div>
       );
@@ -342,7 +451,9 @@ export function InboxColumn({
     return (
       <div className="web-inbox-strip" data-strip="check">
         <span className="web-inbox-strip-text">
-          <span className={`web-review-pill is-${strip.pill.tone}`}>{strip.pill.label}</span>
+          <span className={`web-review-pill is-${strip.pill.tone}`}>
+            {strip.pill.label}
+          </span>
         </span>
         <span className="web-inbox-strip-actions">
           <MenuButton
@@ -362,7 +473,12 @@ export function InboxColumn({
               onSelect: () => void check(item, { action: "snooze", days: d }),
             }))}
           />
-          <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
+          <button
+            type="button"
+            className="web-btn primary-soft web-inbox-btn"
+            disabled={off}
+            onClick={() => void check(item, { action: "still_accurate" })}
+          >
             Still accurate
           </button>
         </span>
@@ -373,16 +489,36 @@ export function InboxColumn({
   const row = (r: InboxRow) => {
     const on = selectedDocId === rowDocId(r);
     const title = rowTitle(r);
-    const summary = r.kind === "sort" ? r.item.excerpt : reviewSummary(r.item, now);
+    const summary =
+      r.kind === "sort" ? r.item.excerpt : reviewSummary(r.item, now);
     const by = r.kind === "review" ? reviewByLine(r.item) : null;
+    const renamed = r.kind === "review" ? inboxRenamed(r.item) : null;
     return (
-      <li key={r.key} className={`web-inbox-row${on ? " is-selected" : ""}${busy === rowDocId(r) ? " is-busy" : ""}`} data-kind={r.kind}>
-        <button type="button" className="web-inbox-open" aria-current={on ? "true" : undefined} onClick={() => onOpen(r.item)}>
+      <li
+        key={r.key}
+        className={`web-inbox-row${on ? " is-selected" : ""}${busy === rowDocId(r) ? " is-busy" : ""}`}
+        data-kind={r.kind}
+      >
+        <button
+          type="button"
+          className="web-inbox-open"
+          aria-current={on ? "true" : undefined}
+          onClick={() => onOpen(r.item)}
+        >
           <span className="web-inbox-top">
             <span className="web-inbox-name">{title}</span>
             <span className="web-inbox-when">{rowWhen(r, now)}</span>
           </span>
-          {summary && <span className="web-inbox-summary">{summary}</span>}
+          {renamed ? (
+            <span className="web-inbox-summary web-inbox-renamed">
+              {ICON.pencil}
+              <span>
+                {renamed.who} renamed it from <s>{renamed.from}</s>
+              </span>
+            </span>
+          ) : (
+            summary && <span className="web-inbox-summary">{summary}</span>
+          )}
           {r.kind === "sort" ? (
             <span className="web-inbox-by">
               {r.item.by.kind === "agent" ? (
@@ -406,12 +542,19 @@ export function InboxColumn({
     );
   };
 
-  const truncated = (sort.status === "ready" && sort.truncated && tab !== "approve") || (feed.status === "ready" && feed.truncated && tab !== "sort");
+  const truncated =
+    (sort.status === "ready" && sort.truncated && tab !== "approve") ||
+    (feed.status === "ready" && feed.truncated && tab !== "sort");
 
   return (
     <section className="web-list-col web-inbox-col" aria-label="Inbox">
       <header className="web-list-head">
-        <button type="button" className="web-icon-btn web-list-menu" aria-label="Open sidebar" onClick={onOpenSidebar}>
+        <button
+          type="button"
+          className="web-icon-btn web-list-menu"
+          aria-label="Open sidebar"
+          onClick={onOpenSidebar}
+        >
           {ICON.menu}
         </button>
         {spaceName ? (
@@ -425,18 +568,31 @@ export function InboxColumn({
         ) : (
           <>
             <h2>Inbox</h2>
-            {!loading && <span className="web-list-count">{counts.all.toLocaleString("en-US")}</span>}
+            {!loading && (
+              <span className="web-list-count">
+                {counts.all.toLocaleString("en-US")}
+              </span>
+            )}
           </>
         )}
         {onClose && (
           <span className="web-list-tools">
-            <button type="button" className="web-icon-btn" aria-label="Close Inbox" onClick={onClose}>
+            <button
+              type="button"
+              className="web-icon-btn"
+              aria-label="Close Inbox"
+              onClick={onClose}
+            >
               {ICON.close}
             </button>
           </span>
         )}
       </header>
-      <div className="web-review-chips web-inbox-chips" role="group" aria-label="Show">
+      <div
+        className="web-review-chips web-inbox-chips"
+        role="group"
+        aria-label="Show"
+      >
         {INBOX_TABS.map((t) => (
           <button
             key={t.tab}
@@ -466,7 +622,11 @@ export function InboxColumn({
               {loadError}
             </li>
           )}
-          {truncated && <li className="web-list-quiet">Showing the first {rows.length}. Clear some to see the rest.</li>}
+          {truncated && (
+            <li className="web-list-quiet">
+              Showing the first {rows.length}. Clear some to see the rest.
+            </li>
+          )}
         </ul>
       )}
     </section>

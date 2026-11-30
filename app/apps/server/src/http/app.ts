@@ -53,6 +53,7 @@ import { createMyConnectionsRoutes } from "./routes/my-connections.js";
 import { createAiSettingsRoutes } from "./routes/ai-settings.js";
 import { createFilterRoutes } from "./routes/filters.js";
 import { createPageTypeRoutes } from "./routes/page-types.js";
+import { createRenameReviewRoutes } from "./routes/rename-review.js";
 import { createInboxRoutes } from "./routes/inbox.js";
 import { createReadRoutes } from "./routes/reads.js";
 import { createAnalyticsRoutes } from "./routes/analytics.js";
@@ -357,6 +358,7 @@ export function createApp(deps: AppDeps): Hono {
   app.route("/api", createAiSettingsRoutes());
   app.route("/api", createFilterRoutes());
   app.route("/api", createPageTypeRoutes());
+  app.route("/api", createRenameReviewRoutes());
   app.route("/api", createInboxRoutes());
   // One frontmatter property per call: the web board/table write (a minimal span edit).
   app.route("/api", createNotePropertyRoutes({ docWriter: deps.docWriter }));

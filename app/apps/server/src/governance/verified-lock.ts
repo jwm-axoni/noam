@@ -37,6 +37,8 @@ export const VERIFIED_LOCKED_CODE = "verified_locked";
 export const VERIFIED_LOCKED_MESSAGE =
   "This page is verified. Pass editVerified: true to edit it; the page goes back to review.";
 export const EDITED_AFTER_VERIFIED_MESSAGE = "Edited after it was verified";
+export const RENAME_VERIFIED_LOCKED_MESSAGE =
+  "This page is verified, and renaming it breaks links to it. Pass editVerified: true to rename it; the page goes back to review.";
 
 export interface VerifiedLockInput {
   governed: boolean;
