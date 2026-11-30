@@ -10,6 +10,8 @@
 //     its plain-text flavor already IS Markdown or code (VS Code, a .md file).
 //   • Hard-wrapped plain text (a PDF) is re-joined into paragraphs.
 //   • Mod-Shift-V pastes the clipboard's plain text exactly as it is.
+//   • A pasted block (list, heading, quote, table, fence) never glues onto the
+//     text at the caret: it gets its own lines (planBlockPaste).
 //
 // Everything else falls through to CodeMirror's normal paste/drop handling.
 
@@ -373,6 +375,111 @@ function insertLiteral(view: EditorView, text: string) {
   view.dispatch(view.state.replaceSelection(text), { userEvent: "input.paste" });
 }
 
+/** A list item's marker (and task box) with nothing typed after it yet. */
+const EMPTY_ITEM_RE = /^(\s*)(?:[-*+]|\d{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?$/;
+/** A line that is a list item. */
+const LIST_ITEM_RE = /^\s*(?:[-*+]|\d{1,3}[.)])\s/;
+
+/** Is line `n` (1-based) inside the note's leading `---` frontmatter block? */
+function inFrontmatter(state: EditorState, n: number): boolean {
+  const doc = state.doc;
+  if (doc.lines < 2 || doc.line(1).text.trimEnd() !== "---") return false;
+  for (let i = 2; i <= doc.lines; i++) {
+    const t = doc.line(i).text.trimEnd();
+    if (t === "---" || t === "...") return n <= i;
+  }
+  return false; // never closed: not frontmatter
+}
+
+/**
+ * Where a pasted block (a list, heading, quote, table, fence, rule) goes when
+ * the caret is not on an empty line. Inserted as-is, its first line would glue
+ * onto the text before the caret ("Intro- a") and the text after the caret
+ * would run into its last line. Instead:
+ *
+ *   • text before the caret → the block starts on a new line, after a blank
+ *     line, or right under it when both are list items (one list, not two);
+ *   • the caret on an empty item ("- ") and the paste is a list → the paste
+ *     replaces that empty marker (no "- - a"), keeping its indent;
+ *   • text after the caret → it moves below the block, after a blank line.
+ *
+ * Returns null when nothing needs to change: one cursor on an empty line, a
+ * paste that does not start with block syntax, or more than one selection.
+ * A ONE-line plain-text paste ("2. Then click Save") stays inline unless
+ * `singleLine` says it is a block (it came out of the HTML converter).
+ */
+export function planBlockPaste(
+  state: EditorState,
+  text: string,
+  singleLine = false,
+): { from: number; to: number; insert: string; cursor: number } | null {
+  if (state.selection.ranges.length !== 1) return null;
+  const body = text.replace(/\r\n?/g, "\n").replace(/^(?:[ \t]*\n)+/, "").replace(/\s+$/, "");
+  const first = body.split("\n", 1)[0] ?? "";
+  if (!body || !MD_LINE_RE.test(first)) return null;
+  if (!singleLine && !body.includes("\n")) return null;
+  const { from, to } = state.selection.main;
+  const startLine = state.doc.lineAt(from);
+  const endLine = state.doc.lineAt(to);
+  const before = state.sliceDoc(startLine.from, from);
+  const after = state.sliceDoc(to, endLine.to);
+  const pastedItem = LIST_ITEM_RE.test(first);
+
+  // Frontmatter is YAML, not Markdown: a blank line there would break it.
+  if (inFrontmatter(state, startLine.number)) return null;
+  const lastLine = body.slice(body.lastIndexOf("\n") + 1);
+
+  let start = from;
+  let lead = "";
+  let insert = body;
+  const empty = after.trim() ? null : EMPTY_ITEM_RE.exec(before);
+  if (empty && pastedItem) {
+    // "- |" + a list: the paste's own markers replace the empty one.
+    const indent = empty[1];
+    start = startLine.from + indent.length;
+    if (indent) insert = body.split("\n").map((l, i) => (i && l ? indent + l : l)).join("\n");
+  } else if (empty) {
+    // "- |" + a heading, table…: the empty marker goes, the block takes the line.
+    start = startLine.from;
+  } else if (before.trim()) {
+    lead = LIST_ITEM_RE.test(before) && pastedItem ? "\n" : "\n\n";
+  } else if (!after.trim()) {
+    return null;
+  }
+  // Text after the caret moves below; a list item there stays in the same
+  // list as a pasted list (no blank line, which would make the list loose).
+  const sameList = (next: string) => LIST_ITEM_RE.test(next) && LIST_ITEM_RE.test(lastLine);
+  let tail = "";
+  if (after.trim()) tail = sameList(after) ? "\n" : "\n\n";
+  else if (endLine.number < state.doc.lines) {
+    // The paste ends this line; a paragraph on the next line would become a
+    // lazy continuation of the block's last line, so keep a blank line.
+    const next = state.doc.line(endLine.number + 1).text;
+    if (next.trim() && !sameList(next)) tail = "\n";
+  }
+  const full = lead + insert + tail;
+  return { from: start, to, insert: full, cursor: start + lead.length + insert.length };
+}
+
+/** Insert a paste that may be a block: on its own lines when it starts with
+ *  block syntax ({@link planBlockPaste}), else exactly as given. Returns the
+ *  range the inserted text now covers. */
+function insertPasted(view: EditorView, text: string, singleLine = false): { from: number; to: number } {
+  const plan = planBlockPaste(view.state, text, singleLine);
+  if (!plan) {
+    const from = view.state.selection.main.from;
+    insertLiteral(view, text);
+    return { from, to: from + text.length };
+  }
+  view.dispatch({
+    changes: { from: plan.from, to: plan.to, insert: plan.insert },
+    selection: EditorSelection.cursor(plan.cursor),
+    scrollIntoView: true,
+    userEvent: "input.paste",
+  });
+  return { from: plan.from, to: plan.from + plan.insert.length };
+}
+
 /** How long a Mod-Shift-V keypress waits for the browser's own paste event. */
 const PLAIN_PASTE_WINDOW_MS = 400;
 /** If the browser fires no paste for Mod-Shift-V (Safari, the desktop
@@ -498,10 +605,7 @@ export function smartPaste(save: SaveAttachment | undefined, importImage?: Impor
       //    parser folding `<div>` soup into a caret-trapping block widget.
       if (looksLikeHtmlSource(text)) {
         event.preventDefault();
-        const insert = fenceHtml(text);
-        view.dispatch(view.state.replaceSelection(insert), {
-          userEvent: "input.paste",
-        });
+        insertPasted(view, fenceHtml(text), true);
         return true;
       }
 
@@ -515,7 +619,7 @@ export function smartPaste(save: SaveAttachment | undefined, importImage?: Impor
         (looksLikeCodeHtml(html) || (looksLikeMarkdown(rawText) && !htmlHasStructure(html)))
       ) {
         event.preventDefault();
-        insertLiteral(view, rawText);
+        insertPasted(view, rawText);
         return true;
       }
 
@@ -528,16 +632,13 @@ export function smartPaste(save: SaveAttachment | undefined, importImage?: Impor
         const md = htmlClipboardToMarkdown(html);
         if (md && md !== text) {
           event.preventDefault();
-          const from = view.state.selection.main.from;
           const singleCursor = view.state.selection.ranges.length === 1;
-          view.dispatch(view.state.replaceSelection(md), {
-            userEvent: "input.paste",
-          });
+          const range = insertPasted(view, md, true);
           // Web images in the paste → stored in the vault, not hotlinked.
           // One range is tracked, so a multi-cursor paste keeps its links.
           const urls = importImage && singleCursor ? remoteImageUrls(md) : [];
           if (urls.length && lifetime) {
-            importPastedImages(view, { from, to: from + md.length }, urls, importImage!, lifetimePlugin, lifetime);
+            importPastedImages(view, range, urls, importImage!, lifetimePlugin, lifetime);
           }
           return true;
         }
@@ -551,6 +652,15 @@ export function smartPaste(save: SaveAttachment | undefined, importImage?: Impor
           insertLiteral(view, reflowed);
           return true;
         }
+      }
+
+      // 7) Plain Markdown that starts with a block (a list, heading, quote,
+      //    table, fence) pasted mid-line: give it its own lines instead of
+      //    gluing its first line onto the text at the caret.
+      if (rawText.trim() && planBlockPaste(view.state, rawText)) {
+        event.preventDefault();
+        insertPasted(view, rawText);
+        return true;
       }
       return false;
     },

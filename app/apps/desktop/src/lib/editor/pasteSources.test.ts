@@ -340,7 +340,8 @@ describe("round 3 review cases", () => {
     await vi.advanceTimersByTimeAsync(100);
     view.contentDOM.dispatchEvent(new KeyboardEvent("keydown", { key: "v", ctrlKey: true, bubbles: true, cancelable: true }));
     paste(view, { "text/plain": "next", "text/html": "<h1>next</h1>" });
-    expect(view.state.doc.toString()).toBe("PLAIN# next");
+    // Not swallowed, and the converted heading starts on its own line.
+    expect(view.state.doc.toString()).toBe("PLAIN\n\n# next");
   });
 });
 
