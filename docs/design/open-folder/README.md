@@ -26,7 +26,8 @@ folder, so no traffic lights are drawn).
 
 | File | What happens |
 |---|---|
-| Markdown, `.txt`, `.html` | Opens in the editor and saves straight into its own file |
+| Markdown, `.html` | Opens in the editor and saves straight into its own file |
+| `.txt`, `.mdx`, `.markdown` | Shown read only as text, as the classic app does |
 | PDF, images, audio, video, CSV, JSON | Previews inside Noam, read only, with Open in Preview (or its app) and Reveal in Finder |
 | Word, Excel, PowerPoint, Google Docs/Sheets/Slides shortcuts | Listed with a tag, and a card that opens them in their own app (Google ones in the browser) |
 | Anything else | Not listed; counted under the tree ("2 files Noam can't show here (archive.zip, data.sqlite). They stay untouched in Finder.") |

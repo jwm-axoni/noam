@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { useStore } from "../store";
 import * as ipc from "../lib/ipc";
+import { bridgeManager } from "../lib/bridge";
 import { FilePreview } from "../components/FilePreview";
 import { Avatar } from "../components/Avatar";
 import type { MacLocalFolders } from "./macFolders";
@@ -127,7 +128,11 @@ export function LocalFolderApp({
     let un: (() => void) | null = null;
     let gone = false;
     void ipc
-      .onFilesChanged(() => {
+      .onFilesChanged((changes) => {
+        // The workspace's listener is gone (detached before the folder opened, and never
+        // attached after a reload), so an outside edit of the open page reaches its bridge
+        // here, as `App.tsx` routes it: the bridge drops its own echo and merges the rest.
+        for (const e of changes) if (e.kind === "modified") bridgeManager.handleFileChanged(e.path);
         if (refreshTimer.current) clearTimeout(refreshTimer.current);
         refreshTimer.current = setTimeout(() => {
           void useStore.getState().refreshTree(openRef.current);

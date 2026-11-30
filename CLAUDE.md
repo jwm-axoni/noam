@@ -1097,7 +1097,7 @@ and `DesktopWebApp` swaps the workspace screens for `web/LocalFolderApp.tsx` (th
 again). The view: the tree from the classic store (`localRows`, a type tag per row), a name filter, the hidden-file
 line (Rust `list_hidden_files`: regular files outside `file-types.json`, a count and three names), Markdown pages in
 the classic `Editor` (sync off, so they save to the `.md`), previews through `FilePreview` read only, Office files and
-Google shortcuts (`file-types.json` `google-shortcut`, `preview: external`) on a card that hands them to their app.
+Google shortcuts (`file-types.json` `google-shortcut`, `preview: external`; that file also drives the classic tree and GitHub sync, so `.gdoc`/`.gsheet` now list and sync there too) on a card that hands them to their app. A `.txt`/`.mdx` previews read only (the classic `Editor` hands any `previewKind` to FilePreview). A folder that is, sits inside or holds a workspace's folder is refused (`folderOverlap`, case-insensitive), and outside edits to the open page reach its bridge through the view's own `files-changed` listener (the workspace's is detached).
 No agent tool: a server agent cannot reach a folder on someone's Mac. Every decision is in the pure
 `localFolderModel.ts`. Browser proof: `scripts/web-e2e-open-folder.mjs` (demo seed, a Tauri stand-in that also plays
 Rust for one folder).

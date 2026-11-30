@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { TreeNode } from "../../lib/ipc";
 import {
+  folderOverlap,
   extLabel,
   externalText,
   folderName,
@@ -30,7 +31,7 @@ const d = (path: string, children: TreeNode[] = [], loaded = true): TreeNode => 
 describe("localFileKind", () => {
   it("edits pages, previews PDFs and images, hands Office and Google files to their app", () => {
     expect(localFileKind("a/Notes.md")).toBe("page");
-    expect(localFileKind("a/readme.txt")).toBe("page");
+    expect(localFileKind("a/readme.txt")).toBe("preview");
     expect(localFileKind("Q3 report.pdf")).toBe("preview");
     expect(localFileKind("board.png")).toBe("preview");
     expect(localFileKind("Contract.docx")).toBe("external");
@@ -139,5 +140,15 @@ describe("localRows", () => {
   it("names the folders on screen for the hidden counts", () => {
     expect(shownDirs(tree, new Set(["Acme"]))).toEqual(["", "Acme"]);
     expect(shownDirs(tree, new Set())).toEqual([""]);
+  });
+});
+
+describe("folderOverlap", () => {
+  it("refuses a workspace folder, a folder inside it and a folder holding it, without case", () => {
+    const vaults = { o: "/Users/user/Noam/Demo" };
+    expect(planOpenFolder("/Users/user/noam/demo/Projects", vaults).kind).toBe("workspace");
+    expect(planOpenFolder("/Users/user/Noam", vaults).kind).toBe("workspace");
+    expect(planOpenFolder("/Users/user/Noam/Demo copy", vaults).kind).toBe("open");
+    expect(folderOverlap("/Users/user/Noam/Demo", "/Users/user/Noam/Demo/")).toBe("same");
   });
 });

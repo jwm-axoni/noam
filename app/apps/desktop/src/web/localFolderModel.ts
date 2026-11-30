@@ -26,11 +26,10 @@ export type LocalFileKind =
 export function localFileKind(path: string): LocalFileKind | null {
   const type = fileType(path);
   if (!type) return null;
-  if (type.importRule === "note" && type.preview === "note") return "page";
-  // A .txt / .mdx is a page in the classic app too: it edits as text.
-  if (type.importRule === "note") return "page";
-  // An HTML page is rendered by the classic app's editor surface.
-  if (type.preview === "html") return "page";
+  // Markdown and HTML open in the classic editor and save to their file. A .txt / .mdx /
+  // .markdown is a text PREVIEW there (`Editor.tsx` hands any `previewKind` to FilePreview),
+  // so it is read only here too rather than promising an editor that never mounts.
+  if (type.preview === "note" || type.preview === "html") return "page";
   const kind = previewKind(path);
   if (kind && kind !== "external") return "preview";
   return "external";
@@ -128,15 +127,35 @@ export function planOpenFolder(
 ): { kind: "cancelled" } | { kind: "open"; path: string } | { kind: "workspace"; message: string } {
   if (!path) return { kind: "cancelled" };
   const clean = path.replace(/\/+$/, "");
-  const owner = Object.entries(orgVaults).find(([, p]) => p.replace(/\/+$/, "") === clean);
-  if (owner) {
-    const name = workspaceNames[owner[0]];
-    return {
-      kind: "workspace",
-      message: `That's the folder for ${name ? `the ${name} workspace` : "a workspace"}. Its pages are already under Folders.`,
-    };
+  for (const [orgId, p] of Object.entries(orgVaults)) {
+    const overlap = folderOverlap(clean, p);
+    if (!overlap) continue;
+    const name = workspaceNames[orgId];
+    const which = name ? `the ${name} workspace` : "a workspace";
+    const message =
+      overlap === "same"
+        ? `That's the folder for ${which}. Its pages are already under Folders.`
+        : overlap === "inside"
+          ? `That folder is inside the folder for ${which}. Its pages are already under Folders.`
+          : `That folder holds the folder for ${which}. Pick a folder outside it.`;
+    return { kind: "workspace", message };
   }
   return { kind: "open", path: clean };
+}
+
+/**
+ * How a picked folder sits against a workspace's folder. Opening one inside or above it would
+ * edit that workspace's pages with sync off and put a second index beside its own, so all three
+ * are refused. macOS folders compare without case.
+ */
+export function folderOverlap(picked: string, workspace: string): "same" | "inside" | "holds" | null {
+  const a = picked.replace(/\/+$/, "").toLowerCase();
+  const b = workspace.replace(/\/+$/, "").toLowerCase();
+  if (!a || !b) return null;
+  if (a === b) return "same";
+  if (a.startsWith(`${b}/`)) return "inside";
+  if (b.startsWith(`${a}/`)) return "holds";
+  return null;
 }
 
 /** The recent local folders the menus list: newest first, never a workspace's folder, at most `max`. */
@@ -145,9 +164,9 @@ export function recentLocalFolders(
   orgVaults: Record<string, string>,
   max = 5,
 ): { path: string; name: string; where: string }[] {
-  const owned = workspaceFolders(orgVaults);
+  const owned = [...workspaceFolders(orgVaults)];
   return [...recents]
-    .filter((r) => !owned.has(r.path.replace(/\/+$/, "")))
+    .filter((r) => !owned.some((w) => folderOverlap(r.path, w)))
     .sort((a, b) => b.openedAt - a.openedAt)
     .slice(0, max)
     .map((r) => ({ path: r.path, name: r.name || folderName(r.path), where: tildePath(r.path) }));
