@@ -1,66 +1,60 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="760" viewBox="0 0 1120 760" role="img" aria-labelledby="title description">
-  <title id="title">How Noam works</title>
-  <desc id="description">On your Mac, Noam keeps plain Markdown and the live editor in sync and keeps a local search index. An optional self-hosted Noam server uses Yjs and Postgres to sync authorized edits and manage verification, spaces, and access. Browser teammates connect to that server. Let company Ask use an Anthropic key, use your own installed Mac CLI for a page, or connect an external AI tool through scoped MCP. Workspace policy controls personal AI routes.</desc>
-  <defs>
-    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1l7 4-7 4" fill="none" stroke="#7254a9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker>
-    <style>
-      .label{fill:#5e3c9e;font:700 13px system-ui,sans-serif;letter-spacing:1.5px}
-      .title{fill:#242126;font:49px Georgia,serif;letter-spacing:-1.8px}
-      .subtitle{fill:#544a57;font:17px system-ui,sans-serif}
-      .panelTitle{fill:#242126;font:28px Georgia,serif;letter-spacing:-.3px}
-      .tileTitle{fill:#242126;font:700 17px system-ui,sans-serif}
-      .body{fill:#514959;font:15px system-ui,sans-serif}
-      .quiet{fill:#5a4e61;font:14px system-ui,sans-serif}
-      .route{fill:none;stroke:#7254a9;stroke-width:2;marker-end:url(#arrow)}
-    </style>
-  </defs>
-  <rect width="1120" height="760" rx="22" fill="#fbfaf7"/>
-  <rect x="1" y="1" width="1118" height="758" rx="22" fill="none" stroke="#ded8e1"/>
-  <text class="label" x="42" y="50">NOAM ARCHITECTURE</text>
-  <text class="title" x="42" y="105">Local files. An optional server.</text>
-  <text class="subtitle" x="43" y="138">Work offline on your Mac, or connect when your team needs to work together.</text>
-
-  <rect x="42" y="181" width="435" height="218" rx="18" fill="#ffffff" stroke="#ded8e1"/>
-  <text class="label" x="64" y="212">ON YOUR MAC</text>
-  <text class="panelTitle" x="64" y="252">Noam for macOS</text>
-  <text class="body" x="64" y="281">Tauri + Rust connect the editor to files on disk.</text>
-  <rect x="64" y="298" width="391" height="55" rx="10" fill="#f6f2fb"/>
-  <text class="tileTitle" x="78" y="331">Markdown folder</text>
-  <path class="route" d="M231 325h44" marker-start="url(#arrow)"/>
-  <text class="tileTitle" x="292" y="331">Live editor</text>
-  <text class="quiet" x="64" y="378">SQLite keeps a rebuildable local search index.</text>
-
-  <path class="route" d="M489 326h129" marker-start="url(#arrow)"/>
-  <text class="quiet" x="554" y="291" text-anchor="middle">Optional sync</text>
-  <text class="quiet" x="554" y="310" text-anchor="middle">Yjs over TLS</text>
-
-  <rect x="630" y="181" width="448" height="218" rx="18" fill="#f3edf9" stroke="#daccE8"/>
-  <text class="label" x="652" y="212">ON A SERVER YOU RUN</text>
-  <text class="panelTitle" x="652" y="252">Noam workspace</text>
-  <text class="body" x="652" y="281">Node + Hocuspocus + Postgres</text>
-  <rect x="652" y="298" width="404" height="55" rx="10" fill="#fcfaff" stroke="#e6dff0"/>
-  <text class="tileTitle" x="666" y="322">Spaces, review and access rules</text>
-  <text class="quiet" x="666" y="342">Stores sync updates and workspace data.</text>
-  <text class="quiet" x="652" y="378">Teammates connect from the web or Mac.</text>
-
-  <path d="M42 431h1036" stroke="#ded8e1"/>
-  <text class="label" x="42" y="468">THREE WAYS TO USE AI</text>
-  <text class="subtitle" x="42" y="496">Peekaboo is the face of Ask. Your settings decide what answers.</text>
-
-  <rect x="42" y="519" width="332" height="170" rx="15" fill="#fff" stroke="#ded8e1"/>
-  <text class="label" x="60" y="547">COMPANY ASK</text>
-  <text class="tileTitle" x="60" y="577">Noam server → Anthropic</text>
-  <text class="body" x="60" y="605"><tspan x="60">Use a company API key. The server</tspan><tspan x="60" dy="22">selects context under workspace rules</tspan><tspan x="60" dy="22">and returns answers with sources.</tspan></text>
-
-  <rect x="394" y="519" width="332" height="170" rx="15" fill="#fff" stroke="#ded8e1"/>
-  <text class="label" x="412" y="547">BRING YOUR OWN AI</text>
-  <text class="tileTitle" x="412" y="577">Page Ask → your Mac CLI</text>
-  <text class="body" x="412" y="605"><tspan x="412">Use an installed Claude Code or Codex</tspan><tspan x="412" dy="22">for a connected page when workspace</tspan><tspan x="412" dy="22">policy allows personal AI.</tspan></text>
-
-  <rect x="746" y="519" width="332" height="170" rx="15" fill="#fff" stroke="#ded8e1"/>
-  <text class="label" x="764" y="547">EXTERNAL TOOLS</text>
-  <text class="tileTitle" x="764" y="577">AI client → scoped MCP</text>
-  <text class="body" x="764" y="605"><tspan x="764">Personal tools or company agents</tspan><tspan x="764" dy="22">connect through a workspace identity</tspan><tspan x="764" dy="22">and only get the access it has.</tspan></text>
-
-  <text class="quiet" x="42" y="729">Self-hosting Noam does not self-host a model. A Mac CLI can still send context to its provider.</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="660" viewBox="0 0 1120 660" role="img" aria-labelledby="title description">
+<title id="title">Where knowledge lives in Noam</title>
+<desc id="description">People, the company Ask and outside agents over MCP all reach one self-hosted Noam server. The server runs live sync, the HTTP API and the MCP endpoint, and checks every read and write with one permission resolver. Postgres holds page content as Yjs updates, a derived search index and link graph, append-only approved text, and review state. On a Mac, plain Markdown files stay the durable copy with a local SQLite index.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1l7 4-7 4" fill="none" stroke="#7254a9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="1120" height="660" rx="22" fill="#fbfaf7"/><rect x="1" y="1" width="1118" height="658" rx="22" fill="none" stroke="#ded8e1"/>
+<text x="42" y="52" fill="#5e3c9e" font-family="system-ui,-apple-system,sans-serif" font-size="12.5" font-weight="700" text-anchor="start" letter-spacing="1.5">1 · WHERE KNOWLEDGE LIVES</text>
+<text x="42" y="104" fill="#242126" font-family="Georgia,'Times New Roman',serif" font-size="40" font-weight="400" text-anchor="start" letter-spacing="-1">One store, one permission check, three ways in.</text>
+<text x="43" y="138" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="400" text-anchor="start">People, Ask and outside agents reach the same server and pass the same access rules.</text>
+<rect x="42" y="178" width="270" height="112" rx="14" fill="#ffffff" stroke="#ded8e1"/>
+<text x="62" y="212" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="700" text-anchor="start">People</text>
+<text x="62" y="238.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">Browser, or the Mac app on a</text>
+<text x="62" y="258.59" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">plain Markdown folder</text>
+<rect x="42" y="306" width="270" height="112" rx="14" fill="#ffffff" stroke="#ded8e1"/>
+<text x="62" y="340" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="700" text-anchor="start">Ask</text>
+<text x="62" y="366.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">The workspace's AI. Answers</text>
+<text x="62" y="386.59" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">with cited sources</text>
+<rect x="42" y="434" width="270" height="112" rx="14" fill="#ffffff" stroke="#ded8e1"/>
+<text x="62" y="468" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="700" text-anchor="start">Agents over MCP</text>
+<text x="62" y="494.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">Personal sign-in, agent</text>
+<text x="62" y="514.59" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">tokens, service identities</text>
+<path d="M318 234L360 234" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M318 362L360 362" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M318 490L360 490" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="368" y="178" width="330" height="368" rx="18" fill="#f3edf9" stroke="#d8c9e8"/>
+<text x="390" y="210" fill="#5e3c9e" font-family="system-ui,-apple-system,sans-serif" font-size="12.5" font-weight="700" text-anchor="start" letter-spacing="1.5">SERVER YOU RUN</text>
+<text x="390" y="248" fill="#242126" font-family="Georgia,serif" font-size="27" font-weight="400" text-anchor="start">Noam server</text>
+<circle cx="395" cy="283" r="2.6" fill="#7254a9"/>
+<text x="406" y="288.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Live sync: Yjs over WebSocket</text>
+<circle cx="395" cy="314.3" r="2.6" fill="#7254a9"/>
+<text x="406" y="319.3" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">HTTP API, and MCP at /api/mcp</text>
+<circle cx="395" cy="345.6" r="2.6" fill="#7254a9"/>
+<text x="406" y="350.6" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">One permission resolver behind</text>
+<text x="406" y="371.90000000000003" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">UI, sync, Ask and MCP</text>
+<circle cx="395" cy="398.20000000000005" r="2.6" fill="#7254a9"/>
+<text x="406" y="403.20000000000005" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Verification sweep that flags due</text>
+<text x="406" y="424.50000000000006" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">and stale pages</text>
+<circle cx="395" cy="450.80000000000007" r="2.6" fill="#7254a9"/>
+<text x="406" y="455.80000000000007" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Allowlist of AI models trusted</text>
+<text x="406" y="477.1000000000001" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">with managed spaces</text>
+<path d="M704 362L746 362" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="754" y="178" width="324" height="368" rx="18" fill="#ffffff" stroke="#ded8e1"/>
+<text x="776" y="210" fill="#5e3c9e" font-family="system-ui,-apple-system,sans-serif" font-size="12.5" font-weight="700" text-anchor="start" letter-spacing="1.5">POSTGRES</text>
+<circle cx="781" cy="243" r="2.6" fill="#7254a9"/>
+<text x="792" y="248.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Page content: binary Yjs updates</text>
+<circle cx="781" cy="274.3" r="2.6" fill="#7254a9"/>
+<text x="792" y="279.3" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Search index: title, text, a</text>
+<text x="792" y="300.6" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">full-text column</text>
+<circle cx="781" cy="326.9" r="2.6" fill="#7254a9"/>
+<text x="792" y="331.9" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Graph: [[links]], backlinks,</text>
+<text x="792" y="353.2" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">page properties and</text>
+<text x="792" y="374.5" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">relationships</text>
+<circle cx="781" cy="400.79999999999995" r="2.6" fill="#7254a9"/>
+<text x="792" y="405.79999999999995" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Approved text: one append-only</text>
+<text x="792" y="427.09999999999997" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">row per approval</text>
+<circle cx="781" cy="453.4" r="2.6" fill="#7254a9"/>
+<text x="792" y="458.4" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Review state: due, overdue,</text>
+<text x="792" y="479.7" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">stale, in review, retired</text>
+<text x="42" y="590.0" fill="#5a4e61" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">On a Mac, the .md files stay the durable copy, indexed locally in SQLite. Edits sync as CRDT operations, so two editors merge</text>
+<text x="42" y="610.59" fill="#5a4e61" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">instead of overwriting. The server derives its search index and graph from the synced content.</text>
 </svg>

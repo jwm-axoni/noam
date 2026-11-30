@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="540" viewBox="0 0 1120 540" role="img" aria-labelledby="title description">
+<title id="title">How Noam answers a question</title>
+<desc id="description">Five steps. 1: narrow to the pages the person or token can read. 2: apply workspace rules for stale, retired and managed pages. 3: match by keywords, page properties and relationships. 4: read the approved text when there is one. 5: answer with sources that carry a revision. Known gap: matching is keyword based; there is no embedding model or vector index yet.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1l7 4-7 4" fill="none" stroke="#7254a9" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="1120" height="540" rx="22" fill="#fbfaf7"/><rect x="1" y="1" width="1118" height="538" rx="22" fill="none" stroke="#ded8e1"/>
+<text x="42" y="52" fill="#5e3c9e" font-family="system-ui,-apple-system,sans-serif" font-size="12.5" font-weight="700" text-anchor="start" letter-spacing="1.5">2 · HOW A QUESTION GETS ANSWERED</text>
+<text x="42" y="104" fill="#242126" font-family="Georgia,'Times New Roman',serif" font-size="40" font-weight="400" text-anchor="start" letter-spacing="-1">Permissions first. Approved text first.</text>
+<text x="43" y="138" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="400" text-anchor="start">Ask runs all five steps. MCP search_notes and query_knowledge share steps 1 to 3.</text>
+<rect x="42" y="172" width="190" height="270" rx="14" fill="#ffffff" stroke="#ded8e1"/>
+<circle cx="72" cy="204" r="15" fill="#5e3c9e"/>
+<text x="72" y="209" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="700" text-anchor="middle">1</text>
+<text x="60" y="248" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="700" text-anchor="start">Narrow to what you</text>
+<text x="60" y="269" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="700" text-anchor="start">can read</text>
+<text x="60" y="298.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">Grants, private</text>
+<text x="60" y="317.88" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">spaces and agent</text>
+<text x="60" y="337.76" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">scope. Nothing else</text>
+<text x="60" y="357.64" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">is scored.</text>
+<path d="M234 307L247 307" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="249" y="172" width="190" height="270" rx="14" fill="#ffffff" stroke="#ded8e1"/>
+<circle cx="279" cy="204" r="15" fill="#5e3c9e"/>
+<text x="279" y="209" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="700" text-anchor="middle">2</text>
+<text x="267" y="248" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="700" text-anchor="start">Apply workspace</text>
+<text x="267" y="269" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="700" text-anchor="start">rules</text>
+<text x="267" y="298.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">Hide stale pages if</text>
+<text x="267" y="317.88" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">the workspace says</text>
+<text x="267" y="337.76" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">so. Drop retired</text>
+<text x="267" y="357.64" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">ones. Managed spaces</text>
+<text x="267" y="377.52" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">need an approved</text>
+<text x="267" y="397.4" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">model.</text>
+<path d="M441 307L454 307" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="456" y="172" width="190" height="270" rx="14" fill="#ffffff" stroke="#ded8e1"/>
+<circle cx="486" cy="204" r="15" fill="#5e3c9e"/>
+<text x="486" y="209" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="700" text-anchor="middle">3</text>
+<text x="474" y="248" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="700" text-anchor="start">Match</text>
+<text x="474" y="277.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">Keyword ranking</text>
+<text x="474" y="296.88" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">(search_notes), or</text>
+<text x="474" y="316.76" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">property filters and</text>
+<text x="474" y="336.64" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">relationship walks</text>
+<text x="474" y="356.52" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">up to 4 hops</text>
+<text x="474" y="376.4" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">(query_knowledge).</text>
+<path d="M648 307L661 307" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="663" y="172" width="190" height="270" rx="14" fill="#ffffff" stroke="#ded8e1"/>
+<circle cx="693" cy="204" r="15" fill="#5e3c9e"/>
+<text x="693" y="209" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="700" text-anchor="middle">4</text>
+<text x="681" y="248" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="700" text-anchor="start">Read approved text</text>
+<text x="681" y="277.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">Ask never lets a</text>
+<text x="681" y="296.88" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">draft stand in for</text>
+<text x="681" y="316.76" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">its approved</text>
+<text x="681" y="336.64" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">version. MCP reads</text>
+<text x="681" y="356.52" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">report approval and</text>
+<text x="681" y="376.4" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">freshness.</text>
+<path d="M855 307L868 307" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="870" y="172" width="190" height="270" rx="14" fill="#f3edf9" stroke="#d8c9e8"/>
+<circle cx="900" cy="204" r="15" fill="#5e3c9e"/>
+<text x="900" y="209" fill="#ffffff" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="700" text-anchor="middle">5</text>
+<text x="888" y="248" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="700" text-anchor="start">Answer with</text>
+<text x="888" y="269" fill="#242126" font-family="system-ui,-apple-system,sans-serif" font-size="16" font-weight="700" text-anchor="start">sources</text>
+<text x="888" y="298.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">Each citation</text>
+<text x="888" y="317.88" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">carries its</text>
+<text x="888" y="337.76" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">revision. A</text>
+<text x="888" y="357.64" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">suggested edit</text>
+<text x="888" y="377.52" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">applies only while</text>
+<text x="888" y="397.4" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">the revision still</text>
+<text x="888" y="417.28" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">matches.</text>
+<rect x="42" y="466" width="1036" height="46" rx="12" fill="#ffffff" stroke="#c9b9dc" stroke-dasharray="6 5"/>
+<rect x="58" y="477" width="96" height="24" rx="12" fill="#fbf1dc" stroke="#ecd7a6"/>
+<text x="106" y="494" fill="#7d5408" font-family="system-ui,-apple-system,sans-serif" font-size="13" font-weight="700" text-anchor="middle">Known gap</text>
+<text x="168" y="494" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">Matching is keyword based today: full-text and word counts. There is no embedding model or vector index yet.</text>
+</svg>

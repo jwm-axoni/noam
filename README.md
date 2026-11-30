@@ -4,97 +4,105 @@
 
 # noam
 
-### A Markdown workspace for you, your team, and your AI.
+### A self-hosted knowledge base that people and AI agents can both trust.
 
-Open a folder on your Mac and work in plain Markdown. Connect to a Noam server you run when your team needs shared spaces, live editing, and a knowledge base with review and approval.
+Pages are plain Markdown. Every read, from the browser, the built-in Ask or an outside agent over MCP, goes through the same permission check and gets the approved version first. Run it on your Mac alone, or on a server you host for your whole team.
 
 [Download for macOS](https://github.com/jwm-axoni/noam-releases/releases/latest) · [Website](https://noamapp.io) · [Self-hosting](docs/DEPLOY.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
-## Choose how to use Noam
+## Why Noam
 
-| | Local on your Mac | Connected to a Noam server |
+Most wikis were built for people browsing pages. Agents need something else: a way to find the right page, know whether it is current, read only what the person they act for may read, and change one paragraph without rewriting the whole page. Noam is built around that.
+
+- **Permission-checked retrieval.** Search, Ask and MCP narrow to the pages the caller can read before anything is scored. An agent can't search its way into a page it couldn't open.
+- **Approved text first.** A verified page keeps its approved text alongside the live draft. Ask answers from the approved version, and agents can ask for it directly.
+- **Freshness you can see.** With verification on, pages carry a review state (verified, in review, due, overdue, stale, retired), and agents get that state with every read and search hit.
+- **Small, safe edits.** Agents edit by exact anchors or blocks and pass the revision they read, so a stale write fails instead of overwriting newer work.
+
+## Where knowledge lives
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-architecture-dark.svg">
+  <img alt="People, Ask and agents over MCP reach one Noam server, which checks every request with one permission resolver. Postgres holds page content, a derived search index and link graph, approved text and review state." src="docs/assets/readme-architecture-light.svg">
+</picture>
+
+- **Content.** Each page is a Yjs document holding its raw Markdown. Edits travel as CRDT operations, so a person typing and an agent rewriting a paragraph merge instead of clobbering each other. On a Mac the `.md` file on disk stays the durable copy.
+- **Index and graph.** The server derives a search index (title, text and a Postgres full-text column), the `[[wikilink]]` graph with backlinks, and page properties and relationships from the synced content. All of it can be rebuilt. The Mac app keeps its own SQLite FTS5 index.
+- **Approved text.** Each approval is an append-only row holding the exact Markdown that was approved and its revision hash. Pruning old versions never touches it.
+- **Identity.** A page is keyed by a stable id shared by the file, the CRDT, the index and the database, so renames and moves never fork it and links keep resolving.
+
+## How a question gets answered
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-retrieval-dark.svg">
+  <img alt="Five steps: narrow to readable pages, apply workspace rules, match, read approved text, answer with sources. Known gap: matching is keyword based, with no embedding model or vector index yet." src="docs/assets/readme-retrieval-light.svg">
+</picture>
+
+1. **Readable set first.** Grants, private spaces, knowledge base rules and an agent's scope decide which pages exist for this caller. Nothing outside that set is scored or counted.
+2. **Workspace rules.** A workspace can hide stale pages from AI or serve their approved text instead. Retired pages drop out of search. Pages in a managed space are only sent to models on the workspace's allowlist.
+3. **Match.** `search_notes` ranks by keywords over title and text. `query_knowledge` filters by declared page properties and walks declared relationships up to four hops. The web search box uses Postgres full-text search.
+4. **Read.** Ask reads each hit's approved text when it has one, and a draft never stands in for it. MCP's `read_note` returns the live text with its approval status and freshness, and `read_approved_note` returns the approved text.
+5. **Answer.** Ask cites its sources with their revisions. Any edit it suggests stays a suggestion until a person applies it, and it applies only while the page is still at that revision.
+
+**Known gaps.** Matching is keyword based today. The server's word vectors are hashed word counts, not a language model's embeddings, so a search for "PTO" won't find a page that only says "vacation". There's no embedding model, vector index or chunking yet, and Ask sends whole pages (up to 12,000 characters each) as context. The embedder is pluggable (`index/embedder.ts`), so real embeddings can be added without changing the permission or approval steps.
+
+## Agents over MCP
+
+Point an MCP client at `https://<your-server>/api/mcp`. The server exposes 68 tools, and every one runs behind the same permission resolver as the UI.
+
+| Family | Tools (examples) | What matters |
 | --- | --- | --- |
-| **Start** | Open an existing Markdown folder. No account or server required. | Deploy your own server and sign in to a workspace. |
-| **Write and organize** | Edit notes, search, follow backlinks, and use tasks, calendars, and boards. | Edit together live, organize pages into spaces, and browse views such as lists, tables, and boards. |
-| **Control what gets shared** | Your files stay in the folder you choose. | Set view and edit access, assign reviewers, and publish verified versions. |
-| **Work with AI** | Give a local agent access to files you choose. | Set up company Ask, bring an installed AI tool on Mac, or connect an outside tool through MCP. |
+| Find | `search_notes`, `query_knowledge`, `list_notes`, `list_relationships`, `list_knowledge_base` | Results come only from the caller's readable set and carry freshness. |
+| Read | `read_note`, `read_approved_note`, `list_blocks` | Reads return a revision hash and the page's approval status. |
+| Edit | `edit_note`, `edit_block`, `anchor_block`, `append_note`, `update_note`, `create_note`, `move_note` | Exact-anchor and block edits. Pass `expectedRevision` and a stale write fails. `append_note` takes an idempotency key so a retry can't append twice. |
+| Review | `submit_for_review`, `list_comments`, `add_comment` | Agents can ask for review and comment. They never verify a page. |
+| Structure | `set_page_property`, `add_relationship`, `file_page`, `create_database` | Changes are minimal frontmatter edits, so they land in the Markdown like typing. |
 
-The current macOS download opens the classic local workspace if you haven't connected a server. The screenshots show a sample connected workspace built from source. See the [release notes](https://github.com/jwm-axoni/noam-releases/releases/latest) for the installer, and [build status](docs/STATUS.md) for what's in source.
+A verified page refuses agent writes unless the call passes `editVerified: true`, and a real change sends the page back to review.
 
-![Studio North Home with featured pages, team news, and quick links](docs/assets/readme-connected-home.webp)
+**Who an agent acts as.** A personal tool signs in as its person and can do what that person can. A company agent gets its own scoped identity (agent tokens or a service identity) with its own grants, and admins can turn off personal tools without touching company agents. Every tool call is written to an audit log, and anything sent to a model from a managed space is recorded too.
 
-*Connected workspace Home in the browser.*
+A local agent on your Mac doesn't need MCP at all. Give it the folder, and the file watcher carries its edits into the live document like any other editor's.
 
-## A knowledge base your team can trust
+### Ask with Peekaboo
 
-A teammate shouldn't have to guess whether they're reading a draft or the current policy. Keep pages in team spaces, route edits to reviewers, and publish a verified version when the changes are ready. The review Inbox shows what's waiting for you.
+Peekaboo is the face of Ask, the built-in assistant. Company Ask follows the five steps above with the workspace's Anthropic key. On a connected Mac, when the workspace allows personal AI, a signed-in Claude Code or Codex can answer questions about the open page instead. Customizing Peekaboo (name, color, tone) never changes what it can read. Hosting Noam doesn't host the model: company Ask sends the selected context to Anthropic.
+
+## How a page stays trustworthy
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme-verification-dark.svg">
+  <img alt="Draft, submit, in review, approve, verified, then due, overdue or stale as time passes. Editing a verified page sends it back to review; still accurate or a new approval verifies it again; retired pages leave search and Ask." src="docs/assets/readme-verification-light.svg">
+</picture>
+
+- **Rules per workspace, folder, type or page.** Choose recurring checks every N days or approval for every edit, and who reviews. Admins set this in **Settings → Verification**, with no config files.
+- **A sweep that catches drift.** It flags pages that are overdue, untouched for too long, or edited well past their last approval, and sends them to the reviewer's Inbox.
+- **No self sign-off.** Someone who edits a verified page can't approve their own change.
+- **Knowledge bases.** Each space can have a knowledge base where readers see only the published (approved) version and the draft stays with its writers and reviewers.
+
+## Working as a team
 
 ![The To approve tab in the Inbox beside the draft Expense reimbursement policy](docs/assets/readme-connected-review.webp)
 
-*Connected workspace Inbox with a policy awaiting approval.*
+*The review Inbox in a connected workspace.*
 
-Use page properties and named relationships to connect policies, projects, and decisions. Browse project pages in a list, table, or board without moving each item to a separate copy.
+Connect to a Noam server and teammates edit together live in the browser or the Mac app. Pages sit in team spaces with view and edit grants, can carry properties and relationships, and can be browsed as lists, tables and boards. Home holds featured pages and news, and the Inbox shows what's waiting on you.
 
-![The Expense reimbursement policy's Properties panel linking to Benefits overview, Budget owners, and related pages](docs/assets/readme-connected-relationships.webp)
+## On your Mac, without a server
 
-*Connected workspace relationships in the Properties panel.*
-
-## Ask with Peekaboo
-
-Peekaboo is Noam’s mascot and the face of Ask. Open him on a page to ask a question, summarize what you’re reading, or suggest an edit you can review. You can make him yours in **Your settings → Your helper**. Pick a name, a color, an accessory, or how he talks. None of that changes what he can read.
-
-<img src="docs/assets/readme-peekaboo-light.webp" alt="Peekaboo, a smiling pair of overlapping cards, in the light-mode Your helper settings with Noam violet selected" width="720">
-
-Server-backed Ask can start from Home or an open page. It checks which pages you can read, prefers approved text when available, and links to its sources. Peekaboo isn’t a separate model. The answer comes from the AI you or your workspace chose.
-
-### Use company AI or bring your own
-
-| Route | How it works |
-| --- | --- |
-| **Host the Ask connection for your team** | Run the Noam server yourself and add an Anthropic API key in **Workspace settings → Connections** or set `ASK_ANTHROPIC_API_KEY` on the server. The server selects allowed context and sends it to Anthropic. Hosting Noam does not host the model itself. |
-| **Bring your own AI on Mac** | In current source, a connected Mac can use installed, signed-in **Claude Code** or **Codex** for questions about an open page, if the workspace allows personal AI. Choose it under **Your settings → Connections → Ask on this Mac**. Home Ask and page read-history questions still use the company server. This runs the CLI on your Mac, not necessarily the model. Check your build before relying on this option. |
-| **Connect an outside AI tool** | Use [MCP](#connect-an-ai-through-mcp) for clients you run separately. A personal tool works as you; a company agent can have its own scoped identity. The workspace can disable personal MCP tools and personal Mac Ask without turning off company agents. |
-
-## Why Markdown still matters
-
-Your local notes are ordinary `.md` files. Open them in another editor, track them with Git, or use your own scripts. When a workspace is connected, Noam syncs authorized edits using Yjs, so teammates can edit at the same time without passing copies around.
-
-## Architecture
-
-![Light-mode Noam architecture: Markdown files and the live editor on your Mac, optional sync to a self-hosted workspace, and three AI routes for company Ask, personal Mac tools, and external MCP](docs/assets/readme-architecture-light.svg)
-
-- **On your Mac.** Tauri and Rust keep ordinary Markdown files and the editor in sync. A Yjs document merges edits without replacing the whole file, and SQLite keeps a local search index you can rebuild.
-- **On a server you run.** The optional Node and Hocuspocus stack lets Mac and browser users edit together. Postgres stores collaboration state, and the server handles spaces, access, approvals, and the review Inbox.
-- **At the AI boundary.** Company Ask checks access and workspace rules before sending context to Anthropic. The Mac CLI path runs through your chosen tool rather than Noam’s Ask server. An external MCP client acts with the identity and permissions it was granted.
-
-See the [architecture specs](docs/specs/00-architecture-overview.md) for how the desktop bridge, server sync, and file model fit together.
-
-## Release and source status
-
-Noam is in active development. [Signed Apple Silicon builds](https://github.com/jwm-axoni/noam-releases/releases) and the server source ship separately. New connected features can require a server update. Use the [build checklist](docs/STATUS.md) and [changelog](CHANGELOG.md) to check the version you're running.
-
-## Capabilities
-
-Beyond the core editor and sync, Noam adds a layer of automation and structured views. All of it is built on the same plain Markdown files, so nothing here locks a note into Noam.
-
-**Command workflows.** A workflow is an ordinary Markdown note that describes a prompt, a template, and a target. Run it from the action palette (`⌘⇧P`), the editor's `/` slash menu, or a keyboard shortcut you assign. Workflows fill in variables such as the date, the current selection, or the clipboard, then create a note from a template or append to an existing one. Because a workflow is a note, it syncs, versions, and travels like any other file.
-
-**Tasks.** Checkbox tasks use the familiar Obsidian Tasks markers: due `📅`, scheduled `⏳`, start `🛫`, done `✅`, a priority, and recurrence `🔁`. A Tasks panel lists them with a small query language and saved filters, and a task can be completed, rescheduled, or reprioritized from the keyboard. Completing a recurring task spawns its next occurrence with a stable identity, so two devices completing it at once converge instead of duplicating. A Rust index keeps the list fast in large vaults.
-
-**Calendar.** A month view marks the days that have notes and counts the tasks due on each. Opening a day creates or opens its daily note from your template; the weekly note works the same way. Its date tokens, including ISO week numbers, are shared with the workflow engine, so dates work the same way in both.
-
-**Kanban boards.** A note marked as a board renders as columns of cards that move between lanes by keyboard, with a one-click switch back to the raw Markdown. The format is compatible with Obsidian Kanban, and a move re-resolves its target against the live text, so a concurrent edit elsewhere never misplaces a card.
-
-**Packages and import.** Workflows and templates bundle into a portable package to share or reinstall; applying one is atomic and rolls back on failure. A QuickAdd importer converts many Obsidian QuickAdd macros into Noam workflows and reports anything it cannot translate rather than guessing.
+Open any folder of Markdown files. No account is needed. Your notes stay ordinary `.md` files you can open in another editor, track with Git or script against. The local app adds search, backlinks, Obsidian-style tasks, a calendar of daily notes, Kanban boards and command workflows, all stored as plain Markdown.
 
 ## Privacy and hosting
 
-- **Local mode does not need an account.** Editing, search, indexing, and local task views run on your Mac. By default, the app checks GitHub for updates without sending note content. You can turn checks off in Settings.
-- **You run the sync server.** A connected workspace stores collaboration data on the server you choose. Sync is not end-to-end encrypted: the server can reconstruct note content. See the [deployment guide](docs/DEPLOY.md) for TLS and backups.
-- **Ask is optional.** Company Ask sends selected context to Anthropic. A personal CLI can send context to its own provider under that tool’s settings. Running a CLI on your Mac doesn’t make inference offline. Your server can record workspace activity and feedback for admins.
-- **AI access depends on the route.** MCP clients act as a signed-in user or a scoped agent identity. A local agent given direct filesystem access is limited by the access you give it on your Mac, not by Noam’s MCP rules.
+- **You run the server.** A connected workspace stores its data on the server you choose. Sync is not end-to-end encrypted: the server can rebuild page content. See the [deployment guide](docs/DEPLOY.md) for TLS and backups.
+- **Ask is optional.** Company Ask sends selected context to Anthropic. A personal CLI sends context to its own provider under that tool's settings.
+- **Local mode is offline.** Editing, search and indexing run on your Mac. By default the app checks GitHub for updates without sending note content, and you can turn that off in Settings.
+
+## Release and source status
+
+Noam is in active development. [Signed Apple Silicon builds](https://github.com/jwm-axoni/noam-releases/releases) and the server source ship separately, and new connected features can need a server update. The current macOS download opens the local workspace until you connect a server. Check [build status](docs/STATUS.md) and the [changelog](CHANGELOG.md) for what your version includes.
 
 ## Install
 
@@ -161,27 +169,21 @@ docker compose up -d
 
 See [`deploy/compose/README.md`](deploy/compose/README.md) for TLS, backups, and upgrades, or [`docs/DEPLOY.md`](docs/DEPLOY.md) for the complete environment reference.
 
-## Connect an AI through MCP
-
-A local agent needs no Noam-specific integration. Give it access to the workspace folder and the file watcher will carry its edits into the live document.
-
-For a tool connecting to your server, go to **Your settings → Connections** for personal sign-in instructions, or **Workspace settings → Service identities** to set up a company agent. Point the client at `https://<your-server>/api/mcp` and authenticate with the connection or token you set up.
-
-The MCP server exposes tools including `read_note`, `search_notes`, `create_note`, `edit_note`, and `update_note`. Reads return a revision. Supplying it as `expectedRevision` makes a stale write fail instead of replacing newer work.
-
 ## Technology
 
 | Layer | Choice | Responsibility |
 | :--- | :--- | :--- |
-| Desktop shell | Tauri v2 + Rust | Filesystem access, file watching, atomic writes, and native packaging |
-| Interface | React + TypeScript + Vite | File tree, editor chrome, sharing, settings, and presence |
-| Editor | CodeMirror 6 | Edits raw Markdown without a second document model |
-| Live state | Yjs `Y.Text` | Merges concurrent changes as operations |
+| Live state | Yjs `Y.Text` | Merges concurrent changes to the raw Markdown as operations |
 | Sync | Hocuspocus + WebSocket | Authenticated document sync and awareness |
-| Local index | SQLite FTS5 | Derived search, backlinks, tags, and note identity |
-| Server data | Postgres | Binary Yjs updates, accounts, vaults, ACLs, and metadata |
-| Identity | Better Auth | Accounts, sessions, organizations, and invitations |
-| Agent access | Model Context Protocol | Permissioned remote reads and writes |
+| Server data | Postgres | Yjs updates, approvals, review state, accounts, grants |
+| Server search | Postgres full-text + derived link graph | Keyword search, backlinks, properties and relationships |
+| Agent access | Model Context Protocol | Permission-checked reads and revision-checked writes |
+| Identity | Better Auth | Accounts, sessions, workspaces, invitations, SSO |
+| Desktop shell | Tauri v2 + Rust | Filesystem access, file watching, atomic writes, packaging |
+| Local index | SQLite FTS5 | Local search, backlinks, tags and note identity |
+| Interface | React + TypeScript + Vite, CodeMirror 6 | Browser and Mac interface; the editor works on raw Markdown |
+
+See the [architecture specs](docs/specs/00-architecture-overview.md) for how the desktop bridge, server sync and file model fit together.
 
 ## Repository map
 

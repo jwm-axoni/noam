@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="660" viewBox="0 0 1120 660" role="img" aria-labelledby="title description">
+<title id="title">Where knowledge lives in Noam</title>
+<desc id="description">People, the company Ask and outside agents over MCP all reach one self-hosted Noam server. The server runs live sync, the HTTP API and the MCP endpoint, and checks every read and write with one permission resolver. Postgres holds page content as Yjs updates, a derived search index and link graph, append-only approved text, and review state. On a Mac, plain Markdown files stay the durable copy with a local SQLite index.</desc>
+<defs><marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M1 1l7 4-7 4" fill="none" stroke="#b394e8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect width="1120" height="660" rx="22" fill="#1c1a1f"/><rect x="1" y="1" width="1118" height="658" rx="22" fill="none" stroke="#3a3540"/>
+<text x="42" y="52" fill="#c9b0f2" font-family="system-ui,-apple-system,sans-serif" font-size="12.5" font-weight="700" text-anchor="start" letter-spacing="1.5">1 · WHERE KNOWLEDGE LIVES</text>
+<text x="42" y="104" fill="#f1edf4" font-family="Georgia,'Times New Roman',serif" font-size="40" font-weight="400" text-anchor="start" letter-spacing="-1">One store, one permission check, three ways in.</text>
+<text x="43" y="138" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="400" text-anchor="start">People, Ask and outside agents reach the same server and pass the same access rules.</text>
+<rect x="42" y="178" width="270" height="112" rx="14" fill="#26232b" stroke="#3a3540"/>
+<text x="62" y="212" fill="#f1edf4" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="700" text-anchor="start">People</text>
+<text x="62" y="238.0" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">Browser, or the Mac app on a</text>
+<text x="62" y="258.59" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">plain Markdown folder</text>
+<rect x="42" y="306" width="270" height="112" rx="14" fill="#26232b" stroke="#3a3540"/>
+<text x="62" y="340" fill="#f1edf4" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="700" text-anchor="start">Ask</text>
+<text x="62" y="366.0" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">The workspace's AI. Answers</text>
+<text x="62" y="386.59" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">with cited sources</text>
+<rect x="42" y="434" width="270" height="112" rx="14" fill="#26232b" stroke="#3a3540"/>
+<text x="62" y="468" fill="#f1edf4" font-family="system-ui,-apple-system,sans-serif" font-size="17" font-weight="700" text-anchor="start">Agents over MCP</text>
+<text x="62" y="494.0" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">Personal sign-in, agent</text>
+<text x="62" y="514.59" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">tokens, service identities</text>
+<path d="M318 234L360 234" fill="none" stroke="#b394e8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M318 362L360 362" fill="none" stroke="#b394e8" stroke-width="2" marker-end="url(#arrow)"/>
+<path d="M318 490L360 490" fill="none" stroke="#b394e8" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="368" y="178" width="330" height="368" rx="18" fill="#2f2739" stroke="#4a3d5c"/>
+<text x="390" y="210" fill="#c9b0f2" font-family="system-ui,-apple-system,sans-serif" font-size="12.5" font-weight="700" text-anchor="start" letter-spacing="1.5">SERVER YOU RUN</text>
+<text x="390" y="248" fill="#f1edf4" font-family="Georgia,serif" font-size="27" font-weight="400" text-anchor="start">Noam server</text>
+<circle cx="395" cy="283" r="2.6" fill="#b394e8"/>
+<text x="406" y="288.0" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Live sync: Yjs over WebSocket</text>
+<circle cx="395" cy="314.3" r="2.6" fill="#b394e8"/>
+<text x="406" y="319.3" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">HTTP API, and MCP at /api/mcp</text>
+<circle cx="395" cy="345.6" r="2.6" fill="#b394e8"/>
+<text x="406" y="350.6" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">One permission resolver behind</text>
+<text x="406" y="371.90000000000003" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">UI, sync, Ask and MCP</text>
+<circle cx="395" cy="398.20000000000005" r="2.6" fill="#b394e8"/>
+<text x="406" y="403.20000000000005" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Verification sweep that flags due</text>
+<text x="406" y="424.50000000000006" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">and stale pages</text>
+<circle cx="395" cy="450.80000000000007" r="2.6" fill="#b394e8"/>
+<text x="406" y="455.80000000000007" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Allowlist of AI models trusted</text>
+<text x="406" y="477.1000000000001" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">with managed spaces</text>
+<path d="M704 362L746 362" fill="none" stroke="#b394e8" stroke-width="2" marker-end="url(#arrow)"/>
+<rect x="754" y="178" width="324" height="368" rx="18" fill="#26232b" stroke="#3a3540"/>
+<text x="776" y="210" fill="#c9b0f2" font-family="system-ui,-apple-system,sans-serif" font-size="12.5" font-weight="700" text-anchor="start" letter-spacing="1.5">POSTGRES</text>
+<circle cx="781" cy="243" r="2.6" fill="#b394e8"/>
+<text x="792" y="248.0" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Page content: binary Yjs updates</text>
+<circle cx="781" cy="274.3" r="2.6" fill="#b394e8"/>
+<text x="792" y="279.3" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Search index: title, text, a</text>
+<text x="792" y="300.6" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">full-text column</text>
+<circle cx="781" cy="326.9" r="2.6" fill="#b394e8"/>
+<text x="792" y="331.9" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Graph: [[links]], backlinks,</text>
+<text x="792" y="353.2" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">page properties and</text>
+<text x="792" y="374.5" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">relationships</text>
+<circle cx="781" cy="400.79999999999995" r="2.6" fill="#b394e8"/>
+<text x="792" y="405.79999999999995" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Approved text: one append-only</text>
+<text x="792" y="427.09999999999997" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">row per approval</text>
+<circle cx="781" cy="453.4" r="2.6" fill="#b394e8"/>
+<text x="792" y="458.4" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">Review state: due, overdue,</text>
+<text x="792" y="479.7" fill="#cfc6d5" font-family="system-ui,-apple-system,sans-serif" font-size="15" font-weight="400" text-anchor="start">stale, in review, retired</text>
+<text x="42" y="590.0" fill="#b3a8bb" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">On a Mac, the .md files stay the durable copy, indexed locally in SQLite. Edits sync as CRDT operations, so two editors merge</text>
+<text x="42" y="610.59" fill="#b3a8bb" font-family="system-ui,-apple-system,sans-serif" font-size="14.5" font-weight="400" text-anchor="start">instead of overwriting. The server derives its search index and graph from the synced content.</text>
+</svg>
