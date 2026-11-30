@@ -242,7 +242,10 @@ export function formattingKeymap() {
     // Keep the long-standing portable `==text==` shortcut. The colored-mark
     // toolbar uses the richer transaction planner for the fixed HTML palette.
     { key: "Mod-Shift-h", run: toggleInline("=="), preventDefault: true },
-    { key: "Mod-k", run: insertLink, preventDefault: true },
+    // No `preventDefault: true` here: insertLink returns true (and CodeMirror then prevents the
+    // default) whenever it inserts a link, but a read-only page returns false and lets the press
+    // reach the web app, where Ctrl/⌘ + K opens Search.
+    { key: "Mod-k", run: insertLink },
     // Shift-Enter is a distinct key name from Enter, so lang-markdown's
     // `Prec.high` Enter binding (list continuation) never sees it — but the
     // default keymap DOES bind Enter's `shift` slot, which is why this must be
