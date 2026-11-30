@@ -1,6 +1,6 @@
 import { pool } from "../db/pool.js";
 import { ensureKnowledgeBasePolicy, sweepOrg } from "../governance/sweep.js";
-import { listReadableDocsInVault } from "../permissions/vault-docs.js";
+import { listReadableDocsInVault, listVisibleFolders } from "../permissions/vault-docs.js";
 import {
   readKbSettings,
   teamLeads,
@@ -114,7 +114,11 @@ export async function kbSettingsView(
     if (r.doc_id && readable.has(r.doc_id)) e.pages++;
     bySection.set(r.section_id, e);
   }
+  // A section the caller cannot see (Private, denied) is never named here,
+  // whatever their right to manage the settings.
+  const visibleFolders = new Set((await listVisibleFolders(userId, kb.vaultId)).map((f) => f.id));
   const sections = [...bySection.entries()]
+    .filter(([folderId]) => folderId === kb.folderId || visibleFolders.has(folderId))
     .map(([folderId, e]) => ({ folderId, name: folderId === kb.folderId ? "General" : e.name, pages: e.pages, general: folderId === kb.folderId }))
     .sort((a, b) => Number(a.general) - Number(b.general) || a.name.localeCompare(b.name));
 

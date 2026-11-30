@@ -272,4 +272,16 @@ describe("knowledge base reviewers by section", () => {
     await put(f, f.lead, { sectionReviewers: [{ folderId: f.dealDesk, reviewers: [{ kind: "user", id: f.aisha.userId }] }] });
     expect((await verdict(f.discount)).verifiers).toEqual([{ kind: "user", id: f.aisha.userId }]);
   });
+
+  it("never names a section the caller cannot see", async () => {
+    const f = await fixture();
+    await pool.query(
+      `INSERT INTO shares (id, org_id, resource_type, resource_id, principal_type, principal_id, permission)
+       VALUES ($1, $2, 'folder', $3, 'user', $4, 'denied')`,
+      [randomUUID(), f.org, f.sales, f.lead.userId],
+    );
+    const res = await req(f.lead, "GET", settingsPath(f));
+    expect(res.status, JSON.stringify(res.body)).toBe(200);
+    expect(res.body.sections.map((s: any) => s.name)).toEqual(["Deal Desk", "General"]);
+  });
 });
