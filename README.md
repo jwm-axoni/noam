@@ -1,6 +1,6 @@
 <div align="center">
 
-<img alt="Noam. Team knowledge. Still your files." src="docs/assets/readme-hero.webp">
+<img alt="Noam. Team knowledge. Still your files. Peekaboo waves in the corner." src="docs/assets/readme-hero.webp">
 
 # noam
 
@@ -19,7 +19,7 @@ Open a folder on your Mac and work in plain Markdown. Connect to a Noam server y
 | **Start** | Open an existing Markdown folder. No account or server required. | Deploy your own server and sign in to a workspace. |
 | **Write and organize** | Edit notes, search, follow backlinks, and use tasks, calendars, and boards. | Edit together live, organize pages into spaces, and browse views such as lists, tables, and boards. |
 | **Control what gets shared** | Your files stay in the folder you choose. | Set view and edit access, assign reviewers, and publish verified versions. |
-| **Work with AI** | Give a local agent access to files you choose. | Configure Ask to answer from accessible pages, or give a remote client scoped access through MCP. |
+| **Work with AI** | Give a local agent access to files you choose. | Set up company Ask, bring an installed AI tool on Mac, or connect an outside tool through MCP. |
 
 The current macOS download opens the classic local workspace if you haven't connected a server. The screenshots show a sample connected workspace built from source. See the [release notes](https://github.com/jwm-axoni/noam-releases/releases/latest) for the installer, and [build status](docs/STATUS.md) for what's in source.
 
@@ -41,11 +41,21 @@ Use page properties and named relationships to connect policies, projects, and d
 
 *Connected workspace relationships in the Properties panel.*
 
-## Ask from the workspace
+## Ask with Peekaboo
 
-When Ask is configured, you can start from Home or an open page. Answers cite pages you can access and prefer the approved text when it's available to you. AI suggestions can be reviewed before they change the page. The current source also supports using an installed Claude Code or Codex CLI for page questions on a connected Mac when workspace policy allows it. Check your installed build before relying on this option.
+Peekaboo is Noam’s mascot and the face of Ask. Open him on a page to ask a question, summarize what you’re reading, or suggest an edit you can review. You can make him yours in **Your settings → Your helper**. Pick a name, a color, an accessory, or how he talks. None of that changes what he can read.
 
-For external agents, [use a scoped MCP token](#connect-an-ai-through-mcp) rather than handing over a copy of the workspace.
+<img src="docs/assets/readme-peekaboo-light.webp" alt="Peekaboo, a smiling pair of overlapping cards, in the light-mode Your helper settings with Noam violet selected" width="720">
+
+Server-backed Ask can start from Home or an open page. It checks which pages you can read, prefers approved text when available, and links to its sources. Peekaboo isn’t a separate model. The answer comes from the AI you or your workspace chose.
+
+### Use company AI or bring your own
+
+| Route | How it works |
+| --- | --- |
+| **Host the Ask connection for your team** | Run the Noam server yourself and add an Anthropic API key in **Workspace settings → Connections** or set `ASK_ANTHROPIC_API_KEY` on the server. The server selects allowed context and sends it to Anthropic. Hosting Noam does not host the model itself. |
+| **Bring your own AI on Mac** | In current source, a connected Mac can use installed, signed-in **Claude Code** or **Codex** for questions about an open page, if the workspace allows personal AI. Choose it under **Your settings → Connections → Ask on this Mac**. Home Ask and page read-history questions still use the company server. This runs the CLI on your Mac, not necessarily the model. Check your build before relying on this option. |
+| **Connect an outside AI tool** | Use [MCP](#connect-an-ai-through-mcp) for clients you run separately. A personal tool works as you; a company agent can have its own scoped identity. The workspace can disable personal MCP tools and personal Mac Ask without turning off company agents. |
 
 ## Why Markdown still matters
 
@@ -53,19 +63,13 @@ Your local notes are ordinary `.md` files. Open them in another editor, track th
 
 ## Architecture
 
-![Noam architecture diagram: the desktop bridge keeps local Markdown files and the editor in sync through Y.Text. An optional server relays binary Yjs updates to a teammate's device](docs/assets/noam-bridge.png)
+![Light-mode Noam architecture: Markdown files and the live editor on your Mac, optional sync to a self-hosted workspace, and three AI routes for company Ask, personal Mac tools, and external MCP](docs/assets/readme-architecture-light.svg)
 
-*The desktop bridge runs locally. The server relays updates when sync is enabled.*
+- **On your Mac.** Tauri and Rust keep ordinary Markdown files and the editor in sync. A Yjs document merges edits without replacing the whole file, and SQLite keeps a local search index you can rebuild.
+- **On a server you run.** The optional Node and Hocuspocus stack lets Mac and browser users edit together. Postgres stores collaboration state, and the server handles spaces, access, approvals, and the review Inbox.
+- **At the AI boundary.** Company Ask checks access and workspace rules before sending context to Anthropic. The Mac CLI path runs through your chosen tool rather than Noam’s Ask server. An external MCP client acts with the identity and permissions it was granted.
 
-The bridge does the hard part:
-
-1. A person, Git operation, text editor, or local AI changes a `.md` file.
-2. The Rust watcher computes the change and applies it to a Yjs `Y.Text` document.
-3. CodeMirror and authorized peers edit the same Yjs document.
-4. Remote operations are serialized back to the local file with echo-loop suppression and atomic writes.
-5. SQLite indexes search, links, and tags from the files. It is derived data and can be rebuilt.
-
-On the server, Hocuspocus authenticates each document connection. Postgres stores binary Yjs updates and collaboration metadata. The desktop app recreates the readable Markdown file on each authorized device.
+See the [architecture specs](docs/specs/00-architecture-overview.md) for how the desktop bridge, server sync, and file model fit together.
 
 ## Release and source status
 
@@ -89,8 +93,8 @@ Beyond the core editor and sync, Noam adds a layer of automation and structured 
 
 - **Local mode does not need an account.** Editing, search, indexing, and local task views run on your Mac. By default, the app checks GitHub for updates without sending note content. You can turn checks off in Settings.
 - **You run the sync server.** A connected workspace stores collaboration data on the server you choose. Sync is not end-to-end encrypted: the server can reconstruct note content. See the [deployment guide](docs/DEPLOY.md) for TLS and backups.
-- **Ask is optional.** Selected context goes to the AI provider you configure for that request. Your server can record workspace-level activity and feedback for its admins. That is separate from the app's update checks.
-- **AI access is scoped.** Remote MCP clients need a workspace token and are subject to Noam permissions. A local agent with direct filesystem access is governed by the access you give it on your Mac, not by the MCP token.
+- **Ask is optional.** Company Ask sends selected context to Anthropic. A personal CLI can send context to its own provider under that tool’s settings. Running a CLI on your Mac doesn’t make inference offline. Your server can record workspace activity and feedback for admins.
+- **AI access depends on the route.** MCP clients act as a signed-in user or a scoped agent identity. A local agent given direct filesystem access is limited by the access you give it on your Mac, not by Noam’s MCP rules.
 
 ## Install
 
@@ -161,11 +165,7 @@ See [`deploy/compose/README.md`](deploy/compose/README.md) for TLS, backups, and
 
 A local agent needs no Noam-specific integration. Give it access to the workspace folder and the file watcher will carry its edits into the live document.
 
-For an agent that cannot reach the disk:
-
-1. Open **Workspace settings → MCP** and create a token.
-2. Point an MCP client at `https://<your-server>/api/mcp`.
-3. Send the token as `Authorization: Bearer mcp_…`.
+For a tool connecting to your server, go to **Your settings → Connections** for personal sign-in instructions, or **Workspace settings → Service identities** to set up a company agent. Point the client at `https://<your-server>/api/mcp` and authenticate with the connection or token you set up.
 
 The MCP server exposes tools including `read_note`, `search_notes`, `create_note`, `edit_note`, and `update_note`. Reads return a revision. Supplying it as `expectedRevision` makes a stale write fail instead of replacing newer work.
 
