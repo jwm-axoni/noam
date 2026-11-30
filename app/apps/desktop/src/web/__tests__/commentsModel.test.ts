@@ -259,3 +259,28 @@ describe("quoteDisplayText", () => {
     expect(quoteDisplayText("## ")).toBe("## ");
   });
 });
+
+describe("quoteDisplayText keeps technical text", () => {
+  it.each([
+    ["`Array<string>` here", "Array<string> here"],
+    ["Array<string> type", "Array<string> type"],
+    ["a<b && c>d", "a<b && c>d"],
+    ["`**x**` stays", "**x** stays"],
+    ["use `==` here", "use == here"],
+    ["a == b", "a == b"],
+    ["[link](https://x.com/a_(b)) after", "link after"],
+    ["`a`b`c`", "abc"],
+    ["file__init__.py stays", "file__init__.py stays"],
+    ["__Bold__ word", "Bold word"],
+  ])("%j reads as %j", (raw, shown) => {
+    expect(quoteDisplayText(raw)).toBe(shown);
+  });
+});
+
+it("quoteDisplayText stays fast on a hostile 1000-character quote", () => {
+  for (const s of ["<b" + " ".repeat(998), "<b" + " a".repeat(499), "**".repeat(500), "[".repeat(500) + "(".repeat(500), "`".repeat(1000), "<span" + " x=1".repeat(248) + " &", "_a ".repeat(333)]) {
+    const t = performance.now();
+    quoteDisplayText(s);
+    expect(performance.now() - t).toBeLessThan(100);
+  }
+});

@@ -23,6 +23,15 @@ export function anchorAt(text: string, from: number, to: number): Omit<CommentAn
   };
 }
 
+const HTML_TAGS =
+  "a|abbr|b|br|code|del|div|em|font|i|img|ins|kbd|mark|p|s|small|span|strike|strong|sub|sup|u|details|summary|iframe|script|style";
+
+// A known tag name, then only well-formed attributes, so `a<b && c>d` is text.
+const HTML_TAG_RE = new RegExp(
+  `</?(?:${HTML_TAGS})(?:\\s+[\\w-]+(?:=(?:"[^"]*"|'[^']*'|[^\\s<>"']+))?)*\\s*/?>`,
+  "gi",
+);
+
 /**
  * The quote as a reader sees it: the stored anchor stays the raw markdown (it
  * is what `findQuote` searches for, and what MCP agents get back), but the
@@ -44,27 +53,30 @@ export function quoteDisplayText(quote: string): string {
     if (/^\s*\|.*\|\s*$/.test(l)) l = l.trim().slice(1, -1).split("|").map((c) => c.trim()).filter(Boolean).join(" · "); // table row
     return l;
   });
-  // Escaped characters are literal text: park them out of the markers' way.
-  const escaped: string[] = [];
+  // Escapes and code spans are literal text: park them out of the markers' way.
+  const parked: string[] = [];
+  const park = (text: string) => `\u0000${parked.push(text) - 1}\u0001`;
   let t = lines
     .filter((l) => l.trim().length > 0)
     .join(" ")
-    .replace(/\\([\\`*_{}\[\]()#+\-.!|~=<>%])/g, (_, c: string) => `\uE000${escaped.push(c) - 1}\uE001`);
+    .replace(/[\u0000\u0001]/g, "")
+    .replace(/\\([\\`*_{}\[\]()#+\-.!|~=<>%])/g, (_, c: string) => park(c))
+    .replace(/(`+)([^`]+?)\1/g, (_, _ticks: string, code: string) => park(code)); // inline code
   t = t
     .replace(/%%[\s\S]*?%%/g, "") // hidden comments
-    .replace(/<\/?[a-zA-Z][^>]*>/g, "") // inline HTML tags
+    .replace(HTML_TAG_RE, "") // inline HTML tags, known names only
     .replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, "$1") // embeds
     .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2") // [[target|alias]]
     .replace(/\[\[([^\]]+)\]\]/g, "$1") // [[target]]
-    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1") // image
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // link
-    .replace(/`+([^`]+)`+/g, "$1") // inline code
-    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2") // bold
+    .replace(/!\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1") // image
+    .replace(/\[([^\]]+)\]\((?:[^()]|\([^()]*\))*\)/g, "$1") // link, one level of (…) in its URL
+    .replace(/\*\*(?=\S)([\s\S]*?\S)\*\*/g, "$1") // bold
+    .replace(/(^|[^\w])__(?=\S)([\s\S]*?\S)__(?!\w)/g, "$1$2") // bold, never a __dunder__ inside a word
     .replace(/(^|[^\w*])([*_])(?=\S)([\s\S]*?\S)\2(?![\w*])/g, "$1$3") // italic
     .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1") // strikethrough
     .replace(/==(?=\S)([\s\S]*?\S)==/g, "$1") // highlight
-    .replace(/\*\*|~~|==|`/g, "") // an unpaired marker cut by the selection edge
-    .replace(/\uE000(\d+)\uE001/g, (_, i: string) => escaped[Number(i)] ?? "")
+    .replace(/^(\*\*|~~)(?=\S)|(?<=\S)(\*\*|~~)$/g, "") // an unpaired marker cut by the selection edge
+    .replace(/\u0000(\d+)\u0001/g, (_, i: string) => parked[Number(i)] ?? "")
     .replace(/\s+/g, " ")
     .trim();
   return t.length > 0 ? t : quote;
