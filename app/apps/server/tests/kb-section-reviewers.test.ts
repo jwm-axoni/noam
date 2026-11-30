@@ -2,10 +2,12 @@ import { randomUUID } from "node:crypto";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { createApp } from "../src/http/app.js";
 import { sweepOrg } from "../src/governance/sweep.js";
+import { createStructureResweep } from "../src/governance/structure-resweep.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
 import { effectivePermission } from "../src/permissions/resolver.js";
 import { writesKnowledgeBase } from "../src/knowledge/base.js";
 import { canEditFolder } from "../src/permissions/http-gates.js";
+import { listReadableDocsInVault } from "../src/permissions/vault-docs.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
@@ -290,5 +292,90 @@ describe("knowledge base reviewers by section", () => {
     const res = await req(f.lead, "GET", settingsPath(f));
     expect(res.status, JSON.stringify(res.body)).toBe(200);
     expect(res.body.sections.map((s: any) => s.name)).toEqual(["Deal Desk", "General"]);
+  });
+
+  it("a page created or moved in a section gets its reviewers on the next structural change, not the next hour", async () => {
+    const f = await fixture();
+    await put(f, f.lead, {
+      draftWriters: "reviewers",
+      sectionReviewers: [
+        { folderId: f.sales, reviewers: [{ kind: "user", id: f.tomas.userId }] },
+        { folderId: f.dealDesk, reviewers: [{ kind: "user", id: f.aisha.userId }] },
+      ],
+    });
+    const fresh = await seedNote(f.vault, f.sales, "GTM Ops/Knowledge base/Sales/Playbook.md");
+    await pool.query("UPDATE notes SET folder_id = $2, rel_path = $3 WHERE id = $1", [
+      f.discount,
+      f.sales,
+      "GTM Ops/Knowledge base/Sales/Discounts.md",
+    ]);
+    const resweep = createStructureResweep({ delayMs: 5 });
+    resweep.touch(f.vault);
+    await new Promise((r) => setTimeout(r, 300));
+    await resweep.close();
+    expect((await verdict(fresh)).verifiers).toEqual([{ kind: "user", id: f.tomas.userId }]);
+    expect((await verdict(f.discount)).verifiers).toEqual([{ kind: "user", id: f.tomas.userId }]);
+    expect(await effectivePermission(f.tomas.userId, fresh)).toBe("edit");
+    expect(await effectivePermission(f.aisha.userId, f.discount)).toBe("none");
+  });
+
+  it("a section's reviewers read its drafts from where the page is now, before any sweep and past a page's own verifiers", async () => {
+    const f = await fixture();
+    await put(f, f.lead, {
+      draftWriters: "reviewers",
+      sectionReviewers: [
+        { folderId: f.sales, reviewers: [{ kind: "user", id: f.tomas.userId }] },
+        { folderId: f.kb, reviewers: [{ kind: "user", id: f.dana.userId }] },
+      ],
+    });
+    // No sweep after any of this: the page's folder chain decides, not the verdict.
+    const fresh = await seedNote(f.vault, f.sales, "GTM Ops/Knowledge base/Sales/Playbook.md");
+    await pool.query("UPDATE notes SET folder_id = $2, rel_path = $3 WHERE id = $1", [
+      f.discount,
+      f.sales,
+      "GTM Ops/Knowledge base/Sales/Discounts.md",
+    ]);
+    // A page rule naming someone else does not hide Stages from its section's reviewer.
+    await pool.query(
+      `INSERT INTO page_verification (doc_id, org_id, mode, verifiers) VALUES ($1, $2, 'approval', $3::jsonb)`,
+      [f.stages, f.org, JSON.stringify([{ kind: "user", id: f.mate.userId }])],
+    );
+    await sweepOrg(f.org);
+    const generalPage = await seedNote(f.vault, f.kb, "GTM Ops/Knowledge base/Welcome.md");
+    for (const doc of [fresh, f.discount, f.stages]) expect(await effectivePermission(f.tomas.userId, doc)).toBe("edit");
+    expect(await effectivePermission(f.dana.userId, generalPage)).toBe("edit");
+    expect(await effectivePermission(f.dana.userId, fresh)).toBe("none");
+    const tomasSet = await listReadableDocsInVault(f.tomas.userId, f.vault);
+    for (const doc of [fresh, f.discount, f.stages]) expect(tomasSet.has(doc)).toBe(true);
+    expect(tomasSet.has(f.charter)).toBe(false);
+    const danaSet = await listReadableDocsInVault(f.dana.userId, f.vault);
+    expect(danaSet.has(generalPage)).toBe(true);
+    expect(danaSet.has(fresh)).toBe(false);
+    // The page rule's own verifier still reads it too.
+    expect(await effectivePermission(f.mate.userId, f.stages)).not.toBe("none");
+  });
+
+  it("the structure resweep waits, runs once per burst, and once more for a change made during a run", async () => {
+    let runs = 0;
+    let release: () => void = () => {};
+    const resweep = createStructureResweep({
+      delayMs: 5,
+      orgToSweep: async (v) => (v === "none" ? null : "org-1"),
+      sweep: () => {
+        runs++;
+        return new Promise<void>((r) => (release = r));
+      },
+    });
+    resweep.touch("v1");
+    resweep.touch("v2");
+    resweep.touch("none");
+    await new Promise((r) => setTimeout(r, 40));
+    expect(runs).toBe(1);
+    resweep.touch("v1"); // during the run
+    release();
+    await new Promise((r) => setTimeout(r, 40));
+    expect(runs).toBe(2);
+    release();
+    await resweep.close();
   });
 });
