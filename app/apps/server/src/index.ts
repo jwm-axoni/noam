@@ -25,6 +25,7 @@ import { createVersionCapture, type EditActor, type VersionCapture } from "./ver
 import { maybeDailyCheckpoint } from "./versions/checkpoints.js";
 import { createFactoryWorker } from "./factory/worker.js";
 import { startFreshnessSweeper } from "./governance/sweep.js";
+import { createStructureResweep } from "./governance/structure-resweep.js";
 import { startTriggerScheduler } from "./factory/triggers.js";
 import { startSourcesScheduler } from "./sources/store.js";
 import { recordCrash, startProblemStore, startRun, stopProblemStore, stopRun } from "./system/problems.js";
@@ -112,10 +113,14 @@ async function main() {
   );
   await sync.listen();
 
-  const onRegistryChanged = (vaultId: string, originId: string | null) =>
+  // A page created or moved in a knowledge base gets its section's reviewers now, not at the next interval sweep.
+  const structureResweep = createStructureResweep();
+  const onRegistryChanged = (vaultId: string, originId: string | null) => {
+    structureResweep.touch(vaultId);
     void vaultChannel
       .publishRegistryChanged(vaultId, originId)
       .catch(broadcastFailed("registry-changed"));
+  };
 
   // The detached write path never reaches Hocuspocus, so it reports edits here.
   const docWriter = createDocWriter(
@@ -256,6 +261,7 @@ async function main() {
     vaultWss.close();
     // Before the sync server goes: a pending back-to-review check reads the live doc.
     await verifiedEdits?.close();
+    await structureResweep.close();
     await pubsub.close();
     await sync.destroy();
     process.exit(0);

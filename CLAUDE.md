@@ -2339,7 +2339,13 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   may approve it and, under `draftWriters: reviewers`, edit their own section only, beside the knowledge base's own
   reviewers who still write everywhere (`permissions/kb-drafts.ts`; General's reviewers do not count for the
   knowledge base folder itself, so they never read the other sections' drafts, and under reviewers-only they cannot
-  add a page right under the knowledge base). **Also tell**
+  add a page right under the knowledge base). The knowledge base's own reviewers edit a section that has its own list
+  but are not its verifiers, so only owners/admins and that section's reviewers approve there. A section's reviewers read
+  its drafts from where a page sits NOW (`knowledge/base.ts isSectionReviewer`, and the same section walk in
+  `kbReaderOnlyDocs`), not from the swept verdict, so a new or moved page reaches them at once and a page rule naming
+  other verifiers does not hide it from them. Any structural change (`onRegistryChanged`) also re-sweeps an org that has
+  a knowledge base about 1.5 s later (`governance/structure-resweep.ts`, one sweep per org per burst), so who may
+  approve a new or moved page follows within seconds instead of at the next `FRESHNESS_SWEEP_MINUTES`. **Also tell**
   (`alsoNotify`, `knowledge_base_settings.also_notify`, carried to `note_freshness.watchers`) puts the knowledge
   base's pages that need a check in those people's Inbox (To approve) with `canApprove: false`; it grants
   nothing, so it only reaches people who can already read the page (under reviewers-only drafts, a published-only
@@ -2349,7 +2355,7 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `sections: [{ folderId, name, pages, general }]`. Known gap: no email yet, for reviewers or Also tell (Noam
   sends no review emails today).
   Known gaps: "Team only" reading and two reviewers to publish are not built
-  (`readScope` accepts `company` only). Proofs: `tests/knowledge-base-settings.test.ts`.
+  (`readScope` accepts `company` only). Proofs: `tests/knowledge-base-settings.test.ts`, `tests/kb-section-reviewers.test.ts`.
 - `analytics/` + `http/routes/analytics.ts` — **page and usage analytics** (migration 055). `page_view_days`
   (one row per page, person and UTC day, `views` = visits: opens less than 30 min apart are one) is written by
   `POST /api/notes/:id/reads` on `open` (`recordPageView`, best effort); `page_feedback` holds one helpful vote per (page, person), a `note` only with

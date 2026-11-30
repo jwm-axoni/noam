@@ -116,8 +116,9 @@ export async function writesKnowledgeBase(
 
 /**
  * Does `userId` get the LIVE page of `docId`, which sits in `kb`? Draft
- * writers and owners/admins (`writesKnowledgeBase`), plus the page's named
- * verifiers, who must read the draft to review it.
+ * writers and owners/admins (`writesKnowledgeBase`), the reviewers of the
+ * section it sits in now, and the page's named verifiers, who must read the
+ * draft to review it.
  */
 export async function hasLiveKbAccess(
   userId: string,
@@ -126,14 +127,64 @@ export async function hasLiveKbAccess(
   db: Queryable = defaultPool,
 ): Promise<boolean> {
   if (await writesKnowledgeBase(userId, kb, db)) return true;
+  if (await isSectionReviewer(userId, docId, kb, db)) return true;
   return isNamedVerifier(userId, docId, db);
+}
+
+/**
+ * A person or live group in `list` (a JSONB array of `{ kind, id }`) that is
+ * `userSql`. One fragment for the point and set forms, so they cannot drift.
+ */
+function listNamesUserSql(listSql: string, userSql: string): string {
+  return `EXISTS (
+    SELECT 1 FROM jsonb_array_elements(${listSql}) v
+     WHERE (v->>'kind' = 'user' AND v->>'id' = ${userSql})
+        OR (v->>'kind' = 'group' AND EXISTS (
+              SELECT 1 FROM group_members gm JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
+               WHERE gm.group_id = v->>'id' AND gm.user_id = ${userSql})))`;
+}
+
+/**
+ * Is `userId` one of the reviewers of the section `docId` sits in NOW
+ * (migration 061)? Read off the folder chain, not the swept verdict, so a page
+ * just created in or moved into a section reaches its reviewers at once, and a
+ * page with reviewers of its own (a page rule) still reaches the section's,
+ * who may edit it under "reviewers only" drafts. The section is the folder
+ * right under the knowledge base on the chain, or the knowledge base itself
+ * (General) for a page right under it.
+ */
+async function isSectionReviewer(
+  userId: string,
+  docId: string,
+  kb: KnowledgeBase,
+  db: Queryable,
+): Promise<boolean> {
+  const { rows } = await db.query<{ ok: boolean }>(
+    `WITH RECURSIVE chain AS (
+        SELECT f.id, f.parent_id, 0 AS depth FROM folders f JOIN notes n ON n.folder_id = f.id WHERE n.id = $1
+        UNION ALL
+        SELECT p.id, p.parent_id, c.depth + 1 FROM chain c JOIN folders p ON p.id = c.parent_id
+         WHERE c.depth < 256 AND c.id <> $2
+     ),
+     section AS (
+       SELECT CASE WHEN k.depth = 0 THEN k.id ELSE (SELECT c.id FROM chain c WHERE c.depth = k.depth - 1) END AS id
+         FROM chain k WHERE k.id = $2
+     )
+     SELECT EXISTS (
+       SELECT 1 FROM knowledge_base_section_reviewers sr JOIN section s ON s.id = sr.section_folder_id
+        WHERE sr.kb_folder_id = $2 AND ${listNamesUserSql("sr.reviewers", "$3")}
+     ) AS ok`,
+    [docId, kb.folderId, userId],
+  );
+  return rows[0]?.ok === true;
 }
 
 /**
  * The set-based dual of the cap, for `vault-docs.ts listDocsInVault`: which of
  * `docs` (one vault's readable set) this person may only read as published.
  * Mirrors `hasLiveKbAccess` exactly: the same folder check per knowledge base,
- * the same `note_freshness.verifiers` rows `isNamedVerifier` reads. Only notes
+ * the same section reviewers off the folder chain (`isSectionReviewer`), the
+ * same `note_freshness.verifiers` rows `isNamedVerifier` reads. Only notes
  * are capped (attachments keep their own gate).
  */
 export async function kbReaderOnlyDocs(
@@ -160,23 +211,23 @@ export async function kbReaderOnlyDocs(
   // nest one, and the point and set forms must agree then too.
   const { rows: capped } = await db.query<{ id: string }>(
     `WITH RECURSIVE subtree AS (
-        SELECT id, id AS kb FROM folders WHERE id = ANY($5::text[])
+        SELECT id, id AS kb, id AS section FROM folders WHERE id = ANY($5::text[])
         UNION ALL
-        SELECT f.id, s.kb FROM folders f JOIN subtree s ON f.parent_id = s.id
+        SELECT f.id, s.kb, CASE WHEN s.id = s.kb THEN f.id ELSE s.section END
+          FROM folders f JOIN subtree s ON f.parent_id = s.id
          WHERE NOT (f.id = ANY($5::text[]))
      )
-     SELECT n.id FROM notes n
+     SELECT n.id FROM notes n JOIN subtree st ON st.id = n.folder_id
       WHERE n.vault_id = $1
-        AND n.folder_id IN (SELECT id FROM subtree WHERE kb = ANY($2::text[]))
+        AND st.kb = ANY($2::text[])
         AND n.id = ANY($3::text[])
         AND NOT EXISTS (
-          SELECT 1 FROM note_freshness f
-            CROSS JOIN LATERAL jsonb_array_elements(f.verifiers) v
-           WHERE f.doc_id = n.id
-             AND ((v->>'kind' = 'user' AND v->>'id' = $4)
-               OR (v->>'kind' = 'group' AND EXISTS (
-                     SELECT 1 FROM group_members gm JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
-                      WHERE gm.group_id = v->>'id' AND gm.user_id = $4)))
+          SELECT 1 FROM note_freshness f WHERE f.doc_id = n.id AND ${listNamesUserSql("f.verifiers", "$4")}
+        )
+        AND NOT EXISTS (
+          SELECT 1 FROM knowledge_base_section_reviewers sr
+           WHERE sr.kb_folder_id = st.kb AND sr.section_folder_id = st.section
+             AND ${listNamesUserSql("sr.reviewers", "$4")}
         )`,
     [vaultId, readerOf, [...docs], userId, rows.map((r) => r.folder_id)],
   );
