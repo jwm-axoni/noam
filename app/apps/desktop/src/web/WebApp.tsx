@@ -31,7 +31,7 @@ import { CommentsPanel, useNoteComments } from "./CommentsPanel";
 import { threadCounts, type MentionCandidate, type Placement, type ThreadTab } from "./commentsModel";
 import { resolveWikilink } from "./links";
 import { NoteTopBar, QuickOpen, SidebarTop, ICON, type MenuItem } from "./WebChrome";
-import { isSearchShortcut, createUntitledNote } from "./shell";
+import { opensSearch, createUntitledNote } from "./shell";
 import { readPropertiesMode, writePropertiesMode } from "../lib/prefs";
 import type { PropertiesMode } from "../lib/editor/frontmatter";
 import { toast } from "../lib/toast";
@@ -175,6 +175,11 @@ import {
 } from "./KnowledgeBase";
 import { actionsFor, kbCrumbs, inKnowledgeBasePath, kbForSpace, linkableNotes, publishTargets, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
+
+/** The open page as the row menu's windows take it (Rename, Move to…, Delete in the ⋯ menu). */
+function pageTarget(n: { docId: string; path: string; label: string }): RowTarget {
+  return { docId: n.docId, path: n.path, label: n.label };
+}
 
 function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
   for (const n of nodes) {
@@ -1161,7 +1166,9 @@ function WebWorkspace({
   const [propsMode, setPropsMode] = useState<PropertiesMode>(() => readPropertiesMode());
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!isSearchShortcut(e)) return;
+      // The editor binds Mod-k to "insert link" and marks the key handled; opensSearch skips a
+      // handled press, so the URL typed next lands in the link, not in the search box.
+      if (!opensSearch(e)) return;
       e.preventDefault();
       setSheetOpen(false);
       setSearchOpen(true);
@@ -1684,7 +1691,18 @@ function WebWorkspace({
     ...(kbPublishTargets.length > 0
       ? ([{ key: "publish-to-kb", label: "Publish to knowledge base…", onSelect: () => setPublishingToKb(true) }] as const)
       : []),
-    ...(note ? (["separator", { key: "export", label: "Export…", onSelect: () => setExporting(true) }] as const) : []),
+    // The open page's own Rename / Move / Delete: the row menu's windows, on this page. Like the row
+    // menu they add no permission; a refusal is the server's, in plain words.
+    ...(note
+      ? ([
+          "separator",
+          { key: "rename", label: "Rename", onSelect: () => setRowDialog({ kind: "rename", target: pageTarget(note) }) },
+          { key: "move", label: "Move to…", onSelect: () => setRowDialog({ kind: "move", target: pageTarget(note) }) },
+          { key: "export", label: "Export…", onSelect: () => setExporting(true) },
+          "separator",
+          { key: "delete", label: "Delete", onSelect: () => setRowDialog({ kind: "delete", target: pageTarget(note) }) },
+        ] as const)
+      : []),
   ];
   const sidebarTop = (
     <SidebarTop

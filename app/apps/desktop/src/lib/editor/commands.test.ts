@@ -126,6 +126,73 @@ describe("inline formatting", () => {
     view.destroy();
   });
 
+  // What a keyboard does: replace the selection with the typed text.
+  const type = (view: EditorView, s: string) =>
+    view.dispatch(view.state.replaceSelection(s), { userEvent: "input.type" });
+
+  // The sweep's N1: Mod-b, a word, Mod-b, more words used to delete the word,
+  // because the second press unwrapped it and left it selected.
+  it.each([
+    ["b", {}, "**"],
+    ["i", {}, "*"],
+    ["x", { shift: true }, "~~"],
+    ["H", { shift: true }, "=="],
+  ] as const)("Mod-%s: on, a word, off again, keep typing keeps the word", (key, mods, marker) => {
+    const view = mount("Hello ", 6);
+    press(view, key, { mod: true, ...mods });
+    type(view, "bold");
+    press(view, key, { mod: true, ...mods });
+    type(view, " after");
+    expect(text(view)).toBe(`Hello ${marker}bold${marker} after`);
+    view.destroy();
+  });
+
+  it("steps out of a span of several words", () => {
+    const view = mount("a ", 2);
+    press(view, "b", { mod: true });
+    type(view, "two words");
+    press(view, "b", { mod: true });
+    type(view, "!");
+    expect(text(view)).toBe("a **two words**!");
+    view.destroy();
+  });
+
+  it("drops an empty pair when pressed twice with nothing typed", () => {
+    const view = mount("x ", 2);
+    press(view, "b", { mod: true });
+    press(view, "b", { mod: true });
+    expect(text(view)).toBe("x ");
+    expect(view.state.selection.main.empty).toBe(true);
+    view.destroy();
+  });
+
+  it("keeps a bare caret when it wraps the word under it", () => {
+    const view = mount("make this bold", 12); // "bo|ld"
+    press(view, "b", { mod: true });
+    expect(view.state.selection.main.empty).toBe(true);
+    type(view, "X");
+    expect(text(view)).toBe("make this **boXld**");
+    view.destroy();
+  });
+
+  it("unwraps the word under a bare caret without selecting it", () => {
+    const view = mount("make **bold** text", 9); // "**bo|ld**"
+    press(view, "b", { mod: true });
+    expect(text(view)).toBe("make bold text");
+    expect(view.state.selection.main.empty).toBe(true);
+    type(view, "X");
+    expect(text(view)).toBe("make boXld text");
+    view.destroy();
+  });
+
+  it("italic inside bold does not step out mid-run", () => {
+    const view = mount("**bold**", 6); // "**bold|**"
+    press(view, "i", { mod: true });
+    // Not a step-out: the caret must not land between the two stars.
+    expect(view.state.selection.main.head).not.toBe(7);
+    view.destroy();
+  });
+
   it("trims whitespace the selection swept up", () => {
     const view = mount("one two three");
     // Select "two " — trailing space included, as a double-click often does.
