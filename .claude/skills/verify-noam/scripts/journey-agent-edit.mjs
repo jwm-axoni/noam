@@ -99,8 +99,17 @@ try {
   files.push({ file: shotBefore, sha256: sha(shotBefore) });
 
   const storedBefore = await updates();
+  // The reader must really be signed in (it can read the note), and its write must come back
+  // as the permission refusal, so a failed mint or a server error cannot pass for a refusal.
+  const readerRead = mcp("read_note", { docId }, "reader");
+  check("the reader agent's token works (read_note succeeds)", readerRead.ok, JSON.stringify(readerRead.body).slice(0, 160));
   const refused = mcp("append_note", { docId, text: `\n\nSHOULD-NOT-APPEAR ${marker}` }, "reader");
-  check("a reader agent's append_note is refused", !refused.ok, JSON.stringify(refused.body).slice(0, 160));
+  const refusal = refused.body?.result?.isError === true ? JSON.stringify(refused.body.result.content ?? "") : "";
+  check(
+    "a reader agent's append_note is refused as read-only",
+    !refused.ok && /read-only for you/.test(refusal),
+    JSON.stringify(refused.body).slice(0, 160),
+  );
   await page.waitForTimeout(1500);
   check("…and the open page did not change", !(await editor.innerText()).includes("SHOULD-NOT-APPEAR"));
   check("…and the server stored no update", (await updates()) === storedBefore, `${storedBefore} stored updates`);
