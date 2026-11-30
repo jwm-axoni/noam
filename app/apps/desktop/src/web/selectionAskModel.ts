@@ -13,6 +13,7 @@
 // again and closing the box do.
 
 import { ChangeSet } from "@codemirror/state";
+import { quoteDisplayText } from "./commentsModel";
 import { ASK_MAX_QUESTION_CHARS, applyRefusal, type AskStatus, type AskSuggestion, type AskTurn, type TextOp } from "./askModel";
 
 /** The server's cap on a selection (`ASK_MAX_QUESTION_CHARS`, `selection_too_long`). */
@@ -74,9 +75,13 @@ export function selectionExcerpt(text: string, max = 160): string {
   return one.length > max ? `${one.slice(0, max - 1).trimEnd()}…` : one;
 }
 
-/** The pinned quote above the phone sheet's box, and the quote a turn shows in the rail. */
+/**
+ * The pinned quote above the phone sheet's box, and the quote a turn shows in the rail:
+ * the selection read as plain text (no `**`, `[[ ]]` or `#` markers, like a comment's
+ * quote), one cut line. Display only: `selection` still sends the exact text.
+ */
 export function quoteLabel(text: string): string {
-  return selectionExcerpt(text, 280);
+  return selectionExcerpt(quoteDisplayText(text), 280);
 }
 
 function quotedName(pageName: string): string {

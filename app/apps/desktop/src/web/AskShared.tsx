@@ -25,6 +25,7 @@ import {
   type AskTurn,
 } from "./askModel";
 import { READ_ONLY_MESSAGE, quoteLabel } from "./selectionAskModel";
+import { quoteDisplayText } from "./commentsModel";
 import { askThreadsReducer, threadBusy, type AskThreads } from "./askThreads";
 import type { LiveEditHandle } from "./LiveNote";
 import { ICON } from "./WebChrome";
@@ -259,7 +260,7 @@ export function AskTurnView({
 /** The selected text a turn is about, as a quote (one line, cut, the whole text on hover). */
 export function SelectionQuote({ text, onRemove }: { text: string; onRemove?: () => void }) {
   return (
-    <div className="web-ask-quote" title={text}>
+    <div className="web-ask-quote" title={quoteDisplayText(text)}>
       <span className="web-ask-quote-text">“{quoteLabel(text)}”</span>
       {onRemove && (
         <button type="button" className="web-ask-quote-x" aria-label="Remove the selection" onClick={onRemove}>
