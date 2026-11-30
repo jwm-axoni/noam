@@ -80,7 +80,7 @@ What counts as proof here, from how Noam has actually been verified:
 
 - **The real path.** Sign in through the form and click what a person clicks. No test-only endpoints, no setting React state, no stubbed server routes except the two Ask routes when the run has no model key (say so).
 - **Action and result.** Capture the screen before and after, and the side effect: the row in Postgres, the stored Yjs update growing, the second browser seeing the edit, the MCP response.
-- **UI changes: 1280 and 390, light and dark**, the layout check clean on every shot, no sideways scroll, and a side-by-side against the mockup John picked (`docs/design/<feature>/`, whose README holds the parity list). Name every difference you see in words. "Matches" without a side-by-side is not a proof.
+- **UI changes: 1280 and 390, light and dark**, the layout check clean on every shot, no sideways scroll, and a side-by-side against the mockup the owner picked (`docs/design/<feature>/`, whose README holds the parity list). Name every difference you see in words. "Matches" without a side-by-side is not a proof.
 - **Permissions both ways.** Whatever an owner can do, check a plain member (`diego@testorg.demo`) is refused or sees less, in the UI and in the API answer.
 - **A verifier writes its own probe.** Re-running the writer's script proves only that the script passes. Drive at least one path the writer's script does not, and write the verdict as P0 / P1 / P2 findings tied to a line: a verdict line with the head SHA, then findings, then what you checked and found fine.
 - **Tests too.** `pnpm test` from `app/` runs everything; the server suite needs Postgres and wipes its database, so give it `DATABASE_URL=.../context_verify_tests`. One known failure on main: `tests/persistence.test.ts > loadDocDiff ... caches a doc's state vector` (listed in `.factory/project.json`).
@@ -96,4 +96,4 @@ It stops only the process group launch.sh recorded (never by name), copies the s
 
 ## Feature map
 
-`features/README.md` lists the mapped features and, for each area, the browser script that already drives it. Keep it honest with `maintain-verification-skill` when screens change.
+`features/README.md` lists the mapped features and, for each area, the browser script that already drives it. When a screen changes, update its feature file in the same pull request.
