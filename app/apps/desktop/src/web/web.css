@@ -12846,6 +12846,22 @@ div.web-helper-loadnote > .web-btn {
 .web-main.has-drawer .web-kb-outline {
   display: none;
 }
+/* While the outline shows, the page keeps clear of it: the title, the step strip
+   and the text all stop short of its column instead of running underneath.
+   Room = the outline's 190 px + its 20 px right offset + a 22 px gap. Full width
+   gives it up outright; the 660 px column only moves over when the pane is too
+   narrow for it to stay centred clear of the outline (2 x room + 660 px). */
+@media (min-width: 1240px) {
+  .web-main:not(.has-drawer) .web-note:has(~ .web-kb-outline) {
+    --kb-outline-room: 232px;
+  }
+  .web-main:not(.has-drawer) .web-note[data-width="full"]:has(~ .web-kb-outline) {
+    padding-right: var(--kb-outline-room);
+  }
+  .web-main:not(.has-drawer) .web-note[data-width="normal"]:has(~ .web-kb-outline) {
+    padding-right: max(0px, calc(2 * var(--kb-outline-room) + var(--editor-measure) - 100%));
+  }
+}
 
 /* The sidebar's KNOWLEDGE BASE tree. */
 .web-kb-head {
