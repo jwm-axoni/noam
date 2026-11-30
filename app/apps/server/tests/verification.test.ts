@@ -291,10 +291,12 @@ describe("verification rules", () => {
       f.admin,
       f.org,
       policy({
-        stale: { afterNoEditDays: null, approvalDriftDays: null, reviewDueCounts: false, flagUnapprovedInManagedAfterDays: 0 },
+        stale: { afterNoEditDays: null, approvalDriftDays: null, reviewDueCounts: false, flagUnapprovedInManagedAfterDays: 1 },
         types: [{ type: "policy", mode: "approval", reviewIntervalDays: null, verifiers: [{ kind: "user", id: f.verifier.userId }] }],
       }),
     );
+    // The flag takes at least a day (days settings are positive whole numbers), so look two days on.
+    await sweepOrg(f.org, { now: inDays(2) });
     expect((await fresh(doc)).state).toBe("unapproved");
 
     await seedLock(f.org, "file", doc, { type: "user", id: f.other.userId }); // view only

@@ -422,10 +422,25 @@ try {
     );
   }
   check("the page shows the server's list, other tab included", await page.locator(".web-admin-allow").getByText("other-tab-model").isVisible());
+  // Remove always asks first (nothing uses other-tab-model, so it is the plain question); Keep keeps it.
+  const allowCount = async (name) =>
+    (await db.query(`SELECT count(*)::int AS n FROM egress_allowlist WHERE org_id = $1 AND name = $2`, [seed.orgId, name])).rows[0].n;
   await page.getByRole("button", { name: "Remove other-tab-model" }).click();
+  await page.getByRole("button", { name: "Yes, remove other-tab-model" }).waitFor({ timeout: 10000 });
+  check(
+    "Remove asks first, even for a model nothing uses",
+    (await page.locator(".web-admin-allow .web-admin-confirm-inline").innerText()).includes("Remove other-tab-model? Once it's off the list"),
+  );
+  check("…and nothing is removed yet", (await allowCount("other-tab-model")) === 1);
+  await page.locator(".web-admin-allow .web-admin-confirm-inline").getByRole("button", { name: "Keep" }).click();
+  check("Keep closes the question", (await page.locator(".web-admin-allow .web-admin-confirm-inline").count()) === 0);
+  check("…and keeps the model", (await allowCount("other-tab-model")) === 1);
+  await page.getByRole("button", { name: "Remove other-tab-model" }).click();
+  await page.getByRole("button", { name: "Yes, remove other-tab-model" }).click();
   await page.getByText("Saved · other-tab-model removed").waitFor({ timeout: 10000 });
   await page.screenshot({ path: join(SHOTS, "egress-1280.png"), fullPage: true });
   await page.getByRole("button", { name: "Remove summarizer-v2" }).click();
+  await page.getByRole("button", { name: "Yes, remove summarizer-v2" }).click();
   await page.getByText("Saved · summarizer-v2 removed").waitFor({ timeout: 10000 });
   {
     const { rows } = await db.query(`SELECT count(*)::int AS n FROM egress_allowlist WHERE org_id = $1 AND name = 'summarizer-v2'`, [seed.orgId]);

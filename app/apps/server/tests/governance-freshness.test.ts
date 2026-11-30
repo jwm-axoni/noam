@@ -159,6 +159,13 @@ describe("freshness governance", () => {
       [policy({ default: { reviewIntervalDays: 1.5, reviewer: { kind: "owner" } } })],
       [policy({ default: { reviewIntervalDays: 30, reviewer: { kind: "group" } } })],
       [policy({ stale: { afterNoEditDays: -1 } })],
+      // Every days setting is a positive whole number (1 to 3650): 0, a minus, a fraction and a string are refused.
+      [policy({ stale: { approvalDriftDays: 0 } })],
+      [policy({ stale: { approvalDriftDays: -5 } })],
+      [policy({ stale: { approvalDriftDays: "14" } })],
+      [policy({ stale: { flagUnapprovedInManagedAfterDays: 0 } })],
+      [policy({ stale: { flagUnapprovedInManagedAfterDays: 2.5 } })],
+      [policy({ stale: { afterNoEditDays: 3651 } })],
       [policy({ stale: { reviewDueCounts: "yes" } })],
       [policy({ feedRecipients: ["everyone"] })],
       [policy({ feedRecipients: ["stewards"] }), "unsupported_recipient"],

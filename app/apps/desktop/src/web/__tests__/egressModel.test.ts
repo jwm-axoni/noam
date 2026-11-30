@@ -12,6 +12,7 @@ import {
   parseEgressTab,
   recentRefusals,
   removeName,
+  removeConfirmText,
   removeWarning,
   whenText,
   type AuditNames,
@@ -97,6 +98,12 @@ describe("the models and tools tables", () => {
     const rows = allowRows("model", list, managed, used);
     expect(removeWarning(rows[0])).toBe("Ask and Handbook bot use assistant-large. Once it's off the list, managed spaces refuse it.");
     expect(removeWarning(rows[1])).toBeNull();
+  });
+
+  it("asks before every remove, warning when something uses it", () => {
+    const rows = allowRows("model", list, managed, used);
+    expect(removeConfirmText(rows[0])).toBe(removeWarning(rows[0]));
+    expect(removeConfirmText(rows[1])).toBe(`Remove ${rows[1].name}? Once it's off the list, managed spaces refuse it.`);
   });
 });
 
