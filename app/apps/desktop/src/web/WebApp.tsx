@@ -1251,14 +1251,14 @@ function WebWorkspace({
             openNote: () => {
               // The Published side of a knowledge base page has no editor: the CLI reads what is shown.
               const shown = publishedShownRef.current;
-              if (shown) return { docId: shown.docId, path: shown.path, text: shown.text };
+              if (shown) return { docId: shown.docId, path: shown.path, text: shown.text, answerOnly: true };
               const h = editHandle.current;
               return h ? { docId: h.docId, path: notePathRef.current, text: h.text() } : null;
             },
             recheck: () =>
               orgId
                 ? ownToolsAllowedNow(api, orgId).then((ok) => {
-                    if (!ok) refreshLocalAskFacts();
+                    if (ok === false) refreshLocalAskFacts();
                     return ok;
                   })
                 : Promise.resolve(false),

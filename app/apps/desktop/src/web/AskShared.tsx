@@ -70,9 +70,9 @@ export interface LocalAskRunner {
   agent: LocalAskAgent;
   backend: AskBackend;
   /** The open note as the editor holds it now: what the CLI reads. Null when no editor is bound. */
-  openNote: () => { docId: string; path: string; text: string } | null;
-  /** The workspace's policy read again right before a question goes out: false stops it. */
-  recheck: () => Promise<boolean>;
+  openNote: () => { docId: string; path: string; text: string; answerOnly?: boolean } | null;
+  /** The workspace's policy read again right before a question goes out: anything but true stops it. */
+  recheck: () => Promise<boolean | "unknown">;
 }
 
 export interface AskThreadsApi {
@@ -83,7 +83,12 @@ export interface AskThreadsApi {
   clear: (key: string) => void;
 }
 
-class PolicyLocked extends Error {}
+class PolicyLocked extends Error {
+  constructor(readonly unknown: boolean) {
+    super("policy");
+  }
+}
+const LOCAL_UNCHECKED = "Couldn't check your workspace's AI settings, so nothing was sent. Check your connection and ask again.";
 const LOCAL_LOCKED = "Your workspace now uses company AI only, so nothing was sent to this Mac's tool. Ask again to use the company's Claude.";
 const LOCAL_NO_PAGE = "This page isn't open here yet, so nothing was sent. Try again in a moment.";
 
@@ -129,13 +134,16 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
         runner
           .recheck()
           .then((allowed) => {
-            if (!allowed) throw new PolicyLocked();
-            return runLocalAsk(runner, note, { question: q, history, selection });
+            if (allowed !== true) throw new PolicyLocked(allowed === "unknown");
+            return runLocalAsk(runner, note, { question: q, history, selection }, undefined, !!open.answerOnly);
           })
           .then(
             (reply) => patch(key, id, { state: "answered", reply }),
             (err: unknown) =>
-              patch(key, id, { state: "failed", error: err instanceof PolicyLocked ? LOCAL_LOCKED : localAskError(runner.agent, err) }),
+              patch(key, id, {
+                state: "failed",
+                error: err instanceof PolicyLocked ? (err.unknown ? LOCAL_UNCHECKED : LOCAL_LOCKED) : localAskError(runner.agent, err),
+              }),
           );
         return id;
       }

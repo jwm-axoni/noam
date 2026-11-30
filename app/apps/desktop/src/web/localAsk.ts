@@ -2,7 +2,7 @@
 // hook the Ask surfaces read. A browser tab has no host, so nothing here runs
 // there. Every decision is in the pure localAskModel.ts.
 
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { ApiClient } from "../lib/api";
 import * as ipc from "../lib/ipc";
 import type { LocalAgentId } from "../lib/ipc";
@@ -82,11 +82,11 @@ function useRefreshCount(): number {
   return useSyncExternalStore(subscribeRefresh, () => refreshCount, () => 0);
 }
 
-/** The workspace's policy read fresh: true only when it says own tools are allowed. Any failure is false. */
-export function ownToolsAllowedNow(api: ApiClient, orgId: string): Promise<boolean> {
+/** The workspace's policy read fresh: "unknown" when it could not be read (the caller treats that as no). */
+export function ownToolsAllowedNow(api: ApiClient, orgId: string): Promise<boolean | "unknown"> {
   return api.myConnections(orgId).then(
     (d) => d.ownToolsAllowed === true,
-    () => false,
+    () => "unknown" as const,
   );
 }
 
@@ -96,13 +96,15 @@ export function ownToolsAllowedNow(api: ApiClient, orgId: string): Promise<boole
 export function useLocalAskFacts(api: ApiClient, orgId: string | null, host: LocalAskHost | null | undefined, ownKey = 0): LocalAskFacts | null {
   const choice = useAskWith();
   const refreshKey = ownKey + useRefreshCount();
+  // A forced rescan (a login shell) only for a refresh asked for since this hook mounted.
+  const mountedAt = useRef(refreshKey);
   const [policy, setPolicy] = useState<{ orgId: string; allowed: boolean } | null>(null);
   const [installed, setInstalled] = useState<LocalAgentId[] | null>(null);
   const wanted = !!host && !!orgId;
   useEffect(() => {
     if (!host) return;
     let cancelled = false;
-    host.agents(refreshKey > 0).then(
+    host.agents(refreshKey !== mountedAt.current).then(
       (ids) => !cancelled && setInstalled(ids),
       () => !cancelled && setInstalled([]),
     );
@@ -114,7 +116,7 @@ export function useLocalAskFacts(api: ApiClient, orgId: string | null, host: Loc
     if (!wanted || !orgId) return;
     let cancelled = false;
     // A failed read is treated as "company AI only": the safe side of the policy.
-    ownToolsAllowedNow(api, orgId).then((allowed) => !cancelled && setPolicy({ orgId, allowed }));
+    ownToolsAllowedNow(api, orgId).then((allowed) => !cancelled && setPolicy({ orgId, allowed: allowed === true }));
     return () => {
       cancelled = true;
     };

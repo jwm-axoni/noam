@@ -145,3 +145,15 @@ describe("a stalled CLI", () => {
     expect(localAskError("claude", err)).toMatch(/didn't answer within five minutes/);
   });
 });
+
+describe("the deadline and a published page", () => {
+  it("cancels the run when it gives up, and drops suggestions when only answers are wanted", async () => {
+    let signal: AbortSignal | undefined;
+    const hang: AskBackend = { run: (r) => ((signal = r.signal), new Promise(() => {})) };
+    await runLocalAsk({ agent: "codex", backend: hang }, { docId: "d", path: "a.md", text: "x" }, { question: "q", history: [] }, 10).catch(() => {});
+    expect(signal?.aborted).toBe(true);
+    const edits: AskBackend = { run: async () => ({ text: "ok", proposals: [{ title: "t", anchor: "x", replacement: "y", mode: "replace" }], rejectedCalls: 0, stopReason: null }) };
+    const reply = await runLocalAsk({ agent: "codex", backend: edits }, { docId: "d", path: "a.md", text: "x" }, { question: "q", history: [] }, undefined, true);
+    expect(reply).not.toHaveProperty("suggestions");
+  });
+});

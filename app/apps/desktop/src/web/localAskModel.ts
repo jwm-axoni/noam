@@ -164,11 +164,18 @@ export async function runLocalAsk(
   note: { docId: string; path: string; text: string },
   ask: { question: string; history: readonly AskHistoryTurn[]; selection?: string },
   deadlineMs = LOCAL_ASK_DEADLINE_MS,
+  /** A page read as its published text (no editor holds it): answers only, no suggested changes. */
+  answerOnly = false,
 ): Promise<AskReply> {
   const revision = await sha256Text(note.text);
+  // Past the deadline the run is cancelled (the runner stops the CLI), not just ignored.
+  const abort = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new LocalAskTimeout()), deadlineMs);
+    timer = setTimeout(() => {
+      abort.abort();
+      reject(new LocalAskTimeout());
+    }, deadlineMs);
   });
   const run = runner.backend.run(
     {
@@ -176,9 +183,10 @@ export async function runLocalAsk(
       history: ask.history.map((h) => ({ role: h.role, text: h.content })),
       question: ask.question,
       context: { note: { path: note.path, text: note.text }, ...(ask.selection ? { selection: ask.selection } : {}), related: [] },
+      signal: abort.signal,
     },
     () => {},
   );
   const result = await Promise.race([run, late]).finally(() => clearTimeout(timer));
-  return localReply({ agent: runner.agent, text: result.text, proposals: result.proposals, docId: note.docId, noteText: note.text, revision });
+  return localReply({ agent: runner.agent, text: result.text, proposals: answerOnly ? [] : result.proposals, docId: note.docId, noteText: note.text, revision });
 }
