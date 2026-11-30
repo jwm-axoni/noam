@@ -1922,7 +1922,10 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   actor and swallows its own errors. It skips a vault whose org has no governance policy (cached for 5 s, so an
   ungoverned org pays no lock query per edit), and an edit that landed before the page's latest confirmation or
   approval (`editedBeforeVerified`) — but only when that confirmation's author may sign off the editor's change
-  (`confirmationCovers`): the editor's own "Still accurate", pressed before the check ran, covers nothing. `sendBackToReview` then re-reads the lock under `withLifecycleLock` and sets
+  (`confirmationCovers`) and it confirmed the text the page holds now (its `revision`, so a confirmation whose read
+  missed the edit covers nothing): the editor's own "Still accurate", pressed before the check ran, covers nothing.
+  On shutdown `close()` runs the checks still inside the throttle and waits for them (5 s at most) before the sync
+  server goes. `sendBackToReview` then re-reads the lock under `withLifecycleLock` and sets
   `in_review` with `origin = 'edited_after_verified'` and the message "Edited after it was verified", then
   resweeps. **The sync socket is NOT hard-locked**: the read-only editor is a UI lock only, so any socket edit
   (an old client, a script) goes through and just sends the page back to review. Agents and HTTP are hard-locked:
@@ -1936,7 +1939,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   to them, and never by its editor (`note_lifecycle.set_by`) even when they are one of those. Workspace owners and
   admins are the one exception: they can change the rules anyway, and a one-person workspace must not be stuck.
   That holds for "Still accurate" (which ends it only under a RECURRING check; under approval steps the new text
-  needs a real approval), for withdraw (no requester exemption) and for approve (403 `self_sign_off`). A
+  needs a real approval, and only while the live text, re-read under the lifecycle lock, is still the text it
+  confirmed: an edit landing between its read and the lock keeps the review), for withdraw (no requester exemption) and for approve (403 `self_sign_off`). A
   `request_review` on it keeps its origin and editor (`setLifecycle` never drops `edited_after_verified` while
   the row stays in review), so re-asking and withdrawing cannot launder it. The `reviewer` the UI names leaves
   the editor out too (`reviewerExcludingEditor`): the other named verifiers, else the workspace admins when the

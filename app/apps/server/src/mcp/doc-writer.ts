@@ -3,7 +3,7 @@ import * as Y from "yjs";
 import type { LocalTransactionOrigin, Server } from "@hocuspocus/server";
 import { formatDocName } from "../sync/doc-name.js";
 import type { SyncContext } from "../sync/hocuspocus.js";
-import { appendUpdate, compareStateVectors, loadDocState } from "../yjs/persistence.js";
+import { appendUpdate, compareStateVectors, loadDocState, type Queryable } from "../yjs/persistence.js";
 import { indexDoc } from "../index/indexer.js";
 import { config } from "../config.js";
 
@@ -127,7 +127,8 @@ export interface DocWriter {
    * Callers that snapshot content MUST use this: treating "not uploaded yet" as
    * "empty note" is how a checkpoint ends up bulldozing real text with "".
    */
-  peekContent(vaultId: string, docId: string): Promise<string | null>;
+  /** `db`: read the stored state through this client (a caller holding a transaction must not take a second pool connection). */
+  peekContent(vaultId: string, docId: string, db?: Queryable): Promise<string | null>;
 }
 
 /**
@@ -319,10 +320,10 @@ export function createDocWriter(
 
   // A plain closure, NOT a method using `this`: call sites hand these functions
   // around detached (`readContent: docWriter.readContent`), where `this` dies.
-  async function peekContent(vaultId: string, docId: string): Promise<string | null> {
+  async function peekContent(vaultId: string, docId: string, db?: Queryable): Promise<string | null> {
     const live = server.hocuspocus.documents.get(formatDocName(vaultId, docId));
     if (live) return live.getText(CONTENT_FIELD).toString();
-    const state = await loadDocState(docId);
+    const state = await loadDocState(docId, db);
     // No state is NOT an empty note: it is a note whose content has never
     // reached this server. The distinction is load-bearing for checkpoints.
     if (!state) return null;

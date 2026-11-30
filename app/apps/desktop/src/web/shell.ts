@@ -96,6 +96,14 @@ export function isSearchShortcut(e: { key: string; metaKey: boolean; ctrlKey: bo
   return e.key.toLowerCase() === "k" && (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey;
 }
 
+/**
+ * Should this key press open Search? Only when nothing else already handled it: inside the editor
+ * Ctrl/⌘ + K inserts a link and marks the event handled, so Search stays shut there.
+ */
+export function opensSearch(e: { key: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; defaultPrevented: boolean }): boolean {
+  return isSearchShortcut(e) && !e.defaultPrevented;
+}
+
 /** Search needs at least this many characters before it asks the server. */
 export const SEARCH_MIN_CHARS = 2;
 

@@ -15,7 +15,10 @@
 //      highlighted, the resolved one is not;
 //    - a click on a highlight opens the panel on that thread (Open 2 |
 //      Resolved 1, the agent's chip, "1 reply · Amara Okafor");
-//    - a selection gets the toolbar (Bold, Link | Comment); Comment opens a
+//    - with the panel closed, Comment on a selection opens it with the box
+//      focused, and words typed without a click land in it;
+//    - a selection gets the toolbar (Comment only: the page is verified and
+//      so opens locked; Bold and Link show once Edit unlocks it); Comment opens a
 //      focused composer, and the thread it sends is stored with its quote,
 //      context and Yjs positions, then highlighted;
 //    - a reply with an "@" pick stores the mention;
@@ -193,6 +196,27 @@ try {
   check("open threads are highlighted in the text", lit.join("|").includes("11:00 to 15:00 in your own time zone") && lit.join("|").includes("$600 a year"), lit.join(" | "));
   check("…the resolved one is not", !lit.join("|").includes("five working days"));
 
+  // ── Comment with the panel closed: typing lands in the box, no click ───────
+  // The drawer used to move focus to its heading after the box had focused
+  // itself, so the first words typed went nowhere (UI sweep F3).
+  check("the Comments panel starts closed", (await page.locator('.web-drawer[data-tab="comments"]').count()) === 0);
+  await selectText(page, "Meetings that need everyone");
+  const firstBar = page.locator(".cm-comment-toolbar");
+  await firstBar.waitFor({ timeout: 5000 });
+  await firstBar.getByRole("button", { name: "Comment" }).click();
+  const firstDraft = page.locator('.web-drawer[data-tab="comments"] .web-cmt-card.is-draft');
+  await firstDraft.waitFor();
+  await page.waitForTimeout(200);
+  check("…Comment opens it with the new box focused", await page.evaluate(() => document.activeElement?.matches(".web-cmt-card.is-draft textarea") === true));
+  await page.keyboard.type("Typed straight away");
+  const typed = await firstDraft.locator("textarea").inputValue();
+  check("…and what is typed without a click lands in the box", typed === "Typed straight away", JSON.stringify(typed));
+  await page.screenshot({ path: join(SHOTS, "comments-typed-without-click-1280.png") });
+  await firstDraft.getByRole("button", { name: "Cancel" }).click();
+  await firstDraft.waitFor({ state: "detached" });
+  await page.locator(".web-drawer-close").click();
+  await page.locator('.web-drawer[data-tab="comments"]').waitFor({ state: "detached" });
+
   // ── Click a highlight: the panel opens on that thread ───────────────────────
   await page.locator(".cm-comment-hl", { hasText: "11:00" }).first().click();
   const panel = page.locator('.web-drawer[data-tab="comments"]');
@@ -213,11 +237,22 @@ try {
   check("…and collapsed to a reply summary", (await agentCard.locator(".web-cmt-summary").innerText()) === "1 reply · Amara Okafor");
 
   // ── Select text: the toolbar, then a new comment ─────────────────────────
+  // Remote work is a verified page (the verified lock, #173): choose Edit first,
+  // or the toolbar is the read-only one (Comment alone).
+  const editBtn = page.getByRole("button", { name: "Edit", exact: true });
+  if (await editBtn.isVisible().catch(() => false)) {
+    await editBtn.click();
+    await page.locator(".web-verify-edit-pop").getByRole("button", { name: "Edit page" }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector(".web-note[data-readonly='true']"), null, { timeout: 10000 });
+  }
   await selectText(page, "Submit receipts within 30 days");
   const toolbar = page.locator(".cm-comment-toolbar");
   await toolbar.waitFor({ timeout: 5000 });
   const tools = await toolbar.locator("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
-  check("a selection gets Bold, Link and Comment", JSON.stringify(tools) === JSON.stringify(["Bold", "Link", "Comment"]), tools.join(","));
+  // "Remote work" is a verified page, so it opens locked (read-only, #173):
+  // Bold and Link are editing tools and only show once Edit unlocks it.
+  check("a selection on the locked (verified) page gets Comment only", JSON.stringify(tools) === JSON.stringify(["Comment"]), tools.join(","));
   const overlap = await page.evaluate(() => {
     const a = document.querySelector(".cm-comment-toolbar")?.getBoundingClientRect();
     const h = document.querySelector(".cm-highlight-toolbar:not([hidden])")?.getBoundingClientRect();
@@ -306,6 +341,42 @@ try {
   await panel.locator(".web-cmt-card", { hasText: "Submit receipts" }).getByRole("button", { name: "Reopen" }).click();
   await page.waitForFunction(() => document.querySelector(".web-rail-count")?.textContent === "3", null, { timeout: 5000 });
   check("Reopen brings it back", (await one(`SELECT resolved_at FROM comment_threads WHERE id = $1`, [made.id])).resolved_at === null);
+
+  // ── Quotes read as text, not Markdown (sweep F5) ─────────────────────────
+  // Two threads stored the way any client may store them: the raw markdown of
+  // the selection. One still sits in the page (a heading and the line under
+  // it); the other's text is gone, so it shows as orphaned.
+  const me = await one(`SELECT created_by, created_participant FROM comment_threads WHERE id = $1`, [made.id]);
+  for (const [quote, body] of [
+    ["## Equipment\n\nIT ships a laptop", "Is a docking station included?"],
+    ["**Bold** words, [a link](https://example.com/x) and [[Remote work]]", "This line was rewritten."],
+  ]) {
+    const tid = `e2e-md-${body.length}`;
+    await db.query(
+      `INSERT INTO comment_threads (id, org_id, vault_id, doc_id, quote, prefix, suffix, created_by, created_participant)
+       VALUES ($1, $2, $3, $4, $5, '', '', $6, $7)`,
+      [tid, org.id, vault.id, remote, quote, me.created_by, me.created_participant],
+    );
+    await db.query(
+      `INSERT INTO comments (id, thread_id, doc_id, author_user_id, author_participant_id, via, body, mentions)
+       VALUES ($1, $2, $3, $4, $5, 'web', $6, '{}'::text[])`,
+      [`${tid}-c`, tid, remote, me.created_by, me.created_participant, body],
+    );
+  }
+  await page.keyboard.press("Escape");
+  await page.goto(noteUrl, { waitUntil: "load" });
+  await page.locator(".cm-comment-hl").first().waitFor({ timeout: 20000 });
+  if (!(await panel.isVisible())) await rail.click();
+  await panel.locator(".web-cmt-card", { hasText: "docking station" }).waitFor({ timeout: 10000 });
+  const mdQuote = (await panel.locator(".web-cmt-card", { hasText: "docking station" }).locator(".web-cmt-quote").innerText()).replace(/\s+/g, " ").trim();
+  check("a heading quote reads as its words", mdQuote === "Equipment IT ships a laptop", mdQuote);
+  const orphanQuote = (await panel.locator(".web-cmt-card", { hasText: "rewritten" }).locator(".web-cmt-quote").innerText()).trim();
+  check("bold, a link and a [[link]] read as their text", orphanQuote === "Bold words, a link and Remote work", orphanQuote);
+  check("…and that thread still says its text moved", (await panel.locator(".web-cmt-card", { hasText: "rewritten" }).locator(".web-cmt-orphan").count()) === 1);
+  check("the quoted heading is still highlighted in the page", (await page.locator(".cm-comment-hl").allInnerTexts()).join("|").includes("IT ships a laptop"));
+  await panel.locator(".web-cmt-card", { hasText: "docking station" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "comments-quote-plain-1280.png") });
 
   // ── 390 px ────────────────────────────────────────────────────────────────
   await page.keyboard.press("Escape");

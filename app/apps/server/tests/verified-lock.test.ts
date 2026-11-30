@@ -563,6 +563,89 @@ describe("verified lock: server", () => {
     watcher.stop();
   });
 
+  it("an edit that lands between a Still accurate's read and its lock keeps the page in review", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const token = (await createMcpToken({ userId: f.editor.userId, organizationId: f.org }, "t")).token;
+    await call(token, "append_note", { docId, text: "Bring your ID.\n", editVerified: true });
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review", origin: "edited_after_verified" });
+    // The reviewer's read sees the text so far; a further edit lands before the lock.
+    let landing: (() => Promise<void>) | null = () => writeBody(docId, "Typed after the read.\n");
+    const racing = {
+      ...docWriter,
+      peekContent: async (vaultId: string, id: string, db?: Parameters<typeof docWriter.peekContent>[2]) => {
+        const text = await docWriter.peekContent(vaultId, id, db);
+        const edit = landing;
+        landing = null;
+        if (edit) await edit();
+        return text;
+      },
+    };
+    const racingApp = createApp(testAppDeps({ docWriter: racing }));
+    const res = await racingApp.fetch(
+      new Request(`http://local/api/notes/${docId}/review`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${f.author.token}` },
+        body: JSON.stringify({ action: "still_accurate" }),
+      }),
+    );
+    expect(res.status).toBe(201);
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review", origin: "edited_after_verified" });
+    // With no edit in between, the same confirmation ends it.
+    expect((await req(f.author, "POST", `/notes/${docId}/review`, { action: "still_accurate" })).status).toBe(201);
+    expect(await lifecycle(docId)).toBeUndefined();
+  });
+
+  it("an edit stamped before the latest Still accurate but not the text it confirmed still sends the page back", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const sent: string[] = [];
+    const watcher = createVerifiedEditWatcher({
+      peekContent: docWriter.peekContent,
+      revisionOf,
+      delayMs: 10_000,
+      now: () => Date.now() - 60_000, // the edit is "older" than the Still accurate, whose read missed it
+      onSentBack: (d) => sent.push(d),
+    });
+    await writeBody(docId, "Typed on the socket.\n");
+    watcher.touch(f.vault, docId, { userId: f.editor.userId, participantId: null });
+    await watcher.flush();
+    expect(sent).toEqual([docId]);
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review", origin: "edited_after_verified", set_by: f.editor.userId });
+    watcher.stop();
+  });
+
+  it("close() on shutdown runs a send-back still inside the throttle window, then takes no more edits", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const other = await verifiedPage(f, f.hr, "HR/Other.md");
+    const sent: string[] = [];
+    const watcher = createVerifiedEditWatcher({ peekContent: docWriter.peekContent, revisionOf, delayMs: 60_000, onSentBack: (d) => sent.push(d) });
+    await writeBody(docId, "Typed just before SIGTERM.\n");
+    watcher.touch(f.vault, docId, { userId: f.editor.userId, participantId: null });
+    await watcher.close();
+    expect(sent).toEqual([docId]);
+    expect(await lifecycle(docId)).toMatchObject({ state: "in_review", origin: "edited_after_verified" });
+    await writeBody(other, "Typed after close.\n");
+    watcher.touch(f.vault, other, { userId: f.editor.userId, participantId: null });
+    await watcher.flush();
+    expect(sent).toEqual([docId]);
+  });
+
+  it("close() gives up after its timeout instead of hanging shutdown", async () => {
+    let release!: () => void;
+    const stuck = new Promise<null>((resolve) => (release = () => resolve(null)));
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    const watcher = createVerifiedEditWatcher({ peekContent: () => stuck, revisionOf, delayMs: 60_000 });
+    watcher.touch(f.vault, docId, { userId: f.editor.userId, participantId: null });
+    const started = Date.now();
+    await watcher.close(50);
+    expect(Date.now() - started).toBeLessThan(2_000);
+    release();
+    await watcher.flush(); // let the check finish before the next test resets the database
+  });
+
   it("migration 057 runs again cleanly (dev databases that ran it as 055)", async () => {
     const sql = readFileSync(new URL("../migrations/057_verified_lock.sql", import.meta.url), "utf8");
     await expect(pool.query(sql)).resolves.toBeDefined();
