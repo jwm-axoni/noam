@@ -12,6 +12,13 @@ Open a folder on your Mac and work in plain Markdown. Connect to a Noam server y
 
 </div>
 
+## Documentation
+
+- [Use Noam](docs/USER-GUIDE.md) for Home, team spaces, verification, page relationships, and Ask.
+- [Install the Mac app](#install) or follow the [production checklist](docs/PRODUCTION-CHECKLIST.md) to run your own server.
+- [Review security](docs/SECURITY-REVIEW.md) and [look up server settings](docs/SERVER-SETTINGS.md).
+- [Browse the documentation](docs/Noam.md) for architecture, tasks, and advanced workflows.
+
 ## Choose how to use Noam
 
 | | Local on your Mac | Connected to a Noam server |
@@ -150,16 +157,7 @@ Open any folder of Markdown files and start writing.
 
 ## Run your own server
 
-The Compose bundle starts the app server and Postgres:
-
-```bash
-cd deploy/compose
-cp .env.example .env
-# Set POSTGRES_PASSWORD, JWT_SECRET, and BETTER_AUTH_URL.
-docker compose up -d
-```
-
-See [`deploy/compose/README.md`](deploy/compose/README.md) for TLS, backups, and upgrades, or [`docs/DEPLOY.md`](docs/DEPLOY.md) for the complete environment reference.
+Use the [production checklist](docs/PRODUCTION-CHECKLIST.md) to start the web app, API, and PostgreSQL with Docker Compose. It covers HTTPS, first-run checks, and backup recovery. See [server settings](docs/SERVER-SETTINGS.md) for optional services and limits.
 
 ## Connect an AI through MCP
 

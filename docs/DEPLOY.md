@@ -7,6 +7,8 @@ Noam is free and self-hosted only — there is no managed backend to opt into.
 Deploying this server is optional only in the sense that the desktop app works
 fully offline with no server at all; turning on sync means deploying your own.
 
+For a first rollout, start with the [production checklist](PRODUCTION-CHECKLIST.md). See the [security review](SECURITY-REVIEW.md) for data flow and identity controls, and [server settings](SERVER-SETTINGS.md) for optional services.
+
 ## Ports
 
 The server binds one HTTP port (`PORT`, default `3010`) that serves the
@@ -36,79 +38,18 @@ docker build -f app/apps/server/Dockerfile -t noam-server .
 
 ### Run
 
-```bash
-docker run -p 3010:3010 \
-  -e DATABASE_URL=postgres://context:context@your-postgres-host:5432/context \
-  -e JWT_SECRET="$(openssl rand -base64 32)" \
-  -e BETTER_AUTH_URL=https://your-domain.example \
-  noam-server
+Put `DATABASE_URL`, `JWT_SECRET`, and the public HTTPS `BETTER_AUTH_URL` in a protected environment file. Keep the HTTP listener on loopback behind a TLS proxy, or on a private network accessible only to the proxy.
+
+Run migrations before starting the server. Use the same image and environment file:
+
+```sh
+docker run --rm --env-file noam.env noam-server node dist/db/migrate.js
+docker run --env-file noam.env -p 127.0.0.1:3010:3010 noam-server
 ```
 
-Run migrations once before (or on) first boot:
+The second command assumes the proxy is on the same host. Migrations are tracked in `_migrations`; rerunning skips files already applied. This does not make migrations reversible. Back up before an upgrade.
 
-```bash
-docker run --rm \
-  -e DATABASE_URL=postgres://context:context@your-postgres-host:5432/context \
-  -e JWT_SECRET="$(openssl rand -base64 32)" \
-  noam-server node dist/db/migrate.js
-```
-
-Migrations are idempotent (tracked in a `_migrations` table), so re-running
-them on every deploy is safe and a normal part of a redeploy flow.
-
-### docker-compose
-
-A minimal stack with Postgres and a one-shot migrate step before the server
-starts:
-
-```yaml
-services:
-  postgres:
-    image: postgres:16
-    environment:
-      POSTGRES_USER: context
-      POSTGRES_PASSWORD: context
-      POSTGRES_DB: context
-    volumes:
-      - thread-postgres:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U context"]
-      interval: 5s
-      timeout: 5s
-      retries: 10
-
-  migrate:
-    build:
-      context: .
-      dockerfile: app/apps/server/Dockerfile
-    command: ["node", "dist/db/migrate.js"]
-    environment:
-      DATABASE_URL: postgres://context:context@postgres:5432/context
-      JWT_SECRET: change-me-32-bytes-minimum
-    depends_on:
-      postgres:
-        condition: service_healthy
-
-  server:
-    build:
-      context: .
-      dockerfile: app/apps/server/Dockerfile
-    ports:
-      - "3010:3010"
-    environment:
-      DATABASE_URL: postgres://context:context@postgres:5432/context
-      JWT_SECRET: change-me-32-bytes-minimum
-      BETTER_AUTH_URL: http://localhost:3010
-    depends_on:
-      migrate:
-        condition: service_completed_successfully
-
-volumes:
-  thread-postgres:
-```
-
-Generate a real `JWT_SECRET` for anything beyond local testing:
-`openssl rand -base64 32`.
+For bundled PostgreSQL and optional Caddy, use the maintained [Compose bundle](../deploy/compose/README.md), which runs migrations before starting the server.
 
 ### Server plus the browser app, in one image
 
@@ -293,7 +234,6 @@ confirm `/health` and a real sync round-trip, then promote.
 | `SYNC_TOKEN_TTL_SECONDS` | no | `600` | Per-doc sync JWT lifetime. |
 | `COMPACTION_THRESHOLD` | no | `50` | Number of pending CRDT updates before the server compacts into a snapshot. |
 | `CORS_ORIGINS` | no | unset | Comma-separated list of allowed origins, if you serve a web client from a different origin. |
-| `OPENAI_API_KEY` | no | unset | Optional upgrade path for semantic search embeddings; the server works fully offline without it. |
 | `REDIS_URL` | no | unset | **Multi-instance only.** Unset ⇒ single-instance (in-memory fanout), which is the default and covers hundreds of concurrent users. Set ⇒ the vault replication channel and the Hocuspocus editing path both fan out via Redis so N instances stay consistent (spec 05 §5). |
 | `BACKFILL_CONCURRENCY` | no | `6` | Max docs streamed concurrently to a freshly-connected vault subscriber. |
 | `VAULT_SYNC_PATH` | no | `/vault-sync` | WebSocket path for the background vault replication channel (served on `PORT`). |
@@ -304,7 +244,7 @@ confirm `/health` and a real sync round-trip, then promote.
 | `POLAR_SERVER` | no | `sandbox` | `sandbox` or `production` Polar environment. |
 | `FREE_MAX_VAULTS` | no | `3` | Free-tier cap on unsubscribed vaults per user (only enforced when billing is enabled). |
 | `FREE_MAX_MEMBERS` | no | `3` | Free-tier cap on members + pending invitations per unsubscribed vault (only enforced when billing is enabled). Gates new invitations and join-code redemptions only; lowering it never removes existing members. |
-| `DEEP_LINK_SCHEME` | no | `thread` | URL scheme of the desktop app the server's pages bounce into. Set `noam-staging` on the server behind the Staging app so production and staging links open the right app on a machine that has both. |
+| `DEEP_LINK_SCHEME` | no | `noam` | URL scheme of the desktop app the server's pages bounce into. Set `noam-staging` on the server behind the Staging app so production and staging links open the right app on a machine that has both. |
 | `EMAIL_FROM` | for email | unset | **Outbound email (optional).** Sender address, e.g. `Noam <no-reply@example.com>`. With this and ONE transport below, password reset ("Forgot password?"), sign-up verification and invitation emails switch on. Unset ⇒ email off and none of those is offered (invitations are shared as a link instead). |
 | `SMTP_URL` | one transport | unset | Any SMTP server: `smtp://user:pass@host:587` (STARTTLS) or `smtps://user:pass@host:465` (TLS). |
 | `RESEND_API_KEY` | one transport | unset | [Resend](https://resend.com) API key — the HTTPS alternative to SMTP. |
@@ -312,7 +252,7 @@ confirm `/health` and a real sync round-trip, then promote.
 | `LOG_FORMAT` | no | `json` | `json` writes one JSON object per line to stdout/stderr (`t`, `level`, `area`, `msg`, fields), ready for any log collector. Secrets, tokens and URL passwords are removed before a line is written. |
 | `LOG_LEVEL` | no | `info` | `debug` \| `info` \| `warn` \| `error`. |
 | `METRICS_TOKEN` | no | unset | A bearer token for `GET /metrics` (Prometheus text format), at least 16 characters (a shorter one is ignored). Admins can also mint tokens in Settings > System > Connect monitoring. With neither, `/metrics` answers 401. |
-| `SYSTEM_ADMIN_EMAILS` | no | unset | Comma-separated emails of the people who see SERVER health (CPU, memory, storage, problems, logs) in Settings > System; each must also be an owner or admin of the workspace they look through. A listed account counts only once its email is **verified** (the sign-up email confirmed, or the account came through SSO or SCIM), so nobody can claim server health by registering a listed address first. On a server without outbound email, sign those people in through SSO, or mark the address verified in the database (`UPDATE "user" SET "emailVerified" = true WHERE lower(email) = '…'`). Unset ⇒ any owner or admin, but only while the server holds one workspace. The audit log is always a workspace's own. |
+| `SYSTEM_ADMIN_EMAILS` | no | unset | Comma-separated emails of the people who see SERVER health (CPU, memory, storage, problems, logs) in Settings > System; each must also be an owner or admin of the workspace they look through. A listed account counts only once its email is **verified** (the sign-up email confirmed, or the account came through SSO or SCIM), so nobody can claim server health by registering a listed address first. If outbound email is off, verify administrator identities through the configured identity provider. Unset ⇒ any owner or admin, but only while the server holds one workspace. The audit log is always a workspace's own. |
 | `STORAGE_LIMIT_GB` | no | unset | The size of your database disk or plan. The server cannot see the database's disk, so with this set System health shows "x% used" and when storage fills at the current pace, and storage alerts can fire. |
 | `SYSTEM_SAMPLE_MINUTES` | no | `5` | How often CPU, memory and storage are sampled for the charts (0 = off). |
 | `SYSTEM_SAMPLE_RETENTION_DAYS` | no | `90` | How long samples are kept. `SYSTEM_PROBLEM_RETENTION_DAYS` (90) does the same for the problems log. |
@@ -336,7 +276,7 @@ sees under "From deleted vaults", and `GET /api/billing/mine` re-reads stale
 active rows from the provider, so our Postgres and the provider converge on their
 own — never edit `subscriptions` by hand to fix a mismatch.
 
-See `app/apps/server/.env.example` for the same list with inline comments.
+The table covers common settings. See [server settings](SERVER-SETTINGS.md) for enterprise features and the [environment example](../app/apps/server/.env.example) for inline examples.
 
 ## Watching the server (System health)
 
