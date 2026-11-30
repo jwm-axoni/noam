@@ -415,6 +415,7 @@ async function deactivate(deps: ScimDeps, orgId: string, userId: string): Promis
       [userId, orgId],
     );
     await pool.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+    await pool.query("DELETE FROM space_admins WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
   }
   await pool.query("DELETE FROM mcp_tokens WHERE user_id = $1 AND organization_id = $2", [userId, orgId]);
   // Sign the person out only when no org membership remains AND this org's

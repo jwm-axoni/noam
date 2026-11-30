@@ -47,7 +47,7 @@ export function createKnowledgeBaseSettingsRoutes(deps: KnowledgeBaseSettingsDep
     if (!manage) {
       return c.json(
         {
-          error: "Only a workspace owner or admin, or the team's leads, can change this knowledge base's settings",
+          error: "Only a workspace owner or admin, or this space's admins, can change this knowledge base's settings",
           code: "not_allowed",
         },
         403,
