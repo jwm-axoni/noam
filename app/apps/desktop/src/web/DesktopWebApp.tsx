@@ -13,6 +13,8 @@
 //   sync engine, and the open note edited through the desktop's own bridge so
 //   it lands in its `.md` file and opens offline (`./localVaultTauri`,
 //   provided to the screens as `LocalNotesContext`);
+// - Ask on this Mac (`localAsk`): the person's own Claude Code or Codex
+//   answering a note's Ask, chosen under Your settings › Connections;
 // - folders: the sidebar's Folders section (`macFolders`), told where this
 //   workspace's folder is on this Mac (`localMacFolders`, over the same seam).
 //
@@ -33,6 +35,7 @@ import { bridgeManager } from "../lib/bridge";
 import { setBlobLoader } from "./blobAssets";
 import { createHashHost, interceptLinks } from "./host";
 import { localMacFolders } from "./macFolders";
+import { tauriLocalAsk } from "./localAsk";
 import { WebApp } from "./WebApp";
 import { WebSignIn } from "./WebSignIn";
 import { LocalNotesContext } from "./localNotes";
@@ -60,6 +63,7 @@ export function DesktopWebApp() {
     [],
   );
   const macFolders = useMemo(() => localMacFolders(), []);
+  const localAsk = useMemo(() => tauriLocalAsk(), []);
 
   // `web.css` keys the macOS title-bar strip off this (a Mac browser tab has
   // the same `data-platform`, but no traffic lights over its page).
@@ -180,6 +184,7 @@ export function DesktopWebApp() {
           await authManager.signOut();
         }}
         macFolders={macFolders}
+        localAsk={localAsk}
         renderSignIn={({ next, onSignedIn }) => {
           signedIn.current = onSignedIn;
           return (

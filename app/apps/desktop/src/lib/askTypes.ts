@@ -51,6 +51,8 @@ export interface AskStatus {
   configured: boolean;
   model: string | null;
   allowed: boolean;
+  /** Set by the Mac app, never the server: a CLI on this Mac answers (web/localAskModel.ts). */
+  onThisMac?: boolean;
 }
 
 export interface AskHistoryTurn {

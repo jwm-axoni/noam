@@ -57,7 +57,7 @@ another workspace and an older personal token). Every screenshot passed the shar
 | Add a tool: Claude Code, Codex, Claude Desktop and Cowork, each with Copy | Yes, with this server's real `/api/mcp` address |
 | "Another tool · Create a token…" | Changed: personal tokens were retired (`410 user_tokens_sunset`), so the row gives the address for any MCP tool that signs in through the browser |
 | NEW badges | Not drawn (they were mockup labels) |
-| Ask on this Mac card | PR 3 |
+| Ask on this Mac card | PR 3, see below |
 | Disconnect | Asks first in the row, then signs the tool out of this workspace only |
 
 ## Admin Connections (PR 2): built screenshots
@@ -94,3 +94,42 @@ member a personal token, and runs the server with no Ask key). Every screenshot 
 | "You'll be asked to confirm" with counts | Yes: Save on "Only the company's AI" asks first with the live counts, then signs those tools out in the same step |
 | What a person sees when it's off (optA-2) | Yes: the lock notice, and Add a tool greyed with "Not available in this workspace" and nothing to copy |
 | NEW badges | Not drawn (mockup labels) |
+
+## Ask on this Mac (PR 3)
+
+The third card of Your settings › Connections, drawn only in the Mac app (a browser tab has no CLIs to run).
+"Who answers when you Ask" picks The company's Claude, Claude Code or Codex. The choice is kept on this Mac
+(`localStorage["noam.mac.askWith"]`). With Claude Code or Codex picked, a note's Ask (the rail, the floating
+card and Ask on a selection) runs that CLI on this Mac through the classic app's local agent runner
+(`src-tauri/src/agents.rs`, `lib/ask/localAgents.ts`): it reads the open note as the editor holds it, the
+selection and the earlier turns, has every tool removed, and sends edits back as suggestions the person applies
+exactly like the server's (the revision is the sha256 of the text the CLI read, so Apply refuses once the page
+moves on). Nothing goes to the server's `POST …/ask`. "What changed since I last read it" still asks the
+server, since it needs the server's read history; Home's Ask box stays the company's Claude (Home has no open
+note). The workspace's policy wins: under "Only the company's AI" both CLIs are switched off with the reason,
+and every Ask goes to the company's Claude whatever this Mac says. Code: `src/web/localAskModel.ts` (every
+decision, pure; tests `src/web/__tests__/localAskModel.test.ts`), `src/web/localAsk.ts` (the choice, the Mac's
+host, the hook), `AskShared.tsx useAskThreads` (the local branch), `MyConnectionsPage.tsx AskOnThisMacCard`.
+No new agent tool: the choice is a per-device setting, and agents already reach the workspace over MCP.
+
+Browser proof: `app/apps/desktop/scripts/web-e2e-mac-ask.mjs` (demo seed, a Tauri stand-in that finds Claude
+Code only and answers like the CLI, the server run with no Ask key).
+
+| State | Screenshot |
+|---|---|
+| The card, Claude Code picked, Codex not installed | [built-mac-ask-card.png](built-mac-ask-card.png) |
+| A note's Ask answered by Claude Code on this Mac | [built-mac-ask-answer.png](built-mac-ask-answer.png) |
+| Its change applied | [built-mac-ask-applied.png](built-mac-ask-applied.png) |
+| Company AI only: the card locked, with the reason | [built-mac-ask-company-only.png](built-mac-ask-company-only.png) |
+
+| In the mockup (optB-3, bottom card) | Built |
+|---|---|
+| "Ask on this Mac" with a "Mac app only" tag | Yes |
+| "Who answers when you Ask" and its line | Yes, same words |
+| Three choices: The company's Claude / Claude Code / Codex | Yes. A CLI not found on this Mac is switched off with "isn't installed on this Mac", and a note says Ask uses the company's Claude meanwhile, with Look again |
+| (not drawn) what happens under company AI only | Both CLIs off, the company's Claude marked, and "<Workspace> uses company AI only, so Ask uses the company's Claude." |
+| Pi | Not offered: the classic app can run it, the mockup draws two |
+
+Known gaps: no Stop button for a running CLI answer (the web Ask has none); a managed space's note goes to a
+person's own CLI like it reaches their own MCP tools today (the company-only policy is the admin's switch for
+that); the run was proved against a stand-in, not the real Tauri app.

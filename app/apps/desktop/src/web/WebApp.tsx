@@ -13,7 +13,9 @@ import { useStore } from "../store";
 import { canManageVault, DRAWER_TABS, drawerReducer, drawerTabNeedsNote, escClosesDrawer, type DrawerTab } from "./drawer";
 import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./NoteDrawer";
 import { AskPanel } from "./AskPanel";
-import { useAskStatus, useAskThreads } from "./AskShared";
+import { useAskStatus, useAskThreads, type AskStatusLoad, type LocalAskRunner } from "./AskShared";
+import { useLocalAskRoute, type LocalAskHost } from "./localAsk";
+import { localAskStatus } from "./localAskModel";
 import { useNoteReads } from "./noteReads";
 import { PageAsk } from "./PageAsk";
 import { SelectionAsk } from "./SelectionAsk";
@@ -220,9 +222,11 @@ export interface WebAppProps {
   signOut?: () => Promise<void>;
   /** The Mac app's Folders section (macFolders.ts). A browser tab has none, so the section is not drawn. */
   macFolders?: MacFoldersHost;
+  /** The Mac app's local Claude Code and Codex (Ask on this Mac, localAsk.ts). A browser tab has none. */
+  localAsk?: LocalAskHost;
 }
 
-export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: endSession, macFolders }: WebAppProps = {}) {
+export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: endSession, macFolders, localAsk }: WebAppProps = {}) {
   const host = useMemo(() => givenHost ?? defaultBrowserHost(), [givenHost]);
   const api = useMemo(
     () => givenApi ?? new ApiClient({ baseUrl: window.location.origin, cookieSession: true }),
@@ -318,7 +322,7 @@ export function WebApp({ host: givenHost, api: givenApi, renderSignIn, signOut: 
   return (
     <WebHostContext.Provider value={host}>
       <HelperPrefsProvider api={api} userId={session!.user.id}>
-        <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} onSignOut={signOut} macFolders={macFolders} />
+        <WebWorkspace api={api} cache={cache} session={session!} route={route} navigate={navigate} onSignOut={signOut} macFolders={macFolders} localAsk={localAsk} />
       </HelperPrefsProvider>
     </WebHostContext.Provider>
   );
@@ -369,6 +373,7 @@ function WebWorkspace({
   navigate,
   onSignOut,
   macFolders,
+  localAsk,
 }: {
   api: ApiClient;
   cache: DocCacheBackend;
@@ -377,6 +382,7 @@ function WebWorkspace({
   navigate: (to: string, replace?: boolean) => void;
   onSignOut: () => Promise<void>;
   macFolders?: MacFoldersHost;
+  localAsk?: LocalAskHost;
 }) {
   const userId = session.user.id;
   const webHost = useWebHost();
@@ -1227,8 +1233,35 @@ function WebWorkspace({
   // ---- Ask: the rail panel and the floating "Ask about this page" card -----
   // One status read per org and one conversation per (vault, page), shared by
   // both, so the card's "Open in panel" continues the same thread.
-  const asks = useAskThreads(api);
-  const askStatus = useAskStatus(api, orgId, !!note || drawer === "ask");
+  // Ask on this Mac: with Claude Code or Codex chosen (and allowed), the CLI on this Mac answers, and the
+  // surfaces read it as set up whatever the server's Ask says (localAskModel.ts).
+  const localRoute = useLocalAskRoute(api, orgId, localAsk);
+  const localAgent = localRoute.kind === "local" ? localRoute.agent : null;
+  const notePath = note?.path ?? "";
+  const notePathRef = useRef(notePath);
+  notePathRef.current = notePath;
+  const localRunner = useMemo<LocalAskRunner | null>(
+    () =>
+      localAsk && localAgent
+        ? {
+            agent: localAgent,
+            backend: localAsk.backend(localAgent),
+            openNote: () => {
+              const h = editHandle.current;
+              return h ? { docId: h.docId, path: notePathRef.current, text: h.text() } : null;
+            },
+          }
+        : null,
+    [localAsk, localAgent],
+  );
+  const asks = useAskThreads(api, localRunner);
+  const serverAskStatus = useAskStatus(api, orgId, (!!note || drawer === "ask") && localRoute.kind === "company");
+  const askStatus: AskStatusLoad | null =
+    localRoute.kind === "local" && orgId
+      ? { orgId, value: localAskStatus(localRoute.agent) }
+      : localRoute.kind === "pending"
+        ? null
+        : serverAskStatus;
   // A read is a look at the live text: the Published side of a knowledge base page is not one.
   // A page inside a knowledge base waits for its answer before the editor mounts: an editor
   // lands on Published, so mounting the draft first would flash it and open a sync for nothing.
@@ -2264,7 +2297,7 @@ function WebWorkspace({
             ) : showSpaceSettings ? (
               <KnowledgeBaseSettingsPage api={api} folderId={spaceSettingsFolder} onOpenNote={openNote} />
             ) : showSettings && settingsTab === "my-connections" ? (
-              <MyConnectionsPage key={vault.organizationId} api={api} orgId={vault.organizationId} workspaceName={vault.name} />
+              <MyConnectionsPage key={vault.organizationId} api={api} orgId={vault.organizationId} workspaceName={vault.name} localAsk={localAsk} />
             ) : showSettings && settingsTab === "helper" ? (
               <HelperSettingsPage notes={shownNotes} />
             ) : showSettings && settingsTab === "me" ? (

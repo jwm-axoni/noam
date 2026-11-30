@@ -668,6 +668,17 @@ list). "Add a tool" gives copy-ready setup pointed at the server's own `/api/mcp
 Codex's `config.toml` block + `codex mcp login`, Claude Desktop's custom connector address, any other MCP tool
 that signs in). No token is minted here: personal tokens are retired. Every decision is in the pure
 `myConnectionsModel.ts`. Browser proof: `scripts/web-e2e-connections.mjs` (demo seed plus a seeded sign-in).
+**Ask on this Mac** (the same page's third card, option B, Mac app only: `WebApp`'s `localAsk` host, which only
+`DesktopWebApp` passes): "Who answers when you Ask" is The company's Claude / Claude Code / Codex, kept on this Mac
+(`localStorage["noam.mac.askWith"]`). With a CLI picked, found (`detect_local_agents`) and allowed by the
+workspace (`ownToolsAllowed`; a failed read counts as company only), a note's Ask (rail, floating card, selection)
+runs that CLI through the classic runner (`lib/ask/localAgents.ts createLocalAgentBackend`, `agents.rs`) on the
+open note as the editor holds it (`LocalAskRunner.openNote`), never `POST …/ask`; its `<noam_edits>` come back as
+the web's suggestions signed with the sha256 of that text, kept only while they plan in order (`localReply`), so
+Apply is the usual `applyAskTurn`. The status the surfaces read is set up and named ("Claude Code · runs on this
+Mac", `onThisMac`); while the choice or policy loads nothing may be sent (`pending`). "What changed since I last
+read it" and Home's Ask stay on the server. Every decision is in the pure `localAskModel.ts`. Browser proof:
+`scripts/web-e2e-mac-ask.mjs` (demo seed, a Tauri stand-in that answers like the CLI).
 **Vault settings › Connections** (picked option B + "Whose AI people can use" option A, mockups + parity list in
 `docs/design/connections/`, `AdminConnectionsPage.tsx`, `/v/:vault/settings/connections`, the row after Service identities):
 one read, `GET /api/orgs/:orgId/connections`. Two groups of cards (Sign-in and people: company SSO, Account sync,

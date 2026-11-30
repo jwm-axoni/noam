@@ -28,6 +28,8 @@ import { READ_ONLY_MESSAGE, quoteLabel } from "./selectionAskModel";
 import { askThreadsReducer, threadBusy, type AskThreads } from "./askThreads";
 import type { LiveEditHandle } from "./LiveNote";
 import { ICON } from "./WebChrome";
+import type { AskBackend } from "../lib/ask/backend";
+import { ASK_WITH_NAMES, localAskError, runLocalAsk, type LocalAskAgent } from "./localAskModel";
 
 export type AskStatusLoad = { orgId: string; value: AskStatus | null; failed?: boolean };
 
@@ -63,6 +65,14 @@ export interface AskSendInput {
   selection?: string;
 }
 
+/** Ask on this Mac: the CLI that answers instead of the server (localAskModel.ts). */
+export interface LocalAskRunner {
+  agent: LocalAskAgent;
+  backend: AskBackend;
+  /** The open note as the editor holds it now: what the CLI reads. Null when no editor is bound. */
+  openNote: () => { docId: string; path: string; text: string } | null;
+}
+
 export interface AskThreadsApi {
   threads: AskThreads;
   /** Ask in thread `key`, with its earlier answered turns as history. The new turn's id, or null when one is in flight there. */
@@ -71,8 +81,10 @@ export interface AskThreadsApi {
   clear: (key: string) => void;
 }
 
-export function useAskThreads(api: ApiClient): AskThreadsApi {
+export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = null): AskThreadsApi {
   const [threads, dispatch] = useReducer(askThreadsReducer, {} as AskThreads);
+  const localRef = useRef(local);
+  localRef.current = local;
   const latest = useRef(threads);
   latest.current = threads;
   const nextId = useRef(1);
@@ -86,11 +98,31 @@ export function useAskThreads(api: ApiClient): AskThreadsApi {
       const id = nextId.current++;
       const history = historyFor(turns);
       const selection = input.selection && input.docId ? input.selection : undefined;
+      // "What changed since I last read it" needs the server's read history, so it always asks the server.
+      const local = localRef.current && input.docId && !input.since ? localRef.current : null;
+      const open = local?.openNote() ?? null;
+      const runner = local && open && open.docId === input.docId ? local : null;
       dispatch({
         type: "start",
         key,
-        turn: { id, question: q, ...(input.label ? { label: input.label } : {}), ...(selection ? { quote: selection } : {}), state: "asking" },
+        turn: {
+          id,
+          question: q,
+          ...(input.label ? { label: input.label } : {}),
+          ...(selection ? { quote: selection } : {}),
+          ...(runner ? { who: ASK_WITH_NAMES[runner.agent] } : {}),
+          state: "asking",
+        },
       });
+      if (runner && open) {
+        const docId = open.docId;
+        const noteText = open.text;
+        runLocalAsk(runner, { docId, path: open.path, text: noteText }, { question: q, history, selection }).then(
+          (reply) => patch(key, id, { state: "answered", reply }),
+          (err: unknown) => patch(key, id, { state: "failed", error: localAskError(runner.agent, err) }),
+        );
+        return id;
+      }
       api
         .ask(input.orgId, {
           question: q,
@@ -179,7 +211,7 @@ export function AskTurnView({
       <div className="web-ask-reply">
         <p className="web-ask-who">
           {ICON.sparkle}
-          Claude
+          {t.who ?? "Claude"}
         </p>
         {t.state === "asking" && <p className="muted">Thinking…</p>}
         {t.state === "failed" && (
