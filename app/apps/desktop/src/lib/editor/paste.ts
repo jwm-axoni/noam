@@ -448,7 +448,15 @@ export function planBlockPaste(
   }
   // Text after the caret moves below; a list item there stays in the same
   // list as a pasted list (no blank line, which would make the list loose).
-  const tail = !after.trim() ? "" : LIST_ITEM_RE.test(after) && LIST_ITEM_RE.test(lastLine) ? "\n" : "\n\n";
+  const sameList = (next: string) => LIST_ITEM_RE.test(next) && LIST_ITEM_RE.test(lastLine);
+  let tail = "";
+  if (after.trim()) tail = sameList(after) ? "\n" : "\n\n";
+  else if (endLine.number < state.doc.lines) {
+    // The paste ends this line; a paragraph on the next line would become a
+    // lazy continuation of the block's last line, so keep a blank line.
+    const next = state.doc.line(endLine.number + 1).text;
+    if (next.trim() && !sameList(next)) tail = "\n";
+  }
   const full = lead + insert + tail;
   return { from: start, to, insert: full, cursor: start + lead.length + insert.length };
 }

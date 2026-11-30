@@ -143,6 +143,15 @@ describe("review round 1", () => {
     expect(view.state.doc.toString()).toBe("---\ntitle: x- a\n- b\n---\nBody");
   });
 
+  it("a paragraph on the next line stays its own paragraph", () => {
+    const view = mount("Intro|\nFollowing paragraph");
+    paste(view, { "text/plain": "- a\n- b\n\n" });
+    expect(view.state.doc.toString()).toBe("Intro\n\n- a\n- b\n\nFollowing paragraph");
+    const list = mount("- one|\n- three");
+    paste(list, { "text/plain": "- a\n- b" });
+    expect(list.state.doc.toString()).toBe("- one\n- a\n- b\n- three");
+  });
+
   it("CRLF from the clipboard is normalised", () => {
     const view = mount("Intro|");
     paste(view, { "text/plain": "- a\r\n- b" });
