@@ -31,7 +31,7 @@ import { CommentsPanel, useNoteComments } from "./CommentsPanel";
 import { threadCounts, type MentionCandidate, type Placement, type ThreadTab } from "./commentsModel";
 import { resolveWikilink } from "./links";
 import { NoteTopBar, QuickOpen, SidebarTop, ICON, type MenuItem } from "./WebChrome";
-import { isSearchShortcut, createUntitledNote } from "./shell";
+import { opensSearch, createUntitledNote } from "./shell";
 import { readPropertiesMode, writePropertiesMode } from "../lib/prefs";
 import type { PropertiesMode } from "../lib/editor/frontmatter";
 import { toast } from "../lib/toast";
@@ -1161,7 +1161,9 @@ function WebWorkspace({
   const [propsMode, setPropsMode] = useState<PropertiesMode>(() => readPropertiesMode());
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!isSearchShortcut(e)) return;
+      // The editor binds Mod-k to "insert link" and marks the key handled; opensSearch skips a
+      // handled press, so the URL typed next lands in the link, not in the search box.
+      if (!opensSearch(e)) return;
       e.preventDefault();
       setSheetOpen(false);
       setSearchOpen(true);
