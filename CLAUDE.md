@@ -2294,8 +2294,10 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   right under the knowledge base, or the knowledge base folder itself for General) may name its own reviewers
   (`sectionReviewers: [{ folderId, reviewers }]`, `knowledge_base_section_reviewers`, at most `MAX_KB_SECTIONS`
   200; an empty list falls back to the knowledge base's). The sweep routes a page to its section's reviewers,
-  deep pages included (precedence: page > section > knowledge base type rule > knowledge base); they may approve
-  it and, under `draftWriters: reviewers`, edit their own section only (`permissions/kb-drafts.ts`). **Also tell**
+  deep pages included (a section's list comes right after a page rule's own and outranks any type rule's); they
+  may approve it and, under `draftWriters: reviewers`, edit their own section only (`permissions/kb-drafts.ts`;
+  General's reviewers do not count for the knowledge base folder itself, so they never read the other sections'
+  drafts, and under reviewers-only they cannot add a page right under the knowledge base). **Also tell**
   (`alsoNotify`, `knowledge_base_settings.also_notify`, carried to `note_freshness.watchers`) puts the knowledge
   base's pages that need a check in those people's Inbox (To approve) with `canApprove: false`; it grants
   nothing. A PUT that leaves either field out keeps the stored one (`keepUnsent`, so an older client cannot wipe

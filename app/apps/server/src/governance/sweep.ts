@@ -107,6 +107,7 @@ kb_rule AS (
          a.folder_id, a.depth AS kb_depth, kb.folder_id AS kb_id,
          COALESCE(s.recheck_days, ${KB_DEFAULT_RECHECK_DAYS}) AS kb_days,
          COALESCE(s.also_notify, '[]'::jsonb) AS kb_watchers,
+         NULLIF(sr.reviewers, '[]'::jsonb) AS kb_section_verifiers,
          COALESCE(
            NULLIF(sr.reviewers, '[]'::jsonb),
            s.reviewers,
@@ -138,7 +139,7 @@ ruled AS (
          pv.doc_id AS pv_doc, pv.mode AS pv_mode, pv.review_interval_days AS pv_days, pv.verifiers AS pv_verifiers,
          kt.recheck_days AS kt_days, kt.type_value AS kt_type,
          tr.mode AS tr_mode, tr.review_interval_days AS tr_days, tr.verifiers AS tr_verifiers,
-         kr.kb_id, kr.kb_days, kr.kb_verifiers, kr.kb_watchers,
+         kr.kb_id, kr.kb_days, kr.kb_verifiers, kr.kb_watchers, kr.kb_section_verifiers,
          fr.review_interval_days AS fr_days, fr.reviewer_kind AS fr_kind, fr.reviewer_group_id AS fr_group,
          lc.state AS lifecycle,
          ks.source_revision AS live_rev,
@@ -175,6 +176,9 @@ named AS (
          -- means the note's owner and folder/vault rules name a reviewer kind.
          COALESCE(
            NULLIF(r.pv_verifiers, '[]'::jsonb),
+           -- a knowledge base section's own reviewers (061) come right after
+           -- the page's, ahead of any type rule's list
+           r.kb_section_verifiers,
            -- the knowledge base's rule for its type outranks the workspace's
            -- type rule here as in the rule itself (also under a page rule
            -- that names nobody); a team with no leads then means admins

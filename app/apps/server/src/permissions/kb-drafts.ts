@@ -27,7 +27,10 @@ type Queryable = Pick<pg.Pool, "query">;
  * `effectivePermission`, which does.
  *
  * `folderIds` is the resource's folder chain, closest first (as
- * `ancestorFolderIds` returns it); a folder resource includes itself.
+ * `ancestorFolderIds` returns it); a folder resource includes itself. For a
+ * FOLDER resource that is the knowledge base itself the check is about the
+ * whole knowledge base, so General's own reviewers do not count there: they
+ * would otherwise pass `writesKnowledgeBase` and read every section's drafts.
  */
 export async function kbDraftWriteAllowed(
   db: Queryable,
@@ -35,6 +38,7 @@ export async function kbDraftWriteAllowed(
   organizationId: string,
   folderIds: readonly string[],
   role: string | null,
+  resource: "doc" | "folder" = "doc",
 ): Promise<boolean> {
   if (folderIds.length === 0) return true;
   if (role === "owner" || role === "admin") return true;
@@ -57,7 +61,8 @@ export async function kbDraftWriteAllowed(
          FROM kb0
          LEFT JOIN knowledge_base_section_reviewers sr
                 ON sr.kb_folder_id = kb0.folder_id
-               AND sr.section_folder_id = CASE WHEN kb0.pos = 1 THEN kb0.folder_id ELSE ($1::text[])[kb0.pos - 1] END
+               AND sr.section_folder_id = CASE WHEN kb0.pos = 1 THEN (CASE WHEN $4::boolean THEN NULL ELSE kb0.folder_id END)
+                                               ELSE ($1::text[])[kb0.pos - 1] END
      )
      SELECT COALESCE(kb.draft_writers, 'team') AS writers,
             kb.group_id,
@@ -78,7 +83,7 @@ export async function kbDraftWriteAllowed(
                 JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
                WHERE gm.group_id = kb.group_id AND gm.user_id = $3 AND g.org_id = $2) AS on_team
        FROM kb`,
-    [folderIds, organizationId, userId],
+    [folderIds, organizationId, userId, resource === "folder"],
   );
   const kb = rows[0];
   if (!kb) return true;

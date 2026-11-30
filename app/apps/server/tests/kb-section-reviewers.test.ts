@@ -4,6 +4,7 @@ import { createApp } from "../src/http/app.js";
 import { sweepOrg } from "../src/governance/sweep.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
 import { effectivePermission } from "../src/permissions/resolver.js";
+import { writesKnowledgeBase } from "../src/knowledge/base.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
@@ -242,5 +243,33 @@ describe("knowledge base reviewers by section", () => {
     expect(r2.data.settings.alsoNotify).toEqual([{ kind: "group", id: f.team }]);
     const got = await call(token, "get_knowledge_base_settings", { folderId: f.kb });
     expect(got.data.sections.map((s: any) => s.name)).toEqual(["Deal Desk", "Sales", "General"]);
+  });
+
+  it("General's reviewers edit General's pages but get no drafts of the other sections", async () => {
+    const f = await fixture();
+    await put(f, f.lead, {
+      draftWriters: "reviewers",
+      sectionReviewers: [{ folderId: f.kb, reviewers: [{ kind: "user", id: f.dana.userId }] }],
+    });
+    expect(await effectivePermission(f.dana.userId, f.charter)).toBe("edit");
+    expect(await writesKnowledgeBase(f.dana.userId, { folderId: f.kb, orgId: f.org, vaultId: f.vault, groupId: f.team } as any)).toBe(false);
+    expect(await effectivePermission(f.dana.userId, f.stages)).toBe("none");
+  });
+
+  it("a section's reviewers outrank a workspace type rule's named verifiers", async () => {
+    const f = await fixture();
+    await pool.query(
+      `INSERT INTO note_index (doc_id, vault_id, title, content)
+       SELECT id, vault_id, title, $2 FROM notes WHERE id = $1
+       ON CONFLICT (doc_id) DO UPDATE SET content = EXCLUDED.content`,
+      [f.discount, "---\ntype: policy\n---\n# Discounts\n"],
+    );
+    await pool.query(
+      `INSERT INTO governance_type_rules (org_id, type_value, mode, review_interval_days, verifiers)
+       VALUES ($1, 'policy', 'recurring', 365, $2)`,
+      [f.org, JSON.stringify([{ kind: "user", id: f.mate.userId }])],
+    );
+    await put(f, f.lead, { sectionReviewers: [{ folderId: f.dealDesk, reviewers: [{ kind: "user", id: f.aisha.userId }] }] });
+    expect((await verdict(f.discount)).verifiers).toEqual([{ kind: "user", id: f.aisha.userId }]);
   });
 });
