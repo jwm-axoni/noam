@@ -367,7 +367,7 @@ const BASE_TOOLS: McpTool[] = [
   {
     name: "search_notes",
     description:
-      "Semantic + keyword search over the notes you can access in a vault. Returns ranked docIds.",
+      "Keyword search over the notes you can access in a vault, ranked by how many query words a note shares (no embeddings: it matches words, not meaning, so try synonyms). Returns ranked docIds.",
     inputSchema: {
       type: "object",
       properties: {
