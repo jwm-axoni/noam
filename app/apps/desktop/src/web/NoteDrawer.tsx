@@ -66,6 +66,13 @@ export const DRAWER_TAB_ICON: Record<DrawerTab, ReactNode> = {
 
 export const DRAWER_PANEL_ID = "web-drawer-panel";
 
+/** Focus already sits inside the panel's body (a box the panel focused on open). */
+export function drawerBodyHasFocus(aside: Element, active: Element | null): boolean {
+  if (!active) return false;
+  const body = aside.querySelector(`#${DRAWER_PANEL_ID}`);
+  return !!body && body !== active && body.contains(active);
+}
+
 /** The panel goes full screen at this width (web.css), and then traps focus. */
 const PHONE_DRAWER_QUERY = "(max-width: 700px)";
 
@@ -210,9 +217,15 @@ export function NoteDrawer({
   const headingId = `web-drawer-title-${tab}`;
 
   // Focus moves into the panel when it opens or switches tool, so the keyboard
-  // (and a screen reader) lands on what was just opened.
+  // (and a screen reader) lands on what was just opened. A panel that already
+  // put focus somewhere inside itself keeps it: a child's effect runs before
+  // this one, so the new-comment box focused by Comment on a selection would
+  // otherwise lose its focus to the heading and the first keystrokes with it.
   useEffect(() => {
-    asideRef.current?.querySelector<HTMLElement>(".web-drawer-title")?.focus({ preventScroll: true });
+    const aside = asideRef.current;
+    if (!aside) return;
+    if (drawerBodyHasFocus(aside, document.activeElement)) return;
+    aside.querySelector<HTMLElement>(".web-drawer-title")?.focus({ preventScroll: true });
   }, [tab]);
 
   // Phone width: the panel covers the whole screen, so Tab stays inside it.

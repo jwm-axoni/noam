@@ -15,7 +15,10 @@
 //      highlighted, the resolved one is not;
 //    - a click on a highlight opens the panel on that thread (Open 2 |
 //      Resolved 1, the agent's chip, "1 reply · Amara Okafor");
-//    - a selection gets the toolbar (Bold, Link | Comment); Comment opens a
+//    - with the panel closed, Comment on a selection opens it with the box
+//      focused, and words typed without a click land in it;
+//    - a selection gets the toolbar (Comment only: the page is verified and
+//      so opens locked; Bold and Link show once Edit unlocks it); Comment opens a
 //      focused composer, and the thread it sends is stored with its quote,
 //      context and Yjs positions, then highlighted;
 //    - a reply with an "@" pick stores the mention;
@@ -193,6 +196,27 @@ try {
   check("open threads are highlighted in the text", lit.join("|").includes("11:00 to 15:00 in your own time zone") && lit.join("|").includes("$600 a year"), lit.join(" | "));
   check("…the resolved one is not", !lit.join("|").includes("five working days"));
 
+  // ── Comment with the panel closed: typing lands in the box, no click ───────
+  // The drawer used to move focus to its heading after the box had focused
+  // itself, so the first words typed went nowhere (UI sweep F3).
+  check("the Comments panel starts closed", (await page.locator('.web-drawer[data-tab="comments"]').count()) === 0);
+  await selectText(page, "Meetings that need everyone");
+  const firstBar = page.locator(".cm-comment-toolbar");
+  await firstBar.waitFor({ timeout: 5000 });
+  await firstBar.getByRole("button", { name: "Comment" }).click();
+  const firstDraft = page.locator('.web-drawer[data-tab="comments"] .web-cmt-card.is-draft');
+  await firstDraft.waitFor();
+  await page.waitForTimeout(200);
+  check("…Comment opens it with the new box focused", await page.evaluate(() => document.activeElement?.matches(".web-cmt-card.is-draft textarea") === true));
+  await page.keyboard.type("Typed straight away");
+  const typed = await firstDraft.locator("textarea").inputValue();
+  check("…and what is typed without a click lands in the box", typed === "Typed straight away", JSON.stringify(typed));
+  await page.screenshot({ path: join(SHOTS, "comments-typed-without-click-1280.png") });
+  await firstDraft.getByRole("button", { name: "Cancel" }).click();
+  await firstDraft.waitFor({ state: "detached" });
+  await page.locator(".web-drawer-close").click();
+  await page.locator('.web-drawer[data-tab="comments"]').waitFor({ state: "detached" });
+
   // ── Click a highlight: the panel opens on that thread ───────────────────────
   await page.locator(".cm-comment-hl", { hasText: "11:00" }).first().click();
   const panel = page.locator('.web-drawer[data-tab="comments"]');
@@ -217,7 +241,9 @@ try {
   const toolbar = page.locator(".cm-comment-toolbar");
   await toolbar.waitFor({ timeout: 5000 });
   const tools = await toolbar.locator("button").evaluateAll((bs) => bs.map((b) => b.getAttribute("aria-label")));
-  check("a selection gets Bold, Link and Comment", JSON.stringify(tools) === JSON.stringify(["Bold", "Link", "Comment"]), tools.join(","));
+  // "Remote work" is a verified page, so it opens locked (read-only, #173):
+  // Bold and Link are editing tools and only show once Edit unlocks it.
+  check("a selection on the locked (verified) page gets Comment only", JSON.stringify(tools) === JSON.stringify(["Comment"]), tools.join(","));
   const overlap = await page.evaluate(() => {
     const a = document.querySelector(".cm-comment-toolbar")?.getBoundingClientRect();
     const h = document.querySelector(".cm-highlight-toolbar:not([hidden])")?.getBoundingClientRect();
