@@ -262,8 +262,37 @@ try {
   await page.screenshot({ path: join(SHOTS, "governance-desktop.png") });
   await page.screenshot({ path: join(SHOTS, "governance-full.png"), fullPage: true });
 
-  // Removing a rule.
+  // Every days box takes a positive whole number: letters, a minus, a fraction and 0 are refused in
+  // place, nothing is written, and the status line no longer says "Saved" beside the refused box.
+  {
+    const drift = page.getByLabel("Stale after edited since approval for");
+    const before = (await policyRow()).approval_drift_days;
+    const putsBefore = puts;
+    for (const bad of ["abc", "-5", "2.5", "0"]) {
+      await drift.fill(bad);
+      await drift.blur();
+      const alert = await page.locator(".web-gov-days [role=alert]").first().innerText();
+      check(`drift days: "${bad}" is refused in place`, /whole number|1 to 3650/.test(alert), alert);
+      check(`…the status line does not say Saved`, !(await page.locator(".web-features-status").innerText()).startsWith("Saved"));
+    }
+    await page.waitForTimeout(500);
+    check("…and nothing was sent or written", puts === putsBefore && (await policyRow()).approval_drift_days === before);
+    await page.screenshot({ path: join(SHOTS, "governance-days-refused.png") });
+    await drift.press("Escape");
+    await drift.blur();
+    check("Escape puts the stored number back", (await drift.inputValue()) === String(before));
+  }
+
+  // Removing a rule asks first; Keep keeps it.
   await page.getByRole("button", { name: "Remove the rule for IT" }).click();
+  await page.getByRole("button", { name: "Yes, remove the rule for IT" }).waitFor({ timeout: 10000 });
+  await page.screenshot({ path: join(SHOTS, "governance-remove-confirm.png") });
+  check("× asks first and removes nothing yet", (await ruleRows()).some((r) => r.path === "IT"));
+  await page.locator(".web-gov-table .web-admin-confirm-inline").getByRole("button", { name: "Keep" }).click();
+  check("Keep closes the question", (await page.locator(".web-gov-table .web-admin-confirm-inline").count()) === 0);
+  check("…and keeps the rule", (await ruleRows()).some((r) => r.path === "IT"));
+  await page.getByRole("button", { name: "Remove the rule for IT" }).click();
+  await page.getByRole("button", { name: "Yes, remove the rule for IT" }).click();
   await settled(page);
   rules = await ruleRows();
   check("removing a rule deletes its row", !rules.some((r) => r.path === "IT") && rules.some((r) => r.path === "HR"), JSON.stringify(rules));

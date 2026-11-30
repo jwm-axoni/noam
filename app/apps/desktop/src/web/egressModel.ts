@@ -98,6 +98,11 @@ export function removeWarning(row: AllowRow): string | null {
   return `${list} ${who.length === 1 ? "uses" : "use"} ${row.name}. Once it's off the list, managed spaces refuse it.`;
 }
 
+/** What Remove asks before it removes: the warning when something uses it, else the plain question. */
+export function removeConfirmText(row: AllowRow): string {
+  return removeWarning(row) ?? `Remove ${row.name}? Once it's off the list, managed spaces refuse it.`;
+}
+
 // ── the audit log ──────────────────────────────────────────────────────────
 
 /** Names the log can resolve: people, agents, service identities, folders and notes. */

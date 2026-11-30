@@ -422,7 +422,7 @@ and the drawer greys out what an outer space refuses.
 identity's tokens; a minted `svc_` token's plaintext is held only in page state (`OnceToken`), never
 re-read. Can reach = its group, its scoped folders and its agent's Access-panel grants
 (`GET …/service-identities/:id/grants`). **Egress allowlist** (`EgressPage.tsx`, `?tab=log`): Models / Tools / Log, every change re-reads
-`GET …/egress-allowlist`, applies its one add/remove to that fresh list (`egressModel.ts applyDelta`) and
+`GET …/egress-allowlist`, applies its one add/remove to that fresh list (`egressModel.ts applyDelta`; Remove always asks first, `removeConfirmText`) and
 sends ONE full `PUT` (which replaces the list, so a stale copy would undo another tab's change), used-by (the Ask's model, live service tokens) and Recent refusals from
 `…/egress-audit`. The three load through one `egressData.ts loadEgressContext`. **Billing**
 (`BillingPage.tsx`): `/api/billing/config` `enabled: false` shows "not set up" and nothing else; otherwise
@@ -436,7 +436,9 @@ settings row. It reads `GET /api/orgs/:orgId/governance`, the groups, every vaul
 `GET …/managed-folders`, and every edit (interval table, stale criteria, feed recipients, the never-approved flag,
 the AI mode) is ONE full `PUT …/governance` built by an immutable updater, whose answer replaces the screen and
 whose `sweep` counts become the status line. A days field commits on blur or Enter and refuses a bad number in
-place without saving. The right-hand preview is the CALLER's own Needs review feed (`useNeedsReview`, reloaded
+place without saving (every days setting is a whole number from 1 to 3650, on the page and in `governance/policy.ts`;
+migration 058 moved stored 0s to 1), and a refusal clears a "Saved" status line. Removing a folder or type rule
+asks first (inline Remove / Keep). The right-hand preview is the CALLER's own Needs review feed (`useNeedsReview`, reloaded
 after each save), not another person's. Every decision is in the pure `governanceModel.ts`. Browser proof:
 `scripts/web-e2e-governance.mjs` (review seed + a managed HR space, a group, and notes aged 200 days).
 Above the folder table sits **By note type** (type, how it stays accurate, every, verified by): rows edit the

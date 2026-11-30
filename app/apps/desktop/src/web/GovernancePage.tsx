@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import type { OrgGroup } from "../lib/featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "../lib/governanceTypes";
@@ -58,6 +58,46 @@ type Load =
  *  flight), so a days box never keeps showing a number that was not stored. */
 const SavedRevision = createContext(0);
 
+/** Called when a days box refuses what was typed, so the page's status line
+ *  stops saying "Saved" beside a number that was never stored. */
+const RefusedEdit = createContext<() => void>(() => {});
+
+/** The inline "Remove / Keep" confirm every other settings removal uses
+ *  (`web-admin-confirm-inline`); `label` names the rule for screen readers. */
+function RemoveRule({
+  label,
+  open,
+  busy,
+  onAsk,
+  onKeep,
+  onRemove,
+}: {
+  label: string;
+  open: boolean;
+  busy: boolean;
+  onAsk: () => void;
+  onKeep: () => void;
+  onRemove: () => void;
+}) {
+  if (!open) {
+    return (
+      <button type="button" className="web-icon-btn" aria-label={`Remove the rule for ${label}`} disabled={busy} onClick={onAsk}>
+        {ICON.close}
+      </button>
+    );
+  }
+  return (
+    <span className="web-admin-confirm-inline">
+      <button type="button" className="web-btn is-sm web-admin-danger" aria-label={`Yes, remove the rule for ${label}`} disabled={busy} onClick={onRemove}>
+        Remove
+      </button>
+      <button type="button" className="web-btn is-sm" onClick={onKeep}>
+        Keep
+      </button>
+    </span>
+  );
+}
+
 /** A days box that commits on blur or Enter; empty means off where `allowEmpty`. */
 function DaysField({
   value,
@@ -77,11 +117,13 @@ function DaysField({
   const [text, setText] = useState(value === null ? "" : String(value));
   const [error, setError] = useState<string | null>(null);
   const revision = useContext(SavedRevision);
+  const refused = useContext(RefusedEdit);
   useEffect(() => setText(value === null ? "" : String(value)), [value, revision]);
   const commit = () => {
     const r = parseDays(text, min);
     if (!r.ok || (r.value === null && !allowEmpty)) {
       setError(r.ok ? "Enter a number of days." : r.message);
+      refused();
       return;
     }
     setError(null);
@@ -141,6 +183,8 @@ export function GovernancePage({
     text: string;
   }>({ kind: "idle", text: "" });
   const [adding, setAdding] = useState(false);
+  /** Which rule's Remove is asking first: `folder:<id>` or `type:<type>`. */
+  const [confirmRemove, setConfirmRemove] = useState<string | null>(null);
   const [addingType, setAddingType] = useState(false);
   const [typeName, setTypeName] = useState("");
   const [typeError, setTypeError] = useState<string | null>(null);
@@ -184,6 +228,7 @@ export function GovernancePage({
   const rows = useMemo(() => (ready && policy ? intervalRows(policy, ready.folders, ready.managed) : []), [ready, policy]);
 
   const [revision, setRevision] = useState(0);
+  const onRefused = useCallback(() => setStatus((s) => (s.kind === "saved" ? { kind: "idle", text: "" } : s)), []);
   const save = async (next: GovernancePolicy) => {
     if (!ready || inFlight.current) {
       setRevision((r) => r + 1);
@@ -195,6 +240,7 @@ export function GovernancePage({
       const stored = await api.putGovernance(orgId, next);
       setLoad({ ...ready, stored });
       setStatus({ kind: "saved", text: sweepLine(stored.sweep) });
+      setConfirmRemove(null);
       reloadFeed();
     } catch (e) {
       setStatus({ kind: "error", text: governanceErrorText(e) });
@@ -242,6 +288,7 @@ export function GovernancePage({
 
   return (
     <SavedRevision.Provider value={revision}>
+    <RefusedEdit.Provider value={onRefused}>
       <div className={`web-features${showPreview ? " has-preview" : ""}`}>
         <div className="web-features-main">
           <div className="web-features-top">
@@ -332,15 +379,14 @@ export function GovernancePage({
                         )}
                       </td>
                       <td>
-                        <button
-                          type="button"
-                          className="web-icon-btn"
-                          aria-label={`Remove the rule for ${r.label}`}
-                          disabled={busy}
-                          onClick={() => void save(removeTypeRule(policy, r.type))}
-                        >
-                          {ICON.close}
-                        </button>
+                        <RemoveRule
+                          label={r.label}
+                          open={confirmRemove === `type:${r.type}`}
+                          busy={busy}
+                          onAsk={() => setConfirmRemove(`type:${r.type}`)}
+                          onKeep={() => setConfirmRemove(null)}
+                          onRemove={() => void save(removeTypeRule(policy, r.type))}
+                        />
                       </td>
                     </tr>
                   ))}
@@ -499,15 +545,14 @@ export function GovernancePage({
                       )}
                     </td>
                     <td>
-                      <button
-                        type="button"
-                        className="web-icon-btn"
-                        aria-label={`Remove the rule for ${r.label}`}
-                        disabled={busy}
-                        onClick={() => void save(removeFolderRule(policy, r.folderId))}
-                      >
-                        {ICON.close}
-                      </button>
+                      <RemoveRule
+                        label={r.label}
+                        open={confirmRemove === `folder:${r.folderId}`}
+                        busy={busy}
+                        onAsk={() => setConfirmRemove(`folder:${r.folderId}`)}
+                        onKeep={() => setConfirmRemove(null)}
+                        onRemove={() => void save(removeFolderRule(policy, r.folderId))}
+                      />
                     </td>
                   </tr>
                 ))}
@@ -595,7 +640,7 @@ export function GovernancePage({
               {policy.stale.approvalDriftDays !== null && (
                 <DaysField
                   value={policy.stale.approvalDriftDays}
-                  min={0}
+                  min={1}
                   label="Stale after edited since approval for"
                   disabled={busy}
                   onCommit={(d) => void save(setStale(policy, { approvalDriftDays: d }))}
@@ -643,7 +688,7 @@ export function GovernancePage({
                 {policy.stale.flagUnapprovedInManagedAfterDays !== null && (
                   <DaysField
                     value={policy.stale.flagUnapprovedInManagedAfterDays}
-                    min={0}
+                    min={1}
                     label="Flag unapproved after"
                     disabled={busy}
                     onCommit={(d) =>
@@ -736,6 +781,7 @@ export function GovernancePage({
           </aside>
         )}
       </div>
+    </RefusedEdit.Provider>
     </SavedRevision.Provider>
   );
 }

@@ -148,12 +148,12 @@ export function parsePolicy(body: unknown): GovernancePolicy {
   if (typeof reviewDueCounts !== "boolean") throw new PolicyValidationError("stale.reviewDueCounts must be a boolean");
   const stale = {
     afterNoEditDays: days(has(s, "afterNoEditDays", "stale"), "stale.afterNoEditDays", 1),
-    approvalDriftDays: days(has(s, "approvalDriftDays", "stale"), "stale.approvalDriftDays", 0),
+    approvalDriftDays: days(has(s, "approvalDriftDays", "stale"), "stale.approvalDriftDays", 1),
     reviewDueCounts,
     flagUnapprovedInManagedAfterDays: days(
       has(s, "flagUnapprovedInManagedAfterDays", "stale"),
       "stale.flagUnapprovedInManagedAfterDays",
-      0,
+      1,
     ),
   };
 

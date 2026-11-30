@@ -11,7 +11,7 @@ import {
   auditRows,
   egressErrorText,
   recentRefusals,
-  removeWarning,
+  removeConfirmText,
   type AllowDelta,
   type AllowRow,
   type AuditNames,
@@ -262,7 +262,7 @@ export function EgressPage({
                   </thead>
                   <tbody>
                     {rows.map((r) => {
-                      const warn = removeWarning(r);
+                      const ask = removeConfirmText(r);
                       return (
                         <tr key={r.name}>
                           <td>
@@ -292,8 +292,14 @@ export function EgressPage({
                           <td className="web-admin-actions">
                             {confirm === r.name ? (
                               <span className="web-admin-confirm-inline">
-                                <span className="web-features-muted">{warn}</span>
-                                <button type="button" className="web-btn is-sm web-admin-danger" disabled={busy} onClick={() => remove(r)}>
+                                <span className="web-features-muted">{ask}</span>
+                                <button
+                                  type="button"
+                                  className="web-btn is-sm web-admin-danger"
+                                  aria-label={`Yes, remove ${r.name}`}
+                                  disabled={busy}
+                                  onClick={() => remove(r)}
+                                >
                                   Remove
                                 </button>
                                 <button type="button" className="web-btn is-sm" onClick={() => setConfirm(null)}>
@@ -306,7 +312,7 @@ export function EgressPage({
                                 className="web-btn is-sm"
                                 aria-label={`Remove ${r.name}`}
                                 disabled={busy}
-                                onClick={() => (warn ? setConfirm(r.name) : remove(r))}
+                                onClick={() => setConfirm(r.name)}
                               >
                                 Remove
                               </button>
