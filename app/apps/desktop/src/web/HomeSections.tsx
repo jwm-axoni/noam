@@ -120,9 +120,9 @@ export function FeaturedCardView({
           )}
           <span className="web-home-card-team">{card.team ?? card.owner?.name ?? ""}</span>
           {card.verified && (
-            <span className="web-home-verified">
+            <span className="web-home-verified" title="Verified">
               {SHIELD_FILLED}
-              Verified
+              <span className="web-home-verified-word">Verified</span>
             </span>
           )}
         </span>

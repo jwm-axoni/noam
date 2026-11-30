@@ -2652,8 +2652,31 @@ a.web-home-tile:focus-visible,
   height: 13px;
   --verified-cut: var(--verified-soft);
 }
+/* On a Featured card the mark is the byline's: a blue shield and the word, no
+   pill. When the card is too narrow for the word, the shield stands alone. */
+.web-home-card-foot {
+  container-type: inline-size;
+}
 .web-home-card-foot .web-home-verified {
   margin-left: auto;
+  height: auto;
+  padding: 0;
+  background: none;
+  --verified-cut: var(--bg-surface);
+}
+.web-home-card-foot .web-home-verified svg {
+  width: 14px;
+  height: 14px;
+}
+@container (max-width: 230px) {
+  .web-home-card-foot .web-home-verified-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
 }
 .web-home-unverified {
   background: var(--bg-hover);
