@@ -16394,6 +16394,7 @@ form.web-kbhome-card.is-add {
 .web-conn-badge svg {
   width: 16px;
   height: 16px;
+}
 
 /* The open page's name, editable for someone who can edit the page (PageTitle.tsx).
    It looks exactly like the plain heading: only the text caret says it is a box. */
