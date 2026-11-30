@@ -4,62 +4,44 @@
 
 # noam
 
-### Local-first Markdown for people and AI, edited together in real time.
+### A Markdown workspace for you, your team, and your AI.
 
-Noam keeps every note as a real `.md` file on your computer, then adds live collaboration, scoped permissions, and AI access without replacing the files with a proprietary document format.
+Open a folder on your Mac and work in plain Markdown. Connect to a Noam server you run when your team needs shared spaces, live editing, and a knowledge base with review and approval.
 
-![Files: local Markdown](https://img.shields.io/badge/files-local_Markdown-2b2724)
-![Collaboration: live editing](https://img.shields.io/badge/collaboration-live_editing-7f73ff)
-![AI: edits the same notes](https://img.shields.io/badge/AI-edits_the_same_notes-2b2724)
-![Hosting: self-hosted, free and unlimited](https://img.shields.io/badge/hosting-self--hosted_free-7f73ff)
-![Privacy: no telemetry, offline by default](https://img.shields.io/badge/privacy-no_telemetry-2b2724)
-![License: Apache 2.0](https://img.shields.io/badge/license-Apache_2.0-7f73ff)
-
-[Website](https://noamapp.io) · [Product overview](docs/Noam.md) · [Architecture specs](docs/specs/00-architecture-overview.md) · [Build status](docs/STATUS.md) · [Contributing](CONTRIBUTING.md)
+[Download for macOS](https://github.com/jwm-axoni/noam-releases/releases/latest) · [Website](https://noamapp.io) · [Self-hosting](docs/DEPLOY.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
-## Noam in practice
+## Choose how to use Noam
 
-![Noam desktop showing the starter Markdown vault, live editor, file tree, outline, and note graph](docs/assets/noam-app-workspace.png)
+| | Local on your Mac | Connected to a Noam server |
+| --- | --- | --- |
+| **Start** | Open an existing Markdown folder. No account or server required. | Deploy your own server and sign in to a workspace. |
+| **Write and organize** | Edit notes, search, follow backlinks, and use tasks, calendars, and boards. | Edit together live, organize pages into spaces, and browse views such as lists, tables, and boards. |
+| **Control what gets shared** | Your files stay in the folder you choose. | Set view and edit access, assign reviewers, and publish verified versions. |
+| **Work with AI** | Give a local agent access to files you choose. | Configure Ask to answer from accessible pages, or give a remote client scoped access through MCP. |
 
-The desktop app keeps the file tree, Markdown editor, links, outline, and graph in one workspace.
+The current macOS download opens the classic local workspace if you haven't connected a server. The screenshots below show the connected workspace. See the [release notes](https://github.com/jwm-axoni/noam-releases/releases/latest) for the installer, and [build status](docs/STATUS.md) for what's in source.
 
-## The problem Noam solves
+## A knowledge base your team can trust
 
-Local Markdown is durable and easy to inspect. It works with Git, text editors, scripts, and local AI agents. Real-time editors solve a different problem: several people can type in the same document without overwriting one another.
+A teammate shouldn't have to guess whether they're reading a draft or the current policy. Keep pages in team spaces, route edits to reviewers, and publish a verified version when the changes are ready. The review Inbox shows what's waiting for you.
 
-Noam keeps both models:
+![Noam's review Inbox beside a page awaiting approval in a sample workspace](docs/design/inbox/built-to-approve-1440.png)
 
-- **Markdown is the durable truth.** Notes remain normal files in a folder you control.
-- **Yjs is the live truth.** While a note is open or syncing, edits merge as CRDT operations.
-- **A Rust bridge keeps them equal.** File changes become Yjs operations; Yjs changes are written back atomically.
-- **Permissions apply before data moves.** Human sync and MCP access use the same folder and file rules.
+Use page properties and named relationships to connect policies, projects, and decisions. Browse project pages in a list, table, or board without moving each item to a separate copy.
 
-The result: one note that a person, a teammate, or an AI can each edit their own way, with no duplicate copies.
+## Ask from the workspace
 
-![Diagram showing a person, teammate, and local AI converging through Noam on one portable Markdown file](docs/assets/noam-convergence.png)
+When Ask is configured, you can start from Home or an open page. Answers cite pages you can access and prefer the approved text when it's available to you. On a connected Mac, Ask can also use an installed Claude Code or Codex CLI for page questions when workspace policy allows it. AI suggestions can be reviewed before they change the page.
 
-People edit through Noam, local tools edit the file, and remote clients send authorized operations. The Yjs document and the Markdown file stay two views of the same note.
+For external agents, [use a scoped MCP token](#connect-an-ai-through-mcp) rather than handing over a copy of the workspace.
 
-## Why Noam is different from Obsidian
+## Why Markdown still matters
 
-Obsidian is a strong personal knowledge tool with local Markdown and a mature plugin and theme ecosystem. Noam starts from the same open-file premise. It is built for a shared workspace where people and AI edit the same notes live.
+Your local notes are ordinary `.md` files. Open them in another editor, track them with Git, or use your own scripts. When a workspace is connected, Noam syncs authorized edits using Yjs, so teammates can edit at the same time without passing copies around.
 
-| Question | Noam | Obsidian |
-| :--- | :--- | :--- |
-| Where are notes stored? | Plain Markdown files in a local folder. | [Plain Markdown files in a local vault](https://obsidian.md/help/Files%2Band%2Bfolders/How%2BObsidian%2Bstores%2Bdata). |
-| Can two people edit the same note live? | Yes. Yjs merges concurrent edits and awareness carries live cursors. | [Not through Obsidian Sync](https://obsidian.md/help/Obsidian%2BSync/Collaborate%2Bon%2Ba%2Bshared%2Bvault); changes appear after sync rather than as collaborative live editing. |
-| Can access differ by folder, file, or person? | Yes. A grant can allow view or edit access, and an explicit deny can remove access. | [Shared-vault collaborators have the same permissions](https://obsidian.md/help/Obsidian%2BSync/Collaborate%2Bon%2Ba%2Bshared%2Bvault); fine-grained permissions are not supported. |
-| How does AI reach the notes? | Local agents edit the files directly. Remote agents use built-in MCP tokens constrained by the same ACL as people. | Through local files, external tools, or community plugins. |
-| Who runs sync? | You can run the included Node, Hocuspocus, and Postgres stack on your own infrastructure. | Obsidian Sync is a managed service; [each collaborator needs a Sync subscription](https://obsidian.md/help/Obsidian%2BSync/Collaborate%2Bon%2Ba%2Bshared%2Bvault). |
-| What is the product emphasis? | Team editing, governed AI access, and an explicit file-to-CRDT bridge. | Personal knowledge management and a broad [community plugin](https://obsidian.md/help/Extending%2BObsidian/Community%2Bplugins) and [theme](https://obsidian.md/help/Extending%2BObsidian/Themes) ecosystem. |
-
-Noam does not reproduce Obsidian's plugin catalog. It focuses on something Obsidian Sync does not provide: live editing of the same note, backed by local Markdown, with permissions that also govern AI access.
-
-![Diagram showing a teammate and an MCP client passing through the same Noam access resolver](docs/assets/noam-permissions.png)
-
-The same access resolver protects live sync and remote MCP calls. Workspace posture, roles, direct and inherited grants, locks, and explicit person denies resolve to view, edit, or no access before note data moves.
+![Noam desktop app showing a local Markdown folder, editor, outline, and graph](docs/assets/noam-app-workspace.png)
 
 ## Architecture
 
@@ -75,18 +57,9 @@ The bridge does the hard part:
 
 On the server, Hocuspocus authenticates each document connection. Postgres stores binary Yjs updates and collaboration metadata. The desktop app recreates the readable Markdown file on each authorized device.
 
-## What works today
+## Release and source status
 
-- Open an existing Markdown folder or create a new workspace.
-- Edit raw Markdown with autosave, file watching, search, backlinks, and tags.
-- Reconcile external file edits with the Yjs document without echo loops.
-- Sign in, create a team workspace, invite members, and share a workspace, folder, or note.
-- Assign view, edit, private, and per-person deny rules.
-- Sync note content, structure, presence, item colors, and attachments.
-- Create MCP tokens for remote agents; local agents can work directly on disk.
-- Run the sync stack yourself with Docker and Postgres.
-
-Noam is in active development. Signed, Apple-notarized macOS builds are published on the [Releases](../../releases) page (Apple Silicon). Builds from version 0.1.60 check for newer releases and offer Install & Restart. The live checklist in [`docs/STATUS.md`](docs/STATUS.md) separates implemented behavior from planned work.
+Noam is in active development. [Signed Apple Silicon builds](https://github.com/jwm-axoni/noam-releases/releases) and the server source ship separately. New connected features can require a server update. Use the [build checklist](docs/STATUS.md) and [changelog](CHANGELOG.md) to check the version you're running.
 
 ## Capabilities
 
@@ -102,19 +75,12 @@ Beyond the core editor and sync, Noam adds a layer of automation and structured 
 
 **Packages and import.** Workflows and templates bundle into a portable package to share or reinstall; applying one is atomic and rolls back on failure. A QuickAdd importer converts many Obsidian QuickAdd macros into Noam workflows and reports anything it cannot translate rather than guessing.
 
-## Privacy and no default external reach
+## Privacy and hosting
 
-Noam is local-first in the strict sense. Notes are plain files on your disk, and the app does its work (editing, search, indexing, the graph, tasks, and local AI access) entirely on your machine.
-
-![Noam trust-boundary diagram: your device holds the files, editor, search index, graph, tasks, and local AI; note sync is opt-in](docs/assets/noam-trust-boundary.png)
-
-- **Your notes stay on your device until you enable sync.** Editing, search, tasks, and everything above work offline. A released app checks GitHub for updates at launch and while open unless you turn automatic checks off in Settings; this request carries no note content.
-- **No telemetry, analytics, or crash reporting.** Noam does not send usage data. Its update check contacts GitHub, and note sync contacts the server you choose only when enabled.
-- **You run your own server.** Noam is free and self-hosted only: there is no managed instance to opt into. Settings → Connection points at the server you deploy, and the whole stack (Node and Postgres) self-hosts with the included Docker setup, free and unlimited.
-- **Your Markdown never travels as files.** When you do sync, only opaque binary CRDT updates cross the wire over TLS, and each device re-derives its own `.md` files and index. Sync is not yet end-to-end encrypted, so a server you trust can reconstruct content; at-rest encryption is planned, and self-hosting closes the gap today.
-- **AI access is opt-in and governed.** A local agent reaches only the notes you point it at on disk. A remote agent needs an MCP token you mint, scoped to one workspace and constrained by the same per-file permissions as people. Reads return a revision, so a stale write fails instead of overwriting newer work.
-- **Rendering is sandboxed.** Live preview and inline HTML strip scripts, styles, iframes, and event handlers, so a note cannot run code.
-- **Signed and notarized.** macOS builds are signed with a Developer ID certificate and notarized by Apple, so a downloaded release opens normally instead of triggering the unidentified-developer warning an unsigned app shows.
+- **Local mode does not need an account.** Editing, search, indexing, and local task views run on your Mac. By default, the app checks GitHub for updates without sending note content. You can turn checks off in Settings.
+- **You run the sync server.** A connected workspace stores collaboration data on the server you choose. Sync is not end-to-end encrypted: the server can reconstruct note content. See the [deployment guide](docs/DEPLOY.md) for TLS and backups.
+- **Ask is optional.** Selected context goes to the AI provider you configure for that request. Your server can record workspace-level activity and feedback for its admins. That is separate from the app's update checks.
+- **AI access is scoped.** Remote MCP clients need a workspace token and are subject to Noam permissions. A local agent with direct filesystem access is governed by the access you give it on your Mac, not by the MCP token.
 
 ## Install
 
