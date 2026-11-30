@@ -201,6 +201,18 @@ async function signIn(context, label) {
 }
 
 /** Select `text` in the open editor the way a person would, by dragging across it. */
+// A verified page opens locked (read-only until Edit). Unlock it the way a person does.
+async function unlockIfVerified(page) {
+  const editBtn = page.getByRole("button", { name: "Edit", exact: true });
+  await page.locator(".editor-host .cm-content").waitFor({ timeout: 20000 });
+  await page.waitForTimeout(500);
+  if (!(await editBtn.isVisible().catch(() => false))) return;
+  await editBtn.click();
+  await page.locator(".web-verify-edit-pop").getByRole("button", { name: "Edit page" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 5000 });
+  await page.waitForFunction(() => !document.querySelector(".web-note[data-readonly='true']"), null, { timeout: 10000 });
+}
+
 async function selectText(page, text) {
   // Bring the text on screen first: a mouse selection needs it in the viewport. The note's text scrolls in
   // its nearest scroller (on the web that is the editor's own `.cm-scroller`, under the title), exactly as a
@@ -315,6 +327,7 @@ try {
   await answerAskRoutes(page, ctx, asks);
 
   await page.goto(noteUrl(remote), { waitUntil: "load" });
+  await unlockIfVerified(page);
   const editor = page.locator(".cm-content[contenteditable='true']");
   await editor.waitFor({ timeout: 20000 });
   await page.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), SEL, { timeout: 15000 });
@@ -446,6 +459,7 @@ try {
   await page.locator('.sel-ask[data-state="tracked"]').waitFor({ timeout: 10000 });
   const mate = watch(await context.newPage(), "teammate");
   await mate.goto(noteUrl(remote), { waitUntil: "load" });
+  await unlockIfVerified(mate);
   await mate.locator(".cm-content[contenteditable='true']").waitFor({ timeout: 20000 });
   await mate.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), "Core hours", { timeout: 15000 });
   await mate.getByText("Core hours are", { exact: false }).first().click();
@@ -467,6 +481,7 @@ try {
   const SEL_45 = SEL.replace("30 days", "45 days");
   const mate2 = watch(await context.newPage(), "teammate-2");
   await mate2.goto(noteUrl(remote), { waitUntil: "load" });
+  await unlockIfVerified(mate2);
   await mate2.locator(".cm-content[contenteditable='true']").waitFor({ timeout: 20000 });
   await mate2.waitForFunction((s) => document.querySelector(".cm-content")?.textContent?.includes(s), SEL, { timeout: 15000 });
   b2 = await openBox(page);
@@ -682,6 +697,27 @@ try {
   await sheet.waitFor();
   await p2.waitForTimeout(300);
   await p2.screenshot({ path: join(SHOTS, "phone-sheet-quote-dark-390.png") });
+
+  // A selection that spans Markdown (a heading's "## " and the line under it) is quoted as plain text,
+  // while the ask still sends the exact selected text.
+  await p2.evaluate(() => document.documentElement.setAttribute("data-theme", "light"));
+  await p2.keyboard.press("Escape");
+  await sheet.waitFor({ state: "detached", timeout: 5000 });
+  await selectText(p2, "Equipment");
+  await p2.keyboard.press("Home");
+  await p2.keyboard.press("Shift+ArrowDown");
+  await p2.keyboard.press("Shift+ArrowDown");
+  await p2.keyboard.press("Shift+End");
+  await p2.locator(".cm-comment-toolbar").getByRole("button", { name: "Ask" }).click();
+  await sheet.waitFor();
+  const mdQuote = await sheet.locator(".web-page-ask-pinned .web-ask-quote").innerText();
+  check("phone: a quote over a heading reads as plain text", mdQuote.includes("Equipment IT ships a laptop") && !mdQuote.includes("#"), mdQuote);
+  await sheet.locator('[data-chip="clearer"]').tap();
+  await sheet.locator(".web-ask-changes").waitFor({ timeout: 10000 });
+  check("phone: …and the ask still sends the selection as written", phoneAsks.at(-1).selection.startsWith("## Equipment\n\nIT ships a laptop"), JSON.stringify(phoneAsks.at(-1).selection));
+  const turnQuote = await sheet.locator(".web-ask-turn .web-ask-quote").last().innerText();
+  check("phone: …and the turn's quote is plain text too", turnQuote.includes("Equipment IT ships a laptop") && !turnQuote.includes("#"), turnQuote);
+  await p2.screenshot({ path: join(SHOTS, "phone-sheet-quote-plain-390.png") });
   await phone.close();
 
   check("no page or console errors", problems.length === 0, problems.join(" | "));
