@@ -4,6 +4,7 @@ import type { ApiClient } from "../lib/api";
 import type { FilterRule, NoteListItem } from "../lib/sidebarTypes";
 import { agoFromIso } from "../components/versionFormat";
 import { ListFilter, Shapes, Tag, Users } from "lucide-react";
+import { ListEdge } from "./ListEdge";
 import { ruleLine } from "./filtersModel";
 import { ICON } from "./WebChrome";
 import { shownIcon } from "./iconModel";
@@ -110,7 +111,15 @@ export function NoteListColumn({
   onJumped,
   savedFilter = null,
   typeSetup = null,
+  hide = null,
 }: {
+  /**
+   * Beside an open page (listFold.ts, picked option A "Edge tab"): the round tab on this list's
+   * right edge, shown on hover or keyboard focus, that tucks the list away so the page has the
+   * room, and once tucked away (`hidden`: the column is 0 wide and only this tab is drawn) pops it
+   * back. Null draws nothing (no page open, or phone width).
+   */
+  hide?: { hidden: boolean; onToggle: () => void; tip: string; tipHandlers: Record<string, (e: never) => void> } | null;
   /**
    * On a saved filter's list: its rules, shown at the top of the View menu with "Edit filter…".
    * Nothing is added to the header (the owner's call: the list top stays clean).
@@ -741,6 +750,7 @@ export function NoteListColumn({
         </div>
       )}
       {body}
+      {hide && <ListEdge side={hide.hidden ? "show" : "hide"} title={title} tip={hide.tip} tipHandlers={hide.tipHandlers} onClick={hide.onToggle} />}
     </section>
   );
 }
