@@ -5,6 +5,7 @@ import { canManageKnowledgeBase } from "../knowledge/base-settings.js";
 import { basename } from "../registry/tree-ops.js";
 import { resweepNotes } from "./sweep.js";
 import { setLifecycle, withLifecycleLock } from "./verification.js";
+import { auditByUser, q } from "../system/audit.js";
 import { readVerifiedLock } from "./verified-lock.js";
 
 /**
@@ -46,23 +47,38 @@ export interface SpaceRenameReview {
   renamesNeedReview: boolean;
   updatedAt: string | null;
   updatedBy: string | null;
+  /** A team's space with no choice of its own follows the company space's (what `renamesNeedReviewFor` enforces). */
+  inherited: boolean;
 }
 
-/** A space's stored choice, or the default (on, never changed). */
+/**
+ * A space's choice as it is enforced: its own stored row; for a team's space
+ * with none, the company space's (`inherited`); else the default (on, never
+ * changed).
+ */
 export async function readSpaceRenameReview(space: SpaceRef, db: Queryable = defaultPool): Promise<SpaceRenameReview> {
-  const { rows } = await db.query<{ renames_need_review: boolean; updated_at: Date; name: string | null; email: string | null }>(
-    `SELECT s.renames_need_review, s.updated_at, u.name, u.email
+  const { rows } = await db.query<{
+    group_id: string | null;
+    renames_need_review: boolean;
+    updated_at: Date;
+    name: string | null;
+  }>(
+    `SELECT s.group_id, s.renames_need_review, s.updated_at, u.name
        FROM space_rename_review s LEFT JOIN "user" u ON u.id = s.updated_by
-      WHERE s.vault_id = $1 AND s.group_id IS NOT DISTINCT FROM $2`,
+      WHERE s.vault_id = $1 AND (s.group_id IS NOT DISTINCT FROM $2 OR s.group_id IS NULL)`,
     [space.vaultId, space.groupId],
   );
-  const r = rows[0];
-  if (!r) return { renamesNeedReview: true, updatedAt: null, updatedBy: null };
-  return {
-    renamesNeedReview: r.renames_need_review,
-    updatedAt: new Date(r.updated_at).toISOString(),
-    updatedBy: r.name || r.email || null,
-  };
+  const own = rows.find((r) => r.group_id === space.groupId);
+  if (own) {
+    return {
+      renamesNeedReview: own.renames_need_review,
+      updatedAt: new Date(own.updated_at).toISOString(),
+      updatedBy: own.name || null,
+      inherited: false,
+    };
+  }
+  const company = space.groupId !== null ? rows.find((r) => r.group_id === null) : undefined;
+  return { renamesNeedReview: company?.renames_need_review ?? true, updatedAt: null, updatedBy: null, inherited: !!company };
 }
 
 export async function writeSpaceRenameReview(
@@ -80,6 +96,24 @@ export async function writeSpaceRenameReview(
        renames_need_review = EXCLUDED.renames_need_review, updated_by = EXCLUDED.updated_by, updated_at = now()`,
     [orgId, space.vaultId, space.groupId, renamesNeedReview, userId],
   );
+}
+
+/** One admin audit line for a change of a space's choice (Settings › System › Audit log). */
+export async function auditRenameReview(
+  userId: string,
+  orgId: string,
+  resolved: { space: SpaceRef; kind: "company" | "team"; name: string },
+  renamesNeedReview: boolean,
+): Promise<void> {
+  await auditByUser(userId, {
+    orgId,
+    area: "verification",
+    action: "rename_review.set",
+    summary: renamesNeedReview
+      ? `Renames of verified pages in ${q(resolved.name)} now go back to review`
+      : `Renames of verified pages in ${q(resolved.name)} now keep the page verified`,
+    target: resolved.space.groupId ? { type: "group", id: resolved.space.groupId } : { type: "vault", id: resolved.space.vaultId },
+  });
 }
 
 /** Does a rename of this page go to review? Its team's choice, else the company space's, else yes. */
@@ -127,17 +161,38 @@ export async function renameWouldSendBack(docId: string, db: Queryable = default
  * note's lifecycle lock, like a text edit's send-back. A page already in
  * review for an edit keeps that review and learns its old name (the FIRST one,
  * the name that was verified). Returns whether it sent the page back.
+ *
+ * Never throws: the rename has already landed, so a failure here is logged
+ * and the caller still answers and broadcasts the move.
  */
 export async function sendBackForRename(
   docId: string,
   actor: { userId: string | null },
   fromPath: string,
 ): Promise<boolean> {
+  try {
+    return await sendBack(docId, actor, fromPath);
+  } catch (err) {
+    console.error("[rename-review] send back failed", { docId, err: err instanceof Error ? err.message : String(err) });
+    return false;
+  }
+}
+
+async function sendBack(docId: string, actor: { userId: string | null }, fromPath: string): Promise<boolean> {
   let orgId: string | null = null;
   const wrote = await withLifecycleLock(docId, async (current, db) => {
     if (current) {
-      if (current.state === "in_review" && current.origin === "edited_after_verified" && current.renamedFrom === null) {
-        await db.query("UPDATE note_lifecycle SET renamed_from = $2 WHERE doc_id = $1", [docId, fromPath]);
+      if (current.state !== "in_review" || current.origin !== "edited_after_verified" || current.renamedFrom !== null) {
+        return false;
+      }
+      // Only a space that reviews renames names the rename on a review that is already open.
+      const { rows } = await db.query<{ vault_id: string; org_id: string }>(
+        "SELECT n.vault_id, v.organization_id AS org_id FROM notes n JOIN vaults v ON v.id = n.vault_id WHERE n.id = $1",
+        [docId],
+      );
+      const doc = rows[0];
+      if (doc && (await renamesNeedReviewFor({ docId, vaultId: doc.vault_id, orgId: doc.org_id }, db))) {
+        await markRenamed(db, docId, fromPath, actor.userId);
       }
       return false;
     }
@@ -161,11 +216,19 @@ export async function sendBackForRename(
       },
       db,
     );
-    await db.query("UPDATE note_lifecycle SET renamed_from = $2 WHERE doc_id = $1", [docId, fromPath]);
+    await markRenamed(db, docId, fromPath, actor.userId);
     return true;
   });
   if (wrote && orgId) await resweepNotes(orgId, [docId]);
   return wrote === true;
+}
+
+async function markRenamed(db: Queryable, docId: string, fromPath: string, userId: string | null): Promise<void> {
+  await db.query("UPDATE note_lifecycle SET renamed_from = $2, renamed_by = $3, renamed_at = now() WHERE doc_id = $1", [
+    docId,
+    fromPath,
+    userId,
+  ]);
 }
 
 export class SpaceRefError extends Error {
@@ -220,6 +283,7 @@ export async function spaceRenameReviewView(
     renamesNeedReview: stored.renamesNeedReview,
     updatedAt: stored.updatedAt,
     updatedBy: stored.updatedBy,
+    inherited: stored.inherited,
     canManage: manage !== null,
   };
 }

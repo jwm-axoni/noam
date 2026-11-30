@@ -768,7 +768,11 @@ export async function moveNoteTool(
     if (renaming) {
       const actor = writeActor(ctx.auth);
       sentBackToReview = await sendBackForRename(input.docId, actor, row.rel_path);
-      if (sentBackToReview) await recordUnlock({ docId: input.docId, orgId: ctx.auth.organizationId }, actor, "mcp");
+      if (sentBackToReview) {
+        await recordUnlock({ docId: input.docId, orgId: ctx.auth.organizationId }, actor, "mcp").catch((err) =>
+          console.error("[rename-review] unlock record failed", { docId: input.docId, err: String(err) }),
+        );
+      }
     }
     ctx.onRegistryChanged?.(moved.vaultId);
     return {

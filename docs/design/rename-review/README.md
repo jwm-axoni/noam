@@ -53,3 +53,7 @@ Saved by `app/apps/desktop/scripts/web-e2e-rename-review.mjs` from the real buil
 - The inline title is read-only on a locked page, so a rename there only happens after Edit; the rename
   window on the ⋯ and row menus is what warns.
 - Moving a page to another folder keeps its name and its links, so it is not a rename and does not go to review.
+- A team's space with no choice of its own shows the company's choice, with "Follows the company space's
+  choice until you change it." under it (not in the mockup).
+- On a page already in review for a text edit, a later rename keeps that review. The Inbox names who made the
+  rename, which can differ from who edited it.

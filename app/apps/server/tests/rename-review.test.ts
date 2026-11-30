@@ -150,6 +150,10 @@ describe("rename review: the page PATCH", () => {
     const item = feed.items.find((i: any) => i.docId === docId);
     expect(item?.request).toMatchObject({ by: "Mark Kim", renamedFrom: "HR/Your first week.md" });
     expect(item.canApprove).toBe(false); // the owner rule routes to the author, who is not an approver here…
+    expect(item.canConfirm).toBe(true); // …but may confirm it, which is what the Inbox offers
+    // The person who renamed it may not sign off their own change.
+    const own = (await req(f.editor, "GET", `/orgs/${f.org}/needs-review`)).body.items.find((i: any) => i.docId === docId);
+    if (own) expect(own.canConfirm).toBe(false);
 
     // …but "Still accurate" from the author ends it, and the page is verified under its new name.
     const ok = await req(f.author, "POST", `/notes/${docId}/review`, { action: "still_accurate" });
@@ -181,9 +185,33 @@ describe("rename review: the page PATCH", () => {
       `INSERT INTO note_lifecycle (doc_id, org_id, state, set_by, origin) VALUES ($1, $2, 'in_review', $3, 'edited_after_verified')`,
       [docId, f.org, f.editor.userId],
     );
-    await req(f.editor, "PATCH", `/notes/${docId}`, { relPath: "HR/Second.md" });
+    // Someone else renames it: the review stays the editor's, and the rename is credited to who made it.
+    await req(f.author, "PATCH", `/notes/${docId}`, { relPath: "HR/Second.md" });
     await req(f.editor, "PATCH", `/notes/${docId}`, { relPath: "HR/Third.md" });
-    expect(await lifecycle(docId)).toMatchObject({ set_by: f.editor.userId, renamed_from: "HR/Your first week.md" });
+    expect(await lifecycle(docId)).toMatchObject({
+      set_by: f.editor.userId,
+      renamed_from: "HR/Your first week.md",
+      renamed_by: f.author.userId,
+    });
+    expect((await lifecycle(docId)).renamed_at).toBeTruthy();
+    expect((await req(f.owner, "POST", `/orgs/${f.org}/governance/sweep`)).status).toBe(200);
+    const feed = (await req(f.author, "GET", `/orgs/${f.org}/needs-review`)).body;
+    expect(feed.items.find((i: any) => i.docId === docId)?.request).toMatchObject({ by: "Mark Kim", renamedBy: "Priya Nair" });
+  });
+
+  it("does not name a rename on an edit's review in a space that keeps renames verified", async () => {
+    const f = await fixture();
+    const docId = await verifiedPage(f);
+    await req(f.owner, "PUT", `/vaults/${f.vault}/rename-review`, { renamesNeedReview: false });
+    await pool.query(
+      `INSERT INTO note_lifecycle (doc_id, org_id, state, set_by, origin) VALUES ($1, $2, 'in_review', $3, 'edited_after_verified')`,
+      [docId, f.org, f.editor.userId],
+    );
+    await req(f.editor, "PATCH", `/notes/${docId}`, { relPath: "HR/Second.md" });
+    expect(await lifecycle(docId)).toMatchObject({ renamed_from: null, renamed_by: null });
+    // The setting change is in the admin audit log.
+    const { rows } = await pool.query("SELECT summary FROM admin_audit WHERE org_id = $1 AND action = 'rename_review.set'", [f.org]);
+    expect(rows.map((r) => r.summary)).toEqual(["Renames of verified pages in “Renames” now keep the page verified"]);
   });
 
   it("lets renames through in a space that turned review off, team before company", async () => {
@@ -197,10 +225,18 @@ describe("rename review: the page PATCH", () => {
     expect(off.body).toMatchObject({ renamesNeedReview: false, canManage: true, space: { kind: "company", groupId: null } });
     // …and so does the Sales page, whose team has no choice of its own.
     expect((await req(f.editor, "GET", `/notes/${salesPage}/verification`)).body.renameNeedsReview).toBe(false);
+    // The team's settings page shows the company's choice it follows, not the default.
+    const inherited = await req(f.lead, "GET", `/vaults/${f.vault}/rename-review?teamGroupId=${f.team}`);
+    expect(inherited.body).toMatchObject({ renamesNeedReview: false, inherited: true, updatedAt: null });
     // The team's lead turns it back on for the team's space only.
     const on = await req(f.lead, "PUT", `/vaults/${f.vault}/rename-review?teamGroupId=${f.team}`, { renamesNeedReview: true });
     expect(on.status, JSON.stringify(on.body)).toBe(200);
-    expect(on.body).toMatchObject({ renamesNeedReview: true, updatedBy: "Lee Lead", space: { kind: "team", name: "Sales team" } });
+    expect(on.body).toMatchObject({
+      renamesNeedReview: true,
+      inherited: false,
+      updatedBy: "Lee Lead",
+      space: { kind: "team", name: "Sales team" },
+    });
 
     const hr = await req(f.editor, "PATCH", `/notes/${hrPage}`, { relPath: "HR/Week one.md" });
     expect(hr.body.sentBackToReview).toBeUndefined();

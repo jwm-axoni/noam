@@ -5,23 +5,16 @@
 
 import { noteLabel } from "../lib/notePath";
 import type { NeedsReviewItem } from "../lib/reviewTypes";
-import type {
-  NoteLifecycle,
-  NoteVerification,
-  RenameReviewView,
-} from "../lib/verificationTypes";
+import type { NoteLifecycle, NoteVerification, RenameReviewView } from "../lib/verificationTypes";
 
 export type RenameChoice = "review" | "keep";
 
-export const RENAME_CHOICES: readonly { value: RenameChoice; label: string }[] =
-  [
-    { value: "review", label: "Send it back to review" },
-    { value: "keep", label: "Keep it verified" },
-  ];
+export const RENAME_CHOICES: readonly { value: RenameChoice; label: string }[] = [
+  { value: "review", label: "Send it back to review" },
+  { value: "keep", label: "Keep it verified" },
+];
 
-export function choiceOf(
-  view: Pick<RenameReviewView, "renamesNeedReview">,
-): RenameChoice {
+export function choiceOf(view: Pick<RenameReviewView, "renamesNeedReview">): RenameChoice {
   return view.renamesNeedReview ? "review" : "keep";
 }
 
@@ -33,20 +26,19 @@ function shortDay(iso: string | null): string | null {
 }
 
 /** The line under the setting: "Changed by Dana Ruiz on Nov 30." once someone changed it, else nothing. */
-export function changedText(
-  view: Pick<RenameReviewView, "updatedAt" | "updatedBy">,
-): string | null {
+export function changedText(view: Pick<RenameReviewView, "updatedAt" | "updatedBy">): string | null {
   const day = shortDay(view.updatedAt);
   if (!day) return null;
-  return view.updatedBy
-    ? `Changed by ${view.updatedBy} on ${day}.`
-    : `Changed on ${day}.`;
+  return view.updatedBy ? `Changed by ${view.updatedBy} on ${day}.` : `Changed on ${day}.`;
+}
+
+/** The line under a team's setting that has no choice of its own. */
+export function inheritedText(view: Pick<RenameReviewView, "inherited" | "space">): string | null {
+  return view.inherited && view.space.kind === "team" ? "Follows the company space's choice until you change it." : null;
 }
 
 /** What the status line says after a save: "Saved." and who changed it. */
-export function savedText(
-  view: Pick<RenameReviewView, "updatedAt" | "updatedBy">,
-): string {
+export function savedText(view: Pick<RenameReviewView, "updatedAt" | "updatedBy">): string {
   const changed = changedText(view);
   return changed ? `Saved. ${changed}` : "Saved.";
 }
@@ -64,9 +56,7 @@ export function renameReviewSaveError(e: unknown): string {
     body?: { code?: unknown; error?: unknown };
   } | null;
   if (err?.status === 403) {
-    return typeof err.body?.error === "string"
-      ? `${err.body.error}.`
-      : "You can't change this setting.";
+    return typeof err.body?.error === "string" ? `${err.body.error}.` : "You can't change this setting.";
   }
   return "Couldn't save. Try again.";
 }
@@ -76,9 +66,7 @@ export function renameReviewSaveError(e: unknown): string {
  * page isn't verified, it's in My notes or a knowledge base, or its space
  * turned rename review off).
  */
-export function renameNote(
-  view: Pick<NoteVerification, "renameNeedsReview" | "reviewer"> | null,
-): {
+export function renameNote(view: Pick<NoteVerification, "renameNeedsReview" | "reviewer"> | null): {
   reviewer: string;
 } | null {
   if (!view?.renameNeedsReview) return null;
@@ -86,29 +74,24 @@ export function renameNote(
 }
 
 /** "Renamed from <old name>" for a page in review because of a rename, else null. */
-export function renamedFrom(
-  lifecycle: Pick<NoteLifecycle, "state" | "renamedFrom"> | null | undefined,
-): string | null {
-  if (!lifecycle || lifecycle.state !== "in_review" || !lifecycle.renamedFrom)
-    return null;
+export function renamedFrom(lifecycle: Pick<NoteLifecycle, "state" | "renamedFrom"> | null | undefined): string | null {
+  if (!lifecycle || lifecycle.state !== "in_review" || !lifecycle.renamedFrom) return null;
   return noteLabel(lifecycle.renamedFrom);
 }
 
 /** The bar under the byline of a page in review for a rename: the old name and the day it was renamed. */
-export function renamedBar(
-  lifecycle: NoteLifecycle | null | undefined,
-): { from: string; day: string | null } | null {
+export function renamedBar(lifecycle: NoteLifecycle | null | undefined): { from: string; day: string | null } | null {
   const from = renamedFrom(lifecycle);
-  return from ? { from, day: shortDay(lifecycle!.setAt) } : null;
+  return from ? { from, day: shortDay(lifecycle!.renamedAt ?? lifecycle!.setAt) } : null;
 }
 
 /** The Inbox row's line for a page sent back by a rename: who renamed it and from what. */
-export function inboxRenamed(
-  item: Pick<NeedsReviewItem, "request">,
-): { who: string; from: string } | null {
+export function inboxRenamed(item: Pick<NeedsReviewItem, "request">): { who: string; from: string } | null {
   const old = item.request?.renamedFrom;
   if (!old) return null;
-  return { who: item.request?.by?.trim() || "Someone", from: noteLabel(old) };
+  const request = item.request!;
+  const who = request.renamedBy !== undefined ? request.renamedBy : request.by;
+  return { who: who?.trim() || "Someone", from: noteLabel(old) };
 }
 
 /**

@@ -38,13 +38,10 @@ const serverDir = join(desktopDir, "..", "server");
 const serverRequire = createRequire(join(serverDir, "package.json"));
 const pg = serverRequire("pg");
 
-const DATABASE_URL =
-  process.env.DATABASE_URL ||
-  "postgres://context:context@localhost:5439/context_rename_review";
+const DATABASE_URL = process.env.DATABASE_URL || "postgres://context:context@localhost:5439/context_rename_review";
 const PORT = Number(process.env.WEB_E2E_PORT || 4430);
 const ORIGIN = `http://127.0.0.1:${PORT}`;
-const SHOTS =
-  process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-rename-review");
+const SHOTS = process.env.WEB_E2E_SHOTS || join(tmpdir(), "noam-web-e2e-rename-review");
 const WEB_APP_DIR = join(desktopDir, "dist-web");
 const OWNER = { email: "demo-owner@example.invalid", password: "demopass1234" };
 const PRIYA = { email: "priya@testorg.demo", password: "demopass1234" };
@@ -57,11 +54,8 @@ if (!existsSync(join(WEB_APP_DIR, "index.html"))) {
 }
 
 function check(name, ok, detail = "") {
-  console.log(
-    `${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`,
-  );
-  if (!ok)
-    throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  (${detail})` : ""}`);
+  if (!ok) throw new Error(`check failed: ${name}${detail ? ` (${detail})` : ""}`);
 }
 
 function run(args) {
@@ -77,8 +71,7 @@ function run(args) {
   }
 }
 run(["src/db/migrate.ts"]);
-if (process.env.WEB_E2E_SKIP_SEED !== "1")
-  run(["scripts/demo/seed-demo-org.ts", "--reset"]);
+if (process.env.WEB_E2E_SKIP_SEED !== "1") run(["scripts/demo/seed-demo-org.ts", "--reset"]);
 
 const db = new pg.Pool({ connectionString: DATABASE_URL });
 const server = spawn("pnpm", ["exec", "tsx", "src/index.ts"], {
@@ -120,8 +113,7 @@ async function until(fn, what, ms = 15000) {
   for (;;) {
     const v = await fn();
     if (v) return v;
-    if (Date.now() - start > ms)
-      throw new Error(`timed out waiting for ${what}`);
+    if (Date.now() - start > ms) throw new Error(`timed out waiting for ${what}`);
     await new Promise((r) => setTimeout(r, 150));
   }
 }
@@ -130,15 +122,9 @@ const one = async (sql, params) => (await db.query(sql, params)).rows[0];
 const problems = [];
 let browser;
 let exitCode = 0;
-const noOverflow = (page) =>
-  page.evaluate(
-    () => document.documentElement.scrollWidth <= window.innerWidth,
-  );
+const noOverflow = (page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
 
-async function signIn(
-  who,
-  { width = 1280, height = 860, theme = "light" } = {},
-) {
+async function signIn(who, { width = 1280, height = 860, theme = "light" } = {}) {
   const ctx = await browser.newContext({
     viewport: { width, height },
     deviceScaleFactor: 2,
@@ -152,13 +138,10 @@ async function signIn(
     }
   }, theme);
   const page = await ctx.newPage();
-  page.on("pageerror", (err) =>
-    problems.push(`pageerror: ${err.stack || err.message}`),
-  );
+  page.on("pageerror", (err) => problems.push(`pageerror: ${err.stack || err.message}`));
   page.on("console", (msg) => {
     // A refused write is an expected 4xx in this run; anything else is a failure.
-    if (msg.type() === "error" && !/40[349]/.test(msg.text()))
-      problems.push(`console.error: ${msg.text()}`);
+    if (msg.type() === "error" && !/40[349]/.test(msg.text())) problems.push(`console.error: ${msg.text()}`);
   });
   await page.goto(`${ORIGIN}/sign-in`, { waitUntil: "load" });
   await page.getByLabel("Email").fill(who.email);
@@ -168,32 +151,17 @@ async function signIn(
   return { ctx, page };
 }
 
-const moreBtn = (page) =>
-  page
-    .locator(".web-topbar")
-    .getByRole("button", { name: "More", exact: true });
+const moreBtn = (page) => page.locator(".web-topbar").getByRole("button", { name: "More", exact: true });
 
 try {
   await waitForHealth();
-  const org = await one(
-    `SELECT id FROM organization WHERE slug = 'demo-vault'`,
-  );
-  const vault = await one(`SELECT id FROM vaults WHERE organization_id = $1`, [
-    org.id,
+  const org = await one(`SELECT id FROM organization WHERE slug = 'demo-vault'`);
+  const vault = await one(`SELECT id FROM vaults WHERE organization_id = $1`, [org.id]);
+  const docId = (await one(`SELECT id FROM notes WHERE vault_id = $1 AND rel_path = $2`, [vault.id, PAGE])).id;
+  const owner = await one(`SELECT id, name FROM "user" WHERE email = $1`, [OWNER.email]);
+  const companyKb = await one(`SELECT folder_id FROM knowledge_bases WHERE vault_id = $1 AND group_id IS NULL`, [
+    vault.id,
   ]);
-  const docId = (
-    await one(`SELECT id FROM notes WHERE vault_id = $1 AND rel_path = $2`, [
-      vault.id,
-      PAGE,
-    ])
-  ).id;
-  const owner = await one(`SELECT id, name FROM "user" WHERE email = $1`, [
-    OWNER.email,
-  ]);
-  const companyKb = await one(
-    `SELECT folder_id FROM knowledge_bases WHERE vault_id = $1 AND group_id IS NULL`,
-    [vault.id],
-  );
   check("seed: the company space has a knowledge base", !!companyKb);
   const url = `${ORIGIN}/v/demo-vault/n/${docId}`;
   mkdirSync(SHOTS, { recursive: true });
@@ -226,30 +194,19 @@ try {
     await dialog.waitFor({ timeout: 5000 });
     return dialog;
   };
-  const currentName = async () =>
-    (await one(`SELECT rel_path FROM notes WHERE id = $1`, [docId])).rel_path;
+  const currentName = async () => (await one(`SELECT rel_path FROM notes WHERE id = $1`, [docId])).rel_path;
   // Priya confirms the page and the name goes back, so every pass starts from the seed.
   const restore = async () => {
     const ok = await asPriya(`/api/notes/${docId}/review`, {
       method: "POST",
       body: JSON.stringify({ action: "still_accurate" }),
     });
-    check(
-      "Priya's Still accurate ends the rename's review",
-      ok.status === 201,
-      JSON.stringify(ok.body),
-    );
-    await db.query(`UPDATE notes SET rel_path = $2 WHERE id = $1`, [
-      docId,
-      PAGE,
-    ]);
+    check("Priya's Still accurate ends the rename's review", ok.status === 201, JSON.stringify(ok.body));
+    await db.query(`UPDATE notes SET rel_path = $2 WHERE id = $1`, [docId, PAGE]);
     const after = await asPriya(`/api/notes/${docId}/verification`, {
       method: "GET",
     });
-    check(
-      "verified and locked again",
-      after.body?.locked === true && !after.body?.lifecycle,
-    );
+    check("verified and locked again", after.body?.locked === true && !after.body?.lifecycle);
   };
 
   const variants = [
@@ -269,10 +226,7 @@ try {
     checkLayoutOnScreenshots(page, problems, `${tag} `);
 
     // ── Space settings › Verified pages ──────────────────────────────────────
-    await page.goto(
-      `${ORIGIN}/v/demo-vault/kb/${companyKb.folder_id}/settings`,
-      { waitUntil: "load" },
-    );
+    await page.goto(`${ORIGIN}/v/demo-vault/kb/${companyKb.folder_id}/settings`, { waitUntil: "load" });
     const tabs = page.getByRole("tablist", { name: "Space settings" });
     await tabs.waitFor({ timeout: 15000 });
     check(
@@ -292,9 +246,7 @@ try {
     );
     check(
       `${tag}: the Verified pages tab is selected`,
-      (await tabs
-        .getByRole("tab", { name: "Verified pages" })
-        .getAttribute("aria-selected")) === "true",
+      (await tabs.getByRole("tab", { name: "Verified pages" }).getAttribute("aria-selected")) === "true",
     );
     await page.screenshot({
       path: join(SHOTS, `space-settings-verified-${tag}.png`),
@@ -319,19 +271,12 @@ try {
     await page.screenshot({ path: join(SHOTS, `rename-window-${tag}.png`) });
     await dialog.getByRole("button", { name: "Rename", exact: true }).click();
     await dialog.waitFor({ state: "detached", timeout: 10000 });
-    check(
-      `${tag}: renamed`,
-      (await currentName()) === `HR/Onboarding/${NEW_NAME}.md`,
-      await currentName(),
-    );
-    await page
-      .locator(".web-topbar", { hasText: NEW_NAME })
-      .waitFor({ timeout: 10000 });
+    check(`${tag}: renamed`, (await currentName()) === `HR/Onboarding/${NEW_NAME}.md`, await currentName());
+    await page.locator(".web-topbar", { hasText: NEW_NAME }).waitFor({ timeout: 10000 });
     check(`${tag}: the page shows its new name`, true);
-    const lc = await one(
-      "SELECT state, origin, set_by, renamed_from, message FROM note_lifecycle WHERE doc_id = $1",
-      [docId],
-    );
+    const lc = await one("SELECT state, origin, set_by, renamed_from, message FROM note_lifecycle WHERE doc_id = $1", [
+      docId,
+    ]);
     check(
       `${tag}: back to review on the server, with the old name`,
       lc?.state === "in_review" &&
@@ -344,9 +289,7 @@ try {
     await bar.waitFor({ timeout: 10000 });
     check(
       `${tag}: Renamed from Your first week`,
-      /^Renamed from Your first week on [A-Z][a-z]{2} \d{1,2}\.$/.test(
-        (await bar.innerText()).trim(),
-      ),
+      /^Renamed from Your first week on [A-Z][a-z]{2} \d{1,2}\.$/.test((await bar.innerText()).trim()),
       await bar.innerText(),
     );
     const chip = await page.locator(".web-verify-badge.is-changed").innerText();
@@ -373,24 +316,15 @@ try {
       await row.waitFor({ timeout: 15000 });
       check(
         `${tag}: the Inbox row says who renamed it, from what`,
-        (await row.innerText()).trim() ===
-          `${owner.name} renamed it from Your first week`,
+        (await row.innerText()).trim() === `${owner.name} renamed it from Your first week`,
         await row.innerText(),
       );
-      check(
-        `${tag}: the old name is struck`,
-        (await row.locator("s").innerText()) === "Your first week",
-      );
-      const card = pp
-        .locator(".web-inbox-row", { has: pp.locator(".web-inbox-renamed") })
-        .first();
+      check(`${tag}: the old name is struck`, (await row.locator("s").innerText()) === "Your first week");
+      const card = pp.locator(".web-inbox-row", { has: pp.locator(".web-inbox-renamed") }).first();
       check(
         `${tag}: the reviewer confirms it with Still accurate`,
-        (await card.getByRole("button", { name: "Still accurate" }).count()) ===
-          1 &&
-          (await card
-            .getByRole("button", { name: "Approve and publish" })
-            .count()) === 0,
+        (await card.getByRole("button", { name: "Still accurate" }).count()) === 1 &&
+          (await card.getByRole("button", { name: "Approve and publish" }).count()) === 0,
       );
       await row.scrollIntoViewIfNeeded();
       await pp.mouse.move(0, 0);
@@ -408,10 +342,7 @@ try {
       height: 860,
       theme: "light",
     });
-    await page.goto(
-      `${ORIGIN}/v/demo-vault/kb/${companyKb.folder_id}/settings/verified`,
-      { waitUntil: "load" },
-    );
+    await page.goto(`${ORIGIN}/v/demo-vault/kb/${companyKb.folder_id}/settings/verified`, { waitUntil: "load" });
     const select = page.getByLabel("When someone renames a verified page");
     await select.waitFor({ timeout: 15000 });
     await select.selectOption("keep");
@@ -419,19 +350,14 @@ try {
     await status.waitFor({ timeout: 10000 });
     check(
       "off: saved, and says who changed it",
-      /Saved\. Changed by .+ on [A-Z][a-z]{2} \d{1,2}\./.test(
-        await status.innerText(),
-      ),
+      /Saved\. Changed by .+ on [A-Z][a-z]{2} \d{1,2}\./.test(await status.innerText()),
       await status.innerText(),
     );
     const row = await one(
       `SELECT renames_need_review FROM space_rename_review WHERE vault_id = $1 AND group_id IS NULL`,
       [vault.id],
     );
-    check(
-      "off: stored for the company space",
-      row?.renames_need_review === false,
-    );
+    check("off: stored for the company space", row?.renames_need_review === false);
     await page.screenshot({
       path: join(SHOTS, "space-settings-off-1280-light.png"),
     });
@@ -440,37 +366,20 @@ try {
     await page.locator(".web-verify-mark").waitFor({ timeout: 15000 });
     const dialog = await renameTo(page, NEW_NAME);
     await page.waitForTimeout(1200); // the verification read has answered by now
-    check(
-      "off: the window says nothing about review",
-      (await dialog.locator(".web-rename-note").count()) === 0,
-    );
+    check("off: the window says nothing about review", (await dialog.locator(".web-rename-note").count()) === 0);
     await dialog.getByLabel("Page name").fill(NEW_NAME);
     await dialog.getByRole("button", { name: "Rename", exact: true }).click();
     await dialog.waitFor({ state: "detached", timeout: 10000 });
-    check(
-      "off: renamed",
-      (await currentName()) === `HR/Onboarding/${NEW_NAME}.md`,
-    );
-    check(
-      "off: not sent back to review",
-      !(await one("SELECT 1 AS x FROM note_lifecycle WHERE doc_id = $1", [
-        docId,
-      ])),
-    );
+    check("off: renamed", (await currentName()) === `HR/Onboarding/${NEW_NAME}.md`);
+    check("off: not sent back to review", !(await one("SELECT 1 AS x FROM note_lifecycle WHERE doc_id = $1", [docId])));
     await page.waitForTimeout(800);
     check(
       "off: still Verified",
       (await page.locator(".web-verify-mark").count()) === 1 &&
         (await page.locator(".web-verify-renamed").count()) === 0,
     );
-    await db.query(`UPDATE notes SET rel_path = $2 WHERE id = $1`, [
-      docId,
-      PAGE,
-    ]);
-    await page.goto(
-      `${ORIGIN}/v/demo-vault/kb/${companyKb.folder_id}/settings/verified`,
-      { waitUntil: "load" },
-    );
+    await db.query(`UPDATE notes SET rel_path = $2 WHERE id = $1`, [docId, PAGE]);
+    await page.goto(`${ORIGIN}/v/demo-vault/kb/${companyKb.folder_id}/settings/verified`, { waitUntil: "load" });
     await select.waitFor({ timeout: 15000 });
     await select.selectOption("review");
     await page.locator(".web-svp-status.is-ok").waitFor({ timeout: 10000 });
@@ -491,9 +400,7 @@ try {
     check("member: the choice is shown but off", await select.isDisabled());
     check(
       "member: says who can change it",
-      (await page.locator(".web-svp-status").innerText()).includes(
-        "Only workspace owners and admins can change this.",
-      ),
+      (await page.locator(".web-svp-status").innerText()).includes("Only workspace owners and admins can change this."),
     );
     await page.screenshot({
       path: join(SHOTS, "space-settings-member-1280-light.png"),

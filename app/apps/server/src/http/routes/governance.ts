@@ -181,6 +181,9 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       requested_at: Date | null;
       request_message: string | null;
       renamed_from: string | null;
+      renamed_by: string | null;
+      renamed_at: Date | null;
+      request_origin: string | null;
       counts: Record<string, number>;
     }>(
       `WITH m AS (
@@ -192,12 +195,13 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
                       AND NOT (lc.origin IS NOT DISTINCT FROM 'edited_after_verified' AND lc.set_by IS NOT DISTINCT FROM $3))) AS can_approve,
               -- Who asked for this version to be approved, while the request stands.
               ru.name AS requested_by, lc.set_at AS requested_at, lc.message AS request_message,
-              lc.renamed_from
+              lc.renamed_from, rn.name AS renamed_by, lc.renamed_at, lc.origin AS request_origin
          FROM note_freshness f
          JOIN notes n ON n.id = f.doc_id AND n.deleted_at IS NULL
          JOIN governance_policies p ON p.org_id = f.org_id
          LEFT JOIN note_lifecycle lc ON lc.doc_id = f.doc_id AND lc.state = 'in_review'
          LEFT JOIN "user" ru ON ru.id = lc.set_by
+         LEFT JOIN "user" rn ON rn.id = lc.renamed_by
         WHERE f.org_id = $1
           AND f.doc_id = ANY($2::text[])
           AND f.state <> 'fresh'
@@ -252,6 +256,16 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const peeked = new Map<string, string | null>();
     const lives = await mapLimit(toPeek, EXCERPT_CONCURRENCY, (r) => deps.docWriter.peekContent(r.vault_id, r.doc_id));
     toPeek.forEach((r, i) => peeked.set(r.doc_id, lives[i]));
+    // A page a rename sent back under a RECURRING check is ended by "Still accurate", whose gate is not the
+    // approvals one (an owner the rule routes to may confirm it without being a named verifier). Ask the
+    // review route's own checks, for those rows only.
+    const confirmable = page.filter((r) => r.renamed_from && r.mode === "recurring" && r.request_origin === "edited_after_verified");
+    const confirmFlags = await mapLimit(confirmable, EXCERPT_CONCURRENCY, async (r) => {
+      if (!(await maySignOffEdit(session.userId, r.doc_id, isAdmin))) return false;
+      if ((await effectivePermission(session.userId, r.doc_id)) === "edit") return true;
+      return isNamedVerifier(session.userId, r.doc_id);
+    });
+    const canConfirm = new Map(confirmable.map((r, i) => [r.doc_id, confirmFlags[i]]));
     const excerpts = page.map((r) => {
       const text = indexed.get(r.doc_id) ?? peeked.get(r.doc_id) ?? null;
       return text === null ? null : excerptOf(text, NEEDS_REVIEW_EXCERPT_CHARS);
@@ -273,10 +287,18 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         ruleSource: r.rule_source,
         mode: r.mode,
         canApprove: r.can_approve,
+        ...(canConfirm.has(r.doc_id) ? { canConfirm: canConfirm.get(r.doc_id) } : {}),
         // A page that has gone stale keeps that state while a request stands (stale outranks it), so
         // the request is told by itself: it is what "waiting on your approval" means.
         request: r.requested_at
-          ? { by: r.requested_by, at: iso(r.requested_at), message: r.request_message, renamedFrom: r.renamed_from }
+          ? {
+              by: r.requested_by,
+              at: iso(r.requested_at),
+              message: r.request_message,
+              renamedFrom: r.renamed_from,
+              renamedBy: r.renamed_from ? r.renamed_by : null,
+              renamedAt: r.renamed_from ? iso(r.renamed_at) : null,
+            }
           : null,
       })),
       counts,

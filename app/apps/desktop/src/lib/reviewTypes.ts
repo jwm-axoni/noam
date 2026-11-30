@@ -25,6 +25,8 @@ export interface NeedsReviewItem {
   mode?: "recurring" | "approval" | "off" | null;
   /** Optional, newer servers: whether this person may approve the page (an owner, an admin or a named verifier). */
   canApprove?: boolean;
+  /** Newer servers, on a page a rename sent back under a recurring check: whether this person may end it with "Still accurate". */
+  canConfirm?: boolean;
   /** Optional, newer servers: who asked for this version to be approved, while the request stands. */
   request?: {
     by: string | null;
@@ -32,6 +34,9 @@ export interface NeedsReviewItem {
     message: string | null;
     /** The page's path before a rename sent it back to review (newer servers). */
     renamedFrom?: string | null;
+    /** Who made that rename (on a stacked review, not always who it is waiting on) and when. */
+    renamedBy?: string | null;
+    renamedAt?: string | null;
   } | null;
 }
 

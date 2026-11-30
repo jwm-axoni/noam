@@ -6,6 +6,7 @@ import {
   resolveSpace,
   spaceRenameReviewView,
   writeSpaceRenameReview,
+  auditRenameReview,
 } from "../../governance/rename-review.js";
 import { orgRole, vaultOrg } from "../../permissions/lookup.js";
 import { getSession } from "../session.js";
@@ -85,6 +86,7 @@ export function createRenameReviewRoutes(): Hono<Env> {
       return c.json({ error: "renamesNeedReview must be true or false", code: "invalid_value" }, 400);
     }
     await writeSpaceRenameReview(orgId, resolved.space, body.renamesNeedReview, userId);
+    await auditRenameReview(userId, orgId, resolved, body.renamesNeedReview);
     return c.json(await spaceRenameReviewView(orgId, resolved, userId));
   });
 

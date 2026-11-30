@@ -3,28 +3,9 @@
 // mockup; parity list in docs/design/row-menu/. Every decision (the rows, the
 // position, the refusals' wording) is in the pure rowMenuModel.ts.
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import {
-  Copy,
-  Download,
-  ExternalLink,
-  FolderInput,
-  Link2,
-  PencilLine,
-  Shapes,
-  Star,
-  StarOff,
-  Trash2,
-  Waypoints,
-} from "lucide-react";
+import { Copy, Download, ExternalLink, FolderInput, Link2, PencilLine, Shapes, Star, StarOff, Trash2, Waypoints } from "lucide-react";
 import type { NoteListIcon } from "../lib/sidebarTypes";
 import type { ApiClient } from "../lib/api";
 import { menuStep } from "./listViewModel";
@@ -59,8 +40,7 @@ export interface RowTarget {
 const ICONS: Record<RowAction, (starred: boolean) => ReactNode> = {
   "open-tab": () => <ExternalLink aria-hidden="true" />,
   related: () => <Waypoints aria-hidden="true" />,
-  star: (starred) =>
-    starred ? <StarOff aria-hidden="true" /> : <Star aria-hidden="true" />,
+  star: (starred) => (starred ? <StarOff aria-hidden="true" /> : <Star aria-hidden="true" />),
   rename: () => <PencilLine aria-hidden="true" />,
   icon: () => <Shapes aria-hidden="true" />,
   duplicate: () => <Copy aria-hidden="true" />,
@@ -94,21 +74,13 @@ export function RowMenu({
     const el = ref.current;
     if (!el) return;
     const r = el.getBoundingClientRect();
-    setPos(
-      menuPosition(
-        at.x,
-        at.y,
-        { width: r.width, height: r.height },
-        { width: window.innerWidth, height: window.innerHeight },
-      ),
-    );
+    setPos(menuPosition(at.x, at.y, { width: r.width, height: r.height }, { width: window.innerWidth, height: window.innerHeight }));
   }, [at.x, at.y]);
 
   // Once it is placed (it is hidden until then, and a hidden row cannot take focus).
   const placed = pos !== null;
   useEffect(() => {
-    if (placed)
-      ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    if (placed) ref.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
   }, [placed]);
 
   useEffect(() => {
@@ -143,16 +115,9 @@ export function RowMenu({
     const step = menuStep(e.key);
     if (step === null) return;
     e.preventDefault();
-    const rows = [
-      ...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]'),
-    ];
+    const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
     const i = rows.indexOf(document.activeElement as HTMLElement);
-    const next =
-      step === "first"
-        ? 0
-        : step === "last"
-          ? rows.length - 1
-          : (i + step + rows.length) % rows.length;
+    const next = step === "first" ? 0 : step === "last" ? rows.length - 1 : (i + step + rows.length) % rows.length;
     rows[next]?.focus();
   };
 
@@ -165,11 +130,7 @@ export function RowMenu({
         e.preventDefault();
         // Some phones fire their own long-press `contextmenu` after ours opened
         // the sheet; that one lands here and must not close what it just opened.
-        if (
-          e.target === e.currentTarget &&
-          performance.now() - openedAt.current > BACKDROP_GRACE_MS
-        )
-          onClose();
+        if (e.target === e.currentTarget && performance.now() - openedAt.current > BACKDROP_GRACE_MS) onClose();
       }}
     >
       <div
@@ -177,11 +138,7 @@ export function RowMenu({
         className="web-rowmenu"
         role="menu"
         aria-label={`Actions for ${target.label}`}
-        style={
-          pos
-            ? { left: pos.left, top: pos.top }
-            : { left: at.x, top: at.y, visibility: "hidden" }
-        }
+        style={pos ? { left: pos.left, top: pos.top } : { left: at.x, top: at.y, visibility: "hidden" }}
         onKeyDown={onKey}
       >
         <p className="web-rowmenu-title" aria-hidden="true">
@@ -211,10 +168,7 @@ export function RowMenu({
 }
 
 /** Esc closes; focus starts on `first` and goes back where it was on close. */
-export function useDialog(
-  onClose: () => void,
-  first: { current: HTMLElement | null },
-) {
+export function useDialog(onClose: () => void, first: { current: HTMLElement | null }) {
   const closeRef = useRef(onClose);
   closeRef.current = onClose;
   useEffect(() => {
@@ -246,9 +200,9 @@ export function RenamePageDialog({
   const [name, setName] = useState(target.label);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [verification, setVerification] = useState<NoteVerification | null>(
-    null,
-  );
+  const [verification, setVerification] = useState<NoteVerification | null>(null);
+  // Rename waits for the verification read (1.5 s at most), so the note below is never skipped by a quick Enter.
+  const [checked, setChecked] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   useDialog(onClose, inputRef);
   useEffect(() => inputRef.current?.select(), []);
@@ -256,19 +210,21 @@ export function RenamePageDialog({
   // verification, or one the read fails for, just renames).
   useEffect(() => {
     let live = true;
+    const stop = window.setTimeout(() => live && setChecked(true), 1500);
     api.getNoteVerification(target.docId).then(
       (v) => live && setVerification(v),
       () => undefined,
-    );
+    ).finally(() => live && setChecked(true));
     return () => {
       live = false;
+      window.clearTimeout(stop);
     };
   }, [api, target.docId]);
   const note = renameNote(verification);
 
   const plan = planRename(target.path, name);
   const save = async () => {
-    if (busy) return;
+    if (busy || !checked) return;
     if (!plan.ok) {
       if (plan.unchanged) onClose();
       else setError(plan.message);
@@ -286,10 +242,7 @@ export function RenamePageDialog({
   };
 
   return createPortal(
-    <div
-      className="web-quick-backdrop"
-      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
-    >
+    <div className="web-quick-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
       <form
         className="web-move"
         role="dialog"
@@ -319,10 +272,8 @@ export function RenamePageDialog({
               {SHIELD_FILLED}
             </span>
             <span>
-              This page is verified. A new name goes to{" "}
-              <strong>{note.reviewer}</strong> for review, and the page shows
-              "Changed since verified" until then. Links to the old name stop
-              working.
+              This page is verified. A new name goes to <strong>{note.reviewer}</strong> for review, and the page shows
+              "Changed since verified" until then. Links to the old name stop working.
             </span>
           </p>
         )}
@@ -335,11 +286,7 @@ export function RenamePageDialog({
           <button type="button" className="web-btn" onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="submit"
-            className="web-btn primary-dark"
-            disabled={busy}
-          >
+          <button type="submit" className="web-btn primary-dark" disabled={busy || !checked}>
             {busy ? "Renaming…" : "Rename"}
           </button>
         </div>
@@ -379,10 +326,7 @@ export function MovePageDialog({
     setBusy(t.id);
     setError(null);
     try {
-      await api.updateNote(target.docId, {
-        relPath: movedPath(target.path, t.path),
-        folderId: t.id,
-      });
+      await api.updateNote(target.docId, { relPath: movedPath(target.path, t.path), folderId: t.id });
       onMoved(t.label);
     } catch (e) {
       setError(moveError(e));
@@ -391,20 +335,10 @@ export function MovePageDialog({
   };
 
   return createPortal(
-    <div
-      className="web-quick-backdrop"
-      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div
-        className="web-move"
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="web-movepage-title"
-      >
+    <div className="web-quick-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="web-move" role="dialog" aria-modal="true" aria-labelledby="web-movepage-title">
         <h2 id="web-movepage-title">Move "{target.label}" to…</h2>
-        <p className="web-features-muted">
-          Everyone who can open that folder will see the page.
-        </p>
+        <p className="web-features-muted">Everyone who can open that folder will see the page.</p>
         {filterable && (
           <input
             ref={(el) => {
@@ -419,13 +353,9 @@ export function MovePageDialog({
           />
         )}
         {all.length === 0 ? (
-          <p className="web-features-muted">
-            There's no other folder you can see in this workspace yet.
-          </p>
+          <p className="web-features-muted">There's no other folder you can see in this workspace yet.</p>
         ) : shown.length === 0 ? (
-          <p className="web-features-muted">
-            No folder matches “{filter.trim()}”.
-          </p>
+          <p className="web-features-muted">No folder matches “{filter.trim()}”.</p>
         ) : (
           <ul className="web-move-list">
             {shown.map((t, i) => (
@@ -448,9 +378,7 @@ export function MovePageDialog({
                   {busy === t.id ? (
                     <span className="web-features-muted">Moving…</span>
                   ) : (
-                    t.trail && (
-                      <span className="web-rowmenu-trail">{t.trail}</span>
-                    )
+                    t.trail && <span className="web-rowmenu-trail">{t.trail}</span>
                   )}
                 </button>
               </li>
@@ -503,21 +431,11 @@ export function DeletePageDialog({
   };
 
   return createPortal(
-    <div
-      className="web-quick-backdrop"
-      onPointerDown={(e) => e.target === e.currentTarget && onClose()}
-    >
-      <div
-        className="web-move"
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="web-delete-title"
-        aria-describedby="web-delete-body"
-      >
+    <div className="web-quick-backdrop" onPointerDown={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="web-move" role="alertdialog" aria-modal="true" aria-labelledby="web-delete-title" aria-describedby="web-delete-body">
         <h2 id="web-delete-title">Delete "{target.label}"?</h2>
         <p id="web-delete-body" className="web-features-muted">
-          It goes away for everyone who can open it, and links to it stop
-          working. You can't bring it back from here.
+          It goes away for everyone who can open it, and links to it stop working. You can't bring it back from here.
         </p>
         {error && (
           <p className="web-me-status is-error" role="alert">
@@ -525,20 +443,10 @@ export function DeletePageDialog({
           </p>
         )}
         <div className="web-me-actions">
-          <button
-            ref={cancelRef}
-            type="button"
-            className="web-btn"
-            onClick={onClose}
-          >
+          <button ref={cancelRef} type="button" className="web-btn" onClick={onClose}>
             Cancel
           </button>
-          <button
-            type="button"
-            className="web-btn web-admin-danger"
-            disabled={busy}
-            onClick={() => void remove()}
-          >
+          <button type="button" className="web-btn web-admin-danger" disabled={busy} onClick={() => void remove()}>
             {busy ? "Deleting…" : "Delete page"}
           </button>
         </div>

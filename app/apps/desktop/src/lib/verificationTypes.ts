@@ -30,6 +30,8 @@ export interface NoteLifecycle {
   origin?: "edited_after_verified" | null;
   /** The page's path before the rename that sent it (or kept it) in review; null for a text edit only. Newer servers. */
   renamedFrom?: string | null;
+  /** When that rename was made (the review's own `setAt` is when it first opened). */
+  renamedAt?: string | null;
 }
 
 /** `GET /api/notes/:docId/verification` (and the answer of its PUT and of a lifecycle POST). */
@@ -97,6 +99,8 @@ export interface RenameReviewView {
   renamesNeedReview: boolean;
   updatedAt: string | null;
   updatedBy: string | null;
+  /** A team's space with no choice of its own follows the company space's. */
+  inherited?: boolean;
   /** Workspace owners and admins; for a team's space also its leads. */
   canManage: boolean;
 }

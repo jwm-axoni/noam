@@ -11,6 +11,7 @@ import {
   RENAME_CHOICES,
   changedText,
   choiceOf,
+  inheritedText,
   renameReviewLoadError,
   renameReviewSaveError,
   savedText,
@@ -27,11 +28,7 @@ export function SpaceSettingsTabs({
   onKnowledgeBase: (() => void) | null;
   onVerified: (() => void) | null;
 }) {
-  const tab = (
-    key: "kb" | "verified",
-    label: string,
-    go: (() => void) | null,
-  ) => (
+  const tab = (key: "kb" | "verified", label: string, go: (() => void) | null) => (
     <button
       type="button"
       role="tab"
@@ -44,20 +41,13 @@ export function SpaceSettingsTabs({
   );
   return (
     <div className="web-kbs-tabs" role="tablist" aria-label="Space settings">
-      {onKnowledgeBase || active === "kb"
-        ? tab("kb", "Knowledge base", onKnowledgeBase)
-        : null}
-      {onVerified || active === "verified"
-        ? tab("verified", "Verified pages", onVerified)
-        : null}
+      {onKnowledgeBase || active === "kb" ? tab("kb", "Knowledge base", onKnowledgeBase) : null}
+      {onVerified || active === "verified" ? tab("verified", "Verified pages", onVerified) : null}
     </div>
   );
 }
 
-type Load =
-  | { status: "loading" }
-  | { status: "error"; text: string }
-  | { status: "ready"; view: RenameReviewView };
+type Load = { status: "loading" } | { status: "error"; text: string } | { status: "ready"; view: RenameReviewView };
 
 export function SpaceVerifiedPage({
   api,
@@ -74,10 +64,7 @@ export function SpaceVerifiedPage({
 }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [state, setState] = useState<
-    | { kind: "idle" }
-    | { kind: "saving" }
-    | { kind: "saved" }
-    | { kind: "error"; text: string }
+    { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; text: string }
   >({
     kind: "idle",
   });
@@ -88,9 +75,7 @@ export function SpaceVerifiedPage({
     setState({ kind: "idle" });
     api.getRenameReview(vaultId, groupId).then(
       (view) => !cancelled && setLoad({ status: "ready", view }),
-      (e) =>
-        !cancelled &&
-        setLoad({ status: "error", text: renameReviewLoadError(e) }),
+      (e) => !cancelled && setLoad({ status: "error", text: renameReviewLoadError(e) }),
     );
     return () => {
       cancelled = true;
@@ -109,18 +94,14 @@ export function SpaceVerifiedPage({
     if (choice === choiceOf(view) || state.kind === "saving") return;
     setState({ kind: "saving" });
     try {
-      const next = await api.putRenameReview(
-        vaultId,
-        groupId,
-        choice === "review",
-      );
+      const next = await api.putRenameReview(vaultId, groupId, choice === "review");
       setLoad({ status: "ready", view: next });
       setState({ kind: "saved" });
     } catch (e) {
       setState({ kind: "error", text: renameReviewSaveError(e) });
     }
   };
-  const changed = changedText(view);
+  const changed = changedText(view) ?? inheritedText(view);
   const status =
     state.kind === "saving"
       ? "Saving…"
@@ -143,24 +124,16 @@ export function SpaceVerifiedPage({
             <span aria-current="page">Space settings</span>
           </nav>
           <h1>{name} settings</h1>
-          <SpaceSettingsTabs
-            active="verified"
-            onKnowledgeBase={onKnowledgeBase}
-            onVerified={null}
-          />
+          <SpaceSettingsTabs active="verified" onKnowledgeBase={onKnowledgeBase} onVerified={null} />
           <section className="web-kbs-section" aria-labelledby="svp-title">
             <h2 id="svp-title">Verified pages</h2>
             <p className="web-kbs-desc">
-              Pages in this space that a reviewer has verified. Editing one
-              sends it back to review.
+              Pages in this space that a reviewer has verified. Editing one sends it back to review.
             </p>
             <div className="web-kbs-row">
               <div className="web-kbs-row-text">
                 <h3 id={rowId}>When someone renames a verified page</h3>
-                <p>
-                  A new name breaks links to the page, so by default a reviewer
-                  checks it.
-                </p>
+                <p>A new name breaks links to the page, so by default a reviewer checks it.</p>
               </div>
               <div className="web-kbs-row-control">
                 <select

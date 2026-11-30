@@ -7,6 +7,7 @@ import {
   resolveSpace,
   spaceRenameReviewView,
   writeSpaceRenameReview,
+  auditRenameReview,
 } from "./rename-review.js";
 
 /**
@@ -68,5 +69,6 @@ export async function setRenameReviewTool(
     });
   }
   await writeSpaceRenameReview(orgId, resolved.space, renamesNeedReview, userId);
+  await auditRenameReview(userId, orgId, resolved, renamesNeedReview);
   return spaceRenameReviewView(orgId, resolved, userId);
 }

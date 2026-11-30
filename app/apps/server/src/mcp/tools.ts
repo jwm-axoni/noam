@@ -1491,8 +1491,9 @@ const BASE_TOOLS: McpTool[] = [
 ];
 
 /**
- * The tools that write a note's text, every one of them through
- * `requireWritableContent`, so every one meets the verified lock
+ * The tools that take `editVerified`: those that write a note's text, every
+ * one of them through `requireWritableContent`, plus `move_note`, whose
+ * renames are gated in `moveNoteTool`. Each meets the verified lock
  * (`governance/verified-lock.ts`): on a locked page the call is refused with
  * `verified_locked` unless it passes `editVerified: true`, and a write that
  * then changes the page sends it back to review. Pinned by

@@ -9,6 +9,9 @@
 --                                 sent it (or kept it) in review; NULL when
 --                                 the review is for a text edit only. Cleared
 --                                 with the row when the review ends.
+--   note_lifecycle.renamed_by/_at who made that rename and when (the review's
+--                                 own set_by is the first editor, which may
+--                                 be someone else on a stacked review).
 --   space_rename_review           per space: whether renames go to review.
 --                                 One row per (vault, team); group_id NULL is
 --                                 the company space. No row = on (the default).
@@ -17,6 +20,8 @@
 --                                 company's, else the default.
 
 ALTER TABLE note_lifecycle ADD COLUMN IF NOT EXISTS renamed_from TEXT;
+ALTER TABLE note_lifecycle ADD COLUMN IF NOT EXISTS renamed_by TEXT REFERENCES "user" (id) ON DELETE SET NULL;
+ALTER TABLE note_lifecycle ADD COLUMN IF NOT EXISTS renamed_at TIMESTAMPTZ;
 
 CREATE TABLE IF NOT EXISTS space_rename_review (
   id                  BIGSERIAL PRIMARY KEY,
