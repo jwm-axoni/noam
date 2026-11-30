@@ -412,6 +412,19 @@ function aboveNames(view: KbSettingsView, reviewers: KbReviewer[] | null): strin
     .join(", ");
 }
 
+/**
+ * Whether the page draws the sections table: once the knowledge base has more than one section, and also
+ * when only General is left but a section list is still stored (saved or in the draft), so its reviewers,
+ * who still decide approvals there, can be seen and removed.
+ */
+export function showSectionsTable(view: KbSettingsView, draft: KbSettings): boolean {
+  const sections = view.sections ?? [];
+  if (sections.length > 1) return true;
+  return sections.some(
+    (sec) => sectionReviewersOf(view.settings, sec.folderId).length > 0 || sectionReviewersOf(draft, sec.folderId).length > 0,
+  );
+}
+
 export function sectionReviewersOf(draft: KbSettings, folderId: string): KbReviewer[] {
   return (draft.sectionReviewers ?? []).find((x) => x.folderId === folderId)?.reviewers ?? [];
 }

@@ -29,6 +29,7 @@ import {
   saveBody,
   saveErrorText,
   sectionRows,
+  showSectionsTable,
   setSectionReviewers,
   spaceName,
   splitDays,
@@ -166,6 +167,7 @@ function SettingsForm({
   };
   const teamGroup = view.space.kind === "team" ? view.space.groupId : null;
   const sections = sectionRows(view, draft);
+  const showSections = showSectionsTable(view, draft);
   const changed = lastChangedText(view);
   const blocked = recheckBad || ruleOpen;
   return (
@@ -192,7 +194,7 @@ function SettingsForm({
               id={ids.reviewers}
               title="Reviewers"
               desc={
-                sections.length > 1
+                showSections
                   ? "Publish and re-check pages in any section that has none of its own."
                   : "The people who publish pages and re-check them. Filled in from your company directory."
               }
@@ -200,7 +202,7 @@ function SettingsForm({
               <ReviewerPicker view={view} reviewers={draft.reviewers} labelledBy={ids.reviewers} onChange={(reviewers) => change({ reviewers })} />
             </Row>
 
-            {sections.length > 1 && (
+            {showSections && (
               <SectionReviewers
                 id={ids.sections}
                 view={view}

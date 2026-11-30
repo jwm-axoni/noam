@@ -21,6 +21,7 @@ import {
   saveBody,
   saveErrorText,
   sectionRows,
+  showSectionsTable,
   setSectionReviewers,
   spaceName,
   spaceSettingsTarget,
@@ -300,6 +301,16 @@ describe("reviewers by section and Also tell", () => {
     ]);
     const explicit = sectionRows(view({ sections }), { ...draft, reviewers: [{ kind: "user", id: "u2" }] });
     expect(explicit[1].fallback).toBe("Uses the reviewers above (Sam Lee)");
+  });
+
+  it("shows the sections table past one section, or while General alone still has its own reviewers", () => {
+    const onlyGeneral = [sections[2]];
+    expect(showSectionsTable(view({ sections }), settings)).toBe(true);
+    expect(showSectionsTable(view({ sections: onlyGeneral }), settings)).toBe(false);
+    const own = { ...settings, sectionReviewers: [{ folderId: "kb", reviewers: [{ kind: "user" as const, id: "u3" }] }] };
+    expect(showSectionsTable(view({ sections: onlyGeneral, settings: own }), settings)).toBe(true);
+    expect(showSectionsTable(view({ sections: onlyGeneral }), own)).toBe(true);
+    expect(showSectionsTable(view(), settings)).toBe(false);
   });
 
   it("an older server sends no sections and no lists", () => {

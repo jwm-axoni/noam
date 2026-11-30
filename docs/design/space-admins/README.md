@@ -8,7 +8,12 @@ pages that need a check without being able to publish them.
 The owner picked **Option A, one knowledge base whose sections each have their own reviewers**, set in
 a table on Space settings › Knowledge base, plus the **Admins tab** shared by all three options. The
 alternatives were a separate team per section (B) and reviewers set on each section card of the
-knowledge base's front page (C). The mockups were shared in the project and are not copied here.
+knowledge base's front page (C).
+
+| Picked mockup | What it shows |
+|---|---|
+| [option-A.png](option-A.png) | Option A, frame 1: Space settings › Knowledge base with Reviewers by section and Also tell |
+| [shared-admins-tab.png](shared-admins-tab.png) | The frame shared by all three options: Space settings › Admins |
 
 ## Built screenshots that match it
 
