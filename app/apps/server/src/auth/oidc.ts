@@ -6,6 +6,7 @@ import { setSessionCookie } from "better-auth/cookies";
 import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { BRAND_NAME } from "../brand.js";
 import { esc, page } from "../http/pages.js";
+import { isLoopbackHost } from "../http/transport-security.js";
 
 /**
  * Workforce SSO: Noam as an OpenID Connect **relying party** of the company IdP.
@@ -65,6 +66,8 @@ export interface OidcEnv {
   oidcJit?: string;
   oidcLinkUnverified?: string;
   betterAuthUrl: string;
+  /** Defaults to `NODE_ENV === "production"`; injectable for tests. */
+  production?: boolean;
 }
 
 /** The provider id stored in `account."providerId"` for an IdP-linked user. */
@@ -105,6 +108,16 @@ export function resolveOidcConfig(env: OidcEnv): OidcConfig | null {
   }
   if (issuerUrl.search || env.oidcIssuer!.includes("#")) {
     throw new Error("OIDC_ISSUER must not carry a query or fragment");
+  }
+  // The token exchange sends the client secret and the code to the issuer's
+  // endpoints, so in production a plain-http issuer off loopback is refused
+  // like a plain-http BETTER_AUTH_URL (`http/transport-security.ts`).
+  if (
+    (env.production ?? process.env.NODE_ENV === "production") &&
+    issuerUrl.protocol !== "https:" &&
+    !isLoopbackHost(issuerUrl.hostname)
+  ) {
+    throw new Error(`OIDC_ISSUER must be https in production (got "${issuerUrl.origin}")`);
   }
   const scopes = (env.oidcScopes ?? "openid email profile").split(/\s+/).filter(Boolean);
   if (!scopes.includes("openid")) scopes.unshift("openid");

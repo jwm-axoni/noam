@@ -153,8 +153,9 @@ export const auth = betterAuth({
     : {}),
   ...(socialProviders ? { socialProviders } : {}),
   account: {
-    // Tokens an identity provider hands back on social sign-in (Google today:
-    // access, refresh and ID token) are stored encrypted with the server secret.
+    // Access and refresh tokens an identity provider hands back on social
+    // sign-in (Google today) are stored encrypted with the server secret. Better
+    // Auth leaves the ID token (a signed JWT carrying the email) as it is.
     // Noam never reads them back, so this only narrows what a database copy
     // holds; a row written before this was on still reads (Better Auth decrypts
     // only values that look encrypted).

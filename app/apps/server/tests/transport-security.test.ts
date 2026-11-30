@@ -49,10 +49,11 @@ describe("publicUrlProblem", () => {
     expect(publicUrlProblem("http://notes.example.com", { production: false, allowInsecureHttp: false })).toBeNull();
   });
 
-  it("refuses something that is not an http(s) URL anywhere", () => {
+  it("refuses something that is not an http(s) URL in production, and leaves dev alone", () => {
+    expect(publicUrlProblem("notes.example.com", prod)).toMatch(/not a valid URL/);
+    expect(publicUrlProblem("ftp://notes.example.com", prod)).toMatch(/http\(s\)/);
     const dev = { production: false, allowInsecureHttp: false };
-    expect(publicUrlProblem("notes.example.com", dev)).toMatch(/not a valid URL/);
-    expect(publicUrlProblem("ftp://notes.example.com", dev)).toMatch(/http\(s\)/);
+    expect(publicUrlProblem("localhost:3010", dev)).toBeNull();
   });
 });
 

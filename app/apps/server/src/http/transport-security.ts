@@ -35,6 +35,9 @@ export function publicUrlProblem(
   publicUrl: string,
   opts: { production: boolean; allowInsecureHttp: boolean },
 ): string | null {
+  // Outside production nothing here is fatal: local setups that worked before
+  // (even a bare `localhost:3010`) keep working.
+  if (!opts.production) return null;
   let parsed: URL;
   try {
     parsed = new URL(publicUrl);
@@ -44,7 +47,7 @@ export function publicUrlProblem(
   if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
     return `BETTER_AUTH_URL must be an http(s) URL (got "${parsed.protocol}")`;
   }
-  if (!opts.production || opts.allowInsecureHttp) return null;
+  if (opts.allowInsecureHttp) return null;
   if (parsed.protocol === "http:" && !isLoopbackHost(parsed.hostname)) {
     return (
       `BETTER_AUTH_URL is plain http (${parsed.origin}). In production it must be the https address ` +

@@ -22,16 +22,17 @@ live-sync WebSockets (`/sync`, `/vault-sync`). TLS for that origin covers all of
 | Live sync (`/sync`, `/vault-sync`) | `wss://` on the same origin, so the same TLS. Page content travels as binary Yjs updates, never as Markdown. |
 | Server → Postgres | Your choice. Add `?sslmode=verify-full` (or `require`) to `DATABASE_URL` when the database is not on the same private network. |
 | Server → Redis (multi-instance only) | Live page updates pass through Redis. Use a `rediss://` URL when Redis is not on the same private network. |
-| Server → email | `smtps://` (TLS) or `smtp://` with STARTTLS, or Resend over https. |
-| Server → Anthropic (Ask), identity provider (SSO), Google | https only. |
+| Server → email | Use `smtps://` (TLS from the first byte) or Resend over https. Plain `smtp://` upgrades with STARTTLS only when the mail server offers it, so an attacker on the path could strip it. |
+| Server → Anthropic (Ask), Google | https only. |
+| Server → your identity provider (SSO) | https: in production the server refuses an `OIDC_ISSUER` that is plain http off loopback. |
 | Mac app → updates | https from GitHub Releases, and every update is checked against the app's built-in signing key before it installs. |
 | Mac app → GitHub (optional vault sync) | https. |
 
 What enforces it:
 
 - **The server.** With `NODE_ENV=production` (the Docker image sets it), a plain-http
-  `BETTER_AUTH_URL` is a startup error. Only `localhost` and `127.0.0.1` are exempt,
-  because nothing leaves the machine. `ALLOW_INSECURE_HTTP=on` overrides this for a
+  `BETTER_AUTH_URL` is a startup error. Loopback addresses (`localhost`, `*.localhost`,
+  `127.x.x.x`, `::1`) are exempt, because nothing leaves the machine. `ALLOW_INSECURE_HTTP=on` overrides this for a
   closed lab network; do not set it anywhere else.
 - **HSTS.** When the address is https, every response carries
   `Strict-Transport-Security: max-age=31536000`, so a browser that has reached the server
@@ -45,7 +46,8 @@ What enforces it:
 - **The Mac app** only lets `https:` and `wss:` leave the app, plus plain http to
   `localhost` / `127.0.0.1`. This is the installed app's webview policy
   (`connect-src` in `tauri.conf.json`, pinned by a test), and the app also refuses to save
-  a plain-http server address off loopback. A password typed for `http://192.168.1.5`
+  a plain-http server address off loopback. A plain-http address saved by an older
+  version is still blocked by that policy. A password typed for `http://192.168.1.5`
   never leaves the Mac.
 
 ## At rest on the server
@@ -58,14 +60,16 @@ What enforces it:
 | Passwords | Postgres (`account`) | argon2id hashes. |
 | Agent (MCP), service, SCIM and metrics tokens | Postgres | sha256 hashes only. The plaintext is shown once when it is made. |
 | Connected-source tokens, the Ask's Anthropic key | Postgres | AES-256-GCM, key derived with HKDF from `SOURCES_SECRET_KEY` (falls back to `JWT_SECRET`). Never returned by any route. |
-| Google sign-in tokens | Postgres (`account`) | Encrypted with the server secret. Noam never reads them back. |
+| Google sign-in access and refresh tokens | Postgres (`account`) | Encrypted with the server secret. Noam never reads them back. |
+| Google ID token | Postgres (`account`) | Plain, as the sign-in library stores it. A signed token that names the person's email. |
 | Session tokens | Postgres (`session`) | Plain, as the sign-in library stores them. They are random, revocable, and expire after 30 days unused. |
-| MCP browser sign-in (OAuth) tokens | Postgres | Plain, as the sign-in library stores them. Revocable from Settings › Connections. |
+| MCP browser sign-in (OAuth) tokens and client secrets | Postgres (`oauthAccessToken`, `oauthApplication`) | Plain, as the sign-in library stores them. Tokens are revocable from Settings › Connections. |
+| Password-reset and email-verification links | Postgres (`verification`) | Plain, as the sign-in library stores them. Short-lived and single use. |
 | Public link tokens | Postgres (`public_links`) | Plain: the token is the link. Revoking it deletes the row. |
 | Backups (`deploy/ops/backup.sh`) | Wherever you put them | Not encrypted by Noam. Store them on encrypted storage. |
 
 So a copy of the database gives its holder the pages and files, plus live session and
-OAuth tokens. Treat database access, snapshots and backups like production
+OAuth tokens and OAuth client secrets. Treat database access, snapshots and backups like production
 credentials, and turn on encryption at rest for the database volume and backup storage.
 Managed Postgres services do this by default; a self-run database needs encrypted disks.
 
@@ -105,6 +109,8 @@ optional GitHub sync and update checks, both over https.
 ## Known gaps
 
 - Page content is not encrypted by Noam itself. It relies on the disk encryption above.
-- Session and MCP OAuth tokens are stored as the sign-in library writes them, not hashed.
+- Session tokens, MCP OAuth tokens and client secrets, the Google ID token and reset links
+  are stored as the sign-in library writes them, not hashed or encrypted.
+- Plain `smtp://` does not insist on STARTTLS; use `smtps://`.
 - A sync token minted before a session was revoked (10 minutes by default), and a live
   sync connection opened with one, can outlast the revocation until the token expires.

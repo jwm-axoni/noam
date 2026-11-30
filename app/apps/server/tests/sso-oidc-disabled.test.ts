@@ -54,6 +54,14 @@ describe("resolveOidcConfig", () => {
     expect(() => resolveOidcConfig({ ...full, oidcIssuer: "http://127.0.0.1:9/idp#" })).toThrow(/fragment/);
   });
 
+  it("refuses a plain-http issuer off loopback in production", () => {
+    const prod = { ...full, production: true };
+    expect(() => resolveOidcConfig({ ...prod, oidcIssuer: "http://idp.example.com" })).toThrow(/must be https/);
+    expect(resolveOidcConfig({ ...prod, oidcIssuer: "https://idp.example.com" })).not.toBeNull();
+    expect(resolveOidcConfig(prod)).not.toBeNull(); // http://127.0.0.1 is loopback
+    expect(resolveOidcConfig({ ...full, oidcIssuer: "http://idp.example.com", production: false })).not.toBeNull();
+  });
+
   it("defaults the display name, scopes and JIT, and always asks for openid", () => {
     expect(resolveOidcConfig(full)).toMatchObject({
       displayName: "Single sign-on",
