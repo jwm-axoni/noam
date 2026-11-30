@@ -16489,3 +16489,61 @@ form.web-kbhome-card.is-add {
     min-height: 44px;
   }
 }
+
+/* Ask on this Mac (Your settings › Connections, option B's third card). */
+.web-conn-tag {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 8px;
+  border-radius: 6px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12px;
+  font-weight: 600;
+  vertical-align: middle;
+}
+.web-conn-mac {
+  align-items: center;
+  flex-wrap: wrap;
+}
+.web-conn-mac .web-conn-text {
+  min-width: 220px;
+}
+.web-conn-mac-note {
+  margin-top: 6px;
+}
+.web-conn-seg {
+  display: inline-flex;
+  flex-wrap: wrap;
+  max-width: 100%;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.web-conn-seg button {
+  min-height: 36px;
+  padding: 6px 14px;
+  border: 0;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.web-conn-seg button + button {
+  border-left: 1px solid var(--border-strong);
+}
+.web-conn-seg button.is-on {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+.web-conn-seg button:disabled {
+  color: var(--text-tertiary, var(--text-secondary));
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+.web-conn-seg button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}

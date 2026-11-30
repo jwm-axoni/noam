@@ -22,6 +22,8 @@ export interface AskTurn {
   label?: string;
   /** The selected text the question is about (sent as `selection`), shown as a quote above the bubble. */
   quote?: string;
+  /** Who answers, when it is not the company's Claude (Ask on this Mac: "Claude Code", "Codex"). */
+  who?: string;
   state: "asking" | "answered" | "failed";
   reply?: AskReply;
   error?: string;

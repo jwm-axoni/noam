@@ -28,6 +28,8 @@ import { READ_ONLY_MESSAGE, quoteLabel } from "./selectionAskModel";
 import { askThreadsReducer, threadBusy, type AskThreads } from "./askThreads";
 import type { LiveEditHandle } from "./LiveNote";
 import { ICON } from "./WebChrome";
+import type { AskBackend } from "../lib/ask/backend";
+import { ASK_WITH_NAMES, localAskError, runLocalAsk, type LocalAskAgent } from "./localAskModel";
 
 export type AskStatusLoad = { orgId: string; value: AskStatus | null; failed?: boolean };
 
@@ -63,6 +65,16 @@ export interface AskSendInput {
   selection?: string;
 }
 
+/** Ask on this Mac: the CLI that answers instead of the server (localAskModel.ts). */
+export interface LocalAskRunner {
+  agent: LocalAskAgent;
+  backend: AskBackend;
+  /** The open note as the editor holds it now: what the CLI reads. Null when no editor is bound. */
+  openNote: () => { docId: string; path: string; text: string; answerOnly?: boolean } | null;
+  /** The workspace's policy read again right before a question goes out: anything but true stops it. */
+  recheck: () => Promise<boolean | "unknown">;
+}
+
 export interface AskThreadsApi {
   threads: AskThreads;
   /** Ask in thread `key`, with its earlier answered turns as history. The new turn's id, or null when one is in flight there. */
@@ -71,8 +83,19 @@ export interface AskThreadsApi {
   clear: (key: string) => void;
 }
 
-export function useAskThreads(api: ApiClient): AskThreadsApi {
+class PolicyLocked extends Error {
+  constructor(readonly unknown: boolean) {
+    super("policy");
+  }
+}
+const LOCAL_UNCHECKED = "Couldn't check your workspace's AI settings, so nothing was sent. Check your connection and ask again.";
+const LOCAL_LOCKED = "Your workspace now uses company AI only, so nothing was sent to this Mac's tool. Ask again to use the company's Claude.";
+const LOCAL_NO_PAGE = "This page isn't open here yet, so nothing was sent. Try again in a moment.";
+
+export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = null): AskThreadsApi {
   const [threads, dispatch] = useReducer(askThreadsReducer, {} as AskThreads);
+  const localRef = useRef(local);
+  localRef.current = local;
   const latest = useRef(threads);
   latest.current = threads;
   const nextId = useRef(1);
@@ -86,11 +109,44 @@ export function useAskThreads(api: ApiClient): AskThreadsApi {
       const id = nextId.current++;
       const history = historyFor(turns);
       const selection = input.selection && input.docId ? input.selection : undefined;
+      // "What changed since I last read it" needs the server's read history, so it always asks the server.
+      const runner = localRef.current && input.docId && !input.since ? localRef.current : null;
+      const open = runner?.openNote() ?? null;
       dispatch({
         type: "start",
         key,
-        turn: { id, question: q, ...(input.label ? { label: input.label } : {}), ...(selection ? { quote: selection } : {}), state: "asking" },
+        turn: {
+          id,
+          question: q,
+          ...(input.label ? { label: input.label } : {}),
+          ...(selection ? { quote: selection } : {}),
+          ...(runner ? { who: ASK_WITH_NAMES[runner.agent] } : {}),
+          state: "asking",
+        },
       });
+      if (runner) {
+        // The chosen CLI answers or nothing does: never a silent switch to the server.
+        if (!open || open.docId !== input.docId) {
+          patch(key, id, { state: "failed", error: LOCAL_NO_PAGE });
+          return id;
+        }
+        const note = { docId: open.docId, path: open.path, text: open.text };
+        runner
+          .recheck()
+          .then((allowed) => {
+            if (allowed !== true) throw new PolicyLocked(allowed === "unknown");
+            return runLocalAsk(runner, note, { question: q, history, selection }, undefined, !!open.answerOnly);
+          })
+          .then(
+            (reply) => patch(key, id, { state: "answered", reply }),
+            (err: unknown) =>
+              patch(key, id, {
+                state: "failed",
+                error: err instanceof PolicyLocked ? (err.unknown ? LOCAL_UNCHECKED : LOCAL_LOCKED) : localAskError(runner.agent, err),
+              }),
+          );
+        return id;
+      }
       api
         .ask(input.orgId, {
           question: q,
@@ -179,7 +235,7 @@ export function AskTurnView({
       <div className="web-ask-reply">
         <p className="web-ask-who">
           {ICON.sparkle}
-          Claude
+          {t.who ?? "Claude"}
         </p>
         {t.state === "asking" && <p className="muted">Thinking…</p>}
         {t.state === "failed" && (

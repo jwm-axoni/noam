@@ -17,6 +17,7 @@ import {
   type PersonalTools,
 } from "./adminConnectionsModel";
 import { ICON } from "./WebChrome";
+import { refreshLocalAskFacts } from "./localAsk";
 
 // Vault settings › Connections (picked option B + "Whose AI people can use"
 // option A, docs/design/connections/). One read, `GET …/connections`; every
@@ -178,6 +179,7 @@ function PolicyCard({
     setStatus(null);
     try {
       const r = await api.setPersonalTools(orgId, pick);
+      refreshLocalAskFacts();
       onSaved(r.overview);
       setConfirming(false);
       setStatus({ text: policySaved(pick, r.signedOut), error: false });

@@ -10,6 +10,9 @@ import {
   type MyConnections,
 } from "./myConnectionsModel";
 import { ICON } from "./WebChrome";
+import { refreshLocalAskFacts, setAskWith, useAskWith, type LocalAskHost } from "./localAsk";
+import { askWithNote, askWithOptions, askWithShown } from "./localAskModel";
+import type { LocalAgentId } from "../lib/ipc";
 
 // Your settings › Connections (picked option B, docs/design/connections/):
 // the AI tools connected as this person, and copy-ready setup for new ones.
@@ -19,7 +22,18 @@ type Load = { kind: "loading" } | { kind: "ready"; data: MyConnections } | { kin
 
 const statusOf = (err: unknown): number | null => (err instanceof ApiError ? err.status : null);
 
-export function MyConnectionsPage({ api, orgId, workspaceName = "" }: { api: ApiClient; orgId: string; workspaceName?: string }) {
+export function MyConnectionsPage({
+  api,
+  orgId,
+  workspaceName = "",
+  localAsk,
+}: {
+  api: ApiClient;
+  orgId: string;
+  workspaceName?: string;
+  /** The Mac app's local CLIs: the "Ask on this Mac" card is drawn only with one. */
+  localAsk?: LocalAskHost;
+}) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const seq = useRef(0);
   const reload = useCallback(async () => {
@@ -63,6 +77,7 @@ export function MyConnectionsPage({ api, orgId, workspaceName = "" }: { api: Api
                 <ConnectedCard api={api} orgId={orgId} items={load.data.connections} onChanged={onDisconnected} onGone={() => void reload()} />
               )}
               <AddToolCard mcpUrl={load.data.mcpUrl} locked={!load.data.ownToolsAllowed} lockedRow={lockedNotice(workspaceName).row} />
+              {localAsk && <AskOnThisMacCard host={localAsk} ownToolsAllowed={load.data.ownToolsAllowed} workspaceName={workspaceName} />}
             </>
           )}
         </div>
@@ -199,6 +214,82 @@ function AddToolCard({ mcpUrl, locked, lockedRow }: { mcpUrl: string; locked: bo
           </div>
         </div>
       ))}
+    </section>
+  );
+}
+
+/**
+ * Ask on this Mac (option B's third card): who answers a note's Ask here. The
+ * choice is this Mac's own; the workspace's policy can switch the local two off.
+ */
+function AskOnThisMacCard({ host, ownToolsAllowed, workspaceName }: { host: LocalAskHost; ownToolsAllowed: boolean; workspaceName: string }) {
+  const choice = useAskWith();
+  const [installed, setInstalled] = useState<LocalAgentId[] | null>(null);
+  const [looking, setLooking] = useState(false);
+  const look = useCallback(
+    (refresh: boolean) => {
+      setLooking(true);
+      // The route the Ask follows looks again too, so the card and the Ask never disagree.
+      if (refresh) refreshLocalAskFacts();
+      host.agents(refresh).then(
+        (ids) => setInstalled(ids),
+        () => setInstalled([]),
+      ).finally(() => setLooking(false));
+    },
+    [host],
+  );
+  useEffect(() => look(false), [look]);
+  const facts = { choice, ownToolsAllowed, installed };
+  const options = askWithOptions(facts);
+  const note = askWithNote(facts, workspaceName);
+  const shown = askWithShown(facts);
+  // A tool installed after the card opened can always be found again, whatever is picked.
+  const canLookAgain = ownToolsAllowed && installed !== null && options.some((o) => o.value !== "company" && o.disabled);
+  return (
+    <section className="web-me-card" aria-labelledby="conn-mac">
+      <div className="web-conn-head">
+        <h2 id="conn-mac">
+          Ask on this Mac <span className="web-conn-tag">Mac app only</span>
+        </h2>
+      </div>
+      <div className="web-conn-row web-conn-mac">
+        <div className="web-conn-text">
+          <div className="web-conn-name" id="conn-mac-who">Who answers when you Ask</div>
+          <div className="web-features-muted">
+            Your own Claude Code or Codex runs here, on your subscription. Nothing leaves this Mac except to that tool.
+          </div>
+          {(note || canLookAgain) && (
+            <div className="web-features-muted web-conn-mac-note" role="status">
+              {note ?? "Just installed one?"}{" "}
+              {ownToolsAllowed && (
+                <button type="button" className="web-admin-link" disabled={looking} onClick={() => look(true)}>
+                  {looking ? "Looking…" : "Look again"}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="web-conn-seg" role="radiogroup" aria-labelledby="conn-mac-who">
+          {options.map((o) => {
+            const on = shown === o.value;
+            return (
+              <button
+                key={o.value}
+                type="button"
+                role="radio"
+                aria-checked={on}
+                className={on ? "is-on" : ""}
+                disabled={o.disabled}
+                title={o.why ?? undefined}
+                aria-description={o.why ?? undefined}
+                onClick={() => setAskWith(o.value)}
+              >
+                {o.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
     </section>
   );
 }

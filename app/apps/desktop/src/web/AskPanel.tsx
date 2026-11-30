@@ -11,6 +11,7 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent, type M
 import { ASK_MAX_QUESTION_CHARS, statusMessage } from "./askModel";
 import { AskTurnView, applyAskTurn, type AskStatusLoad, type AskThreadsApi } from "./AskShared";
 import { threadBusy, threadKey } from "./askThreads";
+import { askFootText } from "./localAskModel";
 import { resolveWikilink } from "./links";
 import type { LiveEditHandle } from "./LiveNote";
 import type { WebTreeNote } from "./tree";
@@ -128,7 +129,7 @@ export function AskPanel({
       {st?.value?.configured && st.value.model && (
         <p className="web-ask-foot muted">
           {ICON.lock}
-          {st.value.model} · runs through {vaultName}'s server
+          {askFootText(st.value, vaultName)}
         </p>
       )}
     </div>

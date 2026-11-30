@@ -283,7 +283,8 @@ export function PageAsk({
               )}
               {ready && !pinned && (
                 <ul className="web-page-ask-actions" aria-label="Page actions">
-                  {PAGE_ACTIONS.map((a) => (
+                  {/* "What changed" needs the server's read history, which a CLI on this Mac doesn't have. */}
+                  {PAGE_ACTIONS.filter((a) => !(st?.value?.onThisMac && a.id === "changes")).map((a) => (
                     <li key={a.id}>
                       <button type="button" className="web-page-ask-action" data-action={a.id} onClick={() => runAction(a)}>
                         <span className="web-page-ask-action-icon">{ACTION_ICON[a.icon]}</span>
