@@ -38,6 +38,7 @@
       "program": "psql",
       "port": 5439,
       "check": "pg_isready -h localhost -p 5439",
+      "create": "createdb --maintenance-db=postgres://context:context@localhost:5439/postgres context_{lane}",
       "env": {
         "DATABASE_URL": "postgres://context:context@localhost:5439/context_{lane}"
       }
