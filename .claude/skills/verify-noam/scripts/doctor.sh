@@ -17,8 +17,10 @@ if [ ! -f "$state/instance.env" ]; then
   no "no instance recorded in $state (run launch.sh)"
   exit 1
 fi
-# shellcheck disable=SC1091
-. "$state/instance.env"
+# shellcheck source=instance-lib.sh
+. "$(dirname "$0")/instance-lib.sh"
+origin="$(instance_value origin)"; repo="$(instance_value repo)"; head="$(instance_value head)"
+seed="$(instance_value seed)"; database_url="$(instance_value database_url)"; recorded_source="$(instance_value source)"
 
 pid="$(cat "$state/server.pid" 2>/dev/null || true)"
 if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
@@ -48,10 +50,14 @@ else
 fi
 
 now_head="$(git -C "$repo" rev-parse HEAD 2>/dev/null)"
-if [ "$now_head" = "$head" ]; then
-  ok "checkout is still at the commit it launched on (${head:0:12})"
-else
+if [ "$now_head" != "$head" ]; then
   no "checkout moved from ${head:0:12} to ${now_head:0:12} since launch: relaunch before you prove anything"
+elif [ -z "$recorded_source" ]; then
+  no "this instance recorded no source fingerprint (launched by an older launch.sh): relaunch"
+elif [ "$(source_fingerprint "$repo")" != "$recorded_source" ]; then
+  no "checkout has uncommitted changes under app/ since launch (still at ${head:0:12}): the server runs the old code, relaunch"
+else
+  ok "checkout is still at the commit and source it launched on (${head:0:12})"
 fi
 
 if [ "$seed" != none ]; then

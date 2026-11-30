@@ -16,6 +16,8 @@
 #   VERIFY_NOAM_BUILD     1 forces `build:web`; otherwise it builds only when dist-web is
 #                         missing, or older than HEAD or than a changed source file
 set -euo pipefail
+# shellcheck source=instance-lib.sh
+. "$(dirname "$0")/instance-lib.sh"
 
 repo="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 app="$repo/app"
@@ -106,6 +108,7 @@ say "starting the server on $origin"
   echo "database_url=$database_url"
   echo "repo=$repo"
   echo "head=$(git -C "$repo" rev-parse HEAD)"
+  echo "source=$(source_fingerprint "$repo")"
   echo "seed=$seed"
   echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 } >"$state/instance.env"

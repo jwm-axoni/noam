@@ -38,7 +38,7 @@ Run this first, and again whenever anything looks off:
 bash .claude/skills/verify-noam/scripts/doctor.sh
 ```
 
-Read-only. Checks the recorded server process is alive, `/health` answers and the port is ours (our log names it), the bundle served is this checkout's `dist-web`, the checkout has not moved since launch, the demo owner can sign in, and the workspace has notes. Any `BAD` line means relaunch (cleanup, then launch) before you prove anything.
+Read-only. Checks the recorded server process is alive, `/health` answers and the port is ours (our log names it), the bundle served is this checkout's `dist-web`, the checkout has not moved since launch (no new commit, and no uncommitted change under `app/`: the server runs `tsx` with no watcher, so an edit after launch is not what it serves), the demo owner can sign in, and the workspace has notes. Any `BAD` line means relaunch (cleanup, then launch) before you prove anything.
 
 ## Drive
 

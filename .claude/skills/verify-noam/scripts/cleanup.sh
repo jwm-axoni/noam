@@ -15,8 +15,9 @@ if [ ! -f "$state/instance.env" ]; then
   echo "cleanup: nothing recorded in $state"
   exit 0
 fi
-# shellcheck disable=SC1091
-. "$state/instance.env"
+# shellcheck source=instance-lib.sh
+. "$(dirname "$0")/instance-lib.sh"
+database_url="$(instance_value database_url)"
 
 pid="$(cat "$state/server.pid" 2>/dev/null || true)"
 if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
