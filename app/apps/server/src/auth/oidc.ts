@@ -68,6 +68,8 @@ export interface OidcEnv {
   betterAuthUrl: string;
   /** Defaults to `NODE_ENV === "production"`; injectable for tests. */
   production?: boolean;
+  /** `ALLOW_INSECURE_HTTP=on`: the closed-network opt-out, as for BETTER_AUTH_URL. */
+  allowInsecureHttp?: boolean;
 }
 
 /** The provider id stored in `account."providerId"` for an IdP-linked user. */
@@ -111,13 +113,18 @@ export function resolveOidcConfig(env: OidcEnv): OidcConfig | null {
   }
   // The token exchange sends the client secret and the code to the issuer's
   // endpoints, so in production a plain-http issuer off loopback is refused
-  // like a plain-http BETTER_AUTH_URL (`http/transport-security.ts`).
+  // like a plain-http BETTER_AUTH_URL (`http/transport-security.ts`), with the
+  // same ALLOW_INSECURE_HTTP opt-out. The discovery document's own endpoints
+  // are not checked (docs/SECURITY.md, known gaps).
   if (
     (env.production ?? process.env.NODE_ENV === "production") &&
+    !env.allowInsecureHttp &&
     issuerUrl.protocol !== "https:" &&
     !isLoopbackHost(issuerUrl.hostname)
   ) {
-    throw new Error(`OIDC_ISSUER must be https in production (got "${issuerUrl.origin}")`);
+    throw new Error(
+      `OIDC_ISSUER must be https in production (got "${issuerUrl.origin}"); ALLOW_INSECURE_HTTP=on accepts it on a closed network`,
+    );
   }
   const scopes = (env.oidcScopes ?? "openid email profile").split(/\s+/).filter(Boolean);
   if (!scopes.includes("openid")) scopes.unshift("openid");

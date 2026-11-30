@@ -115,6 +115,8 @@ export const config = {
   jwtSecret: jwtSecret(),
   /** The public address (https in production; see {@link publicUrl}). */
   betterAuthUrl: publicUrl(),
+  /** `ALLOW_INSECURE_HTTP=on`: accept plain-http BETTER_AUTH_URL and OIDC_ISSUER in production. */
+  allowInsecureHttp: onOff("ALLOW_INSECURE_HTTP", false),
   port: int("PORT", 3010),
   hocuspocusPort: int("HOCUSPOCUS_PORT", 3011),
   syncTokenTtlSeconds: int("SYNC_TOKEN_TTL_SECONDS", 600),

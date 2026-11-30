@@ -60,6 +60,9 @@ describe("resolveOidcConfig", () => {
     expect(resolveOidcConfig({ ...prod, oidcIssuer: "https://idp.example.com" })).not.toBeNull();
     expect(resolveOidcConfig(prod)).not.toBeNull(); // http://127.0.0.1 is loopback
     expect(resolveOidcConfig({ ...full, oidcIssuer: "http://idp.example.com", production: false })).not.toBeNull();
+    expect(
+      resolveOidcConfig({ ...prod, oidcIssuer: "http://idp.example.com", allowInsecureHttp: true }),
+    ).not.toBeNull();
   });
 
   it("defaults the display name, scopes and JIT, and always asks for openid", () => {

@@ -24,7 +24,7 @@ live-sync WebSockets (`/sync`, `/vault-sync`). TLS for that origin covers all of
 | Server → Redis (multi-instance only) | Live page updates pass through Redis. Use a `rediss://` URL when Redis is not on the same private network. |
 | Server → email | Use `smtps://` (TLS from the first byte) or Resend over https. Plain `smtp://` upgrades with STARTTLS only when the mail server offers it, so an attacker on the path could strip it. |
 | Server → Anthropic (Ask), Google | https only. |
-| Server → your identity provider (SSO) | https: in production the server refuses an `OIDC_ISSUER` that is plain http off loopback. |
+| Server → your identity provider (SSO) | https: in production the server refuses an `OIDC_ISSUER` that is plain http off loopback (unless `ALLOW_INSECURE_HTTP=on`). |
 | Mac app → updates | https from GitHub Releases, and every update is checked against the app's built-in signing key before it installs. |
 | Mac app → GitHub (optional vault sync) | https. |
 
@@ -64,7 +64,7 @@ What enforces it:
 | Google ID token | Postgres (`account`) | Plain, as the sign-in library stores it. A signed token that names the person's email. |
 | Session tokens | Postgres (`session`) | Plain, as the sign-in library stores them. They are random, revocable, and expire after 30 days unused. |
 | MCP browser sign-in (OAuth) tokens and client secrets | Postgres (`oauthAccessToken`, `oauthApplication`) | Plain, as the sign-in library stores them. Tokens are revocable from Settings › Connections. |
-| Password-reset and email-verification links | Postgres (`verification`) | Plain, as the sign-in library stores them. Short-lived and single use. |
+| Password-reset tokens, sign-in flow state, MCP authorization codes | Postgres (`verification`) | Plain, as the sign-in library stores them. Short-lived; a reset token is used once. (Email-verification links are signed tokens and are not stored.) |
 | Public link tokens | Postgres (`public_links`) | Plain: the token is the link. Revoking it deletes the row. |
 | Backups (`deploy/ops/backup.sh`) | Wherever you put them | Not encrypted by Noam. Store them on encrypted storage. |
 
@@ -109,8 +109,10 @@ optional GitHub sync and update checks, both over https.
 ## Known gaps
 
 - Page content is not encrypted by Noam itself. It relies on the disk encryption above.
-- Session tokens, MCP OAuth tokens and client secrets, the Google ID token and reset links
+- Session tokens, MCP OAuth tokens and client secrets, the Google ID token and reset tokens
   are stored as the sign-in library writes them, not hashed or encrypted.
 - Plain `smtp://` does not insist on STARTTLS; use `smtps://`.
+- Only the SSO issuer address is checked for https, not the token and key endpoints its
+  discovery document names. A normal identity provider serves them all over https.
 - A sync token minted before a session was revoked (10 minutes by default), and a live
   sync connection opened with one, can outlast the revocation until the token expires.
