@@ -228,6 +228,7 @@ try {
   await radio("Claude Code").waitFor();
   check("Codex is off: it isn't installed on this Mac", await radio("Codex").isDisabled());
   check("Claude Code can be picked", !(await radio("Claude Code").isDisabled()));
+  check("Look again is there before any tool is picked", await card.getByRole("button", { name: "Look again" }).isVisible());
   await radio("Claude Code").click();
   check("picking Claude Code marks it", (await radio("Claude Code").getAttribute("aria-checked")) === "true");
   check("the choice is kept on this Mac", (await page.evaluate(() => localStorage.getItem("noam.mac.askWith"))) === "claude");

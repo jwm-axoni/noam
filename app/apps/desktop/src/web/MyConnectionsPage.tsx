@@ -243,6 +243,8 @@ function AskOnThisMacCard({ host, ownToolsAllowed, workspaceName }: { host: Loca
   const options = askWithOptions(facts);
   const note = askWithNote(facts, workspaceName);
   const shown = askWithShown(facts);
+  // A tool installed after the card opened can always be found again, whatever is picked.
+  const canLookAgain = ownToolsAllowed && installed !== null && options.some((o) => o.value !== "company" && o.disabled);
   return (
     <section className="web-me-card" aria-labelledby="conn-mac">
       <div className="web-conn-head">
@@ -256,9 +258,9 @@ function AskOnThisMacCard({ host, ownToolsAllowed, workspaceName }: { host: Loca
           <div className="web-features-muted">
             Your own Claude Code or Codex runs here, on your subscription. Nothing leaves this Mac except to that tool.
           </div>
-          {note && (
+          {(note || canLookAgain) && (
             <div className="web-features-muted web-conn-mac-note" role="status">
-              {note}{" "}
+              {note ?? "Just installed one?"}{" "}
               {ownToolsAllowed && (
                 <button type="button" className="web-admin-link" disabled={looking} onClick={() => look(true)}>
                   {looking ? "Looking…" : "Look again"}
