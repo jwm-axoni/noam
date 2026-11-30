@@ -343,7 +343,11 @@ export async function sendBackToReview(
     if (current) return false;
     const lock = await readVerifiedLock(docId, db);
     if (!lock?.locked) return false;
-    if (editedAt && editedBeforeVerified(editedAt, lock.lastReviewedAt) && (await confirmationCovers(docId, lock.orgId, actor.userId, db))) {
+    if (
+      editedAt &&
+      editedBeforeVerified(editedAt, lock.lastReviewedAt) &&
+      (await confirmationCovers(docId, lock.orgId, actor.userId, revision, db))
+    ) {
       return false;
     }
     orgId = lock.orgId;
@@ -362,27 +366,32 @@ export async function sendBackToReview(
 
 /**
  * Does the latest confirmation or approval cover an edit by `editorId`? Only
- * when its author may sign off that editor's change (`maySignOffEdit`): an
- * editor's own "Still accurate", pressed before the back-to-review check
- * ran, covers nothing unless they are a workspace owner or admin.
+ * when it confirmed the text the page holds now (`revision`): a confirmation
+ * whose text was read before the edit landed, though stamped after it, saw
+ * the old text. And only when its author may sign off that editor's change
+ * (`maySignOffEdit`): an editor's own "Still accurate", pressed before the
+ * back-to-review check ran, covers nothing unless they are a workspace owner
+ * or admin.
  */
 export async function confirmationCovers(
   docId: string,
   orgId: string,
   editorId: string | null,
+  revision: string | null,
   db: Queryable = defaultPool,
 ): Promise<boolean> {
-  const { rows } = await db.query<{ uid: string | null; role: string | null }>(
-    `SELECT x.uid, m.role FROM (
-        SELECT user_id AS uid, created_at AS at FROM note_reviews WHERE doc_id = $1 AND action = 'still_accurate'
+  if (revision === null) return false;
+  const { rows } = await db.query<{ uid: string | null; role: string | null; revision: string | null }>(
+    `SELECT x.uid, x.revision, m.role FROM (
+        SELECT user_id AS uid, created_at AS at, revision FROM note_reviews WHERE doc_id = $1 AND action = 'still_accurate'
         UNION ALL
-        SELECT approved_by, approved_at FROM note_approvals WHERE doc_id = $1
+        SELECT approved_by, approved_at, revision FROM note_approvals WHERE doc_id = $1
      ) x LEFT JOIN member m ON m."userId" = x.uid AND m."organizationId" = $2
      ORDER BY x.at DESC LIMIT 1`,
     [docId, orgId],
   );
   const r = rows[0];
-  if (!r?.uid) return false;
+  if (!r?.uid || r.revision !== revision) return false;
   return maySignOffEdit(r.uid, docId, r.role === "owner" || r.role === "admin", db, editorId);
 }
 
@@ -396,8 +405,15 @@ export function editedBeforeVerified(editedAt: Date, lastReviewedAt: Date | stri
 export interface VerifiedEditWatcher {
   /** An edit landed on this doc (sync socket or doc writer). Cheap and synchronous; never throws. */
   touch(vaultId: string, docId: string, actor: { userId: string | null; participantId: string | null }): void;
-  /** Run every pending check now (tests, shutdown). */
+  /** Run every pending check now (tests). */
   flush(): Promise<void>;
+  /**
+   * Shutdown: stop taking new edits, run every pending check now and wait for
+   * them (at most `timeoutMs`, default 5 s), so a send-back still inside the
+   * throttle window is not lost on SIGTERM.
+   */
+  close(timeoutMs?: number): Promise<void>;
+  /** Drop pending checks without running them (tests). */
   stop(): void;
 }
 
@@ -432,6 +448,7 @@ export function createVerifiedEditWatcher(deps: {
   // nothing in such an org can be verified, and a policy that appears is
   // picked up within the TTL, long before the first sweep could verify a page.
   const ungoverned = new Map<string, number>();
+  let closed = false;
 
   async function governed(vaultId: string): Promise<boolean> {
     const until = ungoverned.get(vaultId);
@@ -473,8 +490,17 @@ export function createVerifiedEditWatcher(deps: {
     running.add(run);
   }
 
+  async function flushAll() {
+    for (const [docId, p] of [...pending]) {
+      clearTimeout(p.timer);
+      fire(docId);
+    }
+    await Promise.all([...running]);
+  }
+
   return {
     touch(vaultId, docId, actor) {
+      if (closed) return;
       try {
         const p = pending.get(docId);
         if (p) {
@@ -488,12 +514,22 @@ export function createVerifiedEditWatcher(deps: {
         console.error("[verified-lock] touch failed:", err);
       }
     },
-    async flush() {
-      for (const [docId, p] of [...pending]) {
-        clearTimeout(p.timer);
-        fire(docId);
+    flush: flushAll,
+    async close(timeoutMs = 5_000) {
+      closed = true;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const timedOut = new Promise<void>((resolve) => {
+        timer = setTimeout(() => {
+          console.error(`[verified-lock] shutdown: ${running.size + pending.size} back-to-review check(s) still running`);
+          resolve();
+        }, timeoutMs);
+        timer.unref?.();
+      });
+      try {
+        await Promise.race([flushAll(), timedOut]);
+      } finally {
+        clearTimeout(timer);
       }
-      await Promise.all([...running]);
     },
     stop() {
       for (const p of pending.values()) clearTimeout(p.timer);

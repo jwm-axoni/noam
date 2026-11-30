@@ -307,16 +307,20 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         );
       }
       const live = await deps.docWriter.peekContent(note.vault_id, docId);
+      const confirmed = live === null ? null : revisionOf(live);
       const { rows: inserted } = await pool.query<{ id: string; created_at: Date }>(
         `INSERT INTO note_reviews (doc_id, org_id, vault_id, user_id, action, revision)
          VALUES ($1, $2, $3, $4, 'still_accurate', $5) RETURNING id, created_at`,
-        [docId, note.organization_id, note.vault_id, session.userId, live === null ? null : revisionOf(live)],
+        [docId, note.organization_id, note.vault_id, session.userId, confirmed],
       );
       // A page sent back to review because it was edited while verified has
       // nothing to approve under a RECURRING check: its reviewer's "Still
       // accurate" ends that request. Only theirs (`maySignOffEdit`), never the
       // editor's own; under approval steps the new revision needs a real
-      // approval, and a request someone ASKED for always does.
+      // approval, and a request someone ASKED for always does. It ends only
+      // when the text it confirmed is still the live text under the lock: an
+      // edit that landed after the read above was never seen by this
+      // confirmation, so its review stays (or the watcher still sends it).
       const role = await orgRole(note.organization_id, session.userId);
       if (await maySignOffEdit(session.userId, docId, role === "owner" || role === "admin")) {
         await withLifecycleLock(docId, async (current, db) => {
@@ -326,6 +330,9 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
             [docId],
           );
           if (m[0]?.mode !== "recurring") return;
+          if (confirmed === null) return;
+          const now = await deps.docWriter.peekContent(note.vault_id, docId, db);
+          if (now === null || revisionOf(now) !== confirmed) return;
           await setLifecycle(docId, note.organization_id, null, { userId: session.userId }, db);
         });
       }
