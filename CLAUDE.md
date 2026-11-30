@@ -942,6 +942,14 @@ portalled tip placed by the pure `railTipPosition`). Every group below the top r
 then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
 agent tool: it is a per-device display choice. Every decision is in the pure `sidebarRail.ts`. Browser proof:
 `scripts/web-e2e-sidebar-rail.mjs` (demo seed).
+**Hiding the page list** (picked option A "Edge tab", mockups + parity list in `docs/design/list-collapse/`;
+the owner turned down anything new in the top bar): beside an open page, hovering the seam on the middle
+list's right edge draws a soft line and a round ‹ tab (`ListEdge.tsx`, `NoteListColumn` `hide` prop); a click
+or Ctrl/⌘ + Shift + \ tucks the list away (the column goes to 0 px and draws only its tab, so the list stays
+mounted), and the same seam's › tab brings it back. One device-local choice (`web/listFold.ts`,
+`localStorage["noam.web.list.folded"]`, `useListFold` over `useSyncExternalStore`); `listFoldApplies` says when
+it holds: only with a list beside an open note and never below 700 px. Picking a list in the sidebar shows it
+again. No agent tool: a per-device display choice. Browser proof: `scripts/web-e2e-list-collapse.mjs` (demo seed).
 **Settings › System** (picked option B "one System row with tabs", mockups + parity list in
 `docs/design/system-health/`, `SystemPage.tsx`, `/v/:vault/settings/system?tab=overview|problems|audit|monitoring`):
 the row after Features. Overview (a yellow line naming what needs a look, status Healthy unless the server says

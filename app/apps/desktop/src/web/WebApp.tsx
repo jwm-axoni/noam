@@ -113,7 +113,7 @@ import {
   spaceScope,
   type Space,
 } from "./spacesModel";
-import { DRAWN_SECTIONS, rememberedSelection, restoreSelection, type ListSelection } from "./sidebarModel";
+import { DRAWN_SECTIONS, rememberedSelection, listTitle, restoreSelection, type ListSelection } from "./sidebarModel";
 import type { NoteListIcon, PageType, SavedFilter, SidebarPrefs } from "../lib/sidebarTypes";
 import { ShareButton, SharePopover, useNoteSharing } from "./SharePopover";
 import { isStarred, planStar, starredRows } from "./shareModel";
@@ -163,6 +163,7 @@ import {
   useRailPhone,
   useSidebarRail,
 } from "./sidebarRail";
+import { getListFold, isListFoldShortcut, listFoldApplies, listFoldShortcutLabel, setListFold, useListFold, HIDE_LIST_LABEL, showListLabel } from "./listFold";
 import { useRailTips } from "./SidebarRailMenu";
 import { noteLabel } from "../lib/notePath";
 import {
@@ -596,6 +597,8 @@ function WebWorkspace({
     setListSignal((n) => n + 1);
     setListSel({ vaultId: openVaultId, list: next });
     setListUp(next !== null);
+    // Picking a list is asking to see it: a hidden list comes back (listFold.ts).
+    if (next) setListFold(false);
     try {
       if (next) localStorage.setItem(`noam.web.list.${openVaultId}`, JSON.stringify(rememberedSelection(next, userId)));
       else localStorage.removeItem(`noam.web.list.${openVaultId}`);
@@ -1238,6 +1241,37 @@ function WebWorkspace({
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, [showFactory, toggleRail]);
+  // The hidden page list (listFold.ts, picked option A "Edge tab"): one device-local choice, flipped by the list's edge
+  // tab or Ctrl/⌘ + Shift + \. It only hides a list beside an open page, and never at phone
+  // width (the list takes the screen there). Whether it can apply is decided in the render below.
+  const listFolded = useListFold();
+  const listFoldCanRef = useRef(false);
+  const foldTips = useRailTips(false);
+  const foldHint = listFoldShortcutLabel(navigator.platform || navigator.userAgent);
+  // The two handles replace each other: focus follows to the one that is left.
+  const foldRefocus = useRef(false);
+  const toggleListFold = useCallback((folded: boolean) => {
+    const at = document.activeElement;
+    if (at instanceof Element && at.closest(".web-list-hide, .web-list-show")) foldRefocus.current = true;
+    setListFold(folded);
+  }, []);
+  useEffect(() => {
+    if (!foldRefocus.current) return;
+    foldRefocus.current = false;
+    document.querySelector<HTMLElement>(listFolded ? ".web-list-show" : ".web-list-hide")?.focus();
+  }, [listFolded]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!isListFoldShortcut(e) || e.defaultPrevented) return;
+      // No list beside a page (or phone width): nothing to hide, so the saved choice is left alone.
+      if (!listFoldCanRef.current) return;
+      e.preventDefault();
+      if (e.repeat) return;
+      toggleListFold(!getListFold());
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [toggleListFold]);
   useEffect(() => {
     if (!sheetOpen) return;
     const onKey = (e: KeyboardEvent) => {
@@ -1407,6 +1441,9 @@ function WebWorkspace({
   // A knowledge base page a reader may only read published is in nobody's tree but theirs to open.
   const kbOnly = !note && !isPage && kbNote && kbNote.access === "published" && wantedDocId ? kbNote : null;
   const topNote = note ?? (kbOnly && wantedDocId ? { docId: wantedDocId, path: kbOnly.relPath, label: noteLabel(kbOnly.relPath) } : null);
+  const listFoldCan = showList && !!list && !isPage && !!topNote && !railPhone;
+  listFoldCanRef.current = listFoldCan;
+  const listHidden = listFoldApplies({ folded: listFolded, phone: railPhone, list: showList && !!list, note: !isPage && !!topNote });
   const kbShowsPublished = !!kbNote && !!kbNote.published && (kbOnly !== null || kbSide === "published");
   publishedShownRef.current = kbShowsPublished && kbNote?.published && topNote ? { docId: topNote.docId, path: topNote.path, text: kbNote.published.content } : null;
   const openNote = (docId: string) => {
@@ -1842,7 +1879,7 @@ function WebWorkspace({
   return (
     <div className="app-shell web-shell">
       <div
-        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${(showList && listUp) || showReview ? " list-up" : ""}${rail ? " is-rail" : ""}`}
+        className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${(showList && listUp) || showReview ? " list-up" : ""}${rail ? " is-rail" : ""}${listHidden ? " list-hidden" : ""}`}
       >
         <aside
           className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}${rail ? " is-rail" : ""}`}
@@ -2113,6 +2150,7 @@ function WebWorkspace({
             </button>
           )}
           {railTips.tip}
+          {foldTips.tip}
         </aside>
         {sheetOpen && <div className="web-sheet-scrim" onClick={() => setSheetOpen(false)} aria-hidden="true" />}
         {showInbox && (
@@ -2153,6 +2191,16 @@ function WebWorkspace({
             onOpen={openNote}
             onClose={() => chooseList(null)}
             onOpenSidebar={() => setSheetOpen(true)}
+            hide={
+              listFoldCan
+                ? {
+                    hidden: listHidden,
+                    onToggle: () => toggleListFold(!listHidden),
+                    tip: `${listHidden ? showListLabel(listTitle(list)) : HIDE_LIST_LABEL} ${foldHint}`,
+                    tipHandlers: foldTips.handlers,
+                  }
+                : null
+            }
             // A filter's list is read again when its rules change.
             // And every list when a type's setup changes: which pages are of a type (and so their rows' icons) follows it.
             refreshKey={`${notes.map((n) => `${n.docId}:${n.path}`).join("\n")}${openFilter ? `\n${JSON.stringify(openFilter.rules)}` : ""}\n${typesKey}\n${seedTick}`}
