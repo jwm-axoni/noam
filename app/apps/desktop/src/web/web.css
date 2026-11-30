@@ -12819,6 +12819,10 @@ div.web-helper-loadnote > .web-btn {
   font-size: 13px;
   z-index: 2;
 }
+/* Under a cover banner (220 px), the outline starts below it instead of over the picture. */
+.web-note:has(.web-cover) ~ .web-kb-outline {
+  top: calc(220px + 56px);
+}
 .web-kb-outline h2 {
   margin: 0 0 10px;
   color: var(--text-tertiary);
