@@ -96,11 +96,28 @@ export function plainHttpHint(url: string): string | null {
     return null;
   }
   if (parsed.protocol !== "http:") return null;
+  // Exactly the two loopback hosts the CSP lets plain http reach
+  // (`http://localhost:*`, `http://127.0.0.1:*`); `[::1]` is not among them,
+  // so it gets the hint too rather than a bare "Load failed".
   const host = parsed.hostname;
-  if (host === "localhost" || host === "127.0.0.1" || host === "[::1]" || host === "::1") {
-    return null;
-  }
+  if (host === "localhost" || host === "127.0.0.1") return null;
   return "Installed builds can only use plain http on localhost — this server needs https.";
+}
+
+/**
+ * Why an installed (release) build refuses to adopt `url` as its server, or
+ * `null` when it may.
+ *
+ * The webview's `connect-src` is the real wall: it lets plain `http:`/`ws:`
+ * reach loopback only, so a password typed for `http://192.168.1.5` never
+ * leaves the Mac. This is the same rule in code, checked before the address
+ * is saved, so a later edit to the CSP cannot quietly turn an installed app
+ * into one that posts credentials in the clear (`csp.test.ts` pins the CSP
+ * side). A dev build is exempt, like its looser webview.
+ */
+export function insecureServerProblem(url: string, opts: { release: boolean }): string | null {
+  if (!opts.release) return null;
+  return plainHttpHint(url);
 }
 
 /**

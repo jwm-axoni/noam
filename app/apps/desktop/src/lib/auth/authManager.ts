@@ -13,6 +13,7 @@ import {
   type SessionInfo,
 } from "../api";
 import * as ipc from "../ipc";
+import { insecureServerProblem } from "./serverChoice";
 
 /**
  * Keychain key namespace. Bumped from `session:` when macOS builds started being
@@ -41,9 +42,13 @@ export class AuthManager {
   readonly api: ApiClient;
   private serverUrl: string;
 
-  constructor(api?: ApiClient) {
+  /** An installed build: plain http is refused off loopback (`setServerUrl`). */
+  private readonly release: boolean;
+
+  constructor(api?: ApiClient, opts: { release?: boolean } = {}) {
     this.api = api ?? new ApiClient();
     this.serverUrl = this.api.getBaseUrl();
+    this.release = opts.release ?? !import.meta.env.DEV;
   }
 
   getServerUrl(): string {
@@ -98,6 +103,11 @@ export class AuthManager {
   /** Change + persist the server URL. Restores that server's token if present. */
   async setServerUrl(url: string): Promise<SessionInfo | null> {
     const clean = stripSlash(url) || DEFAULT_SERVER_URL;
+    // Every way in (the sign-in card, Settings, a `noam://connect` link) lands
+    // here, so this is where an installed build refuses a plain-http server
+    // before it is saved or sent a password. Nothing changes when it throws.
+    const problem = clean ? insecureServerProblem(clean, { release: this.release }) : null;
+    if (problem) throw new Error(problem);
     this.serverUrl = clean;
     this.api.setBaseUrl(clean);
     await ipc.setServerUrl(clean);

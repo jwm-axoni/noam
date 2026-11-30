@@ -3,6 +3,7 @@ import { compress } from "hono/compress";
 import { cors } from "hono/cors";
 import { oAuthDiscoveryMetadata, oAuthProtectedResourceMetadata } from "better-auth/plugins";
 import { config } from "../config.js";
+import { securityHeaders } from "./transport-security.js";
 import { auth } from "../auth/auth.js";
 import { oauthConnectRoutes } from "./routes/oauth-connect.js";
 import { accountPageRoutes } from "./routes/account-pages.js";
@@ -213,6 +214,10 @@ export function createApp(deps: AppDeps): Hono {
 
   // Request counts and speed for GET /metrics (method + status class only).
   app.use("*", requestMetricsMiddleware());
+
+  // HSTS (when the public address is https), nosniff, Referrer-Policy and
+  // X-Frame-Options on every response a route did not set them on.
+  app.use("*", securityHeaders(config.betterAuthUrl));
 
   // CORS must run before any route (incl. Better Auth) so cross-origin browser
   // clients — chiefly the Tauri webview — succeed and can read auth headers.

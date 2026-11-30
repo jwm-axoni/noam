@@ -77,3 +77,32 @@ describe("AuthManager.signInWithGoogle", () => {
     expect(ipc.keychainSet).not.toHaveBeenCalled();
   });
 });
+
+describe("AuthManager.setServerUrl refuses plain http in an installed build", () => {
+  it("throws before saving or calling the server", async () => {
+    vi.mocked(ipc.setServerUrl).mockClear();
+    const api = fakeApi({ setBaseUrl: vi.fn(), setToken: vi.fn() } as Partial<ApiClient>);
+    const mgr = new AuthManager(api, { release: true });
+    const before = mgr.getServerUrl();
+
+    await expect(mgr.setServerUrl("http://192.168.1.5:3010")).rejects.toThrow(/needs https/);
+
+    expect(ipc.setServerUrl).not.toHaveBeenCalled();
+    expect(api.setBaseUrl).not.toHaveBeenCalled();
+    expect(mgr.getServerUrl()).toBe(before);
+  });
+
+  it("adopts an https server, and plain http on localhost", async () => {
+    for (const url of ["https://notes.example.com", "http://localhost:3010"]) {
+      vi.mocked(ipc.setServerUrl).mockClear();
+      const api = fakeApi({
+        setBaseUrl: vi.fn(),
+        setToken: vi.fn(),
+      } as Partial<ApiClient>);
+      const mgr = new AuthManager(api, { release: true });
+      await mgr.setServerUrl(url).catch(() => null); // init() may fail on the fake; the save is what matters
+      expect(ipc.setServerUrl).toHaveBeenCalledWith(url);
+      expect(api.setBaseUrl).toHaveBeenCalledWith(url);
+    }
+  });
+});
