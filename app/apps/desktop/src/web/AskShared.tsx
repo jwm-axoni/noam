@@ -71,6 +71,8 @@ export interface LocalAskRunner {
   backend: AskBackend;
   /** The open note as the editor holds it now: what the CLI reads. Null when no editor is bound. */
   openNote: () => { docId: string; path: string; text: string } | null;
+  /** The workspace's policy read again right before a question goes out: false stops it. */
+  recheck: () => Promise<boolean>;
 }
 
 export interface AskThreadsApi {
@@ -80,6 +82,10 @@ export interface AskThreadsApi {
   patch: (key: string, id: number, patch: Partial<AskTurn>) => void;
   clear: (key: string) => void;
 }
+
+class PolicyLocked extends Error {}
+const LOCAL_LOCKED = "Your workspace now uses company AI only, so nothing was sent to this Mac's tool. Ask again to use the company's Claude.";
+const LOCAL_NO_PAGE = "This page isn't open here yet, so nothing was sent. Try again in a moment.";
 
 export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = null): AskThreadsApi {
   const [threads, dispatch] = useReducer(askThreadsReducer, {} as AskThreads);
@@ -99,9 +105,8 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
       const history = historyFor(turns);
       const selection = input.selection && input.docId ? input.selection : undefined;
       // "What changed since I last read it" needs the server's read history, so it always asks the server.
-      const local = localRef.current && input.docId && !input.since ? localRef.current : null;
-      const open = local?.openNote() ?? null;
-      const runner = local && open && open.docId === input.docId ? local : null;
+      const runner = localRef.current && input.docId && !input.since ? localRef.current : null;
+      const open = runner?.openNote() ?? null;
       dispatch({
         type: "start",
         key,
@@ -114,13 +119,24 @@ export function useAskThreads(api: ApiClient, local: LocalAskRunner | null = nul
           state: "asking",
         },
       });
-      if (runner && open) {
-        const docId = open.docId;
-        const noteText = open.text;
-        runLocalAsk(runner, { docId, path: open.path, text: noteText }, { question: q, history, selection }).then(
-          (reply) => patch(key, id, { state: "answered", reply }),
-          (err: unknown) => patch(key, id, { state: "failed", error: localAskError(runner.agent, err) }),
-        );
+      if (runner) {
+        // The chosen CLI answers or nothing does: never a silent switch to the server.
+        if (!open || open.docId !== input.docId) {
+          patch(key, id, { state: "failed", error: LOCAL_NO_PAGE });
+          return id;
+        }
+        const note = { docId: open.docId, path: open.path, text: open.text };
+        runner
+          .recheck()
+          .then((allowed) => {
+            if (!allowed) throw new PolicyLocked();
+            return runLocalAsk(runner, note, { question: q, history, selection });
+          })
+          .then(
+            (reply) => patch(key, id, { state: "answered", reply }),
+            (err: unknown) =>
+              patch(key, id, { state: "failed", error: err instanceof PolicyLocked ? LOCAL_LOCKED : localAskError(runner.agent, err) }),
+          );
         return id;
       }
       api

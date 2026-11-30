@@ -143,6 +143,7 @@ export function localReply(input: {
  * else gets one line naming the CLI.
  */
 export function localAskError(agent: LocalAskAgent, err: unknown): string {
+  if (err instanceof LocalAskTimeout) return `${ASK_WITH_NAMES[agent]} didn't answer within five minutes, so the question was dropped. Ask again, or check it in a terminal.`;
   if (err instanceof LocalAgentError && err.message) return err.message;
   return `Something went wrong asking ${ASK_WITH_NAMES[agent]} on this Mac.`;
 }
@@ -153,13 +154,23 @@ export function localAskError(agent: LocalAskAgent, err: unknown): string {
  * turns) goes to the CLI, and nothing comes back but text: its edits are
  * suggestions the person applies, exactly like the server's.
  */
+/** How long a CLI may take before the question is given up on, so a stalled run never holds the thread. */
+export const LOCAL_ASK_DEADLINE_MS = 5 * 60_000;
+
+export class LocalAskTimeout extends Error {}
+
 export async function runLocalAsk(
   runner: { agent: LocalAskAgent; backend: AskBackend },
   note: { docId: string; path: string; text: string },
   ask: { question: string; history: readonly AskHistoryTurn[]; selection?: string },
+  deadlineMs = LOCAL_ASK_DEADLINE_MS,
 ): Promise<AskReply> {
   const revision = await sha256Text(note.text);
-  const result = await runner.backend.run(
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new LocalAskTimeout()), deadlineMs);
+  });
+  const run = runner.backend.run(
     {
       mode: "suggest",
       history: ask.history.map((h) => ({ role: h.role, text: h.content })),
@@ -168,5 +179,6 @@ export async function runLocalAsk(
     },
     () => {},
   );
+  const result = await Promise.race([run, late]).finally(() => clearTimeout(timer));
   return localReply({ agent: runner.agent, text: result.text, proposals: result.proposals, docId: note.docId, noteText: note.text, revision });
 }

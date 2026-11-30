@@ -137,3 +137,11 @@ describe("askFootText", () => {
     expect(askFootText({ configured: true, allowed: true, model: "claude-sonnet-5-5" }, "Acme")).toBe("claude-sonnet-5-5 · runs through Acme's server");
   });
 });
+
+describe("a stalled CLI", () => {
+  it("gives up after the deadline in plain words, so the thread is free again", async () => {
+    const backend: AskBackend = { run: () => new Promise(() => {}) };
+    const err = await runLocalAsk({ agent: "claude", backend }, { docId: "d", path: "a.md", text: "x" }, { question: "q", history: [] }, 10).catch((e: unknown) => e);
+    expect(localAskError("claude", err)).toMatch(/didn't answer within five minutes/);
+  });
+});

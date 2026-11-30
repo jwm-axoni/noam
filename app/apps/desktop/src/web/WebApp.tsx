@@ -14,7 +14,7 @@ import { canManageVault, DRAWER_TABS, drawerReducer, drawerTabNeedsNote, escClos
 import { DRAWER_TAB_TITLE, DrawerAccountRow, NoteDrawer, NoteRail } from "./NoteDrawer";
 import { AskPanel } from "./AskPanel";
 import { useAskStatus, useAskThreads, type AskStatusLoad, type LocalAskRunner } from "./AskShared";
-import { useLocalAskRoute, type LocalAskHost } from "./localAsk";
+import { ownToolsAllowedNow, refreshLocalAskFacts, useLocalAskRoute, type LocalAskHost } from "./localAsk";
 import { localAskStatus } from "./localAskModel";
 import { useNoteReads } from "./noteReads";
 import { PageAsk } from "./PageAsk";
@@ -1240,6 +1240,8 @@ function WebWorkspace({
   const notePath = note?.path ?? "";
   const notePathRef = useRef(notePath);
   notePathRef.current = notePath;
+  // Set once the Published side is known (below): the text a local CLI reads there.
+  const publishedShownRef = useRef<{ docId: string; path: string; text: string } | null>(null);
   const localRunner = useMemo<LocalAskRunner | null>(
     () =>
       localAsk && localAgent
@@ -1247,12 +1249,22 @@ function WebWorkspace({
             agent: localAgent,
             backend: localAsk.backend(localAgent),
             openNote: () => {
+              // The Published side of a knowledge base page has no editor: the CLI reads what is shown.
+              const shown = publishedShownRef.current;
+              if (shown) return { docId: shown.docId, path: shown.path, text: shown.text };
               const h = editHandle.current;
               return h ? { docId: h.docId, path: notePathRef.current, text: h.text() } : null;
             },
+            recheck: () =>
+              orgId
+                ? ownToolsAllowedNow(api, orgId).then((ok) => {
+                    if (!ok) refreshLocalAskFacts();
+                    return ok;
+                  })
+                : Promise.resolve(false),
           }
         : null,
-    [localAsk, localAgent],
+    [localAsk, localAgent, api, orgId],
   );
   const asks = useAskThreads(api, localRunner);
   const serverAskStatus = useAskStatus(api, orgId, (!!note || drawer === "ask") && localRoute.kind === "company");
@@ -1372,6 +1384,7 @@ function WebWorkspace({
   const kbOnly = !note && !isPage && kbNote && kbNote.access === "published" && wantedDocId ? kbNote : null;
   const topNote = note ?? (kbOnly && wantedDocId ? { docId: wantedDocId, path: kbOnly.relPath, label: noteLabel(kbOnly.relPath) } : null);
   const kbShowsPublished = !!kbNote && !!kbNote.published && (kbOnly !== null || kbSide === "published");
+  publishedShownRef.current = kbShowsPublished && kbNote?.published && topNote ? { docId: topNote.docId, path: topNote.path, text: kbNote.published.content } : null;
   const openNote = (docId: string) => {
     setSheetOpen(false);
     setListUp(false);

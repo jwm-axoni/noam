@@ -61,11 +61,41 @@ export function useAskWith(): AskWith {
   return useSyncExternalStore(subscribe, getAskWith, () => "company" as AskWith);
 }
 
+// ---- One refresh signal for every reader ---------------------------------------
+// "Look again" on the card and an admin's policy save both bump it, so the route
+// the Ask surfaces follow never keeps an older answer than the card shows.
+
+const refreshListeners = new Set<() => void>();
+let refreshCount = 0;
+
+export function refreshLocalAskFacts(): void {
+  refreshCount++;
+  for (const l of refreshListeners) l();
+}
+
+function subscribeRefresh(l: () => void): () => void {
+  refreshListeners.add(l);
+  return () => refreshListeners.delete(l);
+}
+
+function useRefreshCount(): number {
+  return useSyncExternalStore(subscribeRefresh, () => refreshCount, () => 0);
+}
+
+/** The workspace's policy read fresh: true only when it says own tools are allowed. Any failure is false. */
+export function ownToolsAllowedNow(api: ApiClient, orgId: string): Promise<boolean> {
+  return api.myConnections(orgId).then(
+    (d) => d.ownToolsAllowed === true,
+    () => false,
+  );
+}
+
 // ---- The facts ------------------------------------------------------------------
 
 /** What the route needs: the choice, the workspace's policy and the CLIs found. Null with no host. */
-export function useLocalAskFacts(api: ApiClient, orgId: string | null, host: LocalAskHost | null | undefined, refreshKey = 0): LocalAskFacts | null {
+export function useLocalAskFacts(api: ApiClient, orgId: string | null, host: LocalAskHost | null | undefined, ownKey = 0): LocalAskFacts | null {
   const choice = useAskWith();
+  const refreshKey = ownKey + useRefreshCount();
   const [policy, setPolicy] = useState<{ orgId: string; allowed: boolean } | null>(null);
   const [installed, setInstalled] = useState<LocalAgentId[] | null>(null);
   const wanted = !!host && !!orgId;
@@ -84,10 +114,7 @@ export function useLocalAskFacts(api: ApiClient, orgId: string | null, host: Loc
     if (!wanted || !orgId) return;
     let cancelled = false;
     // A failed read is treated as "company AI only": the safe side of the policy.
-    api.myConnections(orgId).then(
-      (d) => !cancelled && setPolicy({ orgId, allowed: d.ownToolsAllowed }),
-      () => !cancelled && setPolicy({ orgId, allowed: false }),
-    );
+    ownToolsAllowedNow(api, orgId).then((allowed) => !cancelled && setPolicy({ orgId, allowed }));
     return () => {
       cancelled = true;
     };

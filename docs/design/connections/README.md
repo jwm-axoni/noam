@@ -130,6 +130,6 @@ Code only and answers like the CLI, the server run with no Ask key).
 | (not drawn) what happens under company AI only | Both CLIs off, the company's Claude marked, and "<Workspace> uses company AI only, so Ask uses the company's Claude." |
 | Pi | Not offered: the classic app can run it, the mockup draws two |
 
-Known gaps: no Stop button for a running CLI answer (the web Ask has none); a managed space's note goes to a
+Known gaps: no Stop button for a running CLI answer (the web Ask has none; a run past five minutes is given up, though the CLI process itself is not killed); a managed space's note goes to a
 person's own CLI like it reaches their own MCP tools today (the company-only policy is the admin's switch for
 that); the run was proved against a stand-in, not the real Tauri app.

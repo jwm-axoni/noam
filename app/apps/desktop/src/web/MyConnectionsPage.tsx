@@ -10,7 +10,7 @@ import {
   type MyConnections,
 } from "./myConnectionsModel";
 import { ICON } from "./WebChrome";
-import { setAskWith, useAskWith, type LocalAskHost } from "./localAsk";
+import { refreshLocalAskFacts, setAskWith, useAskWith, type LocalAskHost } from "./localAsk";
 import { askWithNote, askWithOptions, askWithShown } from "./localAskModel";
 import type { LocalAgentId } from "../lib/ipc";
 
@@ -229,6 +229,8 @@ function AskOnThisMacCard({ host, ownToolsAllowed, workspaceName }: { host: Loca
   const look = useCallback(
     (refresh: boolean) => {
       setLooking(true);
+      // The route the Ask follows looks again too, so the card and the Ask never disagree.
+      if (refresh) refreshLocalAskFacts();
       host.agents(refresh).then(
         (ids) => setInstalled(ids),
         () => setInstalled([]),

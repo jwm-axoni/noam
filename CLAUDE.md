@@ -676,8 +676,12 @@ runs that CLI through the classic runner (`lib/ask/localAgents.ts createLocalAge
 open note as the editor holds it (`LocalAskRunner.openNote`), never `POST …/ask`; its `<noam_edits>` come back as
 the web's suggestions signed with the sha256 of that text, kept only while they plan in order (`localReply`), so
 Apply is the usual `applyAskTurn`. The status the surfaces read is set up and named ("Claude Code · runs on this
-Mac", `onThisMac`); while the choice or policy loads nothing may be sent (`pending`). "What changed since I last
-read it" and Home's Ask stay on the server. Every decision is in the pure `localAskModel.ts`. Browser proof:
+Mac", `onThisMac`); while the choice or policy loads nothing may be sent (`pending`). Every question re-reads the
+policy first (`LocalAskRunner.recheck`, so an admin's switch to company only stops the next one in an open session),
+the chosen CLI answers or the turn fails in plain words (never a silent switch to the server; the Published side of a
+knowledge base page hands it the published text), a run past `LOCAL_ASK_DEADLINE_MS` (5 min) is given up, and the
+card's "Look again" and an admin's policy save refresh the route too (`refreshLocalAskFacts`). "What changed since I
+last read it" (hidden on the Mac route) and Home's Ask stay on the server. Every decision is in the pure `localAskModel.ts`. Browser proof:
 `scripts/web-e2e-mac-ask.mjs` (demo seed, a Tauri stand-in that answers like the CLI).
 **Vault settings › Connections** (picked option B + "Whose AI people can use" option A, mockups + parity list in
 `docs/design/connections/`, `AdminConnectionsPage.tsx`, `/v/:vault/settings/connections`, the row after Service identities):

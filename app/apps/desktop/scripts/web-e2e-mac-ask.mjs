@@ -278,6 +278,14 @@ try {
     body: JSON.stringify({ personalTools: "company_only" }),
   });
   check("an admin switches the workspace to company AI only", put.ok, String(put.status));
+  // The same session, no reload: the next question re-reads the policy before anything leaves.
+  await input.fill("And the second line?");
+  await input.press("Enter");
+  await page.waitForFunction(() => /now uses company AI only/.test(document.querySelector('.web-drawer[data-tab="ask"]')?.textContent ?? ""), null, { timeout: 15000 }).catch(() => {});
+  check("an open session asks nothing of the CLI once the policy changes", ((await standIn(page)).prompts ?? []).length === 1);
+  check("and says so in plain words", (await panel.innerText()).includes("now uses company AI only"));
+  await page.waitForFunction(() => !/runs on this Mac/.test(document.querySelector('.web-drawer[data-tab="ask"]')?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
+  check("the footer stops saying it runs on this Mac", !(await panel.innerText()).includes("runs on this Mac"));
   await page.evaluate((v) => (location.hash = `#/v/${v}/settings/me/connections`), vaultSeg);
   await page.reload({ waitUntil: "load" });
   await card.waitFor({ timeout: 20000 });
