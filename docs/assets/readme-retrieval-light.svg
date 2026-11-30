@@ -24,9 +24,9 @@
 <text x="267" y="298.0" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">Hide stale pages if</text>
 <text x="267" y="317.88" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">the workspace says</text>
 <text x="267" y="337.76" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">so. Drop retired</text>
-<text x="267" y="357.64" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">ones. Managed spaces</text>
-<text x="267" y="377.52" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">need an approved</text>
-<text x="267" y="397.4" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">model.</text>
+<text x="267" y="357.64" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">ones. Managed</text>
+<text x="267" y="377.52" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">spaces: Ask needs an</text>
+<text x="267" y="397.4" fill="#514959" font-family="system-ui,-apple-system,sans-serif" font-size="14" font-weight="400" text-anchor="start">approved model.</text>
 <path d="M441 307L454 307" fill="none" stroke="#7254a9" stroke-width="2" marker-end="url(#arrow)"/>
 <rect x="456" y="172" width="190" height="270" rx="14" fill="#ffffff" stroke="#ded8e1"/>
 <circle cx="486" cy="204" r="15" fill="#5e3c9e"/>

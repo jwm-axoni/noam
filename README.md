@@ -6,7 +6,7 @@
 
 ### A self-hosted knowledge base that people and AI agents can both trust.
 
-Pages are plain Markdown. Every read, from the browser, the built-in Ask or an outside agent over MCP, goes through the same permission check and gets the approved version first. Run it on your Mac alone, or on a server you host for your whole team.
+Pages are plain Markdown. Every read, from the browser, the built-in Ask or an outside agent over MCP, goes through the same access rules. Ask answers from the approved version first, and agents can ask for it directly. Run it on your Mac alone, or on a server you host for your whole team.
 
 [Download for macOS](https://github.com/jwm-axoni/noam-releases/releases/latest) · [Website](https://noamapp.io) · [Self-hosting](docs/DEPLOY.md) · [Contributing](CONTRIBUTING.md)
 
@@ -18,8 +18,8 @@ Most wikis were built for people browsing pages. Agents need something else: a w
 
 - **Permission-checked retrieval.** Search, Ask and MCP narrow to the pages the caller can read before anything is scored. An agent can't search its way into a page it couldn't open.
 - **Approved text first.** A verified page keeps its approved text alongside the live draft. Ask answers from the approved version, and agents can ask for it directly.
-- **Freshness you can see.** With verification on, pages carry a review state (verified, in review, due, overdue, stale, retired), and agents get that state with every read and search hit.
-- **Small, safe edits.** Agents edit by exact anchors or blocks and pass the revision they read, so a stale write fails instead of overwriting newer work.
+- **Freshness you can see.** With verification on, pages carry a review state (verified, in review, due, overdue, stale, never approved, retired), and agents get that state on reads and search hits.
+- **Small, safe edits.** Agents edit by exact anchors or blocks and can pass the revision they read, so a stale write fails instead of overwriting newer work.
 
 ## Where knowledge lives
 
@@ -41,26 +41,26 @@ Most wikis were built for people browsing pages. Agents need something else: a w
 </picture>
 
 1. **Readable set first.** Grants, private spaces, knowledge base rules and an agent's scope decide which pages exist for this caller. Nothing outside that set is scored or counted.
-2. **Workspace rules.** A workspace can hide stale pages from AI or serve their approved text instead. Retired pages drop out of search. Pages in a managed space are only sent to models on the workspace's allowlist.
+2. **Workspace rules.** A workspace can hide stale pages from AI or serve their approved text instead. Retired pages drop out of Ask and agent search (the web search box still finds them, since a person is reading). Pages in a managed space reach Ask and company service identities only through models on the workspace's allowlist.
 3. **Match.** `search_notes` ranks by keywords over title and text. `query_knowledge` filters by declared page properties and walks declared relationships up to four hops. The web search box uses Postgres full-text search.
 4. **Read.** Ask reads each hit's approved text when it has one, and a draft never stands in for it. MCP's `read_note` returns the live text with its approval status and freshness, and `read_approved_note` returns the approved text.
 5. **Answer.** Ask cites its sources with their revisions. Any edit it suggests stays a suggestion until a person applies it, and it applies only while the page is still at that revision.
 
-**Known gaps.** Matching is keyword based today. The server's word vectors are hashed word counts, not a language model's embeddings, so a search for "PTO" won't find a page that only says "vacation". There's no embedding model, vector index or chunking yet, and Ask sends whole pages (up to 12,000 characters each) as context. The embedder is pluggable (`index/embedder.ts`), so real embeddings can be added without changing the permission or approval steps.
+**Known gaps.** Matching is keyword based today. The server's word vectors are hashed word counts, not a language model's embeddings, so a search for "PTO" won't find a page that only says "vacation". There's no embedding model, vector index or chunking yet, and Ask sends each retrieved page's first 12,000 characters as context. The embedder is pluggable (`index/embedder.ts`), so real embeddings can be added without changing the permission or approval steps.
 
 ## Agents over MCP
 
-Point an MCP client at `https://<your-server>/api/mcp`. The server exposes 68 tools, and every one runs behind the same permission resolver as the UI.
+Point an MCP client at `https://<your-server>/api/mcp`. The server exposes 68 tools, and every one checks the same grants as the UI. Company service identities get their own scoped grants on top.
 
 | Family | Tools (examples) | What matters |
 | --- | --- | --- |
-| Find | `search_notes`, `query_knowledge`, `list_notes`, `list_relationships`, `list_knowledge_base` | Results come only from the caller's readable set and carry freshness. |
+| Find | `search_notes`, `query_knowledge`, `list_notes`, `list_relationships`, `list_knowledge_base` | Results come only from the caller's readable set. Search and query hits carry freshness when verification is on. |
 | Read | `read_note`, `read_approved_note`, `list_blocks` | Reads return a revision hash and the page's approval status. |
-| Edit | `edit_note`, `edit_block`, `anchor_block`, `append_note`, `update_note`, `create_note`, `move_note` | Exact-anchor and block edits. Pass `expectedRevision` and a stale write fails. `append_note` takes an idempotency key so a retry can't append twice. |
-| Review | `submit_for_review`, `list_comments`, `add_comment` | Agents can ask for review and comment. They never verify a page. |
-| Structure | `set_page_property`, `add_relationship`, `file_page`, `create_database` | Changes are minimal frontmatter edits, so they land in the Markdown like typing. |
+| Edit | `edit_note`, `edit_block`, `anchor_block`, `append_note`, `update_note`, `create_note`, `move_note` | Exact-anchor and block edits. Pass `expectedRevision` and a stale write fails. `append_note` takes an idempotency key that stops a quick retry from appending twice (best effort: the server holds keys in memory, so a restart forgets them). |
+| Review | `submit_for_review`, `list_comments`, `add_comment` | Agents can submit knowledge base drafts for review and comment on pages. They never verify a page. |
+| Structure | `set_page_property`, `add_relationship`, `file_page`, `create_database` | Property and relationship changes are minimal frontmatter edits, so they land in the Markdown like typing. |
 
-A verified page refuses agent writes unless the call passes `editVerified: true`, and a real change sends the page back to review.
+A verified page (outside knowledge bases and My notes, which have their own review flow) refuses agent writes unless the call passes `editVerified: true`, and a real change sends the page back to review.
 
 **Who an agent acts as.** A personal tool signs in as its person and can do what that person can. A company agent gets its own scoped identity (agent tokens or a service identity) with its own grants, and admins can turn off personal tools without touching company agents. Every tool call is written to an audit log, and anything sent to a model from a managed space is recorded too.
 
@@ -68,7 +68,7 @@ A local agent on your Mac doesn't need MCP at all. Give it the folder, and the f
 
 ### Ask with Peekaboo
 
-Peekaboo is the face of Ask, the built-in assistant. Company Ask follows the five steps above with the workspace's Anthropic key. On a connected Mac, when the workspace allows personal AI, a signed-in Claude Code or Codex can answer questions about the open page instead. Customizing Peekaboo (name, color, tone) never changes what it can read. Hosting Noam doesn't host the model: company Ask sends the selected context to Anthropic.
+Peekaboo is the face of Ask, the built-in assistant. Company Ask follows the five steps above with the server's or the workspace's Anthropic key. On a connected Mac, when the workspace allows personal AI, a signed-in Claude Code or Codex can answer questions about the open page instead. Customizing Peekaboo (name, color, tone) never changes what it can read. Hosting Noam doesn't host the model: company Ask sends the selected context to Anthropic.
 
 ## How a page stays trustworthy
 
@@ -79,7 +79,7 @@ Peekaboo is the face of Ask, the built-in assistant. Company Ask follows the fiv
 
 - **Rules per workspace, folder, type or page.** Choose recurring checks every N days or approval for every edit, and who reviews. Admins set this in **Settings → Verification**, with no config files.
 - **A sweep that catches drift.** It flags pages that are overdue, untouched for too long, or edited well past their last approval, and sends them to the reviewer's Inbox.
-- **No self sign-off.** Someone who edits a verified page can't approve their own change.
+- **No self sign-off.** Someone who edits a verified page can't approve their own change, unless they're a workspace owner or admin.
 - **Knowledge bases.** Each space can have a knowledge base where readers see only the published (approved) version and the draft stays with its writers and reviewers.
 
 ## Working as a team

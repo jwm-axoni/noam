@@ -79,7 +79,7 @@ def architecture(mode):
     p = PAL[mode]
     s = Svg(1120, 660, "Where knowledge lives in Noam",
             "People, the company Ask and outside agents over MCP all reach one self-hosted Noam server. "
-            "The server runs live sync, the HTTP API and the MCP endpoint, and checks every read and write with one permission resolver. "
+            "The server runs live sync, the HTTP API and the MCP endpoint, and checks every read and write with the same access rules. "
             "Postgres holds page content as Yjs updates, a derived search index and link graph, append-only approved text, and review state. "
             "On a Mac, plain Markdown files stay the durable copy with a local SQLite index.", p)
     s.label(42, 52, "1 · Where knowledge lives")
@@ -103,7 +103,7 @@ def architecture(mode):
     s.text(390, 248, "Noam server", 27, p["ink"], 400, "Georgia,serif")
     s.bullets(392, 288, ["Live sync: Yjs over WebSocket",
                          "HTTP API, and MCP at /api/mcp",
-                         "One permission resolver behind UI, sync, Ask and MCP",
+                         "The same access rules behind UI, sync, Ask and MCP",
                          "Verification sweep that flags due and stale pages",
                          "Allowlist of AI models trusted with managed spaces"], 286, 15, 10)
     s.arrow(704, 362, 746, 362)
@@ -130,7 +130,7 @@ def retrieval(mode):
     s.heading(42, 104, "Permissions first. Approved text first.")
     s.text(43, 138, "Ask runs all five steps. MCP search_notes and query_knowledge share steps 1 to 3.", 17, p["body"])
     steps = [("Narrow to what you can read", "Grants, private spaces and agent scope. Nothing else is scored."),
-             ("Apply workspace rules", "Hide stale pages if the workspace says so. Drop retired ones. Managed spaces need an approved model."),
+             ("Apply workspace rules", "Hide stale pages if the workspace says so. Drop retired ones. Managed spaces: Ask needs an approved model."),
              ("Match", "Keyword ranking (search_notes), or property filters and relationship walks up to 4 hops (query_knowledge)."),
              ("Read approved text", "Ask never lets a draft stand in for its approved version. MCP reads report approval and freshness."),
              ("Answer with sources", "Each citation carries its revision. A suggested edit applies only while the revision still matches.")]
@@ -157,7 +157,7 @@ def lifecycle(mode):
     s = Svg(1120, 430, "How a page stays trustworthy",
             "A draft is submitted, waits in review, and is verified when a reviewer approves it, which stores the approved text. "
             "As time passes the sweep flags it due, overdue or stale in the reviewer's Inbox. Still accurate or a new approval verifies it again. "
-            "Editing a verified page sends it back to review, and the editor cannot sign off their own change. A retired page leaves search and Ask.", p)
+            "Editing a verified page sends it back to review, and only someone else, or a workspace owner or admin, signs it off. A retired page leaves Ask and agent search.", p)
     s.label(42, 52, "3 · How a page stays trustworthy")
     s.heading(42, 104, "Every page has a state, and agents can see it.")
     s.text(43, 138, "Reviewers verify. The sweep flags pages that drift. A changed verified page goes back to review.", 17, p["body"])
@@ -179,9 +179,9 @@ def lifecycle(mode):
             s.text(x + edge_w / 2, 200, edges[i], 13, p["label"], 600, anchor="middle")
             s.arrow(x + 8, 214, x + edge_w - 8, 214)
             x += edge_w
-    notes = [("Edited after verified", "goes back to In review. The editor can't sign off their own change."),
-             ("Still accurate or a new approval", "makes it Verified again and resets the clock."),
-             ("Retired", "drops out of search and Ask. The page is still readable.")]
+    notes = [("Edited after verified", "goes back to In review. Someone else signs it off, or an owner or admin."),
+             ("Still accurate or a new approval", "makes it Verified again and resets the clock. Approval rules need a new approval."),
+             ("Retired", "drops out of Ask and agent search. People can still find and read it.")]
     x = 42
     for t, d in notes:
         s.rect(x, 278, 334, 110, p["panel"], p["line"])
