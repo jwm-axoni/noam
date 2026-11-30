@@ -2329,10 +2329,14 @@
   width: 17px;
   height: 17px;
 }
-.web-home-item.tone-approved .web-home-item-icon,
 .web-home-item.tone-doc .web-home-item-icon {
   background: var(--bg-hover);
   color: var(--text-secondary);
+}
+.web-home-item.tone-approved .web-home-item-icon {
+  background: var(--verified-soft);
+  color: var(--verified-ink);
+  --verified-cut: var(--verified-soft);
 }
 :root[data-theme="dark"] .web-home-item-icon {
   background: var(--bg-active);

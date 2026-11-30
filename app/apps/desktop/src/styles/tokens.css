@@ -358,7 +358,7 @@
   --success: #3cb883;
   --success-soft: rgba(48, 164, 108, 0.18);
   --verified-ink: #7fa9f2;
-  --verified-soft: rgba(127, 169, 242, 0.16);
+  --verified-soft: color-mix(in srgb, var(--verified-ink) 16%, var(--bg-surface));
   --warning: #f0b429;
   --warning-soft: rgba(240, 180, 41, 0.16);
 
@@ -438,7 +438,7 @@
     --success: #3cb883;
     --success-soft: rgba(48, 164, 108, 0.18);
     --verified-ink: #7fa9f2;
-    --verified-soft: rgba(127, 169, 242, 0.16);
+    --verified-soft: color-mix(in srgb, var(--verified-ink) 16%, var(--bg-surface));
     --warning: #f0b429;
     --warning-soft: rgba(240, 180, 41, 0.16);
 
