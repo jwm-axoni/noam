@@ -2,6 +2,10 @@
 
 Project context, architecture and conventions live in [CLAUDE.md](CLAUDE.md). Read it first.
 
+## Verifying a change
+
+To prove a change in the running app (a verifier pass, a bug repro, a screen against a picked mockup), use the `verify-noam` skill in `.claude/skills/verify-noam/`: it launches the server and web app on the demo workspace, drives them in a browser or over MCP, and keeps the evidence.
+
 ## Review guidelines
 
 Review against the PR's own claims and scope, not an ideal version of the code.
