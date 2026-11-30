@@ -1,3 +1,4 @@
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { OrgHome, WhatsNewFilter, WhatsNewItem } from "../lib/homeTypes";
@@ -123,7 +124,12 @@ export function FeaturedCardView({
             </span>
           )}
           <span className="web-home-card-team">{card.team ?? card.owner?.name ?? ""}</span>
-          {card.verified && <span className="web-home-verified">Verified</span>}
+          {card.verified && (
+            <span className="web-home-verified">
+              {SHIELD_FILLED}
+              Verified
+            </span>
+          )}
         </span>
       </span>
     </a>
@@ -278,7 +284,12 @@ function RecentChanges({
                   </div>
                   {row.excerpt && <p className="web-home-item-excerpt">{row.excerpt}</p>}
                   <div className="web-home-item-meta">
-                    {row.badge && <span className={`web-home-badge is-${row.badge.tone}`}>{row.badge.label}</span>}
+                    {row.badge && (
+                      <span className={`web-home-badge is-${row.badge.tone}`}>
+                        {row.badge.tone === "approved" && SHIELD_FILLED}
+                        {row.badge.label}
+                      </span>
+                    )}
                     <span>{row.meta}</span>
                   </div>
                 </div>

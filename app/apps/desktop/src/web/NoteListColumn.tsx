@@ -1,3 +1,4 @@
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ApiClient } from "../lib/api";
 import type { FilterRule, NoteListItem } from "../lib/sidebarTypes";
@@ -408,7 +409,7 @@ export function NoteListColumn({
             <span className="web-list-name">{itemTitle(item.relPath)}</span>
             {item.approval === "approved" && (
               <span className="web-list-shield" aria-label="Approved">
-                {ICON.shield}
+                {SHIELD_FILLED}
               </span>
             )}
           </span>

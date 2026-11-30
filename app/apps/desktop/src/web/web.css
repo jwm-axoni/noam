@@ -2381,8 +2381,8 @@
   font-weight: 500;
 }
 .web-home-badge.is-approved {
-  background: #e7f3ec;
-  color: #2f7d4f;
+  background: var(--verified-soft);
+  color: var(--verified-ink);
 }
 .web-home-badge.is-draft {
   background: var(--bg-hover);
@@ -2633,10 +2633,20 @@ a.web-home-tile:focus-visible,
   padding: 0 7px;
   flex: none;
   border-radius: 5px;
-  background: #e7f3ec;
-  color: #2f7d4f;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
   font-size: 12px;
   font-weight: 500;
+}
+.web-home-verified {
+  gap: 4px;
+  background: var(--verified-soft);
+  color: var(--verified-ink);
+}
+.web-home-verified svg {
+  width: 13px;
+  height: 13px;
+  --verified-cut: var(--verified-soft);
 }
 .web-home-card-foot .web-home-verified {
   margin-left: auto;
@@ -2644,11 +2654,6 @@ a.web-home-tile:focus-visible,
 .web-home-unverified {
   background: var(--bg-hover);
   color: var(--text-secondary);
-}
-:root[data-theme="dark"] .web-home-verified,
-:root[data-theme="dark"] .web-home-badge.is-approved {
-  background: #1f3a2a;
-  color: #8fd3a8;
 }
 .web-home-news .web-home-item:first-child {
   border-top: 1px solid var(--web-hairline);
@@ -3057,8 +3062,8 @@ a.web-home-tile:focus-visible,
   font-weight: 500;
 }
 .web-home-ask-card-badge.is-approved {
-  background: #e7f3ec;
-  color: #2f7d4f;
+  background: var(--verified-soft);
+  color: var(--verified-ink);
 }
 .web-home-ask-card-badge.is-approved-text {
   background: #fdf1dc;
@@ -3074,10 +3079,6 @@ a.web-home-tile:focus-visible,
   font-size: 12px;
 }
 :root[data-theme="dark"] .web-home-ask-card-n,
-:root[data-theme="dark"] .web-home-ask-card-badge.is-approved {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--text-primary);
-}
 @media (max-width: 860px) {
   .web-home-ask-answer {
     grid-template-columns: minmax(0, 1fr);
@@ -4849,7 +4850,7 @@ a.web-home-tile:focus-visible,
 .web-list-shield {
   display: inline-flex;
   margin-left: auto;
-  color: var(--accent);
+  color: var(--verified-ink);
 }
 .web-list-shield svg {
   width: 15px;
@@ -4891,11 +4892,10 @@ a.web-home-tile:focus-visible,
   background: currentColor;
 }
 .web-list-pill.is-review { background: #efeafb; color: #5b46a8; }
-.web-list-pill.is-approved { background: #e6f4ef; color: #2f7d62; }
+.web-list-pill.is-approved { background: var(--verified-soft); color: var(--verified-ink); }
 .web-list-pill.is-stale { background: #fdf1dc; color: #9a6a17; }
 .web-list-pill.is-draft { background: #eef0f2; color: #56606b; }
 :root[data-theme="dark"] .web-list-pill.is-review { background: rgba(140, 120, 230, 0.18); color: #b9aaf2; }
-:root[data-theme="dark"] .web-list-pill.is-approved { background: rgba(80, 180, 140, 0.16); color: #7fd0b0; }
 :root[data-theme="dark"] .web-list-pill.is-stale { background: rgba(220, 170, 70, 0.16); color: #e2bf6e; }
 :root[data-theme="dark"] .web-list-pill.is-draft { background: rgba(160, 170, 180, 0.14); color: #b4bcc5; }
 .web-list-meta {
@@ -5728,7 +5728,7 @@ a.web-home-tile:focus-visible,
   vertical-align: 1px;
 }
 .web-factory-src-line.is-approved::before {
-  background: #2f7d62;
+  background: var(--verified-ink);
 }
 .web-factory-src-line.is-drift {
   color: #9a6a17;
@@ -7013,9 +7013,9 @@ button.web-rel-open {
   flex: none;
 }
 .web-verify-badge.is-verified {
-  border-color: color-mix(in srgb, var(--success) 35%, transparent);
-  background: var(--success-soft);
-  color: color-mix(in srgb, var(--success) 70%, var(--text-primary));
+  border-color: color-mix(in srgb, var(--verified-ink) 35%, transparent);
+  background: var(--verified-soft);
+  color: var(--verified-ink);
 }
 .web-verify-badge.is-in_review,
 .web-verify-badge.is-unapproved {
@@ -7055,8 +7055,6 @@ button.web-rel-open {
    Byline: author + a blue "Verified" (no box) with a tooltip; other states a soft
    chip. Top bar: Edit asks once (a popover, a bottom sheet below 700 px), Done. */
 :root[data-shell="web"] {
-  --verified-ink: #1f63d6;
-  --verified-soft: color-mix(in srgb, var(--verified-ink) 11%, var(--bg-surface));
   --changed-bg: #fdf1dc;
   --changed-ink: #8a5a12;
   --verify-tip-bg: #23262b;
@@ -7064,7 +7062,6 @@ button.web-rel-open {
   --verify-tip-muted: #c2c4c8;
 }
 :root[data-shell="web"][data-theme="dark"] {
-  --verified-ink: #7fa9f2;
   --changed-bg: rgba(220, 160, 60, 0.18);
   --changed-ink: #ecc57e;
   --verify-tip-bg: #f1f0ed;
@@ -9698,10 +9695,9 @@ button.web-view-th:hover {
   width: 13px;
   height: 13px;
 }
-.web-view-verified.is-verified { color: #2f5f8a; }
+.web-view-verified.is-verified { color: var(--verified-ink); }
 .web-view-verified.is-overdue,
 .web-view-verified.is-stale { color: #8a5a00; }
-:root[data-theme="dark"] .web-view-verified.is-verified { color: #9cc0ec; }
 :root[data-theme="dark"] .web-view-verified.is-overdue,
 :root[data-theme="dark"] .web-view-verified.is-stale { color: #e2bf6e; }
 .web-view-dot {
@@ -11186,8 +11182,8 @@ button.web-view-th:hover {
   font-weight: 500;
 }
 .web-team-badge.is-verified {
-  background: #e4f3e8;
-  color: #23683a;
+  background: var(--verified-soft);
+  color: var(--verified-ink);
 }
 .web-team-badge.is-review {
   background: #ece8f8;
@@ -11196,10 +11192,6 @@ button.web-view-th:hover {
 .web-team-badge.is-draft {
   background: #eef1f5;
   color: #4a5a70;
-}
-:root[data-theme="dark"] .web-team-badge.is-verified {
-  background: rgba(80, 180, 110, 0.18);
-  color: #9ad8ac;
 }
 :root[data-theme="dark"] .web-team-badge.is-review {
   background: rgba(150, 125, 230, 0.2);
@@ -11210,10 +11202,6 @@ button.web-view-th:hover {
   color: #b9c6d8;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) .web-team-badge.is-verified {
-    background: rgba(80, 180, 110, 0.18);
-    color: #9ad8ac;
-  }
   :root:not([data-theme="light"]) .web-team-badge.is-review {
     background: rgba(150, 125, 230, 0.2);
     color: #c4b5f5;
@@ -12662,7 +12650,8 @@ div.web-helper-loadnote > .web-btn {
   height: 16px;
 }
 .web-kb-state.is-verified {
-  color: color-mix(in srgb, var(--success) 72%, var(--text-primary));
+  color: var(--verified-ink);
+  font-weight: 500;
 }
 .web-kb-state.is-draft {
   color: color-mix(in srgb, var(--warning, #b07d00) 70%, var(--text-primary));
@@ -12739,12 +12728,12 @@ div.web-helper-loadnote > .web-btn {
   color: var(--bg-surface);
 }
 .web-kb-step.is-done {
-  color: color-mix(in srgb, var(--success) 72%, var(--text-primary));
+  color: var(--verified-ink);
   font-weight: 500;
 }
 .web-kb-step.is-done .web-kb-step-n {
-  background: var(--success-soft);
-  color: color-mix(in srgb, var(--success) 72%, var(--text-primary));
+  background: var(--verified-soft);
+  color: var(--verified-ink);
 }
 .web-kb-step-arrow {
   color: var(--text-faint);
@@ -13969,14 +13958,10 @@ div.web-helper-loadnote > .web-btn {
 .web-kbhome-page .web-list-shield {
   flex: none;
 }
-/* Verified is green wherever it shows: the row's shield, like its Approved pill and the page's badge. */
+/* Verified is blue wherever it shows: the same filled shield as the page's byline. */
 .web-list-col .web-list-shield,
 .web-kbhome-page .web-list-shield {
-  color: #2f7d62;
-}
-:root[data-theme="dark"] .web-list-col .web-list-shield,
-:root[data-theme="dark"] .web-kbhome-page .web-list-shield {
-  color: #6cc4a3;
+  color: var(--verified-ink);
 }
 .web-kbhome-page-when {
   flex: none;
@@ -16809,4 +16794,41 @@ form.web-kbhome-card.is-add {
     justify-content: flex-end;
     gap: 6px 12px;
   }
+}
+
+/* The verified shield's check is cut out of the shield in the colour behind it. */
+.verified-shield-cut {
+  stroke: var(--verified-cut, var(--bg-surface, #fff));
+}
+/* Pills and chips that say Verified or Approved carry the same shield, its check cut in the pill's fill. */
+.web-home-badge.is-approved,
+.web-home-ask-card-badge.is-approved,
+.web-team-badge.is-verified,
+.web-list-pill.is-approved {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.web-home-badge.is-approved .verified-shield,
+.web-home-ask-card-badge.is-approved .verified-shield,
+.web-team-badge.is-verified .verified-shield,
+.web-list-pill.is-approved .verified-shield {
+  width: 12px;
+  height: 12px;
+  flex: none;
+  --verified-cut: var(--verified-soft);
+}
+.web-ask-chip-verified {
+  display: inline-flex;
+  color: var(--verified-ink);
+}
+.web-ask-chip-verified .verified-shield {
+  width: 13px;
+  height: 13px;
+}
+.web-list-pill.is-approved::before {
+  content: none;
+}
+.web-ask-chip .web-ask-chip-verified svg {
+  color: var(--verified-ink);
 }
