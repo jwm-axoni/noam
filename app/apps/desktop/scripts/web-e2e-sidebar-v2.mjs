@@ -5,7 +5,8 @@
 //   pnpm --filter desktop build:web && node scripts/web-e2e-sidebar-v2.mjs
 //
 // 1. Seeds a scratch database (WIPES it) with the demo seed, whose showcase has
-//    a company knowledge base (HR 10, Finance 8, IT & Security 6 pages). Skip
+//    a company knowledge base (HR 10, Finance 8, Onboarding 7, IT & Security 6,
+//    Teams 4 pages). Skip
 //    the seed with WEB_E2E_SKIP_SEED=1.
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
 // 3. Drives headless Chromium as the demo owner:
@@ -182,7 +183,7 @@ try {
       [vault.id],
     )
   ).rows.map((r) => r.rel_path);
-  check("the seed has a company knowledge base of 24 pages", kbPages.length === 24, String(kbPages.length));
+  check("the seed has a company knowledge base of 35 pages", kbPages.length === 35, String(kbPages.length));
 
   browser = await chromium.launch();
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "light" });
@@ -216,15 +217,15 @@ try {
   check("Knowledge base opens the front page", (await text(home(page).locator("h1"))) === `${org.name} knowledge base`);
   check("…with the row as the only open one", (await page.locator(".web-sections .web-side-nav-row.is-active").count()) === 1 && (await sideRow(page, "Knowledge base").getAttribute("aria-current")) === "page");
   check("…and no list column beside it", (await col(page).count()) === 0);
-  check("the subtitle counts pages and sections", (await text(home(page).locator(".web-kbhome-sub"))) === "The company wiki. Every page here is verified by its owner. 24 pages, 3 sections.");
+  check("the subtitle counts pages and sections", (await text(home(page).locator(".web-kbhome-sub"))) === "The company wiki. Every page here is verified by its owner. 35 pages, 5 sections.");
   const cards = home(page).locator(".web-kbhome-card:not(.is-add)");
-  const cardHeads = await Promise.all([0, 1, 2].map(async (i) => `${await text(cards.nth(i).locator("h2"))} · ${await text(cards.nth(i).locator(".web-kbhome-card-count"))}`));
-  check("one card per section, biggest first", (await cards.count()) === 3 && JSON.stringify(cardHeads) === JSON.stringify(["HR · 10 pages", "Finance · 8 pages", "IT & Security · 6 pages"]), cardHeads.join(" | "));
+  const cardHeads = await Promise.all([0, 1, 2, 3, 4].map(async (i) => `${await text(cards.nth(i).locator("h2"))} · ${await text(cards.nth(i).locator(".web-kbhome-card-count"))}`));
+  check("one card per section, biggest first", (await cards.count()) === 5 && JSON.stringify(cardHeads) === JSON.stringify(["HR · 10 pages", "Finance · 8 pages", "Onboarding · 7 pages", "IT & Security · 6 pages", "Teams · 4 pages"]), cardHeads.join(" | "));
   const hrPages = await cards.nth(0).locator(".web-kbhome-page-name").allInnerTexts();
   check("a card lists its four most recently verified pages", JSON.stringify(hrPages) === JSON.stringify(["Working from home", "Taking parental leave", "Core working hours", "Code of conduct"]), hrPages.join(" | "));
   check("…each marked Verified", (await cards.nth(0).locator(".web-kbhome-page [aria-label='Verified']").count()) === 4);
   const seeAll = await home(page).locator(".web-kbhome-seeall").allInnerTexts();
-  check("…and ends in See all N", JSON.stringify(seeAll.map((s) => s.trim())) === JSON.stringify(["See all 10", "See all 8", "See all 6"]), seeAll.join(" | "));
+  check("…and ends in See all N", JSON.stringify(seeAll.map((s) => s.trim())) === JSON.stringify(["See all 10", "See all 8", "See all 7", "See all 6", "See all 4"]), seeAll.join(" | "));
   const recent = await home(page).locator(".web-kbhome-recent .web-kbhome-page").allInnerTexts();
   check("Recently verified leads with the newest three", recent.length === 3 && /^Working from home\s+\dh ago$/.test(recent[0].replace(/\s+/g, " ").trim()), recent.join(" | "));
   check("the top bar names the page and offers + New page", (await text(page.locator(".web-topbar"))).includes("Knowledge base") && (await page.locator(".web-topbar").getByRole("button", { name: "New page" }).count()) === 1);
@@ -260,7 +261,7 @@ try {
   check("…with its whole name in the header", await col(page).locator("h2").evaluate((el) => el.scrollWidth <= el.clientWidth));
   check("…and calm rows: name, preview and time", (await col(page).locator(".web-list-tag, .web-list-pill").count()) === 0 && (await col(page).locator(".web-list-when").count()) > 3);
   const groups = (await col(page).locator(".web-list-group-name").allInnerTexts()).map((g) => g.trim().toLowerCase());
-  check("…with one group per section, in the cards' order", JSON.stringify(groups) === JSON.stringify(["hr", "finance", "it & security"]), groups.join(" | "));
+  check("…with one group per section, in the cards' order", JSON.stringify(groups) === JSON.stringify(["hr", "finance", "onboarding", "it & security", "teams"]), groups.join(" | "));
   check("…with the section's newest page open", (await text(page.locator(".web-note-title"))) === "Filing an expense claim");
   await page.waitForTimeout(500);
   const finTop = await col(page).locator("[data-group='s:finance'] .web-list-group-head").evaluate((el) => {
@@ -449,7 +450,7 @@ try {
   await setup.click();
   await home(page).locator(".web-kbhome-card").first().waitFor({ timeout: 20000 });
   const back = await one(`SELECT f.path FROM knowledge_bases kb JOIN folders f ON f.id = kb.folder_id WHERE kb.org_id = $1 AND kb.group_id IS NULL`, [org.id]);
-  check("Set up makes the knowledge base, and its pages show", back?.path === "Knowledge base" && (await home(page).locator(".web-kbhome-card:not(.is-add)").count()) === 3, back?.path);
+  check("Set up makes the knowledge base, and its pages show", back?.path === "Knowledge base" && (await home(page).locator(".web-kbhome-card:not(.is-add)").count()) === 5, back?.path);
 
   // + New page lands in the knowledge base.
   await page.locator(".web-topbar").getByRole("button", { name: "New page" }).click();
@@ -474,10 +475,10 @@ try {
   await home(phone).locator(".web-kbhome-card").first().waitFor({ timeout: 20000 });
   await phone.waitForTimeout(400);
   const stacked = await home(phone).locator(".web-kbhome-card:not(.is-add)").evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().left)));
-  check("at 390 px the cards stack", stacked.length === 3 && new Set(stacked).size === 1, stacked.join(","));
+  check("at 390 px the cards stack", stacked.length === 5 && new Set(stacked).size === 1, stacked.join(","));
   check("…and nothing scrolls sideways", await noOverflow(phone));
   await phone.screenshot({ path: join(SHOTS, "kb-home-390.png") });
-  await home(phone).locator(".web-kbhome-seeall").nth(2).click();
+  await home(phone).locator(".web-kbhome-seeall").nth(3).click();
   await col(phone).locator(".web-list-item").first().waitFor({ timeout: 15000 });
   await phone.waitForTimeout(600);
   check("See all puts the list in front", await col(phone).locator("[data-group='s:it & security'] .web-list-group-head").isVisible());
