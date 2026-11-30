@@ -7,6 +7,7 @@
 // server (`GET /api/notes/:docId/kb`, `POST …/kb/review`, the approvals POST)
 // decides who may see and do what. A reader is only ever sent the published text.
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -251,12 +252,6 @@ const CLOCK = (
     <path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
   </svg>
 );
-const CHECK_CIRCLE = (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
-    <path d="m8.5 12.2 2.4 2.4 4.6-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 
 export function KbPersonDot({ person, size = 26 }: { person: KbPerson | null; size?: number }) {
   const name = personName(person);
@@ -276,7 +271,7 @@ export function KbByline({ kb, side, onChanges }: { kb: NoteKnowledgeBase; side:
       {b.kind === "verified" ? (
         <>
           <span className="web-kb-state is-verified">
-            {CHECK_CIRCLE}
+            {SHIELD_FILLED}
             Verified
           </span>
           {b.date && <span className="web-kb-detail">· {b.date}</span>}

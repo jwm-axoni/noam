@@ -5,6 +5,7 @@
 // the factory owner), and a footer to approve (publish) or reject. Every
 // decision is in the pure `factoryReviewModel.ts`.
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Compartment } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
@@ -435,7 +436,10 @@ function RequestView({
             <div>
               <dt>Status</dt>
               <dd>
-                <span className={`web-list-pill is-${pill.tone}`}>{pill.text}</span>
+                <span className={`web-list-pill is-${pill.tone}`}>
+                  {pill.tone === "approved" && SHIELD_FILLED}
+                  {pill.text}
+                </span>
               </dd>
             </div>
             <div>

@@ -101,6 +101,9 @@
   --danger-soft: #fdebec;
   --success: #30a46c;
   --success-soft: #e9f6ef;
+  /* Verified is blue everywhere, never green (the verified lock's pick A shield). */
+  --verified-ink: #1f63d6;
+  --verified-soft: color-mix(in srgb, var(--verified-ink) 11%, var(--bg-surface));
   --warning: #d98a00;
   --warning-soft: #fff4e0;
 
@@ -354,6 +357,8 @@
   --danger-soft: rgba(229, 72, 77, 0.18);
   --success: #3cb883;
   --success-soft: rgba(48, 164, 108, 0.18);
+  --verified-ink: #7fa9f2;
+  --verified-soft: color-mix(in srgb, var(--verified-ink) 16%, var(--bg-surface));
   --warning: #f0b429;
   --warning-soft: rgba(240, 180, 41, 0.16);
 
@@ -432,6 +437,8 @@
     --danger-soft: rgba(229, 72, 77, 0.18);
     --success: #3cb883;
     --success-soft: rgba(48, 164, 108, 0.18);
+    --verified-ink: #7fa9f2;
+    --verified-soft: color-mix(in srgb, var(--verified-ink) 16%, var(--bg-surface));
     --warning: #f0b429;
     --warning-soft: rgba(240, 180, 41, 0.16);
 

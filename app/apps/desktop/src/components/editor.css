@@ -1339,7 +1339,7 @@
   white-space: nowrap;
 }
 .cm-related-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.cm-related-status-approved { background: var(--success-soft); color: var(--success); }
+.cm-related-status-approved { background: var(--verified-soft); color: var(--verified-ink); }
 .cm-related-status-draft,
 .cm-related-status-none { background: var(--bg-subtle); color: var(--text-secondary); border: 1px solid var(--border); }
 .cm-related-empty { margin: 0; color: var(--text-tertiary); font-size: var(--type-ui-size); }
