@@ -45,7 +45,7 @@ async function gate(
   const manage = await canManageKnowledgeBase(ctx.auth.userId, kb);
   if (!manage) {
     throw new McpToolError(
-      "Only a workspace owner or admin, or the team's leads, can see or change this knowledge base's settings",
+      "Only a workspace owner or admin, or this space's admins, can see or change this knowledge base's settings",
       { code: "forbidden" },
     );
   }

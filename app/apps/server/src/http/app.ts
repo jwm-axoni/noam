@@ -33,6 +33,7 @@ import { createNoteIconRoutes } from "./routes/note-icon.js";
 import { createCommentRoutes } from "./routes/comments.js";
 import { createGovernanceRoutes } from "./routes/governance.js";
 import { createKnowledgeBaseSettingsRoutes } from "./routes/knowledge-base-settings.js";
+import { createSpaceAdminRoutes } from "./routes/space-admins.js";
 import { createHomeRoutes } from "./routes/home.js";
 import { createSidebarListRoutes } from "./routes/sidebar-lists.js";
 import { createTeamSpaceRoutes } from "./routes/team-spaces.js";
@@ -374,6 +375,8 @@ export function createApp(deps: AppDeps): Hono {
     "/api",
     createKnowledgeBaseSettingsRoutes({ disconnectDoc: deps.disconnectDoc, onAclChanged: deps.onAclChanged }),
   );
+  // Space settings › Admins: who runs a team's space (migration 060).
+  app.route("/api", createSpaceAdminRoutes());
   // The Home portal page: org banner/links/announcement + the What's new feed (migration 039).
   app.route("/api", createHomeRoutes({ docWriter: deps.docWriter }));
   // Sidebar lists for the web client: types, notes-list, teams (over the readable set).

@@ -55,6 +55,7 @@ import {
   unfeaturePageTool,
 } from "../portal/mcp.js";
 import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
+import { addSpaceAdminTool, listSpaceAdminsTool, removeSpaceAdminTool } from "../spaces/mcp.js";
 import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
 import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
 import { filePageTool, listInboxTool } from "../inbox/mcp.js";
@@ -1387,6 +1388,46 @@ const BASE_TOOLS: McpTool[] = [
       };
       return setTeamPlacementTool(ctx, { teamId: reqStr(a, "teamId"), partOf: nullable("partOf"), lead: nullable("lead") });
     },
+  },
+  // ── space admins (migration 060) ── the web's Space settings › Admins tab.
+  {
+    name: "list_space_admins",
+    description:
+      "Who runs a team's space: its built-in admins (the team's lead from the directory and its stewards, with why) and the admins they added, plus the workspace owners and admins who can always run it. spaceId is a teamId from list_teams. Space admins change the space's settings and knowledge base and add or remove other admins; it never changes who can read a page. Only for someone who runs the space.",
+    inputSchema: {
+      type: "object",
+      properties: { spaceId: S("Team id from list_teams") },
+      required: ["spaceId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listSpaceAdminsTool(ctx, reqStr(a, "spaceId")),
+  },
+  {
+    name: "add_space_admin",
+    description:
+      "Make a workspace member an admin of a team's space (spaceId from list_teams; person = their email or user id). For someone who runs the space, acting as themselves (a user token or sign-in; agent tokens are refused). Answers the new list.",
+    inputSchema: {
+      type: "object",
+      properties: { spaceId: S("Team id from list_teams"), person: S("The member's email or user id") },
+      required: ["spaceId", "person"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => addSpaceAdminTool(ctx, reqStr(a, "spaceId"), reqStr(a, "person")),
+  },
+  {
+    name: "remove_space_admin",
+    description:
+      "Remove an admin someone added to a team's space (spaceId from list_teams; person = their email or user id). The team's lead and stewards are admins through the directory and Settings › Groups and cannot be removed here. Same callers as add_space_admin. Answers the new list.",
+    inputSchema: {
+      type: "object",
+      properties: { spaceId: S("Team id from list_teams"), person: S("The admin's email or user id") },
+      required: ["spaceId", "person"],
+      additionalProperties: false,
+    },
+    annotations: { destructiveHint: true, idempotentHint: true },
+    handler: (ctx, a) => removeSpaceAdminTool(ctx, reqStr(a, "spaceId"), reqStr(a, "person")),
   },
   // ── knowledge base settings (migration 047) ── the web's Space settings › Knowledge base tab.
   {

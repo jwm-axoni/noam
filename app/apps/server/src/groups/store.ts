@@ -146,6 +146,8 @@ export async function clearGroupRowsForRejoin(client: Queryable, orgId: string, 
   await lockUsers(client, orgId, [userId]);
   await client.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
   await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+  // An added space admin row written while they were out does not come back with them.
+  await client.query("DELETE FROM space_admins WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
 }
 
 export interface AccessChangePlan<T> {

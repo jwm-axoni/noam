@@ -4,6 +4,7 @@ import { MAX_TYPE_CHARS, MAX_VERIFIERS, normalizeType, type Verifier } from "../
 import { PolicyValidationError } from "../governance/policy.js";
 import { KB_DEFAULT_RECHECK_DAYS } from "./base-defaults.js";
 import type { KnowledgeBase } from "./base.js";
+import { spaceRole, type TreeLoader } from "../spaces/admins.js";
 
 /**
  * A knowledge base's settings (migration 047; spec: the picked "Plain
@@ -326,27 +327,19 @@ export async function writeKbSettings(
 
 /**
  * May `userId` change this knowledge base's settings? Workspace owners and
- * admins, and the team's leads (its department's stewards) for a team's
- * knowledge base. The company knowledge base is owners' and admins' only.
+ * admins, and for a team's knowledge base the team's space admins
+ * (`spaces/admins.ts`: its lead, its stewards and the admins they added).
+ * The company knowledge base is owners' and admins' only.
  */
 export async function canManageKnowledgeBase(
   userId: string,
   kb: Pick<KnowledgeBase, "orgId" | "groupId">,
   db: Queryable = defaultPool,
+  loadTree?: TreeLoader,
 ): Promise<"admin" | "lead" | null> {
-  const { rows } = await db.query<{ role: string | null; lead: boolean }>(
-    `SELECT (SELECT role FROM member WHERE "organizationId" = $1 AND "userId" = $2 LIMIT 1) AS role,
-            EXISTS (
-              SELECT 1 FROM group_stewards gs
-                JOIN groups g ON g.id = gs.group_id AND g.deleted_at IS NULL
-                JOIN group_members gm ON gm.group_id = gs.group_id AND gm.user_id = gs.user_id
-               WHERE gs.group_id = $3 AND gs.user_id = $2 AND gs.org_id = $1) AS lead`,
-    [kb.orgId, userId, kb.groupId],
-  );
-  const r = rows[0];
-  if (!r || r.role === null) return null;
-  if (r.role === "owner" || r.role === "admin") return "admin";
-  return kb.groupId !== null && r.lead ? "lead" : null;
+  const role = await spaceRole(userId, kb.orgId, kb.groupId, db, loadTree);
+  if (role === "admin") return "admin";
+  return role === "space_admin" ? "lead" : null;
 }
 
 /** The team's leads: the department's current stewards (empty for a group or the company). */
