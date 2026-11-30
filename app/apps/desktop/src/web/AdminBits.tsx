@@ -87,6 +87,76 @@ export function Drawer({
   );
 }
 
+/** A small confirm window over a dim scrim (picked option C in `docs/design/remove-confirm/`),
+ *  portalled to `<body>`; a bottom sheet below 700 px. Focus lands on Keep, the safe choice;
+ *  Escape or a click on the scrim keeps; closing puts focus back where it was. */
+export function ConfirmWindow({
+  title,
+  body,
+  confirmLabel,
+  busy,
+  onKeep,
+  onConfirm,
+}: {
+  title: string;
+  body: ReactNode;
+  confirmLabel: string;
+  busy?: boolean;
+  onKeep: () => void;
+  onConfirm: () => void;
+}) {
+  const titleId = useId();
+  const keepBtn = useRef<HTMLButtonElement>(null);
+  const panel = useRef<HTMLDivElement>(null);
+  const keep = useRef(onKeep);
+  keep.current = onKeep;
+  useEffect(() => {
+    const prev = document.activeElement as HTMLElement | null;
+    keepBtn.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        keep.current();
+      } else if (e.key === "Tab" && panel.current) {
+        const btns = Array.from(panel.current.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+        if (btns.length === 0) return;
+        const first = btns[0];
+        const last = btns[btns.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      if (prev && prev.isConnected) prev.focus?.();
+    };
+  }, []);
+  return createPortal(
+    <div className="web-confirm-layer">
+      <div className="web-confirm-scrim" onClick={onKeep} />
+      <div className="web-confirm-window" role="alertdialog" aria-modal="true" aria-labelledby={titleId} ref={panel}>
+        <h2 id={titleId}>{title}</h2>
+        <p className="web-confirm-body">{body}</p>
+        <div className="web-confirm-actions">
+          <button type="button" className="web-btn" ref={keepBtn} onClick={onKeep}>
+            Keep
+          </button>
+          <button type="button" className="web-btn web-admin-danger" disabled={busy} onClick={onConfirm}>
+            {confirmLabel}
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
 export function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: (on: boolean) => void }) {
   return (
     <button

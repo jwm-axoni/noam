@@ -283,27 +283,57 @@ try {
     check("Escape puts the stored number back", (await drift.inputValue()) === String(before));
   }
 
-  // Removing a rule asks first; Keep keeps it.
-  await page.getByRole("button", { name: "Remove the rule for IT" }).click();
-  await page.getByRole("button", { name: "Yes, remove the rule for IT" }).waitFor({ timeout: 10000 });
+  // The boxes in each column line up and are one size, whatever their words (the owner's call,
+  // 2026-11-30): "Every" and "Never (exempt)" are as wide, and so are the reviewer pickers.
+  {
+    const boxes = await page.evaluate(() =>
+      [...document.querySelectorAll("table.web-gov-table:not(.web-gov-types) tbody tr")].map((tr) => {
+        const sel = [...tr.querySelectorAll("select")].map((el) => el.getBoundingClientRect());
+        return sel.map((r) => [Math.round(r.left), Math.round(r.width)]);
+      }),
+    );
+    const firsts = boxes.map((b) => b[0]).filter(Boolean);
+    check(
+      "every \"how often\" box starts at the same edge and has the same width",
+      firsts.length >= 3 && firsts.every((f) => f[0] === firsts[0][0] && f[1] === firsts[0][1]),
+      JSON.stringify(boxes),
+    );
+    const seconds = boxes.map((b) => b[1]).filter(Boolean);
+    check(
+      "every \"reviewed by\" box starts at the same edge and has the same width",
+      seconds.length >= 2 && seconds.every((f) => f[0] === seconds[0][0] && f[1] === seconds[0][1]),
+      JSON.stringify(boxes),
+    );
+  }
+
+  // Removing a rule asks first in a small confirm window (picked option C); Keep keeps it.
+  const dialog = page.getByRole("alertdialog", { name: "Remove the rule for IT?" });
+  const ask = page.getByRole("button", { name: "Remove the rule for IT" });
+  await ask.click();
+  await dialog.waitFor({ timeout: 10000 });
   await page.screenshot({ path: join(SHOTS, "governance-remove-confirm.png") });
   check("× asks first and removes nothing yet", (await ruleRows()).some((r) => r.path === "IT"));
   {
-    const q = await page.locator(".web-gov-confirm").innerText();
-    check("the row turns into the question", q.includes("Remove the rule for IT?") && q.includes("next rule up"), q);
+    const q = await dialog.innerText();
+    check("the window asks the question and says what happens", q.includes("Remove the rule for IT?") && q.includes("next rule up"), q);
   }
   check("…with focus on Keep", await page.evaluate(() => document.activeElement?.textContent === "Keep"));
   await page.keyboard.press("Escape");
-  check("Escape keeps the rule", (await page.locator(".web-gov-confirm").count()) === 0 && (await ruleRows()).some((r) => r.path === "IT"));
-  await page.getByRole("button", { name: "Remove the rule for IT" }).click();
-  await page.locator(".web-gov-confirm").getByRole("button", { name: "Keep" }).click();
-  check("Keep closes the question", (await page.locator(".web-gov-confirm").count()) === 0);
+  check("Escape keeps the rule", (await dialog.count()) === 0 && (await ruleRows()).some((r) => r.path === "IT"));
+  check("…and focus goes back to the ×", await page.evaluate(() => document.activeElement?.getAttribute("aria-label") === "Remove the rule for IT"));
+  await ask.click();
+  await dialog.getByRole("button", { name: "Keep" }).click();
+  check("Keep closes the window", (await dialog.count()) === 0);
   check("…and keeps the rule", (await ruleRows()).some((r) => r.path === "IT"));
-  await page.getByRole("button", { name: "Remove the rule for IT" }).click();
-  await page.getByRole("button", { name: "Yes, remove the rule for IT" }).click();
+  await ask.click();
+  await page.locator(".web-confirm-scrim").click({ position: { x: 10, y: 10 } });
+  check("a click outside keeps the rule too", (await dialog.count()) === 0 && (await ruleRows()).some((r) => r.path === "IT"));
+  await ask.click();
+  await dialog.getByRole("button", { name: "Remove rule" }).click();
   await settled(page);
   rules = await ruleRows();
   check("removing a rule deletes its row", !rules.some((r) => r.path === "IT") && rules.some((r) => r.path === "HR"), JSON.stringify(rules));
+  check("…and the window closes", (await page.getByRole("alertdialog").count()) === 0);
 
   // Dark.
   await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
@@ -329,6 +359,18 @@ try {
   await p2.waitForTimeout(200);
   await p2.screenshot({ path: join(SHOTS, "governance-phone-390.png"), fullPage: true });
   check("phone: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));
+  {
+    const x = p2.getByRole("button", { name: /^Remove the rule for / }).first();
+    if (await x.count()) {
+      await x.click();
+      const sheet = p2.locator(".web-confirm-window");
+      await sheet.waitFor({ timeout: 10000 });
+      const box = await sheet.boundingBox();
+      check("phone: the confirm is a bottom sheet", !!box && Math.abs(box.y + box.height - 844) <= 2 && box.width >= 388, JSON.stringify(box));
+      await p2.screenshot({ path: join(SHOTS, "governance-phone-remove-confirm.png") });
+      await p2.keyboard.press("Escape");
+    }
+  }
   await phone.close();
 
   check("no page or console errors", problems.length === 0, problems.join(" | "));

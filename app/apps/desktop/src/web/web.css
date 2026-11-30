@@ -4418,6 +4418,27 @@ a.web-home-tile:focus-visible,
   .web-gov-table .web-gov-days {
     flex-wrap: nowrap;
   }
+  /* Every box in a column starts at the same edge and has the same size, whatever its words
+     ("Every" and "Never (exempt)", "Note owner" and a long group name): the owner's call,
+     2026-11-30. A long choice is cut with an ellipsis instead of widening its box. */
+  .web-gov-table thead th,
+  .web-gov-table td {
+    text-align: left;
+  }
+  .web-gov-table td:last-child {
+    text-align: right;
+  }
+  .web-gov-table select {
+    width: 168px;
+    max-width: 168px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .web-gov-table .web-gov-interval > select {
+    width: 140px;
+    max-width: 140px;
+  }
 }
 
 /* ---- Sectioned sidebar + middle list (picked option A, three columns) ---- */
@@ -16217,18 +16238,63 @@ form.web-kbhome-card.is-add {
   cursor: text;
 }
 
-/* Governance: a rule's row turned into "Remove the rule for X?" (picked option B, docs/design/remove-confirm/). */
-.web-gov-confirm-row > td {
-  background: var(--bg-subtle);
-}
-.web-gov-confirm {
+/* A small confirm window over a dim scrim (picked option C, docs/design/remove-confirm/;
+   AdminBits.tsx ConfirmWindow). A bottom sheet below 700 px. */
+.web-confirm-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
+  justify-content: center;
+  padding: 16px;
 }
-.web-gov-confirm-actions {
-  display: inline-flex;
+.web-confirm-scrim {
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 20, 20, 0.35);
+}
+:root[data-theme="dark"] .web-confirm-scrim {
+  background: rgba(0, 0, 0, 0.55);
+}
+.web-confirm-window {
+  position: relative;
+  width: min(380px, 100%);
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
+}
+.web-confirm-window h2 {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.web-confirm-body {
+  margin: 0 0 18px;
+  color: var(--text-secondary);
+  font-size: 14px;
+}
+.web-confirm-actions {
+  display: flex;
+  justify-content: flex-end;
   gap: 8px;
+}
+@media (max-width: 700px) {
+  .web-confirm-layer {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .web-confirm-window {
+    width: 100%;
+    border-radius: 14px 14px 0 0;
+    padding: 20px 16px calc(16px + env(safe-area-inset-bottom));
+  }
+  .web-confirm-actions > .web-btn {
+    flex: 1;
+    min-height: 44px;
+  }
 }

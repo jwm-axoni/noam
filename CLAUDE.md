@@ -438,8 +438,9 @@ the AI mode) is ONE full `PUT …/governance` built by an immutable updater, who
 whose `sweep` counts become the status line. A days field commits on blur or Enter and refuses a bad number in
 place without saving (every days setting is a whole number from 1 to 3650, on the page and in `governance/policy.ts`;
 migration 058 moved stored 0s to 1), and a refusal clears a "Saved" status line. Removing a folder or type rule
-asks first: the row turns into "Remove the rule for <name>?" with Remove / Keep (`ConfirmRuleRow`, option B in
-`docs/design/remove-confirm/`). The right-hand preview is the CALLER's own Needs review feed (`useNeedsReview`, reloaded
+asks first in a small confirm window, "Remove the rule for <name>?" with Keep / Remove rule (`AdminBits.tsx
+ConfirmWindow`, option C in `docs/design/remove-confirm/`; a bottom sheet below 700 px), and the boxes in each
+column line up at one size whatever their words. The right-hand preview is the CALLER's own Needs review feed (`useNeedsReview`, reloaded
 after each save), not another person's. Every decision is in the pure `governanceModel.ts`. Browser proof:
 `scripts/web-e2e-governance.mjs` (review seed + a managed HR space, a group, and notes aged 200 days).
 Above the folder table sits **By note type** (type, how it stays accurate, every, verified by): rows edit the
