@@ -136,7 +136,7 @@ export function createLocalVault(deps: LocalVaultDeps): LocalNotes & { dispose()
       return {
         state: "error",
         path: null,
-        error: pending.reason?.text ?? "This vault has no folder on this Mac yet.",
+        error: pending.reason?.text ?? "This workspace has no folder on this Mac yet.",
       };
     }
     if (!activating && st.vault && deps.sync.isSyncable() && deps.sync.registryVaultId()) {

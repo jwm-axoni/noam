@@ -2,7 +2,7 @@
 
 On 2026-11-26 the owner picked **Option A: one settings page per item** for the vault admin settings.
 The Vault settings nav lists one row per item (General, Members, Groups & departments, Managed spaces,
-Service identities, Egress allowlist, Governance, Features, Billing) and each row opens its own page.
+Service identities, Egress allowlist, Verification (was Governance), Features, Billing) and each row opens its own page.
 
 This folder covers both PRs. **PR 1** built the nav plus General, Members and Groups & departments.
 **PR 2** adds Managed spaces, Service identities, Egress allowlist and Billing (so the nav now has every
@@ -54,7 +54,7 @@ server endpoint backs it yet. No page shows made-up data.
 |---|---|
 | Back to notes, Your settings, Profile and appearance | built |
 | General, Members, Groups & departments rows, with icons | built |
-| Governance, Features rows (existing pages), in the mockup's order | built |
+| Verification (was Governance), Features rows (existing pages), in the mockup's order | built |
 | Managed spaces, Service identities, Egress allowlist, Billing rows, with icons | built (PR 2) |
 | `/settings` lands on the first row | built (General; it used to be Features) |
 

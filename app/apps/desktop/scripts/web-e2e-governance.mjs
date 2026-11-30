@@ -1,4 +1,4 @@
-// Browser run for Vault settings → Governance (picked option A, one full page).
+// Browser run for Settings → Verification (route `governance`) (picked option A, one full page).
 //
 //   pnpm --filter desktop build:web && node scripts/web-e2e-governance.mjs
 //

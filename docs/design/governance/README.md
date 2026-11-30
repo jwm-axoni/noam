@@ -1,4 +1,6 @@
-# Vault settings → Governance (picked option A, "One full page")
+# Workspace settings → Verification (route `governance`, picked option A, "One full page")
+
+On screen this page is **Verification** (the nav row, breadcrumb and heading). John picked that name on 2026-11-30 to replace "Governance"; `governance` stays in code.
 
 - `picked-optA.png`: the mockup that was picked.
 - `built-desktop-1440.png`: the real web build on the demo seed (`pnpm run seed:demo:reset`).
