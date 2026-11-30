@@ -19,7 +19,8 @@ import { PageAsk } from "./PageAsk";
 import { SelectionAsk } from "./SelectionAsk";
 import { selectionAskOffered } from "./selectionAskModel";
 import { isAskShortcut, pageAskVisible } from "./pageAskModel";
-import { useNoteVerification, VerificationByline, VerificationDialog } from "./Verification";
+import { useNoteVerification, VerificationByline, VerificationDialog, VerifiedEditControl } from "./Verification";
+import { editVerifiedFor, recheckAfterDone, verifiedLockUi } from "./verificationModel";
 import { PageInfoPanel } from "./PageInfoPanel";
 import { ActivityPanel, ACTIVITY_ICON, HelpfulThumbs, usePublishedView } from "./PageActivity";
 import { UsagePage } from "./UsagePage";
@@ -832,6 +833,33 @@ function WebWorkspace({
   // reader's page (not in their tree at all) is drawn from its published text.
   const { load: kbLoad, reload: reloadKbState } = useNoteKb(api, !isPage ? wantedDocId : null);
   const kbNote = kbLoad.status === "ready" ? kbLoad.value : null;
+  // The verified lock (picked option A, docs/design/verified-lock/): a verified page opens
+  // read-only; "Edit page" unlocks it for this person until Done or another page.
+  const [unlockedDoc, setUnlockedDoc] = useState<{ docId: string; text: string | null } | null>(null);
+  const verificationView = verification.state.status === "ready" ? verification.state.view : null;
+  const lockUi = verifiedLockUi(
+    !kbNote && verifyDocId ? verificationView : null,
+    !!verifyDocId && unlockedDoc?.docId === verifyDocId,
+  );
+  const reloadVerification = verification.reload;
+  // The unlock belongs to the page it was given on: another page (or coming back) asks again.
+  useEffect(() => setUnlockedDoc(null), [verifyDocId]);
+  // The server sends a verified page back to review on its first real change (about a second
+  // after it lands): once the unlocked editor's text moves, re-read so the byline says so.
+  useEffect(() => {
+    if (!unlockedDoc || unlockedDoc.docId !== verifyDocId || !verificationView?.locked) return;
+    let timer: number | undefined;
+    const poll = window.setInterval(() => {
+      const h = editHandle.current;
+      if (!h || h.docId !== unlockedDoc.docId || unlockedDoc.text === null || h.text() === unlockedDoc.text) return;
+      window.clearInterval(poll);
+      timer = window.setTimeout(() => reloadVerification(), 2500);
+    }, 500);
+    return () => {
+      window.clearInterval(poll);
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [unlockedDoc, verifyDocId, verificationView?.locked, reloadVerification]);
   // The sidebar's KNOWLEDGE BASE is the picked space's. Someone outside that team (a reader of
   // another team's knowledge base) gets the one the open page sits in, kept while they move
   // between its pages and dropped when they open a page outside every knowledge base.
@@ -1397,7 +1425,9 @@ function WebWorkspace({
     const pick = iconPick;
     if (!pick || pick.busy) return;
     setIconPick({ ...pick, busy: true, error: null });
-    api.setNoteIcon(pick.docId, choice ? choice.icon : null, choice ? choice.color : null).then(
+    api.setNoteIcon(pick.docId, choice ? choice.icon : null, choice ? choice.color : null, {
+      editVerified: editVerifiedFor(pick.docId, unlockedDoc?.docId),
+    }).then(
       () => {
         const icon: NoteListIcon | null = choice ? { kind: "lucide", id: choice.icon, color: choice.color } : null;
         setIconEdits((m) => ({ ...m, [pick.docId]: icon }));
@@ -1411,7 +1441,12 @@ function WebWorkspace({
             : cur,
         );
       },
-      (e) => setIconPick((cur) => (cur && cur.docId === pick.docId ? { ...cur, busy: false, error: iconSaveError(e) } : cur)),
+      (e) =>
+        setIconPick((cur) =>
+          cur && cur.docId === pick.docId
+            ? { ...cur, busy: false, error: iconSaveError(e, pick.docId === verifyDocId ? "open" : "elsewhere") }
+            : cur,
+        ),
     );
   };
   // The Knowledge base row: the front page of the picked space's knowledge base. Its list is
@@ -2142,6 +2177,31 @@ function WebWorkspace({
                 ? { on: isStarred(sidebarPrefs, note.docId), busy: starBusy, onToggle: () => void toggleStar(note.docId) }
                 : null
             }
+            edit={
+              !isPage && note && !kbNote ? (
+                <VerifiedEditControl
+                  view={verificationView}
+                  ui={lockUi}
+                  onConfirm={async () => {
+                    const view = await api.editVerifiedNote(note.docId);
+                    verification.set(view);
+                    const h = editHandle.current;
+                    setUnlockedDoc({ docId: note.docId, text: h && h.docId === note.docId ? h.text() : null });
+                  }}
+                  onDone={() => {
+                    const h = editHandle.current;
+                    const now = h && h.docId === note.docId ? h.text() : null;
+                    // Done right after typing beats the server's back-to-review (about a second
+                    // later), so read again once that window has passed.
+                    for (const ms of recheckAfterDone(unlockedDoc?.text ?? null, now)) {
+                      if (ms === 0) reloadVerification();
+                      else window.setTimeout(() => reloadVerification(), ms);
+                    }
+                    setUnlockedDoc(null);
+                  }}
+                />
+              ) : null
+            }
             feedback={!isPage && note ? <HelpfulThumbs key={note.docId} api={api} docId={note.docId} /> : null}
             share={
               !isPage && note ? (
@@ -2406,6 +2466,7 @@ function WebWorkspace({
                   )
                 }
                 changeMarks={kbSide === "draft" ? kbMarks : null}
+                locked={!kbNote && lockUi.readOnly}
                 database={(config, control) => (
                   <DatabaseView
                     api={api}

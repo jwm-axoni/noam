@@ -1,4 +1,5 @@
 import type { NoteListIcon } from "../lib/sidebarTypes";
+import { verifiedLockedText } from "./verificationModel";
 
 // Page and type icons (picked "Outline icons with a color you pick", mockups +
 // parity list in docs/design/sidebar-v2/): one outline icon in one colour,
@@ -233,10 +234,11 @@ export function pickerChoice(
 }
 
 /** Why the icon was not saved, in plain words (the server's refusal `code`s). */
-export function iconSaveError(error: unknown): string {
+export function iconSaveError(error: unknown, where: "open" | "elsewhere" = "elsewhere"): string {
   const e = error as { status?: number; body?: { code?: string } } | null;
   const code = e?.body && typeof e.body === "object" ? e.body.code : undefined;
   if (e?.status === 403 || code === "no_write_access") return "You can't change this page, so its icon stays as it is.";
+  if (code === "verified_locked") return verifiedLockedText(where);
   if (e?.status === 404) return "This page is gone, or you can no longer open it.";
   if (code === "content_not_on_server") return "This page hasn't finished syncing yet. Try again in a moment.";
   if (e?.status === 409) return "This page's properties are written in a way Noam won't rewrite. Set the icon in the YAML source instead.";

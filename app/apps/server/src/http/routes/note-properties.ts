@@ -3,12 +3,19 @@ import { pool } from "../../db/pool.js";
 import { planSetProperty, SetPropertyError } from "../../knowledge/frontmatter-set.js";
 import { revisionOf, StaleRevisionError, type DocWriter } from "../../mcp/doc-writer.js";
 import { effectivePermission } from "../../permissions/resolver.js";
+import {
+  readVerifiedLock,
+  recordUnlock,
+  sendBackToReview,
+  VERIFIED_LOCKED_CODE,
+  VERIFIED_LOCKED_MESSAGE,
+} from "../../governance/verified-lock.js";
 import { getSession } from "../session.js";
 
 /**
  * Set or clear one frontmatter property of a note (session-authenticated):
  *
- *   PUT /api/notes/:docId/property   { key, value: string | null, expectedRevision? }
+ *   PUT /api/notes/:docId/property   { key, value: string | null, expectedRevision?, editVerified? }
  *
  * The write behind the web's board (a card moved to another lane) and table.
  * It is an ordinary edit of the note's Markdown: one minimal span replacement
@@ -24,7 +31,9 @@ import { getSession } from "../session.js";
  * writing into it would seed a doc the owner's device has not pushed yet.
  * `expectedRevision` (sha256 of the body, as `read_note` and `/notes-list`
  * report it) makes the write conditional: 409 `revision_conflict` +
- * `currentRevision`. The answer is `{ revision, changed }`.
+ * `currentRevision`. A verified page (`governance/verified-lock.ts`) is 409
+ * `verified_locked` unless `editVerified: true`, and a change then sends it
+ * back to review. The answer is `{ revision, changed }`.
  */
 
 export interface NotePropertyRouteDeps {
@@ -49,7 +58,7 @@ export function createNotePropertyRoutes(deps: NotePropertyRouteDeps): Hono {
     } catch {
       return c.json({ error: "Body must be JSON", code: "invalid_body" }, 400);
     }
-    const b = body as { key?: unknown; value?: unknown; expectedRevision?: unknown } | null;
+    const b = body as { key?: unknown; value?: unknown; expectedRevision?: unknown; editVerified?: unknown } | null;
     if (!b || typeof b !== "object" || typeof b.key !== "string") {
       return c.json({ error: "key is required", code: "invalid_key" }, 400);
     }
@@ -73,6 +82,15 @@ export function createNotePropertyRoutes(deps: NotePropertyRouteDeps): Hono {
     if (permission === "none") return c.json({ error: "Unknown note", code: "not_found" }, 404);
     if (permission !== "edit") {
       return c.json({ error: "You can read this page but not change it", code: "no_write_access" }, 403);
+    }
+    // The verified lock (governance/verified-lock.ts): a verified page is
+    // changed only on purpose, and the change sends it back to review.
+    if (b.editVerified !== undefined && typeof b.editVerified !== "boolean") {
+      return c.json({ error: "editVerified must be a boolean", code: "invalid_body" }, 400);
+    }
+    const lock = await readVerifiedLock(docId);
+    if (lock?.locked && b.editVerified !== true) {
+      return c.json({ error: VERIFIED_LOCKED_MESSAGE, code: VERIFIED_LOCKED_CODE, reviewer: lock.reviewer }, 409);
     }
 
     // Validate the key and value before touching the doc, so a bad request
@@ -109,6 +127,10 @@ export function createNotePropertyRoutes(deps: NotePropertyRouteDeps): Hono {
         { durable: true },
       );
       if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+      if (changed && lock?.locked) {
+        await recordUnlock(lock, { userId: session.userId }, "http");
+        await sendBackToReview(docId, { userId: session.userId }, revision);
+      }
       return c.json({ revision, changed });
     } catch (err) {
       if (err instanceof StaleRevisionError) {

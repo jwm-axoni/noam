@@ -19,6 +19,7 @@ import {
   MAX_LIFECYCLE_MESSAGE,
   parseRule,
   readLifecycle,
+  type Lifecycle,
   readPageRule,
   readTypeRules,
   setLifecycle,
@@ -26,6 +27,13 @@ import {
   writePageRule,
   type Verifier,
 } from "../../governance/verification.js";
+import {
+  lastVerifiedBy,
+  EDITOR_IS_REVIEWER_SQL,
+  maySignOffEdit,
+  readVerifiedLock,
+  recordUnlock,
+} from "../../governance/verified-lock.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
@@ -44,6 +52,7 @@ import { getSession } from "../session.js";
  *   GET  /api/notes/:docId/verification       any reader: the effective rule + lifecycle
  *   PUT  /api/notes/:docId/verification       { rule: {mode, reviewIntervalDays, verifiers} | null }
  *   POST /api/notes/:docId/lifecycle          { action: request_review | withdraw | obsolete | restore }
+ *   POST /api/notes/:docId/verification/edit  edit: the knowing "Edit page" on a verified page
  *
  * The feed is computed over the caller's readable set (`listReadableDocsInVault`)
  * FIRST: a note they cannot read never appears, not even as a count, whatever
@@ -175,8 +184,10 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       `WITH m AS (
        SELECT f.doc_id, f.vault_id, n.title, n.rel_path, f.state, f.reasons, f.since,
               f.last_reviewed_at, f.review_due_at, n.last_edited_at, f.rule_source, f.mode,
-              -- The approvals POST's own gate for this caller: an owner or admin, or a named verifier.
-              ($4 OR ${NAMED_VERIFIER_SQL}) AS can_approve,
+              -- The approvals POST's own gate for this caller: an owner or admin, or a named verifier
+              -- who is not the editor of an edited-after-verified review (nobody approves their own change).
+              ($4 OR (${NAMED_VERIFIER_SQL}
+                      AND NOT (lc.origin IS NOT DISTINCT FROM 'edited_after_verified' AND lc.set_by IS NOT DISTINCT FROM $3))) AS can_approve,
               -- Who asked for this version to be approved, while the request stands.
               ru.name AS requested_by, lc.set_at AS requested_at, lc.message AS request_message
          FROM note_freshness f
@@ -197,6 +208,8 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
              OR (f.reviewer_kind = 'verifiers' AND ${NAMED_VERIFIER_SQL})
              OR ('note_owner' = ANY(p.feed_recipients) AND n.created_by = $3)
              OR ('admins' = ANY(p.feed_recipients) AND $4)
+             -- Edited after it was verified by the very person it routes to: the admins sign it off.
+             OR (${EDITOR_IS_REVIEWER_SQL} AND $4)
           )
           AND NOT EXISTS (
                 SELECT 1 FROM note_reviews r
@@ -299,6 +312,23 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
          VALUES ($1, $2, $3, $4, 'still_accurate', $5) RETURNING id, created_at`,
         [docId, note.organization_id, note.vault_id, session.userId, live === null ? null : revisionOf(live)],
       );
+      // A page sent back to review because it was edited while verified has
+      // nothing to approve under a RECURRING check: its reviewer's "Still
+      // accurate" ends that request. Only theirs (`maySignOffEdit`), never the
+      // editor's own; under approval steps the new revision needs a real
+      // approval, and a request someone ASKED for always does.
+      const role = await orgRole(note.organization_id, session.userId);
+      if (await maySignOffEdit(session.userId, docId, role === "owner" || role === "admin")) {
+        await withLifecycleLock(docId, async (current, db) => {
+          if (current?.state !== "in_review" || current.origin !== "edited_after_verified") return;
+          const { rows: m } = await db.query<{ mode: string | null }>(
+            "SELECT mode FROM note_freshness WHERE doc_id = $1",
+            [docId],
+          );
+          if (m[0]?.mode !== "recurring") return;
+          await setLifecycle(docId, note.organization_id, null, { userId: session.userId }, db);
+        });
+      }
       await resweepNotes(note.organization_id, [docId]);
       return c.json(
         {
@@ -388,8 +418,16 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const named = g.governed ? await isNamedVerifier(g.userId, g.docId) : false;
     const iso = (d: Date | null) => (d ? new Date(d).toISOString() : null);
     const inheritedType = f?.rule_source === "type" || f?.rule_source === "page" ? await typeRuleOf(g) : null;
+    const lock = await readVerifiedLock(g.docId, pool, { viewerId: g.userId });
     return {
       governed: g.governed,
+      // The verified lock (governance/verified-lock.ts): `locked` pages open
+      // read-only and an edit sends them back to `reviewer`.
+      locked: lock?.locked ?? false,
+      reviewer: lock?.reviewer ?? null,
+      owner: lock?.owner ?? null,
+      verifiedBy: lock?.verified ? await lastVerifiedBy(g.docId) : null,
+      canEdit: g.perm === "edit",
       effective: f
         ? {
             source: f.rule_source,
@@ -415,7 +453,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
       canEditRule: g.governed && canEditRule(g),
       canTurnOff: g.governed && g.isAdmin,
       canVerify: g.perm === "edit" || named,
-      canApprove: g.isAdmin || named,
+      canApprove: g.isAdmin || (named && !editedBy(lifecycle, g.userId)),
       canRetire: g.isAdmin || named,
     };
   }
@@ -495,6 +533,25 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     return c.json(await verificationView(g));
   });
 
+  /**
+   * The knowing choice behind the web's "Edit page" on a verified page: needs
+   * edit (403 `no_write_access`), records who chose to edit (audit only) and
+   * answers the view. Nothing about the page changes here: Cancel, or Edit with
+   * no typing, leaves it Verified; the first real change sends it back to
+   * review (`verified-lock.ts createVerifiedEditWatcher`). A page that is not
+   * locked answers the same view and records nothing.
+   */
+  routes.post("/notes/:docId/verification/edit", async (c) => {
+    const g = await noteGate(c);
+    if (g instanceof Response) return g;
+    if (g.perm !== "edit") {
+      return c.json({ error: "You can read this page but not change it", code: "no_write_access" }, 403);
+    }
+    const lock = await readVerifiedLock(g.docId);
+    if (lock?.locked) await recordUnlock(lock, { userId: g.userId }, "web");
+    return c.json(await verificationView(g));
+  });
+
   routes.post("/notes/:docId/lifecycle", async (c) => {
     const g = await noteGate(c);
     if (g instanceof Response) return g;
@@ -541,8 +598,22 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
         await setLifecycle(g.docId, org, "in_review", { revision: revisionOf(live!), message, userId: g.userId }, db);
       } else if (action === "withdraw") {
         if (current?.state !== "in_review") return c.json({ error: "No review is pending", code: "not_in_review" }, 409);
-        if (!(g.isAdmin || named || current.setBy === g.userId)) {
-          return c.json({ error: "Only the requester, a verifier or an admin can withdraw it", code: "not_allowed" }, 403);
+        // A page sent back because it was edited is ended only by the people it
+        // went to (`maySignOffEdit`: never its editor, unless an owner/admin);
+        // the editor withdrawing it would put "Verified" back on text nobody
+        // checked. No requester exemption there, and a named verifier who made
+        // the change is the editor too.
+        const allowed =
+          current.origin === "edited_after_verified"
+            ? await maySignOffEdit(g.userId, g.docId, g.isAdmin, db)
+            : g.isAdmin || named || current.setBy === g.userId;
+        if (!allowed) {
+          return c.json(
+            current.origin === "edited_after_verified"
+              ? { error: "Someone other than the person who changed it has to review this page", code: "self_sign_off" }
+              : { error: "Only the requester, a verifier or an admin can withdraw it", code: "not_allowed" },
+            403,
+          );
         }
         await setLifecycle(g.docId, org, null, { userId: g.userId }, db);
       } else if (action === "obsolete") {
@@ -560,6 +631,11 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
   });
 
   return routes;
+}
+
+/** The review is for a change this person made while the page was verified. */
+function editedBy(lifecycle: Lifecycle | null, userId: string): boolean {
+  return lifecycle?.state === "in_review" && lifecycle.origin === "edited_after_verified" && lifecycle.setBy === userId;
 }
 
 async function groupName(orgId: string, groupId: string | null): Promise<string | null> {

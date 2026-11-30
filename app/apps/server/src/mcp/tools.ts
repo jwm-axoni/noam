@@ -28,6 +28,7 @@ import {
   readNote,
   queryKnowledgeTool,
   searchNotes,
+  settleVerifiedWrites,
   updateNote,
   type McpContext,
   type NoteEdit,
@@ -269,7 +270,7 @@ function parseEdits(raw: unknown): NoteEdit[] {
   });
 }
 
-export const TOOLS: McpTool[] = [
+const BASE_TOOLS: McpTool[] = [
   {
     name: "list_vaults",
     description:
@@ -1431,5 +1432,64 @@ export const TOOLS: McpTool[] = [
     handler: (ctx, a) => updateKnowledgeBaseSettingsTool(ctx, reqStr(a, "folderId"), reqChanges(a)),
   },
 ];
+
+/**
+ * The tools that write a note's text, every one of them through
+ * `requireWritableContent`, so every one meets the verified lock
+ * (`governance/verified-lock.ts`): on a locked page the call is refused with
+ * `verified_locked` unless it passes `editVerified: true`, and a write that
+ * then changes the page sends it back to review. Pinned by
+ * `tests/verified-lock.test.ts`.
+ */
+export const VERIFIED_EDIT_TOOLS: ReadonlySet<string> = new Set([
+  "update_note",
+  "append_note",
+  "edit_note",
+  "edit_block",
+  "anchor_block",
+  "set_page_icon",
+  "set_page_property",
+  "add_relationship",
+  "remove_relationship",
+  "update_database",
+  "file_page",
+]);
+
+const EDIT_VERIFIED_HINT =
+  " A verified page (read_note says locked: true) refuses this with verified_locked unless you pass editVerified: true; the page then goes back to review.";
+
+function withEditVerified(tool: McpTool): McpTool {
+  if (!VERIFIED_EDIT_TOOLS.has(tool.name)) return tool;
+  const schema = tool.inputSchema as { properties?: Record<string, unknown> };
+  return {
+    ...tool,
+    description: tool.description + EDIT_VERIFIED_HINT,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        ...(schema.properties ?? {}),
+        editVerified: {
+          type: "boolean",
+          description:
+            "Set true to edit a verified page on purpose. The change is kept and the page goes back to review (it shows \"Changed since verified\" until its reviewer checks it).",
+        },
+      },
+    },
+    handler: async (ctx, a) => {
+      if (a.editVerified !== undefined && typeof a.editVerified !== "boolean") {
+        throw new McpToolError("Argument editVerified must be a boolean");
+      }
+      const call: McpContext = { ...ctx, editVerified: a.editVerified === true, verifiedWrites: new Map() };
+      const result = await tool.handler(call, a);
+      const sentBack = await settleVerifiedWrites(call);
+      if (sentBack.length > 0 && result && typeof result === "object" && !Array.isArray(result)) {
+        return { ...(result as Record<string, unknown>), sentBackToReview: true };
+      }
+      return result;
+    },
+  };
+}
+
+export const TOOLS: McpTool[] = BASE_TOOLS.map(withEditVerified);
 
 export const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));

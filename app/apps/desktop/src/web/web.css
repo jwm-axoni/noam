@@ -7030,6 +7030,210 @@ button.web-rel-open {
   background: rgba(220, 160, 60, 0.18);
   color: #ecc57e;
 }
+/* ---- The verified lock (picked option A, docs/design/verified-lock/) ------
+   Byline: author + a blue "Verified" (no box) with a tooltip; other states a soft
+   chip. Top bar: Edit asks once (a popover, a bottom sheet below 700 px), Done. */
+:root[data-shell="web"] {
+  --verified-ink: #1f63d6;
+  --verified-soft: color-mix(in srgb, var(--verified-ink) 11%, var(--bg-surface));
+  --changed-bg: #fdf1dc;
+  --changed-ink: #8a5a12;
+  --verify-tip-bg: #23262b;
+  --verify-tip-ink: #f4f4f2;
+  --verify-tip-muted: #c2c4c8;
+}
+:root[data-shell="web"][data-theme="dark"] {
+  --verified-ink: #7fa9f2;
+  --changed-bg: rgba(220, 160, 60, 0.18);
+  --changed-ink: #ecc57e;
+  --verify-tip-bg: #f1f0ed;
+  --verify-tip-ink: #1e1d1b;
+  --verify-tip-muted: #55534e;
+}
+.web-verify-byline {
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.web-verify-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.web-verify-sep {
+  color: var(--text-tertiary);
+}
+.web-verify-mark-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.web-verify-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 2px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--verified-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.web-verify-mark svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.web-verify-mark:focus-visible {
+  outline: 2px solid var(--verified-ink);
+  outline-offset: 2px;
+}
+.web-verify-tip {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: -12px;
+  z-index: 20;
+  display: none;
+  flex-direction: column;
+  gap: 3px;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--verify-tip-bg);
+  color: var(--verify-tip-muted);
+  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.18));
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.web-verify-tip strong {
+  color: var(--verify-tip-ink);
+  font-weight: 600;
+}
+.web-verify-mark-wrap:hover .web-verify-tip,
+.web-verify-mark:focus-visible + .web-verify-tip {
+  display: flex;
+}
+.web-verify-badge.is-changed {
+  background: var(--changed-bg);
+  color: var(--changed-ink);
+  white-space: normal;
+  height: auto;
+  min-height: 26px;
+  text-align: left;
+}
+.web-topbar .web-verify-edit,
+.web-topbar .web-verify-done {
+  margin-left: 2px;
+}
+.web-verify-edit.is-open {
+  border-color: color-mix(in srgb, var(--verified-ink) 40%, transparent);
+  background: var(--verified-soft);
+  color: var(--verified-ink);
+}
+.web-verify-done,
+.web-verify-edit-go {
+  border-color: var(--verified-ink);
+  background: var(--verified-ink);
+  color: var(--bg-surface);
+}
+.web-verify-done:hover:not(:disabled),
+.web-verify-edit-go:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--verified-ink) 86%, var(--text-primary));
+}
+.web-verify-edit-scrim {
+  display: none;
+}
+.web-verify-edit-pop {
+  position: fixed;
+  z-index: 70;
+  box-sizing: border-box;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 16px 18px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.16));
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.web-verify-edit-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 600;
+  font-size: 15px;
+}
+.web-verify-edit-title svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--verified-ink);
+}
+.web-verify-edit-body {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.web-verify-edit-error {
+  margin: 8px 0 0;
+  color: var(--danger, #b3261e);
+  font-size: 13px;
+}
+.web-verify-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+@media (max-width: 699px) {
+  .web-topbar .web-verify-edit span {
+    display: none;
+  }
+  .web-topbar .web-verify-edit {
+    padding: 0 8px;
+  }
+  .web-verify-edit-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 69;
+    background: rgba(30, 30, 28, 0.32);
+  }
+  .web-verify-edit-pop {
+    top: auto !important;
+    right: 0 !important;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: none;
+    padding: 18px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-radius: 14px 14px 0 0;
+  }
+  .web-verify-edit-actions .web-btn {
+    flex: 1;
+    justify-content: center;
+    height: 40px;
+  }
+  .web-verify-byline {
+    font-size: 13.5px;
+  }
+}
+:root[data-theme="dark"] .web-verify-edit-scrim {
+  background: rgba(0, 0, 0, 0.5);
+}
 .web-review-pill.is-in_review {
   background: #ece8f8;
   color: #5b46a8;

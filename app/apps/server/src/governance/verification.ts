@@ -317,7 +317,14 @@ export interface Lifecycle {
   message: string | null;
   setBy: string | null;
   setAt: string;
+  /**
+   * Why it is in review: null when someone asked for one, `edited_after_verified`
+   * when the page was edited while it was verified (migration 057, `verified-lock.ts`).
+   */
+  origin: LifecycleOrigin | null;
 }
+
+export type LifecycleOrigin = "edited_after_verified";
 
 export async function readLifecycle(docId: string, db: Queryable = defaultPool): Promise<Lifecycle | null> {
   const { rows } = await db.query<{
@@ -326,17 +333,39 @@ export async function readLifecycle(docId: string, db: Queryable = defaultPool):
     message: string | null;
     set_by: string | null;
     set_at: Date;
-  }>("SELECT state, revision, message, set_by, set_at FROM note_lifecycle WHERE doc_id = $1", [docId]);
+    origin: LifecycleOrigin | null;
+  }>("SELECT state, revision, message, set_by, set_at, origin FROM note_lifecycle WHERE doc_id = $1", [docId]);
   const r = rows[0];
   if (!r) return null;
-  return { state: r.state, revision: r.revision, message: r.message, setBy: r.set_by, setAt: new Date(r.set_at).toISOString() };
+  return {
+    state: r.state,
+    revision: r.revision,
+    message: r.message,
+    setBy: r.set_by,
+    setAt: new Date(r.set_at).toISOString(),
+    origin: r.origin ?? null,
+  };
 }
+
+/**
+ * An in-review row that was sent back for an edit stays that, under the same
+ * editor, when it is asked for again: otherwise the editor could re-ask
+ * (taking `set_by`, dropping the origin) and then withdraw their own request,
+ * putting "Verified" back on text nobody reviewed.
+ */
+const KEEP_EDITED = `(EXCLUDED.state = 'in_review' AND note_lifecycle.state = 'in_review' AND note_lifecycle.origin = 'edited_after_verified')`;
 
 export async function setLifecycle(
   docId: string,
   orgId: string,
   state: LifecycleState | null,
-  fields: { revision?: string | null; message?: string | null; userId: string },
+  fields: {
+    revision?: string | null;
+    message?: string | null;
+    /** Null for an unattributed write (a service token, a replicated update). */
+    userId: string | null;
+    origin?: LifecycleOrigin | null;
+  },
   db: Queryable = defaultPool,
 ): Promise<void> {
   if (state === null) {
@@ -344,12 +373,15 @@ export async function setLifecycle(
     return;
   }
   await db.query(
-    `INSERT INTO note_lifecycle (doc_id, org_id, state, revision, message, set_by, set_at)
-     VALUES ($1, $2, $3, $4, $5, $6, now())
+    `INSERT INTO note_lifecycle (doc_id, org_id, state, revision, message, set_by, set_at, origin)
+     VALUES ($1, $2, $3, $4, $5, $6, now(), $7)
      ON CONFLICT (doc_id) DO UPDATE SET
        org_id = EXCLUDED.org_id, state = EXCLUDED.state, revision = EXCLUDED.revision,
-       message = EXCLUDED.message, set_by = EXCLUDED.set_by, set_at = now()`,
-    [docId, orgId, state, fields.revision ?? null, fields.message ?? null, fields.userId],
+       message = CASE WHEN ${KEEP_EDITED} THEN COALESCE(EXCLUDED.message, note_lifecycle.message) ELSE EXCLUDED.message END,
+       set_by = CASE WHEN ${KEEP_EDITED} THEN note_lifecycle.set_by ELSE EXCLUDED.set_by END,
+       set_at = now(),
+       origin = CASE WHEN ${KEEP_EDITED} THEN note_lifecycle.origin ELSE EXCLUDED.origin END`,
+    [docId, orgId, state, fields.revision ?? null, fields.message ?? null, fields.userId, state === "in_review" ? (fields.origin ?? null) : null],
   );
 }
 

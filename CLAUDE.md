@@ -452,6 +452,23 @@ admins). "Use type default" PUTs `rule: null`; only owners/admins get the verifi
 send none, the server keeps an admin's list); server refusals show inline in its own words. The Inbox lists a page
 sent for review under To approve, and a page due a check carries its rule line ("HR · Approval steps"). Every decision is in the pure
 `verificationModel.ts`. Browser proof: `scripts/web-e2e-verify.mjs` (review + sidebar seeds, a group, a member).
+**The verified lock** (picked option A, mockup + parity list in `docs/design/verified-lock/`): on a governed
+page that is not in My notes or a knowledge base, the byline reads avatar, "By <owner>", "·", then a filled blue
+check-shield and "Verified" (`VerificationByline`); its tooltip says "Verified <Mon D, YYYY>" / "by <who> · next
+check <date>" / "Click for details". Every other state keeps the tinted chip, including "Changed since verified ·
+waiting on <reviewer>" for an `edited_after_verified` review. When the GET says `locked`, the editor is read-only
+(the LiveNote `locked` prop drives the editability compartment), and editors (`canEdit`) get an "Edit" button in the
+top bar. It opens a confirm, portalled, a bottom sheet below 700 px, whose "Edit page" POSTs
+`/verification/edit` and turns the button into "Done". Unlocking changes nothing on the server except an audit row.
+The unlock belongs to that page: opening another page (or coming back) clears it. While it holds, the web's
+HTTP writes to that page (`setNoteIcon`, `setNoteProperty`) send `editVerified: true` (`editVerifiedFor`); a
+`verified_locked` refusal anywhere else (a sidebar row, a database row, the Inbox) says to open the page and
+choose Edit, and on the open page it points at its Edit button (`verifiedLockedText`). Done right after typing
+reads the verification again once the server's window has passed (`recheckAfterDone`).
+The page goes back to review only when the text really changes (see Verified lock below). The page is editable
+for the moment between opening and the verification GET answering. Every decision is in the pure
+`verifiedLockUi` / `verifiedTooltip` / `bylineAuthor` / `editConfirmText` in `verificationModel.ts`. Browser proof:
+`scripts/web-e2e-verified-lock.mjs` (demo seed; 1280 and 390 px, light and dark).
 **Your settings** (`/v/:vault/settings/me`, picked option B: one full page, for everyone) is opened by the
 person's name (with a settings icon) at the foot of the sidebar and by the space menu's settings item ("Settings" for
 owners/admins, which goes to General; "Your settings" for everyone else, which comes here; a non-admin on a Vault settings URL is redirected here). Profile saves the name
@@ -1546,6 +1563,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
   anchor must match exactly once unless `all`), `update_note` sends only the changed span, and
   `append_note` accepts an `idempotencyKey` so a retried call cannot append twice.
+  The eleven content-write tools take an optional `editVerified: true` and refuse a verified, locked page
+  without it (`verified_locked`; see **Verified lock**).
   `duplicate_note` (and its HTTP twin `POST /api/notes/:docId/duplicate`, `http/routes/note-duplicate.ts`, the
   web row menu's Duplicate) makes a NEW note beside the original with its live text, named by
   `registry/copy-name.ts copyPath` ("<name> copy", then "copy 2"…; a copy of a copy counts on): the caller must
@@ -1891,6 +1910,43 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `withLifecycleLock`, so a request whose text read raced an `obsolete` is 409 `note_obsolete` instead of
   un-retiring it). `effective.reviewer` of a group carries its `name` (null once the group is gone). Proofs:
   `tests/verification.test.ts`, `tests/verification-races.test.ts`.
+  **Verified lock** (migration 057, `governance/verified-lock.ts`; its UI is **The verified lock** above). A page is
+  *verified* when it is governed, its mode is `recurring` or `approval`, it has no lifecycle, its freshness is `fresh`
+  and it has a review date (`isVerified`). It is *locked* when it is verified and sits in neither a personal space nor
+  a knowledge base (`isVerifiedLocked`; KB pages have their own review flow). `GET /api/notes/:docId/verification`
+  adds `locked`, `reviewer` (`reviewerLabel`), `owner`, `verifiedBy` and `canEdit`. `POST
+  …/verification/edit` (edit permission, else 403 `no_write_access`) records the knowing choice in
+  `verified_edit_unlocks` (channel `web`/`mcp`/`http`) and changes nothing else. **Back to review happens
+  server-side on the first real content change, never on the unlock**: `createVerifiedEditWatcher` hangs off
+  `noteEdited` (Hocuspocus `onDocEdited` + the doc writer's `onDocWritten`), throttled per doc, keeps the first
+  actor and swallows its own errors. It skips a vault whose org has no governance policy (cached for 5 s, so an
+  ungoverned org pays no lock query per edit), and an edit that landed before the page's latest confirmation or
+  approval (`editedBeforeVerified`) — but only when that confirmation's author may sign off the editor's change
+  (`confirmationCovers`): the editor's own "Still accurate", pressed before the check ran, covers nothing. `sendBackToReview` then re-reads the lock under `withLifecycleLock` and sets
+  `in_review` with `origin = 'edited_after_verified'` and the message "Edited after it was verified", then
+  resweeps. **The sync socket is NOT hard-locked**: the read-only editor is a UI lock only, so any socket edit
+  (an old client, a script) goes through and just sends the page back to review. Agents and HTTP are hard-locked:
+  every MCP content write (`VERIFIED_EDIT_TOOLS` in `mcp/tools.ts`, gated in `requireWritableContent`) and the
+  property/icon PUTs refuse a locked page with `verified_locked` and the message "This page is verified. Pass
+  editVerified: true to edit it; the page goes back to review." unless the call passes `editVerified: true`. An
+  MCP write compares revisions before and after (`settleVerifiedWrites`), so a no-op leaves the page Verified, and
+  a real one returns `sentBackToReview: true`. `read_note` reports `verified` and `locked` (+ `reviewer` when
+  locked). **Nobody signs off their own change** (`maySignOffEdit`): an `edited_after_verified` review is ended
+  only by a named verifier, a member of the reviewer group (never a deleted one), or the owner when the rule routes
+  to them, and never by its editor (`note_lifecycle.set_by`) even when they are one of those. Workspace owners and
+  admins are the one exception: they can change the rules anyway, and a one-person workspace must not be stuck.
+  That holds for "Still accurate" (which ends it only under a RECURRING check; under approval steps the new text
+  needs a real approval), for withdraw (no requester exemption) and for approve (403 `self_sign_off`). A
+  `request_review` on it keeps its origin and editor (`setLifecycle` never drops `edited_after_verified` while
+  the row stays in review), so re-asking and withdrawing cannot launder it. The `reviewer` the UI names leaves
+  the editor out too (`reviewerExcludingEditor`): the other named verifiers, else the workspace admins when the
+  editor was the only one or is the owner the rule routes to. Needs review follows that: such a review also
+  reaches the workspace owners and admins (`EDITOR_IS_REVIEWER_SQL`), and the editor's `canApprove` is false on
+  the feed, the verification GET and the approval GET. An explicit request is never ended by Still accurate.
+  Migration 057 is idempotent (a dev DB that ran it as 055 migrates). Known gaps: MCP `delete_note`/`move_note`
+  are not gated by the lock (it covers content writes); the owner's email is shown when their name is empty; on
+  stacked edits only the FIRST editor is excluded from signing off; the edit time is the app's clock and the
+  verification time the database's. Proofs: `tests/verified-lock.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
   → `{ answer, model, citations: [{ docId, title, relPath, revision, approved }], suggestions?, suggestionsWithheld? }` and

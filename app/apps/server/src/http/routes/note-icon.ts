@@ -4,12 +4,19 @@ import { SetPropertyError } from "../../knowledge/frontmatter-set.js";
 import { PageIconError, parsePageIcon, planSetPageIcon } from "../../knowledge/page-icon.js";
 import { type DocWriter } from "../../mcp/doc-writer.js";
 import { effectivePermission } from "../../permissions/resolver.js";
+import {
+  readVerifiedLock,
+  recordUnlock,
+  sendBackToReview,
+  VERIFIED_LOCKED_CODE,
+  VERIFIED_LOCKED_MESSAGE,
+} from "../../governance/verified-lock.js";
 import { getSession } from "../session.js";
 
 /**
  * Give a page its own icon, or take it away (session-authenticated):
  *
- *   PUT /api/notes/:docId/icon   { icon: string | null, color?: string | null }
+ *   PUT /api/notes/:docId/icon   { icon: string | null, color?: string | null, editVerified? }
  *
  * The write behind the web's icon picker (the row menu's "Change icon"). It is
  * an ordinary edit of the note's Markdown, planned under the doc writer's
@@ -20,7 +27,9 @@ import { getSession } from "../session.js";
  * Gate: `effectivePermission` must be `edit` (403 `no_write_access`; an unknown,
  * deleted or unreadable note is 404). Content that never reached the server is
  * 409 `content_not_on_server`; a frontmatter shape the planner does not model is
- * 409 with nothing written. The answer is `{ revision, changed }`.
+ * 409 with nothing written. A verified page is 409 `verified_locked` unless
+ * `editVerified: true`, and a change then sends it back to review
+ * (`governance/verified-lock.ts`). The answer is `{ revision, changed }`.
  */
 
 export interface NoteIconRouteDeps {
@@ -45,7 +54,7 @@ export function createNoteIconRoutes(deps: NoteIconRouteDeps): Hono {
     } catch {
       return c.json({ error: "Body must be JSON", code: "invalid_body" }, 400);
     }
-    const b = body as { icon?: unknown; color?: unknown } | null;
+    const b = body as { icon?: unknown; color?: unknown; editVerified?: unknown } | null;
     if (!b || typeof b !== "object" || b.icon === undefined) {
       return c.json({ error: "icon is required (a name, or null to clear it)", code: "invalid_icon" }, 400);
     }
@@ -68,6 +77,15 @@ export function createNoteIconRoutes(deps: NoteIconRouteDeps): Hono {
     if (permission !== "edit") {
       return c.json({ error: "You can read this page but not change it", code: "no_write_access" }, 403);
     }
+    // The verified lock (governance/verified-lock.ts): a verified page is
+    // changed only on purpose, and the change sends it back to review.
+    if (b.editVerified !== undefined && typeof b.editVerified !== "boolean") {
+      return c.json({ error: "editVerified must be a boolean", code: "invalid_body" }, 400);
+    }
+    const lock = await readVerifiedLock(docId);
+    if (lock?.locked && b.editVerified !== true) {
+      return c.json({ error: VERIFIED_LOCKED_MESSAGE, code: VERIFIED_LOCKED_CODE, reviewer: lock.reviewer }, 409);
+    }
     if ((await deps.docWriter.peekContent(note.vault_id, docId)) === null) {
       return c.json({ error: "This page's text has not reached the server yet", code: "content_not_on_server" }, 409);
     }
@@ -86,6 +104,10 @@ export function createNoteIconRoutes(deps: NoteIconRouteDeps): Hono {
         { durable: true },
       );
       if (changed) await pool.query("UPDATE notes SET updated_at = now() WHERE id = $1", [docId]);
+      if (changed && lock?.locked) {
+        await recordUnlock(lock, { userId: session.userId }, "http");
+        await sendBackToReview(docId, { userId: session.userId }, revision);
+      }
       return c.json({ revision, changed });
     } catch (err) {
       if (err instanceof SetPropertyError) {

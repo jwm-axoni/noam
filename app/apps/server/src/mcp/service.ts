@@ -56,6 +56,14 @@ import { currentApproval, currentApprovalRevision } from "../approvals/store.js"
 import { listKnowledgeBases, publishedRelPath } from "../knowledge/base.js";
 import { reviewAction } from "../knowledge/review.js";
 import { aiGovernance, hiddenStaleDocs } from "../governance/ai.js";
+import {
+  readVerifiedLock,
+  recordUnlock,
+  sendBackToReview,
+  VERIFIED_LOCKED_CODE,
+  VERIFIED_LOCKED_MESSAGE,
+  type VerifiedLock,
+} from "../governance/verified-lock.js";
 import type { McpAuth } from "./tokens.js";
 import type { McpAuditSink, McpReadBudget } from "../audit/mcp-audit.js";
 import { StaleRevisionError, revisionOf, type DocWriter, type TextOp } from "./doc-writer.js";
@@ -146,6 +154,14 @@ export interface McpContext {
    * (ADR 0003 item 6). Checked by `protocol.ts` BEFORE the tool runs.
    */
   readBudget?: McpReadBudget;
+  /**
+   * This call passed `editVerified: true` (the content-write tools): it may
+   * write a verified page, which then goes back to review
+   * (`governance/verified-lock.ts`). Set per call by `tools.ts`.
+   */
+  editVerified?: boolean;
+  /** Verified pages this call wrote, filled by `verifiedLockGate`, settled by `settleVerifiedWrites`. */
+  verifiedWrites?: Map<string, { vaultId: string; before: string | null; lock: VerifiedLock }>;
 }
 
 /**
@@ -900,6 +916,7 @@ export async function readNote(ctx: McpContext, docId: string) {
   const revision = revisionOf(content);
   // Revision only: the approved text itself is `read_approved_note`'s to fetch.
   const approvedRevision = await currentApprovalRevision(docId);
+  const lock = await readVerifiedLock(docId);
   return {
     docId,
     vaultId: note.vault_id,
@@ -918,6 +935,12 @@ export async function readNote(ctx: McpContext, docId: string) {
         approvedRevision == null ? "none" : approvedRevision === revision ? "approved" : "draft",
       approvedRevision,
     },
+    // The verified lock: a verified page outside My notes and every knowledge
+    // base is `locked`; writing it needs `editVerified: true` and sends it
+    // back to review (`reviewer` gets it).
+    verified: lock?.verified ?? false,
+    locked: lock?.locked ?? false,
+    ...(lock?.locked ? { reviewer: lock.reviewer } : {}),
     ...(gov ? { freshness, servedText, liveRevision } : {}),
   };
 }
@@ -1177,10 +1200,54 @@ export async function duplicateNote(ctx: McpContext, docId: string) {
  * taint must allow the note's folder, and a write into a managed space is
  * audited. Not for delete/move, which have their own rules.
  */
-async function requireWritableContent(auth: McpAuth, docId: string, tool: string) {
+async function requireWritableContent(ctx: McpContext, docId: string, tool: string) {
+  const auth = ctx.auth;
   const note = await requireEditableNote(auth, docId);
   await egressGate(() => mcpWriteCheck(auth, note.folder_id, [docId], tool));
+  await verifiedLockGate(ctx, note.vault_id, docId);
   return note;
+}
+
+/**
+ * The verified lock (`governance/verified-lock.ts`) for an MCP content write:
+ * a locked page is refused (`verified_locked`) unless the call says
+ * `editVerified: true`. Then the write goes ahead and is noted on the call's
+ * context with the text's revision before it, so `settleVerifiedWrites` can
+ * send the page back to review once the write really changed it.
+ */
+async function verifiedLockGate(ctx: McpContext, vaultId: string, docId: string) {
+  const lock = await readVerifiedLock(docId);
+  if (!lock?.locked) return;
+  if (ctx.editVerified !== true) {
+    throw new McpToolError(VERIFIED_LOCKED_MESSAGE, {
+      code: "forbidden",
+      data: { code: VERIFIED_LOCKED_CODE, reviewer: lock.reviewer },
+    });
+  }
+  if (!ctx.verifiedWrites || ctx.verifiedWrites.has(docId)) return;
+  const before = await ctx.docWriter.peekContent(vaultId, docId);
+  ctx.verifiedWrites.set(docId, { vaultId, before: before === null ? null : revisionOf(before), lock });
+}
+
+/**
+ * After a tool call with `editVerified: true`: every locked page it changed
+ * goes back to review, attributed to the token's person (none for a service
+ * identity), and the knowing choice is recorded. A write that changed nothing
+ * (the same text, a relationship already there) leaves the page Verified.
+ * Returns the pages sent back.
+ */
+export async function settleVerifiedWrites(ctx: McpContext): Promise<string[]> {
+  const sent: string[] = [];
+  for (const [docId, w] of ctx.verifiedWrites ?? []) {
+    const after = await ctx.docWriter.peekContent(w.vaultId, docId);
+    const revision = after === null ? null : revisionOf(after);
+    if (revision === w.before) continue;
+    const actor = writeActor(ctx.auth);
+    await recordUnlock(w.lock, actor, "mcp");
+    await sendBackToReview(docId, actor, revision);
+    sent.push(docId);
+  }
+  return sent;
 }
 
 async function requireEditableNote(auth: McpAuth, docId: string) {
@@ -1271,7 +1338,7 @@ export async function updateNote(
   content: string,
   expectedRevision?: string,
 ) {
-  const note = await requireWritableContent(ctx.auth, docId, "update_note");
+  const note = await requireWritableContent(ctx, docId, "update_note");
   // The actor rides along so the edit is attributed to the MCP token's user —
   // an AI write shows up as "edited by <that user>" like any teammate's.
   const { revision } = await writeOrToolError(() =>
@@ -1331,7 +1398,7 @@ export async function appendNote(
   text: string,
   opts: { expectedRevision?: string; idempotencyKey?: string } = {},
 ) {
-  const note = await requireWritableContent(ctx.auth, docId, "append_note");
+  const note = await requireWritableContent(ctx, docId, "append_note");
   const key = opts.idempotencyKey ? `${docId}\n${opts.idempotencyKey}` : null;
   if (key) {
     const prior = recallAppend(key);
@@ -1443,7 +1510,7 @@ export async function editNote(
   edits: NoteEdit[],
   expectedRevision?: string,
 ) {
-  const note = await requireWritableContent(ctx.auth, docId, "edit_note");
+  const note = await requireWritableContent(ctx, docId, "edit_note");
   const { revision, content } = await writeOrToolError(() =>
     ctx.docWriter.editContent(
       note.vault_id,
@@ -1472,7 +1539,7 @@ export async function setPageIcon(ctx: McpContext, docId: string, icon: unknown,
     if (err instanceof PageIconError) throw new McpToolError(err.message, { code: "invalid" });
     throw err;
   }
-  const note = await requireWritableContent(ctx.auth, docId, "set_page_icon");
+  const note = await requireWritableContent(ctx, docId, "set_page_icon");
   if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
     throw new McpToolError("This note's text has not reached the server yet, so its icon can't be set", { code: "invalid" });
   }
@@ -1510,7 +1577,7 @@ export async function setPageIcon(ctx: McpContext, docId: string, icon: unknown,
  * that type's own name.
  */
 export async function fileNoteUnderType(ctx: McpContext, docId: string, rawType: unknown) {
-  const note = await requireWritableContent(ctx.auth, docId, "file_page");
+  const note = await requireWritableContent(ctx, docId, "file_page");
   let type: string;
   try {
     type = fileTypeValue(rawType, await listTypeDefs(note.vault_id));
@@ -1559,7 +1626,7 @@ export async function setPageProperty(ctx: McpContext, docId: string, key: strin
   if (value !== null && typeof value !== "string") {
     throw new McpToolError("value is one line of text, or null to clear the property", { code: "invalid" });
   }
-  const note = await requireWritableContent(ctx.auth, docId, "set_page_property");
+  const note = await requireWritableContent(ctx, docId, "set_page_property");
   if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
     throw new McpToolError("This note's text has not reached the server yet, so its properties can't be set", { code: "invalid" });
   }
@@ -1676,7 +1743,7 @@ async function relationTargetPage(auth: McpAuth, vaultId: string, target: string
  * changes nothing.
  */
 export async function addRelationship(ctx: McpContext, docId: string, relation: string, target: string) {
-  const note = await requireWritableContent(ctx.auth, docId, "add_relationship");
+  const note = await requireWritableContent(ctx, docId, "add_relationship");
   const before = await ctx.docWriter.peekContent(note.vault_id, docId);
   if (before === null) {
     throw new McpToolError("This note's text has not reached the server yet, so its relationships can't be set", { code: "invalid" });
@@ -1765,7 +1832,7 @@ export async function addRelationship(ctx: McpContext, docId: string, relation: 
  * that is gone can be cleared too. Behind `edit_note`'s gates.
  */
 export async function removeRelationship(ctx: McpContext, docId: string, relation: string, target: string) {
-  const note = await requireWritableContent(ctx.auth, docId, "remove_relationship");
+  const note = await requireWritableContent(ctx, docId, "remove_relationship");
   const before = await ctx.docWriter.peekContent(note.vault_id, docId);
   if (before === null) {
     throw new McpToolError("This note's text has not reached the server yet, so its relationships can't be set", { code: "invalid" });
@@ -1895,7 +1962,7 @@ export async function updateDatabase(
   if (Object.keys(changes).length === 0) {
     throw new McpToolError("Nothing to change: pass at least one of type, view, columns, group, sort", { code: "invalid" });
   }
-  const note = await requireWritableContent(ctx.auth, docId, "update_database");
+  const note = await requireWritableContent(ctx, docId, "update_database");
   if ((await ctx.docWriter.peekContent(note.vault_id, docId)) === null) {
     throw new McpToolError("This note's text has not reached the server yet, so it can't be changed", { code: "invalid" });
   }
@@ -2210,7 +2277,7 @@ export async function editBlock(
   docId: string,
   input: { blockId: string; op: BlockOp; markdown?: string; expectedRevision?: string },
 ) {
-  const note = await requireWritableContent(ctx.auth, docId, "edit_block");
+  const note = await requireWritableContent(ctx, docId, "edit_block");
   let blockId = "";
   const { revision, content } = await writeOrToolError(() =>
     ctx.docWriter.editContent(
@@ -2249,7 +2316,7 @@ export async function anchorBlock(
   locator: { index?: number; text?: string },
   expectedRevision?: string,
 ) {
-  const note = await requireWritableContent(ctx.auth, docId, "anchor_block");
+  const note = await requireWritableContent(ctx, docId, "anchor_block");
   // Already anchored → answer without taking the write path at all.
   const current = await ctx.docWriter.readContent(note.vault_id, docId);
   try {
