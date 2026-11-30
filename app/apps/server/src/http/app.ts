@@ -49,12 +49,14 @@ import { createSourceRoutes, type SourceRouteDeps } from "./routes/sources.js";
 import { createAskRoutes } from "./routes/ask.js";
 import { createHelperPrefsRoutes } from "./routes/helper-prefs.js";
 import { createMyConnectionsRoutes } from "./routes/my-connections.js";
+import { createAiSettingsRoutes } from "./routes/ai-settings.js";
 import { createFilterRoutes } from "./routes/filters.js";
 import { createPageTypeRoutes } from "./routes/page-types.js";
 import { createInboxRoutes } from "./routes/inbox.js";
 import { createReadRoutes } from "./routes/reads.js";
 import { createAnalyticsRoutes } from "./routes/analytics.js";
-import { askProviderFromEnv, type AskProvider } from "../ask/provider.js";
+import { type AskProvider } from "../ask/provider.js";
+import { askProviderForOrg } from "../connections/ai-settings.js";
 import type { AskLimits } from "../ask/service.js";
 import { createFeatureRoutes } from "./routes/features.js";
 import type { LiveConnection } from "../sync/hocuspocus.js";
@@ -347,6 +349,7 @@ export function createApp(deps: AppDeps): Hono {
   // Your helper: the caller's own Ask mascot and style (GET/PUT /api/me/helper).
   app.route("/api", createHelperPrefsRoutes());
   app.route("/api", createMyConnectionsRoutes());
+  app.route("/api", createAiSettingsRoutes());
   app.route("/api", createFilterRoutes());
   app.route("/api", createPageTypeRoutes());
   app.route("/api", createInboxRoutes());
@@ -377,7 +380,7 @@ export function createApp(deps: AppDeps): Hono {
     "/api",
     createAskRoutes({
       docWriter: deps.docWriter,
-      provider: deps.askProvider === undefined ? askProviderFromEnv() : deps.askProvider,
+      provider: deps.askProvider === undefined ? (orgId: string) => askProviderForOrg(orgId) : deps.askProvider,
       limits: deps.askLimits,
     }),
   );

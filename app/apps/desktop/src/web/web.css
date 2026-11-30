@@ -16205,6 +16205,196 @@ form.web-kbhome-card.is-add {
   padding: 4px 0 12px;
 }
 
+/* Locked: an admin allows only the company's AI (ai-policy option A, 2 of 2). */
+.web-conn-locked {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.web-me-card.is-locked .web-conn-row {
+  opacity: 0.55;
+}
+.web-me-card.is-locked h2 {
+  color: var(--text-secondary);
+}
+
+/* ---- Vault settings › Connections (picked option B + ai-policy option A) ---- */
+.web-aconn-kicker {
+  margin: 26px 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
+}
+.web-aconn-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+@media (max-width: 760px) {
+  .web-aconn-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.web-aconn-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  min-width: 0;
+}
+.web-aconn-card-top {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+}
+.web-aconn-card-top .web-admin-pill {
+  flex: none;
+}
+.web-aconn-policy .web-admin-head h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.web-aconn-applies {
+  margin-left: auto;
+  font-size: 13px;
+}
+.web-aconn-choice {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  cursor: pointer;
+}
+.web-aconn-choice input {
+  flex: none;
+  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.web-aconn-choice > span {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+.web-aconn-choice .web-features-muted {
+  font-size: 13px;
+  line-height: 1.5;
+}
+.web-aconn-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.web-aconn-foot {
+  padding: 14px 20px;
+}
+.web-aconn-foot > span {
+  margin-right: auto;
+  font-size: 13px;
+}
+.web-aconn-confirm {
+  margin: 14px 20px;
+}
+.web-aconn-note {
+  margin: 14px 0 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--bg-subtle);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.web-aconn-steps {
+  list-style: none;
+  margin: 16px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.web-aconn-step {
+  display: flex;
+  gap: 12px;
+}
+.web-aconn-step > div {
+  flex: 1;
+  min-width: 0;
+}
+.web-aconn-step h3 {
+  margin: 2px 0 4px;
+  font-size: 14px;
+}
+.web-aconn-step .web-features-muted {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.web-aconn-step .web-btn {
+  margin-top: 8px;
+  text-decoration: none;
+}
+.web-aconn-step-n {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  font-size: 12px;
+  font-weight: 600;
+}
+.web-aconn-step-n.is-done {
+  background: color-mix(in srgb, #1f8a5b 16%, transparent);
+  color: color-mix(in srgb, #1f8a5b 85%, var(--text-primary));
+}
+.web-aconn-step-n svg {
+  width: 14px;
+  height: 14px;
+}
+.web-aconn-copy-label {
+  color: var(--text-secondary);
+}
+.web-aconn-keyrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  font-size: 13px;
+}
+.web-aconn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 16px;
+}
+.web-aconn-field + .web-features-muted {
+  margin-top: 6px;
+  font-size: 13px;
+}
+.web-conn-badge svg {
+  width: 16px;
+  height: 16px;
+
 /* The open page's name, editable for someone who can edit the page (PageTitle.tsx).
    It looks exactly like the plain heading: only the text caret says it is a box. */
 .web-note-titlebox {

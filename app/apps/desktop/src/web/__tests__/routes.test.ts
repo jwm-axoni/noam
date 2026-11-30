@@ -221,6 +221,7 @@ describe("decideLanding", () => {
       "Managed spaces",
       "Usage",
       "Service identities",
+      "Connections",
       "Egress allowlist",
       "Verification",
       "Features",

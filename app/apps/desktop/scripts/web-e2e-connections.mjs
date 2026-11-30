@@ -160,7 +160,8 @@ try {
   checkLayoutOnScreenshots(page, problems, "owner ");
 
   await page.goto(`${ORIGIN}/v/demo-vault/settings/me`, { waitUntil: "load" });
-  const navRow = page.locator(".web-side-nav-row", { hasText: /^Connections$/ });
+  // Your settings' row (Vault settings has its own Connections row too).
+  const navRow = page.locator('.web-side-nav-row[href$="/settings/me/connections"]');
   await navRow.first().waitFor({ timeout: 20000 });
   check("Your settings has a Connections row", (await navRow.count()) === 1);
   await navRow.click();
@@ -179,7 +180,7 @@ try {
   const tools = await add.locator(".web-conn-name").allInnerTexts();
   check("Add a tool lists the four setups in order", JSON.stringify(tools) === JSON.stringify(["Claude Code", "Codex", "Claude Desktop and Cowork", "Another tool"]), JSON.stringify(tools));
   const cmd = await add.first().locator("code").innerText();
-  check("…Claude Code's command names this server", cmd === `claude mcp add --transport http noam ${ORIGIN}/api/mcp`, cmd);
+  check("…Claude Code's commands name this server and sign in", cmd === `claude mcp add --transport http noam ${ORIGIN}/api/mcp\nclaude mcp login noam`, cmd);
   await page.screenshot({ path: join(SHOTS, "connections-1280.png"), fullPage: true });
 
   await add.first().getByRole("button", { name: /Copy/ }).click();

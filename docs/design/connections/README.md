@@ -59,3 +59,38 @@ another workspace and an older personal token). Every screenshot passed the shar
 | NEW badges | Not drawn (they were mockup labels) |
 | Ask on this Mac card | PR 3 |
 | Disconnect | Asks first in the row, then signs the tool out of this workspace only |
+
+## Admin Connections (PR 2): built screenshots
+
+From `app/apps/desktop/scripts/web-e2e-admin-connections.mjs` (demo seed; it gives the owner a browser sign-in and a
+member a personal token, and runs the server with no Ask key). Every screenshot passed the shared layout check.
+
+| State | Screenshot |
+|---|---|
+| The page, 1280 px | [built-admin-connections-1280.png](built-admin-connections-1280.png) |
+| Add API key | [built-admin-connections-key-drawer.png](built-admin-connections-key-drawer.png) |
+| Set up company sign-in | [built-admin-connections-sso-drawer.png](built-admin-connections-sso-drawer.png) |
+| Switching to the company's AI asks first | [built-admin-connections-confirm.png](built-admin-connections-confirm.png) |
+| What a person sees then | [built-your-connections-locked-1280.png](built-your-connections-locked-1280.png) |
+| Dark mode | [built-admin-connections-dark-1280.png](built-admin-connections-dark-1280.png) |
+| 390 px | [built-admin-connections-390.png](built-admin-connections-390.png) |
+
+## Parity list (optB-1, optB-2, ai-policy optA-1 and optA-2)
+
+| In the mockup | Built |
+|---|---|
+| Connections row under SETTINGS, after Service identities | Yes, with the plug icon |
+| Sign-in and people: Okta, Account sync (SCIM), Google Workspace, Email and password | Yes. The SSO card reads "Company sign-in (SSO)" until the server names its provider (`OIDC_DISPLAY_NAME`, e.g. Okta), then shows that name |
+| Status pills (On / Off / Connected / Not set up / 2 live) | Yes, from the server's real state. SCIM says Connected once a sync token has been used, Waiting before that |
+| Okta drawer step 1: redirect + tile addresses with Copy | Yes, this server's real addresses |
+| Okta drawer step 2: paste domain, client ID and secret into the page | **Changed.** Sign-in is set when the server starts, so the drawer gives the four `OIDC_*` lines to set where Noam runs, then restart. Pasting them into the page needs sign-in reconfigured at runtime: a follow-up |
+| Okta drawer step 3: Test sign-in | Shown once SSO is on; opens the sign-in in a new tab |
+| "Next: Set up account sync ›" | Yes, opens Groups & departments (where sync tokens live) |
+| Google Workspace Connect | A drawer like Okta's: the redirect to add, and `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` to set on the server |
+| Email and password Manage | No button: it is always on and there is nothing to change here |
+| Anthropic: Add API key | Yes, a drawer with one password field. Stored encrypted; only the last four characters are shown afterwards, with Replace and Remove. A key set on the server (`ASK_ANTHROPIC_API_KEY`) always wins, and the drawer says so |
+| Company agents Manage | Opens Service identities |
+| Whose AI people can use: two choices, Cancel / Save | Yes, same words |
+| "You'll be asked to confirm" with counts | Yes: Save on "Only the company's AI" asks first with the live counts, then signs those tools out in the same step |
+| What a person sees when it's off (optA-2) | Yes: the lock notice, and Add a tool greyed with "Not available in this workspace" and nothing to copy |
+| NEW badges | Not drawn (mockup labels) |

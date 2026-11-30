@@ -105,3 +105,13 @@ export function connectionsErrorText(status: number | null): string {
   if (status === 404) return "That connection is already gone. The list is up to date now.";
   return "Something went wrong. Try again in a moment.";
 }
+
+/** What a person sees instead of the setup steps when an admin allows only the company's AI. */
+export function lockedNotice(workspaceName: string): { title: string; body: string; row: string } {
+  const where = workspaceName.trim() || "this workspace";
+  return {
+    title: "Your admin allows only the company's AI",
+    body: `You can still use Ask on any page. To connect your own Claude Code, Codex or Claude Desktop, ask an admin of ${where}.`,
+    row: "Not available in this workspace",
+  };
+}

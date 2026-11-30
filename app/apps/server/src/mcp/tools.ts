@@ -60,7 +60,7 @@ import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js
 import { filePageTool, listInboxTool } from "../inbox/mcp.js";
 import { getSystemHealthTool, listAdminAuditTool, listSystemProblemsTool } from "../system/mcp.js";
 import { getPageActivityTool, getUsageReportTool, ratePageTool } from "../analytics/mcp.js";
-import { listMyConnectionsTool } from "../connections/mcp.js";
+import { listMyConnectionsTool, getAiSettingsTool, setAiPolicyTool } from "../connections/mcp.js";
 
 /**
  * The MCP tool catalog. Each entry carries a JSON-Schema `inputSchema` (sent to
@@ -1228,6 +1228,28 @@ const BASE_TOOLS: McpTool[] = [
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
     handler: (ctx) => listMyConnectionsTool(ctx),
+  },
+  // ── the admin Connections page (src/connections/ai-settings.ts) ── whose AI people can use.
+  {
+    name: "get_ai_settings",
+    description:
+      "Read the workspace's AI settings from the admin Connections page: whether people may use their own AI tools (Claude Code, Codex and others signed in as themselves) or only the company's AI (the Ask), whether the Ask's API key is set, the Ask's model, and how many tools and people switching to company AI only would sign out. Never returns the key. Owners/admins (and their agents) only.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => getAiSettingsTool(ctx),
+  },
+  {
+    name: "set_ai_policy",
+    description:
+      'Set whose AI people can use in this workspace. "allowed": the company\'s AI (the Ask) and people\'s own AI tools. "company_only": the Ask only; every person\'s own tools are signed out of this workspace right away and refused until this is set back (company agents and service identities keep working). Check get_ai_settings first and tell the person how many will be signed out. Owners/admins (and their agents) only.',
+    inputSchema: {
+      type: "object",
+      properties: { personalTools: { type: "string", enum: ["allowed", "company_only"] } },
+      required: ["personalTools"],
+      additionalProperties: false,
+    },
+    annotations: { destructiveHint: true },
+    handler: (ctx, args) => setAiPolicyTool(ctx, args as { personalTools?: unknown }),
   },
   // ── the company Home page (src/portal/) ── what everyone sees first: Featured pages and News.
   {

@@ -25,7 +25,7 @@ function classify(a: { readOnlyHint?: boolean; destructiveHint?: boolean } | und
 }
 
 describe("MCP tool inventory", () => {
-  it("exposes exactly these 61 tools, classified by their annotations", () => {
+  it("exposes exactly these 63 tools, classified by their annotations", () => {
     expect(Object.fromEntries(TOOLS.map((t) => [t.name, classify(t.annotations)]))).toEqual({
       list_vaults: "read",
       list_folders: "read",
@@ -123,8 +123,11 @@ describe("MCP tool inventory", () => {
       rate_page: "write",
       // Your settings › Connections: the AI tools connected as the person. Read only.
       list_my_connections: "read",
+      // Admin Connections: whose AI people can use. Switching to company_only signs tools out.
+      get_ai_settings: "read",
+      set_ai_policy: "destructive",
     });
-    expect(TOOLS).toHaveLength(61);
+    expect(TOOLS).toHaveLength(63);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],

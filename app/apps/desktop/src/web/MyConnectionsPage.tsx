@@ -4,6 +4,7 @@ import {
   connectionRow,
   connectionsErrorText,
   disconnectQuestion,
+  lockedNotice,
   toolSetups,
   type MyConnection,
   type MyConnections,
@@ -18,7 +19,7 @@ type Load = { kind: "loading" } | { kind: "ready"; data: MyConnections } | { kin
 
 const statusOf = (err: unknown): number | null => (err instanceof ApiError ? err.status : null);
 
-export function MyConnectionsPage({ api, orgId }: { api: ApiClient; orgId: string }) {
+export function MyConnectionsPage({ api, orgId, workspaceName = "" }: { api: ApiClient; orgId: string; workspaceName?: string }) {
   const [load, setLoad] = useState<Load>({ kind: "loading" });
   const seq = useRef(0);
   const reload = useCallback(async () => {
@@ -57,8 +58,11 @@ export function MyConnectionsPage({ api, orgId }: { api: ApiClient; orgId: strin
           )}
           {load.kind === "ready" && (
             <>
-              <ConnectedCard api={api} orgId={orgId} items={load.data.connections} onChanged={onDisconnected} onGone={() => void reload()} />
-              <AddToolCard mcpUrl={load.data.mcpUrl} />
+              {!load.data.ownToolsAllowed && <LockedNotice workspaceName={workspaceName} />}
+              {(load.data.ownToolsAllowed || load.data.connections.length > 0) && (
+                <ConnectedCard api={api} orgId={orgId} items={load.data.connections} onChanged={onDisconnected} onGone={() => void reload()} />
+              )}
+              <AddToolCard mcpUrl={load.data.mcpUrl} locked={!load.data.ownToolsAllowed} lockedRow={lockedNotice(workspaceName).row} />
             </>
           )}
         </div>
@@ -142,7 +146,22 @@ function ConnectedCard({
   );
 }
 
-function AddToolCard({ mcpUrl }: { mcpUrl: string }) {
+function LockedNotice({ workspaceName }: { workspaceName: string }) {
+  const n = lockedNotice(workspaceName);
+  return (
+    <section className="web-me-card web-conn-locked" role="note">
+      <span className="web-conn-badge" aria-hidden="true">
+        {ICON.lock}
+      </span>
+      <div className="web-conn-text">
+        <div className="web-conn-name">{n.title}</div>
+        <div className="web-features-muted">{n.body}</div>
+      </div>
+    </section>
+  );
+}
+
+function AddToolCard({ mcpUrl, locked, lockedRow }: { mcpUrl: string; locked: boolean; lockedRow: string }) {
   const [copied, setCopied] = useState<string | null>(null);
   const copy = async (id: string, text: string) => {
     try {
@@ -154,9 +173,17 @@ function AddToolCard({ mcpUrl }: { mcpUrl: string }) {
     }
   };
   return (
-    <section className="web-me-card" aria-labelledby="conn-add">
+    <section className={`web-me-card${locked ? " is-locked" : ""}`} aria-labelledby="conn-add" aria-disabled={locked || undefined}>
       <h2 id="conn-add">Add a tool</h2>
-      {toolSetups(mcpUrl).map((t) => (
+      {(locked ? toolSetups(mcpUrl).filter((t) => t.id !== "other") : toolSetups(mcpUrl)).map((t) => locked ? (
+        <div className="web-conn-row" key={t.id}>
+          <span className="web-conn-badge" aria-hidden="true">{t.badge}</span>
+          <div className="web-conn-text">
+            <div className="web-conn-name">{t.name}</div>
+            <div className="web-features-muted">{lockedRow}</div>
+          </div>
+        </div>
+      ) : (
         <div className="web-conn-row" key={t.id}>
           <span className="web-conn-badge" aria-hidden="true">{t.badge}</span>
           <div className="web-conn-text">
