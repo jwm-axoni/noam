@@ -1,6 +1,7 @@
 import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
-import { loadTeamTree } from "../groups/tree.js";
+import { lockUsers } from "../groups/store.js";
+import { loadTeamTree, type TeamTree } from "../groups/tree.js";
 
 /**
  * Space admins (migration 060): who runs a team's space.
@@ -20,6 +21,15 @@ import { loadTeamTree } from "../groups/tree.js";
  */
 
 type Queryable = Pick<pg.Pool, "query">;
+
+/** Reads the org's team tree. A caller checking many spaces in one request passes one memoized loader. */
+export type TreeLoader = () => Promise<TeamTree>;
+
+/** A loader that reads the tree once, however many spaces ask. */
+export function sharedTreeLoader(orgId: string, db: Queryable = defaultPool): TreeLoader {
+  let tree: Promise<TeamTree> | null = null;
+  return () => (tree ??= loadTeamTree(orgId, db as pg.Pool));
+}
 
 export const MAX_SPACE_ADMINS = 50;
 
@@ -62,8 +72,8 @@ export async function readSpaceGroup(
 }
 
 /** The team's lead per the team tree (directory or an admin's fix), if any and still a member. */
-async function treeLead(orgId: string, groupId: string, db: Queryable): Promise<string | null> {
-  const tree = await loadTeamTree(orgId, db as pg.Pool);
+async function treeLead(orgId: string, groupId: string, db: Queryable, load?: TreeLoader): Promise<string | null> {
+  const tree = await (load ? load() : loadTeamTree(orgId, db as pg.Pool));
   return tree.nodes.get(groupId)?.leadUserId ?? null;
 }
 
@@ -77,6 +87,7 @@ export async function spaceRole(
   orgId: string,
   groupId: string | null,
   db: Queryable = defaultPool,
+  loadTree?: TreeLoader,
 ): Promise<"admin" | "space_admin" | null> {
   const { rows } = await db.query<{ role: string | null; steward: boolean; added: boolean }>(
     `SELECT (SELECT role FROM member WHERE "organizationId" = $1 AND "userId" = $2 LIMIT 1) AS role,
@@ -96,7 +107,7 @@ export async function spaceRole(
   if (r.role === "owner" || r.role === "admin") return "admin";
   if (groupId === null) return null;
   if (r.steward || r.added) return "space_admin";
-  return (await treeLead(orgId, groupId, db)) === userId ? "space_admin" : null;
+  return (await treeLead(orgId, groupId, db, loadTree)) === userId ? "space_admin" : null;
 }
 
 /** Everyone who runs this space, built-in first. Assumes the group was checked live. */
@@ -166,7 +177,7 @@ export async function listSpaceAdmins(
 
 export type SpaceAdminChange =
   | { ok: true; changed: boolean }
-  | { ok: false; status: 400 | 404 | 409; code: string; error: string };
+  | { ok: false; status: 400 | 403 | 404 | 409; code: string; error: string };
 
 /** Resolve a workspace member by user id or email, inside this workspace only. */
 export async function resolveMember(orgId: string, who: string, db: Queryable = defaultPool): Promise<string | null> {
@@ -182,6 +193,9 @@ export async function resolveMember(orgId: string, who: string, db: Queryable = 
  * Add `userId` as an admin of the space. Idempotent. Refuses someone not in
  * the workspace and a space already at `MAX_SPACE_ADMINS` added admins. The
  * cap is counted under the group's row lock, so two adds cannot both pass it.
+ * The person is held by the per-user lock `revokeMembership` takes, so an add
+ * cannot land a row for someone who left in the meantime, and the adder's own
+ * right to run the space is checked again under the locks.
  */
 export async function addSpaceAdmin(
   orgId: string,
@@ -200,6 +214,11 @@ export async function addSpaceAdmin(
     if (g.rowCount === 0) {
       await client.query("ROLLBACK");
       return { ok: false, status: 404, code: "not_found", error: "Space not found" };
+    }
+    await lockUsers(client, orgId, [...new Set([userId, addedBy])]);
+    if ((await spaceRole(addedBy, orgId, groupId, client)) === null) {
+      await client.query("ROLLBACK");
+      return { ok: false, status: 403, code: "not_allowed", error: "Only this space's admins can add admins" };
     }
     const m = await client.query(`SELECT 1 FROM member WHERE "organizationId" = $1 AND "userId" = $2`, [orgId, userId]);
     if (m.rowCount === 0) {

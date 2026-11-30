@@ -11,6 +11,7 @@ import {
   type KnowledgeBase,
 } from "../../knowledge/base.js";
 import { canManageKnowledgeBase } from "../../knowledge/base-settings.js";
+import { sharedTreeLoader } from "../../spaces/admins.js";
 import { attributeChanges, contributors, countChanges, type Person, type Snapshot } from "../../knowledge/changes.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
@@ -108,6 +109,8 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
     if (!(await orgRole(orgId, session.userId))) return c.json({ error: "Not a member of this workspace" }, 403);
     const kbs = await listKnowledgeBases(orgId);
     const visibleByVault = new Map<string, Map<string, string>>();
+    // One team tree read for the whole list, not one per knowledge base.
+    const trees: Record<string, ReturnType<typeof sharedTreeLoader>> = {};
     const out = [];
     for (const kb of kbs) {
       let visible = visibleByVault.get(kb.vaultId);
@@ -124,7 +127,7 @@ export function createKnowledgeBaseRoutes(deps: KnowledgeBaseRouteDeps): Hono {
         path,
         writes: await writesKnowledgeBase(session.userId, kb),
         // May this person open its Space settings (`knowledge-base-settings.ts`)?
-        canManage: (await canManageKnowledgeBase(session.userId, kb)) !== null,
+        canManage: (await canManageKnowledgeBase(session.userId, kb, undefined, (trees[kb.orgId] ??= sharedTreeLoader(kb.orgId)))) !== null,
       });
     }
     return c.json({ knowledgeBases: out });

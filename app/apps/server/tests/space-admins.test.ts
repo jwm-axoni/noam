@@ -4,7 +4,8 @@ import { createApp } from "../src/http/app.js";
 import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
 import { canManageKnowledgeBase } from "../src/knowledge/base-settings.js";
 import { effectivePermission } from "../src/permissions/resolver.js";
-import { MAX_SPACE_ADMINS, spaceRole } from "../src/spaces/admins.js";
+import { addSpaceAdmin, MAX_SPACE_ADMINS, spaceRole } from "../src/spaces/admins.js";
+import { clearGroupRowsForRejoin } from "../src/groups/store.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
@@ -238,6 +239,29 @@ describe("space admins", () => {
     expect((await call(agentToken, "list_space_admins", { spaceId: f.team })).isError).toBe(false);
     const viaAgent = await call(agentToken, "add_space_admin", { spaceId: f.team, person: f.other.userId });
     expect(viaAgent.isError).toBe(true);
+    expect(await spaceRole(f.other.userId, f.org, f.team)).toBeNull();
+  });
+
+  it("an add is checked again under the locks, and a row left from a race does not survive a rejoin", async () => {
+    const f = await fixture();
+    // The adder no longer runs the space by the time the add takes the locks.
+    const refused = await addSpaceAdmin(f.org, f.team, f.other.userId, f.mate.userId);
+    expect(refused).toMatchObject({ ok: false, status: 403, code: "not_allowed" });
+    // A row written for someone while they were out is cleared when they come back.
+    await pool.query("INSERT INTO space_admins (group_id, org_id, user_id, added_by) VALUES ($1, $2, $3, $4)", [
+      f.team,
+      f.org,
+      f.other.userId,
+      f.owner.userId,
+    ]);
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      await clearGroupRowsForRejoin(client, f.org, f.other.userId);
+      await client.query("COMMIT");
+    } finally {
+      client.release();
+    }
     expect(await spaceRole(f.other.userId, f.org, f.team)).toBeNull();
   });
 });

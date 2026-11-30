@@ -4,7 +4,7 @@ import { MAX_TYPE_CHARS, MAX_VERIFIERS, normalizeType, type Verifier } from "../
 import { PolicyValidationError } from "../governance/policy.js";
 import { KB_DEFAULT_RECHECK_DAYS } from "./base-defaults.js";
 import type { KnowledgeBase } from "./base.js";
-import { spaceRole } from "../spaces/admins.js";
+import { spaceRole, type TreeLoader } from "../spaces/admins.js";
 
 /**
  * A knowledge base's settings (migration 047; spec: the picked "Plain
@@ -335,8 +335,9 @@ export async function canManageKnowledgeBase(
   userId: string,
   kb: Pick<KnowledgeBase, "orgId" | "groupId">,
   db: Queryable = defaultPool,
+  loadTree?: TreeLoader,
 ): Promise<"admin" | "lead" | null> {
-  const role = await spaceRole(userId, kb.orgId, kb.groupId, db);
+  const role = await spaceRole(userId, kb.orgId, kb.groupId, db, loadTree);
   if (role === "admin") return "admin";
   return role === "space_admin" ? "lead" : null;
 }
