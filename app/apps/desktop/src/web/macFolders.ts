@@ -21,6 +21,29 @@ export interface MacFoldersHost {
   reveal(absPath: string): Promise<void>;
   /** "Reveal in Finder" on a Mac. */
   revealLabel: string;
+  /**
+   * Folders on this Mac outside any workspace (picked options A + C,
+   * docs/design/open-folder/). Only the Mac app passes it; with none, the
+   * Folders "+" is New folder alone and no folder button sits by the name.
+   */
+  local?: MacLocalFolders;
+}
+
+/** A folder on this Mac the person opened before, as the menus list it. */
+export interface LocalFolderEntry {
+  path: string;
+  name: string;
+  /** `~/Documents/Client notes`. */
+  where: string;
+}
+
+export interface MacLocalFolders {
+  /** A hook: the recent local folders, newest first (never a workspace's own). */
+  useRecents(): LocalFolderEntry[];
+  /** Ask for a folder in Finder and open it. Resolves to a message to show, or null. */
+  pick(): Promise<string | null>;
+  /** Open one of the recents. Resolves to a message to show, or null. */
+  open(path: string): Promise<string | null>;
 }
 
 function useBoundFolder(orgId: string | null): MacLocation {

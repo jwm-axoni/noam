@@ -10,5 +10,6 @@
   { "id": "json", "extensions": ["json"], "mimes": ["application/json"], "importRule": "asset", "preview": "json", "embed": "card", "platform": "all", "fallback": "external" },
   { "id": "csv", "extensions": ["csv"], "mimes": ["text/csv"], "importRule": "asset", "preview": "csv", "embed": "card", "platform": "all", "fallback": "external" },
   { "id": "office", "extensions": ["doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp"], "mimes": ["application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.ms-excel", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/vnd.ms-powerpoint", "application/vnd.openxmlformats-officedocument.presentationml.presentation"], "importRule": "asset", "preview": "external", "embed": "card", "platform": "external-app", "fallback": "external" },
+  { "id": "google-shortcut", "extensions": ["gdoc", "gsheet", "gslides", "gform", "gdraw", "gsite", "gmap", "gjam"], "mimes": [], "importRule": "asset", "preview": "external", "embed": "card", "platform": "external-app", "fallback": "external" },
   { "id": "canvas", "extensions": ["canvas"], "mimes": [], "importRule": "asset", "preview": "external", "embed": "card", "platform": "external-app", "fallback": "external" }
 ]

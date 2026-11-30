@@ -524,6 +524,13 @@ export const listTree = (expectedEpoch?: VaultEpoch) =>
 /** Lazy sidebar loading: immediate children of one dir ("" = root). */
 export const listChildren = (path: string, expectedEpoch?: VaultEpoch) =>
   invoke<TreeNode[]>("list_children", { path, expectedEpoch: expectedEpoch ?? null });
+/** Files in one dir ("" = root) the sidebar leaves out: a count and up to 3 names. */
+export interface HiddenFiles {
+  count: number;
+  sample: string[];
+}
+export const listHiddenFiles = (path: string, expectedEpoch?: VaultEpoch) =>
+  invoke<HiddenFiles>("list_hidden_files", { path, expectedEpoch: expectedEpoch ?? null });
 export const readNote = (path: string, expectedEpoch?: VaultEpoch) =>
   invoke<string>("read_note", { path, expectedEpoch: expectedEpoch ?? null });
 export const readNoteSnapshot = (path: string, expectedEpoch?: VaultEpoch) =>

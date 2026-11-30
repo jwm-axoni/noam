@@ -1077,6 +1077,22 @@ New page (`newPageWith`), New folder (`POST /api/folders`), Rename (folder PATCH
 `standInMacFolders` (reads `store.ts readOrgVaults` without opening anything, so `linked`, never `ready`) is kept
 for a shell with no seam. Agents already have every write: `list_folders`, `create_folder`,
 `move_folder`, `list_notes` `folderId`; Reveal is local. Browser proof: `scripts/web-e2e-mac-folders.mjs`.
+**Folders on this Mac** (picked options A + C, mockups + parity list in `docs/design/open-folder/`, the Mac app only):
+`MacFoldersHost.local` (`web/macFolders.ts MacLocalFolders`: `useRecents`, `pick`, `open`), which only `DesktopWebApp`
+passes. The Folders "+" becomes a menu (New folder / Open a folder on this Mac…) with an ON THIS MAC list of recents
+in the band (`MacFoldersBand OnThisMac`), and a folder button sits by the person's name (`LocalFolderMenus.tsx
+LocalFolderFootButton`, a `MenuButton` with `fixed`: portalled to `<body>` and placed on the window, so the sidebar's
+scroll box cannot cut it off). Opening one runs `planOpenFolder` (a workspace's own folder is refused), then
+`local.detach()` and the classic `store.openLocalVault` (Rust holds ONE folder, so the workspace's sync stops first),
+and `DesktopWebApp` swaps the workspace screens for `web/LocalFolderApp.tsx` (the path in
+`localStorage["noam.mac.localFolder"]`, reopened at launch; Back clears it and the workspace screens mount and attach
+again). The view: the tree from the classic store (`localRows`, a type tag per row), a name filter, the hidden-file
+line (Rust `list_hidden_files`: regular files outside `file-types.json`, a count and three names), Markdown pages in
+the classic `Editor` (sync off, so they save to the `.md`), previews through `FilePreview` read only, Office files and
+Google shortcuts (`file-types.json` `google-shortcut`, `preview: external`) on a card that hands them to their app.
+No agent tool: a server agent cannot reach a folder on someone's Mac. Every decision is in the pure
+`localFolderModel.ts`. Browser proof: `scripts/web-e2e-open-folder.mjs` (demo seed, a Tauri stand-in that also plays
+Rust for one folder).
 
 ### Server (`app/apps/server/src/`)
 Two listeners, one Node process (`index.ts`): Hocuspocus WS (:3011) + Hono HTTP (:3010). The same

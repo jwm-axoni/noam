@@ -143,6 +143,7 @@ pub fn run() {
             commands::is_vault,
             commands::list_tree,
             commands::list_children,
+            commands::list_hidden_files,
             commands::read_note,
             commands::read_note_snapshot,
             commands::note_exists,

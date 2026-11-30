@@ -16810,3 +16810,384 @@ form.web-kbhome-card.is-add {
     gap: 6px 12px;
   }
 }
+
+/* ---- Folders on this Mac (picked options A + C, docs/design/open-folder/) ---- */
+.web-menu-label.has-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 5px 0;
+  line-height: 1.3;
+}
+.web-menu-sub {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.web-menu-item:has(.web-menu-label.has-sub) {
+  align-items: flex-start;
+}
+.web-menu-item:has(.web-menu-label.has-sub) .web-menu-check {
+  margin-top: 7px;
+}
+.web-sec-add-wrap {
+  flex: none;
+}
+.web-folders-add-menu {
+  min-width: 280px;
+}
+.web-localfolder-icon {
+  color: var(--success);
+}
+.web-folders-local {
+  margin: 8px 0 0;
+}
+.web-folders-local-head {
+  margin: 0;
+  padding: 4px 8px 2px;
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.web-side-foot {
+  position: relative;
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  margin: auto 0 0;
+}
+.web-side-foot > .web-side-me {
+  margin: 0;
+}
+.web-side-foot.has-local .web-side-me-gear {
+  padding-left: 36px;
+}
+.web-localfolder-wrap {
+  position: absolute;
+  top: 50%;
+  right: 34px;
+  transform: translateY(-50%);
+}
+.web-localfolder-btn {
+  width: 28px;
+  height: 28px;
+}
+.web-localfolder-btn svg {
+  width: 15px;
+  height: 15px;
+}
+.web-menu.is-up {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+/* A menu inside a scrolling sidebar band is placed on the window instead, so
+   the band's scroll box cannot cut it off (MenuButton `fixed`). */
+.web-menu.is-fixed {
+  position: fixed;
+  z-index: 1200;
+}
+
+.web-localfolder-menu {
+  min-width: 260px;
+}
+.web-menu-note.web-localfolder-head {
+  color: var(--text-tertiary);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.web-localfolder-side {
+  padding-top: 0;
+}
+.web-localfolder-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 0 8px;
+}
+.web-localfolder-mono {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  background: var(--success-soft);
+  color: var(--success);
+}
+.web-localfolder-mono svg {
+  width: 16px;
+  height: 16px;
+}
+.web-localfolder-title {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.25;
+}
+.web-localfolder-title strong {
+  overflow: hidden;
+  font-size: 14px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-localfolder-title span {
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+.web-localfolder-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-tertiary);
+}
+.web-localfolder-search svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.web-localfolder-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  outline: none;
+}
+.web-localfolder-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}
+.web-localfolder-tree {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.web-localfolder-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 8px 0 calc(8px + var(--folder-depth, 0) * 16px);
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+}
+.web-localfolder-tree li {
+  --pad: calc(var(--folder-depth, 0) * 16px);
+}
+.web-localfolder-tree li .web-localfolder-row {
+  padding-left: calc(8px + var(--pad));
+}
+.web-localfolder-row:hover {
+  background: var(--bg-hover);
+}
+.web-localfolder-row.is-active {
+  background: var(--accent-soft, var(--bg-hover));
+  color: var(--accent);
+}
+.web-localfolder-row:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.web-localfolder-row > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  color: var(--text-tertiary);
+}
+.web-localfolder-row > svg.is-doc {
+  color: #3b6fd1;
+}
+.web-localfolder-row > svg.is-pdf {
+  color: #c2413b;
+}
+.web-localfolder-row > svg.is-sheet {
+  color: #1f8a4c;
+}
+.web-localfolder-row > svg.is-image,
+.web-localfolder-row > svg.is-slides {
+  color: #b7791f;
+}
+.web-localfolder-caret {
+  display: inline-flex;
+  width: 12px;
+  margin-left: -4px;
+  color: var(--text-tertiary);
+  transition: transform 120ms ease;
+}
+.web-localfolder-caret svg {
+  width: 12px;
+  height: 12px;
+}
+.web-localfolder-caret.is-open {
+  transform: rotate(90deg);
+}
+.web-localfolder-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.web-localfolder-ext {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+.web-localfolder-hidden,
+.web-localfolder-note {
+  margin: 8px 0;
+  padding: 0 8px;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+.web-localfolder-foot {
+  cursor: default;
+}
+.web-localfolder-foot:hover {
+  background: none;
+}
+.web-localfolder-main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+.web-localfolder-page {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+.web-localfolder-page .editor-wrap {
+  flex: 1;
+  min-height: 0;
+}
+.web-localfolder-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 13px;
+}
+.web-localfolder-bar-end {
+  display: flex;
+  gap: 8px;
+  margin-left: auto;
+}
+.web-localfolder-bar .web-btn svg,
+.web-localfolder-empty .web-btn svg {
+  width: 14px;
+  height: 14px;
+  margin-right: 4px;
+  vertical-align: -2px;
+}
+.web-localfolder-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.web-localfolder-chip svg {
+  width: 13px;
+  height: 13px;
+}
+.web-localfolder-muted {
+  color: var(--text-tertiary);
+}
+.web-localfolder-preview {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.web-localfolder-preview > * {
+  flex: 1;
+}
+.web-localfolder-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px;
+  color: var(--text-secondary);
+  text-align: center;
+}
+.web-localfolder-empty p {
+  margin: 0;
+}
+.web-localfolder-card {
+  max-width: 460px;
+  padding: 20px 22px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+  text-align: left;
+}
+.web-localfolder-card h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  color: var(--text-primary);
+  font-size: 16px;
+}
+.web-localfolder-card h2 svg {
+  width: 18px;
+  height: 18px;
+  color: #3b6fd1;
+}
+.web-localfolder-card p {
+  margin: 0 0 14px;
+  line-height: 1.5;
+}
+.web-localfolder-actions {
+  display: flex;
+  gap: 8px;
+}
+.web-localfolder-toast {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 1500;
+  max-width: 420px;
+  padding: 10px 14px;
+  border-radius: 8px;
+  background: var(--text-primary);
+  color: var(--bg-surface);
+  font-size: 13px;
+  cursor: pointer;
+}
+.web-folder-open svg.web-localfolder-icon,
+.web-menu-check svg.web-localfolder-icon {
+  color: var(--success);
+}

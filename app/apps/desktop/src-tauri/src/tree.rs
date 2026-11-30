@@ -203,6 +203,43 @@ fn walk_dir(dir: &Path, rel_prefix: &str) -> AppResult<Vec<TreeNode>> {
     Ok(dirs)
 }
 
+/// Files in one folder that the sidebar leaves out: not hidden by name (dotfiles,
+/// `.context`, …) and not a folder, just a type the file-type contract does not
+/// surface (`archive.zip`, `data.sqlite`). The Mac app's opened-folder view says
+/// how many there are, so a folder never looks as if files went missing. At most
+/// [`HIDDEN_SAMPLE`] names come back.
+#[derive(Debug, Serialize, Clone, Default, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct HiddenFiles {
+    pub count: u32,
+    pub sample: Vec<String>,
+}
+
+pub const HIDDEN_SAMPLE: usize = 3;
+
+pub fn hidden_files(dir: &Path) -> HiddenFiles {
+    let mut out = HiddenFiles::default();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    let mut names: Vec<String> = Vec::new();
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if is_ignored_name(&name) || is_allowed_file(&name) {
+            continue;
+        }
+        if !entry.file_type().map(|t| t.is_file()).unwrap_or(false) {
+            continue;
+        }
+        out.count += 1;
+        names.push(name);
+    }
+    names.sort_by_key(|n| n.to_lowercase());
+    names.truncate(HIDDEN_SAMPLE);
+    out.sample = names;
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -331,4 +368,22 @@ mod tests {
             assert!(dir.children_loaded);
         }
     }
+    #[test]
+    fn hidden_files_counts_only_unsurfaced_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        fs::write(root.join("a.md"), b"# A").unwrap();
+        fs::write(root.join("report.pdf"), b"%PDF").unwrap();
+        fs::write(root.join("data.sqlite"), b"x").unwrap();
+        fs::write(root.join("Archive.zip"), b"x").unwrap();
+        fs::write(root.join("b.bin"), b"x").unwrap();
+        fs::write(root.join("c.exe"), b"x").unwrap();
+        fs::write(root.join(".DS_Store"), b"x").unwrap();
+        fs::create_dir_all(root.join("sub.zip")).unwrap();
+        let h = hidden_files(root);
+        assert_eq!(h.count, 4);
+        assert_eq!(h.sample, vec!["Archive.zip", "b.bin", "c.exe"]);
+        assert_eq!(hidden_files(&root.join("missing")), HiddenFiles::default());
+    }
+
 }

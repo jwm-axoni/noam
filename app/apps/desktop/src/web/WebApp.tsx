@@ -81,6 +81,7 @@ import {
 } from "./tree";
 import { WebSignIn } from "./WebSignIn";
 import { MacFoldersBand } from "./MacFoldersBand";
+import { LocalFolderFootButton } from "./LocalFolderMenus";
 import type { MacFoldersHost } from "./macFolders";
 import { childPath } from "./macFoldersModel";
 import { defaultBrowserHost, useWebHost, WebHostContext, type ShellLocation, type WebHost } from "./host";
@@ -2084,22 +2085,25 @@ function WebWorkspace({
               }
             />
           )}
-          <a
-            href={settingsHref(vaultKey(vault), "me")}
-            className={`web-side-me${showSettings && settingsTab === "me" ? " is-active" : ""}`}
-            aria-label={`Your settings (${user.name || user.email})`}
-            data-rail-tip="Your settings"
-            onClick={(e) => {
-              if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-              e.preventDefault();
-              setSheetOpen(false);
-              navigate(settingsHref(vaultKey(vault), "me"));
-            }}
-          >
-            <Avatar label={user.name || user.email} />
-            <span className="web-side-me-name">{user.name || user.email}</span>
-            <span className="web-side-me-gear" aria-hidden="true">{ICON.sliders}</span>
-          </a>
+          <div className={`web-side-foot${macFolders?.local && !rail ? " has-local" : ""}`}>
+            <a
+              href={settingsHref(vaultKey(vault), "me")}
+              className={`web-side-me${showSettings && settingsTab === "me" ? " is-active" : ""}`}
+              aria-label={`Your settings (${user.name || user.email})`}
+              data-rail-tip="Your settings"
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+                e.preventDefault();
+                setSheetOpen(false);
+                navigate(settingsHref(vaultKey(vault), "me"));
+              }}
+            >
+              <Avatar label={user.name || user.email} />
+              <span className="web-side-me-name">{user.name || user.email}</span>
+              <span className="web-side-me-gear" aria-hidden="true">{ICON.sliders}</span>
+            </a>
+            {macFolders?.local && !rail && <LocalFolderFootButton local={macFolders.local} onMessage={(m) => toast(m, "error")} />}
+          </div>
           {rail && (
             <button
               type="button"
