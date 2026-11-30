@@ -400,7 +400,7 @@ try {
   const rootAfter = (await db.query("SELECT count(*)::int AS n FROM notes WHERE rel_path NOT LIKE '%/%' AND deleted_at IS NULL")).rows[0].n;
   check("…and nothing new sits at the shared root", rootAfter === rootBefore, `${rootBefore} → ${rootAfter}`);
   await page.locator(".web-side-top .web-vault-switch").click();
-  await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Vault" }).click();
+  await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Workspace" }).click();
   await page.waitForFunction(() => document.querySelector(".web-vault-sub")?.textContent === "Company space", null, { timeout: 15000 });
 
   // ── 390 px ────────────────────────────────────────────────────────────────

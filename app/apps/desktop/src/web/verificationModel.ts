@@ -435,7 +435,7 @@ export function canNameVerifiers(view: NoteVerification): boolean {
 
 /** Why the rule controls are locked, in plain words, or null when they are not. */
 export function ruleLockReason(view: NoteVerification): string | null {
-  if (!view.governed) return "Governance isn't on for this workspace. An owner or admin can turn it on in Settings → Governance.";
+  if (!view.governed) return "Verification isn't on for this workspace. An owner or admin can turn it on in Settings → Verification.";
   if (!view.canEditRule) return "Only a workspace owner or admin, or the page's author, can change how it is verified.";
   return null;
 }
@@ -525,7 +525,7 @@ export function verificationErrorText(e: unknown): string {
     case "content_not_on_server":
       return "This page hasn't finished saving to the server yet. Try again in a moment.";
     case "governance_off":
-      return "Governance isn't on for this workspace yet.";
+      return "Verification isn't on for this workspace yet.";
     case "page_not_loaded":
       return "Wait for the page to finish loading, then approve again.";
     case "verified_locked":

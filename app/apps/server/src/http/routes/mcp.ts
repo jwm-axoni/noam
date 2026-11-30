@@ -126,9 +126,9 @@ async function resolveActiveOrg(
 
 /** The scope presets Settings offers, each a template over `expandPreset`. */
 const PRESETS: Array<{ name: ScopePreset; description: string }> = [
-  { name: "reader", description: "Read every note in the vault; write nothing." },
-  { name: "drafter", description: "Read the whole vault; write only inside one folder." },
-  { name: "editor", description: "Read and write every note in the vault." },
+  { name: "reader", description: "Read every note in the workspace; write nothing." },
+  { name: "drafter", description: "Read the whole workspace; write only inside one folder." },
+  { name: "editor", description: "Read and write every note in the workspace." },
 ];
 
 const MANAGER_ROLES = new Set(["owner", "admin"]);
@@ -313,9 +313,9 @@ export function createMcpRoutes(deps: McpDeps): Hono {
     const session = await getSession(c);
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const org = await resolveActiveOrg(session.userId, session.activeOrganizationId);
-    if (!org) return c.json({ error: "No active vault" }, 400);
+    if (!org) return c.json({ error: "No active workspace" }, 400);
     const role = await orgRole(org, session.userId);
-    if (!role) return c.json({ error: "Not a member of this vault" }, 403);
+    if (!role) return c.json({ error: "Not a member of this workspace" }, 403);
     const tokens = await listMcpTokens({
       userId: session.userId,
       organizationId: org,
@@ -349,9 +349,9 @@ export function createMcpRoutes(deps: McpDeps): Hono {
     if (body.kind !== "agent") return c.json({ error: "invalid_kind" }, 400);
 
     const org = await resolveActiveOrg(session.userId, session.activeOrganizationId);
-    if (!org) return c.json({ error: "No active vault" }, 400);
+    if (!org) return c.json({ error: "No active workspace" }, 400);
     const role = await orgRole(org, session.userId);
-    if (!role) return c.json({ error: "Not a member of this vault" }, 403);
+    if (!role) return c.json({ error: "Not a member of this workspace" }, 403);
     if (!MANAGER_ROLES.has(role)) return c.json({ error: "owner_or_admin_required" }, 403);
     if (typeof body.participantId !== "string" || !body.participantId) {
       return c.json({ error: "participant_required" }, 400);

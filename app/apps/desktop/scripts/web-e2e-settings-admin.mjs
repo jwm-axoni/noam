@@ -210,7 +210,7 @@ try {
   check(
     "Vault settings lists every page in the picked order",
     JSON.stringify(navRows.map((t) => t.trim()).slice(navRows.findIndex((t) => t.trim() === "General"))) ===
-      JSON.stringify(["General", "Members", "Groups & departments", "Managed spaces", "Service identities", "Egress allowlist", "Governance", "Features", "Billing"]),
+      JSON.stringify(["General", "Members", "Groups & departments", "Managed spaces", "Service identities", "Egress allowlist", "Verification", "Features", "Billing"]),
     navRows.join(" | "),
   );
 

@@ -90,7 +90,7 @@ export const VAULT_SETTINGS_ROWS: readonly { tab: Exclude<SettingsTab, "me" | "h
   { tab: "usage", label: "Usage" },
   { tab: "service", label: "Service identities" },
   { tab: "egress", label: "Egress allowlist" },
-  { tab: "governance", label: "Governance" },
+  { tab: "governance", label: "Verification" },
   { tab: "features", label: "Features" },
   { tab: "system", label: "System" },
   { tab: "billing", label: "Billing" },

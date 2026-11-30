@@ -356,7 +356,7 @@ function demoHome(vaultId: string, docIdByPath: Map<string, string>, groupIdByNa
   const groups: LinkGroup[] = [];
   const start = [
     link("Your first week", "HR/Onboarding/Your first week.md", "hand", 0),
-    link("Vault index", "_Vault Index.md", "book", 1),
+    link("Workspace index", "_Workspace Index.md", "book", 1),
   ].filter((l) => l !== null);
   if (start.length) groups.push({ title: "Getting started", links: start });
   // The showcase's own pages (scripts/demo/showcase.ts), when present.

@@ -476,7 +476,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const g = await noteGate(c);
     if (g instanceof Response) return g;
     if (!g.governed) {
-      return c.json({ error: "Turn on governance for this workspace first", code: "governance_off" }, 409);
+      return c.json({ error: "Turn on verification for this workspace first", code: "governance_off" }, 409);
     }
     if (!canEditRule(g)) {
       return c.json(
@@ -556,7 +556,7 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
     const g = await noteGate(c);
     if (g instanceof Response) return g;
     if (!g.governed) {
-      return c.json({ error: "Turn on governance for this workspace first", code: "governance_off" }, 409);
+      return c.json({ error: "Turn on verification for this workspace first", code: "governance_off" }, 409);
     }
     const body = await c.req.json().catch(() => ({}));
     const action = body?.action;

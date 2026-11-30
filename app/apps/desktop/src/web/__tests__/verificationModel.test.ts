@@ -245,7 +245,7 @@ describe("labels and permissions", () => {
   });
   it("explains a locked rule and locked verifiers", () => {
     expect(ruleLockReason(view())).toBeNull();
-    expect(ruleLockReason(view({ governed: false }))).toMatch(/Governance isn't on/);
+    expect(ruleLockReason(view({ governed: false }))).toMatch(/Verification isn't on/);
     expect(ruleLockReason(view({ canEditRule: false }))).toMatch(/owner or admin, or the page's author/);
     expect(verifierLockReason(view())).toBeNull();
     expect(verifierLockReason(view({ canTurnOff: false }))).toMatch(/Only a workspace owner or admin can name verifiers/);
@@ -336,7 +336,7 @@ describe("verificationErrorText", () => {
   });
   it("words the known codes", () => {
     expect(verificationErrorText({ status: 409, body: { code: "revision_conflict" } })).toMatch(/changed while you were reading/);
-    expect(verificationErrorText({ status: 409, body: { code: "governance_off" } })).toMatch(/Governance isn't on/);
+    expect(verificationErrorText({ status: 409, body: { code: "governance_off" } })).toMatch(/Verification isn't on/);
     expect(verificationErrorText({ status: 404 })).toBe("This page is gone.");
     expect(verificationErrorText(new Error("boom"))).toBe("Couldn't save. Try again.");
   });

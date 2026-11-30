@@ -177,7 +177,7 @@ try {
   await page.waitForFunction(() => document.querySelectorAll(".web-space-card").length >= 3, null, { timeout: 15000 });
   await page.waitForFunction(() => document.querySelectorAll(".web-space-card").length >= 5, null, { timeout: 15000 });
   const cards = await menu.locator(".web-space-card strong").allInnerTexts();
-  check("cards: the owner's teams, then the vault and My notes", JSON.stringify(cards) === JSON.stringify(["HR", "IT", "Sales", "Demo Vault", "My notes"]), cards.join(" | "));
+  check("cards: the owner's teams, then the vault and My notes", JSON.stringify(cards) === JSON.stringify(["HR", "IT", "Sales", "Demo Workspace", "My notes"]), cards.join(" | "));
   const subs = await menu.locator(".web-space-card .web-space-text span").allInnerTexts();
   check("the company card says everyone", subs[3] === "Company · everyone", subs[3]);
   check("a team card counts its people", /^Your team · \d+ (people|person)$/.test(subs[0]), subs[0]);
@@ -246,14 +246,14 @@ try {
   await openMenu(page);
   await page.locator(".web-space-menu .web-space-card", { hasText: "My notes" }).click();
   await page.waitForFunction(() => document.querySelector(".web-vault-label")?.textContent === "My notes", null, { timeout: 15000 });
-  check("My notes is a personal space", (await text(page.locator(".web-vault-sub"))) === "Personal space · Demo Vault");
+  check("My notes is a personal space", (await text(page.locator(".web-vault-sub"))) === "Personal space · Demo Workspace");
   await page.locator(".web-list-heading").waitFor();
   check("its list is named My notes", /^My notes/.test(await text(page.locator(".web-list-heading .web-list-count"))));
   await page.screenshot({ path: join(SHOTS, "spaces-personal.png") });
 
   // Back to the company.
   await openMenu(page);
-  await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Vault" }).click();
+  await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Workspace" }).click();
   await page.waitForFunction(() => document.querySelector(".web-vault-sub")?.textContent === "Company space", null, { timeout: 15000 });
 
   // ── A team list left over from the old Teams section ─────────────────────
@@ -274,7 +274,7 @@ try {
   check("…with All notes highlighted", (await activeRow.count()) === 1);
   // Back to the company, All notes open: the Tolaria-style highlighted row and pills.
   await openMenu(page);
-  await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Vault" }).click();
+  await page.locator(".web-space-menu .web-space-card", { hasText: "Demo Workspace" }).click();
   await page.waitForFunction(() => document.querySelector(".web-vault-sub")?.textContent === "Company space", null, { timeout: 15000 });
   await page.locator(".web-sections .web-side-nav-row", { hasText: "All notes" }).click();
   await page.locator(".web-sections .web-side-nav-row.is-active", { hasText: "All notes" }).waitFor({ timeout: 15000 });

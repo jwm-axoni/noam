@@ -438,7 +438,7 @@ export function createShareRoutes(deps: ShareDeps): Hono {
     // (`isDenied` resolves folders and files), so it would be a row that looks
     // like a block and blocks nothing.
     if (permission === "denied" && resourceType === "vault" && principalType !== "org") {
-      return c.json({ error: "a vault-wide block applies to the team" }, 400);
+      return c.json({ error: "a workspace-wide block applies to the team" }, 400);
     }
 
     // A group (or department) principal GRANTS only. `locked` and `denied`
