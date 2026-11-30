@@ -176,6 +176,11 @@ import {
 import { actionsFor, kbCrumbs, inKnowledgeBasePath, kbForSpace, linkableNotes, publishTargets, sideFor, type KbSide } from "./kbModel";
 import { Avatar } from "../components/Avatar";
 
+/** The open page as the row menu's windows take it (Rename, Move to…, Delete in the ⋯ menu). */
+function pageTarget(n: { docId: string; path: string; label: string }): RowTarget {
+  return { docId: n.docId, path: n.path, label: n.label };
+}
+
 function folderPathById(nodes: readonly WebTreeNode[], id: string): string | null {
   for (const n of nodes) {
     if (n.kind !== "folder") continue;
@@ -1684,7 +1689,18 @@ function WebWorkspace({
     ...(kbPublishTargets.length > 0
       ? ([{ key: "publish-to-kb", label: "Publish to knowledge base…", onSelect: () => setPublishingToKb(true) }] as const)
       : []),
-    ...(note ? (["separator", { key: "export", label: "Export…", onSelect: () => setExporting(true) }] as const) : []),
+    // The open page's own Rename / Move / Delete: the row menu's windows, on this page. Like the row
+    // menu they add no permission; a refusal is the server's, in plain words.
+    ...(note
+      ? ([
+          "separator",
+          { key: "rename", label: "Rename", onSelect: () => setRowDialog({ kind: "rename", target: pageTarget(note) }) },
+          { key: "move", label: "Move to…", onSelect: () => setRowDialog({ kind: "move", target: pageTarget(note) }) },
+          { key: "export", label: "Export…", onSelect: () => setExporting(true) },
+          "separator",
+          { key: "delete", label: "Delete", onSelect: () => setRowDialog({ kind: "delete", target: pageTarget(note) }) },
+        ] as const)
+      : []),
   ];
   const sidebarTop = (
     <SidebarTop
