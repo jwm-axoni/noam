@@ -19,6 +19,8 @@
 //      refused in plain words (the app's toast) with nothing renamed;
 //    - while a rename is out the heading takes no typing (a held PATCH);
 //    - an ordinary page outside the knowledge base renames the same way;
+//    - a verified (locked) page's heading is plain until Edit, then renames
+//      like any other (the verified lock, #173: the page opens read-only);
 //    - a published knowledge base page opens on its Published side, whose
 //      heading is plain (read-only);
 //    - 390 px.
@@ -288,10 +290,26 @@ try {
   check("clicking away saves the name too", blurred.rel_path === `${kb.path}/Expense FAQ.md`, blurred.rel_path);
 
   // ── An ordinary page, outside every knowledge base ────────────────────────
-  const plain = await one(
-    `SELECT id, rel_path FROM notes WHERE deleted_at IS NULL AND rel_path ILIKE 'HR/%.md' AND rel_path NOT ILIKE '%knowledge base%'
-       AND rel_path NOT LIKE '%/\\_%' ORDER BY rel_path LIMIT 1`,
-  );
+  // Not a verified one: those open locked (read-only) until Edit, which the
+  // next section covers. The verification GET is the lock's one authority.
+  const isLocked = async (docId) => {
+    const r = await page.request.get(`${ORIGIN}/api/notes/${encodeURIComponent(docId)}/verification`);
+    if (!r.ok()) throw new Error(`verification GET ${r.status()} for ${docId}`);
+    return (await r.json()).locked === true;
+  };
+  const hrPages = (
+    await db.query(
+      `SELECT id, rel_path FROM notes WHERE deleted_at IS NULL AND rel_path ILIKE 'HR/%.md' AND rel_path NOT ILIKE '%knowledge base%'
+         AND rel_path NOT LIKE '%/\\_%' ORDER BY rel_path`,
+    )
+  ).rows;
+  let plain = null;
+  let verified = null;
+  for (const row of hrPages) {
+    if (await isLocked(row.id)) verified ??= row;
+    else plain ??= row;
+    if (plain && verified) break;
+  }
   check("the demo seed has an ordinary HR page", !!plain, plain?.rel_path);
   await page.goto(`${ORIGIN}/v/demo-vault/n/${plain.id}`, { waitUntil: "load" });
   await page.locator(".web-note .cm-content").waitFor({ timeout: 20000 });
@@ -303,6 +321,31 @@ try {
   await page.keyboard.press("Enter");
   const plainAfter = await waitPath(plain.id, (p) => p === `${dir}/Renamed from its title.md`);
   check("an ordinary page renames from its title too", plainAfter.rel_path === `${dir}/Renamed from its title.md`, plainAfter.rel_path);
+
+  // ── A verified page: locked until Edit, then its title renames too ───────
+  check("the demo seed has a verified (locked) HR page", !!verified, verified?.rel_path);
+  await page.goto(`${ORIGIN}/v/demo-vault/n/${verified.id}`, { waitUntil: "load" });
+  await page.locator(".web-note .cm-content").waitFor({ timeout: 20000 });
+  const editBtn = page.getByRole("button", { name: "Edit", exact: true });
+  await editBtn.waitFor({ timeout: 10000 });
+  check("a locked page's heading is plain, not a box", (await titleBox(page).count()) === 0);
+  check("…and not editable", (await page.locator(".web-note-head [contenteditable]").count()) === 0);
+  await editBtn.click();
+  await page.locator(".web-verify-edit-pop").getByRole("button", { name: "Edit page" }).click();
+  await page.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 5000 });
+  await titleBox(page).waitFor({ timeout: 10000 });
+  check("after Edit the heading is the Page title box", (await titleBox(page).count()) === 1);
+  const vDir = verified.rel_path.slice(0, verified.rel_path.lastIndexOf("/"));
+  const vStem = verified.rel_path.slice(vDir.length + 1, -3);
+  await titleBox(page).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type(`${vStem} (renamed)`);
+  await page.keyboard.press("Enter");
+  const vAfter = await waitPath(verified.id, (p) => p === `${vDir}/${vStem} (renamed).md`);
+  check("…and renames the page", vAfter.rel_path === `${vDir}/${vStem} (renamed).md`, vAfter.rel_path);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await page.waitForTimeout(300);
+  check("Done locks the heading again", (await titleBox(page).count()) === 0 && (await editBtn.count()) === 1);
 
   // ── Read-only: a published knowledge base page opens on its Published side ──
   const RULES = "Sales/Knowledge base/Pricing/Pricing approval rules.md";
