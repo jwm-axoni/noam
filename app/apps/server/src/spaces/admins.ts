@@ -257,14 +257,42 @@ export async function removeSpaceAdmin(
   orgId: string,
   group: { id: string; name: string },
   userId: string,
-  db: Queryable = defaultPool,
+  removedBy: string,
+  db: pg.Pool = defaultPool,
 ): Promise<SpaceAdminChange> {
-  const del = await db.query("DELETE FROM space_admins WHERE group_id = $1 AND org_id = $2 AND user_id = $3", [
-    group.id,
-    orgId,
-    userId,
-  ]);
-  if ((del.rowCount ?? 0) > 0) return { ok: true, changed: true };
+  // Under the same locks as an add, so a self-add racing this removal waits
+  // for it and then finds its adder no longer runs the space.
+  const client = await db.connect();
+  let deleted = false;
+  try {
+    await client.query("BEGIN");
+    const g = await client.query("SELECT 1 FROM groups WHERE id = $1 AND org_id = $2 AND deleted_at IS NULL FOR UPDATE", [
+      group.id,
+      orgId,
+    ]);
+    if (g.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return { ok: false, status: 404, code: "not_found", error: "Space not found" };
+    }
+    await lockUsers(client, orgId, [...new Set([userId, removedBy])]);
+    if ((await spaceRole(removedBy, orgId, group.id, client)) === null) {
+      await client.query("ROLLBACK");
+      return { ok: false, status: 403, code: "not_allowed", error: "Only this space's admins can remove admins" };
+    }
+    const del = await client.query("DELETE FROM space_admins WHERE group_id = $1 AND org_id = $2 AND user_id = $3", [
+      group.id,
+      orgId,
+      userId,
+    ]);
+    deleted = (del.rowCount ?? 0) > 0;
+    await client.query("COMMIT");
+  } catch (err) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw err;
+  } finally {
+    client.release();
+  }
+  if (deleted) return { ok: true, changed: true };
   const admins = await listSpaceAdmins(orgId, group, db);
   if (admins.builtIn.some((b) => b.userId === userId)) {
     return {

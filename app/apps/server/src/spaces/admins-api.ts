@@ -109,7 +109,7 @@ export async function removeSpaceAdminAs(
   who: string,
 ): Promise<SpaceAdminWrite> {
   const userId = (await resolveMember(orgId, who)) ?? who;
-  const r = await removeSpaceAdmin(orgId, group, userId);
+  const r = await removeSpaceAdmin(orgId, group, userId, actorId);
   if (!r.ok) return r;
   if (r.changed) {
     const { rows } = await pool.query<{ name: string }>(`SELECT name FROM "user" WHERE id = $1`, [userId]);

@@ -4,7 +4,7 @@ import { createApp } from "../src/http/app.js";
 import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
 import { canManageKnowledgeBase } from "../src/knowledge/base-settings.js";
 import { effectivePermission } from "../src/permissions/resolver.js";
-import { addSpaceAdmin, MAX_SPACE_ADMINS, spaceRole } from "../src/spaces/admins.js";
+import { addSpaceAdmin, MAX_SPACE_ADMINS, removeSpaceAdmin, spaceRole } from "../src/spaces/admins.js";
 import { clearGroupRowsForRejoin } from "../src/groups/store.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
@@ -247,6 +247,18 @@ describe("space admins", () => {
     // The adder no longer runs the space by the time the add takes the locks.
     const refused = await addSpaceAdmin(f.org, f.team, f.other.userId, f.mate.userId);
     expect(refused).toMatchObject({ ok: false, status: 403, code: "not_allowed" });
+    // A removal is checked under the same locks, so a self-add queued behind it is refused afterwards.
+    await addSpaceAdmin(f.org, f.team, f.mate.userId, f.lead.userId);
+    // Whichever runs first, the removal is the last word.
+    const [removed] = await Promise.all([
+      removeSpaceAdmin(f.org, { id: f.team, name: "GTM Ops" }, f.mate.userId, f.lead.userId),
+      new Promise((r) => setTimeout(r, 20)).then(() => addSpaceAdmin(f.org, f.team, f.mate.userId, f.mate.userId)),
+    ]);
+    expect(removed).toMatchObject({ ok: true, changed: true });
+    expect(await spaceRole(f.mate.userId, f.org, f.team)).toBeNull();
+    expect(await removeSpaceAdmin(f.org, { id: f.team, name: "GTM Ops" }, f.lead.userId, f.mate.userId)).toMatchObject({
+      status: 403,
+    });
     // A row written for someone while they were out is cleared when they come back.
     await pool.query("INSERT INTO space_admins (group_id, org_id, user_id, added_by) VALUES ($1, $2, $3, $4)", [
       f.team,
