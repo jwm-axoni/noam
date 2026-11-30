@@ -992,6 +992,18 @@ reads the page's verification and, when `renameNeedsReview`, says the new name g
 byline of a page a rename sent back shows "Renamed from **<old>** on <day>." (`renamedBar`), and its Inbox row
 "<who> renamed it from ~~<old>~~" with Still accurate under a recurring check (`inboxModel.ts reviewStrip`
 `stillAccurate`). Browser proof: `scripts/web-e2e-rename-review.mjs` (demo seed).
+**Space settings › Admins and Reviewers by section** (picked option A, parity list in `docs/design/space-admins/`):
+a team's space gains an Admins tab (`SpaceAdminsPage.tsx`, `/v/:vault/space/team/:groupId/admins`,
+`routes.ts spaceAdminsHref`; never for the company space), shown beside the other Space settings tabs to
+whoever may change them. It lists the built-in admins (the team's lead and stewards, "Can't be removed
+here"), the ones added ("Added by <who> · <day>", Remove behind an inline Keep / Remove), "+ Add an admin"
+(a search over `?directory=1`) and a line naming the workspace admins, through `GET/POST/DELETE
+/api/orgs/:orgId/spaces/:groupId/admins`; refusals are put in plain words. The Knowledge base tab gains a
+"Reviewers by section" table once the knowledge base has more than one section (`sections` from the
+settings GET, General last; Change opens the reviewer search for that row; a section with none reads "Uses
+the reviewers above (<names>)") and an "Also tell when pages need a check" row, both saved by the existing
+one Save (`settings.sectionReviewers`, `settings.alsoNotify`). Every decision is in the pure
+`spaceAdminsModel.ts` and `kbSettingsModel.ts`. Browser proof: `scripts/web-e2e-space-admins.mjs` (demo seed).
 **Knowledge base page** (picked mockups + option A "Published / Draft", parity list in `docs/design/kb-page/`,
 `KnowledgeBase.tsx`): a note inside a knowledge base reads `GET /api/notes/:docId/kb`. A published-only
 reader gets the approved text in a read-only view and one "Verified" mark by the author; no switch, no

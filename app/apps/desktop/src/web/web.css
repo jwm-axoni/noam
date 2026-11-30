@@ -16614,3 +16614,199 @@ form.web-kbhome-card.is-add {
 .web-svp-status.is-ok {
   color: color-mix(in srgb, var(--success) 70%, var(--text-primary));
 }
+
+/* ---- Space settings: reviewers by section and Admins (option A, docs/design/space-admins/) ---- */
+.web-kbs-sections {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.web-kbs-sec-table,
+.web-sad-table {
+  width: 100%;
+  margin-top: 10px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.web-kbs-sec-table thead th,
+.web-sad-table thead th {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 500;
+  text-align: left;
+}
+.web-kbs-sec-table tbody th,
+.web-kbs-sec-table td,
+.web-sad-table tbody th,
+.web-sad-table td {
+  padding: 12px;
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: middle;
+}
+/* The section's own bottom line closes the table. */
+.web-kbs-sec-table tbody tr:last-child > * {
+  border-bottom: 0;
+}
+.web-kbs-sec-name {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.web-kbs-sec-pages {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.web-kbs-sec-pages-word {
+  display: none;
+}
+.web-kbs-sec-who .web-kbs-chips,
+.web-kbs-sec-who .web-kbs-reviewers {
+  justify-content: flex-start;
+}
+.web-kbs-sec-fallback {
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+.web-kbs-sec-act,
+.web-sad-act {
+  text-align: right !important;
+  white-space: nowrap;
+}
+.web-sad-table tbody th {
+  font-weight: 400;
+}
+.web-sad-person {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.web-sad-avatar {
+  display: inline-grid;
+  flex: 0 0 auto;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: #2f6b5e;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.web-sad-avatar.is-small {
+  width: 22px;
+  height: 22px;
+  font-size: 9.5px;
+}
+.web-sad-name {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  font-weight: 600;
+}
+.web-sad-sub {
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 400;
+  text-overflow: ellipsis;
+}
+.web-sad-why {
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+.web-sad-tag {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  background: var(--success-soft);
+  color: color-mix(in srgb, var(--success) 68%, var(--text-primary));
+  font-size: 13px;
+}
+.web-sad-quiet {
+  color: var(--text-tertiary);
+  font-size: 13.5px;
+}
+.web-sad-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+.web-sad-add {
+  position: relative;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.web-sad-pop {
+  right: auto;
+  left: 0;
+}
+.web-sad-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.web-sad-workspace {
+  padding: 18px 0 0;
+}
+.web-sad-workspace h3 {
+  margin: 0 0 3px;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+.web-sad-workspace p {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+@media (max-width: 699px) {
+  /* Each section and each admin becomes a small card: name, then its reviewers or reason, then the action. */
+  .web-kbs-sec-table thead,
+  .web-sad-table thead {
+    display: none;
+  }
+  .web-kbs-sec-table tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .web-kbs-sec-table tr,
+  .web-sad-table tr {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    gap: 6px 12px;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .web-kbs-sec-table tbody th,
+  .web-kbs-sec-table td,
+  .web-sad-table tbody th,
+  .web-sad-table td {
+    padding: 0;
+    border: 0;
+  }
+  .web-kbs-sec-pages-word {
+    display: inline;
+  }
+  .web-kbs-sec-who,
+  .web-sad-why {
+    grid-column: 1 / -1;
+  }
+  .web-kbs-sec-act,
+  .web-sad-act {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .web-kbs-sec-pages {
+    grid-column: 1;
+  }
+  .web-sad-act .web-sad-quiet {
+    font-size: 12.5px;
+  }
+  .web-sad-confirm {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px 12px;
+  }
+}

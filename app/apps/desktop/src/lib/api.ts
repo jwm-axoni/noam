@@ -1,3 +1,4 @@
+import type { SpaceAdminsView } from "./spaceAdminsTypes";
 import type { AskHistoryTurn, AskReply, AskStatus, HelperPrefsResponse, HelperPrefsWire, NoteReadState } from "./askTypes";
 import type { ConnectionsOverview, MyConnections, PersonalTools } from "./connectionsTypes";
 import type {
@@ -1590,6 +1591,34 @@ export class ApiClient {
     const { data } = await this.request<RenameReviewView>("PUT", `/api/vaults/${encodeURIComponent(vaultId)}/rename-review${q}`, {
       body: { renamesNeedReview },
     });
+    return data;
+  }
+
+  /** Space settings › Admins: who runs a team's space; `directory` adds the workspace's people. */
+  async getSpaceAdmins(orgId: string, groupId: string, opts: { directory?: boolean } = {}): Promise<SpaceAdminsView> {
+    const { data } = await this.request<SpaceAdminsView>(
+      "GET",
+      `/api/orgs/${encodeURIComponent(orgId)}/spaces/${encodeURIComponent(groupId)}/admins${opts.directory ? "?directory=1" : ""}`,
+    );
+    return data;
+  }
+
+  /** Make a workspace member an admin of a team's space; answers the new list. */
+  async addSpaceAdmin(orgId: string, groupId: string, userId: string): Promise<SpaceAdminsView> {
+    const { data } = await this.request<SpaceAdminsView>(
+      "POST",
+      `/api/orgs/${encodeURIComponent(orgId)}/spaces/${encodeURIComponent(groupId)}/admins`,
+      { body: { userId } },
+    );
+    return data;
+  }
+
+  /** Remove an added admin of a team's space; answers the new list. */
+  async removeSpaceAdmin(orgId: string, groupId: string, userId: string): Promise<SpaceAdminsView> {
+    const { data } = await this.request<SpaceAdminsView>(
+      "DELETE",
+      `/api/orgs/${encodeURIComponent(orgId)}/spaces/${encodeURIComponent(groupId)}/admins/${encodeURIComponent(userId)}`,
+    );
     return data;
   }
 

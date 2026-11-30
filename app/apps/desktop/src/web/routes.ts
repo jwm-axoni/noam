@@ -48,8 +48,8 @@ export type WebRoute =
     }
   | { kind: "unknown" };
 
-/** Space settings' tabs: the knowledge base's settings, and what a rename of a verified page does. */
-export type SpaceSettingsTab = "kb" | "verified";
+/** Space settings' tabs: the knowledge base's settings, what a rename of a verified page does, and who runs a team's space. */
+export type SpaceSettingsTab = "kb" | "verified" | "admins";
 
 /** Home's own pages behind "See all", "All news" and "Recent changes". */
 export type HomeSubPage = "featured" | "news" | "recent";
@@ -161,9 +161,9 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
   if (parts.length === 4 && parts[2] === "space" && parts[3] === "verified") {
     return { kind: "space-settings", vault, folderId: null, groupId: null, tab: "verified" };
   }
-  if (parts.length === 6 && parts[2] === "space" && parts[3] === "team" && parts[5] === "verified") {
+  if (parts.length === 6 && parts[2] === "space" && parts[3] === "team" && (parts[5] === "verified" || parts[5] === "admins")) {
     const groupId = decodeSegment(parts[4]);
-    if (groupId) return { kind: "space-settings", vault, folderId: null, groupId, tab: "verified" };
+    if (groupId) return { kind: "space-settings", vault, folderId: null, groupId, tab: parts[5] === "admins" ? "admins" : "verified" };
   }
   if (parts.length === 4 && parts[2] === "n") {
     const docId = decodeSegment(parts[3]);
@@ -252,6 +252,11 @@ export function spaceVerifiedHref(vaultKey: string, at: { folderId: string | nul
   const v = `/v/${encodeURIComponent(vaultKey)}`;
   if (at.folderId) return `${v}/kb/${encodeURIComponent(at.folderId)}/settings/verified`;
   return at.groupId ? `${v}/space/team/${encodeURIComponent(at.groupId)}/verified` : `${v}/space/verified`;
+}
+
+/** Space settings › Admins: always keyed by the team, since only a team's space has admins of its own. */
+export function spaceAdminsHref(vaultKey: string, groupId: string): string {
+  return `/v/${encodeURIComponent(vaultKey)}/space/team/${encodeURIComponent(groupId)}/admins`;
 }
 
 export function settingsHref(vaultKey: string, tab: SettingsTab = "general", groupId?: string | null): string {

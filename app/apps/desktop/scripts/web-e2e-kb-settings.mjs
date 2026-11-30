@@ -173,8 +173,8 @@ try {
   const text = (sel) => page.locator(sel).innerText();
   check("titled after the team", (await text(".web-kbs h1")) === "People settings");
   check("breadcrumb names the team", /People\s*\/\s*Space settings/.test(await text(".web-features-crumb")));
-  check("one tab, Knowledge base", (await page.getByRole("tab").count()) === 1 && (await page.getByRole("tab").innerText()) === "Knowledge base");
-  check("reviewers default to the team's leads", /People leads · 1/.test(await text(".web-kbs-chips")), await text(".web-kbs-chips"));
+  check("Knowledge base is the first tab, and the selected one", (await page.getByRole("tab").first().innerText()) === "Knowledge base" && (await page.getByRole("tab", { selected: true }).innerText()) === "Knowledge base");
+  check("reviewers default to the team's leads", /People leads · 1/.test(await page.locator(".web-kbs-chips").first().innerText()), await page.locator(".web-kbs-chips").first().innerText());
   const selects = page.locator(".web-kbs-row-control select");
   const selected = (i) => selects.nth(i).evaluate((s) => s.options[s.selectedIndex].text);
   check("readers default to everyone at the company", /^Everyone at /.test(await selected(0)));
@@ -241,14 +241,14 @@ try {
   check("…with who changed it", /Last changed by /.test(await text(".web-kbs-save")));
 
   // ── Reviewers from the directory ─────────────────────────────────────────
-  await page.getByRole("button", { name: "+ Add" }).click();
+  await page.getByRole("button", { name: "+ Add" }).first().click();
   await page.getByRole("dialog", { name: "Add a reviewer" }).waitFor();
   await page.screenshot({ path: join(SHOTS, "kbs-add-reviewer-1440.png") });
   await page.getByRole("dialog").getByRole("option").first().click();
-  check("adding a reviewer replaces the default", !/leads/.test(await text(".web-kbs-chips")));
+  check("adding a reviewer replaces the default", !/leads/.test(await page.locator(".web-kbs-chips").first().innerText()));
   check("…and enables Save", await page.getByRole("button", { name: "Save" }).isEnabled());
   await page.getByRole("button", { name: /^Remove / }).first().click();
-  check("removing the last one brings the default back", /People leads · 1/.test(await text(".web-kbs-chips")));
+  check("removing the last one brings the default back", /People leads · 1/.test(await page.locator(".web-kbs-chips").first().innerText()));
   check("…and nothing is left to save", await page.getByRole("button", { name: "Save" }).isDisabled());
 
   // ── Phone and dark ───────────────────────────────────────────────────────

@@ -13,12 +13,15 @@ import {
   pageRulesText,
   pageStem,
   readChoices,
+  removeFromList,
   removeReviewer,
   removeTypeRule,
   reviewerChips,
   reviewerOptions,
   saveBody,
   saveErrorText,
+  sectionRows,
+  setSectionReviewers,
   spaceName,
   spaceSettingsTarget,
   splitDays,
@@ -214,7 +217,7 @@ describe("the draft", () => {
     expect(isDirty(settings, { ...settings, reviewers: [] })).toBe(true);
   });
   it("sends the whole settings", () => {
-    expect(saveBody({ ...settings, overdueMode: "hide" })).toEqual({ ...settings, overdueMode: "hide" });
+    expect(saveBody({ ...settings, overdueMode: "hide" })).toEqual({ ...settings, overdueMode: "hide", sectionReviewers: [], alsoNotify: [] });
   });
   it("words the rest", () => {
     expect(pageRulesText(0)).toBe("Set from the page's own menu. No page has its own rule yet.");
@@ -277,5 +280,61 @@ describe("round 1 review fixes", () => {
       directory: { people: [], groups: [{ id: "g2", name: "Legal", kind: "department", memberCount: null }] },
     } as any;
     expect(reviewerOptions(view, null, "")[0].sub).toBe("Department");
+  });
+});
+
+describe("reviewers by section and Also tell", () => {
+  const sections = [
+    { folderId: "s1", name: "Pricing", pages: 18, general: false },
+    { folderId: "s2", name: "Sales", pages: 31, general: false },
+    { folderId: "kb", name: "General", pages: 6, general: true },
+  ];
+
+  it("lists each section with its own reviewers, else the reviewers above by name", () => {
+    const draft: KbSettings = { ...settings, sectionReviewers: [{ folderId: "s1", reviewers: [{ kind: "user", id: "u3" }] }] };
+    const rows = sectionRows(view({ sections }), draft);
+    expect(rows.map((r) => [r.name, r.pages, r.chips.map((c) => c.label), r.fallback])).toEqual([
+      ["Pricing", 18, ["Alex Kim"], null],
+      ["Sales", 31, [], "Uses the reviewers above (Dana Ruiz, Sam Lee)"],
+      ["General", 6, [], "Uses the reviewers above (Dana Ruiz, Sam Lee)"],
+    ]);
+    const explicit = sectionRows(view({ sections }), { ...draft, reviewers: [{ kind: "user", id: "u2" }] });
+    expect(explicit[1].fallback).toBe("Uses the reviewers above (Sam Lee)");
+  });
+
+  it("an older server sends no sections and no lists", () => {
+    expect(sectionRows(view(), settings)).toEqual([]);
+    expect(saveBody(settings)).toMatchObject({ sectionReviewers: [], alsoNotify: [] });
+  });
+
+  it("setting a section's list replaces it, and an empty one goes back to the reviewers above", () => {
+    const one = setSectionReviewers(undefined, "s1", [{ kind: "user", id: "u1" }]);
+    expect(one).toEqual([{ folderId: "s1", reviewers: [{ kind: "user", id: "u1" }] }]);
+    const two = setSectionReviewers(one, "s1", [{ kind: "group", id: "g2" }]);
+    expect(two).toEqual([{ folderId: "s1", reviewers: [{ kind: "group", id: "g2" }] }]);
+    expect(setSectionReviewers(two, "s1", [])).toEqual([]);
+    expect(removeFromList([{ kind: "user", id: "u1" }], { kind: "user", id: "u1" })).toEqual([]);
+  });
+
+  it("the same lists in another order are not a change; a hidden section's list is kept as sent", () => {
+    const a: KbSettings = {
+      ...settings,
+      sectionReviewers: [
+        { folderId: "s2", reviewers: [{ kind: "user", id: "u1" }] },
+        { folderId: "hidden", reviewers: [{ kind: "user", id: "u2" }] },
+      ],
+      alsoNotify: [
+        { kind: "user", id: "u1" },
+        { kind: "group", id: "g2" },
+      ],
+    };
+    const b: KbSettings = {
+      ...a,
+      sectionReviewers: [...a.sectionReviewers!].reverse(),
+      alsoNotify: [...a.alsoNotify!].reverse(),
+    };
+    expect(isDirty(a, b)).toBe(false);
+    expect(isDirty(a, { ...a, alsoNotify: [] })).toBe(true);
+    expect(saveBody(a).sectionReviewers!.map((x) => x.folderId)).toEqual(["hidden", "s2"]);
   });
 });
