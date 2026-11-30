@@ -4,6 +4,8 @@ Noam handles authentication, per-file access control, and real-time
 sync, so we take security reports seriously. Thank you for helping keep
 users safe.
 
+See the [security review guide](docs/SECURITY-REVIEW.md) for deployment controls, AI data flow, and staged rollout checks.
+
 ## Reporting a vulnerability
 
 **Please do not report security vulnerabilities through public GitHub

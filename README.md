@@ -8,7 +8,7 @@
 
 Pages are plain Markdown. Every read, from the browser, the built-in Ask or an outside agent over MCP, goes through the same access rules. Ask answers from the approved version first, and agents can ask for it directly. Run it on your Mac alone, or on a server you host for your whole team.
 
-[Download for macOS](https://github.com/jwm-axoni/noam-releases/releases/latest) · [Website](https://noamapp.io) · [Self-hosting](docs/DEPLOY.md) · [Contributing](CONTRIBUTING.md)
+[Download for macOS](https://github.com/jwm-axoni/noam-releases/releases/latest) · [Website](https://noamapp.io) · [Self-hosting](docs/PRODUCTION-CHECKLIST.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -20,6 +20,13 @@ Most wikis were built for people browsing pages. Agents need something else: a w
 - **Approved text first.** A verified page keeps its approved text alongside the live draft. Ask answers from the approved version, and agents can ask for it directly.
 - **Freshness you can see.** With verification on, pages carry a review state (verified, in review, due, overdue, stale, never approved, retired), and agents get that state on reads and search hits.
 - **Small, safe edits.** Agents edit by exact anchors or blocks and can pass the revision they read, so a stale write fails instead of overwriting newer work.
+
+## Documentation
+
+- [Use Noam](docs/USER-GUIDE.md) for Home, team spaces, verification, page relationships, and Ask.
+- [Install the Mac app](#install) or follow the [production checklist](docs/PRODUCTION-CHECKLIST.md) to run your own server.
+- [Review security](docs/SECURITY-REVIEW.md) and [look up server settings](docs/SERVER-SETTINGS.md).
+- [Browse the documentation](docs/Noam.md) for architecture, tasks, and advanced workflows.
 
 ## Where knowledge lives
 
@@ -158,16 +165,7 @@ Open any folder of Markdown files and start writing.
 
 ## Run your own server
 
-The Compose bundle starts the app server and Postgres:
-
-```bash
-cd deploy/compose
-cp .env.example .env
-# Set POSTGRES_PASSWORD, JWT_SECRET, and BETTER_AUTH_URL.
-docker compose up -d
-```
-
-See [`deploy/compose/README.md`](deploy/compose/README.md) for TLS, backups, and upgrades, or [`docs/DEPLOY.md`](docs/DEPLOY.md) for the complete environment reference.
+Use the [production checklist](docs/PRODUCTION-CHECKLIST.md) to start the web app, API, and PostgreSQL with Docker Compose. It covers HTTPS, first-run checks, and backup recovery. See [server settings](docs/SERVER-SETTINGS.md) for optional services and limits, or the [Compose guide](deploy/compose/README.md) for more on operating the stack.
 
 ## Technology
 

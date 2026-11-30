@@ -1,172 +1,31 @@
----
-type: product-spec-index
-product: Noam
-brand: Noam
-status: phases-0-3-complete · phase-4-planned
-date: 2026-07-13
-tags: [thread, second-brain, spec, build-from-scratch]
----
+# Noam documentation
 
-# Noam
+Noam keeps local notes in plain Markdown. Connect to a server you run for shared spaces, live editing, page review, and workspace AI.
 
-**Context** is the shared, always-current context your team *and* your
-AI both work from. **Noam** is the brand. This folder is the build spec: what we are building,
-why, the chosen stack, and the live status.
+| If you want to… | Open |
+| --- | --- |
+| Install Noam on an Apple Silicon Mac | [Mac installation](../README.md#install) |
+| Use a team space, verify a page, or ask a question | [User guide](USER-GUIDE.md) |
+| Connect an AI tool and review its access | [AI options](USER-GUIDE.md#choose-which-ai-connects) and [agent tokens](AGENT-TOKENS.md) |
+| Run a production server | [Production checklist](PRODUCTION-CHECKLIST.md) and [deployment options](DEPLOY.md) |
+| Configure services and limits | [Server settings](SERVER-SETTINGS.md) |
+| Review security before rollout | [Security review](SECURITY-REVIEW.md) and [transport and storage controls](SECURITY.md) |
+| Report a vulnerability privately | [Security policy](../SECURITY.md) |
 
-> [!success] The one-line pitch
-> An Obsidian-like, local-first "second brain" where your notes are plain `.md` files an AI can edit
-> directly **and** your team edits them together in real time. Every existing OSS tool does one or
-> the other. We built the tool that does both.
+The [public Mac release](https://github.com/jwm-axoni/noam-releases/releases/latest) and the server source ship separately. Check both versions before relying on a connected feature.
 
----
+## Work with notes
 
-## The goal
+- [Tasks](TASKS.md) covers checkboxes, queries, and repeat dates.
+- [Boards](BOARDS.md) explains the classic one-note Kanban format.
+- [Workflows](WORKFLOWS.md) and [workflow packages](WORKFLOW-PACKAGES.md) cover templates, import, and QuickAdd compatibility.
+- [Current app baseline](CURRENT-APP-BASELINE.md) and [build status](STATUS.md) contain engineering notes and the historical build record.
 
-Build **Noam** from scratch, smallest-useful-thing first, nothing fancy. We reuse *patterns and
-architecture* from open-source projects (Noteriv, OpenKnowledge, Relay, Hocuspocus, Better Auth)
-but write our own code. We do not ship other people's code.
+## Architecture and contributor reference
 
-The seed research scanned 41 OSS Obsidian-like apps
-against **12 requirements** and found **none satisfies all 12**. Those 12 are now our product
-requirements. See [[REQUIREMENTS]] for the full list and how each maps to a spec and phase. The
-reason no tool passed is structural, not a gap in the market:
+- [Architecture overview](specs/00-architecture-overview.md), [desktop app](specs/01-desktop-app.md), and [data storage](specs/02-database-architecture.md).
+- [Live sync](specs/03-sync-engine.md), [team permissions](specs/04-team-collaboration.md), and [workspace replication](specs/05-vault-sync-engine.md).
+- [Portable note model](specs/06-note-knowledge-contract.md), [participants and presence](specs/07-participants-and-presence.md), and [architecture decisions](adr/).
+- [Release process](RELEASE.md), [interaction design](INTERACTIONS.md), [design record](design/), and [contributing](../CONTRIBUTING.md).
 
-- **AI-editable plain `.md`** needs loose markdown on disk as the source of truth.
-- **Real-time collaboration** is always built on CRDTs (Yjs), whose state is an opaque binary blob.
-
-Those two are mutually exclusive across every candidate. The decision was never "which tool". It
-was "which half do we build". We build the bridge between them. That bridge is the whole product.
-
----
-
-## The crux (read this first, it is the entire design)
-
-`.md` files on disk are the **durable source of truth** (what the user, the AI, and git touch).
-A per-note **Yjs `Y.Text` holding the raw markdown string** is the **live source of truth** while a
-note is open or syncing. A **bidirectional bridge** keeps them equal:
-
-- **file → CRDT:** watcher fires → diff old-vs-new text → apply as `Y.Text` ops in an origin-tagged
-  transaction. Yjs merges it with any concurrent remote edits.
-- **CRDT → file:** Yjs update event (debounced) → serialize `Y.Text` to markdown → atomic write,
-  recording a `lastWrittenHash` so the watcher ignores its own write (breaks the echo loop).
-
-Because both directions funnel into the same CRDT as *operations* (never whole-file overwrites), a
-human typing and an AI rewriting a paragraph **merge** instead of clobbering. Using
-`Y.Text`-of-markdown (not a structural CRDT) makes "AI edits a real file" trivially correct and the
-round-trip lossless. Full detail: [[03-sync-engine]].
-
----
-
-## The stack (decisive)
-
-| Layer | Choice |
-|---|---|
-| Desktop shell | **Tauri v2** (Rust core; native iOS/Android from the same core) |
-| UI | **React + Vite + TypeScript** |
-| Editor | **CodeMirror 6** (`@codemirror/lang-markdown`); the buffer *is* the file |
-| File tree | **react-arborist** (virtualized) |
-| Filesystem | **Rust** `std::fs`/`tokio::fs` + debounced watcher |
-| CRDT | **Yjs**, `Y.Text`-of-markdown |
-| Local index | **SQLite** (FTS5 search + backlinks + tags), derived/rebuildable |
-| Sync server | **Hocuspocus** (Yjs, Node) + **Postgres** |
-| Auth + teams | **Better Auth** (organization plugin) + argon2id + server sessions |
-| Permissions | folder ACL (view/edit, additive, highest-wins) gating per-doc sync tokens |
-| Presence | Yjs **awareness** (live cursors + "who's here") |
-
----
-
-> [!note] Terminology: "Workspace" (on screen) and `vault` (in code)
-> **Workspace** is the single user-facing name for the unit you open, sync, and share, in its Local,
-> Synced and Remote states (a Better Auth `organization` under the hood). Code, wire and database names
-> keep `vault*` (`vaultId`, `/api/vaults`, the `vaults` table, MCP tools like `list_vaults`), so the
-> specs below still say "vault" where they describe those layers. See the root `CLAUDE.md` Terminology
-> entry for the full split.
-
-## The specs
-
-| Spec | Covers |
-|---|---|
-| [[REQUIREMENTS]] | The 12 core requirements + supporting features, each mapped to a spec and phase (the yardstick) |
-| [[00-architecture-overview]] | How the four pillars fit; the md↔CRDT bridge; full data-flow diagram; principles |
-| [[01-desktop-app]] | Tauri 2 shell, React/CM6, react-arborist, the Rust command surface, editor UX |
-| [[02-database-architecture]] | On-disk vault layout, local SQLite index schema, server Postgres + Yjs binary stores |
-| [[03-sync-engine]] | Yjs + Hocuspocus, the Yjs sync protocol, the file↔CRDT bridge algorithm + loop-avoidance |
-| [[04-team-collaboration]] | Better Auth org model, folder ACL, how permissions gate the sync engine, presence |
-| [[05-vault-sync-engine]] | Vault-wide always-on background sync; stateless relay + pluggable PubSub (Redis for HA); bridge tiering |
-| [[07-participants-and-presence]] | Participant registry (humans + inert agent rows, migration 027), server-stamped presence identity, the People panel, heartbeat/decay, the colorblind-safe palette, and the spec-vs-code drift list. ADRs: `adr/0002-local-byoh-enforcement.md`, `adr/0003-agent-token-identity.md` |
-
----
-
-## Deployment
-
-Self-hosting and production deployment (Docker, Railway, env vars, the single-port `/sync`
-topology) are covered in [[DEPLOY]]. Noam is free and self-hosted only; there is no managed
-backend. The desktop app points at whichever server you deploy via the server URL in Settings.
-
-The release workflow (manual dispatch → protected `release` environment → draft
-GitHub Release), Developer ID signing, notarization, artifact verification, the
-auto-update controls and the clean-publication process are covered in [[RELEASE]].
-
-What is encrypted in transit and at rest, what the server refuses, and what a
-deployment must turn on itself (disk encryption, database TLS, FileVault) is covered in
-[[SECURITY]].
-
-Connecting an AI client over MCP — agent tokens, scopes and presets, the audit
-log, read budgets, revocation timing, and migrating an old "acts as you" token
-— is covered in [[AGENT-TOKENS]].
-
----
-
-## Workflows, templates and packages
-
-[[WORKFLOWS]] documents the native workflow system: Markdown templates, workflow notes
-(`noam_kind: workflow` plus a fenced `json noam-workflow` definition), the bounded variable
-set, the declarative steps, and the structured results every entry point shows. It never
-evaluates code. [[WORKFLOW-PACKAGES]] covers the single-file package format, the import
-preview (add / replace / duplicate / skip), atomic apply with recovery, idempotent re-import,
-and the supported QuickAdd subset with what is deliberately unsupported.
-
----
-
-## Tasks, calendar and boards
-
-[[TASKS]] documents the task system: the frozen line format and markers, the lazy `^t-`
-identity, recurrence, the closed query subset behind the Tasks panel and its saved filters
-(`noam_kind: task-filter`), and the adapter rule that every write re-resolves against live
-text. [[BOARDS]] covers the one-note Kanban board (`noam_kind: board`), the Obsidian Kanban
-subset it reads and writes byte-for-byte, and how a card move re-resolves lane and card
-before it plans a single span edit.
-
----
-
-## Interaction design
-
-[[INTERACTIONS]] is the inventory of every action the desktop app can take, how long
-each one realistically takes, and what it shows while it works — plus the eight rules
-that govern that feedback (delayed spinners, optimistic destinations, sticky errors,
-reduced-motion answers). Add a control, add a row.
-
----
-
-## Status
-
-See [[STATUS]] for the live build checklist.
-
-- **Now:** Phases 0 through 3 are complete and wired end-to-end: local app, CRDT bridge, sync
-  server, and team collaboration, plus MCP, locks, join codes, semantic search, and a graph view.
-- **Next:** Phase 4 polish and launch decisions (WYSIWYG, vector search, OAuth, iOS).
-
----
-
-## Guiding principles
-
-1. **Files are sacred.** `.md` on disk is the source of truth. Any DB/CRDT is a derived, rebuildable
-   layer. If we lose the server tomorrow, the user still has their vault.
-2. **The bridge is the product.** Everything hard lives in file↔CRDT reconciliation. Build it early,
-   test it hard (golden round-trip tests, echo-loop tests, concurrent-edit tests).
-3. **Smallest useful thing first.** Ship a single-user local Obsidian-lite before any networking. Each
-   phase is independently useful.
-4. **Rust owns disk; UI is stateless about files.** The web UI never touches the filesystem. It
-   calls typed Rust commands and subscribes to events.
-5. **Reuse patterns, not code.** Study the OSS references, own our implementation.
-6. **Self-hostable, no vendor lock-in.** Everything runs on your own infra (Tauri + Node + Postgres).
+Specifications describe design intent. Use source, release notes, and staging results to confirm what a particular build does.

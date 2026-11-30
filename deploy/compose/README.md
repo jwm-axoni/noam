@@ -7,11 +7,13 @@ instead — the desktop app is identical either way, you just point Server setti
 
 ```bash
 cd deploy/compose
-cp .env.example .env          # fill in POSTGRES_PASSWORD, JWT_SECRET, BETTER_AUTH_URL
-docker compose up -d
+umask 077
+cp .env.example .env          # set POSTGRES_PASSWORD, JWT_SECRET, BETTER_AUTH_URL
+# Set NOAM_DOMAIN if using bundled Caddy. Then:
+docker compose --profile tls up -d --build
 ```
 
-Needs Docker Compose 2.24 or newer (for the optional `env_file` entry).
+Needs Docker Compose 2.24 or newer. Generate `POSTGRES_PASSWORD` with `openssl rand -hex 24` because Compose inserts it into a URL without escaping. Omit `--profile tls` if you already have a TLS proxy. Use the [production checklist](../../docs/PRODUCTION-CHECKLIST.md) for first-run and recovery checks.
 
 Then open your `BETTER_AUTH_URL` in a browser: the server serves the Noam web
 app on the same origin. The desktop app works against the same server too
@@ -32,9 +34,7 @@ your own registry and point `NOAM_IMAGE` there.
 | `caddy` | Only with `--profile tls`: TLS on 80/443 in front of `server`. |
 
 The ordering is the point: `server` waits on `migrate` finishing successfully,
-which waits on Postgres being healthy. A deploy can therefore never briefly
-answer requests against an old schema. Same guarantee a Railway service gets from
-the `preDeployCommand` in `app/.railway/railway.ts`.
+which waits on PostgreSQL being healthy. The server health check confirms HTTP responds; it does not check sign-in, database access, or sync.
 
 **One port, not two.** The CRDT WebSocket is served on the HTTP port at `/sync`,
 so there is nothing else to open or route. The dedicated `HOCUSPOCUS_PORT` exists
