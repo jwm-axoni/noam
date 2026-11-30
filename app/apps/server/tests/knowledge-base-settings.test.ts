@@ -128,6 +128,8 @@ describe("knowledge base settings", () => {
       reviewersRequired: 1,
       overdueMode: "label",
       typeRules: [],
+      sectionReviewers: [],
+      alsoNotify: [],
     });
     expect(res.body.space).toMatchObject({ kind: "team", name: "Deal desk", groupId: f.team, memberCount: 2 });
     expect(res.body.companyName).toBe("Demo Co");
@@ -472,7 +474,7 @@ describe("knowledge base settings", () => {
       reviewers: [{ kind: "user", id: "nobody-here" }],
     });
     expect(unknown.status).toBe(400);
-    expect(unknown.body.error).toBe("One of the reviewers isn't in this workspace");
+    expect(unknown.body.error).toBe("One of the people named isn't in this workspace");
     expect(unknown.body.error).not.toMatch(/nobody-here|verifier/i);
   });
 

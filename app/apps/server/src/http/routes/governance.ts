@@ -90,6 +90,14 @@ const NAMED_VERIFIER_SQL = `EXISTS (
             SELECT 1 FROM group_members gm JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
              WHERE gm.group_id = vf->>'id' AND gm.user_id = $3)))`;
 
+/** The caller is on the verdict's "Also tell" list, directly or through a live group. */
+const WATCHER_SQL = `EXISTS (
+  SELECT 1 FROM jsonb_array_elements(f.watchers) w
+   WHERE (w->>'kind' = 'user' AND w->>'id' = $3)
+      OR (w->>'kind' = 'group' AND EXISTS (
+            SELECT 1 FROM group_members gm JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
+             WHERE gm.group_id = w->>'id' AND gm.user_id = $3)))`;
+
 export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
   const routes = new Hono();
 
@@ -213,6 +221,8 @@ export function createGovernanceRoutes(deps: GovernanceRouteDeps): Hono {
                    SELECT 1 FROM group_members gm
                     WHERE gm.group_id = f.reviewer_group_id AND gm.user_id = $3))
              OR (f.reviewer_kind = 'verifiers' AND ${NAMED_VERIFIER_SQL})
+             -- A knowledge base's "Also tell" (migration 061): told, never an approver.
+             OR ${WATCHER_SQL}
              OR ('note_owner' = ANY(p.feed_recipients) AND n.created_by = $3)
              OR ('admins' = ANY(p.feed_recipients) AND $4)
              -- Edited after it was verified by the very person it routes to: the admins sign it off.

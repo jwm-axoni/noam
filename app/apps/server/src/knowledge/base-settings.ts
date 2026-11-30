@@ -43,9 +43,24 @@ export interface KbTypeRule {
   reviewersRequired: 1 | 2 | null;
 }
 
+/**
+ * Reviewers for one section of a knowledge base (migration 061). A section is
+ * a folder right under the knowledge base; the knowledge base's own folder
+ * stands for "General", the pages right under it. A section with no entry
+ * uses the knowledge base's reviewers.
+ */
+export interface KbSectionReviewers {
+  folderId: string;
+  reviewers: Verifier[];
+}
+
 export interface KbSettings {
   /** null = the default (the team's leads, else owners and admins). */
   reviewers: Verifier[] | null;
+  /** Sections whose pages go to their own reviewers instead. */
+  sectionReviewers: KbSectionReviewers[];
+  /** People and groups also told when a page needs a check. They cannot publish. */
+  alsoNotify: Verifier[];
   /** Who can read published pages. Only the whole company for now. */
   readScope: ReadScope;
   draftWriters: DraftWriters;
@@ -62,6 +77,7 @@ export interface KnowledgeBaseRow extends KnowledgeBase {
 }
 
 export const MAX_KB_TYPE_RULES = 50;
+export const MAX_KB_SECTIONS = 200;
 const MAX_DAYS = 3650;
 const WRITERS: readonly DraftWriters[] = ["team", "reviewers", "company"];
 const OVERDUE: readonly OverdueMode[] = ["label", "hide"];
@@ -69,6 +85,8 @@ const OVERDUE: readonly OverdueMode[] = ["label", "hide"];
 export function defaultKbSettings(): KbSettings {
   return {
     reviewers: null,
+    sectionReviewers: [],
+    alsoNotify: [],
     readScope: "company",
     draftWriters: "team",
     recheckDays: KB_DEFAULT_RECHECK_DAYS,
@@ -94,6 +112,25 @@ function required(v: unknown, field: string, nullable: boolean): 1 | 2 | null {
   if (v === null && nullable) return null;
   if (v !== 1 && v !== 2) throw new PolicyValidationError(`${field} must be ${nullable ? "null, " : ""}1 or 2`);
   return v;
+}
+
+/** A list of `{ kind: user | group, id }`, de-duplicated; `empty` says whether [] is allowed. */
+function verifierList(v: unknown, field: string, empty: boolean): Verifier[] {
+  if (!Array.isArray(v)) throw new PolicyValidationError(`${field} must be an array`);
+  if (!empty && v.length === 0) throw new PolicyValidationError(`${field} needs at least one reviewer`, "no_reviewers");
+  if (v.length > MAX_VERIFIERS) throw new PolicyValidationError(`At most ${MAX_VERIFIERS} in ${field}`);
+  const seen = new Set<string>();
+  const out: Verifier[] = [];
+  v.forEach((x, i) => {
+    if (!isObject(x) || (x.kind !== "user" && x.kind !== "group") || typeof x.id !== "string" || x.id.length === 0) {
+      throw new PolicyValidationError(`${field}[${i}] must be { kind: user | group, id }`);
+    }
+    const key = `${x.kind}:${x.id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ kind: x.kind, id: x.id });
+  });
+  return out;
 }
 
 /** Shape validation of a full settings body (ids are checked by `checkKbRefs`). */
@@ -148,8 +185,30 @@ export function parseKbSettings(body: unknown): KbSettings {
     };
   });
   typeRules.sort((a, b) => a.type.localeCompare(b.type));
+
+  const rawSections = body.sectionReviewers ?? [];
+  if (!Array.isArray(rawSections)) throw new PolicyValidationError("sectionReviewers must be an array");
+  if (rawSections.length > MAX_KB_SECTIONS) throw new PolicyValidationError(`At most ${MAX_KB_SECTIONS} sections`);
+  const seenSections = new Set<string>();
+  const sectionReviewers: KbSectionReviewers[] = [];
+  rawSections.forEach((x, i) => {
+    const field = `sectionReviewers[${i}]`;
+    if (!isObject(x) || typeof x.folderId !== "string" || x.folderId.length === 0) {
+      throw new PolicyValidationError(`${field}.folderId is required`);
+    }
+    if (seenSections.has(x.folderId)) throw new PolicyValidationError("A section is listed twice", "duplicate_section");
+    seenSections.add(x.folderId);
+    const list = verifierList(x.reviewers ?? [], `${field}.reviewers`, true);
+    // An empty list is the same as no entry: the section uses the knowledge base's reviewers.
+    if (list.length > 0) sectionReviewers.push({ folderId: x.folderId, reviewers: list });
+  });
+  sectionReviewers.sort((a, b) => (a.folderId < b.folderId ? -1 : a.folderId > b.folderId ? 1 : 0));
+  const alsoNotify = verifierList(body.alsoNotify ?? [], "alsoNotify", true);
+
   return {
     reviewers,
+    sectionReviewers,
+    alsoNotify,
     readScope: "company",
     draftWriters: draftWriters as DraftWriters,
     recheckDays,
@@ -159,49 +218,72 @@ export function parseKbSettings(body: unknown): KbSettings {
   };
 }
 
-/** Every reviewer must be a member of the org or one of its live groups. */
 /**
- * Checks the reviewers name people and live groups of the workspace, and
- * returns the settings to store. A reviewer who was ALREADY stored and has
- * since left (or whose group was deleted) is dropped quietly, so their leaving
- * never blocks saving the other settings; the list falls back to the default
- * when nobody is left. Only a newly added unknown reviewer is refused.
+ * Checks every reviewer (the knowledge base's, each section's and "Also tell")
+ * names a person or live group of the workspace, and that each section is a
+ * folder right under the knowledge base (or the knowledge base's own folder,
+ * "General"). Returns the settings to store. Someone ALREADY stored who has
+ * since left (or a group deleted, a section moved or deleted) is dropped
+ * quietly, so their leaving never blocks saving the rest; a reviewer list
+ * left empty falls back to its default. Only something newly named that isn't
+ * there is refused.
  */
 export async function checkKbRefs(
-  orgId: string,
+  kb: Pick<KnowledgeBase, "orgId" | "folderId">,
   s: KbSettings,
-  stored: KbSettings["reviewers"] = null,
+  stored: Pick<KbSettings, "reviewers" | "sectionReviewers" | "alsoNotify"> = defaultKbSettings(),
   db: Queryable = defaultPool,
 ): Promise<KbSettings> {
-  if (!s.reviewers) return s;
-  const users = s.reviewers.filter((v) => v.kind === "user").map((v) => v.id);
-  const groups = s.reviewers.filter((v) => v.kind === "group").map((v) => v.id);
+  const all = [...(s.reviewers ?? []), ...s.sectionReviewers.flatMap((x) => x.reviewers), ...s.alsoNotify];
+  const users = all.filter((v) => v.kind === "user").map((v) => v.id);
+  const groups = all.filter((v) => v.kind === "group").map((v) => v.id);
   const { rows: u } = await db.query<{ id: string }>(
     `SELECT "userId" AS id FROM member WHERE "organizationId" = $1 AND "userId" = ANY($2::text[])`,
-    [orgId, users],
+    [kb.orgId, users],
   );
   const { rows: g } = await db.query<{ id: string }>(
     "SELECT id FROM groups WHERE org_id = $1 AND deleted_at IS NULL AND id = ANY($2::text[])",
-    [orgId, groups],
+    [kb.orgId, groups],
   );
   const live = new Set([...u.map((r) => `user:${r.id}`), ...g.map((r) => `group:${r.id}`)]);
-  const was = new Set((stored ?? []).map((v) => `${v.kind}:${v.id}`));
-  const kept: Verifier[] = [];
+  const was = new Set(
+    [...(stored.reviewers ?? []), ...stored.sectionReviewers.flatMap((x) => x.reviewers), ...stored.alsoNotify].map(
+      (v) => `${v.kind}:${v.id}`,
+    ),
+  );
   let unknown = 0;
-  for (const v of s.reviewers) {
-    const k = `${v.kind}:${v.id}`;
-    if (live.has(k)) kept.push(v);
-    else if (!was.has(k)) unknown++;
-  }
+  const keep = (list: Verifier[]): Verifier[] =>
+    list.filter((v) => {
+      const k = `${v.kind}:${v.id}`;
+      if (live.has(k)) return true;
+      if (!was.has(k)) unknown++;
+      return false;
+    });
+  const reviewers = s.reviewers ? keep(s.reviewers) : null;
+  const sectionsNamed = s.sectionReviewers.map((x) => ({ folderId: x.folderId, reviewers: keep(x.reviewers) }));
+  const alsoNotify = keep(s.alsoNotify);
   if (unknown > 0) {
     throw new PolicyValidationError(
-      unknown === 1
-        ? "One of the reviewers isn't in this workspace"
-        : `${unknown} of the reviewers aren't in this workspace`,
+      unknown === 1 ? "One of the people named isn't in this workspace" : `${unknown} of the people named aren't in this workspace`,
       "unknown_reviewer",
     );
   }
-  return { ...s, reviewers: kept.length > 0 ? kept : null };
+  const { rows: secs } = await db.query<{ id: string }>(
+    "SELECT id FROM folders WHERE (parent_id = $1 OR id = $1) AND id = ANY($2::text[])",
+    [kb.folderId, sectionsNamed.map((x) => x.folderId)],
+  );
+  const isSection = new Set(secs.map((r) => r.id));
+  const wasSection = new Set(stored.sectionReviewers.map((x) => x.folderId));
+  const strange = sectionsNamed.filter((x) => !isSection.has(x.folderId) && !wasSection.has(x.folderId));
+  if (strange.length > 0) {
+    throw new PolicyValidationError("A section isn't a folder right under this knowledge base", "unknown_section");
+  }
+  return {
+    ...s,
+    reviewers: reviewers && reviewers.length > 0 ? reviewers : null,
+    sectionReviewers: sectionsNamed.filter((x) => isSection.has(x.folderId) && x.reviewers.length > 0),
+    alsoNotify,
+  };
 }
 
 export async function readKnowledgeBase(folderId: string, db: Queryable = defaultPool): Promise<KnowledgeBaseRow | null> {
@@ -238,6 +320,7 @@ export interface StoredKbSettings extends KbSettings {
 export async function readKbSettings(folderId: string, db: Queryable = defaultPool): Promise<StoredKbSettings> {
   const { rows } = await db.query<{
     reviewers: Verifier[] | null;
+    also_notify: Verifier[];
     draft_writers: DraftWriters;
     recheck_days: number;
     reviewers_required: 1 | 2;
@@ -245,7 +328,7 @@ export async function readKbSettings(folderId: string, db: Queryable = defaultPo
     updated_by: string | null;
     updated_at: Date;
   }>(
-    `SELECT reviewers, draft_writers, recheck_days, reviewers_required, overdue_mode, updated_by, updated_at
+    `SELECT reviewers, also_notify, draft_writers, recheck_days, reviewers_required, overdue_mode, updated_by, updated_at
        FROM knowledge_base_settings WHERE folder_id = $1`,
     [folderId],
   );
@@ -255,10 +338,21 @@ export async function readKbSettings(folderId: string, db: Queryable = defaultPo
     [folderId],
   );
   const typeRules = tr.map((r) => ({ type: r.type_value, recheckDays: r.recheck_days, reviewersRequired: r.reviewers_required }));
+  const { rows: sr } = await db.query<{ section_folder_id: string; reviewers: Verifier[] }>(
+    `SELECT section_folder_id, reviewers FROM knowledge_base_section_reviewers
+      WHERE kb_folder_id = $1 ORDER BY section_folder_id`,
+    [folderId],
+  );
+  const sectionReviewers = sr.map((x) => ({
+    folderId: x.section_folder_id,
+    reviewers: x.reviewers.map((v) => ({ kind: v.kind, id: v.id })),
+  }));
   const r = rows[0];
-  if (!r) return { ...defaultKbSettings(), typeRules, updatedBy: null, updatedAt: null };
+  if (!r) return { ...defaultKbSettings(), typeRules, sectionReviewers, updatedBy: null, updatedAt: null };
   return {
     reviewers: r.reviewers,
+    sectionReviewers,
+    alsoNotify: (r.also_notify ?? []).map((v) => ({ kind: v.kind, id: v.id })),
     readScope: "company",
     draftWriters: r.draft_writers,
     recheckDays: r.recheck_days,
@@ -290,10 +384,11 @@ export async function writeKbSettings(
     const replaced = await readKbSettings(kb.folderId, client);
     await client.query(
       `INSERT INTO knowledge_base_settings
-         (folder_id, org_id, reviewers, draft_writers, recheck_days, reviewers_required, overdue_mode, updated_by, updated_at)
-       VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, now())
+         (folder_id, org_id, reviewers, draft_writers, recheck_days, reviewers_required, overdue_mode, updated_by, updated_at,
+          also_notify)
+       VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8, now(), $9::jsonb)
        ON CONFLICT (folder_id) DO UPDATE SET
-         reviewers = EXCLUDED.reviewers, draft_writers = EXCLUDED.draft_writers,
+         reviewers = EXCLUDED.reviewers, also_notify = EXCLUDED.also_notify, draft_writers = EXCLUDED.draft_writers,
          recheck_days = EXCLUDED.recheck_days, reviewers_required = EXCLUDED.reviewers_required,
          overdue_mode = EXCLUDED.overdue_mode, updated_by = EXCLUDED.updated_by, updated_at = now()`,
       [
@@ -305,8 +400,17 @@ export async function writeKbSettings(
         s.reviewersRequired,
         s.overdueMode,
         userId,
+        JSON.stringify(s.alsoNotify),
       ],
     );
+    await client.query("DELETE FROM knowledge_base_section_reviewers WHERE kb_folder_id = $1", [kb.folderId]);
+    for (const x of s.sectionReviewers) {
+      await client.query(
+        `INSERT INTO knowledge_base_section_reviewers (section_folder_id, kb_folder_id, org_id, reviewers)
+         VALUES ($1, $2, $3, $4::jsonb)`,
+        [x.folderId, kb.folderId, kb.orgId, JSON.stringify(x.reviewers)],
+      );
+    }
     await client.query("DELETE FROM knowledge_base_type_rules WHERE folder_id = $1", [kb.folderId]);
     for (const t of s.typeRules) {
       await client.query(

@@ -1,6 +1,6 @@
 import { pool } from "../db/pool.js";
 import { ensureKnowledgeBasePolicy, sweepOrg } from "../governance/sweep.js";
-import { listReadableDocsInVault } from "../permissions/vault-docs.js";
+import { listReadableDocsInVault, listVisibleFolders } from "../permissions/vault-docs.js";
 import {
   readKbSettings,
   teamLeads,
@@ -95,6 +95,33 @@ export async function kbSettingsView(
     .filter((p) => readable.has(p.doc_id))
     .map((p) => ({ docId: p.doc_id, relPath: livePaths ? p.rel_path : null }));
 
+  const { rows: secRows } = await pool.query<{ section_id: string; name: string; doc_id: string | null }>(
+    `WITH RECURSIVE sec AS (
+       SELECT id AS section_id, id FROM folders WHERE parent_id = $1
+       UNION ALL
+       SELECT s.section_id, f.id FROM folders f JOIN sec s ON f.parent_id = s.id
+     ),
+     all_secs AS (SELECT section_id, id FROM sec UNION ALL SELECT $1, $1)
+     SELECT a.section_id, f.name, n.id AS doc_id
+       FROM all_secs a
+       JOIN folders f ON f.id = a.section_id
+       LEFT JOIN notes n ON n.folder_id = a.id AND n.deleted_at IS NULL`,
+    [kb.folderId],
+  );
+  const bySection = new Map<string, { name: string; pages: number }>();
+  for (const r of secRows) {
+    const e = bySection.get(r.section_id) ?? { name: r.name, pages: 0 };
+    if (r.doc_id && readable.has(r.doc_id)) e.pages++;
+    bySection.set(r.section_id, e);
+  }
+  // A section the caller cannot see (Private, denied) is never named here,
+  // whatever their right to manage the settings.
+  const visibleFolders = new Set((await listVisibleFolders(userId, kb.vaultId)).map((f) => f.id));
+  const sections = [...bySection.entries()]
+    .filter(([folderId]) => folderId === kb.folderId || visibleFolders.has(folderId))
+    .map(([folderId, e]) => ({ folderId, name: folderId === kb.folderId ? "General" : e.name, pages: e.pages, general: folderId === kb.folderId }))
+    .sort((a, b) => Number(a.general) - Number(b.general) || a.name.localeCompare(b.name));
+
   let updatedByName: string | null = null;
   if (settings.updatedBy) {
     const { rows } = await pool.query<{ name: string }>('SELECT name FROM "user" WHERE id = $1', [settings.updatedBy]);
@@ -108,6 +135,8 @@ export async function kbSettingsView(
     companyName,
     settings: {
       reviewers: settings.reviewers,
+      sectionReviewers: settings.sectionReviewers,
+      alsoNotify: settings.alsoNotify,
       readScope: settings.readScope,
       draftWriters: settings.draftWriters,
       recheckDays: settings.recheckDays,
@@ -132,6 +161,10 @@ export async function kbSettingsView(
       })),
     },
     pageRules: { count: pages.length, pages: pages.slice(0, KB_PAGE_RULES_LIMIT) },
+    // The rows of "Reviewers by section": each folder right under the
+    // knowledge base, then General (its own folder, the pages right under it),
+    // with how many of the caller's readable pages each holds.
+    sections,
     manage,
     updatedBy: settings.updatedBy ? { id: settings.updatedBy, name: updatedByName } : null,
     updatedAt: settings.updatedAt,
@@ -162,9 +195,12 @@ export async function applyKbSettings(
   // that type's (a workspace type rule may name other verifiers, who read the
   // live draft), so a change to which types have a rule counts too.
   const ruledTypes = (s: KbSettings) => JSON.stringify(s.typeRules.map((r) => r.type).sort());
+  const sectionsKey = (s: KbSettings) =>
+    JSON.stringify(s.sectionReviewers.map((x) => [x.folderId, x.reviewers.map((v) => `${v.kind}:${v.id}`).sort()]));
   const writersChanged =
     replaced.draftWriters !== next.draftWriters ||
     !sameReviewers(replaced.reviewers, next.reviewers) ||
+    sectionsKey(replaced) !== sectionsKey(next) ||
     ruledTypes(replaced) !== ruledTypes(next);
   if (writersChanged) {
     const { rows } = await pool.query<{ id: string }>(

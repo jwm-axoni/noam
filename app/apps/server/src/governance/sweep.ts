@@ -96,13 +96,20 @@ folder_rule AS (
    ORDER BY a.folder_id, a.depth
 ),
 -- The closest knowledge base a folder is in (migration 046) and its settings
--- (047, a missing row = the defaults). Its reviewers default to the team's
--- leads (the department's stewards); none of those = owners and admins.
+-- (047, a missing row = the defaults). Its reviewers are the note's SECTION's
+-- when that section has its own (061: the folder right under the knowledge
+-- base on the chain, or the knowledge base itself for a page right under it),
+-- else the knowledge base's, which default to the team's leads (the
+-- department's stewards); none of those = owners and admins. "Also tell"
+-- (061) rides along as the verdict's watchers.
 kb_rule AS (
   SELECT DISTINCT ON (a.folder_id)
          a.folder_id, a.depth AS kb_depth, kb.folder_id AS kb_id,
          COALESCE(s.recheck_days, ${KB_DEFAULT_RECHECK_DAYS}) AS kb_days,
+         COALESCE(s.also_notify, '[]'::jsonb) AS kb_watchers,
+         NULLIF(sr.reviewers, '[]'::jsonb) AS kb_section_verifiers,
          COALESCE(
+           NULLIF(sr.reviewers, '[]'::jsonb),
            s.reviewers,
            (SELECT jsonb_agg(jsonb_build_object('kind', 'user', 'id', gs.user_id) ORDER BY gs.user_id)
               FROM group_stewards gs JOIN groups g ON g.id = gs.group_id AND g.deleted_at IS NULL
@@ -111,6 +118,10 @@ kb_rule AS (
     FROM anc a
     JOIN knowledge_bases kb ON kb.folder_id = a.ancestor_id AND kb.org_id = $1
     LEFT JOIN knowledge_base_settings s ON s.folder_id = kb.folder_id
+    LEFT JOIN anc sec ON sec.folder_id = a.folder_id AND sec.depth = a.depth - 1
+    LEFT JOIN knowledge_base_section_reviewers sr
+           ON sr.kb_folder_id = kb.folder_id
+          AND sr.section_folder_id = CASE WHEN a.depth = 0 THEN kb.folder_id ELSE sec.ancestor_id END
    ORDER BY a.folder_id, a.depth
 ),
 ruled AS (
@@ -128,7 +139,7 @@ ruled AS (
          pv.doc_id AS pv_doc, pv.mode AS pv_mode, pv.review_interval_days AS pv_days, pv.verifiers AS pv_verifiers,
          kt.recheck_days AS kt_days, kt.type_value AS kt_type,
          tr.mode AS tr_mode, tr.review_interval_days AS tr_days, tr.verifiers AS tr_verifiers,
-         kr.kb_id, kr.kb_days, kr.kb_verifiers,
+         kr.kb_id, kr.kb_days, kr.kb_verifiers, kr.kb_watchers, kr.kb_section_verifiers,
          fr.review_interval_days AS fr_days, fr.reviewer_kind AS fr_kind, fr.reviewer_group_id AS fr_group,
          lc.state AS lifecycle,
          ks.source_revision AS live_rev,
@@ -165,6 +176,9 @@ named AS (
          -- means the note's owner and folder/vault rules name a reviewer kind.
          COALESCE(
            NULLIF(r.pv_verifiers, '[]'::jsonb),
+           -- a knowledge base section's own reviewers (061) come right after
+           -- the page's, ahead of any type rule's list
+           r.kb_section_verifiers,
            -- the knowledge base's rule for its type outranks the workspace's
            -- type rule here as in the rule itself (also under a page rule
            -- that names nobody); a team with no leads then means admins
@@ -196,6 +210,7 @@ base AS (
               WHEN 'folder' THEN r.fr_days
               ELSE pol.review_interval_days END AS interval_days,
          COALESCE(r.named_verifiers, '[]'::jsonb) AS verifiers,
+         COALESCE(r.kb_watchers, '[]'::jsonb) AS watchers,
          CASE WHEN r.named_verifiers IS NOT NULL THEN 'verifiers'
               -- a knowledge base whose team has no leads: owners and admins
               WHEN r.kb_id IS NOT NULL THEN 'admins'
@@ -281,7 +296,7 @@ upserted AS (
   INSERT INTO note_freshness AS nf (
     doc_id, org_id, vault_id, state, reasons, since, last_reviewed_at, review_due_at,
     reviewer_kind, reviewer_group_id, swept_at, drift_since,
-    rule_source, mode, verifiers, lifecycle, review_interval_days)
+    rule_source, mode, verifiers, lifecycle, review_interval_days, watchers)
   SELECT v.doc_id, $1, v.vault_id, v.state,
          array_remove(ARRAY[
            CASE WHEN v.f_overdue THEN 'review_overdue' WHEN v.f_due THEN 'review_due' END,
@@ -316,7 +331,8 @@ upserted AS (
          -- an obsolete note keeps its verifiers, who may restore it
         CASE WHEN COALESCE(v.mode = 'off', false) THEN '[]'::jsonb ELSE v.verifiers END,
          v.lifecycle,
-         CASE WHEN v.exempt THEN NULL ELSE v.interval_days END
+         CASE WHEN v.exempt THEN NULL ELSE v.interval_days END,
+         CASE WHEN v.exempt THEN '[]'::jsonb ELSE v.watchers END
     FROM verdict v
   ON CONFLICT (doc_id) DO UPDATE SET
     org_id = EXCLUDED.org_id,
@@ -334,7 +350,8 @@ upserted AS (
     mode = EXCLUDED.mode,
     verifiers = EXCLUDED.verifiers,
     lifecycle = EXCLUDED.lifecycle,
-    review_interval_days = EXCLUDED.review_interval_days
+    review_interval_days = EXCLUDED.review_interval_days,
+    watchers = EXCLUDED.watchers
   RETURNING nf.state
 )
 SELECT state, count(*)::int AS n FROM upserted GROUP BY state
