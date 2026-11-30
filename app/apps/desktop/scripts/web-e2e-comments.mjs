@@ -213,6 +213,15 @@ try {
   check("…and collapsed to a reply summary", (await agentCard.locator(".web-cmt-summary").innerText()) === "1 reply · Amara Okafor");
 
   // ── Select text: the toolbar, then a new comment ─────────────────────────
+  // Remote work is a verified page (the verified lock, #173): choose Edit first,
+  // or the toolbar is the read-only one (Comment alone).
+  const editBtn = page.getByRole("button", { name: "Edit", exact: true });
+  if (await editBtn.isVisible().catch(() => false)) {
+    await editBtn.click();
+    await page.locator(".web-verify-edit-pop").getByRole("button", { name: "Edit page" }).click();
+    await page.getByRole("button", { name: "Done", exact: true }).waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => !document.querySelector(".web-note[data-readonly='true']"), null, { timeout: 10000 });
+  }
   await selectText(page, "Submit receipts within 30 days");
   const toolbar = page.locator(".cm-comment-toolbar");
   await toolbar.waitFor({ timeout: 5000 });
@@ -306,6 +315,42 @@ try {
   await panel.locator(".web-cmt-card", { hasText: "Submit receipts" }).getByRole("button", { name: "Reopen" }).click();
   await page.waitForFunction(() => document.querySelector(".web-rail-count")?.textContent === "3", null, { timeout: 5000 });
   check("Reopen brings it back", (await one(`SELECT resolved_at FROM comment_threads WHERE id = $1`, [made.id])).resolved_at === null);
+
+  // ── Quotes read as text, not Markdown (sweep F5) ─────────────────────────
+  // Two threads stored the way any client may store them: the raw markdown of
+  // the selection. One still sits in the page (a heading and the line under
+  // it); the other's text is gone, so it shows as orphaned.
+  const me = await one(`SELECT created_by, created_participant FROM comment_threads WHERE id = $1`, [made.id]);
+  for (const [quote, body] of [
+    ["## Equipment\n\nIT ships a laptop", "Is a docking station included?"],
+    ["**Bold** words, [a link](https://example.com/x) and [[Remote work]]", "This line was rewritten."],
+  ]) {
+    const tid = `e2e-md-${body.length}`;
+    await db.query(
+      `INSERT INTO comment_threads (id, org_id, vault_id, doc_id, quote, prefix, suffix, created_by, created_participant)
+       VALUES ($1, $2, $3, $4, $5, '', '', $6, $7)`,
+      [tid, org.id, vault.id, remote, quote, me.created_by, me.created_participant],
+    );
+    await db.query(
+      `INSERT INTO comments (id, thread_id, doc_id, author_user_id, author_participant_id, via, body, mentions)
+       VALUES ($1, $2, $3, $4, $5, 'web', $6, '{}'::text[])`,
+      [`${tid}-c`, tid, remote, me.created_by, me.created_participant, body],
+    );
+  }
+  await page.keyboard.press("Escape");
+  await page.goto(noteUrl, { waitUntil: "load" });
+  await page.locator(".cm-comment-hl").first().waitFor({ timeout: 20000 });
+  if (!(await panel.isVisible())) await rail.click();
+  await panel.locator(".web-cmt-card", { hasText: "docking station" }).waitFor({ timeout: 10000 });
+  const mdQuote = (await panel.locator(".web-cmt-card", { hasText: "docking station" }).locator(".web-cmt-quote").innerText()).replace(/\s+/g, " ").trim();
+  check("a heading quote reads as its words", mdQuote === "Equipment IT ships a laptop", mdQuote);
+  const orphanQuote = (await panel.locator(".web-cmt-card", { hasText: "rewritten" }).locator(".web-cmt-quote").innerText()).trim();
+  check("bold, a link and a [[link]] read as their text", orphanQuote === "Bold words, a link and Remote work", orphanQuote);
+  check("…and that thread still says its text moved", (await panel.locator(".web-cmt-card", { hasText: "rewritten" }).locator(".web-cmt-orphan").count()) === 1);
+  check("the quoted heading is still highlighted in the page", (await page.locator(".cm-comment-hl").allInnerTexts()).join("|").includes("IT ships a laptop"));
+  await panel.locator(".web-cmt-card", { hasText: "docking station" }).scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  await page.screenshot({ path: join(SHOTS, "comments-quote-plain-1280.png") });
 
   // ── 390 px ────────────────────────────────────────────────────────────────
   await page.keyboard.press("Escape");

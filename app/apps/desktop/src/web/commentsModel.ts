@@ -23,6 +23,53 @@ export function anchorAt(text: string, from: number, to: number): Omit<CommentAn
   };
 }
 
+/**
+ * The quote as a reader sees it: the stored anchor stays the raw markdown (it
+ * is what `findQuote` searches for, and what MCP agents get back), but the
+ * panel shows the words without the syntax around them, so a heading reads
+ * "Rollout plan", not "## Rollout plan", and a link reads as its label. Falls
+ * back to the raw quote when stripping would leave nothing (a selection of
+ * only markers).
+ */
+export function quoteDisplayText(quote: string): string {
+  const lines = quote.split(/\r?\n/).map((line) => {
+    let l = line;
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) return ""; // horizontal rule
+    if (/^\s*\|?(\s*:?-+:?\s*\|)+\s*:?-*:?\s*\|?\s*$/.test(l)) return ""; // table divider
+    l = l.replace(/^\s{0,3}#{1,6}\s+/, ""); // heading
+    l = l.replace(/^(\s*>\s?)+/, ""); // blockquote / callout
+    l = l.replace(/^\[!\w+\][+-]?\s*/, ""); // callout type, [!note]
+    l = l.replace(/^\s*(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, ""); // list item, task box
+    l = l.replace(/^\s*\[[ xX]\]\s+/, ""); // task box without its dash (partial selection)
+    if (/^\s*\|.*\|\s*$/.test(l)) l = l.trim().slice(1, -1).split("|").map((c) => c.trim()).filter(Boolean).join(" · "); // table row
+    return l;
+  });
+  // Escaped characters are literal text: park them out of the markers' way.
+  const escaped: string[] = [];
+  let t = lines
+    .filter((l) => l.trim().length > 0)
+    .join(" ")
+    .replace(/\\([\\`*_{}\[\]()#+\-.!|~=<>%])/g, (_, c: string) => `\uE000${escaped.push(c) - 1}\uE001`);
+  t = t
+    .replace(/%%[\s\S]*?%%/g, "") // hidden comments
+    .replace(/<\/?[a-zA-Z][^>]*>/g, "") // inline HTML tags
+    .replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/g, "$1") // embeds
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2") // [[target|alias]]
+    .replace(/\[\[([^\]]+)\]\]/g, "$1") // [[target]]
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1") // image
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1") // link
+    .replace(/`+([^`]+)`+/g, "$1") // inline code
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, "$2") // bold
+    .replace(/(^|[^\w*])([*_])(?=\S)([\s\S]*?\S)\2(?![\w*])/g, "$1$3") // italic
+    .replace(/~~(?=\S)([\s\S]*?\S)~~/g, "$1") // strikethrough
+    .replace(/==(?=\S)([\s\S]*?\S)==/g, "$1") // highlight
+    .replace(/\*\*|~~|==|`/g, "") // an unpaired marker cut by the selection edge
+    .replace(/\uE000(\d+)\uE001/g, (_, i: string) => escaped[Number(i)] ?? "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return t.length > 0 ? t : quote;
+}
+
 /** Why a selection cannot become a comment, in plain words; null when it can. */
 export function selectionProblem(text: string): string | null {
   if (text.trim().length === 0) return "Select some text to comment on.";
