@@ -33,7 +33,7 @@ Use page properties and named relationships to connect policies, projects, and d
 
 ## Ask from the workspace
 
-When Ask is configured, you can start from Home or an open page. Answers cite pages you can access and prefer the approved text when it's available to you. On a connected Mac, Ask can also use an installed Claude Code or Codex CLI for page questions when workspace policy allows it. AI suggestions can be reviewed before they change the page.
+When Ask is configured, you can start from Home or an open page. Answers cite pages you can access and prefer the approved text when it's available to you. AI suggestions can be reviewed before they change the page. The current source also supports using an installed Claude Code or Codex CLI for page questions on a connected Mac when workspace policy allows it. Check your installed build before relying on this option.
 
 For external agents, [use a scoped MCP token](#connect-an-ai-through-mcp) rather than handing over a copy of the workspace.
 
@@ -185,11 +185,9 @@ docs/               Product notes, architecture specs, status, and operations
 
 ## Contributing
 
-Contributions are welcome under the Apache License 2.0. Fork the repository and
-open a pull request against the `development` branch; changes are integrated and
-tested there before they are promoted to `main`. Start with the
-[architecture overview](docs/specs/00-architecture-overview.md), then read
-[CONTRIBUTING.md](CONTRIBUTING.md).
+Read the [contribution guide](CONTRIBUTING.md) before proposing a change.
+Agree with a maintainer before submitting code or documentation. For an overview
+of the codebase, start with the [architecture notes](docs/specs/00-architecture-overview.md).
 
 Security reports belong in [SECURITY.md](SECURITY.md), not a public issue.
 
