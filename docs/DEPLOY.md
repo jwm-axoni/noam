@@ -308,6 +308,14 @@ confirm `/health` and a real sync round-trip, then promote.
 | `SMTP_URL` | one transport | unset | Any SMTP server: `smtp://user:pass@host:587` (STARTTLS) or `smtps://user:pass@host:465` (TLS). |
 | `RESEND_API_KEY` | one transport | unset | [Resend](https://resend.com) API key — the HTTPS alternative to SMTP. |
 | `EMAIL_TRANSPORT` | no | inferred | Force `smtp` \| `resend` \| `log` \| `memory` instead of inferring from the credential set. `log` prints emails to stdout (local dev); `memory` is the test suite's; both are refused in production. |
+| `LOG_FORMAT` | no | `json` | `json` writes one JSON object per line to stdout/stderr (`t`, `level`, `area`, `msg`, fields), ready for any log collector. Secrets, tokens and URL passwords are removed before a line is written. |
+| `LOG_LEVEL` | no | `info` | `debug` \| `info` \| `warn` \| `error`. |
+| `METRICS_TOKEN` | no | unset | A bearer token for `GET /metrics` (Prometheus text format), at least 16 characters (a shorter one is ignored). Admins can also mint tokens in Settings > System > Connect monitoring. With neither, `/metrics` answers 401. |
+| `SYSTEM_ADMIN_EMAILS` | no | unset | Comma-separated emails of the people who see SERVER health (CPU, memory, storage, problems, logs) in Settings > System; each must also be an owner or admin of the workspace they look through. A listed account counts only once its email is **verified** (the sign-up email confirmed, or the account came through SSO or SCIM), so nobody can claim server health by registering a listed address first. On a server without outbound email, sign those people in through SSO, or mark the address verified in the database (`UPDATE "user" SET "emailVerified" = true WHERE lower(email) = '…'`). Unset ⇒ any owner or admin, but only while the server holds one workspace. The audit log is always a workspace's own. |
+| `STORAGE_LIMIT_GB` | no | unset | The size of your database disk or plan. The server cannot see the database's disk, so with this set System health shows "x% used" and when storage fills at the current pace, and storage alerts can fire. |
+| `SYSTEM_SAMPLE_MINUTES` | no | `5` | How often CPU, memory and storage are sampled for the charts (0 = off). |
+| `SYSTEM_SAMPLE_RETENTION_DAYS` | no | `90` | How long samples are kept. `SYSTEM_PROBLEM_RETENTION_DAYS` (90) does the same for the problems log. |
+| `ADMIN_AUDIT_RETENTION_DAYS` | no | `365` | How long the admin audit log is kept (at least 30). Rows are append-only; only rows past this age are pruned. |
 
 > Billing note: the Polar organization must have **allow multiple subscriptions per customer** enabled
 > (Organization settings, or `PATCH /v1/organizations/:id` with `subscription_settings.allow_multiple_subscriptions: true`),
@@ -328,6 +336,21 @@ active rows from the provider, so our Postgres and the provider converge on thei
 own — never edit `subscriptions` by hand to fix a mismatch.
 
 See `app/apps/server/.env.example` for the same list with inline comments.
+
+## Watching the server (System health)
+
+Owners and admins get **Settings > System**: CPU, memory and storage with their growth, a
+problems log that groups repeated errors and catches restarts without a clean shutdown
+(usually running out of memory), and the admin audit log. For your own monitoring stack:
+
+- `GET /metrics` serves Prometheus text with a bearer token (`METRICS_TOKEN`, or one minted in
+  Connect monitoring). Scrape it every 30 to 60 seconds.
+- Logs are JSON lines on stdout/stderr by default (`LOG_FORMAT`), so a log collector can ship them
+  as they are.
+- Agents can read the same through the read-only MCP tools `get_system_health`,
+  `list_system_problems` and `list_admin_audit`.
+
+Backups run outside the server (your database host's), so System health does not report them.
 
 ## Outbound email (password reset, invitations)
 

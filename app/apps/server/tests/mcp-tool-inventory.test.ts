@@ -25,7 +25,7 @@ function classify(a: { readOnlyHint?: boolean; destructiveHint?: boolean } | und
 }
 
 describe("MCP tool inventory", () => {
-  it("exposes exactly these 60 tools, classified by their annotations", () => {
+  it("exposes exactly these 63 tools, classified by their annotations", () => {
     expect(Object.fromEntries(TOOLS.map((t) => [t.name, classify(t.annotations)]))).toEqual({
       list_vaults: "read",
       list_folders: "read",
@@ -112,6 +112,10 @@ describe("MCP tool inventory", () => {
       // writes `type:` into the page; leaving one unfiled is a row in inbox_dismissals.
       list_inbox: "read",
       file_page: "write",
+      // System health (migration 056): read-only, for IT. No secrets, no page text.
+      get_system_health: "read",
+      list_system_problems: "read",
+      list_admin_audit: "read",
       // Page and usage analytics (migration 055): counts and the caller's own
       // helpful vote; no page text, names only for a page's owner or an admin.
       get_page_activity: "read",
@@ -123,7 +127,7 @@ describe("MCP tool inventory", () => {
       get_ai_settings: "read",
       set_ai_policy: "destructive",
     });
-    expect(TOOLS).toHaveLength(60);
+    expect(TOOLS).toHaveLength(63);
     // No tool claims to be both read-only and destructive.
     expect(TOOLS.filter((t) => t.annotations?.readOnlyHint && t.annotations?.destructiveHint)).toEqual(
       [],

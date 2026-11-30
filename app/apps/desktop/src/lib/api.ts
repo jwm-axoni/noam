@@ -796,6 +796,113 @@ export interface UsageReport {
   needsAttention: (UsagePageRow & { reason: "not_helpful" | "unread"; notHelpful: number; lastViewedAt: string | null })[];
 }
 
+// ---- Settings › System (server `http/routes/system.ts`, picked option B) ----
+
+export interface SystemAccess {
+  role: "owner" | "admin";
+  /** True when this admin may see the SERVER's health, not only the workspace's audit log. */
+  serverWide: boolean;
+  reason: string | null;
+}
+
+export type SystemTone = "ok" | "warn" | "bad" | "off";
+
+export interface SystemOverview {
+  status: "healthy" | "attention" | "trouble";
+  attention: { id: string; tone: "warn" | "bad"; text: string }[];
+  version: string;
+  node: string;
+  startedAt: string;
+  uptimeSeconds: number;
+  cpu: { pct: number; cores: number; peak: { pct: number; at: string } | null };
+  memory: { usedBytes: number; limitBytes: number; heapUsedBytes: number; heapLimitBytes: number };
+  storage: {
+    usedBytes: number;
+    limitBytes: number | null;
+    filesBytes: number;
+    historyBytes: number;
+    otherBytes: number;
+    growthBytes: number;
+    spanDays: number;
+    fullInDays: number | null;
+    alertPct: number;
+  };
+  background: { id: string; label: string; tone: SystemTone; text: string }[];
+  history: { day: string; cpuAvg: number; cpuMax: number; dbBytes: number; filesBytes: number; historyBytes: number }[];
+  problems: { crashes: number; errorsToday: number; warningsToday: number };
+  sampling: { minutes: number; samples: number };
+}
+
+export type SystemProblemLevel = "warning" | "error" | "crash";
+
+export interface SystemProblem {
+  id: string;
+  level: SystemProblemLevel;
+  area: string;
+  where: string;
+  title: string;
+  message: string;
+  count: number;
+  today: number;
+  total: number;
+  firstSeen: string;
+  lastSeen: string;
+  hint: { title: string; means: string; fix: string } | null;
+}
+
+export interface SystemAuditRow {
+  id: string;
+  at: string;
+  actor: { kind: "user" | "agent" | "service" | "directory" | "system"; id: string | null; name: string };
+  area: string;
+  areaLabel: string;
+  action: string;
+  summary: string;
+  target: { type: string; id: string } | null;
+  details: Record<string, unknown>;
+}
+
+export interface SystemAuditPage {
+  items: SystemAuditRow[];
+  nextCursor: string | null;
+  actors: { id: string; name: string }[];
+  areas: { id: string; label: string }[];
+  retentionDays: number;
+}
+
+export interface SystemAuditFilter {
+  days: number;
+  area?: string | null;
+  actor?: string | null;
+}
+
+export interface SystemMetricsToken {
+  id: string;
+  name: string;
+  prefix: string;
+  createdAt: string;
+  createdBy: string | null;
+  lastUsedAt: string | null;
+}
+
+export interface SystemMonitoring {
+  metricsUrl: string;
+  envTokenSet: boolean;
+  tokens: SystemMetricsToken[];
+  logFormat: string;
+  logLevel: string;
+  storageLimitGb: number | null;
+  sampleMinutes: number;
+}
+
+export interface SystemAlerts {
+  enabled: boolean;
+  storagePct: number;
+  canSend: boolean;
+  storageLimitSet: boolean;
+  recipients: number;
+}
+
 export interface NoteBacklink {
   id: string;
   path: string;
@@ -1697,11 +1804,18 @@ export class ApiClient {
    * table/board views' write. The server plans one minimal span edit under the
    * doc lock; `changed` is false when the value was already there.
    */
-  async setNoteProperty(docId: string, key: string, value: string | null): Promise<{ revision: string; changed: boolean }> {
+  async setNoteProperty(
+    docId: string,
+    key: string,
+    value: string | null,
+    opts: { editVerified?: boolean } = {},
+  ): Promise<{ revision: string; changed: boolean }> {
+    // `editVerified` only for a verified page this person unlocked with Edit (the server refuses
+    // a locked page without it, 409 `verified_locked`).
     const { data } = await this.request<{ revision: string; changed: boolean }>(
       "PUT",
       `/api/notes/${encodeURIComponent(docId)}/property`,
-      { body: { key, value } },
+      { body: opts.editVerified ? { key, value, editVerified: true } : { key, value } },
     );
     return { revision: String(data?.revision ?? ""), changed: Boolean(data?.changed) };
   }
@@ -1751,6 +1865,97 @@ export class ApiClient {
       query: { days: String(days) },
     });
     return data;
+  }
+
+  // ---- Settings › System -------------------------------------------------
+  private systemPath(orgId: string, rest: string): string {
+    return `/api/orgs/${encodeURIComponent(orgId)}/system/${rest}`;
+  }
+
+  async systemAccess(orgId: string): Promise<SystemAccess> {
+    return (await this.request<SystemAccess>("GET", this.systemPath(orgId, "access"))).data;
+  }
+
+  async systemOverview(orgId: string, days = 30): Promise<SystemOverview> {
+    return (await this.request<SystemOverview>("GET", this.systemPath(orgId, "overview"), { query: { days: String(days) } })).data;
+  }
+
+  async systemProblems(orgId: string, days: number, level: SystemProblemLevel | null): Promise<SystemProblem[]> {
+    const { data } = await this.request<{ problems: SystemProblem[] }>("GET", this.systemPath(orgId, "problems"), {
+      query: { days: String(days), level: level ?? undefined },
+    });
+    return data.problems;
+  }
+
+  async systemProblem(orgId: string, id: string): Promise<SystemProblem & { support: string }> {
+    return (await this.request<SystemProblem & { support: string }>("GET", this.systemPath(orgId, `problems/${encodeURIComponent(id)}`))).data;
+  }
+
+  async systemAudit(orgId: string, filter: SystemAuditFilter, cursor?: string | null): Promise<SystemAuditPage> {
+    const { data } = await this.request<SystemAuditPage>("GET", this.systemPath(orgId, "audit"), {
+      query: {
+        days: String(filter.days),
+        area: filter.area ?? undefined,
+        actor: filter.actor ?? undefined,
+        cursor: cursor ?? undefined,
+      },
+    });
+    return data;
+  }
+
+  /** A plain-text download (the log file, the audit CSV), with the same credentials as every call. */
+  private async systemText(orgId: string, rest: string, query: Record<string, string | undefined> = {}): Promise<string> {
+    const url = new URL(this.baseUrl + this.systemPath(orgId, rest));
+    for (const [k, v] of Object.entries(query)) if (v !== undefined) url.searchParams.set(k, v);
+    const res = await this.fetchImpl(url.toString(), { method: "GET", headers: this.baseHeaders() });
+    const text = await res.text();
+    if (!res.ok) {
+      let msg = `HTTP ${res.status}`;
+      try {
+        const parsed = JSON.parse(text) as { error?: unknown };
+        if (typeof parsed.error === "string") msg = parsed.error;
+      } catch {
+        /* not JSON */
+      }
+      throw new ApiError(res.status, msg);
+    }
+    return text;
+  }
+
+  async systemLog(orgId: string): Promise<string> {
+    return this.systemText(orgId, "log");
+  }
+
+  async systemAuditCsv(orgId: string, filter: SystemAuditFilter): Promise<string> {
+    return this.systemText(orgId, "audit.csv", {
+      days: String(filter.days),
+      area: filter.area ?? undefined,
+      actor: filter.actor ?? undefined,
+    });
+  }
+
+  async systemMonitoring(orgId: string): Promise<SystemMonitoring> {
+    return (await this.request<SystemMonitoring>("GET", this.systemPath(orgId, "monitoring"))).data;
+  }
+
+  async mintSystemMetricsToken(orgId: string, name: string): Promise<{ id: string; token: string; prefix: string; name: string; createdAt: string }> {
+    return (
+      await this.request<{ id: string; token: string; prefix: string; name: string; createdAt: string }>("POST", this.systemPath(orgId, "metrics-tokens"), {
+        body: { name },
+      })
+    ).data;
+  }
+
+  async revokeSystemMetricsToken(orgId: string, id: string): Promise<void> {
+    await this.request("DELETE", this.systemPath(orgId, `metrics-tokens/${encodeURIComponent(id)}`));
+  }
+
+  async systemAlerts(orgId: string): Promise<SystemAlerts> {
+    return (await this.request<SystemAlerts>("GET", this.systemPath(orgId, "alerts"))).data;
+  }
+
+  async setSystemAlerts(orgId: string, enabled: boolean, storagePct: number): Promise<SystemAlerts> {
+    return (await this.request<SystemAlerts>("PUT", this.systemPath(orgId, "alerts"), { body: { enabled, storagePct } })).data;
   }
 
   /** The readable notes whose wikilinks resolve to this one (server stand-in for the desktop index). */
@@ -2180,6 +2385,16 @@ export class ApiClient {
     const { data } = await this.request<NoteVerification>("POST", `/api/notes/${encodeURIComponent(docId)}/lifecycle`, {
       body: message ? { action, message } : { action },
     });
+    return data;
+  }
+
+  /**
+   * The knowing "Edit page" on a verified page (needs edit): records the choice
+   * and answers the view. The page stays Verified until a real change lands,
+   * which the server then sends back to review.
+   */
+  async editVerifiedNote(docId: string): Promise<NoteVerification> {
+    const { data } = await this.request<NoteVerification>("POST", `/api/notes/${encodeURIComponent(docId)}/verification/edit`);
     return data;
   }
 
@@ -2786,11 +3001,16 @@ export class ApiClient {
   }
 
   /** Give a page its own outline icon and colour; `icon: null` goes back to its type's icon. */
-  async setNoteIcon(id: string, icon: string | null, color: string | null): Promise<{ revision: string; changed: boolean }> {
+  async setNoteIcon(
+    id: string,
+    icon: string | null,
+    color: string | null,
+    opts: { editVerified?: boolean } = {},
+  ): Promise<{ revision: string; changed: boolean }> {
     const { data } = await this.request<{ revision: string; changed: boolean }>(
       "PUT",
       `/api/notes/${encodeURIComponent(id)}/icon`,
-      { body: { icon, color } },
+      { body: opts.editVerified ? { icon, color, editVerified: true } : { icon, color } },
     );
     return data;
   }

@@ -55,16 +55,76 @@ export async function sha256Hex(text: string): Promise<string> {
 }
 
 /**
- * Build the production BridgeIO backed by Rust commands.
+ * Whether the folder's index should take the server's doc id for a file.
  *
- * `epoch` pins every disk/CRDT call to ONE vault (see `state::Inner::vault_epoch`).
- * It matters most on teardown: closing a note flushes its pending egest, and that
- * flush can land *after* Rust has swapped to another vault — writing note A's
- * text over the same relative path in vault B (both vaults have `Welcome.md`).
- * Pass the epoch that was current when the bridge was opened; Rust then refuses
- * the write instead of putting it in the wrong folder. Omit it only where no
- * vault identity is knowable (tests inject their own IO anyway).
+ * A note this Mac materialized from the server is indexed under a fresh LOCAL
+ * id, and Rust's `write_note` refuses a write that names any other id ("note
+ * identity changed"). The new screens key every bridge by the server's id, so
+ * every save of such a note was refused. Re-keying the index row
+ * (`rebind_note_id`) fixes the note for good, on both screens: the classic
+ * editor opens a note under the index's id, so from then on it opens the SAME
+ * CRDT history the new screens and the background feed use. Two histories of
+ * one note are what doubles text: a file moved on by one is ingested into the
+ * other as fresh edits, and the same edits then arrive from the server.
+ *
+ * A history the classic editor kept under the local id is left behind, not
+ * merged: it may come from another server lineage (a demo reset re-creates
+ * every note under a new id at the same path), and folding that in would put
+ * the old text on the server a second time. Nothing it held is lost: classic
+ * wrote it to the file, and the server-keyed bridge ingests the file as an
+ * ordinary edit on open, exactly as the new screens already did.
+ *
+ * Only for a doc the registry maps to exactly this path both ways: that
+ * mapping is what joins the server's id to the file, and a doc mapped anywhere
+ * else keeps being refused.
  */
+export function shouldAdoptServerId(input: {
+  docId: string;
+  path: string;
+  mappedPath: string | null;
+  mappedDocId: string | null;
+  indexId: string | null;
+}): boolean {
+  if (input.mappedPath !== input.path || input.mappedDocId !== input.docId) return false;
+  return !!input.indexId && input.indexId !== input.docId;
+}
+
+type AdoptServerId = (path: string, docId: string, epoch: ipc.VaultEpoch | undefined) => Promise<void>;
+
+/** Runs before every production bridge write. Set once by `docSession.ts`
+ *  (the registry lives there; importing it here would be a cycle). */
+let beforeWrite: AdoptServerId | null = null;
+
+/** Install (or clear) the hook every production bridge write awaits first. */
+export function setBeforeWrite(fn: AdoptServerId | null): void {
+  beforeWrite = fn;
+}
+
+/**
+ * The hook `docSession.ts` installs (and the new screens also run before a
+ * note opens): on the new Mac screens only, re-key the index row to the
+ * server's id when {@link shouldAdoptServerId} says so.
+ */
+export function makeAdoptServerId(deps: {
+  shell(): string;
+  pathForDocId(docId: string): string | null;
+  docIdForPath(path: string): string | null;
+  indexId(path: string, epoch: ipc.VaultEpoch | undefined): Promise<string | null>;
+  rebind(path: string, docId: string, epoch: ipc.VaultEpoch | undefined): Promise<boolean>;
+}): AdoptServerId {
+  return async (path, docId, epoch) => {
+    if (deps.shell() !== "web") return;
+    const mappedPath = deps.pathForDocId(docId);
+    const mappedDocId = deps.docIdForPath(path);
+    if (mappedPath !== path || mappedDocId !== docId) return;
+    const indexId = await deps.indexId(path, epoch).catch(() => null);
+    if (!shouldAdoptServerId({ docId, path, mappedPath, mappedDocId, indexId })) return;
+    // False when another row already holds the server's id: the write is then
+    // refused exactly as before.
+    await deps.rebind(path, docId, epoch).catch(() => false);
+  };
+}
+
 export function createTauriBridgeIO(epoch?: ipc.VaultEpoch): BridgeIO {
   return {
     readFile: (path) => ipc.readNote(path, epoch),
@@ -77,14 +137,19 @@ export function createTauriBridgeIO(epoch?: ipc.VaultEpoch): BridgeIO {
       expectedDocumentId,
       expectedSourceRevision,
       expectedFileIdentity,
-    ) => ipc.writeNoteWithIdentity(
-      path,
-      content,
-      epoch,
-      expectedDocumentId,
-      expectedSourceRevision,
-      expectedFileIdentity,
-    ),
+    ) => (async () => {
+      if (expectedDocumentId && beforeWrite) {
+        await beforeWrite(path, expectedDocumentId, epoch).catch(() => undefined);
+      }
+      return ipc.writeNoteWithIdentity(
+        path,
+        content,
+        epoch,
+        expectedDocumentId,
+        expectedSourceRevision,
+        expectedFileIdentity,
+      );
+    })(),
     sha256: sha256Hex,
     // A failed write is the one bridge error a person must see (#81): the .md is
     // the durable copy, and "nothing happened" is how it would otherwise read.

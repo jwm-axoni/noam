@@ -4,6 +4,8 @@ import { pool } from "../../db/pool.js";
 import { config } from "../../config.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { getSession } from "../session.js";
+import { auditByUser, q } from "../../system/audit.js";
+import { inPersonalSpace, resourceLabel } from "../../system/describe.js";
 import { readAllowlist } from "../../egress/policy.js";
 import {
   ServiceIdentityError,
@@ -61,6 +63,26 @@ function nameList(raw: unknown): string[] | null {
     out.push(v.trim());
   }
   return [...new Set(out)];
+}
+
+/** "Added api.example.com to the egress allowlist", or null when nothing changed. */
+function allowlistChange(
+  before: { models: string[]; tools: string[] },
+  after: { models: string[]; tools: string[] },
+): string | null {
+  const parts: string[] = [];
+  for (const [kind, b, a] of [
+    ["model", before.models, after.models],
+    ["tool", before.tools, after.tools],
+  ] as const) {
+    const added = a.filter((x) => !b.includes(x));
+    const removed = b.filter((x) => !a.includes(x));
+    if (added.length) parts.push(`added ${kind}${added.length === 1 ? "" : "s"} ${added.join(", ")}`);
+    if (removed.length) parts.push(`removed ${kind}${removed.length === 1 ? "" : "s"} ${removed.join(", ")}`);
+  }
+  if (!parts.length) return null;
+  const line = `${parts.join("; ")} on the egress allowlist`;
+  return (line.charAt(0).toUpperCase() + line.slice(1)).slice(0, 480);
 }
 
 export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
@@ -139,6 +161,14 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
              allowed_tools = EXCLUDED.allowed_tools`,
       [folderId, gate.orgId, ownerGroupId, models, tools, gate.userId],
     );
+    await auditByUser(gate.userId, {
+      orgId: gate.orgId,
+      area: "egress",
+      action: "managed_space.set",
+      summary: `Set ${await resourceLabel("folder", folderId)} as a managed space`,
+      target: { type: "folder", id: folderId },
+      details: { ownerGroupId, allowedModels: models, allowedTools: tools },
+    });
     return c.json({ folderId, ownerGroupId, allowedModels: models, allowedTools: tools });
   });
 
@@ -150,6 +180,13 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
       [c.req.param("folderId"), gate.orgId],
     );
     if (!rowCount) return c.json({ error: "Not managed" }, 404);
+    await auditByUser(gate.userId, {
+      orgId: gate.orgId,
+      area: "egress",
+      action: "managed_space.remove",
+      summary: `Stopped managing ${await resourceLabel("folder", c.req.param("folderId"))}`,
+      target: (await inPersonalSpace("folder", c.req.param("folderId")).catch(() => true)) ? null : { type: "folder", id: c.req.param("folderId") },
+    });
     return c.json({ unmanaged: c.req.param("folderId") });
   });
 
@@ -167,6 +204,7 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     const models = nameList(b.models ?? []);
     const tools = nameList(b.tools ?? []);
     if (!models || !tools) return c.json({ error: "invalid_allowlist" }, 400);
+    const before = await readAllowlist(gate.orgId);
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
@@ -189,7 +227,18 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     } finally {
       client.release();
     }
-    return c.json(await readAllowlist(gate.orgId));
+    const after = await readAllowlist(gate.orgId);
+    const change = allowlistChange(before, after);
+    if (change) {
+      await auditByUser(gate.userId, {
+        orgId: gate.orgId,
+        area: "egress",
+        action: "allowlist.set",
+        summary: change,
+        details: { models: after.models, tools: after.tools },
+      });
+    }
+    return c.json(after);
   });
 
   // ── audit ────────────────────────────────────────────────────────────────
@@ -228,6 +277,14 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
         groupId: b.groupId,
         folderIds: b.folderIds,
       });
+      await auditByUser(gate.userId, {
+        orgId: gate.orgId,
+        area: "agents",
+        action: "service_identity.create",
+        summary: `Created service identity ${q(row.name)} (can ${row.maxPermission})`,
+        target: { type: "service_identity", id: row.id },
+        details: { maxPermission: row.maxPermission, groupId: row.groupId, folderIds: row.folderIds },
+      });
       return c.json(row, 201);
     } catch (err) {
       return refusal(c, err);
@@ -239,13 +296,20 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     if (gate instanceof Response) return gate;
     const b = (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
     try {
-      return c.json(
-        await updateServiceIdentity(gate.orgId, c.req.param("id"), {
-          maxPermission: b.maxPermission,
-          groupId: b.groupId,
-          folderIds: b.folderIds,
-        }),
-      );
+      const row = await updateServiceIdentity(gate.orgId, c.req.param("id"), {
+        maxPermission: b.maxPermission,
+        groupId: b.groupId,
+        folderIds: b.folderIds,
+      });
+      await auditByUser(gate.userId, {
+        orgId: gate.orgId,
+        area: "agents",
+        action: "service_identity.update",
+        summary: `Changed what service identity ${q(row.name)} can reach`,
+        target: { type: "service_identity", id: row.id },
+        details: { maxPermission: row.maxPermission, groupId: row.groupId, folderIds: row.folderIds },
+      });
+      return c.json(row);
     } catch (err) {
       return refusal(c, err);
     }
@@ -258,6 +322,13 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     if (!row) return c.json({ error: "not_found" }, 404);
     deps.disconnectParticipant?.(row.participantId);
     deps.onParticipantGone?.(gate.orgId, row.participantId);
+    await auditByUser(gate.userId, {
+      orgId: gate.orgId,
+      area: "agents",
+      action: "service_identity.revoke",
+      summary: `Revoked service identity ${q(row.name)} and its tokens`,
+      target: { type: "service_identity", id: row.id },
+    });
     return c.json(row);
   });
 
@@ -331,6 +402,14 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
         tool: b.tool,
         name: b.name,
       });
+      await auditByUser(gate.userId, {
+        orgId: gate.orgId,
+        area: "tokens",
+        action: "service_token.create",
+        summary: `Created token ${q(row.name)} for a service identity (model ${row.model})`,
+        target: { type: "service_token", id: row.id },
+        details: { identityId: row.identityId, prefix: row.tokenPrefix, model: row.model, tool: row.tool },
+      });
       // The plaintext is returned exactly once; only its sha256 is stored.
       return c.json({ token, ...row }, 201);
     } catch (err) {
@@ -343,6 +422,14 @@ export function createEgressRoutes(deps: EgressRouteDeps = {}): Hono {
     if (gate instanceof Response) return gate;
     const ok = await revokeServiceToken(gate.orgId, c.req.param("id"), c.req.param("tokenId"));
     if (!ok) return c.json({ error: "not_found" }, 404);
+    await auditByUser(gate.userId, {
+      orgId: gate.orgId,
+      area: "tokens",
+      action: "service_token.revoke",
+      summary: "Revoked a service identity token",
+      target: { type: "service_token", id: c.req.param("tokenId") },
+      details: { identityId: c.req.param("id") },
+    });
     return c.json({ revoked: c.req.param("tokenId") });
   });
 

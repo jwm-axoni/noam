@@ -109,7 +109,7 @@ export function verifiersLine(verifiers: readonly NamedVerifier[], emptyLabel = 
 
 // ---- The badge ------------------------------------------------------------------
 
-export type BadgeTone = "verified" | "in_review" | "overdue" | "stale" | "unapproved" | "due" | "obsolete";
+export type BadgeTone = "verified" | "in_review" | "changed" | "overdue" | "stale" | "unapproved" | "due" | "obsolete";
 
 export interface Badge {
   tone: BadgeTone;
@@ -131,6 +131,10 @@ export function badgeFor(view: NoteVerification | null, approval: NoteApprovalSt
   if (!e || e.mode === "off" || e.mode === null) return null;
   switch (e.state) {
     case "in_review":
+      // Sent back because it was edited while verified (the verified lock).
+      if (view.lifecycle?.origin === "edited_after_verified") {
+        return { tone: "changed", label: `Changed since verified · waiting on ${view.reviewer || "a reviewer"}` };
+      }
       return { tone: "in_review", label: "In review" };
     case "overdue": {
       const due = shortDate(e.reviewDueAt, now);
@@ -145,10 +149,114 @@ export function badgeFor(view: NoteVerification | null, approval: NoteApprovalSt
       return { tone: "due", label: due ? `Check due ${due}` : "Check due soon" };
     }
   }
-  const approvedAt = approval && approval.status === "approved" ? approval.approvedAt : null;
-  const when = latest(e.lastReviewedAt, approvedAt);
+  const when = verifiedAt(view, approval);
   if (!when) return null;
   return { tone: "verified", label: `Verified · ${shortDate(when, now)}` };
+}
+
+/** When a verified page was last confirmed or approved (what its badge dates). */
+function verifiedAt(view: NoteVerification, approval: NoteApprovalStatus | null): string | null {
+  const approvedAt = approval && approval.status === "approved" ? approval.approvedAt : null;
+  return latest(view.effective?.lastReviewedAt, approvedAt);
+}
+
+// ---- The byline and the verified lock (picked option A, docs/design/verified-lock/) ----
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** "Nov 6, 2026": always with the year (the tooltip's first line). */
+export function longDate(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return null;
+  const d = new Date(t);
+  return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+}
+
+/** The author beside the badge: the page's owner as the server knows them, or nobody. */
+export function bylineAuthor(view: NoteVerification | null): { id: string; name: string; initials: string } | null {
+  const o = view?.owner;
+  if (!o || !o.name.trim()) return null;
+  return { id: o.userId, name: o.name, initials: initials(o.name) };
+}
+
+/**
+ * The blue Verified's tooltip: "Verified Nov 6, 2026" / "by Priya Nair · next
+ * check May 6" / "Click for details". A missing verifier or due date drops its
+ * part; the middle line goes when both are missing.
+ */
+export function verifiedTooltip(
+  view: NoteVerification,
+  approval: NoteApprovalStatus | null,
+  now: number,
+): { title: string; detail: string | null; hint: string } | null {
+  const when = longDate(verifiedAt(view, approval));
+  if (!when) return null;
+  const due = shortDate(view.effective?.reviewDueAt, now);
+  const parts = [view.verifiedBy ? `by ${view.verifiedBy}` : null, due ? `next check ${due}` : null].filter(
+    (x): x is string => !!x,
+  );
+  return { title: `Verified ${when}`, detail: parts.length > 0 ? parts.join(" · ") : null, hint: "Click for details" };
+}
+
+export interface LockUi {
+  /** The editor opens read-only (the page is verified and this person has not chosen Edit). */
+  readOnly: boolean;
+  /** The top bar's button: Edit (asks first), Done (after Edit), or none. */
+  button: "edit" | "done" | null;
+}
+
+/**
+ * What the verified lock does on screen. The server decides `locked`; the
+ * person's "Edit page" (`unlocked`) holds for this page until Done or another
+ * page. Edit is offered only to someone who can edit the page. Once an edit
+ * sends the page back to review the server stops calling it locked, so the
+ * editor stays editable whatever Done does.
+ */
+export function verifiedLockUi(view: NoteVerification | null, unlocked: boolean): LockUi {
+  if (unlocked) return { readOnly: false, button: "done" };
+  if (!view?.locked) return { readOnly: false, button: null };
+  return { readOnly: true, button: view.canEdit ? "edit" : null };
+}
+
+/**
+ * Whether a write from the web to `docId` says it knows the page is verified
+ * (`editVerified: true`): only for the page this person unlocked with Edit,
+ * which the web forgets on Done or when another page opens.
+ */
+export function editVerifiedFor(docId: string, unlockedDocId: string | null | undefined): boolean {
+  return !!unlockedDocId && unlockedDocId === docId;
+}
+
+/**
+ * What a write refused with `verified_locked` tells the person. The open page
+ * says where the Edit button is; any other page (a sidebar row, a database
+ * row, the Inbox) has to be opened first. Never "press Edit" to someone who
+ * already did: a page they unlocked sends `editVerified` and is not refused.
+ */
+export function verifiedLockedText(where: "open" | "elsewhere" = "elsewhere"): string {
+  return where === "open"
+    ? "This page is verified. Choose Edit at the top of the page to change it."
+    : "This page is verified. Open it and choose Edit to change it.";
+}
+
+/**
+ * When to read the verification again after Done: the server sends a changed
+ * page back to review about a second after the edit lands, so a Done pressed
+ * right after typing reads once now and once after that window.
+ */
+export function recheckAfterDone(textAtUnlock: string | null, textNow: string | null): number[] {
+  if (textAtUnlock === null || textNow === null || textAtUnlock === textNow) return [0];
+  return [0, 2500];
+}
+
+/** The Edit confirm's words. */
+export function editConfirmText(view: NoteVerification | null): { title: string; body: string } {
+  const who = view?.reviewer || "a reviewer";
+  return {
+    title: "Edit a verified page?",
+    body: `Your changes go to ${who} for review. Until they're verified, the page shows "Changed since verified".`,
+  };
 }
 
 // ---- The window's draft -----------------------------------------------------------
@@ -420,6 +528,8 @@ export function verificationErrorText(e: unknown): string {
       return "Governance isn't on for this workspace yet.";
     case "page_not_loaded":
       return "Wait for the page to finish loading, then approve again.";
+    case "verified_locked":
+      return verifiedLockedText("open");
   }
   if (typeof said === "string" && said.trim() !== "" && (status === 400 || status === 403 || status === 409)) {
     return said.endsWith(".") ? said : `${said}.`;

@@ -30,6 +30,7 @@ import { remoteCursors } from "../lib/editor/remoteCursors";
 import { refreshNoteTitles } from "../lib/editor/wikilinks";
 import { editorMeasureStyle } from "../lib/editorMeasure";
 import { EDITOR_MEASURE_DEFAULT } from "../lib/prefs";
+import { PageTitle } from "./PageTitle";
 import { pageWidthMeasure, usePageWidth, type PageWidth } from "./pageWidth";
 import { DATABASE_ICON, DATABASE_PROPERTY_KEYS, readDatabase, type DatabaseConfig } from "./databaseModel";
 import { presenceUser, withParticipantIdentity, type ParticipantIdentity } from "../lib/presence/color";
@@ -209,8 +210,25 @@ export function LiveNote({
   changeMarks,
   relationKeysFor,
   onChangeIcon,
+  onRename,
+  onTitleRefused,
   database,
+  locked = false,
 }: {
+  /** Say why a typed title was not saved (the app's toast). */
+  onTitleRefused?: (message: string) => void;
+  /**
+   * Rename the page to `nextPath` (same folder, same doc id). Given, the
+   * heading is where an editor renames the page (`PageTitle`); resolves to why
+   * it couldn't, in plain words, or null.
+   */
+  onRename?: (nextPath: string) => Promise<string | null>;
+  /**
+   * The verified lock (`verificationModel.ts verifiedLockUi`): a verified page
+   * opens read-only until its reader chooses Edit. The view stays bound (live
+   * edits from others still arrive); only editability flips, like a grant recheck.
+   */
+  locked?: boolean;
   /**
    * A database page (`databaseModel.ts`): draws its tabs and rows under the
    * page's text, from the settings read off the live text.
@@ -304,12 +322,20 @@ export function LiveNote({
   editHandleRef.current = editHandle;
   const liveView = useRef<{ view: EditorView; editable: Compartment } | null>(null);
   const grantRef = useRef<WebGrant>("unknown");
+  const lockedRef = useRef(locked);
+  // Editable = the grant says edit AND the page is not verified-locked.
+  const canWrite = (g: WebGrant) => grantEditable(g) && !lockedRef.current;
   const applyGrant = (g: WebGrant) => {
     grantRef.current = g;
     const live = liveView.current;
-    if (live) live.view.dispatch({ effects: live.editable.reconfigure(editableExtensions(!grantEditable(g))) });
+    if (live) live.view.dispatch({ effects: live.editable.reconfigure(editableExtensions(!canWrite(g))) });
     setGrant(g);
   };
+  useEffect(() => {
+    lockedRef.current = locked;
+    const live = liveView.current;
+    if (live) live.view.dispatch({ effects: live.editable.reconfigure(editableExtensions(!canWrite(grantRef.current))) });
+  }, [locked]);
   const applyGrantRef = useRef(applyGrant);
   applyGrantRef.current = applyGrant;
 
@@ -579,8 +605,8 @@ export function LiveNote({
 
     const presentation = new Compartment();
     // Properties above the body: the shared note header without its title
-    // widget (the title is the page's own heading, and renaming is a desktop
-    // action), the panel as one collapsed row that expands into the full
+    // widget (the title is the page's own heading, `PageTitle`, which renames
+    // the page), the panel as one collapsed row that expands into the full
     // table (the picked properties-expanded mockup). Its edits are the panel's
     // usual span replacements, i.e. ordinary transactions on this view.
     const header: NoteHeaderOptions = {
@@ -810,7 +836,7 @@ export function LiveNote({
             yCollab(text, awareness, { undoManager: undo }),
             remoteCursors(text, awareness, (u) => resolveRemoteIdentity(context.current.participants, u)),
             keymap.of(readOnlyGuardedKeymap(yUndoManagerKeymap)),
-            editable.of(editableExtensions(!grantEditable(grantRef.current))),
+            editable.of(editableExtensions(!canWrite(grantRef.current))),
             outlineListener,
             commentsExt,
             commentsListener,
@@ -830,7 +856,7 @@ export function LiveNote({
       const handle: LiveEditHandle = {
         docId,
         text: () => view.state.doc.toString(),
-        editable: () => grantEditable(grantRef.current),
+        editable: () => canWrite(grantRef.current),
         apply: (ops) => {
           let changes = ChangeSet.empty(view.state.doc.length);
           for (const op of ops) {
@@ -944,7 +970,8 @@ export function LiveNote({
   const chosenWidth = usePageWidth();
   // A database's table and board use the pane, whatever width the person reads text at.
   const pageWidth: PageWidth = db && database ? "full" : chosenWidth;
-  const coverEditable = grantEditable(grant) && shape === "bound";
+  const writable = grantEditable(grant) && !locked;
+  const coverEditable = writable && shape === "bound";
   const coverActions: CoverActions = {
     set: (value) => applyCoverPlan(liveView.current?.view ?? null, (doc) => planSetCover(doc, value)),
     position: (y) => applyCoverPlan(liveView.current?.view ?? null, (doc) => planSetCoverPosition(doc, y)),
@@ -964,7 +991,7 @@ export function LiveNote({
       className={`editor-column web-note${db && database ? " is-database" : ""}`}
       style={webNoteStyle(pageWidth)}
       data-width={pageWidth}
-      data-readonly={grantEditable(grant) ? undefined : "true"}
+      data-readonly={writable ? undefined : "true"}
     >
       {state !== "no-access" && <PageCover slot="banner" cover={cover} editable={coverEditable} actions={coverActions} />}
       <div className="web-note-head">
@@ -996,7 +1023,7 @@ export function LiveNote({
                 <PageIcon icon={shownIcon(face.icon, face.type)} />
               </span>
             ))}
-          <h1 className="web-note-title">{title}</h1>
+          <PageTitle title={title} path={path} editable={coverEditable && state !== "no-access"} onRename={onRename} onRefuse={onTitleRefused} />
         </div>
         {byline}
       </div>

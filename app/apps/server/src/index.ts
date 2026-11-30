@@ -1,3 +1,5 @@
+// Must stay first: installs the structured logger before any module logs.
+import "./system/boot.js";
 import { serve } from "@hono/node-server";
 import type { Server as HttpServer } from "node:http";
 import { config } from "./config.js";
@@ -16,14 +18,20 @@ import { createPubSub } from "./sync/pubsub.js";
 import { VaultChannel } from "./sync/vault-channel.js";
 import { setMemberJoinedPublisher } from "./sync/member-events.js";
 import { backfillIndex } from "./index/indexer.js";
-import { createDocWriter } from "./mcp/doc-writer.js";
+import { createDocWriter, revisionOf } from "./mcp/doc-writer.js";
 import { createAgentPresence } from "./sync/agent-presence.js";
+import { createVerifiedEditWatcher, type VerifiedEditWatcher } from "./governance/verified-lock.js";
 import { createVersionCapture, type EditActor, type VersionCapture } from "./versions/capture.js";
 import { maybeDailyCheckpoint } from "./versions/checkpoints.js";
 import { createFactoryWorker } from "./factory/worker.js";
 import { startFreshnessSweeper } from "./governance/sweep.js";
 import { startTriggerScheduler } from "./factory/triggers.js";
 import { startSourcesScheduler } from "./sources/store.js";
+import { recordCrash, startProblemStore, startRun, stopProblemStore, stopRun } from "./system/problems.js";
+import { startSampler, stopSampler } from "./system/stats.js";
+import { checkAlerts } from "./system/alerts.js";
+import { redact } from "./system/redact.js";
+import { setSystemMcpLiveConnections } from "./system/mcp.js";
 
 /**
  * Entry point. Runs two listeners in one Node process:
@@ -35,6 +43,19 @@ import { startSourcesScheduler } from "./sources/store.js";
  * See README "Ports".
  */
 async function main() {
+  // System health (src/system/): group warnings/errors into Problems, record
+  // this run (a run that never stops cleanly is reported as a crash), and
+  // catch what would otherwise kill the process silently.
+  startProblemStore();
+  await startRun().catch((err) => console.error("[system] could not record this run:", err));
+  const onFatal = (what: string) => (err: unknown) => {
+    // Straight to stderr (not console): recordCrash files it as ONE crash problem.
+    process.stderr.write(`${JSON.stringify({ t: new Date().toISOString(), level: "error", area: "crash", msg: what, err: redact(err) })}\n`);
+    void recordCrash(err).finally(() => process.exit(1));
+  };
+  process.on("uncaughtException", onFatal("uncaught exception"));
+  process.on("unhandledRejection", onFatal("unhandled rejection"));
+
   // Vault replication channel (spec 05): pub/sub is in-memory unless REDIS_URL
   // is set, in which case fanout spans instances (HA / rolling deploys).
   const pubsub = await createPubSub(config.redisUrl);
@@ -63,6 +84,9 @@ async function main() {
   // sync server, which needs this hook) — hence the late binding. Every edit,
   // however it arrived, ends up in exactly one place.
   let versionCapture: VersionCapture | null = null;
+  // The verified lock's back-to-review (governance/verified-lock.ts): any edit of a
+  // verified page, from a socket or the doc writer, sends it back to review.
+  let verifiedEdits: VerifiedEditWatcher | null = null;
   // Agent writes announce the agent's presence (registry-stamped), since an
   // agent holds no vault-channel socket of its own (migration 041).
   const agentPresence = createAgentPresence({
@@ -70,6 +94,7 @@ async function main() {
   });
   const noteEdited = (vaultId: string, docId: string, actor: EditActor) => {
     versionCapture?.touch(vaultId, docId, actor);
+    verifiedEdits?.touch(vaultId, docId, actor);
     void agentPresence
       .touch(vaultId, docId, actor.participantId)
       .catch(broadcastFailed("agent-presence"));
@@ -98,6 +123,8 @@ async function main() {
     (vaultId, docId, update) => vaultChannel.publishDocUpdate(vaultId, docId, update),
     noteEdited,
   );
+
+  verifiedEdits = createVerifiedEditWatcher({ peekContent: docWriter.peekContent, revisionOf });
 
   versionCapture = createVersionCapture({
     docWriter,
@@ -211,9 +238,17 @@ async function main() {
     .then((n) => n > 0 && console.log(`Indexer: backfilled ${n} note(s).`))
     .catch((err) => console.error("Indexer backfill failed:", err));
 
+  // Vital signs every SYSTEM_SAMPLE_MINUTES, then the storage/crash alert check.
+  startSampler({ liveConnections: () => listLiveConnections(sync).length, afterSample: checkAlerts });
+  setSystemMcpLiveConnections(() => listLiveConnections(sync));
+
   const shutdown = async () => {
     console.log("Shutting down…");
+    stopSampler();
+    await stopRun();
+    await stopProblemStore().catch(() => {});
     versionCapture?.stop();
+    verifiedEdits?.stop();
     await factoryWorker?.stop();
     freshnessSweeper?.stop();
     triggerScheduler?.stop();

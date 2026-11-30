@@ -225,9 +225,10 @@ describe("decideLanding", () => {
       "Egress allowlist",
       "Governance",
       "Features",
+      "System",
       "Billing",
     ]);
-    for (const tab of ["managed", "usage", "service", "egress", "billing"] as const) {
+    for (const tab of ["managed", "usage", "service", "egress", "system", "billing"] as const) {
       expect(parseRoute(`/v/a/settings/${tab}`)).toEqual({ kind: "settings", vault: "a", tab });
       expect(settingsHref("a", tab)).toBe(`/v/a/settings/${tab}`);
     }

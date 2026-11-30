@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { pool } from "../../db/pool.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { getSession } from "../session.js";
+import { auditByUser, personName, q } from "../../system/audit.js";
 import { listScimTokens, mintScimToken, revokeScimToken, verifyScimToken } from "../../scim/tokens.js";
 import {
   USERS,
@@ -174,6 +175,14 @@ export function createGroupAdminRoutes(): Hono {
     const b = (await c.req.json().catch(() => ({}))) as { name?: unknown };
     const name = typeof b.name === "string" && b.name.trim() ? b.name.trim().slice(0, 100) : "SCIM";
     const minted = await mintScimToken(gate.orgId, gate.userId, name);
+    await auditByUser(gate.userId, {
+      orgId: gate.orgId,
+      area: "sign_in",
+      action: "scim_token.create",
+      summary: `Created directory sync (SCIM) token ${q(name)}`,
+      target: { type: "scim_token", id: minted.id },
+      details: { prefix: minted.tokenPrefix },
+    });
     // The plaintext is returned exactly once; only its sha256 is stored.
     return c.json({ id: minted.id, name, token: minted.token, tokenPrefix: minted.tokenPrefix }, 201);
   });
@@ -188,6 +197,15 @@ export function createGroupAdminRoutes(): Hono {
     const gate = await adminGate(c);
     if (gate instanceof Response) return gate;
     const ok = await revokeScimToken(gate.orgId, c.req.param("id"));
+    if (ok) {
+      await auditByUser(gate.userId, {
+        orgId: gate.orgId,
+        area: "sign_in",
+        action: "scim_token.revoke",
+        summary: "Revoked a directory sync (SCIM) token",
+        target: { type: "scim_token", id: c.req.param("id") },
+      });
+    }
     return ok ? c.json({ revoked: c.req.param("id") }) : c.json({ error: "Token not found" }, 404);
   });
 
@@ -249,7 +267,19 @@ export function createGroupAdminRoutes(): Hono {
         400,
       );
     }
-    return c.json({ groupId: group.id, stewards: await groupStewards(group.id) });
+    const stewards = await groupStewards(group.id);
+    const names = await Promise.all(stewards.map((u) => personName(u)));
+    await auditByUser(gate.userId, {
+      orgId: gate.orgId,
+      area: "groups",
+      action: "stewards.set",
+      summary: names.length
+        ? `Set the stewards of ${q(group.name)} to ${names.join(", ")}`.slice(0, 480)
+        : `Removed every steward of ${q(group.name)}`,
+      target: { type: "group", id: group.id },
+      details: { stewards },
+    });
+    return c.json({ groupId: group.id, stewards });
   });
 
   return app;

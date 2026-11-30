@@ -7030,6 +7030,210 @@ button.web-rel-open {
   background: rgba(220, 160, 60, 0.18);
   color: #ecc57e;
 }
+/* ---- The verified lock (picked option A, docs/design/verified-lock/) ------
+   Byline: author + a blue "Verified" (no box) with a tooltip; other states a soft
+   chip. Top bar: Edit asks once (a popover, a bottom sheet below 700 px), Done. */
+:root[data-shell="web"] {
+  --verified-ink: #1f63d6;
+  --verified-soft: color-mix(in srgb, var(--verified-ink) 11%, var(--bg-surface));
+  --changed-bg: #fdf1dc;
+  --changed-ink: #8a5a12;
+  --verify-tip-bg: #23262b;
+  --verify-tip-ink: #f4f4f2;
+  --verify-tip-muted: #c2c4c8;
+}
+:root[data-shell="web"][data-theme="dark"] {
+  --verified-ink: #7fa9f2;
+  --changed-bg: rgba(220, 160, 60, 0.18);
+  --changed-ink: #ecc57e;
+  --verify-tip-bg: #f1f0ed;
+  --verify-tip-ink: #1e1d1b;
+  --verify-tip-muted: #55534e;
+}
+.web-verify-byline {
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-secondary);
+}
+.web-verify-avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+.web-verify-sep {
+  color: var(--text-tertiary);
+}
+.web-verify-mark-wrap {
+  position: relative;
+  display: inline-flex;
+}
+.web-verify-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 2px;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--verified-ink);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.web-verify-mark svg {
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.web-verify-mark:focus-visible {
+  outline: 2px solid var(--verified-ink);
+  outline-offset: 2px;
+}
+.web-verify-tip {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: -12px;
+  z-index: 20;
+  display: none;
+  flex-direction: column;
+  gap: 3px;
+  width: max-content;
+  max-width: min(300px, calc(100vw - 32px));
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--verify-tip-bg);
+  color: var(--verify-tip-muted);
+  box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.18));
+  font-size: 13px;
+  line-height: 1.35;
+  pointer-events: none;
+}
+.web-verify-tip strong {
+  color: var(--verify-tip-ink);
+  font-weight: 600;
+}
+.web-verify-mark-wrap:hover .web-verify-tip,
+.web-verify-mark:focus-visible + .web-verify-tip {
+  display: flex;
+}
+.web-verify-badge.is-changed {
+  background: var(--changed-bg);
+  color: var(--changed-ink);
+  white-space: normal;
+  height: auto;
+  min-height: 26px;
+  text-align: left;
+}
+.web-topbar .web-verify-edit,
+.web-topbar .web-verify-done {
+  margin-left: 2px;
+}
+.web-verify-edit.is-open {
+  border-color: color-mix(in srgb, var(--verified-ink) 40%, transparent);
+  background: var(--verified-soft);
+  color: var(--verified-ink);
+}
+.web-verify-done,
+.web-verify-edit-go {
+  border-color: var(--verified-ink);
+  background: var(--verified-ink);
+  color: var(--bg-surface);
+}
+.web-verify-done:hover:not(:disabled),
+.web-verify-edit-go:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--verified-ink) 86%, var(--text-primary));
+}
+.web-verify-edit-scrim {
+  display: none;
+}
+.web-verify-edit-pop {
+  position: fixed;
+  z-index: 70;
+  box-sizing: border-box;
+  width: 340px;
+  max-width: calc(100vw - 16px);
+  padding: 16px 18px 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.16));
+  color: var(--text-primary);
+  font-size: 14px;
+}
+.web-verify-edit-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  font-weight: 600;
+  font-size: 15px;
+}
+.web-verify-edit-title svg {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: var(--verified-ink);
+}
+.web-verify-edit-body {
+  margin: 6px 0 0;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.web-verify-edit-error {
+  margin: 8px 0 0;
+  color: var(--danger, #b3261e);
+  font-size: 13px;
+}
+.web-verify-edit-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+}
+@media (max-width: 699px) {
+  .web-topbar .web-verify-edit span {
+    display: none;
+  }
+  .web-topbar .web-verify-edit {
+    padding: 0 8px;
+  }
+  .web-verify-edit-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 69;
+    background: rgba(30, 30, 28, 0.32);
+  }
+  .web-verify-edit-pop {
+    top: auto !important;
+    right: 0 !important;
+    left: 0;
+    bottom: 0;
+    width: 100%;
+    max-width: none;
+    padding: 18px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    border-radius: 14px 14px 0 0;
+  }
+  .web-verify-edit-actions .web-btn {
+    flex: 1;
+    justify-content: center;
+    height: 40px;
+  }
+  .web-verify-byline {
+    font-size: 13.5px;
+  }
+}
+:root[data-theme="dark"] .web-verify-edit-scrim {
+  background: rgba(0, 0, 0, 0.5);
+}
 .web-review-pill.is-in_review {
   background: #ece8f8;
   color: #5b46a8;
@@ -15549,6 +15753,376 @@ form.web-kbhome-card.is-add {
   }
 }
 
+/* ---- Settings › System (picked option B "one System row with tabs", docs/design/system-health/) ---- */
+.web-system-tabs {
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.web-system-tabs button {
+  flex: none;
+  padding: 0 4px 10px;
+}
+.web-system-tabs button.is-on {
+  border-bottom-color: var(--accent);
+  color: var(--accent-text);
+}
+.web-system-panel {
+  padding-top: 18px;
+}
+.web-system-tab-short {
+  display: none;
+}
+.web-system-note {
+  margin: 0 0 16px;
+}
+.web-system-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+  padding: 11px 16px;
+  border: 1px solid color-mix(in srgb, #d4a017 45%, transparent);
+  border-radius: 10px;
+  background: color-mix(in srgb, #e0a100 12%, var(--bg-surface));
+  color: color-mix(in srgb, #7a4f00 80%, var(--text-primary));
+  font-size: 14px;
+}
+.web-system-banner.is-bad {
+  border-color: color-mix(in srgb, #c2410c 40%, transparent);
+  background: color-mix(in srgb, #dc2626 9%, var(--bg-surface));
+  color: color-mix(in srgb, #9a2b12 80%, var(--text-primary));
+}
+.web-system-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #d4a017;
+}
+.web-system-banner.is-bad .web-system-dot {
+  background: #c2410c;
+}
+.web-system-banner-text {
+  flex: 1;
+  min-width: 0;
+}
+.web-system-link {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.web-system-tiles .web-usage-tile b {
+  font-size: 28px;
+}
+.web-system-status.is-ok {
+  color: color-mix(in srgb, #1f7a4a 85%, var(--text-primary));
+}
+.web-system-status.is-bad {
+  color: var(--danger, #a3412a);
+}
+.web-system-tiles .web-usage-tile span.is-warn {
+  color: color-mix(in srgb, #8a5a0c 85%, var(--text-primary));
+}
+.web-system-meter {
+  height: 6px;
+  margin-top: 12px;
+  border-radius: 3px;
+  background: var(--bg-hover, #f1f1ee);
+  overflow: hidden;
+}
+.web-system-meter i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent) 45%, var(--bg-surface));
+}
+.web-system-meter.is-warn i {
+  background: #d4a017;
+}
+.web-system-chart .web-usage-bars {
+  margin-top: 28px;
+  height: 120px;
+  border-bottom: 0;
+}
+.web-system-chart-foot {
+  margin: 14px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.web-system-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 14px;
+}
+.web-system-filters select,
+.web-system-card select {
+  height: 32px;
+  padding: 0 30px 0 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 7px;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13px;
+}
+.web-system-push {
+  margin-left: auto;
+}
+.web-system-table-card {
+  padding: 6px 10px;
+}
+.web-system-table td {
+  padding: 11px 8px;
+  vertical-align: top;
+}
+.web-system-row {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+}
+.web-usage-table .web-system-row:hover span:last-child {
+  text-decoration: underline;
+}
+.web-usage-table .web-system-row:hover {
+  text-decoration: none;
+}
+.web-system-problems tr.is-open td {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+.web-system-pill {
+  display: inline-block;
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 9px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  background: var(--bg-hover, #f1f1ee);
+  color: var(--text-secondary);
+}
+.web-system-pill.is-crash {
+  background: color-mix(in srgb, #dc2626 12%, var(--bg-surface));
+  color: color-mix(in srgb, #a3241a 85%, var(--text-primary));
+}
+.web-system-pill.is-error {
+  background: color-mix(in srgb, #e0a100 18%, var(--bg-surface));
+  color: color-mix(in srgb, #8a5a0c 85%, var(--text-primary));
+}
+.web-system-who {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.web-system-when {
+  white-space: nowrap;
+}
+.web-system-more {
+  display: flex;
+  justify-content: center;
+  padding: 10px 0 6px;
+}
+.web-system-keep {
+  margin-top: 10px;
+  font-size: 12.5px;
+}
+.web-system-drawer-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 14px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+}
+.web-system-kv {
+  margin: 0 0 18px;
+}
+.web-system-kv > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 13.5px;
+}
+.web-system-kv dt {
+  flex: none;
+  color: var(--text-secondary);
+}
+.web-system-kv dd {
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+}
+.web-system-eyebrow {
+  margin: 0 0 8px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.web-system-code {
+  display: block;
+  margin: 0 0 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-hover, #f6f6f4);
+  color: var(--text-primary);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.web-system-url {
+  white-space: nowrap;
+  overflow-x: auto;
+}
+.web-system-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.web-system-actions .web-btn {
+  height: 34px;
+}
+.web-system-card h2 {
+  font-size: 15px;
+  margin-bottom: 8px;
+}
+.web-system-p {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.web-system-p:last-child {
+  margin-bottom: 0;
+}
+.web-system-card code {
+  font-size: 12px;
+}
+.web-system-tokens {
+  margin: 0 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.web-system-tokens li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--border);
+}
+.web-system-tokens small {
+  color: var(--text-tertiary);
+}
+.web-system-confirm {
+  display: inline-flex;
+  gap: 6px;
+}
+.web-system-cards .web-usage-card {
+  padding: 18px 20px;
+}
+@media (max-width: 700px) {
+  .web-system-tabs {
+    gap: 18px;
+  }
+  /* The short name on a phone; the full one stays for screen readers. */
+  .web-system-tab-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+  .web-system-tab-short {
+    display: inline;
+  }
+  .web-system-tiles .web-usage-tile b {
+    font-size: 24px;
+  }
+  .web-system-banner {
+    flex-wrap: wrap;
+  }
+  .web-system-push {
+    margin-left: 0;
+  }
+  .web-system-filters select {
+    font-size: 16px;
+  }
+  .web-system-table thead {
+    display: none;
+  }
+  .web-system-table,
+  .web-system-table tbody,
+  .web-system-table tr,
+  .web-system-table td {
+    display: block;
+  }
+  .web-system-table tr {
+    padding: 10px 2px;
+    border-bottom: 1px solid var(--border);
+  }
+  .web-system-table tr:last-child {
+    border-bottom: 0;
+  }
+  .web-system-table td {
+    padding: 2px 0;
+    border: 0;
+    text-align: left;
+  }
+  .web-system-table td.r {
+    text-align: left;
+  }
+  .web-system-problems td[data-label]::before {
+    content: attr(data-label) " · ";
+    color: var(--text-tertiary);
+  }
+  .web-system-problems td[data-label] {
+    display: inline-block;
+    margin-right: 12px;
+    color: var(--text-secondary);
+    font-size: 12.5px;
+  }
+  .web-system-audit tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 10px;
+  }
+  .web-system-audit .web-system-who {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  .web-system-audit .web-system-when {
+    grid-column: 2;
+    grid-row: 1;
+    color: var(--text-tertiary);
+    font-size: 12.5px;
+  }
+  .web-system-audit .web-system-what {
+    grid-column: 1 / -1;
+  }
+  .web-system-audit .web-system-area {
+    grid-column: 1 / -1;
+    margin-top: 4px;
+  }
+}
+
 /* ---- Your settings › Connections (picked option B, docs/design/connections/) ---- */
 .web-conn .web-me-card {
   padding-bottom: 8px;
@@ -15820,4 +16394,15 @@ form.web-kbhome-card.is-add {
 .web-conn-badge svg {
   width: 16px;
   height: 16px;
+
+/* The open page's name, editable for someone who can edit the page (PageTitle.tsx).
+   It looks exactly like the plain heading: only the text caret says it is a box. */
+.web-note-titlebox {
+  flex: 1;
+  min-width: 0;
+}
+.web-note-title-text.is-editable {
+  display: block;
+  outline: none;
+  cursor: text;
 }

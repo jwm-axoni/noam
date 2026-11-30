@@ -28,6 +28,7 @@ import {
   readNote,
   queryKnowledgeTool,
   searchNotes,
+  settleVerifiedWrites,
   updateNote,
   type McpContext,
   type NoteEdit,
@@ -57,6 +58,7 @@ import { listTeamsTool, setTeamPlacementTool } from "../groups/mcp.js";
 import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
 import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
 import { filePageTool, listInboxTool } from "../inbox/mcp.js";
+import { getSystemHealthTool, listAdminAuditTool, listSystemProblemsTool } from "../system/mcp.js";
 import { getPageActivityTool, getUsageReportTool, ratePageTool } from "../analytics/mcp.js";
 import { listMyConnectionsTool, getAiSettingsTool, setAiPolicyTool } from "../connections/mcp.js";
 
@@ -268,7 +270,7 @@ function parseEdits(raw: unknown): NoteEdit[] {
   });
 }
 
-export const TOOLS: McpTool[] = [
+const BASE_TOOLS: McpTool[] = [
   {
     name: "list_vaults",
     description:
@@ -1130,6 +1132,51 @@ export const TOOLS: McpTool[] = [
     },
     handler: (ctx, a) => filePageTool(ctx, reqStr(a, "docId"), a.type),
   },
+  // ── system health (src/system/) ── what Settings > System shows, read-only, for owners/admins.
+  {
+    name: "get_system_health",
+    description:
+      "Read the server's health as Settings > System > Overview shows it: status and what needs attention in plain words, version and uptime, CPU, memory, storage (size, what it is made of, growth and when it fills at this rate), background work (live editing, search updates, email, imports, automations, directory sync) and a day-by-day trend. Numbers only, no names or page text. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace); on a server with several workspaces only for the people in SYSTEM_ADMIN_EMAILS.",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => getSystemHealthTool(ctx),
+  },
+  {
+    name: "list_system_problems",
+    description:
+      "List the warnings, errors and crashes the server recorded, grouped (one entry per kind of problem, with how often it happened), worst and newest first. Each has where it happened, what it means for people and the likely fix when Noam knows one. Secrets, emails and page text are never included. Same access as get_system_health.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 90, description: "How far back, in days (default 7)" },
+        level: { type: "string", enum: ["warning", "error", "crash"], description: "Only this kind" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listSystemProblemsTool(ctx, a),
+  },
+  {
+    name: "list_admin_audit",
+    description:
+      "Read the workspace's admin audit log, newest first: who changed members, permissions, sharing, sign-in, tokens, agents, egress rules, verification or settings, and when, each in one plain sentence. Page views and edits are not here. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace). Pass nextCursor back as cursor for the next page.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        days: { type: "integer", minimum: 1, maximum: 3650, description: "How far back, in days (default 30)" },
+        area: {
+          type: "string",
+          enum: ["members", "permissions", "sharing", "tokens", "agents", "sign_in", "egress", "verification", "settings", "groups", "billing", "system"],
+          description: "Only this area",
+        },
+        cursor: S("nextCursor from the previous page"),
+        limit: { type: "integer", minimum: 1, maximum: 200, description: "Entries per page (default 50)" },
+      },
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => listAdminAuditTool(ctx, a),
+  },
   // ── page and usage analytics (src/analytics/) ── views, helpful votes, the workspace report.
   {
     name: "get_page_activity",
@@ -1407,5 +1454,64 @@ export const TOOLS: McpTool[] = [
     handler: (ctx, a) => updateKnowledgeBaseSettingsTool(ctx, reqStr(a, "folderId"), reqChanges(a)),
   },
 ];
+
+/**
+ * The tools that write a note's text, every one of them through
+ * `requireWritableContent`, so every one meets the verified lock
+ * (`governance/verified-lock.ts`): on a locked page the call is refused with
+ * `verified_locked` unless it passes `editVerified: true`, and a write that
+ * then changes the page sends it back to review. Pinned by
+ * `tests/verified-lock.test.ts`.
+ */
+export const VERIFIED_EDIT_TOOLS: ReadonlySet<string> = new Set([
+  "update_note",
+  "append_note",
+  "edit_note",
+  "edit_block",
+  "anchor_block",
+  "set_page_icon",
+  "set_page_property",
+  "add_relationship",
+  "remove_relationship",
+  "update_database",
+  "file_page",
+]);
+
+const EDIT_VERIFIED_HINT =
+  " A verified page (read_note says locked: true) refuses this with verified_locked unless you pass editVerified: true; the page then goes back to review.";
+
+function withEditVerified(tool: McpTool): McpTool {
+  if (!VERIFIED_EDIT_TOOLS.has(tool.name)) return tool;
+  const schema = tool.inputSchema as { properties?: Record<string, unknown> };
+  return {
+    ...tool,
+    description: tool.description + EDIT_VERIFIED_HINT,
+    inputSchema: {
+      ...tool.inputSchema,
+      properties: {
+        ...(schema.properties ?? {}),
+        editVerified: {
+          type: "boolean",
+          description:
+            "Set true to edit a verified page on purpose. The change is kept and the page goes back to review (it shows \"Changed since verified\" until its reviewer checks it).",
+        },
+      },
+    },
+    handler: async (ctx, a) => {
+      if (a.editVerified !== undefined && typeof a.editVerified !== "boolean") {
+        throw new McpToolError("Argument editVerified must be a boolean");
+      }
+      const call: McpContext = { ...ctx, editVerified: a.editVerified === true, verifiedWrites: new Map() };
+      const result = await tool.handler(call, a);
+      const sentBack = await settleVerifiedWrites(call);
+      if (sentBack.length > 0 && result && typeof result === "object" && !Array.isArray(result)) {
+        return { ...(result as Record<string, unknown>), sentBackToReview: true };
+      }
+      return result;
+    },
+  };
+}
+
+export const TOOLS: McpTool[] = BASE_TOOLS.map(withEditVerified);
 
 export const TOOLS_BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
