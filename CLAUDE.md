@@ -378,7 +378,7 @@ demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home (three Featured p
 through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,
 five teams with folder grants (one view-only), four identity-provider departments (one steward, a SCIM token, a pending invitation, sign-ins spread over weeks), backdated edits and approvals plus a governance policy
-and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the Sales knowledge base and the company's (24 verified pages in HR, Finance and IT & Security sections, each with a type, tags and an icon; `scripts/demo/kbShowcase.ts`), the owner's My notes, an egress allowlist of made-up model and tool
+and a real `sweepOrg`, two factories (a recipe each and six requests between them, run through the real worker and review, `scripts/demo/factoryShowcase.ts`), two agents, two connected sources, the Sales knowledge base and the company's (35 full wiki pages in HR, Finance, Onboarding, IT & Security and Teams sections, written as Markdown under `scripts/demo/kb/company/` with cover banners, diagrams, tables and callouts; most verified, three drafts changed since, three overdue and two never published; pictures are original art from `scripts/demo/assets/kb/make_images.py`; `scripts/demo/kbShowcase.ts`), the owner's My notes, an egress allowlist of made-up model and tool
 names narrowed in the HR and Legal managed spaces, two service identities with a token each (plaintext
 thrown away) and a few refused egress-log rows, so
 every web screen has data on the preview. Bulk notes are spread over five weeks that end a month ago,
@@ -942,6 +942,14 @@ portalled tip placed by the pure `railTipPosition`). Every group below the top r
 then Automations, Agents and Sources, the open row marked and focused, arrows and Esc like the other menus. No
 agent tool: it is a per-device display choice. Every decision is in the pure `sidebarRail.ts`. Browser proof:
 `scripts/web-e2e-sidebar-rail.mjs` (demo seed).
+**Hiding the page list** (picked option A "Edge tab", mockups + parity list in `docs/design/list-collapse/`;
+the owner turned down anything new in the top bar): beside an open page, hovering the seam on the middle
+list's right edge draws a soft line and a round ‹ tab (`ListEdge.tsx`, `NoteListColumn` `hide` prop); a click
+or Ctrl/⌘ + Shift + \ tucks the list away (the column goes to 0 px and draws only its tab, so the list stays
+mounted), and the same seam's › tab brings it back. One device-local choice (`web/listFold.ts`,
+`localStorage["noam.web.list.folded"]`, `useListFold` over `useSyncExternalStore`); `listFoldApplies` says when
+it holds: only with a list beside an open note and never below 700 px. Picking a list in the sidebar shows it
+again. No agent tool: a per-device display choice. Browser proof: `scripts/web-e2e-list-collapse.mjs` (demo seed).
 **Settings › System** (picked option B "one System row with tabs", mockups + parity list in
 `docs/design/system-health/`, `SystemPage.tsx`, `/v/:vault/settings/system?tab=overview|problems|audit|monitoring`):
 the row after Features. Overview (a yellow line naming what needs a look, status Healthy unless the server says

@@ -42,7 +42,7 @@ Each script below is a full journey for its area, kept in step with the picked d
 |---|---|---|
 | Sign-in, notes, live editing, offline cache, access, History, People | `web-e2e.mjs` (it also runs `web-e2e-s2b.mjs`, the page editor) | its own small seed |
 | Home, Featured, News | `web-e2e-home.mjs`, `web-e2e-home-ask.mjs` | review |
-| Sidebar, spaces, team spaces, collapsed bar | `web-e2e-sidebar-v2.mjs`, `web-e2e-spaces.mjs`, `web-e2e-team-spaces.mjs`, `web-e2e-sidebar-rail.mjs` | demo |
+| Sidebar, spaces, team spaces, collapsed bar, hiding the page list | `web-e2e-sidebar-v2.mjs`, `web-e2e-spaces.mjs`, `web-e2e-team-spaces.mjs`, `web-e2e-sidebar-rail.mjs`, `web-e2e-list-collapse.mjs` | demo |
 | Lists, View menu, row menu, filters, types, database pages | `web-e2e-list-header.mjs`, `web-e2e-row-menu.mjs`, `web-e2e-filters.mjs`, `web-e2e-types.mjs`, `web-e2e-database.mjs` | demo |
 | Inbox, reviews | `web-e2e-inbox.mjs` (demo), `web-e2e-review.mjs` (review) | |
 | Knowledge base, sections, its settings | `web-e2e-kb.mjs`, `web-e2e-kb-sections.mjs`, `web-e2e-kb-settings.mjs` | demo |

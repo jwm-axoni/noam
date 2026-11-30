@@ -7,6 +7,7 @@
 // turn: the answer's text, the other pages it read as chips, and the
 // suggested changes as a numbered diff with Apply / Reject.
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useCallback, useEffect, useReducer, useRef, useState, type MutableRefObject } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
 import { DiffText } from "../components/review/DiffText";
@@ -293,7 +294,7 @@ export function CitedChips({
           title={c.approved ? "Approved version" : undefined}
           onClick={() => onOpenNote(c.docId)}
         >
-          {c.approved && ICON.shield}
+          {c.approved && <span className="web-ask-chip-verified">{SHIELD_FILLED}</span>}
           {c.title}
         </button>
       ))}

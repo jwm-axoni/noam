@@ -173,7 +173,7 @@ try {
   // ── The front page, for someone who manages the knowledge base ────────────
   await openFrontPage(page);
   const before = await names(page);
-  check("the front page lists the sections", before.join(" | ") === "HR | Finance | IT & Security", before.join(" | "));
+  check("the front page lists the sections", before.join(" | ") === "HR | Finance | Onboarding | IT & Security | Teams", before.join(" | "));
   check("a dashed Add section card comes after the last section", (await addCard(page).count()) === 1 && (await addCard(page).innerText()).trim() === "Add section");
   const lastIsAdd = await home(page).locator(".web-kbhome-card").last().evaluate((el) => el.classList.contains("is-add") && getComputedStyle(el).borderTopStyle === "dashed");
   check("…last in the grid, with a dashed outline", lastIsAdd);
@@ -234,7 +234,7 @@ try {
   await card(page, "Legal").waitFor({ timeout: 15000 });
   const legal = await sectionRow("Legal");
   check("Enter adds the section as a folder right under the knowledge base", legal?.path === `${kb.path}/Legal`, legal?.path);
-  check("…and it shows at once, after the sections with pages", (await names(page)).join(" | ") === "HR | Finance | IT & Security | Legal", (await names(page)).join(" | "));
+  check("…and it shows at once, after the sections with pages", (await names(page)).join(" | ") === "HR | Finance | Onboarding | IT & Security | Teams | Legal", (await names(page)).join(" | "));
   check("…as an empty card", (await card(page, "Legal").locator(".web-kbhome-card-empty").innerText()).trim() === "No pages yet." && (await card(page, "Legal").locator(".web-kbhome-seeall, .web-kbhome-card-count").count()) === 0);
   check("…and the name box is closed again", (await form.count()) === 0 && (await addCard(page).innerText()).trim() === "Add section");
   await page.waitForTimeout(300);

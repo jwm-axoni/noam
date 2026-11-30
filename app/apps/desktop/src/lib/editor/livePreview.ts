@@ -498,12 +498,15 @@ function buildDecorations(
    * ofm/callout.ts replaces the whole span with an icon off the line, and on the
    * line it must read exactly as it was typed.
    */
-  const inCalloutMarker = (pos: number): boolean => {
-    const line = doc.lineAt(pos);
+  const inCalloutMarker = (from: number, to: number): boolean => {
+    const line = doc.lineAt(from);
     if (!CALLOUT_RE.test(line.text)) return false;
     const open = line.text.indexOf("[!");
     const close = line.text.indexOf("]", open);
-    return open >= 0 && close > open && pos >= line.from + open && pos <= line.from + close;
+    // The node must lie WHOLLY inside `[!type]`. A Paragraph that merely starts
+    // there runs on into the callout's body lines, and skipping it would leave
+    // every later line's `> ` on screen.
+    return open >= 0 && close > open && from >= line.from + open && to <= line.from + close + 1;
   };
 
   // `[[wiki-links]]` are owned by the wikilinks plugin; never touch their marks.
@@ -603,7 +606,7 @@ function buildDecorations(
         // Wiki-links are the wikilinks plugin's territory, marks and all.
         if (inWiki(node.from)) return;
         // …and so is a callout's `[!type]`, which belongs to ofm/callout.ts.
-        if (inCalloutMarker(node.from)) return false;
+        if (inCalloutMarker(node.from, node.to)) return false;
 
         switch (node.name) {
           // ---- LINE scope: the markers that give a LINE its shape ----------

@@ -516,8 +516,14 @@
 }
 
 .approval-card.is-approved .approval-chip {
-  background: var(--success-soft);
-  color: color-mix(in srgb, var(--success) 68%, var(--text-primary));
+  background: var(--verified-soft);
+  color: var(--verified-ink);
+}
+
+.approval-chip-shield {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
 }
 
 .approval-meta {

@@ -45,7 +45,14 @@ export function ApprovalCardView({
   return (
     <div className={`approval-card is-${model.tone}`}>
       <span className="approval-chip">
-        <span className="approval-chip-dot" aria-hidden="true" />
+        {model.tone === "approved" ? (
+          <svg className="approval-chip-shield" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor" />
+            <path d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke="var(--verified-soft)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        ) : (
+          <span className="approval-chip-dot" aria-hidden="true" />
+        )}
         {model.chip}
       </span>
       <p className="approval-meta">

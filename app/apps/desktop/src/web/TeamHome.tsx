@@ -1,3 +1,4 @@
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useState, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import { textOn } from "../lib/presence/color";
@@ -82,7 +83,12 @@ function Chip({ link, onOpen }: { link: TeamLink; onOpen: (groupId: string) => v
 }
 
 function Row({ row, onOpenNote }: { row: HomeRow; onOpenNote: (docId: string) => void }) {
-  const badge = row.badge && <span className={`web-team-badge is-${row.badge.tone}`}>{row.badge.label}</span>;
+  const badge = row.badge && (
+    <span className={`web-team-badge is-${row.badge.tone}`}>
+      {row.badge.tone === "verified" && SHIELD_FILLED}
+      {row.badge.label}
+    </span>
+  );
   return (
     <li>
       <button type="button" className="web-team-row" onClick={() => onOpenNote(row.docId)}>

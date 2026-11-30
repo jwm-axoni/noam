@@ -6,6 +6,7 @@
 // and delete its sections here (KbSections.tsx). Every decision is in the pure
 // kbHomeModel.ts.
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useState, type ReactNode } from "react";
 import { BookOpenCheck, Search } from "lucide-react";
 import type { KnowledgeBaseTree } from "../lib/api";
@@ -16,7 +17,6 @@ import { kbEmptyState, kbSections, kbSubtitle, kbTitle, recentlyVerified, search
 import { AddSectionCard, DeleteSectionDialog, RenameSectionDialog, SectionMenu, type SectionActions } from "./KbSections";
 import { Glyph, PageIcon } from "./PageIcon";
 import { itemTitle } from "./sidebarModel";
-import { ICON } from "./WebChrome";
 
 export type KbHomeState =
   | { status: "loading" }
@@ -34,7 +34,7 @@ function PageLine({ item, onOpen, when }: { item: NoteListItem; onOpen: (docId: 
       ) : (
         item.approval === "approved" && (
           <span className="web-list-shield" aria-label="Verified">
-            {ICON.shield}
+            {SHIELD_FILLED}
           </span>
         )
       )}
