@@ -37,8 +37,19 @@ export type WebRoute =
   | { kind: "kb"; vault: string }
   | { kind: "settings"; vault: string; tab: SettingsTab; groupId?: string | null }
   | { kind: "factory"; vault: string; factoryId: string; requestId: string | null }
-  | { kind: "space-settings"; vault: string; folderId: string }
+  | {
+      kind: "space-settings";
+      vault: string;
+      /** The space's knowledge base, when the URL names one (`/kb/:folderId/settings…`). */
+      folderId: string | null;
+      /** A team's space with no knowledge base in the URL (`/space/team/:groupId/verified`); null = the company's or the knowledge base's own. */
+      groupId: string | null;
+      tab: SpaceSettingsTab;
+    }
   | { kind: "unknown" };
+
+/** Space settings' tabs: the knowledge base's settings, and what a rename of a verified page does. */
+export type SpaceSettingsTab = "kb" | "verified";
 
 /** Home's own pages behind "See all", "All news" and "Recent changes". */
 export type HomeSubPage = "featured" | "news" | "recent";
@@ -143,9 +154,16 @@ export function parseRoute(pathname: string, search = ""): WebRoute {
     const requestId = parts.length === 6 ? decodeSegment(parts[5]) : null;
     if (factoryId && (parts.length === 4 || requestId)) return { kind: "factory", vault, factoryId, requestId };
   }
-  if (parts.length === 5 && parts[2] === "kb" && parts[4] === "settings") {
+  if ((parts.length === 5 || (parts.length === 6 && parts[5] === "verified")) && parts[2] === "kb" && parts[4] === "settings") {
     const folderId = decodeSegment(parts[3]);
-    if (folderId) return { kind: "space-settings", vault, folderId };
+    if (folderId) return { kind: "space-settings", vault, folderId, groupId: null, tab: parts.length === 6 ? "verified" : "kb" };
+  }
+  if (parts.length === 4 && parts[2] === "space" && parts[3] === "verified") {
+    return { kind: "space-settings", vault, folderId: null, groupId: null, tab: "verified" };
+  }
+  if (parts.length === 6 && parts[2] === "space" && parts[3] === "team" && parts[5] === "verified") {
+    const groupId = decodeSegment(parts[4]);
+    if (groupId) return { kind: "space-settings", vault, folderId: null, groupId, tab: "verified" };
   }
   if (parts.length === 4 && parts[2] === "n") {
     const docId = decodeSegment(parts[3]);
@@ -226,6 +244,16 @@ export function spaceSettingsHref(vaultKey: string, folderId: string): string {
   return `/v/${encodeURIComponent(vaultKey)}/kb/${encodeURIComponent(folderId)}/settings`;
 }
 
+/**
+ * Space settings › Verified pages: under the knowledge base's settings when the
+ * space has one, else keyed by the space itself (the company's, or a team's).
+ */
+export function spaceVerifiedHref(vaultKey: string, at: { folderId: string | null; groupId: string | null }): string {
+  const v = `/v/${encodeURIComponent(vaultKey)}`;
+  if (at.folderId) return `${v}/kb/${encodeURIComponent(at.folderId)}/settings/verified`;
+  return at.groupId ? `${v}/space/team/${encodeURIComponent(at.groupId)}/verified` : `${v}/space/verified`;
+}
+
 export function settingsHref(vaultKey: string, tab: SettingsTab = "general", groupId?: string | null): string {
   if (tab === "helper") return `/v/${encodeURIComponent(vaultKey)}/settings/me/helper`;
   if (tab === "my-connections") return `/v/${encodeURIComponent(vaultKey)}/settings/me/connections`;
@@ -294,7 +322,7 @@ export type LandingDecision =
   | { action: "kb"; vault: WebVault }
   | { action: "settings"; vault: WebVault; tab: SettingsTab; groupId: string | null }
   | { action: "factory"; vault: WebVault; factoryId: string; requestId: string | null }
-  | { action: "space-settings"; vault: WebVault; folderId: string }
+  | { action: "space-settings"; vault: WebVault; folderId: string | null; groupId: string | null; tab: SpaceSettingsTab }
   | { action: "home"; vault: WebVault; page: HomeSubPage | null }
   | { action: "no-vaults" }
   | { action: "not-found" };
@@ -320,7 +348,9 @@ export function decideLanding(
     if (route.kind === "kb") return { action: "kb", vault };
     if (route.kind === "settings") return { action: "settings", vault, tab: route.tab, groupId: route.groupId ?? null };
     if (route.kind === "factory") return { action: "factory", vault, factoryId: route.factoryId, requestId: route.requestId };
-    if (route.kind === "space-settings") return { action: "space-settings", vault, folderId: route.folderId };
+    if (route.kind === "space-settings") {
+      return { action: "space-settings", vault, folderId: route.folderId, groupId: route.groupId, tab: route.tab };
+    }
     return route.kind === "note"
       ? { action: "open", vault, docId: route.docId }
       : { action: "home", vault, page: route.page ?? null };

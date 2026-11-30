@@ -1,3 +1,4 @@
+import { isRename, renameWouldSendBack, sendBackForRename } from "../governance/rename-review.js";
 import { randomBytes, randomUUID } from "node:crypto";
 import { FRONTMATTER_CHARS, hiddenNotesAmong } from "../registry/note-kinds.js";
 import { applyFilterRules } from "../filters/apply.js";
@@ -62,6 +63,7 @@ import {
   sendBackToReview,
   VERIFIED_LOCKED_CODE,
   VERIFIED_LOCKED_MESSAGE,
+  RENAME_VERIFIED_LOCKED_MESSAGE,
   type VerifiedLock,
 } from "../governance/verified-lock.js";
 import type { McpAuth } from "./tokens.js";
@@ -749,14 +751,36 @@ export async function moveNoteTool(
     await requireRootScope(ctx.auth);
     await assertRootNotFrozen(note.vault_id, null, "move");
   }
+  // A new name breaks links to the page, so renaming a verified page is an edit
+  // (governance/rename-review.ts): refused without `editVerified: true` unless
+  // its space lets renames through, and then it goes back to review.
+  const renaming = isRename(row.rel_path, plan.relPath);
+  if (renaming && ctx.editVerified !== true && (await renameWouldSendBack(input.docId))) {
+    const lock = await readVerifiedLock(input.docId);
+    throw new McpToolError(RENAME_VERIFIED_LOCKED_MESSAGE, {
+      code: "forbidden",
+      data: { code: VERIFIED_LOCKED_CODE, reviewer: lock?.reviewer ?? null },
+    });
+  }
   try {
     const moved = await moveNote(pool, input.docId, moveInput);
+    let sentBackToReview = false;
+    if (renaming) {
+      const actor = writeActor(ctx.auth);
+      sentBackToReview = await sendBackForRename(input.docId, actor, row.rel_path);
+      if (sentBackToReview) {
+        await recordUnlock({ docId: input.docId, orgId: ctx.auth.organizationId }, actor, "mcp").catch((err) =>
+          console.error("[rename-review] unlock record failed", { docId: input.docId, err: String(err) }),
+        );
+      }
+    }
     ctx.onRegistryChanged?.(moved.vaultId);
     return {
       docId: moved.id,
       relPath: moved.relPath,
       title: moved.title,
       folderId: moved.folderId,
+      ...(sentBackToReview ? { sentBackToReview: true } : {}),
     };
   } catch (err) {
     if (err instanceof TreeOpError) throw new McpToolError(err.message);

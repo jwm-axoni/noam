@@ -7,6 +7,7 @@ import {
   kbHref,
   settingsHref,
   spaceSettingsHref,
+  spaceVerifiedHref,
   isPersonalSettingsTab,
   VAULT_SETTINGS_ROWS,
   findVault,
@@ -31,13 +32,34 @@ const eng: WebVault = { id: "vault-2", organizationId: "org-2", name: "Engineeri
 
 describe("Space settings route", () => {
   const vault = { id: "v1", organizationId: "o1", name: "Demo", slug: "demo" };
+  it("parses and builds the Verified pages tab, with or without a knowledge base", () => {
+    for (const at of [
+      { folderId: "f/1", groupId: null },
+      { folderId: null, groupId: null },
+      { folderId: null, groupId: "g 1" },
+    ]) {
+      expect(parseRoute(spaceVerifiedHref("demo", at))).toEqual({ kind: "space-settings", vault: "demo", ...at, tab: "verified" });
+    }
+    expect(spaceVerifiedHref("demo", { folderId: null, groupId: null })).toBe("/v/demo/space/verified");
+    expect(spaceVerifiedHref("demo", { folderId: "f1", groupId: "g1" })).toBe("/v/demo/kb/f1/settings/verified");
+    expect(parseRoute("/v/demo/space")).toEqual({ kind: "unknown" });
+    expect(parseRoute("/v/demo/space/team//verified")).toEqual({ kind: "unknown" });
+    const route = parseRoute("/v/demo/space/team/g1/verified");
+    expect(decideLanding(route, [vault], null)).toEqual({ action: "space-settings", vault, folderId: null, groupId: "g1", tab: "verified" });
+  });
   it("parses, builds and lands on a knowledge base's settings", () => {
-    expect(parseRoute("/v/demo/kb/f%2F1/settings")).toEqual({ kind: "space-settings", vault: "demo", folderId: "f/1" });
+    expect(parseRoute("/v/demo/kb/f%2F1/settings")).toEqual({
+      kind: "space-settings",
+      vault: "demo",
+      folderId: "f/1",
+      groupId: null,
+      tab: "kb",
+    });
     expect(parseRoute("/v/demo/kb/f1")).toEqual({ kind: "unknown" });
     expect(parseRoute("/v/demo/kb/f1/settings/x")).toEqual({ kind: "unknown" });
     expect(spaceSettingsHref("demo", "f/1")).toBe("/v/demo/kb/f%2F1/settings");
     const route = parseRoute(spaceSettingsHref("demo", "f1"));
-    expect(decideLanding(route, [vault], null)).toEqual({ action: "space-settings", vault, folderId: "f1" });
+    expect(decideLanding(route, [vault], null)).toEqual({ action: "space-settings", vault, folderId: "f1", groupId: null, tab: "kb" });
     expect(decideLanding(parseRoute("/v/nope/kb/f1/settings"), [vault], null)).toEqual({ action: "not-found" });
     expect(decideEntry(route, false, "/v/demo/kb/f1/settings")).toEqual({
       action: "redirect",

@@ -142,6 +142,20 @@ describe("a page to approve", () => {
     expect(rows.map((r) => r.item.docId)).toEqual(["a", "old"]);
   });
 
+  it("says who renamed it and from what, for a page a rename sent back", () => {
+    const renamed = reviewItem("a", "in_review", {
+      request: { by: "Mark Kim", at: ago(5), message: "Renamed after it was verified", renamedFrom: "HR/Your first week.md" },
+    });
+    expect(reviewSummary(renamed, NOW)).toBe("Mark Kim renamed it from Your first week.");
+    expect(reviewByLine(renamed)).toBeNull();
+    // The owner the rule routes to confirms it, though they may not approve versions.
+    expect(reviewStrip({ ...renamed, canApprove: false, canConfirm: true, mode: "recurring" }, NOW)).toEqual({ kind: "waiting", stillAccurate: true });
+    expect(reviewStrip({ ...renamed, canApprove: true, canConfirm: false, mode: "recurring" }, NOW)).toEqual({ kind: "in_review" });
+    expect(reviewStrip({ ...renamed, canApprove: true, mode: "approval" }, NOW)).toEqual({ kind: "waiting" });
+    // An older server says nothing about confirming: the approvals gate as before.
+    expect(reviewStrip({ ...renamed, canApprove: false, mode: "recurring" }, NOW)).toEqual({ kind: "in_review" });
+  });
+
   it("says who sent it, and what they said", () => {
     const sent = reviewItem("a", "in_review", { request: { by: "Priya Nair", at: ago(5), message: null } });
     expect(reviewSummary(sent, NOW)).toBe("Priya Nair sent this for approval.");

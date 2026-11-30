@@ -16547,3 +16547,70 @@ form.web-kbhome-card.is-add {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
+
+/* Renaming a verified page (picked option A, docs/design/rename-review/). */
+.web-rename-note {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  margin: 12px 0 6px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--verified-ink) 28%, transparent);
+  border-radius: 8px;
+  background: var(--verified-soft);
+  color: var(--text-primary);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.web-rename-note-icon {
+  display: inline-flex;
+  flex: none;
+  margin-top: 1px;
+  color: var(--verified-ink);
+}
+.web-rename-note-icon svg {
+  width: 15px;
+  height: 15px;
+}
+.web-rename-note strong {
+  font-weight: 600;
+}
+.web-verify-renamed {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  margin: 6px 0 0;
+  padding: 7px 11px;
+  border-radius: 7px;
+  background: var(--bg-hover, color-mix(in srgb, var(--text-primary) 5%, transparent));
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.4;
+}
+.web-verify-renamed strong {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.web-verify-renamed-icon,
+.web-inbox-renamed > svg {
+  display: inline-flex;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--text-tertiary);
+}
+.web-verify-renamed-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.web-inbox-summary.web-inbox-renamed {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.web-inbox-renamed s {
+  color: var(--text-tertiary);
+}
+.web-svp-status.is-ok {
+  color: color-mix(in srgb, var(--success) 70%, var(--text-primary));
+}

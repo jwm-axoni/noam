@@ -1,3 +1,4 @@
+import { isRename, sendBackForRename } from "../../governance/rename-review.js";
 import { randomUUID } from "node:crypto";
 import { ACCESS_CHECK_MAX } from "@noam/contracts/access";
 import { Hono } from "hono";
@@ -1017,6 +1018,13 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
 
     try {
       const moved = await moveNote(pool, id, moveInput);
+      // A new name breaks links to the page: a verified page goes back to
+      // review unless its space said renames don't need one
+      // (governance/rename-review.ts). Never refused here: the web asks first,
+      // and a Mac's rename on disk can't be undone.
+      const sentBackToReview =
+        isRename(row.rel_path, moved.relPath) &&
+        (await sendBackForRename(id, { userId: session.userId }, row.rel_path));
       changed(c, moved.vaultId);
       return c.json(
         {
@@ -1027,6 +1035,7 @@ export function createRegistryRoutes(deps: RegistryDeps = {}): Hono {
           title: moved.title,
           folderId: moved.folderId,
           color,
+          ...(sentBackToReview ? { sentBackToReview: true } : {}),
         },
         200,
       );
