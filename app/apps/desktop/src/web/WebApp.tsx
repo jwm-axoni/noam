@@ -1262,15 +1262,20 @@ function WebWorkspace({
   }, [listFolded]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!isListFoldShortcut(e) || e.defaultPrevented) return;
+      if (!isListFoldShortcut(e)) return;
       // No list beside a page (or phone width): nothing to hide, so the saved choice is left alone.
       if (!listFoldCanRef.current) return;
+      // A dialog owns the keyboard: the list behind it stays as it is.
+      if (document.querySelector('[role="dialog"], [aria-modal="true"]')) return;
       e.preventDefault();
+      // Capture phase, and the editor never sees it: CodeMirror's own Shift-Mod-\ jumps to the
+      // matching bracket, which would otherwise swallow the shortcut next to a bracket.
+      e.stopPropagation();
       if (e.repeat) return;
       toggleListFold(!getListFold());
     };
-    document.addEventListener("keydown", onKey);
-    return () => document.removeEventListener("keydown", onKey);
+    document.addEventListener("keydown", onKey, true);
+    return () => document.removeEventListener("keydown", onKey, true);
   }, [toggleListFold]);
   useEffect(() => {
     if (!sheetOpen) return;

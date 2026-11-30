@@ -200,6 +200,31 @@ try {
   await page.keyboard.press("Control+Shift+Backslash");
   await page.waitForTimeout(400);
   check("…and shows it again", await colShown(page));
+  // Next to a bracket the editor's own Shift-Mod-\ (jump to the matching bracket) must not swallow it.
+  const cm = page.locator(".cm-content").first();
+  if ((await cm.count()) && (await cm.getAttribute("contenteditable")) === "true") {
+    await cm.click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(" (x)");
+    await page.keyboard.press("ArrowLeft");
+    await page.keyboard.press("Control+Shift+Backslash");
+    await page.waitForTimeout(400);
+    check("in the editor next to a bracket, the shortcut still hides the list", !(await colShown(page)));
+    await page.keyboard.press("Control+Shift+Backslash");
+    await page.waitForTimeout(400);
+    await page.keyboard.press("End");
+    for (let i = 0; i < 4; i++) await page.keyboard.press("Backspace");
+  }
+  // A dialog owns the keyboard: quick open stays, the list behind it does not move.
+  await page.keyboard.press("Control+k");
+  await page.waitForTimeout(300);
+  if (await page.locator('[role="dialog"]').count()) {
+    await page.keyboard.press("Control+Shift+Backslash");
+    await page.waitForTimeout(300);
+    check("with a dialog open, the shortcut leaves the list alone", await colShown(page));
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(300);
+  }
   await page.keyboard.press("Control+Backslash");
   await page.waitForTimeout(400);
   check("Ctrl \\ still folds the sidebar, not the list", (await page.locator(".web-workspace.is-rail").count()) === 1 && (await colShown(page)));
