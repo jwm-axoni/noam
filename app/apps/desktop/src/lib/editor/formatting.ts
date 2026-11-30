@@ -49,10 +49,22 @@ export function toggleInline(marker: string): Command {
   return (view: EditorView) => {
     if (view.state.readOnly) return false;
     const tr = view.state.changeByRange((range) => {
+      // A bare caret that sits right before the marker closing the span it is
+      // in steps OUT of the span instead of unwrapping it. This is the second
+      // press of "Mod-b, type a word, Mod-b, keep typing": unwrapping there
+      // used to leave the word selected, so the next keystroke replaced it.
+      if (range.empty && closesSpanAt(view.state, range.head, marker)) {
+        return { range: EditorSelection.cursor(range.head + len) };
+      }
       const { from, to } = wrapTarget(view.state, range);
       const before = view.state.sliceDoc(Math.max(0, from - len), from);
       const after = view.state.sliceDoc(to, to + len);
       const inside = view.state.sliceDoc(from, to);
+      // A bare caret that grew to the word under it stays a bare caret, at the
+      // same spot in the word: handing back the whole word selected meant the
+      // next keystroke typed over it.
+      const caret = (shift: number) =>
+        range.empty && from !== to ? EditorSelection.cursor(range.head + shift) : null;
 
       // Markers sit just outside the selection → strip them (unwrap).
       if (before === marker && after === marker) {
@@ -61,7 +73,7 @@ export function toggleInline(marker: string): Command {
             { from: from - len, to: from },
             { from: to, to: to + len },
           ],
-          range: EditorSelection.range(from - len, to - len),
+          range: caret(-len) ?? EditorSelection.range(from - len, to - len),
         };
       }
       // Selection already brackets itself with the markers → strip them.
@@ -78,7 +90,8 @@ export function toggleInline(marker: string): Command {
           range: EditorSelection.range(from, to - len * 2),
         };
       }
-      // Otherwise wrap. Empty target → caret lands between the markers.
+      // Otherwise wrap. Empty target → caret lands between the markers; a caret
+      // in a word stays where it was in that word, now inside the markers.
       return {
         changes: [
           { from, insert: marker },
@@ -87,12 +100,38 @@ export function toggleInline(marker: string): Command {
         range:
           from === to
             ? EditorSelection.cursor(from + len)
-            : EditorSelection.range(from + len, to + len),
+            : (caret(len) ?? EditorSelection.range(from + len, to + len)),
       };
     });
     view.dispatch(tr, { scrollIntoView: true, userEvent: "input.format" });
     return true;
   };
+}
+
+/**
+ * True when `pos` is a caret just inside the closing `marker` of an open span
+ * on its line: the marker follows the caret, an odd number of markers precede
+ * it on the line, and the caret is not at an empty `**|**` pair (that one is
+ * unwrapped). For a one-character marker, a neighbouring copy of the same
+ * character means we are at a longer run (`*` inside `**`), which is left to
+ * the ordinary toggle.
+ */
+function closesSpanAt(state: EditorState, pos: number, marker: string): boolean {
+  const len = marker.length;
+  if (state.sliceDoc(pos, pos + len) !== marker) return false;
+  if (state.sliceDoc(pos - len, pos) === marker) return false;
+  const ch = marker[0];
+  if (state.sliceDoc(pos + len, pos + len + 1) === ch) return false;
+  if (len === 1 && state.sliceDoc(pos - 1, pos) === ch) return false;
+  const line = state.doc.lineAt(pos);
+  const before = state.sliceDoc(line.from, pos);
+  let count = 0;
+  for (let i = before.indexOf(marker); i !== -1; i = before.indexOf(marker, i + len)) {
+    // A one-character marker counts only where it stands alone.
+    if (len === 1 && (before[i - 1] === ch || before[i + 1] === ch)) continue;
+    count++;
+  }
+  return count % 2 === 1;
 }
 
 /** Anything that looks like a destination rather than like prose. */
