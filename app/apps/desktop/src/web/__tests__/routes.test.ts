@@ -7,6 +7,7 @@ import {
   kbHref,
   settingsHref,
   spaceSettingsHref,
+  spaceAdminsHref,
   spaceVerifiedHref,
   isPersonalSettingsTab,
   VAULT_SETTINGS_ROWS,
@@ -41,6 +42,11 @@ describe("Space settings route", () => {
       expect(parseRoute(spaceVerifiedHref("demo", at))).toEqual({ kind: "space-settings", vault: "demo", ...at, tab: "verified" });
     }
     expect(spaceVerifiedHref("demo", { folderId: null, groupId: null })).toBe("/v/demo/space/verified");
+    expect(spaceAdminsHref("demo", "g 1")).toBe("/v/demo/space/team/g%201/admins");
+    expect(parseRoute(spaceAdminsHref("demo", "g1"))).toEqual({ kind: "space-settings", vault: "demo", folderId: null, groupId: "g1", tab: "admins" });
+    // The company's space has no admins of its own, and a knowledge base URL has no Admins tab.
+    expect(parseRoute("/v/demo/space/admins").kind).toBe("unknown");
+    expect(parseRoute("/v/demo/kb/f1/settings/admins").kind).toBe("unknown");
     expect(spaceVerifiedHref("demo", { folderId: "f1", groupId: "g1" })).toBe("/v/demo/kb/f1/settings/verified");
     expect(parseRoute("/v/demo/space")).toEqual({ kind: "unknown" });
     expect(parseRoute("/v/demo/space/team//verified")).toEqual({ kind: "unknown" });

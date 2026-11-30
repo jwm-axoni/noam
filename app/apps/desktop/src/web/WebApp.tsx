@@ -56,6 +56,7 @@ import {
   reviewHref,
   factoryHref,
   settingsHref,
+  spaceAdminsHref,
   spaceSettingsHref,
   spaceVerifiedHref,
   VAULT_SETTINGS_ROWS,
@@ -122,6 +123,7 @@ import { defaultRequest } from "./factoryReviewModel";
 import { MySettingsPage } from "./MySettingsPage";
 import { KnowledgeBaseSettingsPage } from "./KnowledgeBaseSettingsPage";
 import { SpaceVerifiedPage } from "./SpaceVerifiedPage";
+import { SpaceAdminsPage } from "./SpaceAdminsPage";
 import { spaceSettingsEntry } from "./renameReviewModel";
 import type { RenameReviewView } from "../lib/verificationTypes";
 import { spaceSettingsTarget } from "./kbSettingsModel";
@@ -2334,7 +2336,24 @@ function WebWorkspace({
                 onPublished={() => void reloadTree(vault)}
               />
             ) : showSpaceSettings ? (
-              spaceSettingsRoute.tab === "kb" && spaceSettingsRoute.folderId ? (
+              spaceSettingsRoute.tab === "admins" && spaceSettingsRoute.groupId ? (
+                (() => {
+                  const groupId = spaceSettingsRoute.groupId;
+                  const kbFolder =
+                    kbList?.items.find((k) => k.vaultId === vault.id && k.groupId === groupId && k.canManage)?.folderId ?? null;
+                  return (
+                    <SpaceAdminsPage
+                      // One instance per space, so a write still out for the last space never lands on this one.
+                      key={`${vault.organizationId}:${groupId}`}
+                      api={api}
+                      orgId={vault.organizationId}
+                      groupId={groupId}
+                      onKnowledgeBase={kbFolder ? () => navigate(spaceSettingsHref(vaultKey(vault), kbFolder)) : null}
+                      onVerified={() => navigate(spaceVerifiedHref(vaultKey(vault), { folderId: kbFolder, groupId }))}
+                    />
+                  );
+                })()
+              ) : spaceSettingsRoute.tab === "kb" && spaceSettingsRoute.folderId ? (
                 <KnowledgeBaseSettingsPage
                   api={api}
                   folderId={spaceSettingsRoute.folderId}
@@ -2342,6 +2361,7 @@ function WebWorkspace({
                   onVerifiedTab={() =>
                     navigate(spaceVerifiedHref(vaultKey(vault), { folderId: spaceSettingsRoute.folderId, groupId: null }))
                   }
+                  onAdminsTab={(groupId) => navigate(spaceAdminsHref(vaultKey(vault), groupId))}
                 />
               ) : (
                 (() => {
@@ -2368,6 +2388,7 @@ function WebWorkspace({
                       vaultId={vault.id}
                       groupId={groupId}
                       onKnowledgeBase={kbFolder ? () => navigate(spaceSettingsHref(vaultKey(vault), kbFolder)) : null}
+                      onAdmins={groupId ? () => navigate(spaceAdminsHref(vaultKey(vault), groupId)) : null}
                     />
                   );
                 })()

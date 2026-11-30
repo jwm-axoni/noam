@@ -22,6 +22,23 @@ export interface KbSettings {
   reviewersRequired: 1 | 2;
   overdueMode: KbOverdueMode;
   typeRules: KbTypeRule[];
+  /** A section's own reviewers (a folder right under the knowledge base, or the knowledge base itself for General). An older server sends none. */
+  sectionReviewers?: KbSectionReviewers[];
+  /** People and groups who see pages needing a check in their Inbox, without publishing. An older server sends none. */
+  alsoNotify?: KbReviewer[];
+}
+
+export interface KbSectionReviewers {
+  folderId: string;
+  reviewers: KbReviewer[];
+}
+
+/** One section of the knowledge base as the settings GET lists it; General (`general: true`) last. */
+export interface KbSection {
+  folderId: string;
+  name: string;
+  pages: number;
+  general: boolean;
 }
 
 export interface KbSettingsView {
@@ -38,6 +55,8 @@ export interface KbSettingsView {
     groups: { id: string; name: string; kind: string; memberCount: number | null }[];
   };
   pageRules: { count: number; pages: { docId: string; relPath: string }[] };
+  /** The sections the caller can see; an older server sends none. */
+  sections?: KbSection[];
   manage: "admin" | "lead";
   updatedBy: { id: string; name: string | null } | null;
   updatedAt: string | null;

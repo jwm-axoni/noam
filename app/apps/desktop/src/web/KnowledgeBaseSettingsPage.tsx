@@ -21,12 +21,16 @@ import {
   pageRulesText,
   pageStem,
   readChoices,
+  removeFromList,
   removeReviewer,
   removeTypeRule,
   reviewerChips,
   reviewerOptions,
   saveBody,
   saveErrorText,
+  sectionRows,
+  showSectionsTable,
+  setSectionReviewers,
   spaceName,
   splitDays,
   typeLabel,
@@ -36,6 +40,7 @@ import {
   writerChoices,
   writerValue,
   type RecheckUnit,
+  type SectionRow,
   type TypeRuleDraft,
 } from "./kbSettingsModel";
 import { ICON } from "./WebChrome";
@@ -56,12 +61,15 @@ export function KnowledgeBaseSettingsPage({
   folderId,
   onOpenNote,
   onVerifiedTab = null,
+  onAdminsTab = null,
 }: {
   api: ApiClient;
   folderId: string;
   onOpenNote: (docId: string) => void;
   /** Opens Space settings › Verified pages (`SpaceVerifiedPage`). */
   onVerifiedTab?: (() => void) | null;
+  /** Opens Space settings › Admins (`SpaceAdminsPage`), for a team's space; given the team. */
+  onAdminsTab?: ((groupId: string) => void) | null;
 }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   useEffect(() => {
@@ -89,6 +97,7 @@ export function KnowledgeBaseSettingsPage({
       initial={load.view}
       onOpenNote={onOpenNote}
       onVerifiedTab={onVerifiedTab}
+      onAdminsTab={onAdminsTab}
     />
   );
 }
@@ -98,11 +107,13 @@ function SettingsForm({
   initial,
   onOpenNote,
   onVerifiedTab,
+  onAdminsTab,
 }: {
   api: ApiClient;
   initial: KbSettingsView;
   onOpenNote: (docId: string) => void;
   onVerifiedTab: (() => void) | null;
+  onAdminsTab: ((groupId: string) => void) | null;
 }) {
   const [view, setView] = useState(initial);
   const [draft, setDraft] = useState<KbSettings>(initial.settings);
@@ -144,7 +155,19 @@ function SettingsForm({
       setState({ kind: "error", text: saveErrorText(e) });
     }
   };
-  const ids = { reviewers: useId(), read: useId(), writers: useId(), recheck: useId(), overdue: useId(), types: useId() };
+  const ids = {
+    reviewers: useId(),
+    sections: useId(),
+    alsoTell: useId(),
+    read: useId(),
+    writers: useId(),
+    recheck: useId(),
+    overdue: useId(),
+    types: useId(),
+  };
+  const teamGroup = view.space.kind === "team" ? view.space.groupId : null;
+  const sections = sectionRows(view, draft);
+  const showSections = showSectionsTable(view, draft);
   const changed = lastChangedText(view);
   const blocked = recheckBad || ruleOpen;
   return (
@@ -157,13 +180,47 @@ function SettingsForm({
             <span aria-current="page">Space settings</span>
           </nav>
           <h1>{name} settings</h1>
-          <SpaceSettingsTabs active="kb" onKnowledgeBase={null} onVerified={onVerifiedTab} />
+          <SpaceSettingsTabs
+            active="kb"
+            onKnowledgeBase={null}
+            onVerified={onVerifiedTab}
+            onAdmins={teamGroup && onAdminsTab ? () => onAdminsTab(teamGroup) : null}
+          />
           <section className="web-kbs-section" aria-labelledby="kbs-title">
             <h2 id="kbs-title">Knowledge base</h2>
             <p className="web-kbs-desc">Pages in the knowledge base are drafts until a reviewer publishes them.</p>
 
-            <Row id={ids.reviewers} title="Reviewers" desc="The people who publish pages and re-check them. Filled in from your company directory.">
+            <Row
+              id={ids.reviewers}
+              title="Reviewers"
+              desc={
+                showSections
+                  ? "Publish and re-check pages in any section that has none of its own."
+                  : "The people who publish pages and re-check them. Filled in from your company directory."
+              }
+            >
               <ReviewerPicker view={view} reviewers={draft.reviewers} labelledBy={ids.reviewers} onChange={(reviewers) => change({ reviewers })} />
+            </Row>
+
+            {showSections && (
+              <SectionReviewers
+                id={ids.sections}
+                view={view}
+                rows={sections}
+                onChange={(folderId, reviewers) =>
+                  change({ sectionReviewers: setSectionReviewers(draft.sectionReviewers, folderId, reviewers) })
+                }
+              />
+            )}
+
+            <Row id={ids.alsoTell} title="Also tell when pages need a check" desc="They see it in their Inbox. They can't publish.">
+              <ReviewerPicker
+                view={view}
+                mode="list"
+                reviewers={draft.alsoNotify ?? []}
+                labelledBy={ids.alsoTell}
+                onChange={(alsoNotify) => change({ alsoNotify: alsoNotify ?? [] })}
+              />
             </Row>
 
             <Row
@@ -355,13 +412,19 @@ function ReviewerPicker({
   reviewers,
   labelledBy,
   onChange,
+  mode = "kb",
+  autoOpen = false,
 }: {
   view: KbSettingsView;
   reviewers: KbReviewer[] | null;
   labelledBy: string;
   onChange: (reviewers: KbReviewer[] | null) => void;
+  /** "kb": the knowledge base's own list, where null is the default; "list": a plain list that may be empty. */
+  mode?: "kb" | "list";
+  /** Open the search right away (a section row's Change). */
+  autoOpen?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(autoOpen);
   const [query, setQuery] = useState("");
   const wrap = useRef<HTMLDivElement>(null);
   const addBtn = useRef<HTMLButtonElement>(null);
@@ -394,7 +457,9 @@ function ReviewerPicker({
                 type="button"
                 className="web-kbs-chip-x"
                 aria-label={`Remove ${c.label}`}
-                onClick={() => onChange(removeReviewer(reviewers, c.reviewer!))}
+                onClick={() =>
+                  onChange(mode === "list" ? removeFromList(reviewers ?? [], c.reviewer!) : removeReviewer(reviewers, c.reviewer!))
+                }
               >
                 {ICON.close}
               </button>
@@ -412,7 +477,7 @@ function ReviewerPicker({
       >
         + Add
       </button>
-      {reviewers !== null && (
+      {mode === "kb" && reviewers !== null && (
         <button type="button" className="web-kbs-link is-quiet" onClick={() => onChange(null)}>
           Use the default
         </button>
@@ -459,6 +524,92 @@ function ReviewerPicker({
           </ul>
         </div>
       )}
+    </div>
+  );
+}
+
+/** Reviewers by section: one row per section, its pages, its own reviewers or the fallback, and Change. */
+function SectionReviewers({
+  id,
+  view,
+  rows,
+  onChange,
+}: {
+  id: string;
+  view: KbSettingsView;
+  rows: SectionRow[];
+  onChange: (folderId: string, reviewers: KbReviewer[]) => void;
+}) {
+  const [editing, setEditing] = useState<string | null>(null);
+  return (
+    <div className="web-kbs-sections">
+      <div className="web-kbs-row-text">
+        <h3 id={id}>Reviewers by section</h3>
+        <p>Each section's pages go to its own reviewers. Leave one empty to use the reviewers above.</p>
+      </div>
+      <table className="web-kbs-sec-table" aria-labelledby={id}>
+        <thead>
+          <tr>
+            <th scope="col">Section</th>
+            <th scope="col">Pages</th>
+            <th scope="col">Reviewers</th>
+            <th scope="col">
+              <span className="web-sr-only">Change</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => {
+            const isEditing = editing === r.folderId;
+            return (
+              <tr key={r.folderId} className={isEditing ? "is-editing" : undefined}>
+                <th scope="row" className="web-kbs-sec-name">
+                  {r.name}
+                </th>
+                <td className="web-kbs-sec-pages">
+                  <span className="web-kbs-sec-pages-n">{r.pages}</span>
+                  <span className="web-kbs-sec-pages-word"> {r.pages === 1 ? "page" : "pages"}</span>
+                </td>
+                <td className="web-kbs-sec-who">
+                  {isEditing ? (
+                    <ReviewerPicker
+                      view={view}
+                      mode="list"
+                      autoOpen={r.reviewers.length === 0}
+                      reviewers={r.reviewers}
+                      labelledBy={id}
+                      onChange={(list) => onChange(r.folderId, list ?? [])}
+                    />
+                  ) : r.fallback ? (
+                    <span className="web-kbs-sec-fallback">{r.fallback}</span>
+                  ) : (
+                    <ul className="web-kbs-chips" aria-label={`${r.name} reviewers`}>
+                      {r.chips.map((c) => (
+                        <li key={c.key} className="web-kbs-chip">
+                          <span className="web-kbs-chip-mono" aria-hidden="true">
+                            {c.initials}
+                          </span>
+                          <span className="web-kbs-chip-name">{c.label}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </td>
+                <td className="web-kbs-sec-act">
+                  <button
+                    type="button"
+                    className="web-kbs-link"
+                    aria-label={isEditing ? `Done with ${r.name}` : `Change ${r.name} reviewers`}
+                    onClick={() => setEditing(isEditing ? null : r.folderId)}
+                  >
+                    {isEditing ? "Done" : "Change"}
+                  </button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

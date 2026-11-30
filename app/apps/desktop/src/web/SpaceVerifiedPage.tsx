@@ -18,17 +18,22 @@ import {
   type RenameChoice,
 } from "./renameReviewModel";
 
-/** The tab strip both Space settings tabs draw; the knowledge base tab only when the space has one the person manages. */
+/**
+ * The tab strip every Space settings tab draws: Knowledge base only when the space has one the person
+ * manages, Admins only for a team's space (the company's is run by workspace owners and admins).
+ */
 export function SpaceSettingsTabs({
   active,
   onKnowledgeBase,
   onVerified,
+  onAdmins = null,
 }: {
-  active: "kb" | "verified";
+  active: "kb" | "verified" | "admins";
   onKnowledgeBase: (() => void) | null;
   onVerified: (() => void) | null;
+  onAdmins?: (() => void) | null;
 }) {
-  const tab = (key: "kb" | "verified", label: string, go: (() => void) | null) => (
+  const tab = (key: "kb" | "verified" | "admins", label: string, go: (() => void) | null) => (
     <button
       type="button"
       role="tab"
@@ -43,6 +48,7 @@ export function SpaceSettingsTabs({
     <div className="web-kbs-tabs" role="tablist" aria-label="Space settings">
       {onKnowledgeBase || active === "kb" ? tab("kb", "Knowledge base", onKnowledgeBase) : null}
       {onVerified || active === "verified" ? tab("verified", "Verified pages", onVerified) : null}
+      {onAdmins || active === "admins" ? tab("admins", "Admins", onAdmins) : null}
     </div>
   );
 }
@@ -54,6 +60,7 @@ export function SpaceVerifiedPage({
   vaultId,
   groupId,
   onKnowledgeBase,
+  onAdmins = null,
 }: {
   api: ApiClient;
   vaultId: string;
@@ -61,6 +68,8 @@ export function SpaceVerifiedPage({
   groupId: string | null;
   /** Opens the Knowledge base tab, when the space has a knowledge base the person manages. */
   onKnowledgeBase: (() => void) | null;
+  /** Opens the Admins tab, for a team's space whose settings the person may change. */
+  onAdmins?: (() => void) | null;
 }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   const [state, setState] = useState<
@@ -124,7 +133,12 @@ export function SpaceVerifiedPage({
             <span aria-current="page">Space settings</span>
           </nav>
           <h1>{name} settings</h1>
-          <SpaceSettingsTabs active="verified" onKnowledgeBase={onKnowledgeBase} onVerified={null} />
+          <SpaceSettingsTabs
+            active="verified"
+            onKnowledgeBase={onKnowledgeBase}
+            onVerified={null}
+            onAdmins={view.space.kind === "team" && view.canManage ? onAdmins : null}
+          />
           <section className="web-kbs-section" aria-labelledby="svp-title">
             <h2 id="svp-title">Verified pages</h2>
             <p className="web-kbs-desc">

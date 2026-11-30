@@ -323,7 +323,17 @@ function canonical(s: KbSettings): string {
     reviewersRequired: s.reviewersRequired,
     overdueMode: s.overdueMode,
     typeRules: s.typeRules.map((r) => ({ type: r.type, recheckDays: r.recheckDays, reviewersRequired: r.reviewersRequired })),
+    // An empty section list is no list (the server drops it), and order never matters.
+    sectionReviewers: (s.sectionReviewers ?? [])
+      .filter((x) => x.reviewers.length > 0)
+      .map((x) => ({ folderId: x.folderId, reviewers: sortedReviewers(x.reviewers) }))
+      .sort((a, b) => a.folderId.localeCompare(b.folderId)),
+    alsoNotify: sortedReviewers(s.alsoNotify ?? []),
   });
+}
+
+function sortedReviewers(list: KbReviewer[]): KbReviewer[] {
+  return list.map((r) => ({ kind: r.kind, id: r.id })).sort((a, b) => reviewerKey(a).localeCompare(reviewerKey(b)));
 }
 
 export function isDirty(saved: KbSettings, draft: KbSettings): boolean {
@@ -357,4 +367,79 @@ export function saveErrorText(error: unknown): string {
     return (body as { error: string }).error;
   }
   return "Couldn't save. Try again.";
+}
+
+// ---- Reviewers by section and "Also tell" (option A, docs/design/space-admins/) ----
+
+export interface SectionRow {
+  folderId: string;
+  name: string;
+  pages: number;
+  general: boolean;
+  /** The section's own reviewers; empty when it uses the knowledge base's. */
+  reviewers: KbReviewer[];
+  chips: ReviewerChip[];
+  /** "Uses the reviewers above (Priya Shah)" when it has none of its own, else null. */
+  fallback: string | null;
+}
+
+/** The sections table, in the server's order (biggest name order, General last). */
+export function sectionRows(view: KbSettingsView, draft: KbSettings): SectionRow[] {
+  const above = aboveNames(view, draft.reviewers);
+  return (view.sections ?? []).map((sec) => {
+    const reviewers = sectionReviewersOf(draft, sec.folderId);
+    return {
+      folderId: sec.folderId,
+      name: sec.name,
+      pages: sec.pages,
+      general: sec.general,
+      reviewers,
+      chips: reviewerChips(view, reviewers),
+      fallback: reviewers.length === 0 ? `Uses the reviewers above (${above})` : null,
+    };
+  });
+}
+
+/** Who "the reviewers above" are, by name: the team's leads by default, else the list. */
+function aboveNames(view: KbSettingsView, reviewers: KbReviewer[] | null): string {
+  if (reviewers === null) {
+    if (view.defaultReviewers.kind === "admins") return "workspace owners and admins";
+    const names = view.defaultReviewers.people.map((p) => p.name);
+    return names.length > 0 ? names.join(", ") : defaultChipLabel(view);
+  }
+  return reviewerChips(view, reviewers)
+    .map((c) => c.label)
+    .join(", ");
+}
+
+/**
+ * Whether the page draws the sections table: once the knowledge base has more than one section, and also
+ * when only General is left but a section list is still stored (saved or in the draft), so its reviewers,
+ * who still decide approvals there, can be seen and removed.
+ */
+export function showSectionsTable(view: KbSettingsView, draft: KbSettings): boolean {
+  const sections = view.sections ?? [];
+  if (sections.length > 1) return true;
+  return sections.some(
+    (sec) => sectionReviewersOf(view.settings, sec.folderId).length > 0 || sectionReviewersOf(draft, sec.folderId).length > 0,
+  );
+}
+
+export function sectionReviewersOf(draft: KbSettings, folderId: string): KbReviewer[] {
+  return (draft.sectionReviewers ?? []).find((x) => x.folderId === folderId)?.reviewers ?? [];
+}
+
+/** The draft's section lists with one section's replaced; an empty list removes the section's own reviewers. */
+export function setSectionReviewers(
+  current: KbSettings["sectionReviewers"] | undefined,
+  folderId: string,
+  reviewers: KbReviewer[],
+): KbSettings["sectionReviewers"] {
+  const rest = (current ?? []).filter((x) => x.folderId !== folderId);
+  return reviewers.length === 0 ? rest : [...rest, { folderId, reviewers }];
+}
+
+/** Remove one person or group from a plain list (a section's reviewers, Also tell); empty stays empty. */
+export function removeFromList(list: KbReviewer[], r: KbReviewer): KbReviewer[] {
+  return list.filter((x) => reviewerKey(x) !== reviewerKey(r));
 }
