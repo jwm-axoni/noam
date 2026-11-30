@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   decideAuthStep,
   impliedServerChoice,
+  insecureServerProblem,
   normalizeServerUrl,
+  plainHttpHint,
   serverHost,
 } from "../serverChoice";
 
@@ -175,5 +177,43 @@ describe("decideAuthStep", () => {
         defaultServerUrl: "",
       }),
     ).toBe("form");
+  });
+});
+
+describe("insecureServerProblem: an installed build never adopts plain http off loopback", () => {
+  const release = { release: true };
+
+  it("refuses plain http to anything but localhost / 127.0.0.1", () => {
+    for (const url of [
+      "http://192.168.1.5:3010",
+      "http://notes.example.com",
+      "http://10.0.0.2",
+      "http://[::1]:3010", // not in the CSP's loopback list, so blocked there too
+      "http://localhost.example.com",
+    ]) {
+      expect(insecureServerProblem(url, release)).toMatch(/needs https/);
+    }
+  });
+
+  it("allows https anywhere and http on the two loopback hosts the CSP allows", () => {
+    for (const url of [
+      "https://notes.example.com",
+      "https://192.168.1.5:3010",
+      "https://intranet.example.com/noam",
+      "http://localhost:3010",
+      "http://127.0.0.1:4000",
+    ]) {
+      expect(insecureServerProblem(url, release)).toBeNull();
+    }
+  });
+
+  it("leaves a dev build alone (its webview is looser on purpose)", () => {
+    expect(insecureServerProblem("http://192.168.1.5:3010", { release: false })).toBeNull();
+  });
+
+  it("says the same sentence the failed-connect hint does", () => {
+    expect(insecureServerProblem("http://notes.example.com", release)).toBe(
+      plainHttpHint("http://notes.example.com"),
+    );
   });
 });

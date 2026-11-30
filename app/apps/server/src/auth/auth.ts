@@ -153,6 +153,12 @@ export const auth = betterAuth({
     : {}),
   ...(socialProviders ? { socialProviders } : {}),
   account: {
+    // Tokens an identity provider hands back on social sign-in (Google today:
+    // access, refresh and ID token) are stored encrypted with the server secret.
+    // Noam never reads them back, so this only narrows what a database copy
+    // holds; a row written before this was on still reads (Better Auth decrypts
+    // only values that look encrypted).
+    encryptOAuthTokens: true,
     // Identity is the email: signing in with Google links to an existing
     // email+password account with the same address (and vice-versa) instead of
     // forking a second account. Google is trusted because it returns a verified

@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { publicUrlProblem } from "./http/transport-security.js";
 
 function required(name: string, fallback?: string): string {
   const v = process.env[name] ?? fallback;
@@ -87,6 +88,23 @@ function onOff(name: string, fallback: boolean): boolean {
   throw new Error(`Env var ${name} must be on or off`);
 }
 
+/**
+ * BETTER_AUTH_URL, the public address clients reach, read fail-closed like
+ * {@link jwtSecret}: in production a plain-http address off loopback is a FATAL
+ * startup error (credentials and session tokens would cross the network in the
+ * clear, and the session cookie would lose `Secure`), unless
+ * `ALLOW_INSECURE_HTTP=on` says the operator accepts that on purpose.
+ */
+function publicUrl(): string {
+  const v = required("BETTER_AUTH_URL", "http://localhost:3010");
+  const problem = publicUrlProblem(v, {
+    production: process.env.NODE_ENV === "production",
+    allowInsecureHttp: onOff("ALLOW_INSECURE_HTTP", false),
+  });
+  if (problem) throw new Error(problem);
+  return v;
+}
+
 export const config = {
   databaseUrl: required(
     "DATABASE_URL",
@@ -95,7 +113,8 @@ export const config = {
   /** Shared secret: Better Auth crypto + HS256 per-doc sync JWTs. Fail-closed
    *  in production (see {@link jwtSecret}). */
   jwtSecret: jwtSecret(),
-  betterAuthUrl: required("BETTER_AUTH_URL", "http://localhost:3010"),
+  /** The public address (https in production; see {@link publicUrl}). */
+  betterAuthUrl: publicUrl(),
   port: int("PORT", 3010),
   hocuspocusPort: int("HOCUSPOCUS_PORT", 3011),
   syncTokenTtlSeconds: int("SYNC_TOKEN_TTL_SECONDS", 600),
