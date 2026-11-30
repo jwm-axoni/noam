@@ -22,7 +22,7 @@ import type { NoteApprovalStatus } from "./approval/approvalCard";
 import type { RelatedRecord } from "./editor/relatedRecords";
 import type { Participant } from "./presence/participants";
 import type { NeedsReviewFeed, ReviewAction, ToSortList } from "./reviewTypes";
-import type { LifecycleAction, NoteVerification, VerificationRule } from "./verificationTypes";
+import type { LifecycleAction, NoteVerification, RenameReviewView, VerificationRule } from "./verificationTypes";
 import type { OrgHome, WhatsNewFilter, WhatsNewPage } from "./homeTypes";
 import type { FeatureConfig, FeatureConfigPatch, GroupPlacement, OrgGroup, PlacementChangeBody, ResolvedFeatures } from "./featureTypes";
 import type { GovernancePolicy, ManagedFolder, StoredGovernance } from "./governanceTypes";
@@ -1575,6 +1575,21 @@ export class ApiClient {
       "GET",
       `/api/knowledge-bases/${encodeURIComponent(folderId)}/settings`,
     );
+    return data;
+  }
+
+  /** Space settings › Verified pages: does renaming a verified page in this space send it back to review? */
+  async getRenameReview(vaultId: string, teamGroupId: string | null): Promise<RenameReviewView> {
+    const q = teamGroupId ? `?teamGroupId=${encodeURIComponent(teamGroupId)}` : "";
+    const { data } = await this.request<RenameReviewView>("GET", `/api/vaults/${encodeURIComponent(vaultId)}/rename-review${q}`);
+    return data;
+  }
+
+  async putRenameReview(vaultId: string, teamGroupId: string | null, renamesNeedReview: boolean): Promise<RenameReviewView> {
+    const q = teamGroupId ? `?teamGroupId=${encodeURIComponent(teamGroupId)}` : "";
+    const { data } = await this.request<RenameReviewView>("PUT", `/api/vaults/${encodeURIComponent(vaultId)}/rename-review${q}`, {
+      body: { renamesNeedReview },
+    });
     return data;
   }
 

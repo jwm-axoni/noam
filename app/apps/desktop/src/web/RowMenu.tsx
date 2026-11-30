@@ -9,6 +9,9 @@ import { Copy, Download, ExternalLink, FolderInput, Link2, PencilLine, Shapes, S
 import type { NoteListIcon } from "../lib/sidebarTypes";
 import type { ApiClient } from "../lib/api";
 import { menuStep } from "./listViewModel";
+import { renameNote } from "./renameReviewModel";
+import { SHIELD_FILLED } from "./Verification";
+import type { NoteVerification } from "../lib/verificationTypes";
 import { movedPath } from "./mySettingsModel";
 import {
   BACKDROP_GRACE_MS,
@@ -197,13 +200,31 @@ export function RenamePageDialog({
   const [name, setName] = useState(target.label);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [verification, setVerification] = useState<NoteVerification | null>(null);
+  // Rename waits for the verification read (1.5 s at most), so the note below is never skipped by a quick Enter.
+  const [checked, setChecked] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
   useDialog(onClose, inputRef);
   useEffect(() => inputRef.current?.select(), []);
+  // Say before it is sent when the new name goes to review (a page with no
+  // verification, or one the read fails for, just renames).
+  useEffect(() => {
+    let live = true;
+    const stop = window.setTimeout(() => live && setChecked(true), 1500);
+    api.getNoteVerification(target.docId).then(
+      (v) => live && setVerification(v),
+      () => undefined,
+    ).finally(() => live && setChecked(true));
+    return () => {
+      live = false;
+      window.clearTimeout(stop);
+    };
+  }, [api, target.docId]);
+  const note = renameNote(verification);
 
   const plan = planRename(target.path, name);
   const save = async () => {
-    if (busy) return;
+    if (busy || !checked) return;
     if (!plan.ok) {
       if (plan.unchanged) onClose();
       else setError(plan.message);
@@ -245,6 +266,17 @@ export function RenamePageDialog({
             setError(null);
           }}
         />
+        {note && (
+          <p className="web-rename-note" role="note">
+            <span className="web-rename-note-icon" aria-hidden="true">
+              {SHIELD_FILLED}
+            </span>
+            <span>
+              This page is verified. A new name goes to <strong>{note.reviewer}</strong> for review, and the page shows
+              "Changed since verified" until then. Links to the old name stop working.
+            </span>
+          </p>
+        )}
         {error && (
           <p className="web-me-status is-error" role="alert">
             {error}
@@ -254,7 +286,7 @@ export function RenamePageDialog({
           <button type="button" className="web-btn" onClick={onClose}>
             Cancel
           </button>
-          <button type="submit" className="web-btn primary-dark" disabled={busy}>
+          <button type="submit" className="web-btn primary-dark" disabled={busy || !checked}>
             {busy ? "Renaming…" : "Rename"}
           </button>
         </div>

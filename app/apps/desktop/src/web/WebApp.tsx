@@ -57,6 +57,7 @@ import {
   factoryHref,
   settingsHref,
   spaceSettingsHref,
+  spaceVerifiedHref,
   VAULT_SETTINGS_ROWS,
   vaultHref,
   homeHref,
@@ -120,6 +121,9 @@ import { FactoryReviewPage, FactorySidebar, useFactoryData } from "./FactoryRevi
 import { defaultRequest } from "./factoryReviewModel";
 import { MySettingsPage } from "./MySettingsPage";
 import { KnowledgeBaseSettingsPage } from "./KnowledgeBaseSettingsPage";
+import { SpaceVerifiedPage } from "./SpaceVerifiedPage";
+import { spaceSettingsEntry } from "./renameReviewModel";
+import type { RenameReviewView } from "../lib/verificationTypes";
 import { spaceSettingsTarget } from "./kbSettingsModel";
 import type { KnowledgeBaseListItem } from "../lib/knowledgeBaseTypes";
 import { HelperPrefsProvider } from "./HelperPrefs";
@@ -424,8 +428,8 @@ function WebWorkspace({
   const showSettings = decision?.action === "settings";
   const factoryRoute = decision?.action === "factory" ? decision : null;
   const showFactory = factoryRoute !== null;
-  const spaceSettingsFolder = decision?.action === "space-settings" ? decision.folderId : null;
-  const showSpaceSettings = spaceSettingsFolder !== null;
+  const spaceSettingsRoute = decision?.action === "space-settings" ? decision : null;
+  const showSpaceSettings = spaceSettingsRoute !== null;
   /** A page that isn't a note: no note rail, no ⋯ note tools. */
   const isPage = showReview || showHome || showKb || showSettings || showFactory || showSpaceSettings;
   const landingKind = decision ? (vaultOpen ? "vault" : decision.action) : null;
@@ -667,6 +671,24 @@ function WebWorkspace({
   const spaceSettingsFor = openVaultId
     ? spaceSettingsTarget(kbList && kbList.orgId === orgId ? kbList.items : null, currentSpace, openVaultId)
     : null;
+  // Space settings › Verified pages exists for every company or team space, knowledge base or not: the
+  // space menu offers it to whoever may change it (`canManage` on its GET).
+  const spaceGroupId = currentSpace?.kind === "team" ? (currentSpace.groupId ?? null) : null;
+  const spaceKey = openVaultId && currentSpace && currentSpace.kind !== "personal" ? `${openVaultId}|${spaceGroupId ?? ""}` : null;
+  const [spaceRename, setSpaceRename] = useState<{ key: string; view: RenameReviewView } | null>(null);
+  useEffect(() => {
+    if (!spaceKey || !openVaultId || (currentSpace?.kind === "team" && !spaceGroupId)) return;
+    let cancelled = false;
+    api.getRenameReview(openVaultId, spaceGroupId).then(
+      (view) => !cancelled && setSpaceRename({ key: spaceKey, view }),
+      // An older server has no such route: the menu leaves the item out.
+      () => !cancelled && setSpaceRename(null),
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [api, spaceKey, openVaultId, spaceGroupId, currentSpace?.kind]);
+  const spaceEntry = spaceSettingsEntry(spaceSettingsFor, spaceRename && spaceRename.key === spaceKey ? spaceRename.view : null);
   // Bumped a moment after a seed is typed, once the server has indexed it: the list the page was made from
   // (a type's, say) is read again, so the new page shows there with its type.
   const [seedTick, setSeedTick] = useState(0);
@@ -1778,12 +1800,16 @@ function WebWorkspace({
       }}
       onSignOut={() => void onSignOut()}
       spaceSettings={
-        spaceSettingsFor
+        spaceEntry
           ? {
               label: "Space settings",
               onSelect: () => {
                 setSheetOpen(false);
-                navigate(spaceSettingsHref(vaultKey(vault), spaceSettingsFor));
+                navigate(
+                  spaceEntry.tab === "kb"
+                    ? spaceSettingsHref(vaultKey(vault), spaceEntry.folderId)
+                    : spaceVerifiedHref(vaultKey(vault), { folderId: null, groupId: spaceGroupId }),
+                );
               },
             }
           : null
@@ -2308,7 +2334,44 @@ function WebWorkspace({
                 onPublished={() => void reloadTree(vault)}
               />
             ) : showSpaceSettings ? (
-              <KnowledgeBaseSettingsPage api={api} folderId={spaceSettingsFolder} onOpenNote={openNote} />
+              spaceSettingsRoute.tab === "kb" && spaceSettingsRoute.folderId ? (
+                <KnowledgeBaseSettingsPage
+                  api={api}
+                  folderId={spaceSettingsRoute.folderId}
+                  onOpenNote={openNote}
+                  onVerifiedTab={() =>
+                    navigate(spaceVerifiedHref(vaultKey(vault), { folderId: spaceSettingsRoute.folderId, groupId: null }))
+                  }
+                />
+              ) : (
+                (() => {
+                  // The knowledge base named in the URL says whose space it is; otherwise the URL does.
+                  const kbItem = spaceSettingsRoute.folderId
+                    ? (kbList?.items.find((k) => k.folderId === spaceSettingsRoute.folderId) ?? null)
+                    : null;
+                  if (spaceSettingsRoute.folderId && !kbItem) {
+                    return (
+                      <div className="web-features web-review-quiet" role="status">
+                        {kbList ? "This knowledge base isn't there any more." : "Loading…"}
+                      </div>
+                    );
+                  }
+                  const groupId = kbItem ? kbItem.groupId : spaceSettingsRoute.groupId;
+                  const kbFolder = kbItem?.canManage
+                    ? kbItem.folderId
+                    : (kbList?.items.find((k) => k.vaultId === vault.id && k.groupId === groupId && k.canManage)?.folderId ?? null);
+                  return (
+                    <SpaceVerifiedPage
+                      // One instance per space, so a save still out for the last space never lands on this one.
+                      key={`${vault.id}:${groupId ?? ""}`}
+                      api={api}
+                      vaultId={vault.id}
+                      groupId={groupId}
+                      onKnowledgeBase={kbFolder ? () => navigate(spaceSettingsHref(vaultKey(vault), kbFolder)) : null}
+                    />
+                  );
+                })()
+              )
             ) : showSettings && settingsTab === "my-connections" ? (
               <MyConnectionsPage key={vault.organizationId} api={api} orgId={vault.organizationId} workspaceName={vault.name} localAsk={localAsk} />
             ) : showSettings && settingsTab === "helper" ? (
@@ -2564,6 +2627,7 @@ function WebWorkspace({
                   } catch (e) {
                     return renameError(e);
                   }
+                  reloadVerification();
                   try {
                     await reloadTree(vault);
                   } catch {
@@ -2886,7 +2950,11 @@ function WebWorkspace({
         <RenamePageDialog
           api={api}
           target={rowDialog.target}
-          onRenamed={() => void afterRowChange(null)}
+          onRenamed={() => {
+            // A rename of a verified page can send it back to review: the open page's byline says so.
+            if (note?.docId === rowDialog.target.docId) reloadVerification();
+            void afterRowChange(null);
+          }}
           onClose={() => setRowDialog(null)}
         />
       )}

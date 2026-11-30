@@ -39,6 +39,7 @@ import {
   type TypeRuleDraft,
 } from "./kbSettingsModel";
 import { ICON } from "./WebChrome";
+import { SpaceSettingsTabs } from "./SpaceVerifiedPage";
 
 type Load = { status: "loading" } | { status: "error"; text: string } | { status: "ready"; view: KbSettingsView };
 
@@ -54,10 +55,13 @@ export function KnowledgeBaseSettingsPage({
   api,
   folderId,
   onOpenNote,
+  onVerifiedTab = null,
 }: {
   api: ApiClient;
   folderId: string;
   onOpenNote: (docId: string) => void;
+  /** Opens Space settings › Verified pages (`SpaceVerifiedPage`). */
+  onVerifiedTab?: (() => void) | null;
 }) {
   const [load, setLoad] = useState<Load>({ status: "loading" });
   useEffect(() => {
@@ -84,6 +88,7 @@ export function KnowledgeBaseSettingsPage({
       api={api}
       initial={load.view}
       onOpenNote={onOpenNote}
+      onVerifiedTab={onVerifiedTab}
     />
   );
 }
@@ -92,10 +97,12 @@ function SettingsForm({
   api,
   initial,
   onOpenNote,
+  onVerifiedTab,
 }: {
   api: ApiClient;
   initial: KbSettingsView;
   onOpenNote: (docId: string) => void;
+  onVerifiedTab: (() => void) | null;
 }) {
   const [view, setView] = useState(initial);
   const [draft, setDraft] = useState<KbSettings>(initial.settings);
@@ -150,11 +157,7 @@ function SettingsForm({
             <span aria-current="page">Space settings</span>
           </nav>
           <h1>{name} settings</h1>
-          <div className="web-kbs-tabs" role="tablist" aria-label="Space settings">
-            <button type="button" role="tab" aria-selected="true" className="is-active">
-              Knowledge base
-            </button>
-          </div>
+          <SpaceSettingsTabs active="kb" onKnowledgeBase={null} onVerified={onVerifiedTab} />
           <section className="web-kbs-section" aria-labelledby="kbs-title">
             <h2 id="kbs-title">Knowledge base</h2>
             <p className="web-kbs-desc">Pages in the knowledge base are drafts until a reviewer publishes them.</p>

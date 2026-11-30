@@ -28,6 +28,10 @@ export interface NoteLifecycle {
   setAt: string;
   /** `edited_after_verified`: it went back to review because it was edited while verified. */
   origin?: "edited_after_verified" | null;
+  /** The page's path before the rename that sent it (or kept it) in review; null for a text edit only. Newer servers. */
+  renamedFrom?: string | null;
+  /** When that rename was made (the review's own `setAt` is when it first opened). */
+  renamedAt?: string | null;
 }
 
 /** `GET /api/notes/:docId/verification` (and the answer of its PUT and of a lifecycle POST). */
@@ -42,6 +46,8 @@ export interface NoteVerification {
   locked?: boolean;
   /** Who reviews a change, in plain words ("Priya Nair", "the workspace admins"). */
   reviewer?: string | null;
+  /** Renaming it now sends it back to `reviewer` (the page is locked and its space reviews renames). Newer servers. */
+  renameNeedsReview?: boolean;
   /** The page's owner: its creator as the server knows them. */
   owner?: { userId: string; name: string } | null;
   /** Who last confirmed or approved it, while it is verified. */
@@ -85,3 +91,16 @@ export interface NoteVerification {
 }
 
 export type LifecycleAction = "request_review" | "withdraw" | "obsolete" | "restore";
+
+/** `GET|PUT /api/vaults/:vaultId/rename-review` (server `governance/rename-review.ts`): one space's choice. */
+export interface RenameReviewView {
+  space: { kind: "company" | "team"; groupId: string | null; name: string; vaultId: string };
+  /** A rename of a verified page goes back to review (the default). */
+  renamesNeedReview: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+  /** A team's space with no choice of its own follows the company space's. */
+  inherited?: boolean;
+  /** Workspace owners and admins; for a team's space also its space admins. */
+  canManage: boolean;
+}

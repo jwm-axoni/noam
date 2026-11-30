@@ -980,6 +980,18 @@ who reads, who writes drafts, re-check count + unit), a closed Advanced box (ove
 the pages with their own rule), and one explicit Save that PUTs the whole settings. Every decision is in the
 pure `kbSettingsModel.ts`. Browser proof: `scripts/web-e2e-kb-settings.mjs` (demo seed; the showcase gives
 the People department a knowledge base at `HR/Knowledge base`, run as its steward).
+**Space settings › Verified pages** (picked option A, mockups + parity list in `docs/design/rename-review/`,
+`SpaceVerifiedPage.tsx`, decisions in the pure `renameReviewModel.ts`): a tab after Knowledge base
+(`SpaceSettingsTabs`, routes `/kb/:folderId/settings/verified`, and `/space/verified` /
+`/space/team/:groupId/verified` for a space with no knowledge base, `routes.ts spaceVerifiedHref`). One choice,
+"When someone renames a verified page": Send it back to review (default) / Keep it verified, saved on pick
+(`GET/PUT /api/vaults/:vaultId/rename-review`); people who can't change it see it disabled with a plain line.
+The space menu's "Space settings" goes to the knowledge base's settings, else here for a space admin
+(`spaceSettingsEntry`). The rename window (`RowMenu.tsx RenamePageDialog`, the row menu and the page's ⋯)
+reads the page's verification and, when `renameNeedsReview`, says the new name goes to the reviewer; the
+byline of a page a rename sent back shows "Renamed from **<old>** on <day>." (`renamedBar`), and its Inbox row
+"<who> renamed it from ~~<old>~~" with Still accurate under a recurring check (`inboxModel.ts reviewStrip`
+`stillAccurate`). Browser proof: `scripts/web-e2e-rename-review.mjs` (demo seed).
 **Knowledge base page** (picked mockups + option A "Published / Draft", parity list in `docs/design/kb-page/`,
 `KnowledgeBase.tsx`): a note inside a knowledge base reads `GET /api/notes/:docId/kb`. A published-only
 reader gets the approved text in a read-only view and one "Verified" mark by the author; no switch, no
@@ -1586,14 +1598,15 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_space_admins/add_space_admin/remove_space_admin/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/list_my_connections/get_page_activity/get_usage_report/rate_page/get_system_health/list_system_problems/list_admin_audit/get_ai_settings/set_ai_policy` (66; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_space_admins/add_space_admin/remove_space_admin/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/list_my_connections/get_page_activity/get_usage_report/rate_page/get_system_health/list_system_problems/list_admin_audit/get_ai_settings/set_ai_policy/get_rename_review/set_rename_review` (68; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
   anchor must match exactly once unless `all`), `update_note` sends only the changed span, and
   `append_note` accepts an `idempotencyKey` so a retried call cannot append twice.
   The eleven content-write tools take an optional `editVerified: true` and refuse a verified, locked page
-  without it (`verified_locked`; see **Verified lock**).
+  without it (`verified_locked`; see **Verified lock**), and so does a `move_note` that RENAMES a page whose
+  space reviews renames (see **Rename review**).
   `duplicate_note` (and its HTTP twin `POST /api/notes/:docId/duplicate`, `http/routes/note-duplicate.ts`, the
   web row menu's Duplicate) makes a NEW note beside the original with its live text, named by
   `registry/copy-name.ts copyPath` ("<name> copy", then "copy 2"…; a copy of a copy counts on): the caller must
@@ -1976,10 +1989,38 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   editor was the only one or is the owner the rule routes to. Needs review follows that: such a review also
   reaches the workspace owners and admins (`EDITOR_IS_REVIEWER_SQL`), and the editor's `canApprove` is false on
   the feed, the verification GET and the approval GET. An explicit request is never ended by Still accurate.
-  Migration 057 is idempotent (a dev DB that ran it as 055 migrates). Known gaps: MCP `delete_note`/`move_note`
-  are not gated by the lock (it covers content writes); the owner's email is shown when their name is empty; on
+  Migration 057 is idempotent (a dev DB that ran it as 055 migrates). Known gaps: MCP `delete_note` and a
+  `move_note` that keeps the page's name are not gated by the lock (it covers content writes and renames); the owner's email is shown when their name is empty; on
   stacked edits only the FIRST editor is excluded from signing off; the edit time is the app's clock and the
   verification time the database's. Proofs: `tests/verified-lock.test.ts`.
+  **Rename review** (migration 059, `governance/rename-review.ts`, `http/routes/rename-review.ts`; its UI is
+  **Space settings › Verified pages** above). A new file name breaks every [[link]], so a RENAME
+  (`isRename`: the basename changes; a move to another folder is not one) of a locked page sends it back to
+  review like a text edit: `note_lifecycle` in_review, origin `edited_after_verified` (so the sign-off rules
+  above apply), message "Renamed after it was verified", plus `renamed_from` = the path it had and
+  `renamed_by`/`renamed_at` (`sendBackForRename`, under `withLifecycleLock`; it never throws, since the rename
+  already landed: a failure is logged and the move is still answered and broadcast). A page already in review for
+  an edit keeps that review (and its editor) and learns its FIRST old name and who renamed it, only while its
+  space reviews renames; `setLifecycle` keeps the three columns only while the row stays an
+  `edited_after_verified` review. Which space decides: the page's team (`noteTeams`, the closest group grant),
+  else the company space, else on (`renamesNeedReviewFor`, table `space_rename_review`, one row per space, keyed
+  `(vault_id, group_id)` with NULL = the company). The HTTP note PATCH never refuses a rename (a Mac that renamed
+  the file on disk cannot be refused) and answers `sentBackToReview: true`; MCP `move_note` refuses a rename of
+  such a page with `verified_locked` unless `editVerified: true`, records the unlock and returns
+  `sentBackToReview`. `GET /api/notes/:docId/verification` adds `renameNeedsReview`; the Needs review feed's
+  `request` adds `renamedFrom`, `renamedBy` (a name) and `renamedAt`, and the item adds `canConfirm` on a rename
+  review under a recurring check (`maySignOffEdit` and edit or named verifier: who the Inbox offers "Still
+  accurate"). `GET/PUT /api/vaults/:vaultId/rename-review?teamGroupId=` (member reads; PUT
+  `{ renamesNeedReview }` for workspace owners/admins and, for a team's space, its space admins, `canManageSpace` =
+  `canManageKnowledgeBase` (`spaces/admins.ts spaceRole`), else 403 `not_space_admin`; 404 `unknown_team`); a team with no row of its own
+  answers the company's choice with `inherited: true`, and each change writes an `admin_audit` row
+  (`verification`, `rename_review.set`). MCP `get_rename_review` /
+  `set_rename_review` (a person's own credential or their agent; setting needs the role and vault-wide edit;
+  service identities and the Ask refused). Known gaps: the move and the send-back are two steps, not one
+  transaction; a folder rename changes no page's name and is not reviewed; on a stacked review only the FIRST
+  editor is kept from signing off, so a second person's rename can be confirmed by them (as with stacked edits);
+  a page's space is its closest group grant, which a file-level share can name and which does not roll up to a
+  parent team; `teamGroupId` names any live team of the org to a member, as the team list does. Proofs: `tests/rename-review.test.ts`.
 - `ask/` + `http/routes/ask.ts` — **the web Ask** (migration 038; server only, the web app's right-rail
   Ask panel is its client): `POST /api/orgs/:orgId/ask { question, vaultId, docId?, selection?, history? }`
   → `{ answer, model, citations: [{ docId, title, relPath, revision, approved }], suggestions?, suggestionsWithheld? }` and
@@ -2295,12 +2336,14 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   (`sectionReviewers: [{ folderId, reviewers }]`, `knowledge_base_section_reviewers`, at most `MAX_KB_SECTIONS`
   200; an empty list falls back to the knowledge base's). The sweep routes a page to its section's reviewers,
   deep pages included (a section's list comes right after a page rule's own and outranks any type rule's); they
-  may approve it and, under `draftWriters: reviewers`, edit their own section only (`permissions/kb-drafts.ts`;
-  General's reviewers do not count for the knowledge base folder itself, so they never read the other sections'
-  drafts, and under reviewers-only they cannot add a page right under the knowledge base). **Also tell**
+  may approve it and, under `draftWriters: reviewers`, edit their own section only, beside the knowledge base's own
+  reviewers who still write everywhere (`permissions/kb-drafts.ts`; General's reviewers do not count for the
+  knowledge base folder itself, so they never read the other sections' drafts, and under reviewers-only they cannot
+  add a page right under the knowledge base). **Also tell**
   (`alsoNotify`, `knowledge_base_settings.also_notify`, carried to `note_freshness.watchers`) puts the knowledge
   base's pages that need a check in those people's Inbox (To approve) with `canApprove: false`; it grants
-  nothing. A PUT that leaves either field out keeps the stored one (`keepUnsent`, so an older client cannot wipe
+  nothing, so it only reaches people who can already read the page (under reviewers-only drafts, a published-only
+  reader never sees a draft there). A PUT that leaves either field out keeps the stored one (`keepUnsent`, so an older client cannot wipe
   them); a section that is not one of the knowledge base's is 400 `unknown_section`, a repeated one
   `duplicate_section`, and a stored one whose folder or people are gone is dropped quietly. The settings GET adds
   `sections: [{ folderId, name, pages, general }]`. Known gap: no email yet, for reviewers or Also tell (Noam
@@ -2409,7 +2452,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). `page_view_days` / `page_feedback` (migration 055; page views per person per day and helpful votes, see `analytics/` above). `system_runs` / `system_samples` / `system_problems` / `system_problem_days` / `system_tokens` / `system_settings` / `admin_audit` (migration 056; System health and the append-only admin audit log, see `system/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger. `org_ai_settings` (migration 058; whose AI people can use and the Ask key, see **Workspace AI settings** above). `space_admins` (migration 060; the admins a team space's admins added, see `spaces/admins*.ts` above). `knowledge_base_section_reviewers` (migration 061; reviewers per knowledge base section, plus `knowledge_base_settings.also_notify` and `note_freshness.watchers`, see **Reviewers by section** above).
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). `page_view_days` / `page_feedback` (migration 055; page views per person per day and helpful votes, see `analytics/` above). `system_runs` / `system_samples` / `system_problems` / `system_problem_days` / `system_tokens` / `system_settings` / `admin_audit` (migration 056; System health and the append-only admin audit log, see `system/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger. `org_ai_settings` (migration 058; whose AI people can use and the Ask key, see **Workspace AI settings** above). `space_admins` (migration 060; the admins a team space's admins added, see `spaces/admins*.ts` above). `space_rename_review` (migration 059; whether a space sends renames of verified pages to review, plus `note_lifecycle.renamed_from` / `renamed_by` / `renamed_at`, see **Rename review** above). `knowledge_base_section_reviewers` (migration 061; reviewers per knowledge base section, plus `knowledge_base_settings.also_notify` and `note_freshness.watchers`, see **Reviewers by section** above).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —

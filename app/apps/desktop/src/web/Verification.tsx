@@ -13,6 +13,7 @@ import { sha256Text } from "../lib/workflows/packages/bytes";
 import type { LiveEditHandle } from "./LiveNote";
 import { colorForUser, textOn } from "../lib/presence/color";
 import { ICON } from "./WebChrome";
+import { renamedBar } from "./renameReviewModel";
 import {
   badgeFor,
   bylineAuthor,
@@ -125,7 +126,7 @@ export function useNoteVerification(api: ApiClient, docId: string | null) {
 }
 
 /** A filled shield with a tick: the byline's blue "Verified" (picked option A, docs/design/verified-lock/). */
-const SHIELD_FILLED = (
+export const SHIELD_FILLED = (
   <svg viewBox="0 0 24 24" aria-hidden="true">
     <path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor" />
     <path d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke="var(--bg-surface, #fff)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
@@ -146,56 +147,70 @@ export function VerificationByline({ state, onOpen }: { state: VerificationState
   if (!badge) return null;
   const author = bylineAuthor(state.view);
   const tip = badge.tone === "verified" ? verifiedTooltip(state.view, state.approval, now) : null;
+  const renamed = renamedBar(state.view.lifecycle);
   return (
-    <div className="web-note-byline web-verify-byline">
-      {author && (
-        <>
-          <span
-            className="web-verify-avatar"
-            style={{ background: colorForUser(author.id), color: textOn(colorForUser(author.id)) }}
-            aria-hidden="true"
-          >
-            {author.initials}
+    <>
+      <div className="web-note-byline web-verify-byline">
+        {author && (
+          <>
+            <span
+              className="web-verify-avatar"
+              style={{ background: colorForUser(author.id), color: textOn(colorForUser(author.id)) }}
+              aria-hidden="true"
+            >
+              {author.initials}
+            </span>
+            <span className="web-verify-by">By {author.name}</span>
+            <span className="web-verify-sep" aria-hidden="true">
+              ·
+            </span>
+          </>
+        )}
+        {badge.tone === "verified" ? (
+          <span className="web-verify-mark-wrap">
+            <button
+              type="button"
+              className="web-verify-mark"
+              onClick={onOpen}
+              aria-haspopup="dialog"
+              aria-describedby={tip ? tipId : undefined}
+            >
+              {SHIELD_FILLED}
+              <span>Verified</span>
+            </button>
+            {tip && (
+              <span className="web-verify-tip" role="tooltip" id={tipId}>
+                <strong>{tip.title}</strong>
+                {tip.detail && <span>{tip.detail}</span>}
+                <span>{tip.hint}</span>
+              </span>
+            )}
           </span>
-          <span className="web-verify-by">By {author.name}</span>
-          <span className="web-verify-sep" aria-hidden="true">
-            ·
-          </span>
-        </>
-      )}
-      {badge.tone === "verified" ? (
-        <span className="web-verify-mark-wrap">
+        ) : (
           <button
             type="button"
-            className="web-verify-mark"
+            className={`web-verify-badge is-${badge.tone}`}
             onClick={onOpen}
             aria-haspopup="dialog"
-            aria-describedby={tip ? tipId : undefined}
+            title="How this page stays accurate"
           >
-            {SHIELD_FILLED}
-            <span>Verified</span>
+            {SHIELD_CHECK}
+            <span>{badge.label}</span>
           </button>
-          {tip && (
-            <span className="web-verify-tip" role="tooltip" id={tipId}>
-              <strong>{tip.title}</strong>
-              {tip.detail && <span>{tip.detail}</span>}
-              <span>{tip.hint}</span>
-            </span>
-          )}
-        </span>
-      ) : (
-        <button
-          type="button"
-          className={`web-verify-badge is-${badge.tone}`}
-          onClick={onOpen}
-          aria-haspopup="dialog"
-          title="How this page stays accurate"
-        >
-          {SHIELD_CHECK}
-          <span>{badge.label}</span>
-        </button>
+        )}
+      </div>
+      {renamed && (
+        <p className="web-verify-renamed">
+          <span className="web-verify-renamed-icon" aria-hidden="true">
+            {ICON.pencil}
+          </span>
+          <span>
+            Renamed from <strong>{renamed.from}</strong>
+            {renamed.day ? ` on ${renamed.day}` : ""}.
+          </span>
+        </p>
       )}
-    </div>
+    </>
   );
 }
 

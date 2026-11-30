@@ -5,6 +5,7 @@ import { sweepOrg } from "../src/governance/sweep.js";
 import { createMcpToken } from "../src/mcp/tokens.js";
 import { effectivePermission } from "../src/permissions/resolver.js";
 import { writesKnowledgeBase } from "../src/knowledge/base.js";
+import { canEditFolder } from "../src/permissions/http-gates.js";
 import { recordingAppDeps } from "./helpers/app.js";
 import { signUp, type TestUser } from "./helpers/auth.js";
 import { pool, resetDb } from "./helpers/db.js";
@@ -254,6 +255,12 @@ describe("knowledge base reviewers by section", () => {
     expect(await effectivePermission(f.dana.userId, f.charter)).toBe("edit");
     expect(await writesKnowledgeBase(f.dana.userId, { folderId: f.kb, orgId: f.org, vaultId: f.vault, groupId: f.team } as any)).toBe(false);
     expect(await effectivePermission(f.dana.userId, f.stages)).toBe("none");
+    // The knowledge base's own reviewer (the lead) still writes drafts everywhere, General included.
+    const kbRow = { folderId: f.kb, orgId: f.org, vaultId: f.vault, groupId: f.team } as any;
+    expect(await writesKnowledgeBase(f.lead.userId, kbRow)).toBe(true);
+    expect(await canEditFolder(f.lead.userId, f.kb)).toBe(true);
+    expect(await effectivePermission(f.lead.userId, f.charter)).toBe("edit");
+    expect(await effectivePermission(f.lead.userId, f.stages)).toBe("edit");
   });
 
   it("a section's reviewers outrank a workspace type rule's named verifiers", async () => {

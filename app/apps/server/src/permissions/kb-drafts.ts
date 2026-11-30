@@ -17,9 +17,9 @@ type Queryable = Pick<pg.Pool, "query">;
  * Never capped: workspace owners and admins (they manage the knowledge base and
  * can always change the setting back), and the knowledge base's reviewers
  * (who publish pages and so must be able to fix them). Reviewers are the
- * resource's section's own list when it has one (migration 061), else the
- * stored list, people directly or through a live group; with no stored list
- * the team's leads (its department stewards).
+ * stored list, people directly or through a live group, or with no stored
+ * list the team's leads (its department stewards); a section's own list
+ * (migration 061) adds its people for that section's pages.
  *
  * The closest knowledge base on the chain decides. Service identities and
  * agent grants do not pass through here: what an admin grants an agent is
@@ -54,10 +54,10 @@ export async function kbDraftWriteAllowed(
      ),
      -- The resource's section (migration 061): the folder right under the
      -- knowledge base on the chain, or the knowledge base itself ("General").
-     -- Its own reviewers replace the knowledge base's.
+     -- Its own reviewers write drafts there as well as the knowledge base's.
      kb AS (
-       SELECT kb0.folder_id, kb0.group_id, kb0.draft_writers,
-              COALESCE(NULLIF(sr.reviewers, '[]'::jsonb), kb0.reviewers) AS reviewers
+       SELECT kb0.folder_id, kb0.group_id, kb0.draft_writers, kb0.reviewers,
+              NULLIF(sr.reviewers, '[]'::jsonb) AS section_reviewers
          FROM kb0
          LEFT JOIN knowledge_base_section_reviewers sr
                 ON sr.kb_folder_id = kb0.folder_id
@@ -66,7 +66,14 @@ export async function kbDraftWriteAllowed(
      )
      SELECT COALESCE(kb.draft_writers, 'team') AS writers,
             kb.group_id,
-            CASE WHEN kb.reviewers IS NOT NULL THEN EXISTS (
+            (kb.section_reviewers IS NOT NULL AND EXISTS (
+                   SELECT 1 FROM jsonb_array_elements(kb.section_reviewers) r
+                    WHERE (r->>'kind' = 'user' AND r->>'id' = $3)
+                       OR (r->>'kind' = 'group' AND EXISTS (
+                             SELECT 1 FROM group_members gm
+                               JOIN groups g ON g.id = gm.group_id AND g.deleted_at IS NULL
+                              WHERE gm.group_id = r->>'id' AND gm.user_id = $3 AND g.org_id = $2))))
+            OR CASE WHEN kb.reviewers IS NOT NULL THEN EXISTS (
                    SELECT 1 FROM jsonb_array_elements(kb.reviewers) r
                     WHERE (r->>'kind' = 'user' AND r->>'id' = $3)
                        OR (r->>'kind' = 'group' AND EXISTS (

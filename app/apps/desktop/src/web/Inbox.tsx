@@ -28,6 +28,7 @@ import {
   withType,
 } from "./inboxModel";
 import { reviewErrorText, SNOOZE_DAYS } from "./reviewModel";
+import { inboxRenamed } from "./renameReviewModel";
 
 // The Inbox (picked option A): one list in the middle column with three chips.
 // "To sort" is this person's new pages with no type, each with a suggested
@@ -322,9 +323,15 @@ export function InboxColumn({
           </span>
           <span className="web-inbox-strip-actions">
             {open}
-            <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => setConfirming(item.docId)}>
-              Approve and publish
-            </button>
+            {strip.stillAccurate ? (
+              <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => void check(item, { action: "still_accurate" })}>
+                Still accurate
+              </button>
+            ) : (
+              <button type="button" className="web-btn primary-soft web-inbox-btn" disabled={off} onClick={() => setConfirming(item.docId)}>
+                Approve and publish
+              </button>
+            )}
           </span>
         </div>
       );
@@ -374,6 +381,7 @@ export function InboxColumn({
     const on = selectedDocId === rowDocId(r);
     const title = rowTitle(r);
     const summary = r.kind === "sort" ? r.item.excerpt : reviewSummary(r.item, now);
+    const renamed = r.kind === "review" ? inboxRenamed(r.item) : null;
     const by = r.kind === "review" ? reviewByLine(r.item) : null;
     return (
       <li key={r.key} className={`web-inbox-row${on ? " is-selected" : ""}${busy === rowDocId(r) ? " is-busy" : ""}`} data-kind={r.kind}>
@@ -382,7 +390,16 @@ export function InboxColumn({
             <span className="web-inbox-name">{title}</span>
             <span className="web-inbox-when">{rowWhen(r, now)}</span>
           </span>
-          {summary && <span className="web-inbox-summary">{summary}</span>}
+          {renamed ? (
+            <span className="web-inbox-summary web-inbox-renamed">
+              {ICON.pencil}
+              <span>
+                {renamed.who} renamed it from <s>{renamed.from}</s>
+              </span>
+            </span>
+          ) : (
+            summary && <span className="web-inbox-summary">{summary}</span>
+          )}
           {r.kind === "sort" ? (
             <span className="web-inbox-by">
               {r.item.by.kind === "agent" ? (

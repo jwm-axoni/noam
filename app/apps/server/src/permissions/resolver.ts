@@ -619,7 +619,10 @@ export async function resolveAccessForUser(
   if (locked && granted === "edit") return { permission: "view", capped: true };
   if (locked) return { permission: "view", capped: false };
   // Mirrors `effectivePermission`: a knowledge base's "Who can write drafts".
-  if (granted === "edit" && !(await kbDraftWriteAllowed(db, userId, ctx.organizationId, ctx.folderIds, role))) {
+  if (
+    granted === "edit" &&
+    !(await kbDraftWriteAllowed(db, userId, ctx.organizationId, ctx.folderIds, role, ctx.docId === null ? "folder" : "doc"))
+  ) {
     return { permission: "view", capped: true };
   }
   return { permission: granted, capped: false };

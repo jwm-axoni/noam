@@ -1,3 +1,4 @@
+import { getRenameReviewTool, setRenameReviewTool } from "../governance/rename-review-mcp.js";
 import {
   McpToolError,
   anchorBlock,
@@ -816,7 +817,7 @@ const BASE_TOOLS: McpTool[] = [
   {
     name: "move_note",
     description:
-      "Rename, move, or retitle a note. relPath moves the file (its directory must be an existing folder, which becomes the note's folder); folderId alone re-parents it keeping its filename (null for the vault root); title changes the display title. The note keeps its docId and its full history, so links and edits survive.",
+      "Rename, move, or retitle a note. relPath moves the file (its directory must be an existing folder, which becomes the note's folder); folderId alone re-parents it keeping its filename (null for the vault root); title changes the display title. The note keeps its docId and its full history. A new file name breaks [[links]] that use the old one, so renaming a verified page sends it back to review (unless its space turned that off, see get_rename_review).",
     inputSchema: {
       type: "object",
       properties: {
@@ -1046,6 +1047,40 @@ const BASE_TOOLS: McpTool[] = [
     },
     annotations: { destructiveHint: true },
     handler: (ctx, a) => deleteFilterTool(ctx, reqStr(a, "vaultId"), reqStr(a, "filterId")),
+  },
+  // ── renaming verified pages (governance/rename-review.ts) ── a space's choice, the web's Space settings › Verified pages.
+  {
+    name: "get_rename_review",
+    description:
+      "Whether renaming a verified page in a space sends it back to review (renamesNeedReview, on unless the space's admins turned it off). A new file name breaks [[links]] that use the old one, which is why it is reviewed by default. Leave teamGroupId out for the company space, or pass a team's groupId (list_teams) for its space. canManage says whether you may change it.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        vaultId: S("Vault id from list_vaults"),
+        teamGroupId: S("A team's groupId from list_teams; leave out for the company space"),
+      },
+      required: ["vaultId"],
+      additionalProperties: false,
+    },
+    annotations: { readOnlyHint: true },
+    handler: (ctx, a) => getRenameReviewTool(ctx, reqStr(a, "vaultId"), optStr(a, "teamGroupId")),
+  },
+  {
+    name: "set_rename_review",
+    description:
+      "Turn on or off, for one space, whether renaming a verified page sends it back to review. Workspace owners and admins can change any space; a team's leads can change their team's space. The token must be able to edit across the whole vault. No page changes.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        vaultId: S("Vault id from list_vaults"),
+        teamGroupId: S("A team's groupId from list_teams; leave out for the company space"),
+        renamesNeedReview: { type: "boolean", description: "true: a rename of a verified page goes back to review; false: it stays verified" },
+      },
+      required: ["vaultId", "renamesNeedReview"],
+      additionalProperties: false,
+    },
+    annotations: { idempotentHint: true },
+    handler: (ctx, a) => setRenameReviewTool(ctx, reqStr(a, "vaultId"), optStr(a, "teamGroupId"), a.renamesNeedReview),
   },
   // ── page types (src/pagetypes/) ── what each type is made of: its properties, and the required ones that file a page.
   {
@@ -1510,8 +1545,9 @@ const BASE_TOOLS: McpTool[] = [
 ];
 
 /**
- * The tools that write a note's text, every one of them through
- * `requireWritableContent`, so every one meets the verified lock
+ * The tools that take `editVerified`: those that write a note's text, every
+ * one of them through `requireWritableContent`, plus `move_note`, whose
+ * renames are gated in `moveNoteTool`. Each meets the verified lock
  * (`governance/verified-lock.ts`): on a locked page the call is refused with
  * `verified_locked` unless it passes `editVerified: true`, and a write that
  * then changes the page sends it back to review. Pinned by
@@ -1529,17 +1565,23 @@ export const VERIFIED_EDIT_TOOLS: ReadonlySet<string> = new Set([
   "remove_relationship",
   "update_database",
   "file_page",
+  // Not a content write: a RENAME of a verified page is gated in `moveNoteTool`
+  // itself (governance/rename-review.ts), and sends the page back there.
+  "move_note",
 ]);
 
 const EDIT_VERIFIED_HINT =
   " A verified page (read_note says locked: true) refuses this with verified_locked unless you pass editVerified: true; the page then goes back to review.";
+
+const RENAME_VERIFIED_HINT =
+  " Renaming a verified page (read_note says locked: true) refuses this with verified_locked unless you pass editVerified: true, while its space sends renames to review; a move that keeps the file name is not gated.";
 
 function withEditVerified(tool: McpTool): McpTool {
   if (!VERIFIED_EDIT_TOOLS.has(tool.name)) return tool;
   const schema = tool.inputSchema as { properties?: Record<string, unknown> };
   return {
     ...tool,
-    description: tool.description + EDIT_VERIFIED_HINT,
+    description: tool.description + (tool.name === "move_note" ? RENAME_VERIFIED_HINT : EDIT_VERIFIED_HINT),
     inputSchema: {
       ...tool.inputSchema,
       properties: {

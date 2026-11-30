@@ -9,6 +9,7 @@ import type { NeedsReviewItem, ToSortItem, ToSortList, TypeSuggestion } from "..
 import { relativeTime } from "./homeModel";
 import { itemLabel, reasonLines, ruleLine, statePill, itemTeam, type PillTone } from "./reviewModel";
 import { verifiedLockedText } from "./verificationModel";
+import { inboxRenamed } from "./renameReviewModel";
 
 export type InboxTab = "all" | "sort" | "approve";
 
@@ -141,18 +142,27 @@ export function typeChoices(types: readonly string[], suggested: string | null):
 
 /** What a "To approve" row's strip offers. */
 export type ReviewStrip =
-  | { kind: "waiting" }
+  /** `stillAccurate`: a rename sent it back under a recurring check, so the reviewer confirms it rather than publishing a version. */
+  | { kind: "waiting"; stillAccurate?: true }
   | { kind: "in_review" }
   | { kind: "check"; pill: { label: string; tone: PillTone } };
 
 export function reviewStrip(item: NeedsReviewItem, now: number): ReviewStrip {
-  if (isSent(item)) return item.canApprove ? { kind: "waiting" } : { kind: "in_review" };
+  if (isSent(item)) {
+    // A rename under a recurring check is ended by "Still accurate", whose gate the server sends as `canConfirm`.
+    if (inboxRenamed(item) && item.mode === "recurring" && item.canConfirm !== undefined) {
+      return item.canConfirm ? { kind: "waiting", stillAccurate: true } : { kind: "in_review" };
+    }
+    return item.canApprove ? { kind: "waiting" } : { kind: "in_review" };
+  }
   return { kind: "check", pill: statePill(item, now) };
 }
 
 /** The line under a review row's title: who sent it and what they said, else why it is here. */
 export function reviewSummary(item: NeedsReviewItem, now: number): string {
   if (isSent(item)) {
+    const renamed = inboxRenamed(item);
+    if (renamed) return `${renamed.who} renamed it from ${renamed.from}.`;
     const who = item.request?.by?.trim() || "Someone";
     const said = item.request?.message?.trim();
     return said ? `${who} sent this for approval: “${said}”` : `${who} sent this for approval.`;
@@ -164,7 +174,8 @@ export function reviewSummary(item: NeedsReviewItem, now: number): string {
 
 /** The quiet line under the summary: who asked, else the page's team and rule. */
 export function reviewByLine(item: NeedsReviewItem): string | null {
-  if (isSent(item)) return item.request?.by?.trim() || itemTeam(item);
+  // A rename's line already names who renamed it (as drawn).
+  if (isSent(item)) return inboxRenamed(item) ? null : item.request?.by?.trim() || itemTeam(item);
   return ruleLine(item) ?? itemTeam(item);
 }
 
