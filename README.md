@@ -1,6 +1,6 @@
 <div align="center">
 
-<img alt="Noam Paper and Ink Fan mark" src="app/apps/desktop/src/assets/noam-app-icon.svg" width="112">
+<img alt="Noam. Team knowledge. Still your files." src="docs/assets/readme-hero.webp">
 
 # noam
 
@@ -21,15 +21,25 @@ Open a folder on your Mac and work in plain Markdown. Connect to a Noam server y
 | **Control what gets shared** | Your files stay in the folder you choose. | Set view and edit access, assign reviewers, and publish verified versions. |
 | **Work with AI** | Give a local agent access to files you choose. | Configure Ask to answer from accessible pages, or give a remote client scoped access through MCP. |
 
-The current macOS download opens the classic local workspace if you haven't connected a server. The screenshots below show the connected workspace. See the [release notes](https://github.com/jwm-axoni/noam-releases/releases/latest) for the installer, and [build status](docs/STATUS.md) for what's in source.
+The current macOS download opens the classic local workspace if you haven't connected a server. The screenshots show a sample connected workspace built from source. See the [release notes](https://github.com/jwm-axoni/noam-releases/releases/latest) for the installer, and [build status](docs/STATUS.md) for what's in source.
+
+![Studio North Home with featured pages, team news, and quick links](docs/assets/readme-connected-home.webp)
+
+*Connected workspace Home in the browser.*
 
 ## A knowledge base your team can trust
 
 A teammate shouldn't have to guess whether they're reading a draft or the current policy. Keep pages in team spaces, route edits to reviewers, and publish a verified version when the changes are ready. The review Inbox shows what's waiting for you.
 
-![Noam's review Inbox beside a page awaiting approval in a sample workspace](docs/design/inbox/built-to-approve-1440.png)
+![The To approve tab in the Inbox beside the draft Expense reimbursement policy](docs/assets/readme-connected-review.webp)
+
+*Connected workspace Inbox with a policy awaiting approval.*
 
 Use page properties and named relationships to connect policies, projects, and decisions. Browse project pages in a list, table, or board without moving each item to a separate copy.
+
+![The Expense reimbursement policy's Properties panel linking to Benefits overview, Budget owners, and related pages](docs/assets/readme-connected-relationships.webp)
+
+*Connected workspace relationships in the Properties panel.*
 
 ## Ask from the workspace
 
@@ -41,11 +51,11 @@ For external agents, [use a scoped MCP token](#connect-an-ai-through-mcp) rather
 
 Your local notes are ordinary `.md` files. Open them in another editor, track them with Git, or use your own scripts. When a workspace is connected, Noam syncs authorized edits using Yjs, so teammates can edit at the same time without passing copies around.
 
-![Noam desktop app showing a local Markdown folder, editor, outline, and graph](docs/assets/noam-app-workspace.png)
-
 ## Architecture
 
-![Noam architecture diagram: local Markdown files and a Rust bridge keep a Y.Text CRDT in sync with the editor, local AI, and a derived index, while an optional sync server relays only binary updates to a teammate device that re-derives its own files](docs/assets/noam-bridge.png)
+![Noam architecture diagram: the desktop bridge keeps local Markdown files and the editor in sync through Y.Text. An optional server relays binary Yjs updates to a teammate's device](docs/assets/noam-bridge.png)
+
+*The desktop bridge runs locally. The server relays updates when sync is enabled.*
 
 The bridge does the hard part:
 
