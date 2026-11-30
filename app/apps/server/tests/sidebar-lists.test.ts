@@ -581,7 +581,7 @@ describe("sidebar lists", () => {
   describe("hidden kinds (noam_kind: index)", () => {
     it("the demo seed marks every generated index page", () => {
       const pages = buildIndexNotes(["Eng/spec.md", "Eng/Sub/deep.md", "Sales/deal.md"]);
-      expect(pages.map((p) => p.relPath)).toEqual(["Eng/_Index.md", "Sales/_Index.md", "_Vault Index.md"]);
+      expect(pages.map((p) => p.relPath)).toEqual(["Eng/_Index.md", "Sales/_Index.md", "_Workspace Index.md"]);
       for (const p of pages) {
         expect(p.body.startsWith(INDEX_FRONTMATTER)).toBe(true);
         expect(isHiddenHead(p.body)).toBe(true);

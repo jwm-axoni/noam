@@ -258,12 +258,12 @@ export function buildIndexNotes(allRelPaths: readonly string[]): PlannedNote[] {
     });
   }
   out.push({
-    relPath: `_Vault Index.md`,
-    title: "Vault Index",
+    relPath: `_Workspace Index.md`,
+    title: "Workspace Index",
     authorIndex: 0,
     body:
       INDEX_FRONTMATTER +
-      `# 📇 ${"Vault Index"}\n\nTop-level areas of this vault:\n\n` +
+      `# 📇 ${"Workspace Index"}\n\nTop-level areas of this workspace:\n\n` +
       sortedRoots.map((t) => `- [[${t} — Index]]`).join("\n") +
       "\n",
   });

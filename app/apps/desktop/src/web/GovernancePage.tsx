@@ -248,7 +248,7 @@ export function GovernancePage({
             <nav className="web-features-crumb" aria-label="Breadcrumb">
               <span>Settings</span>
               <span aria-hidden="true">/</span>
-              <span aria-current="page">Governance</span>
+              <span aria-current="page">Verification</span>
             </nav>
             <span className={`web-features-status is-${status.kind}`} role="status">
               {status.text}
@@ -259,7 +259,7 @@ export function GovernancePage({
               </button>
             )}
           </div>
-          <h1>Governance</h1>
+          <h1>Verification</h1>
           <p className="web-features-lede">
             Keep knowledge from rotting. A page's own setting wins, then its type, then its folder. Notes that break these rules show up in
             the Needs review feed until someone re-approves, edits or confirms them.

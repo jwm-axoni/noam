@@ -1,4 +1,4 @@
-// Browser run for Vault settings → Governance (picked option A, one full page).
+// Browser run for Settings → Verification (route `governance`) (picked option A, one full page).
 //
 //   pnpm --filter desktop build:web && node scripts/web-e2e-governance.mjs
 //
@@ -6,7 +6,7 @@
 //    `scripts/web-e2e-review-seed.ts` (it writes a governance policy), marks
 //    HR as a managed space and adds a "Legal stewards" group, through SQL.
 // 2. Starts the real server with WEB_APP_DIR = ./dist-web.
-// 3. Drives headless Chromium as the owner: Settings → Governance shows the
+// 3. Drives headless Chromium as the owner: Settings → Verification shows the
 //    stored policy; the default interval, a new folder rule with a group
 //    reviewer, an exempt rule, the stale criteria, the feed recipients, the
 //    never-approved flag and the AI mode each save one full PUT (checked in
@@ -162,18 +162,18 @@ try {
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org`, { timeout: 15000 });
 
-  // Settings → Governance.
+  // Settings → Verification.
   // Settings lives in the space menu (and behind the name at the foot), never as a sidebar row.
   await page.locator(".web-side-top .web-vault-switch").click();
   await page.getByRole("menuitem", { name: "Settings", exact: true }).click();
   // Settings lands on General, the first Vault settings row.
   await page.waitForURL(`${ORIGIN}/v/sample-org/settings/general`);
-  await page.locator(".web-settings-nav").getByRole("link", { name: "Governance" }).click();
+  await page.locator(".web-settings-nav").getByRole("link", { name: "Verification" }).click();
   await page.waitForURL(`${ORIGIN}/v/sample-org/settings/governance`);
-  await page.getByRole("heading", { name: "Governance", level: 1 }).waitFor({ timeout: 15000 });
+  await page.getByRole("heading", { name: "Verification", level: 1 }).waitFor({ timeout: 15000 });
   check(
-    "the Governance row is the current settings page",
-    (await page.locator(".web-settings-nav [aria-current=page]").innerText()).includes("Governance"),
+    "the Verification row is the current settings page",
+    (await page.locator(".web-settings-nav [aria-current=page]").innerText()).includes("Verification"),
   );
   check("the stored default interval shows", (await page.getByLabel("Whole workspace: re-review every").inputValue()) === "90");
   check("the stored no-edit days show", (await page.getByLabel("Stale after no edit for").inputValue()) === "180");
@@ -288,7 +288,7 @@ try {
     if (msg.type() === "error") problems.push(`console.error(phone): ${msg.text()}`);
   });
   await p2.goto(`${ORIGIN}/v/sample-org/settings/governance`, { waitUntil: "load" });
-  await p2.getByRole("heading", { name: "Governance", level: 1 }).waitFor({ timeout: 15000 });
+  await p2.getByRole("heading", { name: "Verification", level: 1 }).waitFor({ timeout: 15000 });
   await p2.waitForTimeout(200);
   await p2.screenshot({ path: join(SHOTS, "governance-phone-390.png"), fullPage: true });
   check("phone: no horizontal scroll", !(await p2.evaluate(() => document.documentElement.scrollWidth > window.innerWidth)));

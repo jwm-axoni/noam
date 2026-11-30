@@ -19,11 +19,11 @@ a path you set in your (git-ignored) `.env`; only these scripts live in git.
   so the tree exceeds the target size and looks busy
 - an **org-wide "Open" (edit) grant** so every member can open every note
 - generated **per-folder index notes** (`<Folder>/_Index.md`) + a root
-  `_Vault Index.md`, each opening with `noam_kind: index` frontmatter so the
+  `_Workspace Index.md`, each opening with `noam_kind: index` frontmatter so the
   server leaves them out of Recent changes, All notes, types and team counts
   (re-seed an older demo vault to add it), and a full **search + wikilink-graph index**
 - a **Home page** (`org_home`): a welcome banner, "Find your way" tiles that open the
-  vault index and each top-level area's index page, three Featured pages and three News
+  workspace index and each top-level area's index page, three Featured pages and three News
   posts, so the web Home shows the full portal (every change is on its Recent changes page)
 
 ## Prerequisites
@@ -38,9 +38,9 @@ Set these in your **git-ignored `.env`** (real values never get committed):
 
 ```
 DEMO_SOURCE_VAULT=/absolute/path/to/the/vault/to/mirror
-DEMO_ORG_NAME=Your Vault Name
+DEMO_ORG_NAME=Your Workspace Name
 DEMO_ORG_SLUG=your-vault
-DEMO_VAULT_NAME=Your Vault Name
+DEMO_VAULT_NAME=Your Workspace Name
 DEMO_OWNER_EMAIL=you@example.com     # the account you log in as
 DEMO_OWNER_NAME=You
 ```

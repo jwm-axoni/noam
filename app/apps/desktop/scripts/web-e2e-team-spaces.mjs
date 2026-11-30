@@ -172,7 +172,7 @@ try {
   const groups = await menu.locator(".web-menu-group").allInnerTexts();
   check("the menu has Your spaces and Teams under you", groups.map((g) => g.toLowerCase()).join("|").startsWith("your spaces|teams under you"), groups.join(" | "));
   const own = await menu.locator(".web-space-card strong").allInnerTexts();
-  check("own teams are cards, then the company and My notes", JSON.stringify(own) === JSON.stringify(["HR", "IT", "Sales", "Demo Vault", "My notes"]), own.join(" | "));
+  check("own teams are cards, then the company and My notes", JSON.stringify(own) === JSON.stringify(["HR", "IT", "Sales", "Demo Workspace", "My notes"]), own.join(" | "));
   const salesSub = await text(menu.locator(".web-space-card", { hasText: "Sales" }).locator(".web-space-text span"));
   check("the Sales card says All your teams", /^All your teams · \d+ people$/.test(salesSub), salesSub);
   const rows = await menu.locator(".web-space-row-label").allInnerTexts();
@@ -205,7 +205,7 @@ try {
   const kbTeams = await page.locator(".web-team-section.is-knowledgeBase .web-team-row-cell:not(.is-badge)").allInnerTexts();
   check("roll-up rows name their team", kbTeams.some((t) => /Deal desk|GTM Ops|Sales Engineering/.test(t)), kbTeams.join(" | "));
   const trail = await page.locator(".web-crumb-trail li").allInnerTexts();
-  check("the top bar trails Demo Vault › Sales", JSON.stringify(trail) === JSON.stringify(["Demo Vault", "Sales"]), trail.join(" | "));
+  check("the top bar trails Demo Workspace › Sales", JSON.stringify(trail) === JSON.stringify(["Demo Workspace", "Sales"]), trail.join(" | "));
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "team-spaces-A-exec-home.png") });
   await openMenu(page);

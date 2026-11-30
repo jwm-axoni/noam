@@ -2416,6 +2416,13 @@ agent presence UI is picked) ·
   (`web-factory-*`), log tags, and the whole MCP surface (`list_factories`, `submit_factory_request`,
   `get_factory_request` and their descriptions and errors). "Agents" was not used because the sidebar
   already has an Agents section for agent participants.
+- **Terminology — "Verification" on screen, `governance` in code (2026-11-30).** The settings page for
+  review rules (intervals, who verifies, stale rules, the Needs review feed) is *Verification* in the
+  Settings nav, its heading and every message that names it ("Verification isn't on for this
+  workspace"), matching the Verified badge people already see on pages. "Governance" and "curated" are
+  never user-facing words. Everything a machine reads keeps `governance`: the `governance` tab id and
+  `/settings/governance` route, `/api/orgs/:orgId/governance`, tables, the `governance_off` code, CSS
+  classes (`web-gov-*`) and identifiers.
 
 ## Build state (see `docs/STATUS.md`)
 

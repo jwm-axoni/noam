@@ -222,7 +222,7 @@ describe("decideLanding", () => {
       "Usage",
       "Service identities",
       "Egress allowlist",
-      "Governance",
+      "Verification",
       "Features",
       "System",
       "Billing",
