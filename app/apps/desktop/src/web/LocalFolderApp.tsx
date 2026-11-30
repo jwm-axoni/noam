@@ -135,7 +135,8 @@ export function LocalFolderApp({
         for (const e of changes) if (e.kind === "modified") bridgeManager.handleFileChanged(e.path);
         if (refreshTimer.current) clearTimeout(refreshTimer.current);
         refreshTimer.current = setTimeout(() => {
-          void useStore.getState().refreshTree(openRef.current);
+          // The root too: a targeted refresh re-lists only the folders it is given.
+          void useStore.getState().refreshTree(new Set(["", ...openRef.current]));
           setHiddenTick((t) => t + 1);
         }, 300);
       })
