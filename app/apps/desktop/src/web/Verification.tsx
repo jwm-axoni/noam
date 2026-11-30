@@ -3,6 +3,7 @@
 // 700 px the window is a bottom sheet (web.css). Every decision is in the pure
 // verificationModel.ts; this file only wires it to the API and the DOM.
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ApiClient } from "../lib/api";
@@ -126,12 +127,7 @@ export function useNoteVerification(api: ApiClient, docId: string | null) {
 }
 
 /** A filled shield with a tick: the byline's blue "Verified" (picked option A, docs/design/verified-lock/). */
-export const SHIELD_FILLED = (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M12 2.5l7.5 3.2v6c0 4.8-3.2 8.2-7.5 9.8-4.3-1.6-7.5-5-7.5-9.8v-6z" fill="currentColor" />
-    <path d="M8.6 12.1l2.3 2.3 4.6-4.7" fill="none" stroke="var(--bg-surface, #fff)" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
+export { SHIELD_FILLED };
 
 /**
  * The byline under the title: the author (initials on their registry colour,

@@ -4,6 +4,7 @@
 // full, and refuses with 409 when Home changed since it was read, e.g. an
 // agent posted news meanwhile). Decisions live in homeEditModel.ts.
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import type { ApiClient } from "../lib/api";
@@ -356,7 +357,12 @@ export function HomeEditor({
                               <>
                                 {f.team && <span>{f.team}</span>}
                                 {f.team && f.verified !== null && <span aria-hidden="true">·</span>}
-                                {f.verified === true && <span className="web-home-verified">Verified</span>}
+                                {f.verified === true && (
+                                  <span className="web-home-verified">
+                                    {SHIELD_FILLED}
+                                    Verified
+                                  </span>
+                                )}
                                 {f.verified === false && <span className="web-home-unverified">Not verified</span>}
                               </>
                             )}

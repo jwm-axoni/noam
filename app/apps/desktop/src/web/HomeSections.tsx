@@ -1,3 +1,4 @@
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useMemo, useState, type MouseEvent, type ReactNode } from "react";
 import type { ApiClient } from "../lib/api";
 import type { OrgHome, WhatsNewFilter, WhatsNewItem } from "../lib/homeTypes";
@@ -28,12 +29,7 @@ const stroke = (d: ReactNode) => (
 export const MEGAPHONE = stroke(<path d="M4 10v4h3l7 4V6l-7 4zM17 9.5a3.5 3.5 0 0 1 0 5" />);
 
 const FEED_ICON: Record<FeedIcon, ReactNode> = {
-  approved: stroke(
-    <>
-      <path d="M12 3.5 18.5 6v5.5c0 4-2.8 7-6.5 8.5-3.7-1.5-6.5-4.5-6.5-8.5V6z" />
-      <path d="m9.2 12 2 2 3.6-4" />
-    </>,
-  ),
+  approved: SHIELD_FILLED,
   doc: stroke(<path d="M7 3.5h7l4 4V20a.5.5 0 0 1-.5.5h-10A.5.5 0 0 1 7 20zM14 3.5v4h4" />),
 };
 
@@ -123,7 +119,12 @@ export function FeaturedCardView({
             </span>
           )}
           <span className="web-home-card-team">{card.team ?? card.owner?.name ?? ""}</span>
-          {card.verified && <span className="web-home-verified">Verified</span>}
+          {card.verified && (
+            <span className="web-home-verified" title="Verified">
+              {SHIELD_FILLED}
+              <span className="web-home-verified-word">Verified</span>
+            </span>
+          )}
         </span>
       </span>
     </a>
@@ -278,7 +279,12 @@ function RecentChanges({
                   </div>
                   {row.excerpt && <p className="web-home-item-excerpt">{row.excerpt}</p>}
                   <div className="web-home-item-meta">
-                    {row.badge && <span className={`web-home-badge is-${row.badge.tone}`}>{row.badge.label}</span>}
+                    {row.badge && (
+                      <span className={`web-home-badge is-${row.badge.tone}`}>
+                        {row.badge.tone === "approved" && SHIELD_FILLED}
+                        {row.badge.label}
+                      </span>
+                    )}
                     <span>{row.meta}</span>
                   </div>
                 </div>

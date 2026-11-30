@@ -4,6 +4,7 @@
 // Home has no open note, so every ask goes without a docId. Every decision is
 // in the pure `./homeAskModel` (and the shared `./askModel`).
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import { ApiError, type ApiClient } from "../lib/api";
 import { ASK_MAX_QUESTION_CHARS, askErrorMessage, historyFor, type AskStatus, type AskTurn } from "./askModel";
@@ -294,7 +295,10 @@ function Sources({ cards, onOpen }: { cards: readonly SourceCard[]; onOpen: (doc
                 </span>
                 {c.place && <span className="web-home-ask-card-place">{c.place}</span>}
               </span>
-              <span className={`web-home-ask-card-badge is-${c.badge.tone}`}>{c.badge.label}</span>
+              <span className={`web-home-ask-card-badge is-${c.badge.tone}`}>
+                {c.badge.tone === "approved" && SHIELD_FILLED}
+                {c.badge.label}
+              </span>
             </button>
           </li>
         ))}

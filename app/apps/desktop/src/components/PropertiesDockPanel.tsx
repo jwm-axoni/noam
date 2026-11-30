@@ -11,7 +11,6 @@ import type { EditorView } from "@codemirror/view";
 import {
   ArrowDownLeft,
   ArrowUpRight,
-  BadgeCheck,
   Clock3,
   Database,
   FileText,
@@ -20,6 +19,7 @@ import {
   Link2,
   Plus,
   Search,
+  ShieldCheck,
   Tags,
   Trash2,
   X,
@@ -749,7 +749,7 @@ function ApprovalSection({
       getText={getText}
       textRevision={textRevision}
       wrap={(card) => (
-        <Section icon={<BadgeCheck />} title="Approval">{card}</Section>
+        <Section icon={<ShieldCheck />} title="Approval">{card}</Section>
       )}
     />
   );

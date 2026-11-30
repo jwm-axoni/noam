@@ -7,6 +7,7 @@
 // server (`GET /api/notes/:docId/kb`, `POST …/kb/review`, the approvals POST)
 // decides who may see and do what. A reader is only ever sent the published text.
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type MutableRefObject, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Compartment, EditorState } from "@codemirror/state";
@@ -42,6 +43,11 @@ import {
   KB_SHOWING_DRAFT,
 } from "./kbModel";
 import { WebAssetIndex } from "./blobAssets";
+import { coverImageSrc, readCover, textOf } from "./coverModel";
+import { shownIcon } from "./iconModel";
+import { PageCover, type CoverActions } from "./PageCover";
+import { PageIcon } from "./PageIcon";
+import { readPageFace } from "./pageFaceModel";
 import { useWebHost } from "./host";
 import { moveError, movedPath } from "./mySettingsModel";
 import { decideMarkdownLink, noteTitles, resolveWikilink } from "./links";
@@ -251,12 +257,6 @@ const CLOCK = (
     <path d="M12 8v4.5l3 2" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" />
   </svg>
 );
-const CHECK_CIRCLE = (
-  <svg viewBox="0 0 24 24" aria-hidden="true">
-    <circle cx="12" cy="12" r="8.5" fill="none" stroke="currentColor" strokeWidth="1.8" />
-    <path d="m8.5 12.2 2.4 2.4 4.6-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
 
 export function KbPersonDot({ person, size = 26 }: { person: KbPerson | null; size?: number }) {
   const name = personName(person);
@@ -276,7 +276,7 @@ export function KbByline({ kb, side, onChanges }: { kb: NoteKnowledgeBase; side:
       {b.kind === "verified" ? (
         <>
           <span className="web-kb-state is-verified">
-            {CHECK_CIRCLE}
+            {SHIELD_FILLED}
             Verified
           </span>
           {b.date && <span className="web-kb-detail">· {b.date}</span>}
@@ -446,11 +446,30 @@ export function KbPublishedDoc({
       properties.destroy();
     };
   }, [content]);
+  // The cover and icon the PUBLISHED text asks for, drawn like the draft's (never editable here).
+  const head = useMemo(() => textOf(content.slice(0, PUBLISHED_HEAD_CHARS)), [content]);
+  const cover = useMemo(() => readCover(head), [head]);
+  const face = useMemo(() => readPageFace(head), [head]);
+  const coverActions: CoverActions = {
+    set: () => READ_ONLY_COVER,
+    position: () => READ_ONLY_COVER,
+    remove: () => READ_ONLY_COVER,
+    upload: () => Promise.reject(new Error(READ_ONLY_COVER)),
+    importLink: () => Promise.reject(new Error(READ_ONLY_COVER)),
+    recent: async () => [],
+    imageUrl: (p) => (assets ? assets.resolve(path, coverImageSrc(p)) : ""),
+  };
   const pageWidth = usePageWidth();
   return (
     <div className="editor-column web-note web-kb-published" style={webNoteStyle(pageWidth)} data-width={pageWidth} data-readonly="true">
+      <PageCover slot="banner" cover={cover} editable={false} actions={coverActions} />
       <div className="web-note-head">
-        <h1 className="web-note-title">{title}</h1>
+        <div className="web-note-titleline">
+          <span className="web-note-icon">
+            <PageIcon icon={shownIcon(face.icon, face.type)} />
+          </span>
+          <h1 className="web-note-title">{title}</h1>
+        </div>
         {byline}
       </div>
       <div className="editor-host-wrap">
@@ -459,6 +478,10 @@ export function KbPublishedDoc({
     </div>
   );
 }
+
+/** How much of the published text the cover and icon are read from (as LiveNote's scan). */
+const PUBLISHED_HEAD_CHARS = 64 * 1024;
+const READ_ONLY_COVER = "The published version can't be changed here.";
 
 /** A reader sees the page, not its properties: the YAML block is left out of the published view. */
 export function stripFrontmatter(md: string): string {

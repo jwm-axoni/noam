@@ -10,6 +10,7 @@
 // Shift+Left/Right move it a lane, Enter opens it. On a phone the lanes are
 // chips above one lane's cards, and a long press opens "Move to…".
 
+import { SHIELD_FILLED } from "./VerifiedShield";
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type ReactNode } from "react";
 import { colorForUser } from "../lib/presence/color";
 import { initials } from "./membersModel";
@@ -203,7 +204,7 @@ function cell(it: ViewItem, c: TableColumn, now: number): ReactNode {
     if (v.tone === "none") return <span className="web-view-none">—</span>;
     return (
       <span className={`web-view-verified is-${v.tone}`}>
-        {v.tone === "verified" ? ICON.shield : <span className="web-view-dot" aria-hidden="true" />}
+        {v.tone === "verified" ? SHIELD_FILLED : <span className="web-view-dot" aria-hidden="true" />}
         {v.text}
       </span>
     );
