@@ -27,6 +27,7 @@
 //
 // These screens are the Mac app's default since 0.1.71 (`desktopShell.ts`).
 
+import { Toasts } from "../components/Toasts";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { getRecentVaults, pickFolder, type RecentVault } from "../lib/ipc";
 import { readOrgVaults, useStore } from "../store";
@@ -322,6 +323,9 @@ export function DesktopWebApp() {
           onBack={leaveFolder}
           onMessage={setFolderNotice}
         />
+        {/* WebApp (and its toast viewport) is unmounted here, and the bridge reports a failed
+            save through lib/toast, so the folder view mounts the viewport itself. */}
+        <Toasts />
         {folderNotice && (
           <div className="web-localfolder-toast" role="alert" onClick={() => setFolderNotice(null)}>
             {folderNotice}

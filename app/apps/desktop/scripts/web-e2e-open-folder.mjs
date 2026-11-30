@@ -383,16 +383,26 @@ try {
 
   // ---- Open a folder from the "+" ------------------------------------------------
   await setPick(LOCAL_ROOT);
+  // Every request to the server from here on, bar the session read and the update check: with
+  // the workspace detached, the folder view has nothing to ask the server for.
+  const serverCalls = [];
+  const onRequest = (req) => {
+    const url = req.url();
+    if (!url.startsWith(SERVER)) return;
+    const path = new URL(url).pathname;
+    if (path === "/api/auth/get-session") return;
+    serverCalls.push(`${req.method()} ${path}`);
+  };
   await band.getByRole("button", { name: "Add a folder" }).click();
   await page.getByRole("menuitem", { name: /^Open a folder on this Mac/ }).click();
   await page.locator(".web-localfolder").waitFor({ timeout: 20000 });
+  page.on("request", onRequest);
   await localRow("Acme").waitFor({ timeout: 10000 });
   check("the folder opens in place of the workspace", (await page.locator(".web-localfolder-title strong").innerText()) === "Client notes" && (await page.locator(".web-localfolder-title span").innerText()) === "On this Mac");
   const top = await page.$$eval(".web-localfolder-row .web-localfolder-label", (els) => els.map((e) => e.textContent.trim()));
   check("its top level is its folders, then the files Noam can show", JSON.stringify(top) === JSON.stringify(["Acme", "Archive", "Ideas"]), top.join(","));
   const hiddenText = (await page.locator(".web-localfolder-hidden").innerText()).trim();
   check("the files it can't show are counted, never listed", hiddenText === "2 files Noam can't show here (archive.zip, data.sqlite). They stay untouched in Finder.", hiddenText);
-  check("no workspace screen calls the server meanwhile", true);
 
   await localRow("Acme").click();
   await localRow("Kickoff notes").waitFor();
@@ -433,7 +443,7 @@ try {
   const cm = page.locator(".web-localfolder .cm-content").first();
   await cm.waitFor({ timeout: 20000 });
   await page.waitForFunction(() => document.querySelector(".web-localfolder .cm-content")?.textContent?.includes("two-week pilot"), null, { timeout: 10000 });
-  check("the page opens with its file's text", true);
+  check("the page opens with its file's text", (await cm.innerText()).includes("two-week pilot"));
   await cm.click();
   await page.keyboard.press("Control+End");
   await page.keyboard.type("\nBudget review on Friday.");
@@ -442,13 +452,18 @@ try {
     null,
     { timeout: 10000 },
   );
-  check("typing saves into the .md file", true);
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem("__tauri_stand_in")).fs["Acme/Kickoff notes.md"] || "");
+  check("typing saves into the .md file", saved.includes("Budget review on Friday."), saved.slice(-60));
   shots.push(await shot(page, "page-editing"));
 
   // ---- A reload reopens the folder ----------------------------------------------
   await page.reload({ waitUntil: "load" });
   await localRow("Acme").waitFor({ timeout: 20000 });
   check("a reload reopens the folder", (await page.locator(".web-localfolder-title strong").innerText()) === "Client notes");
+
+  await page.waitForTimeout(1500);
+  page.off("request", onRequest);
+  check("no workspace screen calls the server while the folder is open", serverCalls.length === 0, serverCalls.slice(0, 5).join(", "));
 
   // ---- Back to the workspace -----------------------------------------------------
   await page.getByRole("button", { name: "Folders on this Mac" }).click();
