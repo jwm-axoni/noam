@@ -4,7 +4,7 @@ A new name breaks every [[link]] to a page, so by default renaming a verified pa
 review, exactly like a text edit. A space's admins can turn that off for their space.
 
 The owner picked **Option A, a "Verified pages" tab in Space settings**. Workspace owners and admins,
-and for a team's space the team's leads, can change it. One choice, saved the moment you pick it:
+and for a team's space its space admins, can change it. One choice, saved the moment you pick it:
 "Send it back to review" (the default) or "Keep it verified". The rename window, the reviewer's Inbox
 row and the page's "Renamed from" line were the same in all three options.
 

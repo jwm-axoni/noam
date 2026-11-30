@@ -19,7 +19,7 @@ import { getSession } from "../session.js";
  *   GET /api/vaults/:vaultId/rename-review?teamGroupId=   any member
  *       → { space: { kind, groupId, name, vaultId }, renamesNeedReview, updatedAt, updatedBy, canManage }
  *   PUT /api/vaults/:vaultId/rename-review?teamGroupId=   { renamesNeedReview: boolean }
- *       workspace owners and admins; for a team's space also its leads
+ *       workspace owners and admins; for a team's space also its space admins
  *       (403 `not_space_admin`); answers the GET's view.
  *
  * No `teamGroupId` is the company space. An unknown team is 404 `unknown_team`.
@@ -74,7 +74,7 @@ export function createRenameReviewRoutes(): Hono<Env> {
         {
           error:
             resolved.kind === "team"
-              ? "Only workspace owners and admins, or the team's leads, can change this"
+              ? "Only workspace owners and admins, or this space's admins, can change this"
               : "Only workspace owners and admins can change this",
           code: "not_space_admin",
         },

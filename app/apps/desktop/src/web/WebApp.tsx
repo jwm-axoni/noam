@@ -2362,6 +2362,8 @@ function WebWorkspace({
                     : (kbList?.items.find((k) => k.vaultId === vault.id && k.groupId === groupId && k.canManage)?.folderId ?? null);
                   return (
                     <SpaceVerifiedPage
+                      // One instance per space, so a save still out for the last space never lands on this one.
+                      key={`${vault.id}:${groupId ?? ""}`}
                       api={api}
                       vaultId={vault.id}
                       groupId={groupId}

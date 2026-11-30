@@ -183,6 +183,7 @@ export async function revokeMembership(
       await client.query("DELETE FROM group_members WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
     }
     await client.query("DELETE FROM group_stewards WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
+    await client.query("DELETE FROM space_admins WHERE org_id = $1 AND user_id = $2", [orgId, userId]);
     await client.query("COMMIT");
   } catch (err) {
     await client.query("ROLLBACK");

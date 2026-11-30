@@ -15,7 +15,7 @@ import { readVerifiedLock } from "./verified-lock.js";
  * it back to review exactly like a text edit: `note_lifecycle` in_review,
  * origin `edited_after_verified`, plus `renamed_from`, the name it had. A
  * space's admins (workspace owners and admins; for a team's space also the
- * team's leads) can turn that off for their space (Space settings › Verified
+ * team's space admins, `spaces/admins.ts`) can turn that off for their space (Space settings › Verified
  * pages, MCP `set_rename_review`): the rename then goes through and the page
  * stays verified.
  *
@@ -134,7 +134,7 @@ export async function renamesNeedReviewFor(
 
 /**
  * Who may change a space's choice: workspace owners and admins; for a team's
- * space also the team's leads (the people who manage its knowledge base).
+ * space also its space admins (the people who manage its knowledge base).
  */
 export async function canManageSpace(
   userId: string,
@@ -219,7 +219,12 @@ async function sendBack(docId: string, actor: { userId: string | null }, fromPat
     await markRenamed(db, docId, fromPath, actor.userId);
     return true;
   });
-  if (wrote && orgId) await resweepNotes(orgId, [docId]);
+  // The page is in review once that commits; a failed resweep only delays the feed to the next sweep.
+  if (wrote && orgId) {
+    await resweepNotes(orgId, [docId]).catch((err) =>
+      console.error("[rename-review] resweep failed", { docId, err: err instanceof Error ? err.message : String(err) }),
+    );
+  }
   return wrote === true;
 }
 

@@ -101,6 +101,6 @@ export interface RenameReviewView {
   updatedBy: string | null;
   /** A team's space with no choice of its own follows the company space's. */
   inherited?: boolean;
-  /** Workspace owners and admins; for a team's space also its leads. */
+  /** Workspace owners and admins; for a team's space also its space admins. */
   canManage: boolean;
 }

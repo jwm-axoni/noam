@@ -1,7 +1,7 @@
 // Space settings › Verified pages (picked option A, mockups + parity list in
 // `docs/design/rename-review/`): one row, "When someone renames a verified
 // page", saved the moment a choice is picked (`PUT /api/vaults/:vaultId/rename-review`).
-// Workspace owners and admins, and for a team's space its leads, may change it;
+// Workspace owners and admins, and for a team's space its space admins, may change it;
 // everyone else sees it read-only. Every decision is in `renameReviewModel.ts`.
 
 import { useEffect, useId, useState } from "react";
@@ -111,7 +111,7 @@ export function SpaceVerifiedPage({
           ? state.text
           : !view.canManage
             ? view.space.kind === "team"
-              ? "Only workspace owners and admins, or the team's leads, can change this."
+              ? "Only workspace owners and admins, or this space's admins, can change this."
               : "Only workspace owners and admins can change this."
             : (changed ?? "");
   return (

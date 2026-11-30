@@ -17,7 +17,7 @@ import {
  *
  * Who: a person's own token or OAuth acts as them, an agent token as its
  * minter. Reading is any of them; changing it needs what the web needs
- * (workspace owner or admin; for a team's space also the team's leads) and a
+ * (workspace owner or admin; for a team's space also its space admins) and a
  * token that can edit across the whole vault (a team space is a filter over
  * the vault, not a folder the token could be scoped to). A service identity
  * and the web Ask have no person behind them and are refused.
@@ -58,7 +58,7 @@ export async function setRenameReviewTool(
   if (!(await canManageSpace(userId, orgId, resolved.space.groupId))) {
     throw new McpToolError(
       resolved.kind === "team"
-        ? "Only workspace owners and admins, or the team's leads, can change this"
+        ? "Only workspace owners and admins, or this space's admins, can change this"
         : "Only workspace owners and admins can change this",
       { code: "forbidden", data: { code: "not_space_admin" } },
     );
