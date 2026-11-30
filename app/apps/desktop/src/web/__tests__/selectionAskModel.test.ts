@@ -107,6 +107,13 @@ describe("the chips and their prompts", () => {
     expect(selectionExcerpt("a\n  b")).toBe("a b");
     expect(quoteLabel(long).length).toBeLessThanOrEqual(280);
   });
+
+  it("the quote reads as plain text, not Markdown", () => {
+    expect(quoteLabel("## Equipment\n\n**IT** ships a [laptop](https://x.example/a) to [[Remote work]]")).toBe(
+      "Equipment IT ships a laptop to Remote work",
+    );
+    expect(quoteLabel("- [ ] call `**x**`")).toBe("call **x**");
+  });
 });
 
 describe("mapping the plan to decoration ranges", () => {
