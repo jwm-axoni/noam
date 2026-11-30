@@ -3078,7 +3078,10 @@ a.web-home-tile:focus-visible,
   color: var(--text-tertiary);
   font-size: 12px;
 }
-:root[data-theme="dark"] .web-home-ask-card-n,
+:root[data-theme="dark"] .web-home-ask-card-n {
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-primary);
+}
 @media (max-width: 860px) {
   .web-home-ask-answer {
     grid-template-columns: minmax(0, 1fr);
