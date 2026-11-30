@@ -4,10 +4,11 @@
 // the caret: "Intro|" + "- a\n- b" used to become "Intro- a\n- b", so the
 // first item turned into paragraph text and the list lost an item.
 
-import { Compartment } from "@codemirror/state";
+import { Compartment, EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { afterEach, describe, expect, it } from "vitest";
 import { createEditorState } from "./index";
+import { planBlockPaste } from "./paste";
 
 const options = { getTitles: () => [], onNavigate: () => {} };
 const views: EditorView[] = [];
@@ -114,6 +115,44 @@ describe("a pasted list gets its own lines", () => {
     paste(view, { "text/plain": LIST });
     undo(view);
     expect(view.state.doc.toString()).toBe("Intro");
+  });
+});
+
+describe("review round 1", () => {
+  it("a list pasted at the start of a list item stays one tight list", () => {
+    const view = mount("- one\n|- three");
+    paste(view, { "text/plain": LIST });
+    expect(shown(view)).toBe("- one\n- a\n- b|\n- three");
+  });
+
+  it("a list pasted over a whole list line stays one tight list", () => {
+    const view = mount("- one\n[- two\n]- three");
+    paste(view, { "text/plain": "- a\n- b\n" });
+    expect(view.state.doc.toString()).toBe("- one\n- a\n- b\n- three");
+  });
+
+  it("a heading pasted on an empty bullet replaces the empty marker", () => {
+    const view = mount("- one\n- |");
+    paste(view, { "text/plain": "# H\nbody" });
+    expect(shown(view)).toBe("- one\n# H\nbody|");
+  });
+
+  it("inside the frontmatter nothing is moved", () => {
+    const view = mount("---\ntitle: x|\n---\nBody");
+    paste(view, { "text/plain": LIST });
+    expect(view.state.doc.toString()).toBe("---\ntitle: x- a\n- b\n---\nBody");
+  });
+
+  it("CRLF from the clipboard is normalised", () => {
+    const view = mount("Intro|");
+    paste(view, { "text/plain": "- a\r\n- b" });
+    expect(shown(view)).toBe("Intro\n\n- a\n- b|");
+  });
+
+  it("multi-cursor pastes are left to the editor", () => {
+    const view = mount("a|");
+    view.dispatch({ selection: EditorSelection.create([EditorSelection.cursor(0), EditorSelection.cursor(1)]) });
+    expect(planBlockPaste(view.state, "- x\n- y")).toBeNull();
   });
 });
 

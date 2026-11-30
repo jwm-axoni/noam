@@ -380,6 +380,17 @@ const EMPTY_ITEM_RE = /^(\s*)(?:[-*+]|\d{1,3}[.)])[ \t]+(?:\[[ xX]\][ \t]+)?$/;
 /** A line that is a list item. */
 const LIST_ITEM_RE = /^\s*(?:[-*+]|\d{1,3}[.)])\s/;
 
+/** Is line `n` (1-based) inside the note's leading `---` frontmatter block? */
+function inFrontmatter(state: EditorState, n: number): boolean {
+  const doc = state.doc;
+  if (doc.lines < 2 || doc.line(1).text.trimEnd() !== "---") return false;
+  for (let i = 2; i <= doc.lines; i++) {
+    const t = doc.line(i).text.trimEnd();
+    if (t === "---" || t === "...") return n <= i;
+  }
+  return false; // never closed: not frontmatter
+}
+
 /**
  * Where a pasted block (a list, heading, quote, table, fence, rule) goes when
  * the caret is not on an empty line. Inserted as-is, its first line would glue
@@ -414,6 +425,10 @@ export function planBlockPaste(
   const after = state.sliceDoc(to, endLine.to);
   const pastedItem = LIST_ITEM_RE.test(first);
 
+  // Frontmatter is YAML, not Markdown: a blank line there would break it.
+  if (inFrontmatter(state, startLine.number)) return null;
+  const lastLine = body.slice(body.lastIndexOf("\n") + 1);
+
   let start = from;
   let lead = "";
   let insert = body;
@@ -423,12 +438,17 @@ export function planBlockPaste(
     const indent = empty[1];
     start = startLine.from + indent.length;
     if (indent) insert = body.split("\n").map((l, i) => (i && l ? indent + l : l)).join("\n");
+  } else if (empty) {
+    // "- |" + a heading, table…: the empty marker goes, the block takes the line.
+    start = startLine.from;
   } else if (before.trim()) {
     lead = LIST_ITEM_RE.test(before) && pastedItem ? "\n" : "\n\n";
   } else if (!after.trim()) {
     return null;
   }
-  const tail = after.trim() ? "\n\n" : "";
+  // Text after the caret moves below; a list item there stays in the same
+  // list as a pasted list (no blank line, which would make the list loose).
+  const tail = !after.trim() ? "" : LIST_ITEM_RE.test(after) && LIST_ITEM_RE.test(lastLine) ? "\n" : "\n\n";
   const full = lead + insert + tail;
   return { from: start, to, insert: full, cursor: start + lead.length + insert.length };
 }
