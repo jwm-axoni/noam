@@ -247,6 +247,38 @@ describe("chunkMarkdown", () => {
     expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
   });
 
+  it("ends a list item's table by the item's content indent, not an extra-indented delimiter row (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) => (i % 2 ? `  2. Next | value ${i}` : `  row ${i} | value ${i}`)).join("\n");
+    const md = `- Table:\n\n  col1 | col2\n   --- | ---\n${rows}\n- Last ${sentence(2)}\n`;
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("value 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  2. Next | value 95");
+    expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
+  });
+
+  it("keeps a `***___` one-cell row in a list item's table: mixed characters are no thematic break (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) =>
+      i === 10 ? "  ***___" : i > 10 && i % 2 ? `  2. cell | value ${i}` : `  row ${i} | value ${i}`,
+    ).join("\n");
+    const md = `- Table:\n\n  col1 | col2\n  --- | ---\n${rows}\n- Last ${sentence(2)}\n`;
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("value 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  ***___");
+    expect(holding[0].text).toContain("  2. cell | value 95");
+  });
+
+  it("tracks a list item's table in a note with CRLF line endings (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) => (i % 2 ? `  2. second cell | second ${i}` : `  row ${i} | value ${i}`));
+    const md = ["- Table:", "", "  col1 | col2", "  --- | ---", ...rows, `- Last ${sentence(2)}`, ""].join("\r\n");
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("second 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  2. second cell | second 95");
+    expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
+  });
+
   it("keeps a literal ^word inside code and math, and strips only real anchors", () => {
     const md = "```js\nresult = a ^mask\n```\n\n^code1\n\n$$\nx ^power\n$$\n\n- item ^t-1\n  ```\n  y = b ^bits\n  ```\n\nProse. ^p1\n";
     const { chunks } = chunkMarkdown(md);
