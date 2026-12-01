@@ -994,9 +994,10 @@ describe("VaultChannel overlapping ACL refreshes apply newest-first", () => {
 
     set = new Set(["A"]);
     await channel.publishAclChanged("v1"); // B revoked while that read is out
+    await waitFor(() => calls() === 3);
+    await new Promise((r) => setTimeout(r, 10)); // refresh 2 applies {A}
 
     olderRead.resolve(); // refresh 1 finally returns {A, B}
-    await waitFor(() => calls() === 3); // ...and the revocation is read after it
     await new Promise((r) => setTimeout(r, 20));
 
     expect(ws.updates().map((u) => u.docId)).toEqual(["A"]);
@@ -1005,6 +1006,37 @@ describe("VaultChannel overlapping ACL refreshes apply newest-first", () => {
     await channel.publishDocUpdate("v1", "A", new Uint8Array([1]));
     await waitFor(() => ws.updates().length > before);
     expect(ws.updates().slice(before).map((u) => u.docId)).toEqual(["A"]);
+  });
+
+  it("drops a revoked doc at once while an older read that still permits it is out", async () => {
+    const olderRead = deferred();
+    let set = new Set(["A", "B"]);
+    const { channel, calls } = scriptedChannel([
+      { set: () => set }, // handshake
+      { set: () => set, gate: olderRead.promise }, // refresh 1: still permits B, slow
+      { set: () => set }, // refresh 2: B revoked
+    ]);
+    const ws = await connectAndWait(channel);
+
+    await channel.publishAclChanged("v1");
+    await waitFor(() => calls() === 2); // refresh 1 holds its {A, B} snapshot
+
+    set = new Set(["A"]);
+    await channel.publishAclChanged("v1");
+    // The revocation lands without waiting for refresh 1.
+    await waitFor(() => ws.controls().some((c) => c.t === "drop" && c.docId === "B"));
+    const before = ws.updates().length;
+    await channel.publishDocUpdate("v1", "B", new Uint8Array([2]));
+    await new Promise((r) => setTimeout(r, 10));
+    expect(ws.updates().length).toBe(before);
+
+    olderRead.resolve(); // refresh 1 finally returns {A, B}
+    await new Promise((r) => setTimeout(r, 20));
+    await channel.publishDocUpdate("v1", "B", new Uint8Array([3]));
+    await channel.publishDocUpdate("v1", "A", new Uint8Array([1]));
+    await waitFor(() => ws.updates().length > before);
+    expect(ws.updates().slice(before).map((u) => u.docId)).toEqual(["A"]);
+    expect(ws.controls().filter((c) => c.t === "drop")).toEqual([{ t: "drop", docId: "B" }]);
   });
 
   it("keeps the re-mint an older, superseded refresh owed the client", async () => {
@@ -1029,10 +1061,11 @@ describe("VaultChannel overlapping ACL refreshes apply newest-first", () => {
     await channel.publishAclChanged("v1");
     await waitFor(() => calls() === 2);
     await channel.publishRegistryChanged("v1", "me"); // during the older read
+    await waitFor(() => calls() === 3);
+    // The newer read applies without waiting for the older one, and owes its re-mint.
+    await waitFor(() => ws.controls().some((c) => c.t === "reauth"));
 
     olderRead.resolve();
-    await waitFor(() => calls() === 3);
-    await waitFor(() => ws.controls().some((c) => c.t === "reauth"));
     await new Promise((r) => setTimeout(r, 20));
     expect(ws.controls().filter((c) => c.t === "reauth")).toHaveLength(1);
     // The self-only structural change is not announced back to its author.
@@ -1098,7 +1131,7 @@ describe("VaultChannel fails closed when it cannot settle access (#226 review)",
     expect(ws.controls().some((c) => c.t === "ready")).toBe(false);
   });
 
-  it("applies an older revocation and then closes when the newer refresh's read fails", async () => {
+  it("closes when the newest refresh's read fails, so an older revocation is never stranded", async () => {
     const olderRead = deferred();
     let set = new Set(["A", "B"]);
     let failNext = false;
@@ -1120,12 +1153,13 @@ describe("VaultChannel fails closed when it cannot settle access (#226 review)",
     failNext = true;
     await channel.publishAclChanged("v1"); // refresh 2 will fail its read
 
-    olderRead.resolve();
+    // The newest read failed: nothing can vouch for B any more, so the socket
+    // closes without waiting for the older read.
     await waitFor(() => ws.closeCode !== undefined);
     expect(ws.closeCode).toBe(WS_CLOSE_RETRY);
-    // The interrupted read still applied what it removed.
-    expect(ws.controls().filter((c) => c.t === "drop")).toEqual([{ t: "drop", docId: "B" }]);
 
+    olderRead.resolve();
+    await new Promise((r) => setTimeout(r, 20));
     const before = ws.sent.length;
     await channel.publishDocUpdate("v1", "B", new Uint8Array([2]));
     await new Promise((r) => setTimeout(r, 20));
@@ -1157,4 +1191,65 @@ describe("VaultChannel fails closed when it cannot settle access (#226 review)",
     await waitFor(() => ws.controls().some((c) => c.t === "ready"));
     expect(readyFrame(ws)).toEqual({ t: "ready", emptyTruncated: true });
   });
+});
+
+describe("VaultChannel survives an unsubscribe that rejects", () => {
+  for (const when of ["normal close", "close during the handshake", "close during the subscribe"] as const) {
+    it(`catches a rejected unsubscribe on ${when}`, async () => {
+      // Redis's unsubscribe is async; a rejection left unhandled exits the server.
+      class RejectingPubSub extends InMemoryPubSub {
+        calls = 0;
+        gate: Promise<void> | null = null;
+        subscribing = false;
+        override async subscribe(topic: string, handler: (p: Uint8Array) => void): Promise<() => void> {
+          this.subscribing = true;
+          if (this.gate) await this.gate;
+          await super.subscribe(topic, handler);
+          return (async () => {
+            this.calls++;
+            throw new Error("redis unsubscribe failed");
+          }) as unknown as () => void;
+        }
+      }
+      const pubsub = new RejectingPubSub();
+      pubsubs.push(pubsub);
+      const subscribeGate = deferred();
+      if (when === "close during the subscribe") pubsub.gate = subscribeGate.promise;
+      const unhandled: unknown[] = [];
+      const onUnhandled = (err: unknown) => unhandled.push(err);
+      process.on("unhandledRejection", onUnhandled);
+      try {
+        const aclGate = deferred();
+        let reading = false;
+        const channel = new VaultChannel({
+          pubsub,
+          verifyToken: async () => ({ userId: "u1", vaultId: "v1" }),
+          listReadableDocs: async () => {
+            reading = true;
+            if (when === "close during the handshake") await aclGate.promise;
+            return new Set(["A"]);
+          },
+          loadDiff: async (docId: string) => diffFor(docId),
+          listEmpty: noEmpty,
+          resolvePresenceIdentity: registryRow,
+          backfillConcurrency: 4,
+        });
+        const ws = new FakeWs();
+        channel.handleConnection(ws as never);
+        ws.hello("good");
+        if (when === "normal close") await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+        else if (when === "close during the handshake") await waitFor(() => reading);
+        else await waitFor(() => pubsub.subscribing);
+
+        ws.close();
+        aclGate.resolve();
+        subscribeGate.resolve();
+        await new Promise((r) => setTimeout(r, 30));
+        expect(pubsub.calls).toBe(1);
+        expect(unhandled).toEqual([]);
+      } finally {
+        process.off("unhandledRejection", onUnhandled);
+      }
+    });
+  }
 });

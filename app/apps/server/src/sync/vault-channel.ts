@@ -402,11 +402,11 @@ class VaultConnection {
     acl: false,
     registry: false,
   };
-  /** `refreshAcl` runs one read at a time: `aclRefreshing` while its loop runs,
-   *  `aclRefreshQueued` when an event asked for another read since the current
-   *  one started (so that read may predate the event). */
-  private aclRefreshing = false;
-  private aclRefreshQueued = false;
+  /** Generation of the newest `refreshAcl` read STARTED, and of the newest one
+   *  APPLIED (in full or in part). A read older than one already applied is
+   *  ignored; a read with a newer one still out applies only its removals. */
+  private aclIssued = 0;
+  private aclApplied = 0;
   /** The strongest `reauth` asked for by refreshes not yet applied in full. */
   private pendingReauth: ReauthMode = "never";
   /** A partial apply dropped docs; the next full one owes an `if-changed` re-mint. */
@@ -564,7 +564,7 @@ class VaultConnection {
     // readable set) plus an ACL query per future vault event.
     const off = await this.pubsub.subscribe(vaultTopic(this.vaultId), (p) => this.onPubsub(p));
     if (this.closed || this.ws.readyState !== this.ws.OPEN) {
-      off();
+      releaseSubscription(off);
       return;
     }
     this.unsubscribe = off;
@@ -1068,41 +1068,36 @@ class VaultConnection {
   }
 
   /**
-   * Re-read the readable set after an access or structure event. Reads run one
-   * at a time, and an event during a read queues one more, so a read never
-   * applies after a newer one. A read an event interrupted may predate that
-   * event, so it applies only what it REMOVES (dropping access is always safe);
-   * grants, and the re-mint, wait for a read nothing interrupted. A read that
-   * fails closes the socket: this connection can no longer vouch for what it
-   * forwards, and the client's reconnect re-reads from scratch.
+   * Re-read the readable set after an access or structure event. Reads run
+   * concurrently, numbered in the order they start, so a revocation read never
+   * waits behind an older slow one. The newest read started applies in full;
+   * one that still has a newer read out may predate the event behind it, so it
+   * applies only what it REMOVES (dropping access is always safe), and grants
+   * and the re-mint wait for the newest. A read older than one already applied
+   * is ignored, so it can never restore a doc a newer read removed. If the
+   * newest read fails, this connection can no longer vouch for what it
+   * forwards: it closes, and the client's reconnect re-reads from scratch.
    */
   private async refreshAcl(opts: { reauth?: ReauthMode } = {}): Promise<void> {
     if (!this.userId || !this.vaultId) return;
     const requested = opts.reauth ?? "always";
     if (REAUTH_RANK[requested] > REAUTH_RANK[this.pendingReauth]) this.pendingReauth = requested;
-    this.aclRefreshQueued = true;
-    if (this.aclRefreshing) return; // the running loop reads again
-    this.aclRefreshing = true;
+    const generation = ++this.aclIssued;
+    let next: Set<string>;
     try {
-      while (this.aclRefreshQueued && !this.closed) {
-        this.aclRefreshQueued = false;
-        let next: Set<string>;
-        try {
-          next = await this.deps.listReadableDocs(this.userId, this.vaultId);
-        } catch (err) {
-          console.error("Vault channel ACL refresh failed:", err);
-          this.fail("acl refresh failed", WS_CLOSE_RETRY);
-          return;
-        }
-        if (this.closed) return;
-        if (this.aclRefreshQueued) {
-          this.applyReadable(new Set([...this.readable].filter((d) => next.has(d))), false);
-        } else {
-          this.applyReadable(next, true);
-        }
-      }
-    } finally {
-      this.aclRefreshing = false;
+      next = await this.deps.listReadableDocs(this.userId, this.vaultId);
+    } catch (err) {
+      if (this.closed || generation !== this.aclIssued) return; // a newer read answers for it
+      console.error("Vault channel ACL refresh failed:", err);
+      this.fail("acl refresh failed", WS_CLOSE_RETRY);
+      return;
+    }
+    if (this.closed || generation <= this.aclApplied) return;
+    this.aclApplied = generation;
+    if (generation === this.aclIssued) {
+      this.applyReadable(next, true);
+    } else {
+      this.applyReadable(new Set([...this.readable].filter((d) => next.has(d))), false);
     }
   }
 
@@ -1403,9 +1398,21 @@ class VaultConnection {
       this.announced = false;
     }
     if (this.unsubscribe) {
-      this.unsubscribe();
+      releaseSubscription(this.unsubscribe);
       this.unsubscribe = null;
     }
+  }
+}
+
+/** Release a PubSub subscription. Redis's unsubscribe is async and can reject;
+ *  an unhandled rejection exits the process (`index.ts`), so it is caught here. */
+function releaseSubscription(off: () => unknown): void {
+  try {
+    void Promise.resolve(off()).catch((err) =>
+      console.warn("[vault-channel] pubsub unsubscribe failed:", err),
+    );
+  } catch (err) {
+    console.warn("[vault-channel] pubsub unsubscribe failed:", err);
   }
 }
 
