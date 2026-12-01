@@ -62,6 +62,20 @@ export class InMemoryPubSub implements PubSub {
 
 // ---------------------------------------------------------------------------
 
+/** Per-topic bookkeeping for {@link RedisPubSub}. */
+interface TopicState {
+  readonly handlers: Set<PubSubHandler>;
+  /** Redis acknowledged SUBSCRIBE and no UNSUBSCRIBE has completed since. */
+  subscribed: boolean;
+  /** The transition that new subscribers share, so every concurrent caller
+   *  waits for the same SUBSCRIBE acknowledgement (and all reject if it fails). */
+  joining: Promise<void> | null;
+  /** Tail of this topic's SUBSCRIBE/UNSUBSCRIBE transitions; never rejects. */
+  tail: Promise<void>;
+  /** Transitions queued or running. The state is dropped only at 0. */
+  queued: number;
+}
+
 /**
  * Redis-backed fanout. Uses two connections — Redis requires a dedicated
  * connection in subscriber mode (it can't run normal commands), so publishing
@@ -69,20 +83,34 @@ export class InMemoryPubSub implements PubSub {
  * `messageBuffer` event (never the string `message` event, which would corrupt
  * bytes). Channel routing is done client-side against a local handler registry,
  * so many vault topics multiplex over the one subscriber connection.
+ *
+ * `subscribe()` resolves only once Redis has acknowledged the topic's SUBSCRIBE,
+ * for EVERY caller: the vault channel reads its ACL set right after, and an
+ * event published before Redis subscribed would be lost. A topic's Redis
+ * transitions run one at a time, each bringing Redis in line with whether the
+ * topic has local handlers when it runs, so a subscribe racing an UNSUBSCRIBE
+ * never leaves Redis unsubscribed under a live handler.
  */
 export class RedisPubSub implements PubSub {
-  private readonly handlers = new Map<string, Set<PubSubHandler>>();
+  private readonly topics = new Map<string, TopicState>();
+  private closed = false;
+  private readonly closedSignal: Promise<never>;
+  private signalClosed!: (err: Error) => void;
 
   constructor(
     private readonly pub: Redis,
     private readonly sub: Redis,
   ) {
+    this.closedSignal = new Promise<never>((_, reject) => {
+      this.signalClosed = reject;
+    });
+    this.closedSignal.catch(() => {});
     // Route every inbound binary message to the topic's local handlers.
     this.sub.on("messageBuffer", (channel: Buffer, message: Buffer) => {
-      const set = this.handlers.get(channel.toString());
-      if (!set) return;
+      const st = this.topics.get(channel.toString());
+      if (!st) return;
       const payload = new Uint8Array(message);
-      for (const h of [...set]) h(payload);
+      for (const h of [...st.handlers]) h(payload);
     });
   }
 
@@ -91,29 +119,87 @@ export class RedisPubSub implements PubSub {
   }
 
   async subscribe(topic: string, handler: PubSubHandler): Promise<() => void> {
-    let set = this.handlers.get(topic);
-    if (!set) {
-      set = new Set();
-      this.handlers.set(topic, set);
-      await this.sub.subscribe(topic); // first local handler ⇒ join the channel
+    if (this.closed) throw closedError();
+    let st = this.topics.get(topic);
+    if (!st) {
+      st = {
+        handlers: new Set(),
+        subscribed: false,
+        joining: null,
+        tail: Promise.resolve(),
+        queued: 0,
+      };
+      this.topics.set(topic, st);
     }
-    set.add(handler);
-    return async () => {
-      const s = this.handlers.get(topic);
-      if (!s) return;
-      s.delete(handler);
-      if (s.size === 0) {
-        this.handlers.delete(topic);
-        await this.sub.unsubscribe(topic); // last handler gone ⇒ leave the channel
-      }
-    };
+    // Added before the ack so nothing published between the ack and this
+    // promise resolving is dropped.
+    st.handlers.add(handler);
+    let joining = st.joining;
+    if (!joining) {
+      const state = st;
+      joining = this.reconcile(topic, state).finally(() => {
+        if (state.joining === joining) state.joining = null;
+      });
+      state.joining = joining;
+    }
+    try {
+      await joining;
+    } catch (err) {
+      this.release(topic, st, handler).catch((e) =>
+        console.warn("[pubsub] cleanup after failed subscribe failed:", e),
+      );
+      throw err;
+    }
+    const state = st;
+    return () => this.release(topic, state, handler);
   }
 
   async close(): Promise<void> {
-    this.handlers.clear();
+    this.closed = true;
+    this.topics.clear();
+    this.signalClosed(closedError());
     this.pub.disconnect();
     this.sub.disconnect();
   }
+
+  /** Drop one handler; the last one out queues the UNSUBSCRIBE. */
+  private async release(topic: string, st: TopicState, handler: PubSubHandler): Promise<void> {
+    if (!st.handlers.delete(handler) || st.handlers.size > 0 || this.closed) return;
+    await this.reconcile(topic, st);
+  }
+
+  /**
+   * Queue one transition for `topic`, after every earlier one: SUBSCRIBE if it
+   * has handlers and Redis is not subscribed, UNSUBSCRIBE if it has none and
+   * Redis is, else nothing. Deciding when it RUNS (not when it was queued) is
+   * what keeps a subscribe that lands during an UNSUBSCRIBE from being undone.
+   */
+  private reconcile(topic: string, st: TopicState): Promise<void> {
+    st.queued++;
+    const run = st.tail
+      .then(async () => {
+        if (st.handlers.size > 0 && !st.subscribed) {
+          if (this.closed) throw closedError();
+          await Promise.race([this.sub.subscribe(topic), this.closedSignal]);
+          st.subscribed = true;
+        } else if (st.handlers.size === 0 && st.subscribed && !this.closed) {
+          // A close mid-UNSUBSCRIBE ends the connection anyway: settle quietly.
+          await Promise.race([this.sub.unsubscribe(topic), this.closedSignal.catch(() => {})]);
+          st.subscribed = false;
+        }
+      })
+      .finally(() => {
+        st.queued--;
+        const idle = st.queued === 0 && st.handlers.size === 0 && !st.subscribed;
+        if (idle && this.topics.get(topic) === st) this.topics.delete(topic);
+      });
+    st.tail = run.catch(() => {});
+    return run;
+  }
+}
+
+function closedError(): Error {
+  return new Error("PubSub closed");
 }
 
 /**
