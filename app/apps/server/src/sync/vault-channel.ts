@@ -485,7 +485,12 @@ class VaultConnection {
         this.onBinary(toBytes(data));
         return;
       }
-      void this.onText(data.toString());
+      // An escaped rejection exits the process (`index.ts`), so a bug in the
+      // handshake costs this socket, never the server.
+      this.onText(data.toString()).catch((err) => {
+        console.error("Vault channel message handling failed:", err);
+        if (!this.closed) this.fail("internal error", WS_CLOSE_RETRY);
+      });
     });
     ws.on("pong", () => {
       this.alive = true;
@@ -562,7 +567,16 @@ class VaultConnection {
     // `unsubscribe === null` — if we stored the handler now nothing would ever
     // remove it from the PubSub topic, leaking this whole connection (and its
     // readable set) plus an ACL query per future vault event.
-    const off = await this.pubsub.subscribe(vaultTopic(this.vaultId), (p) => this.onPubsub(p));
+    let off: () => void;
+    try {
+      off = await this.pubsub.subscribe(vaultTopic(this.vaultId), (p) => this.onPubsub(p));
+    } catch (err) {
+      // Redis refused, or the PubSub closed under us (shutdown): nothing was
+      // subscribed, so ask the client to retry rather than serve it unsubscribed.
+      console.warn("[vault-channel] pubsub subscribe failed:", err);
+      if (this.closed) return;
+      return this.fail("subscribe failed", WS_CLOSE_RETRY);
+    }
     if (this.closed || this.ws.readyState !== this.ws.OPEN) {
       releaseSubscription(off);
       return;
