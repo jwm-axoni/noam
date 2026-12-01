@@ -353,4 +353,19 @@ describe("RedisPubSub concurrent subscribe (issue #227)", () => {
     expect(got).toEqual([9]);
     expect(sub.log).toEqual([`subscribe ${T}`]);
   });
+
+  it("close() rejects a subscribe queued on a topic Redis already holds", async () => {
+    const { sub, ps } = setup();
+    const first = track(ps.subscribe(T, () => {}));
+    await flush();
+    sub.ack();
+    await first.promise;
+
+    const second = track(ps.subscribe(T, () => {}));
+    await ps.close();
+    await flush();
+    expect(second.failed).toBe(true);
+    expect((second.error as Error).message).toBe("PubSub closed");
+    expect(sub.log).toEqual([`subscribe ${T}`]);
+  });
 });

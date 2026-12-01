@@ -141,6 +141,8 @@ export class RedisPubSub implements PubSub {
     }
     try {
       await joining;
+      // A close() that landed after the transition settled still wins.
+      if (this.closed) throw closedError();
     } catch (err) {
       this.release(topic, st, handler).catch((e) =>
         console.warn("[pubsub] cleanup after failed subscribe failed:", e),
@@ -182,11 +184,15 @@ export class RedisPubSub implements PubSub {
     st.queued++;
     const run = st.tail
       .then(async () => {
-        if (st.handlers.size > 0 && !st.subscribed) {
+        if (st.handlers.size > 0) {
+          // Checked even when Redis already holds the topic: after close() no
+          // subscriber may resolve, joining an existing subscription included.
           if (this.closed) throw closedError();
-          await this.command(this.sub.subscribe(topic), "reject");
-          st.subscribed = true;
-        } else if (st.handlers.size === 0 && st.subscribed && !this.closed) {
+          if (!st.subscribed) {
+            await this.command(this.sub.subscribe(topic), "reject");
+            st.subscribed = true;
+          }
+        } else if (st.subscribed && !this.closed) {
           try {
             // A close mid-UNSUBSCRIBE ends the connection anyway: settle quietly.
             await this.command(this.sub.unsubscribe(topic), "resolve");
