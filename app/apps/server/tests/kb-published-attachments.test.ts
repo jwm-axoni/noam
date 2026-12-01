@@ -9,6 +9,7 @@ import { pool, resetDb } from "./helpers/db.js";
 import {
   seedDeny,
   seedFolder,
+  seedItemPrivate,
   seedMember,
   seedNote,
   seedOrg,
@@ -242,5 +243,102 @@ describe("isEmbeddedInVault", () => {
     expect(await isEmbeddedInVault(f.vault, "attachments/nowhere.png")).toBe(false);
     await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [f.page]);
     expect(await isEmbeddedInVault(f.vault, P.keptByPublished)).toBe(false);
+  });
+});
+
+/** Blob paths `userId` gets from the list route, sorted. */
+async function listed(user: TestUser, vault: string): Promise<string[]> {
+  const res = await get(user, `/api/vaults/${vault}/blobs`);
+  expect(res.status).toBe(200);
+  return ((await res.json()) as { blobs: { relPath?: string; rel_path?: string }[] }).blobs
+    .map((b) => (b.relPath ?? b.rel_path)!)
+    .sort();
+}
+
+describe.each<Mode>(["vault-wide", "scoped"])("what counts as naming a path (%s)", (mode) => {
+  it("a published path that only STARTS with a draft-only path grants nothing for it", async () => {
+    const f = await fixture(mode);
+    const short = "attachments/cover.png";
+    const long1 = "attachments/cover.png.webp";
+    const long2 = "attachments/cover.png-v2.png";
+    await seedApproval(f.vault, f.page, `---\nnoam_cover: ${long1}\n---\n![](${long2})\n`, f.owner.userId);
+    await seedIndex(f.vault, f.page, `---\nnoam_cover: ${short}\n---\n![](${long2})\n`);
+    const ids = { short: await seedBlob(f.vault, f.org, short), long1: await seedBlob(f.vault, f.org, long1) };
+    await seedBlob(f.vault, f.org, long2);
+
+    const got = await listed(f.reader, f.vault);
+    expect(got).toEqual(expect.arrayContaining([long1, long2]));
+    expect(got).not.toContain(short);
+    expect((await get(f.reader, `/api/blobs/${ids.short}`)).status).toBe(403);
+    expect((await get(f.reader, `/api/blobs/${ids.long1}`)).status).toBe(200);
+    // The writer reads the draft, which names the short path whole.
+    expect(await canReadAttachment(f.editor.userId, f.vault, short)).toBe(true);
+  });
+
+  it("a page-relative image in the published version is the reader's; a draft-only one is not", async () => {
+    const f = await fixture(mode);
+    const office = await seedFolder(f.vault, (await pool.query("SELECT folder_id FROM notes WHERE id = $1", [f.page])).rows[0].folder_id, "Office", "Knowledge base/Office");
+    const guide = await seedNote(f.vault, office, "Knowledge base/Office/Guide.md", f.editor.userId);
+    await seedApproval(f.vault, guide, "![Floor plan](./floor%20plan.png)\n\n![[maps/site.png|400]]\n", f.owner.userId);
+    await seedIndex(f.vault, guide, "![Floor plan](./floor%20plan.png)\n\n![](./draft-plan.png)\n");
+    const plan = "Knowledge base/Office/floor plan.png";
+    const site = "Knowledge base/Office/maps/site.png";
+    const draft = "Knowledge base/Office/draft-plan.png";
+    const ids = { plan: await seedBlob(f.vault, f.org, plan), draft: await seedBlob(f.vault, f.org, draft) };
+    await seedBlob(f.vault, f.org, site);
+    // The same file name elsewhere is a different file: never granted by these.
+    const elsewhere = await seedBlob(f.vault, f.org, "Pages/floor plan.png");
+
+    const got = await listed(f.reader, f.vault);
+    expect(got).toEqual(expect.arrayContaining([plan, site]));
+    expect(got).not.toContain(draft);
+    expect((await get(f.reader, `/api/blobs/${ids.plan}`)).status).toBe(200);
+    expect((await get(f.reader, `/api/blobs/${ids.draft}`)).status).toBe(403);
+    expect(await canReadAttachment(f.editor.userId, f.vault, draft)).toBe(true);
+    if (mode === "scoped") expect((await get(f.reader, `/api/blobs/${elsewhere}`)).status).toBe(403);
+  });
+
+  it("an item set Private keeps its published image from a reader it hides it from", async () => {
+    const f = await fixture(mode);
+    const privatePage = await seedNote(f.vault, (await pool.query("SELECT folder_id FROM notes WHERE id = $1", [f.page])).rows[0].folder_id, "Knowledge base/Private.md", f.editor.userId);
+    await seedApproval(f.vault, privatePage, "![](attachments/private-published.png)\n", f.owner.userId);
+    await seedIndex(f.vault, privatePage, "draft dropped the image\n");
+    await seedItemPrivate(f.org, "file", privatePage);
+    const id = await seedBlob(f.vault, f.org, "attachments/private-published.png");
+
+    const reaches = (await listPublishedReadableDocsInVault(f.reader.userId, f.vault)).has(privatePage);
+    // Read-only workspace: Private takes the page out of the team's reach. A
+    // scoped reader's share BY NAME on the folder survives Private by design,
+    // so for them the image follows the page.
+    if (mode === "vault-wide") expect(reaches).toBe(false);
+    expect((await listed(f.reader, f.vault)).includes("attachments/private-published.png")).toBe(reaches);
+    expect((await get(f.reader, `/api/blobs/${id}`)).status).toBe(reaches ? 200 : 403);
+  });
+});
+
+describe("a scoped reader of an ordinary approved note, no knowledge base", () => {
+  it("gets the image only the current approval names, as GET /approval?content=1 gives them its text", async () => {
+    const owner = await signUp(`owner-${randomUUID()}@kbatt.test`);
+    const reader = await signUp(`reader-${randomUUID()}@kbatt.test`);
+    const org = await seedOrg("No KB Co", `nokb-${randomUUID()}`);
+    await seedMember(org, owner.userId, "owner");
+    await seedMember(org, reader.userId, "member");
+    const vault = await seedVault(org); // never shared: the reader is scoped
+    const folder = await seedFolder(vault, null, "Pages", "Pages");
+    const note = await seedNote(vault, folder, "Pages/Policy.md", owner.userId);
+    await seedShare(org, "file", note, reader.userId, "view");
+    await seedApproval(vault, note, "![](attachments/approved-only.png)\n", owner.userId);
+    await seedApproval(vault, note, "![](attachments/current.png)\n", owner.userId);
+    await seedIndex(vault, note, "the draft names no image\n");
+    const current = await seedBlob(vault, org, "attachments/current.png");
+    const superseded = await seedBlob(vault, org, "attachments/approved-only.png");
+
+    expect((await pool.query("SELECT 1 FROM knowledge_bases WHERE vault_id = $1", [vault])).rowCount).toBe(0);
+    const approval = await get(reader, `/api/notes/${note}/approval?content=1`);
+    expect(approval.status).toBe(200);
+    expect(((await approval.json()) as { content: string }).content).toContain("attachments/current.png");
+    expect(await listed(reader, vault)).toEqual(["attachments/current.png"]);
+    expect((await get(reader, `/api/blobs/${current}`)).status).toBe(200);
+    expect((await get(reader, `/api/blobs/${superseded}`)).status).toBe(403);
   });
 });

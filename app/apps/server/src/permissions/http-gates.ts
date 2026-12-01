@@ -95,24 +95,108 @@ const unnestNeedles = needleCols.map((c) => `p.${c}`);
 const singleNeedles = (first: number) => Array.from({ length: NEEDLES }, (_, k) => `$${first + k}`);
 
 /**
- * The texts an attachment reference is looked for in, as one `t(content)` row
- * set: the indexed LIVE text of the `liveIds` docs and the CURRENT approval
+ * The texts an attachment reference is looked for in, as one `t(content, dir)`
+ * row set: the indexed LIVE text of the `liveIds` docs and the CURRENT approval
  * (the newest `note_approvals` row, as `approvals/store.ts currentApproval`
- * reads it) of the `approvedIds` docs. Superseded approvals never count. Used
- * on both sides: on the grant side it is "the text this person reads", on the
- * withhold side "the text hidden from them".
+ * reads it) of the `approvedIds` docs. Superseded approvals never count. `dir`
+ * is the note's live folder path ('' at the root), which a page-relative embed
+ * is resolved against, as the editor resolves it (`assetResolver.ts
+ * resolveVaultReference`). Used on both sides: on the grant side it is "the
+ * text this person reads", on the withhold side "the text hidden from them".
  */
 function textsSql(vaultParam: string, liveIds: string, approvedIds: string): string {
+  const dir = `CASE WHEN strpos(n.rel_path, '/') > 0
+               THEN left(n.rel_path, length(n.rel_path) - strpos(reverse(n.rel_path), '/'))
+               ELSE '' END`;
   return `(
-      SELECT ni.content FROM note_index ni
+      SELECT ni.content, ${dir} AS dir FROM note_index ni
+        LEFT JOIN notes n ON n.id = ni.doc_id
        WHERE ni.vault_id = ${vaultParam} AND ni.doc_id = ANY(${liveIds}::text[])
       UNION ALL
-      SELECT cur.content FROM (
-        SELECT DISTINCT ON (a.doc_id) a.content FROM note_approvals a
+      SELECT cur.content, ${dir} AS dir FROM (
+        SELECT DISTINCT ON (a.doc_id) a.doc_id, a.content FROM note_approvals a
          WHERE a.doc_id = ANY(${approvedIds}::text[])
          ORDER BY a.doc_id, a.id DESC
       ) cur
+        LEFT JOIN notes n ON n.id = cur.doc_id
     ) t`;
+}
+
+/** Escape a literal for a Postgres ARE regex. */
+function regexEscape(s: string): string {
+  return s.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
+}
+
+/**
+ * What may follow a path for it to be the WHOLE path a text names: the end of
+ * the text or a character that cannot continue a file name. Without it a
+ * published `attachments/cover.png.webp` (or `cover.png-v2`) also matched the
+ * draft-only `attachments/cover.png`. A space still ends a path, because
+ * `![](a.png "title")` needs it; a raw-spelled `a.png (1).png` embedded with
+ * spaces therefore still names `a.png` too (known gap).
+ */
+const PATH_END = "(?=$|[^[:alnum:]._~%+=@!$&/-])";
+/** What may come before a page-relative path: the start of a destination. */
+const REL_START = `(?:^|[[:space:]([<"'|:=,])(?:\\./)?`;
+
+/** One regex for every spelling of `path`, anchored at its end. */
+function wholePathRegex(path: string, start = ""): string {
+  return `${start}(?:${[...new Set(spellings(path))].map(regexEscape).join("|")})${PATH_END}`;
+}
+
+/**
+ * Which of `paths` some text names, grant or withhold side (see
+ * {@link embedsSql} for why the two differ in case). A text names a path
+ *
+ *  - by its full vault-relative path (any spelling; `/attachments/x.png` and
+ *    `../attachments/x.png` contain it), and on the grant side only as a WHOLE
+ *    path ({@link PATH_END}); the withhold side stays a plain substring, since
+ *    withholding more is the safe way; or
+ *  - relative to the note's OWN folder (`./diagram.png`, `diagram.png`,
+ *    `![[sub/diagram.png]]` in a note at `KB/Office/…` name
+ *    `KB/Office/diagram.png`), as the editor resolves it. A `../` that climbs
+ *    out of the note's folder and so does not contain the full path is not
+ *    matched (known gap).
+ */
+async function referencedPaths(
+  db: Queryable,
+  vaultId: string,
+  liveIds: Iterable<string>,
+  approvedIds: Iterable<string>,
+  paths: string[],
+  side: "grant" | "withhold",
+): Promise<Set<string>> {
+  const live = [...liveIds];
+  const approved = [...approvedIds];
+  if (paths.length === 0 || (live.length === 0 && approved.length === 0)) return new Set();
+  const op = side === "grant" ? "~" : "~*";
+  const rel: { path: string; dir: string; rx: string }[] = [];
+  for (const path of paths) {
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      const dir = parts.slice(0, i).join("/");
+      rel.push({ path, dir, rx: wholePathRegex(parts.slice(i).join("/"), REL_START) });
+    }
+  }
+  const { rows } = await db.query<{ rel_path: string }>(
+    `WITH t AS NOT MATERIALIZED (SELECT * FROM ${textsSql("$1", "$2", "$3")})
+     SELECT p.rel_path
+       FROM unnest($4::text[], $5::text[], ${needleParams(6)}) AS p(rel_path, rx, ${needleCols.join(", ")})
+      WHERE EXISTS (
+        SELECT 1 FROM t WHERE ${embedsSql("t", unnestNeedles, side)}
+          ${side === "grant" ? "AND t.content ~ p.rx" : ""}
+      )
+     UNION
+     SELECT r.rel_path
+       FROM unnest($9::text[], $10::text[], $11::text[]) AS r(rel_path, dir, rx)
+      WHERE EXISTS (SELECT 1 FROM t WHERE t.dir = r.dir AND t.content ${op} r.rx)`,
+    [
+      vaultId, live, approved,
+      paths, paths.map((path) => wholePathRegex(path)), ...referenceNeedles(paths),
+      rel.map((r) => r.path), rel.map((r) => r.dir), rel.map((r) => r.rx),
+    ],
+  );
+  return new Set(rows.map((r) => r.rel_path));
 }
 
 /**
@@ -312,14 +396,7 @@ export async function canReadAttachment(
   if (!relPath) return false; // legacy blob w/o a path — no readable note to tie it to
 
   const { live, published } = await readingSets(userId, vaultId, db);
-  if (published.size === 0) return false;
-  const { rows } = await db.query<{ ok: number }>(
-    `SELECT 1 AS ok FROM ${textsSql("$1", "$2", "$3")}
-      WHERE ${embedsSql("t", singleNeedles(4), "grant")}
-      LIMIT 1`,
-    [vaultId, [...live], [...published], ...referenceNeedles([relPath]).map((n) => n[0])],
-  );
-  return rows.length > 0;
+  return (await referencedPaths(db, vaultId, live, published, [relPath], "grant")).has(relPath);
 }
 
 /**
@@ -355,23 +432,14 @@ async function withheldFromVaultWide(
   const draftHidden = live.map((r) => r.id).filter((id) => !readable.has(id));
   if (draftHidden.length === 0) return new Set();
   const fullyHidden = draftHidden.filter((id) => !published.has(id));
-  const { rows } = await db.query<{ rel_path: string }>(
-    `SELECT p.rel_path
-       FROM unnest($6::text[], ${needleParams(7)}) AS p(rel_path, ${needleCols.join(", ")})
-      WHERE EXISTS (
-        SELECT 1 FROM ${textsSql("$1", "$2", "$3")}
-         WHERE ${embedsSql("t", unnestNeedles, "withhold")}
-      )
-        AND NOT EXISTS (
-        -- The rescue ("a text they CAN read embeds it too": a live note's index,
-        -- or the current approval of a page they may read published) is a
-        -- grant, so it matches case-sensitively, like the scoped read gates.
-        SELECT 1 FROM ${textsSql("$1", "$4", "$5")}
-         WHERE ${embedsSql("t", unnestNeedles, "grant")}
-      )`,
-    [vaultId, draftHidden, fullyHidden, [...readable], [...published], paths, ...referenceNeedles(paths)],
-  );
-  return new Set(rows.map((r) => r.rel_path));
+  const hidden = await referencedPaths(db, vaultId, draftHidden, fullyHidden, paths, "withhold");
+  if (hidden.size === 0) return hidden;
+  // The rescue ("a text they CAN read names it too": a live note's index, or
+  // the current approval of a page they may read published) is a grant, so it
+  // matches like the scoped read gates.
+  const rescued = await referencedPaths(db, vaultId, readable, published, [...hidden], "grant");
+  for (const path of rescued) hidden.delete(path);
+  return hidden;
 }
 
 /**
@@ -401,24 +469,10 @@ export async function filterReadableBlobs<T extends { rel_path: string | null }>
   }
 
   const { live, published } = await readingSets(userId, vaultId, db);
-  if (published.size === 0) return [];
   // A falsy rel_path can never match (it has no needle to search for), so it is
   // dropped here exactly as the old `!!b.rel_path` guard dropped it.
   const paths = [...new Set(blobs.map((b) => b.rel_path).filter((p): p is string => !!p))];
-  if (paths.length === 0) return [];
-
-  // Parallel arrays, not one: the escaped spellings are what LIKE matches, the
-  // raw path is what maps the answer back onto the blob rows.
-  const { rows } = await db.query<{ rel_path: string }>(
-    `SELECT p.rel_path
-       FROM unnest($4::text[], ${needleParams(5)}) AS p(rel_path, ${needleCols.join(", ")})
-      WHERE EXISTS (
-        SELECT 1 FROM ${textsSql("$1", "$2", "$3")}
-         WHERE ${embedsSql("t", unnestNeedles, "grant")}
-      )`,
-    [vaultId, [...live], [...published], paths, ...referenceNeedles(paths)],
-  );
-  const referenced = new Set(rows.map((r) => r.rel_path));
+  const referenced = await referencedPaths(db, vaultId, live, published, paths, "grant");
   return blobs.filter((b) => !!b.rel_path && referenced.has(b.rel_path));
 }
 
