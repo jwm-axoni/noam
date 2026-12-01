@@ -21,7 +21,10 @@ import { kickEmbeddingWorker } from "../../index/embedding-worker.js";
  *   PUT /api/orgs/:orgId/embeddings/settings   change them (an omitted field is kept; `apiKey: null` removes it)
  *   GET /api/orgs/:orgId/embeddings/status     provider, pgvector, readiness, chunk counts, worker, last error
  *
- * Anonymous 401; not a member 404; a member 403. Every change writes one
+ * Anonymous 401; not a member 404; a member 403. The status also needs a
+ * SERVER admin (`system/access.ts serverWide`, 403 `system_admin_required`),
+ * like Settings › System's passage index: its chunk counts cover every note,
+ * My notes and item-Private ones included. Every change writes one
  * admin audit row (area System). No response ever carries a vector, a page's
  * title or text, or the key.
  */
@@ -36,12 +39,15 @@ const BODY_LIMIT = 8 * 1024;
 export function createEmbeddingRoutes(deps: EmbeddingRouteDeps = {}): Hono {
   const app = new Hono();
 
-  async function gate(c: Context) {
+  async function gate(c: Context, needServer = false) {
     const session = await getSession(c);
     if (!session) return c.json({ error: "Authentication required" }, 401);
     const orgId = c.req.param("orgId") as string;
     const access = await systemAccess(session.userId, orgId);
     if (!access.ok) return c.json({ error: access.error }, access.status);
+    if (needServer && !access.serverWide) {
+      return c.json({ error: "system_admin_required", reason: access.serverWideReason }, 403);
+    }
     return { userId: session.userId, orgId };
   }
 
@@ -107,7 +113,7 @@ export function createEmbeddingRoutes(deps: EmbeddingRouteDeps = {}): Hono {
   });
 
   app.get("/orgs/:orgId/embeddings/status", async (c) => {
-    const g = await gate(c);
+    const g = await gate(c, true);
     if (g instanceof Response) return g;
     c.header("cache-control", "no-store");
     return c.json(await embeddingStatus(g.orgId));

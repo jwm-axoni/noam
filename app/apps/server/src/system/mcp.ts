@@ -115,11 +115,13 @@ export async function listAdminAuditTool(ctx: McpContext, args: { days?: unknown
  * its backfill) and meaning search (the chosen embedder, whether pgvector is
  * there, whether vector search is ready, how many chunks are embedded, waiting,
  * kept keyword-only by egress rules or failing, and the last error as a code).
- * The workspace's own, like the audit log, so no `serverWide`. Counts only:
- * never a vector, a page's title or text, the API key or the endpoint URL.
+ * Needs a server admin (`serverWide`), like Settings › System's passage index:
+ * its counts cover every note, My notes and item-Private ones included.
+ * Counts only: never a vector, a page's title or text, the API key or the
+ * endpoint URL.
  */
 export async function getIndexHealthTool(ctx: McpContext) {
-  await gate(ctx, false);
+  await gate(ctx, true);
   const orgId = ctx.auth.organizationId;
   const passages = await passageIndexStatus(orgId);
   const e = await embeddingStatus(orgId);

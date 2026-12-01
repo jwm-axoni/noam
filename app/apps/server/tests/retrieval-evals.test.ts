@@ -72,7 +72,7 @@ const SLOW = OPTED_IN ? 1_800_000 : 120_000;
  * Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.79 / 0.57; Ask 0.73 / 0.56,
  * cite support 0.59. Keyword-only chunk search (#200, no route yet): 0.93 / 0.83,
  * then 0.93 / 0.81 once BM25 counted term occurrences for length (#230).
- * Vector-only chunk search (#201) with the hashed stand-in: 0.74 / 0.54; with a
+ * Vector-only chunk search (#201) with the hashed stand-in: 0.77 / 0.56; with a
  * model of meaning (opt-in) it must beat keyword chunks on the paraphrase questions.
  */
 const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: number }> = {

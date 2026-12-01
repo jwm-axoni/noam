@@ -1216,7 +1216,7 @@ const BASE_TOOLS: McpTool[] = [
   {
     name: "get_index_health",
     description:
-      "Read the workspace's search index health: the passage index (how many pages are cut into passages, how many are waiting, the backfill's state) and meaning search (whether it is on, which embedder the admin chose and whether it sends text outside the server, whether pgvector is installed, whether vector search is ready or why not, how many passages are embedded, waiting, kept keyword-only by a managed space's AI rules, or failing, and the last error as a code). Counts and codes only: never a vector, a page's title or text, an API key or an endpoint address. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace).",
+      "Read the workspace's search index health: the passage index (how many pages are cut into passages, how many are waiting, the backfill's state) and meaning search (whether it is on, which embedder the admin chose and whether it sends text outside the server, whether pgvector is installed, whether vector search is ready or why not, how many passages are embedded, waiting, kept keyword-only by a managed space's AI rules, or failing, and the last error as a code). Counts and codes only: never a vector, a page's title or text, an API key or an endpoint address. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace); on a server with several workspaces only for the people in SYSTEM_ADMIN_EMAILS.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
     annotations: { readOnlyHint: true },
     handler: (ctx) => getIndexHealthTool(ctx),

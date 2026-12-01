@@ -196,6 +196,16 @@ describe("meaning search", () => {
       expect((await http(f.outsider, "PUT", `/orgs/${f.org}/embeddings/settings`, { enabled: true, adapter: "local" })).status).toBe(404);
       const { rows } = await pool.query("SELECT 1 FROM embedding_settings WHERE org_id = $1", [f.org]);
       expect(rows).toEqual([]);
+
+      // A second workspace on the server: the settings stay the workspace admin's,
+      // but the status counts every note, so it is a server admin's (as Settings › System's).
+      await seedOrg("Another", `embed-other-${randomUUID()}`);
+      expect((await http(f.admin, "GET", `/orgs/${f.org}/embeddings/settings`)).status).toBe(200);
+      const status = await http(f.admin, "GET", `/orgs/${f.org}/embeddings/status`);
+      expect(status.status).toBe(403);
+      expect(status.body.error).toBe("system_admin_required");
+      const { token } = await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "admin");
+      expect((await mcp(token, "get_index_health")).isError).toBe(true);
     });
 
     it("starts off with no embedder, and refuses settings that do not hold", async () => {
