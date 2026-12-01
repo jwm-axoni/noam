@@ -222,6 +222,31 @@ describe("chunkMarkdown", () => {
     expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
   });
 
+  it("ends a list item's table at a sibling item, even one holding a `|` (#230)", () => {
+    const siblings = Array.from({ length: 40 }, (_, i) => `- Item ${i} ${sentence(i)} | annotation [[Note|Alias]]`).join("\n");
+    const md = `- Table:\n\n  a | b\n  --- | ---\n  1 | 2\n${siblings}\n`;
+    const { chunks } = chunkMarkdown(md);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.tokens).toBeLessThanOrEqual(CHUNK_MAX_TOKENS);
+    const holding = chunks.filter((c) => c.text.includes("--- | ---"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  1 | 2");
+    expect(chunks.some((c) => c.text.includes("- Item 39 "))).toBe(true);
+  });
+
+  it("keeps a list item's table whole across a one-cell row with no `|` (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) =>
+      i === 10 ? "  summary row" : i > 10 && i % 2 ? `  2. cell | value ${i}` : `  row ${i} | value ${i}`,
+    ).join("\n");
+    const md = `- Table:\n\n  col1 | col2\n  --- | ---\n${rows}\n- Last ${sentence(2)}\n`;
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("value 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  summary row");
+    expect(holding[0].text).toContain("  2. cell | value 95");
+    expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
+  });
+
   it("keeps a literal ^word inside code and math, and strips only real anchors", () => {
     const md = "```js\nresult = a ^mask\n```\n\n^code1\n\n$$\nx ^power\n$$\n\n- item ^t-1\n  ```\n  y = b ^bits\n  ```\n\nProse. ^p1\n";
     const { chunks } = chunkMarkdown(md);

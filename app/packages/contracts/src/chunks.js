@@ -243,6 +243,35 @@ function isBareDelimRow(line) {
   return inner.includes("|") && inner.includes("-") && DELIM_ROW_RE.test(inner);
 }
 
+/** Columns of leading whitespace, a tab to the next multiple of 4. */
+function indentOf(line) {
+  let n = 0;
+  for (const ch of line) {
+    if (ch === " ") n++;
+    else if (ch === "\t") n += 4 - (n % 4);
+    else break;
+  }
+  return n;
+}
+
+/** A heading, fence, quote or thematic break: a block that ends a table it meets. */
+const TABLE_BREAK_RE = /^(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|(?:[-*_][ \t]*){3,}$)/;
+
+/**
+ * Does `line` end a table nested in a list item at `tableIndent`? A blank
+ * line, a line less indented than the table (a sibling item, whatever it
+ * holds), or a block that interrupts it ends it; a row with no `|` (one cell)
+ * or one that reads like `2. cell | x` does not. A table at column 0 cannot
+ * hold a list marker, so there one ends it too.
+ */
+function endsNestedTable(line, tableIndent) {
+  if (line.trim() === "") return true;
+  const indent = indentOf(line);
+  if (indent < tableIndent) return true;
+  if (tableIndent === 0 && TOP_ITEM_RE.test(line)) return true;
+  return TABLE_BREAK_RE.test(line.trimStart());
+}
+
 /** Does this list item hold a fence, `$$` math, a table or a quote (which must stay whole)? */
 function holdsAtomic(item) {
   return item.split("\n").some((line) => {
@@ -271,19 +300,21 @@ function atomSpans(text, kind, maxChars) {
     // a quote) is never cut inside.
     let itemStart = 0;
     const literal = literalTracker();
-    let table = false;
+    // The open table's indentation (its delimiter row's), or -1 when none.
+    let tableIndent = -1;
     let prevHasPipe = false;
     let pos = 0;
     while (pos <= text.length) {
       const nl = text.indexOf("\n", pos);
       const line = text.slice(pos, nl === -1 ? text.length : nl);
       const literalLine = literal.inside();
-      if (table && (literalLine || !line.includes("|") || line.trim() === "")) table = false;
+      if (tableIndent >= 0 && (literalLine || endsNestedTable(line, tableIndent))) tableIndent = -1;
+      const table = tableIndent >= 0;
       if (!literalLine && !table && pos > 0 && TOP_ITEM_RE.test(line)) {
         spans.push([itemStart, pos - 1]);
         itemStart = pos;
       }
-      if (!literalLine && !table && prevHasPipe && isBareDelimRow(line)) table = true;
+      if (!literalLine && !table && prevHasPipe && isBareDelimRow(line)) tableIndent = indentOf(line);
       prevHasPipe = !literalLine && line.includes("|");
       literal.step(line);
       if (nl === -1) break;

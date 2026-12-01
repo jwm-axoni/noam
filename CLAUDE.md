@@ -2505,8 +2505,9 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   never split, including a fence/math/table/quote nested in a list item (one that opens on the list
   marker or under `>` too, and a pipe table with no outer pipes), which also gets no overlap;
   literal `^x` inside code/math stays, nested ones included; inside an open fence only indentation and
-  `>` are stripped to find its closer, so a literal `` - ``` `` line never closes it; a `2. cell | x` row
-  of a bare-pipe table in a list item never starts an item; packing counts the `\n\n` separators and the overlap;
+  `>` are stripped to find its closer, so a literal `` - ``` `` line never closes it; a bare-pipe table in
+  a list item runs until a blank line, a line less indented than its delimiter row (a sibling item, `|` or
+  not) or a heading/fence/quote/rule, so its `2. cell | x` and one-cell rows never start an item; packing counts the `\n\n` separators and the overlap;
   frontmatter → `type`/`tags` metadata, ids `b:<^id>` else `h:<hash>` of the in-page
   heading path + own text, so an edit elsewhere and a rename keep them). `index/chunks.ts` writes
   `note_chunks` per (doc_id, reading): `live` inside `indexDocOnce`'s transaction, `approved` from
