@@ -475,23 +475,64 @@ describe.each<Mode>(["vault-wide", "scoped"])("destinations resolve exactly as t
     expect((await get(f.reader, `/api/blobs/${chart}`)).status).toBe(200);
   });
 
-  it("a whole destination with filename punctuation never names its shorter prefix", async () => {
+  // One form per case, each its own file, so one form cannot hide another breaking.
+  it.each([
+    ["an <angle> destination", "![](</attachments/cover.png(1).png>)", "attachments/cover.png(1).png"],
+    ["a wikilink embed", "![[attachments/cover.png(2).png]]", "attachments/cover.png(2).png"],
+    ["an encoded space before (n)", "![](/attachments/cover%20(3).png)", "attachments/cover (3).png"],
+  ])("%s with filename punctuation never names its shorter prefix", async (_form, embed, whole) => {
     const f = await fixture(mode);
-    await seedApproval(
-      f.vault, f.page,
-      "![](</attachments/cover.png(1).png>)\n\n![[attachments/cover.png(1).png]]\n\n![](/attachments/cover%20(2).png)\n",
-      f.owner.userId,
-    );
+    await seedApproval(f.vault, f.page, `${embed}\n`, f.owner.userId);
     await seedIndex(f.vault, f.page, "---\nnoam_cover: attachments/cover.png\n---\n");
-    const long = await seedBlob(f.vault, f.org, "attachments/cover.png(1).png");
-    const spaced = await seedBlob(f.vault, f.org, "attachments/cover (2).png");
+    const wholeId = await seedBlob(f.vault, f.org, whole);
     const short = await seedBlob(f.vault, f.org, "attachments/cover.png");
     const got = await listed(f.reader, f.vault);
-    expect(got).toEqual(expect.arrayContaining(["attachments/cover.png(1).png", "attachments/cover (2).png"]));
+    expect(got).toContain(whole);
     expect(got).not.toContain("attachments/cover.png");
-    expect((await get(f.reader, `/api/blobs/${long}`)).status).toBe(200);
-    expect((await get(f.reader, `/api/blobs/${spaced}`)).status).toBe(200);
+    expect((await get(f.reader, `/api/blobs/${wholeId}`)).status).toBe(200);
     expect((await get(f.reader, `/api/blobs/${short}`)).status).toBe(403);
+  });
+
+  it("a decoded escape names only the decoded file, never one literally spelled with the escape", async () => {
+    const f = await fixture(mode);
+    await seedApproval(f.vault, f.page, "![](attachments/chart%20final.png)\n", f.owner.userId);
+    // The draft embeds the literally named file (`%25` is "%"), so it is no orphan either.
+    await seedIndex(f.vault, f.page, "![](attachments/chart%2520final.png)\n");
+    const decoded = await seedBlob(f.vault, f.org, "attachments/chart final.png");
+    const literal = await seedBlob(f.vault, f.org, "attachments/chart%20final.png");
+    const got = await listed(f.reader, f.vault);
+    expect(got).toContain("attachments/chart final.png");
+    expect(got).not.toContain("attachments/chart%20final.png");
+    expect((await get(f.reader, `/api/blobs/${decoded}`)).status).toBe(200);
+    expect((await get(f.reader, `/api/blobs/${literal}`)).status).toBe(403);
+  });
+
+  it("a backslash-escaped name reaches the parser: withheld as a draft, granted once approved", async () => {
+    const f = await fixture(mode);
+    const guide = await officeGuide(f);
+    const draft = "![](./chart\\(1\\).png)\n";
+    await seedApproval(f.vault, guide, "nothing yet\n", f.owner.userId);
+    await seedIndex(f.vault, guide, draft);
+    const chart = await seedBlob(f.vault, f.org, "Knowledge base/Office/chart(1).png");
+    expect(await listed(f.reader, f.vault)).not.toContain("Knowledge base/Office/chart(1).png");
+    expect((await get(f.reader, `/api/blobs/${chart}`)).status).toBe(403);
+    expect(await isEmbeddedInVault(f.vault, "Knowledge base/Office/chart(1).png")).toBe(true);
+    await seedApproval(f.vault, guide, draft, f.owner.userId);
+    expect(await listed(f.reader, f.vault)).toContain("Knowledge base/Office/chart(1).png");
+    expect((await get(f.reader, `/api/blobs/${chart}`)).status).toBe(200);
+  });
+
+  it.each([
+    ['a quoted value with a comment', 'noam_cover: "attachments/banner.png" # office banner'],
+    ["a plain value with a comment", "noam_cover: attachments/banner.png # chosen cover"],
+  ])("frontmatter %s names the cover", async (_form, line) => {
+    const f = await fixture(mode);
+    const text = `---\nnoam_presentation_version: 1\n${line}\n---\n# Office\n`;
+    await seedApproval(f.vault, f.page, text, f.owner.userId);
+    await seedIndex(f.vault, f.page, text); // the draft names it too, so vault-wide must be rescued
+    const banner = await seedBlob(f.vault, f.org, "attachments/banner.png");
+    expect(await listed(f.reader, f.vault)).toContain("attachments/banner.png");
+    expect((await get(f.reader, `/api/blobs/${banner}`)).status).toBe(200);
   });
 });
 

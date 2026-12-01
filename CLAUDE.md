@@ -2330,15 +2330,18 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   blob; a published-only page's draft, superseded approvals and a page the reader cannot read at all grant
   nothing and, for a vault-wide reader, withhold what only they embed (`isEmbeddedInVault` counts current
   approvals too). Every side (grant, withhold, `isEmbeddedInVault`) goes through `referencedPaths`: Postgres
-  keeps ONE row per text holding a path's file name in any spelling or any `%XX` escape, and each such text
-  is read once and parsed by the pure `permissions/attachment-refs.ts referencedVaultPaths`, which pulls out
-  whole destinations (Markdown links, `<…>` and titles, reference definitions, `[[wikilinks]]`, HTML
-  `src`/`href`, frontmatter values incl. `asset:`), decodes them and normalises `.`/`..` from the note's
-  folder as the editor does; the gates compare exactly (`cover.png(1).png` never names `cover.png`, a `../`
-  names only what it resolves to). `/x` is from the root, `./` and `../` from the note's folder only, and a
-  bare `attachments/x.png` both ways. The withhold side ignores case and also withholds on any plain mention
-  of the full path. Known gaps: HTML entities in a destination are not decoded; texts holding any `%XX` are
-  always read. Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`,
+  keeps ONE row per text holding a path's file name in any spelling, any `%XX` escape or any backslash, and
+  each such text is read once and parsed by the pure `permissions/attachment-refs.ts referencedVaultPaths`,
+  which pulls out whole destinations (Markdown links, `<…>` and titles, reference definitions,
+  `[[wikilinks]]`, HTML `src`/`href`, frontmatter values read with the renderer's `presentation.ts scalar`
+  so quotes and ` # comments` go, `asset:` too), undoes backslash escapes, decodes them and normalises
+  `.`/`..` from the note's folder as the editor does, in one forward pass per form (linear on any input); the
+  gates compare exactly (`cover.png(1).png` never names `cover.png`, a `../` names only what it resolves to,
+  `chart%20final.png` names `chart final.png` only, the literal spelling counting only when decoding fails).
+  `/x` is from the root, `./` and `../` from the note's folder only, and a bare `attachments/x.png` both ways.
+  The withhold side ignores case and also withholds on any plain mention of the full path. Known gaps: HTML
+  entities in a destination are not decoded; texts holding any `%XX` or backslash are always read. Proofs:
+  `tests/attachment-refs.test.ts`, `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`,
   `tests/kb-published-attachments.test.ts`.
 - `spaces/admins*.ts` + `http/routes/space-admins.ts` — **space admins** (migration 060, `space_admins`; the picked option A's shared Admins tab, parity notes in
   `docs/design/space-admins/` once the web tab lands). A team's space is run by its BUILT-IN admins, the team's lead (`groups/tree.ts`, directory or an admin's

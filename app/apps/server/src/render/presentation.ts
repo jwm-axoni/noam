@@ -13,7 +13,8 @@ function frontmatterLines(markdown: string): string[] | null {
   return end < 0 ? null : lines.slice(1, end);
 }
 
-function scalar(raw: string): string | null {
+/** One flat YAML scalar as the presentation keys are read: quotes undone, a trailing ` # comment` dropped. */
+export function scalar(raw: string): string | null {
   if (raw.startsWith('"')) {
     const token = /^("(?:[^"\\]|\\.)*")\s*(?:#.*)?$/.exec(raw)?.[1];
     if (!token) return null;

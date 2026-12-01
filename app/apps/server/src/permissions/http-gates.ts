@@ -134,7 +134,8 @@ const TEXT_BATCH = 100;
  *
  * Postgres only narrows the texts, never the pairs: ONE row per text that
  * holds one of the paths' file names in any spelling, or holds a `%XX` escape
- * (`chart%2epng` spells `chart.png` with no fixed substring). Each of those
+ * or a backslash (`chart%2epng` and `chart\(1\).png` spell `chart.png` and
+ * `chart(1).png` with no fixed substring). Each of those
  * texts is then read once, in batches, and parsed once, however many of the
  * paths share its file name.
  */
@@ -164,6 +165,7 @@ async function referencedPaths(
   const { rows: candidates } = await db.query<{ doc_id: string; src: string }>(
     `SELECT t.doc_id, t.src FROM ${textsSql("$1", "$2", "$3")}
       WHERE t.content ~ '%[0-9A-Fa-f]{2}'
+         OR strpos(t.content, chr(92)) > 0
          OR EXISTS (SELECT 1 FROM unnest($4::text[]) AS n(x)
                      WHERE t.content ${like} '%' || n.x || '%' ESCAPE '\\')`,
     [vaultId, live, approved, names],

@@ -21,6 +21,8 @@
  * these gates always have and as attachments are mostly named. Pure: no I/O.
  */
 
+import { scalar } from "../render/presentation.js";
+
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
 /** One segment walk, as `assetResolver.ts normalizeSegments`. */
@@ -52,6 +54,19 @@ function unescapeMarkdown(s: string): string {
   return s.replace(/\\([!-/:-@[-`{-~])/g, "$1");
 }
 
+/** Does every `%XX` in `path` decode, so the decoded path is the one it names? */
+function decodesCleanly(path: string): boolean {
+  if (!/%[0-9A-Fa-f]{2}/.test(path)) return false;
+  return path.split("/").every((segment) => {
+    try {
+      decodeURIComponent(segment);
+      return true;
+    } catch {
+      return false;
+    }
+  });
+}
+
 /** Add every path a URL-style destination names from folder `dir`. */
 function addDestination(out: Set<string>, raw: string, dir: string[]): void {
   const trimmed = raw.trim();
@@ -68,9 +83,12 @@ function addDestination(out: Set<string>, raw: string, dir: string[]): void {
       const fromRoot = normalize([], path, true);
       if (fromRoot) out.add(fromRoot);
     }
-    // The literal spelling, as the gates have always matched it (a path
-    // holding characters the resolver refuses, such as a backslash).
-    if (!dotted) {
+    // The literal spelling, as the gates have always matched it, but only when
+    // decoding did not settle what the path is: a `%` that is no escape
+    // (`50%_off.png`) or a character the resolver refuses (`a\%b.png`). An
+    // escape that decodes names ONLY its decoded file, so `chart%20final.png`
+    // never also names a file literally called `chart%20final.png`.
+    if (!dotted && !decodesCleanly(path)) {
       const literal = path.replace(/^\/+/, "");
       if (literal) out.add(literal);
     }
@@ -79,53 +97,100 @@ function addDestination(out: Set<string>, raw: string, dir: string[]): void {
 
 /** A frontmatter value is a vault-root path, never decoded. */
 function addPathValue(out: Set<string>, raw: string): void {
-  let value = raw.trim().replace(/^(["'])(.*)\1$/, "$2").trim();
-  if (value.startsWith("asset:")) value = value.slice("asset:".length);
+  let value = scalar(raw.trim());
+  if (value?.startsWith("asset:")) value = value.slice("asset:".length);
   if (!value || SCHEME.test(value)) return;
   const resolved = normalize([], value.replace(/^\/+/, ""), false);
   if (resolved) out.add(resolved);
 }
 
-/** The destination of an inline link that starts at `i` (just after `](`). */
-function readInlineDestination(s: string, i: number): string | null {
-  while (s[i] === " " || s[i] === "\t") i++;
-  if (s[i] === "<") {
-    const end = s.indexOf(">", i + 1);
-    if (end < 0) return null;
-    const dest = s.slice(i + 1, end);
-    return /[\n\r]/.test(dest) ? null : dest;
-  }
-  let depth = 0;
-  let j = i;
-  for (; j < s.length; j++) {
-    const c = s[j];
-    if (c === "\\" && j + 1 < s.length) {
-      j++;
-      continue;
-    }
-    if (c === " " || c === "\t" || c === "\n" || c === "\r") break;
-    if (c === "(") depth++;
-    else if (c === ")") {
-      if (depth === 0) break;
-      depth--;
-    }
-  }
-  return j > i ? s.slice(i, j) : null;
-}
-
+/**
+ * The text's frontmatter values, read with the renderer's own scalar rule
+ * (`render/presentation.ts scalar`: quotes undone, a trailing ` # comment`
+ * dropped), plus each item of a flow list `[a, b]` or a block list `- a`.
+ * Only the first 64 KB is read, as the renderer reads it.
+ */
 function frontmatterValues(text: string): string[] {
-  if (!/^---\r?\n/.test(text)) return [];
-  const end = text.search(/\r?\n---[ \t]*(?:\r?\n|$)/);
+  const lines = text.slice(0, 64 * 1024).replace(/\r\n/g, "\n").split("\n");
+  if (lines[0] !== "---") return [];
+  const end = lines.indexOf("---", 1);
   if (end < 0) return [];
   const values: string[] = [];
-  for (const line of text.slice(text.indexOf("\n") + 1, end).split(/\r?\n/)) {
-    const match = /^\s*(?:-\s+)?(?:[^\s:"'#][^:]*?:(?:\s+|$))?(.*?)\s*$/.exec(line);
-    const value = match?.[1] ?? "";
-    if (!value) continue;
-    if (value.startsWith("[") && value.endsWith("]")) values.push(...value.slice(1, -1).split(","));
-    else values.push(value);
+  for (const line of lines.slice(1, end)) {
+    let rest = line.trimStart();
+    if (rest.startsWith("- ")) rest = rest.slice(2).trimStart();
+    const key = /^[A-Za-z0-9_][A-Za-z0-9_. -]*:(?=\s|$)/.exec(rest);
+    if (key) rest = rest.slice(key[0].length).trim();
+    if (!rest) continue;
+    if (rest.startsWith("[")) {
+      const close = rest.lastIndexOf("]");
+      if (close > 0) values.push(...rest.slice(1, close).split(","));
+    } else {
+      values.push(rest);
+    }
   }
   return values;
+}
+
+/**
+ * Every inline link destination, `[..](dest)` / `![..](<dest>)`, found in ONE
+ * forward pass: a scan never goes back over text an earlier scan read, so a
+ * line of ten thousand unterminated `](` costs what reading it once costs.
+ */
+function inlineDestinations(s: string): string[] {
+  const out: string[] = [];
+  let nextGt = -2; // cached index of the next ">" (-1: there is none)
+  let i = s.indexOf("](");
+  while (i >= 0) {
+    let j = i + 2;
+    while (s[j] === " " || s[j] === "\t") j++;
+    let resume: number;
+    if (s[j] === "<") {
+      if (nextGt !== -1 && nextGt <= j) nextGt = s.indexOf(">", j + 1);
+      if (nextGt < 0) break; // no ">" anywhere after: no later "<" can close either
+      const dest = s.slice(j + 1, nextGt);
+      if (!/[\n\r]/.test(dest)) out.push(dest);
+      resume = nextGt + 1;
+    } else {
+      let depth = 0;
+      let k = j;
+      for (; k < s.length; k++) {
+        const c = s[k];
+        if (c === "\\" && k + 1 < s.length) {
+          k++;
+          continue;
+        }
+        if (c === " " || c === "\t" || c === "\n" || c === "\r") break;
+        if (c === "(") depth++;
+        else if (c === ")") {
+          if (depth === 0) break;
+          depth--;
+        }
+      }
+      if (k > j) out.push(s.slice(j, k));
+      resume = Math.max(k, i + 2);
+    }
+    i = s.indexOf("](", resume);
+  }
+  return out;
+}
+
+/** Every `[[target]]` / `![[target|alias]]` target, in one forward pass. */
+function wikiTargets(s: string): string[] {
+  const out: string[] = [];
+  let i = s.indexOf("[[");
+  while (i >= 0) {
+    const close = s.indexOf("]]", i + 2);
+    if (close < 0) break; // nothing after this can close either
+    const inner = s.slice(i + 2, close);
+    // A link stays on one line and holds no "]"; an opener inside it is the
+    // real start (`[[a [[b]]` links `b`).
+    const opener = inner.lastIndexOf("[[");
+    const target = opener >= 0 ? inner.slice(opener + 2) : inner;
+    if (target && !/[\n\r\]]/.test(target)) out.push(target);
+    i = s.indexOf("[[", close + 2);
+  }
+  return out;
 }
 
 /** Every vault path `text` names, read from a note whose folder is `noteDir` ('' = the root). */
@@ -134,17 +199,12 @@ export function referencedVaultPaths(text: string, noteDir: string): Set<string>
   const dir = noteDir ? noteDir.split("/") : [];
 
   for (const value of frontmatterValues(text)) addPathValue(out, value);
-
-  for (let i = text.indexOf("]("); i >= 0; i = text.indexOf("](", i + 2)) {
-    const dest = readInlineDestination(text, i + 2);
-    if (dest) addDestination(out, dest, dir);
-  }
+  for (const dest of inlineDestinations(text)) addDestination(out, dest, dir);
   for (const m of text.matchAll(/^ {0,3}\[[^\]\n]+\]:[ \t]*(?:<([^>\n]*)>|(\S+))/gm)) {
     addDestination(out, m[1] ?? m[2] ?? "", dir);
   }
-  for (const m of text.matchAll(/\[\[([^\]\n]+)\]\]/g)) {
-    const target = m[1].split("|")[0].split("#")[0].split("^")[0];
-    addDestination(out, target, dir);
+  for (const target of wikiTargets(text)) {
+    addDestination(out, target.split("|")[0].split("#")[0].split("^")[0], dir);
   }
   for (const m of text.matchAll(/\b(?:src|href|poster)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)) {
     addDestination(out, m[1] ?? m[2] ?? m[3] ?? "", dir);
