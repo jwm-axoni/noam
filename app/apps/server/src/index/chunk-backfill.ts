@@ -73,11 +73,24 @@ const ORPHAN_SQL = `EXISTS (
    WHERE c.doc_id = n.id
      AND NOT EXISTS (SELECT 1 FROM note_chunk_state cs WHERE cs.doc_id = c.doc_id AND cs.reading = c.reading))`;
 
+/** `stem()` of `chunks.ts` in SQL: the file name of `path`, its extension cut. */
+const stemSql = (path: string) => `regexp_replace(regexp_replace(${path}, '^.*/', ''), '\\.[^.]+$', '')`;
+
+/**
+ * `approvedTitleOf` in SQL for note `n` and its current approval `a`: the
+ * file name it was approved under, or the live title for an approval older
+ * than `note_approvals.rel_path`. (Postgres text holds no NUL, so `pgText`
+ * has nothing to strip here.)
+ */
+const APPROVED_TITLE_SQL = `CASE WHEN a.rel_path IS NULL THEN coalesce(n.title, ${stemSql("n.rel_path")})
+                                 ELSE ${stemSql("a.rel_path")} END`;
+
 /**
  * Note `n` (a live note) has a reading that is not current: no live state at
  * this chunker version, chunks with no state row, or an approved state that
- * is not of its current approval (none when it has no approval). Checked
- * without decoding anything. `version` is the SQL for CHUNKER_VERSION.
+ * is not of its current approval (none when it has no approval) or not under
+ * the name it was approved with (a rename re-approved with the same text).
+ * Checked without decoding anything. `version` is the SQL for CHUNKER_VERSION.
  */
 function staleNoteSql(version: string): string {
   return `(
@@ -87,6 +100,8 @@ function staleNoteSql(version: string): string {
     OR (SELECT a.revision FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1)
        IS DISTINCT FROM (SELECT s.revision FROM note_chunk_state s
                           WHERE s.doc_id = n.id AND s.reading = 'approved' AND s.chunker_version = ${version})
+    OR (SELECT ${APPROVED_TITLE_SQL} FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1)
+       IS DISTINCT FROM (SELECT s.title FROM note_chunk_state s WHERE s.doc_id = n.id AND s.reading = 'approved')
   )`;
 }
 
@@ -271,7 +286,8 @@ async function recordFailure(db: Queryable, vaultId: string, err: unknown): Prom
  * Boot: queue every vault that has never been backfilled, and every vault
  * with a live note whose chunks are not current (`staleNoteSql`: a live
  * reading missing or at an older chunker version, chunks with no state row,
- * or an approved reading that is not the note's current approval). A queued
+ * or an approved reading that is not the note's current approval or not under
+ * its approved name). A queued
  * vault that stopped mid-run resumes from its cursor, and `runChunkBackfill`
  * starts it over when a stale note sits behind that cursor. Then drain.
  */
@@ -293,23 +309,37 @@ export async function resumeChunkBackfills(opts: BackfillOptions = {}): Promise<
 
 /**
  * Run every pending or running vault backfill on this process, one at a time,
- * re-reading the queue until a pass finds nothing it has not tried, so a vault
+ * re-reading the queue until a pass finds nothing it should try, so a vault
  * queued while another runs is picked up in the same drain.
+ *
+ * A vault this drain already ran to an end (done, failed, or nothing to do) is
+ * run AGAIN when it is back to `pending`: only `enqueueChunkBackfill` puts a
+ * finished vault back there, so someone requeued it after this run ended. That
+ * covers a requeue that landed while this process still held the vault's lock
+ * after marking it done: the other process found it busy and left it to us. A
+ * vault that was busy here (another process holds it), stopped, or threw is
+ * not retried in this drain, so a row nothing can finish cannot spin it.
  */
 export async function drainChunkBackfills(opts: BackfillOptions = {}): Promise<number> {
   const db = opts.db ?? defaultPool;
   const tried = new Set<string>();
+  const ended = new Set<string>();
   let done = 0;
   for (;;) {
-    const { rows } = await db.query<{ vault_id: string }>(
-      "SELECT vault_id FROM chunk_backfill WHERE status IN ('pending', 'running') ORDER BY updated_at, vault_id",
+    const { rows } = await db.query<{ vault_id: string; status: BackfillStatus }>(
+      "SELECT vault_id, status FROM chunk_backfill WHERE status IN ('pending', 'running') ORDER BY updated_at, vault_id",
     );
-    const next = rows.map((r) => r.vault_id).filter((id) => !tried.has(id));
+    const next = rows
+      .filter((r) => !tried.has(r.vault_id) || (r.status === "pending" && ended.has(r.vault_id)))
+      .map((r) => r.vault_id);
     if (next.length === 0) return done;
     for (const vaultId of next) {
       tried.add(vaultId);
+      ended.delete(vaultId);
       try {
-        if ((await runChunkBackfill(vaultId, opts)) === "done") done++;
+        const result = await runChunkBackfill(vaultId, opts);
+        if (result === "done") done++;
+        if (result === "done" || result === "failed" || result === "idle") ended.add(vaultId);
       } catch (err) {
         await recordFailure(db, vaultId, err);
       }

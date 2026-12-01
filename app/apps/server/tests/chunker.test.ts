@@ -197,6 +197,88 @@ describe("chunkMarkdown", () => {
     expect(text).not.toContain("^t-9");
   });
 
+  it("never closes a list item's fence on a literal `- ```` line inside it (#230)", () => {
+    const pad = Array.from({ length: 220 }, (_, i) => `  const v${i} = compute(${i}); // padding`).join("\n");
+    const md = `- First ${sentence(1)}\n- \`\`\`js\n  - \`\`\`\n  y = b ^bits\n${pad}\n  \`\`\`\n- next item ^real\n`;
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("const v") || c.text.includes("^bits"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  - ```\n  y = b ^bits");
+    expect(holding[0].text).toContain("const v0 =");
+    expect(holding[0].text).toContain("const v219 =");
+    const text = chunks.map((c) => c.text).join("\n\n");
+    expect(text).toContain("- next item");
+    expect(text).not.toContain("^real");
+  });
+
+  it("never starts a list item on a `2. cell | x` row of a bare-pipe table in a list item (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) => (i % 2 ? `  2. second cell | second ${i}` : `  row ${i} | value ${i}`)).join("\n");
+    const md = `- Table:\n\n  col1 | col2\n  --- | ---\n${rows}\n- Last ${sentence(2)}\n`;
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("second 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  row 0 | value 0");
+    expect(holding[0].text).toContain("  2. second cell | second 95");
+    expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
+  });
+
+  it("ends a list item's table at a sibling item, even one holding a `|` (#230)", () => {
+    const siblings = Array.from({ length: 40 }, (_, i) => `- Item ${i} ${sentence(i)} | annotation [[Note|Alias]]`).join("\n");
+    const md = `- Table:\n\n  a | b\n  --- | ---\n  1 | 2\n${siblings}\n`;
+    const { chunks } = chunkMarkdown(md);
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.tokens).toBeLessThanOrEqual(CHUNK_MAX_TOKENS);
+    const holding = chunks.filter((c) => c.text.includes("--- | ---"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  1 | 2");
+    expect(chunks.some((c) => c.text.includes("- Item 39 "))).toBe(true);
+  });
+
+  it("keeps a list item's table whole across a one-cell row with no `|` (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) =>
+      i === 10 ? "  summary row" : i > 10 && i % 2 ? `  2. cell | value ${i}` : `  row ${i} | value ${i}`,
+    ).join("\n");
+    const md = `- Table:\n\n  col1 | col2\n  --- | ---\n${rows}\n- Last ${sentence(2)}\n`;
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("value 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  summary row");
+    expect(holding[0].text).toContain("  2. cell | value 95");
+    expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
+  });
+
+  it("ends a list item's table by the item's content indent, not an extra-indented delimiter row (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) => (i % 2 ? `  2. Next | value ${i}` : `  row ${i} | value ${i}`)).join("\n");
+    const md = `- Table:\n\n  col1 | col2\n   --- | ---\n${rows}\n- Last ${sentence(2)}\n`;
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("value 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  2. Next | value 95");
+    expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
+  });
+
+  it("keeps a `***___` one-cell row in a list item's table: mixed characters are no thematic break (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) =>
+      i === 10 ? "  ***___" : i > 10 && i % 2 ? `  2. cell | value ${i}` : `  row ${i} | value ${i}`,
+    ).join("\n");
+    const md = `- Table:\n\n  col1 | col2\n  --- | ---\n${rows}\n- Last ${sentence(2)}\n`;
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("value 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  ***___");
+    expect(holding[0].text).toContain("  2. cell | value 95");
+  });
+
+  it("tracks a list item's table in a note with CRLF line endings (#230)", () => {
+    const rows = Array.from({ length: 96 }, (_, i) => (i % 2 ? `  2. second cell | second ${i}` : `  row ${i} | value ${i}`));
+    const md = ["- Table:", "", "  col1 | col2", "  --- | ---", ...rows, `- Last ${sentence(2)}`, ""].join("\r\n");
+    const { chunks } = chunkMarkdown(md);
+    const holding = chunks.filter((c) => c.text.includes("col1 | col2") || c.text.includes("second 95"));
+    expect(holding).toHaveLength(1);
+    expect(holding[0].text).toContain("  2. second cell | second 95");
+    expect(chunks.some((c) => c.text.includes(`- Last ${sentence(2)}`))).toBe(true);
+  });
+
   it("keeps a literal ^word inside code and math, and strips only real anchors", () => {
     const md = "```js\nresult = a ^mask\n```\n\n^code1\n\n$$\nx ^power\n$$\n\n- item ^t-1\n  ```\n  y = b ^bits\n  ```\n\nProse. ^p1\n";
     const { chunks } = chunkMarkdown(md);

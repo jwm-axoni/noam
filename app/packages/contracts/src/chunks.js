@@ -30,7 +30,7 @@
 import { parseBlocks } from "./blocks.js";
 
 /** Bump when chunk boundaries, ids or text change shape, so stored chunks are redone. */
-export const CHUNKER_VERSION = 1;
+export const CHUNKER_VERSION = 2;
 export const CHUNK_MAX_TOKENS = 500;
 export const CHUNK_OVERLAP_TOKENS = 50;
 export const HEADING_SEPARATOR = " › ";
@@ -165,6 +165,15 @@ function innerLine(line) {
 }
 
 /**
+ * A line with only its continuation prefix removed: indentation and `>`. Inside
+ * an open fence a `- ` is the fence's text, never a new list item, so a literal
+ * `- ```` line does not close it.
+ */
+function continuationInner(line) {
+  return line.replace(/^[ \t]*(?:>[ \t]*)*/, "");
+}
+
+/**
  * Follows fences and `$$` blocks line by line, seeing through the list marker
  * or `>` a nested one starts after (`- ```js`, `> ~~~`, `- $$`). `step(line)`
  * says whether that line is part of one (opener and closer included);
@@ -176,12 +185,13 @@ function literalTracker() {
   return {
     inside: () => fence !== null || math,
     step(line) {
-      const inner = innerLine(line);
       if (fence) {
+        const inner = continuationInner(line);
         const f = FENCE_RE.exec(inner);
         if (f && f[1][0] === fence[0] && f[1].length >= fence.length && inner.slice(f[1].length).trim() === "") fence = null;
         return true;
       }
+      const inner = innerLine(line);
       if (math) {
         if (inner.includes("$$")) math = false;
         return true;
@@ -227,16 +237,58 @@ function headingText(block) {
   return stripAnchors(lines.slice(0, -1).join(" "));
 }
 
+/** A table's delimiter row, seen through a list marker's indentation (`  --- | ---`). */
+function isBareDelimRow(line) {
+  const inner = innerLine(line);
+  return inner.includes("|") && inner.includes("-") && DELIM_ROW_RE.test(inner);
+}
+
+/** Columns of leading whitespace, a tab to the next multiple of 4. */
+function indentOf(line) {
+  let n = 0;
+  for (const ch of line) {
+    if (ch === " ") n++;
+    else if (ch === "\t") n += 4 - (n % 4);
+    else break;
+  }
+  return n;
+}
+
+/** A list item's marker and the spaces after it: their width is the item's content indent. */
+const ITEM_MARKER_RE = /^[ \t]*(?:[-*+]|\d{1,9}[.)])(?:[ \t]+|$)/;
+
+/**
+ * A heading, fence, quote or thematic break (three or more of ONE of `*`, `-`,
+ * `_`; `***___` is a one-cell row): a block that ends a table it meets.
+ */
+const TABLE_BREAK_RE =
+  /^(?:#{1,6}(?:[ \t]|$)|`{3,}|~{3,}|>|\*(?:[ \t]*\*){2,}[ \t]*$|-(?:[ \t]*-){2,}[ \t]*$|_(?:[ \t]*_){2,}[ \t]*$)/;
+
+/**
+ * Does `line` end a table nested in a list item at `tableIndent`? A blank
+ * line, a line less indented than the table (a sibling item, whatever it
+ * holds), or a block that interrupts it ends it; a row with no `|` (one cell)
+ * or one that reads like `2. cell | x` does not. A table at column 0 cannot
+ * hold a list marker, so there one ends it too.
+ */
+function endsNestedTable(line, tableIndent) {
+  if (line.trim() === "") return true;
+  const indent = indentOf(line);
+  if (indent < tableIndent) return true;
+  if (tableIndent === 0 && TOP_ITEM_RE.test(line)) return true;
+  return TABLE_BREAK_RE.test(line.trimStart());
+}
+
 /** Does this list item hold a fence, `$$` math, a table or a quote (which must stay whole)? */
 function holdsAtomic(item) {
-  return item.split("\n").some((line) => {
+  return item.split(/\r?\n/).some((line) => {
     const inner = innerLine(line);
     return (
       FENCE_RE.test(inner) ||
       inner.startsWith("$$") ||
       QUOTE_LINE_RE.test(line) ||
       inner.startsWith("|") ||
-      (inner.includes("|") && inner.includes("-") && DELIM_ROW_RE.test(inner))
+      isBareDelimRow(line)
     );
   });
 }
@@ -250,18 +302,40 @@ function atomSpans(text, kind, maxChars) {
   const whole = new Set();
   if (kind === "list") {
     // One span per top-level item, its nested lines included. A line inside a
-    // fence or `$$` block never starts an item, and an item holding one of
-    // those (or a table or quote) is never cut inside.
+    // fence or `$$` block, or a row of a table (a `2. cell | x` row is a cell,
+    // not an item), never starts an item, and an item holding one of those (or
+    // a quote) is never cut inside.
     let itemStart = 0;
     const literal = literalTracker();
+    // The open table's indentation, or -1 when none: the content indent of
+    // the list item holding it, else its header or delimiter row's, whichever
+    // is least (a delimiter row may carry extra spaces).
+    let tableIndent = -1;
+    let itemContent = -1;
+    let prevHasPipe = false;
+    let prevIndent = 0;
     let pos = 0;
     while (pos <= text.length) {
       const nl = text.indexOf("\n", pos);
-      const line = text.slice(pos, nl === -1 ? text.length : nl);
-      if (!literal.inside() && pos > 0 && TOP_ITEM_RE.test(line)) {
+      const raw = text.slice(pos, nl === -1 ? text.length : nl);
+      const line = raw.endsWith("\r") ? raw.slice(0, -1) : raw;
+      const literalLine = literal.inside();
+      if (tableIndent >= 0 && (literalLine || endsNestedTable(line, tableIndent))) tableIndent = -1;
+      const table = tableIndent >= 0;
+      if (!literalLine && !table && pos > 0 && TOP_ITEM_RE.test(line)) {
         spans.push([itemStart, pos - 1]);
         itemStart = pos;
       }
+      if (!literalLine && !table) {
+        const marker = ITEM_MARKER_RE.exec(line);
+        if (marker) itemContent = indentOf(marker[0].replace(/[^ \t]/g, " "));
+      }
+      if (!literalLine && !table && prevHasPipe && isBareDelimRow(line)) {
+        const rows = Math.min(indentOf(line), prevIndent);
+        tableIndent = itemContent >= 0 ? Math.min(itemContent, rows) : rows;
+      }
+      prevHasPipe = !literalLine && line.includes("|");
+      prevIndent = indentOf(line);
       literal.step(line);
       if (nl === -1) break;
       pos = nl + 1;

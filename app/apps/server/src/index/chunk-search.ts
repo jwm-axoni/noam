@@ -27,7 +27,9 @@ import type { ChunkReading } from "./chunks.js";
  * path + text), with the query's words OR'd so a natural-language question
  * matches the chunks holding its rarer words. Term statistics (document
  * frequency, average length) are taken over the caller's candidate chunks
- * only, so they cannot leak anything about chunks outside it. A short English
+ * only, so they cannot leak anything about chunks outside it. A chunk's length
+ * is its count of term occurrences (`term_count`, migration 063), never its
+ * distinct lexemes, so repeated filler is discounted. A short English
  * stopword list keeps "what"/"the" from matching every chunk; a query of only
  * such words keeps them.
  */
@@ -124,14 +126,14 @@ export async function searchChunks(opts: {
         WHERE NOT approved_only OR approved_rev IS NOT NULL
      ),
      stats AS (
-       SELECT count(*)::float8 AS n, coalesce(avg(length(c.search_tsv)), 1)::float8 AS avgdl
+       SELECT count(*)::float8 AS n, coalesce(avg(c.term_count), 1)::float8 AS avgdl
          FROM note_chunks c JOIN cand USING (doc_id, reading)
         WHERE c.vault_id = $1 AND (c.reading = 'live' OR c.revision = cand.approved_rev)
      ),
      -- The same predicate again rather than a shared CTE, so the match can use
      -- the GIN index instead of scanning a materialized candidate set.
      matched AS (
-       SELECT c.doc_id, c.reading, c.chunk_id, c.search_tsv
+       SELECT c.doc_id, c.reading, c.chunk_id, c.search_tsv, c.term_count
          FROM note_chunks c JOIN cand USING (doc_id, reading)
         WHERE c.vault_id = $1 AND (c.reading = 'live' OR c.revision = cand.approved_rev)
           AND c.search_tsv @@ $4::tsquery
@@ -139,7 +141,7 @@ export async function searchChunks(opts: {
      tf AS (
        SELECT m.doc_id, m.reading, m.chunk_id, u.lexeme,
               coalesce(array_length(u.positions, 1), 1)::float8 AS tf,
-              length(m.search_tsv)::float8 AS dl
+              m.term_count::float8 AS dl
          FROM matched m, unnest(m.search_tsv) u
         WHERE u.lexeme = ANY($6::text[])
      ),
