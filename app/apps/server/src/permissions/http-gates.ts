@@ -13,6 +13,7 @@ import {
 import { listPublishedReadableDocsInVault, listReadableDocsInVault, vaultAccess } from "./vault-docs.js";
 import { userGroupIdsSql } from "./groups.js";
 import { kbDraftWriteAllowed } from "./kb-drafts.js";
+import { referencedVaultPaths } from "./attachment-refs.js";
 
 type Queryable = Pick<pg.Pool, "query">;
 
@@ -87,11 +88,6 @@ function embedsSql(alias: string, needles: string[], side: "grant" | "withhold")
     .join("\n          OR ")})`;
 }
 
-/** `$a::text[], $b::text[], ...` for an unnest of the needle columns. */
-const needleParams = (first: number) =>
-  Array.from({ length: NEEDLES }, (_, k) => `$${first + k}::text[]`).join(", ");
-const needleCols = Array.from({ length: NEEDLES }, (_, k) => `n${k}`);
-const unnestNeedles = needleCols.map((c) => `p.${c}`);
 const singleNeedles = (first: number) => Array.from({ length: NEEDLES }, (_, k) => `$${first + k}`);
 
 /**
@@ -123,78 +119,24 @@ function textsSql(vaultParam: string, liveIds: string, approvedIds: string): str
     ) t`;
 }
 
-/** Escape a literal for a Postgres ARE regex. */
-function regexEscape(s: string): string {
-  return s.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
-}
-
-/** One alternation of every spelling of `path`, escaped. */
-function spellingsRegex(path: string): string {
-  return `(?:${[...new Set(spellings(path))].map(regexEscape).join("|")})`;
-}
+/** How many candidate texts are read into this process at a time. */
+const TEXT_BATCH = 100;
 
 /**
- * Where a path a text names may start: the start of the text or of a link
- * destination or value (`(`, `[`, `<`, a quote, whitespace, `|`, `:` as in
- * `asset:attachments/…`, `=`, `,`, a backtick). Without it a published
- * `/archive/attachments/cover.png` also named a draft-only
- * `attachments/cover.png`.
- */
-const PATH_START = "(?:^|[[:space:]([<\"'`|:=,])";
-/**
- * What may follow a path for it to be the WHOLE path a text names: the end of
- * the text or a character that cannot continue a file name. Without it a
- * published `attachments/cover.png.webp` (or `cover.png-v2`) also named the
- * draft-only `attachments/cover.png`. A space still ends a path, because
- * `![](a.png "title")` needs it; a raw-spelled `a.png (1).png` embedded with
- * spaces therefore still names `a.png` too (known gap).
- */
-const PATH_END = "(?=$|[^[:alnum:]._~%+=@!$&/-])";
-
-/**
- * `path` written relative to folder `dir` ('' = the root), as the editor would
- * resolve it back: `KB/diagram.png` from `KB/Office` is `../diagram.png`. Null
- * from the root, where the relative spelling IS the full path.
- */
-function relativeTo(dir: string, path: string, caseless: boolean): string | null {
-  if (!dir) return null;
-  const from = dir.split("/");
-  const to = path.split("/");
-  const same = (a: string, b: string) => (caseless ? a.toLowerCase() === b.toLowerCase() : a === b);
-  let common = 0;
-  while (common < from.length && common < to.length - 1 && same(from[common], to[common])) common++;
-  return "../".repeat(from.length - common) + to.slice(common).join("/");
-}
-
-/**
- * The regex a text in folder `dir` must match to name `path`:
- *  - the full vault path, from the start of a destination, optionally rooted
- *    (`/`), dotted (`./`) or climbing (`../`), as `noam_cover: attachments/…`,
- *    `asset:attachments/…`, `![](/attachments/…)` and `![](../attachments/…)` all
- *    name it; or
- *  - the path relative to the note's own folder (`./plan.png`, `maps/site.png`,
- *    `../diagram.png`), as the editor resolves it.
- * The grant side wants the whole path at both ends. The withhold side lets the
- * full path match anywhere (withholding more is the safe way) and bounds only
- * the relative one, which as a bare file name would match far too much.
- */
-function referenceRegex(path: string, dir: string, side: "grant" | "withhold"): string {
-  const rel = relativeTo(dir, path, side === "withhold");
-  const relAlt = rel ? `|${PATH_START}(?:\\./)?${spellingsRegex(rel)}${PATH_END}` : "";
-  const full = side === "grant"
-    ? `${PATH_START}(?:/|\\./|(?:\\.\\./)+)?${spellingsRegex(path)}${PATH_END}`
-    : spellingsRegex(path);
-  return `(?:${full}${relAlt})`;
-}
-
-/**
- * Which of `paths` some text names (see {@link referenceRegex}), on the grant
- * or the withhold side ({@link embedsSql} explains why the two differ in case).
+ * Which of `paths` some text names, on the grant or the withhold side.
  *
- * Two queries, so no text is ever read into this process: the first finds the
- * texts that contain a path's FILE NAME at all (a plain LIKE, which every way
- * of naming the file needs), with their folder; the second checks each of
- * those (text, path) pairs against the regex built for that text's folder.
+ * A text names a path when one of its link, embed or frontmatter destinations
+ * resolves to it (`attachment-refs.ts referencedVaultPaths`, the editor's own
+ * reading: whole destinations, decoded, `.`/`..` normalised from the note's
+ * folder). The grant side compares exactly; the withhold side ignores case
+ * ({@link embedsSql} explains why) and also counts any mention of the full
+ * path as a plain substring, since withholding more is the safe way.
+ *
+ * Postgres only narrows the texts, never the pairs: ONE row per text that
+ * holds one of the paths' file names in any spelling, or holds a `%XX` escape
+ * (`chart%2epng` spells `chart.png` with no fixed substring). Each of those
+ * texts is then read once, in batches, and parsed once, however many of the
+ * paths share its file name.
  */
 async function referencedPaths(
   db: Queryable,
@@ -206,35 +148,53 @@ async function referencedPaths(
 ): Promise<Set<string>> {
   const live = [...liveIds];
   const approved = [...approvedIds];
-  if (paths.length === 0 || (live.length === 0 && approved.length === 0)) return new Set();
-  const names = paths.map((path) => path.slice(path.lastIndexOf("/") + 1));
-  const { rows: hits } = await db.query<{ rel_path: string; doc_id: string; src: string; dir: string }>(
-    `WITH t AS NOT MATERIALIZED (SELECT * FROM ${textsSql("$1", "$2", "$3")})
-     SELECT DISTINCT p.rel_path, t.doc_id, t.src, t.dir
-       FROM unnest($4::text[], ${needleParams(5)}) AS p(rel_path, ${needleCols.join(", ")})
-       JOIN t ON ${embedsSql("t", unnestNeedles, side)}`,
-    [vaultId, live, approved, paths, ...referenceNeedles(names)],
+  const found = new Set<string>();
+  if (paths.length === 0 || (live.length === 0 && approved.length === 0)) return found;
+  const caseless = side === "withhold";
+  const key = (path: string) => (caseless ? path.toLowerCase() : path);
+  const wanted = new Map<string, string[]>();
+  for (const path of paths) {
+    const k = key(path);
+    wanted.set(k, [...(wanted.get(k) ?? []), path]);
+  }
+  const names = [
+    ...new Set(paths.flatMap((path) => spellings(path.slice(path.lastIndexOf("/") + 1)))),
+  ].map(likeEscape);
+  const like = caseless ? "ILIKE" : "LIKE";
+  const { rows: candidates } = await db.query<{ doc_id: string; src: string }>(
+    `SELECT t.doc_id, t.src FROM ${textsSql("$1", "$2", "$3")}
+      WHERE t.content ~ '%[0-9A-Fa-f]{2}'
+         OR EXISTS (SELECT 1 FROM unnest($4::text[]) AS n(x)
+                     WHERE t.content ${like} '%' || n.x || '%' ESCAPE '\\')`,
+    [vaultId, live, approved, names],
   );
-  if (hits.length === 0) return new Set();
-  const { rows } = await db.query<{ rel_path: string }>(
-    `WITH t AS NOT MATERIALIZED (SELECT * FROM ${textsSql("$1", "$2", "$3")})
-     SELECT DISTINCT c.rel_path
-       FROM unnest($4::text[], $5::text[], $6::text[], $7::text[]) AS c(doc_id, src, rel_path, rx)
-      WHERE EXISTS (
-        SELECT 1 FROM t WHERE t.doc_id = c.doc_id AND t.src = c.src
-           AND t.content ${side === "grant" ? "~" : "~*"} c.rx
-      )`,
-    [
-      vaultId,
-      hits.filter((h) => h.src === "live").map((h) => h.doc_id),
-      hits.filter((h) => h.src === "approved").map((h) => h.doc_id),
-      hits.map((h) => h.doc_id),
-      hits.map((h) => h.src),
-      hits.map((h) => h.rel_path),
-      hits.map((h) => referenceRegex(h.rel_path, h.dir ?? "", side)),
-    ],
-  );
-  return new Set(rows.map((r) => r.rel_path));
+  const substrings = caseless
+    ? paths.map((path) => ({ path, spellings: [...new Set(spellings(path).map((x) => x.toLowerCase()))] }))
+    : [];
+  for (let i = 0; i < candidates.length; i += TEXT_BATCH) {
+    const batch = candidates.slice(i, i + TEXT_BATCH);
+    const { rows } = await db.query<{ content: string; dir: string | null }>(
+      `SELECT t.content, t.dir FROM ${textsSql("$1", "$2", "$3")}`,
+      [
+        vaultId,
+        batch.filter((c) => c.src === "live").map((c) => c.doc_id),
+        batch.filter((c) => c.src === "approved").map((c) => c.doc_id),
+      ],
+    );
+    for (const row of rows) {
+      for (const ref of referencedVaultPaths(row.content, row.dir ?? "")) {
+        for (const path of wanted.get(key(ref)) ?? []) found.add(path);
+      }
+      if (caseless) {
+        const lower = row.content.toLowerCase();
+        for (const s of substrings) {
+          if (!found.has(s.path) && s.spellings.some((x) => lower.includes(x))) found.add(s.path);
+        }
+      }
+    }
+    if (found.size === paths.length) break;
+  }
+  return found;
 }
 
 /**

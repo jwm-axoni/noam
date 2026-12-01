@@ -14,6 +14,7 @@ import {
   seedNote,
   seedOrg,
   seedShare,
+  seedUser,
   seedVault,
   seedVaultGrant,
 } from "./helpers/seed.js";
@@ -427,5 +428,103 @@ describe("isEmbeddedInVault and adopting a path", () => {
     expect(res.status).toBeLessThan(300);
     expect((await pool.query("SELECT rel_path FROM blobs WHERE id = $1", [planId])).rows[0].rel_path).toBe(plan);
     expect(await listed(f.reader, f.vault)).toContain(plan);
+  });
+});
+
+/** A subfolder of the fixture's knowledge base with one page in it. */
+async function officeGuide(f: Awaited<ReturnType<typeof fixture>>): Promise<string> {
+  const office = await seedFolder(f.vault, await kbFolderOf(f.page), "Office", "Knowledge base/Office");
+  return seedNote(f.vault, office, "Knowledge base/Office/Guide.md", f.editor.userId);
+}
+
+describe.each<Mode>(["vault-wide", "scoped"])("destinations resolve exactly as the editor reads them (%s)", (mode) => {
+  it("../ from a subfolder names only the path it resolves to, never the root's", async () => {
+    const f = await fixture(mode);
+    const guide = await officeGuide(f);
+    await seedApproval(f.vault, guide, "![](../attachments/cover.png)\n", f.owner.userId);
+    await seedIndex(f.vault, guide, "---\nnoam_cover: attachments/cover.png\n---\n![](../attachments/cover.png)\n");
+    const kbCover = await seedBlob(f.vault, f.org, "Knowledge base/attachments/cover.png");
+    const rootCover = await seedBlob(f.vault, f.org, "attachments/cover.png");
+    const got = await listed(f.reader, f.vault);
+    expect(got).toContain("Knowledge base/attachments/cover.png");
+    expect(got).not.toContain("attachments/cover.png");
+    expect((await get(f.reader, `/api/blobs/${kbCover}`)).status).toBe(200);
+    expect((await get(f.reader, `/api/blobs/${rootCover}`)).status).toBe(403);
+  });
+
+  it("mid-path .. and %2e-encoded names are resolved, on the withhold side and once approved", async () => {
+    const f = await fixture(mode);
+    const guide = await officeGuide(f);
+    const draft = "![](../maps/../draft-diagram.png)\n\n![](../chart%2epng)\n";
+    await seedApproval(f.vault, guide, "nothing yet\n", f.owner.userId);
+    await seedIndex(f.vault, guide, draft);
+    const diagram = await seedBlob(f.vault, f.org, "Knowledge base/draft-diagram.png");
+    const chart = await seedBlob(f.vault, f.org, "Knowledge base/chart.png");
+    // Draft only: withheld from the vault-wide reader too (it is no orphan).
+    let got = await listed(f.reader, f.vault);
+    expect(got).not.toContain("Knowledge base/draft-diagram.png");
+    expect(got).not.toContain("Knowledge base/chart.png");
+    expect((await get(f.reader, `/api/blobs/${diagram}`)).status).toBe(403);
+    expect((await get(f.reader, `/api/blobs/${chart}`)).status).toBe(403);
+    expect(await isEmbeddedInVault(f.vault, "Knowledge base/draft-diagram.png")).toBe(true);
+    expect(await isEmbeddedInVault(f.vault, "Knowledge base/chart.png")).toBe(true);
+    // Published: both are the reader's.
+    await seedApproval(f.vault, guide, draft, f.owner.userId);
+    got = await listed(f.reader, f.vault);
+    expect(got).toEqual(expect.arrayContaining(["Knowledge base/draft-diagram.png", "Knowledge base/chart.png"]));
+    expect((await get(f.reader, `/api/blobs/${chart}`)).status).toBe(200);
+  });
+
+  it("a whole destination with filename punctuation never names its shorter prefix", async () => {
+    const f = await fixture(mode);
+    await seedApproval(
+      f.vault, f.page,
+      "![](</attachments/cover.png(1).png>)\n\n![[attachments/cover.png(1).png]]\n\n![](/attachments/cover%20(2).png)\n",
+      f.owner.userId,
+    );
+    await seedIndex(f.vault, f.page, "---\nnoam_cover: attachments/cover.png\n---\n");
+    const long = await seedBlob(f.vault, f.org, "attachments/cover.png(1).png");
+    const spaced = await seedBlob(f.vault, f.org, "attachments/cover (2).png");
+    const short = await seedBlob(f.vault, f.org, "attachments/cover.png");
+    const got = await listed(f.reader, f.vault);
+    expect(got).toEqual(expect.arrayContaining(["attachments/cover.png(1).png", "attachments/cover (2).png"]));
+    expect(got).not.toContain("attachments/cover.png");
+    expect((await get(f.reader, `/api/blobs/${long}`)).status).toBe(200);
+    expect((await get(f.reader, `/api/blobs/${spaced}`)).status).toBe(200);
+    expect((await get(f.reader, `/api/blobs/${short}`)).status).toBe(403);
+  });
+});
+
+describe("many paths sharing one file name", () => {
+  it("reads each text once: rows scale with texts plus paths, not texts times paths", async () => {
+    const org = await seedOrg("Fan Co", `fan-${randomUUID()}`);
+    const member = await seedUser(`member-${randomUUID()}@kbatt.test`);
+    await seedMember(org, member, "member");
+    const vault = await seedVault(org); // never shared: the member reads what they wrote
+    const N = 200;
+    const prefix = `fan-${randomUUID()}-`; // note_index outlives resetDb, so ids must be fresh
+    await pool.query(
+      `INSERT INTO notes (id, vault_id, folder_id, title, rel_path, doc_id, created_by)
+       SELECT $4 || i, $1, NULL, 'N' || i, 'N' || i || '.md', $4 || i, $2 FROM generate_series(1, $3) AS i`,
+      [vault, member, N, prefix],
+    );
+    await pool.query(
+      `INSERT INTO note_index (doc_id, vault_id, title, content)
+       SELECT $3 || i, $1, 'N' || i, '![](dir' || i || '/diagram.png)' FROM generate_series(1, $2) AS i`,
+      [vault, N, prefix],
+    );
+    const blobs = Array.from({ length: N }, (_, i) => ({ rel_path: `dir${i + 1}/diagram.png` }));
+    let rowsSeen = 0;
+    const counting = {
+      query: async (...args: Parameters<typeof pool.query>) => {
+        const result = await (pool.query as (...a: unknown[]) => Promise<{ rows: unknown[] }>)(...args);
+        rowsSeen += result.rows.length;
+        return result;
+      },
+    } as unknown as typeof pool;
+    const out = await filterReadableBlobs(member, vault, blobs, counting);
+    expect(out).toHaveLength(N);
+    // Every text and every path a few times over is fine; N x N (40,000) is not.
+    expect(rowsSeen).toBeLessThan(10 * N);
   });
 });
