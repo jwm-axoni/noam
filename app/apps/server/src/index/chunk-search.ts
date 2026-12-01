@@ -1,0 +1,187 @@
+import type pg from "pg";
+import { pool as defaultPool } from "../db/pool.js";
+import { listPublishedReadableDocsInVault, listReadableDocsInVault } from "../permissions/vault-docs.js";
+import type { ChunkReading } from "./chunks.js";
+
+/**
+ * Keyword search over the passage index (migration 062), readable set FIRST.
+ *
+ * The caller says which notes may be searched and in which reading:
+ *
+ *   live      notes the caller reads live (their current text);
+ *   approved  notes the caller may read ONLY as published (a knowledge base
+ *             page for a published-only reader): only their approved chunks
+ *             are searched, so a never-approved one finds nothing;
+ *   approvedFirst  a note in `live` that has an approved reading is searched
+ *             in that reading instead, as the Ask answers from approved text.
+ *
+ * Only chunks of those notes, in that reading, of live notes in this vault are
+ * ever scored, so a chunk the caller may not read is never matched, counted
+ * or returned. Works with `embedding IS NULL` everywhere: nothing here reads
+ * an embedding (hybrid ranking is #202).
+ *
+ * Ranking is BM25 over the chunk's `search_tsv` ('simple' config: heading
+ * path + text), with the query's words OR'd so a natural-language question
+ * matches the chunks holding its rarer words. Term statistics (document
+ * frequency, average length) are taken over the caller's candidate chunks
+ * only, so they cannot leak anything about chunks outside it. A short English
+ * stopword list keeps "what"/"the" from matching every chunk; a query of only
+ * such words keeps them.
+ */
+
+type Queryable = Pick<pg.Pool, "query">;
+
+export const CHUNK_SEARCH_MAX_K = 200;
+const K1 = 1.2;
+const B = 0.75;
+
+const STOPWORDS = new Set(
+  (
+    "a an and are as at be been but by can could did do does for from had has have how i if in into is it its " +
+    "me my of on or our should so than that the their them then there these they this those to was we were " +
+    "what when where which who whom why will with would you your about after any all also before between " +
+    "both each get gets got more most must new not only other over same some such under up us very"
+  ).split(" "),
+);
+
+export interface ChunkSearchHit {
+  docId: string;
+  reading: ChunkReading;
+  chunkId: string;
+  ordinal: number;
+  headingPath: string;
+  blockId: string | null;
+  text: string;
+  revision: string;
+  score: number;
+}
+
+/** The query's searchable lexemes, as Postgres' 'simple' parser splits them. */
+export async function queryLexemes(query: string, db: Queryable = defaultPool): Promise<string[]> {
+  const { rows } = await db.query<{ lexeme: string }>(
+    "SELECT DISTINCT lexeme FROM unnest(to_tsvector('simple'::regconfig, left($1, 1000))) ORDER BY lexeme",
+    [query],
+  );
+  // A lexeme is used verbatim in a tsquery literal: keep quoting trivial.
+  const all = rows.map((r) => r.lexeme).filter((l) => l.length > 0 && !/['\\]/.test(l));
+  const kept = all.filter((l) => !STOPWORDS.has(l));
+  return kept.length > 0 ? kept : all;
+}
+
+export async function searchChunks(opts: {
+  vaultId: string;
+  query: string;
+  k: number;
+  live: Iterable<string>;
+  approved?: Iterable<string>;
+  approvedFirst?: boolean;
+  db?: Queryable;
+}): Promise<ChunkSearchHit[]> {
+  const db = opts.db ?? defaultPool;
+  const k = Math.min(Math.max(0, Math.floor(opts.k)), CHUNK_SEARCH_MAX_K);
+  const approvedOnly = [...new Set(opts.approved ?? [])];
+  const approvedSet = new Set(approvedOnly);
+  const live = [...new Set(opts.live)].filter((id) => !approvedSet.has(id));
+  if (k === 0 || live.length + approvedOnly.length === 0) return [];
+  const terms = await queryLexemes(opts.query, db);
+  if (terms.length === 0) return [];
+  const tsquery = terms.map((t) => `'${t}'`).join(" | ");
+
+  const { rows } = await db.query<{
+    doc_id: string;
+    reading: ChunkReading;
+    chunk_id: string;
+    ordinal: number;
+    heading_path: string;
+    block_id: string | null;
+    text: string;
+    revision: string;
+    score: number;
+  }>(
+    `WITH cand AS (
+       SELECT d.id AS doc_id,
+              CASE WHEN d.approved_only THEN 'approved'
+                   WHEN $5 AND EXISTS (
+                     SELECT 1 FROM note_chunk_state s WHERE s.doc_id = d.id AND s.reading = 'approved'
+                   ) THEN 'approved'
+                   ELSE 'live' END AS reading
+         FROM (SELECT id, false AS approved_only FROM unnest($2::text[]) AS l(id)
+               UNION ALL
+               SELECT id, true FROM unnest($3::text[]) AS a(id)) d
+         JOIN notes n ON n.id = d.id AND n.vault_id = $1 AND n.deleted_at IS NULL
+     ),
+     stats AS (
+       SELECT count(*)::float8 AS n, coalesce(avg(length(c.search_tsv)), 1)::float8 AS avgdl
+         FROM note_chunks c JOIN cand USING (doc_id, reading)
+        WHERE c.vault_id = $1
+     ),
+     matched AS (
+       SELECT c.doc_id, c.reading, c.chunk_id, c.search_tsv
+         FROM note_chunks c JOIN cand USING (doc_id, reading)
+        WHERE c.vault_id = $1 AND c.search_tsv @@ $4::tsquery
+     ),
+     tf AS (
+       SELECT m.doc_id, m.reading, m.chunk_id, u.lexeme,
+              coalesce(array_length(u.positions, 1), 1)::float8 AS tf,
+              length(m.search_tsv)::float8 AS dl
+         FROM matched m, unnest(m.search_tsv) u
+        WHERE u.lexeme = ANY($6::text[])
+     ),
+     df AS (SELECT lexeme, count(*)::float8 AS df FROM tf GROUP BY lexeme),
+     scored AS (
+       SELECT tf.doc_id, tf.reading, tf.chunk_id,
+              sum(ln(1 + (stats.n - df.df + 0.5) / (df.df + 0.5))
+                  * tf.tf * ($7::float8 + 1)
+                  / (tf.tf + $7::float8 * (1 - $8::float8 + $8::float8 * tf.dl / greatest(stats.avgdl, 1)))) AS score
+         FROM tf JOIN df USING (lexeme) CROSS JOIN stats
+        GROUP BY tf.doc_id, tf.reading, tf.chunk_id
+     )
+     SELECT s.doc_id, s.reading, s.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, c.revision,
+            s.score::float8 AS score
+       FROM scored s
+       JOIN note_chunks c ON c.doc_id = s.doc_id AND c.reading = s.reading AND c.chunk_id = s.chunk_id
+      ORDER BY s.score DESC, s.doc_id, c.ordinal
+      LIMIT $9`,
+    [opts.vaultId, live, approvedOnly, tsquery, opts.approvedFirst === true, terms, K1, B, k],
+  );
+  return rows.map((r) => ({
+    docId: r.doc_id,
+    reading: r.reading,
+    chunkId: r.chunk_id,
+    ordinal: r.ordinal,
+    headingPath: r.heading_path,
+    blockId: r.block_id,
+    text: r.text,
+    revision: r.revision,
+    score: Number(r.score),
+  }));
+}
+
+/** Doc ids in the order of their best chunk. */
+export function docsByBestChunk(hits: ChunkSearchHit[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const h of hits) {
+    if (seen.has(h.docId)) continue;
+    seen.add(h.docId);
+    out.push(h.docId);
+  }
+  return out;
+}
+
+/**
+ * The readings a person may search: what they read live, and the pages they
+ * may read only as published (`listPublishedReadableDocsInVault` minus the
+ * live set). The two sets come from the resolver's own readable-set duals,
+ * so chunk search follows every rule they do.
+ */
+export async function chunkReadingsFor(
+  userId: string,
+  vaultId: string,
+  db: Queryable = defaultPool,
+): Promise<{ live: Set<string>; approved: Set<string> }> {
+  const live = await listReadableDocsInVault(userId, vaultId, db);
+  const published = await listPublishedReadableDocsInVault(userId, vaultId, db);
+  const approved = new Set([...published].filter((id) => !live.has(id)));
+  return { live, approved };
+}

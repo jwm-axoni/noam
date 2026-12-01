@@ -8,6 +8,7 @@ import {
 import { pool } from "../../db/pool.js";
 import { resweepNotes } from "../../governance/sweep.js";
 import { clearInReview, dbNow, isNamedVerifier, readLifecycle } from "../../governance/verification.js";
+import { chunkDoc } from "../../index/chunks.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { orgRole } from "../../permissions/lookup.js";
 import { effectivePermission } from "../../permissions/resolver.js";
@@ -132,6 +133,9 @@ export function createApprovalRoutes(deps: ApprovalRouteDeps): Hono {
       // and ends a pending review request it has seen.
       await clearInReview(docId, { approvedRevision: approval.revision, textReadAt });
       await resweepNotes(note.organization_id, [docId]);
+      // The approved reading of the passage index (index/chunks.ts). Derived
+      // and rebuilt by the indexer and the backfill, so a failure only logs.
+      await chunkDoc(docId).catch((err) => console.error(`[chunks] approved reading of ${docId}:`, err));
       return c.json(
         {
           id: approval.id,

@@ -1,0 +1,421 @@
+import type { Server } from "@hocuspocus/server";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { chunkMarkdown } from "@noam/contracts/chunks";
+import { recordApproval } from "../src/approvals/store.js";
+import { createApp } from "../src/http/app.js";
+import {
+  enqueueChunkBackfill,
+  kickChunkBackfills,
+  needsChunking,
+  resumeChunkBackfills,
+  runChunkBackfill,
+} from "../src/index/chunk-backfill.js";
+import { chunkReadingsFor, docsByBestChunk, searchChunks } from "../src/index/chunk-search.js";
+import { indexDoc } from "../src/index/indexer.js";
+import { createDocWriter, revisionOf } from "../src/mcp/doc-writer.js";
+import type { SyncContext } from "../src/sync/hocuspocus.js";
+import { testAppDeps } from "./helpers/app.js";
+import { signUp, type TestUser } from "./helpers/auth.js";
+import { pool, resetDb } from "./helpers/db.js";
+import { seedItemPrivate, seedMember, seedShare, seedNote, seedOrg, seedVault, seedVaultGrant } from "./helpers/seed.js";
+
+/**
+ * The passage index (issue #200, migration 062): live and approved chunks per
+ * note, diffed on every re-index, purged with the note, a resumable backfill
+ * with its status on Settings › System, and keyword search over chunks that
+ * starts from the readable set.
+ */
+
+function serverWithNoLiveDocs(): Server<SyncContext> {
+  return { hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>;
+}
+const docWriter = createDocWriter(serverWithNoLiveDocs());
+const app = createApp(testAppDeps({ docWriter }));
+
+async function http(user: TestUser | null, method: string, path: string, body?: unknown) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (user) headers.authorization = `Bearer ${user.token}`;
+  const res = await app.fetch(
+    new Request(`http://local/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
+  );
+  return { status: res.status, body: (await res.json().catch(() => null)) as any };
+}
+
+interface ChunkRow {
+  chunk_id: string;
+  reading: string;
+  heading_path: string;
+  text: string;
+  embedding: unknown;
+  embedder_id: string | null;
+  revision: string;
+}
+async function chunks(docId: string, reading: "live" | "approved" = "live"): Promise<ChunkRow[]> {
+  const { rows } = await pool.query<ChunkRow>(
+    `SELECT chunk_id, reading, heading_path, text, embedding, embedder_id, revision
+       FROM note_chunks WHERE doc_id = $1 AND reading = $2 ORDER BY ordinal`,
+    [docId, reading],
+  );
+  return rows;
+}
+
+const filler = (topic: string, n = 6) =>
+  Array.from({ length: n }, (_, i) => `Line ${i} about ${topic} with enough words to read like a policy.`).join(" ");
+const POLICY = [
+  "---",
+  "type: Policy",
+  "tags: [hr, leave]",
+  "---",
+  "# Leave policy",
+  "",
+  `Intro. ${filler("the basics")}`,
+  "",
+  "## Parental leave",
+  "",
+  `New parents get sixteen weeks. ${filler("parental leave")}`,
+  "",
+  "## Sick leave ^sick",
+  "",
+  `Sick days are unlimited. ${filler("sick days")}`,
+  "",
+  "## Carry over",
+  "",
+  `Unused days carry over to March. ${filler("carry over")}`,
+  "",
+].join("\n");
+
+async function fixture() {
+  const owner = await signUp(`owner-${crypto.randomUUID()}@chunks.test`, undefined, "Olive Owner");
+  const member = await signUp(`member-${crypto.randomUUID()}@chunks.test`, undefined, "Mo Member");
+  const outsider = await signUp(`outsider-${crypto.randomUUID()}@chunks.test`);
+  const org = await seedOrg("Chunks", `chunks-${crypto.randomUUID()}`);
+  await seedMember(org, owner.userId, "owner");
+  await seedMember(org, member.userId, "member");
+  await seedVaultGrant(org, "edit");
+  const vault = await seedVault(org);
+  const note = async (relPath: string, text: string, createdBy = owner.userId) => {
+    const id = await seedNote(vault, null, relPath, createdBy);
+    // seedNote stores the path as the title; a real note's title is unset, so
+    // the index names it by its file name.
+    await pool.query("UPDATE notes SET title = NULL WHERE id = $1", [id]);
+    await docWriter.setContent(vault, id, text);
+    return id;
+  };
+  return { owner, member, outsider, org, vault, note };
+}
+
+describe("passage index", () => {
+  beforeEach(resetDb);
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  it("chunks the live text on index, with heading paths, metadata and no embedding", async () => {
+    const f = await fixture();
+    const doc = await f.note("HR/Leave policy.md", POLICY);
+    const rows = await chunks(doc);
+    expect(rows.map((r) => r.heading_path)).toEqual([
+      "Leave policy",
+      "Leave policy › Parental leave",
+      "Leave policy › Sick leave",
+      "Leave policy › Carry over",
+    ]);
+    expect(rows.find((r) => r.heading_path.endsWith("Sick leave"))!.chunk_id).toBe("b:sick");
+    expect(rows.every((r) => r.embedding === null && r.embedder_id === null)).toBe(true);
+    expect(rows.every((r) => r.revision === revisionOf(POLICY))).toBe(true);
+    expect(rows.some((r) => r.text.includes("type: Policy"))).toBe(false);
+    const { rows: meta } = await pool.query("SELECT DISTINCT note_type, tags FROM note_chunks WHERE doc_id = $1", [doc]);
+    expect(meta).toEqual([{ note_type: "Policy", tags: ["hr", "leave"] }]);
+    expect(await chunks(doc, "approved")).toEqual([]);
+  });
+
+  it("keeps an unchanged chunk's embedding across an edit and clears a changed one", async () => {
+    const f = await fixture();
+    const doc = await f.note("Leave policy.md", POLICY);
+    await pool.query("UPDATE note_chunks SET embedding = '[0.1, 0.2]'::jsonb, embedder_id = 'test-embedder' WHERE doc_id = $1", [doc]);
+    const before = await chunks(doc);
+
+    const edited = POLICY.replace("carry over to March", "carry over to April").replace(
+      "## Carry over",
+      "## Remote work\n\nWork from anywhere two days a week.\n\n## Carry over",
+    );
+    await docWriter.setContent(f.vault, doc, edited);
+    const after = await chunks(doc);
+
+    const byId = new Map(before.map((r) => [r.chunk_id, r]));
+    for (const r of after) {
+      const old = byId.get(r.chunk_id);
+      const same = old && old.text === r.text && old.heading_path === r.heading_path;
+      if (same) {
+        expect(r.embedding, r.heading_path).toEqual([0.1, 0.2]);
+        expect(r.embedder_id).toBe("test-embedder");
+      } else {
+        expect(r.embedding, r.heading_path).toBeNull();
+        expect(r.embedder_id).toBeNull();
+      }
+      expect(r.revision).toBe(revisionOf(edited));
+    }
+    const kept = after.filter((r) => r.embedding !== null).map((r) => r.heading_path);
+    expect(kept).toEqual(["Leave policy", "Leave policy › Parental leave", "Leave policy › Sick leave"]);
+    expect(after.find((r) => r.heading_path.endsWith("Remote work"))?.embedding).toBeNull();
+    // The old Carry over chunk is gone, not left beside the new one.
+    expect(after.filter((r) => r.heading_path.endsWith("Carry over"))).toHaveLength(1);
+    expect(after.some((r) => r.text.includes("March"))).toBe(false);
+    // A rename keeps every id but changes what the embedder sees, so it clears.
+    await pool.query("UPDATE notes SET title = NULL, rel_path = 'Time off.md' WHERE id = $1", [doc]);
+    await indexDoc(doc);
+    const renamed = await chunks(doc);
+    expect(renamed.map((r) => r.chunk_id)).toEqual(after.map((r) => r.chunk_id));
+    expect(renamed[1].heading_path).toBe("Time off › Leave policy › Parental leave");
+    expect(renamed.every((r) => r.embedding === null)).toBe(true);
+  });
+
+  it("stores the approved reading apart and moves it only on approval", async () => {
+    const f = await fixture();
+    const doc = await f.note("Leave policy.md", POLICY);
+    const approve = (text: string) => http(f.owner, "POST", `/notes/${doc}/approvals`, { expectedRevision: revisionOf(text) });
+    expect((await approve(POLICY)).status).toBe(201);
+    const approvedA = await chunks(doc, "approved");
+    expect(approvedA.map((r) => r.text)).toEqual((await chunks(doc)).map((r) => r.text));
+    expect(approvedA.every((r) => r.revision === revisionOf(POLICY))).toBe(true);
+
+    const draft = POLICY.replace("sixteen weeks", "twenty weeks");
+    await docWriter.setContent(f.vault, doc, draft);
+    expect((await chunks(doc)).some((r) => r.text.includes("twenty weeks"))).toBe(true);
+    const stillA = await chunks(doc, "approved");
+    expect(stillA).toEqual(approvedA);
+    expect(stillA.some((r) => r.text.includes("twenty weeks"))).toBe(false);
+
+    // A rename since the approval: the approved reading keeps the approved name.
+    await pool.query("UPDATE notes SET title = NULL, rel_path = 'Renamed policy.md' WHERE id = $1", [doc]);
+    await indexDoc(doc);
+    expect((await chunks(doc))[0].heading_path).toBe("Renamed policy › Leave policy");
+    expect((await chunks(doc, "approved"))[0].heading_path).toBe("Leave policy");
+
+    expect((await approve(draft)).status).toBe(201);
+    const approvedB = await chunks(doc, "approved");
+    expect(approvedB.some((r) => r.text.includes("twenty weeks"))).toBe(true);
+    expect(approvedB.every((r) => r.revision === revisionOf(draft))).toBe(true);
+    expect(approvedB[0].heading_path).toBe("Renamed policy › Leave policy");
+  });
+
+  it("leaves no chunk behind a soft delete, a hard delete or a vault delete", async () => {
+    const f = await fixture();
+    const a = await f.note("A.md", POLICY);
+    const b = await f.note("B.md", POLICY);
+    const c = await f.note("C.md", POLICY);
+    await http(f.owner, "POST", `/notes/${a}/approvals`, { expectedRevision: revisionOf(POLICY) });
+    expect((await chunks(a, "approved")).length).toBeGreaterThan(0);
+    const orphans = async () =>
+      (
+        await pool.query(
+          `SELECT count(*)::int AS n FROM note_chunks c LEFT JOIN notes n ON n.id = c.doc_id
+            WHERE n.id IS NULL OR n.deleted_at IS NOT NULL`,
+        )
+      ).rows[0].n +
+      (
+        await pool.query(
+          `SELECT count(*)::int AS n FROM note_chunk_state s LEFT JOIN notes n ON n.id = s.doc_id
+            WHERE n.id IS NULL OR n.deleted_at IS NOT NULL`,
+        )
+      ).rows[0].n;
+
+    // Soft delete through the real route.
+    expect((await http(f.owner, "DELETE", `/notes/${a}`)).status).toBeLessThan(300);
+    expect(await chunks(a)).toEqual([]);
+    expect(await chunks(a, "approved")).toEqual([]);
+    expect(await orphans()).toBe(0);
+    // A re-index of a deleted note does not bring them back.
+    await indexDoc(a);
+    expect(await chunks(a)).toEqual([]);
+
+    await pool.query("DELETE FROM notes WHERE id = $1", [b]);
+    expect(await chunks(b)).toEqual([]);
+    expect(await orphans()).toBe(0);
+
+    expect((await chunks(c)).length).toBeGreaterThan(0);
+    await pool.query("DELETE FROM vaults WHERE id = $1", [f.vault]);
+    const { rows } = await pool.query("SELECT count(*)::int AS n FROM note_chunks UNION ALL SELECT count(*)::int FROM note_chunk_state");
+    expect(rows.map((r) => r.n)).toEqual([0, 0]);
+  });
+
+  it("backfills a vault in batches, resumes after a stop, and skips what is current", async () => {
+    const f = await fixture();
+    const docs: string[] = [];
+    for (let i = 0; i < 7; i++) docs.push(await f.note(`Note ${i}.md`, `# Note ${i}\n\n${filler(`topic ${i}`)}\n`));
+    await recordApproval({ docId: docs[2], vaultId: f.vault, content: `# Note 2\n\nApproved words.\n`, approvedBy: f.owner.userId });
+    const expected = new Map<string, string[]>();
+    for (const d of docs) expected.set(d, (await chunks(d)).map((r) => r.chunk_id));
+    // An existing workspace from before the passage index: nothing chunked.
+    await pool.query("DELETE FROM note_chunks");
+    await pool.query("DELETE FROM note_chunk_state");
+
+    expect(await enqueueChunkBackfill([f.vault])).toEqual([f.vault]);
+    expect(await runChunkBackfill(f.vault, { batchSize: 3, maxBatches: 1, pauseMs: 0 })).toBe("stopped");
+    const job = async () => (await pool.query("SELECT * FROM chunk_backfill WHERE vault_id = $1", [f.vault])).rows[0];
+    let j = await job();
+    expect(j).toMatchObject({ status: "running", processed: 3, chunked: 3, failed: 0, total: 7 });
+    const sorted = [...docs].sort();
+    expect(j.cursor).toBe(sorted[2]);
+    const chunkedDocs = async () =>
+      (await pool.query<{ doc_id: string }>("SELECT DISTINCT doc_id FROM note_chunk_state WHERE reading = 'live' ORDER BY doc_id")).rows.map((r) => r.doc_id);
+    expect(await chunkedDocs()).toEqual(sorted.slice(0, 3));
+
+    // Queueing again while it is mid-way keeps the cursor (a resume, not a restart).
+    expect(await enqueueChunkBackfill([f.vault])).toEqual([]);
+    // Another process holding the vault: this one leaves it alone.
+    const other = await pool.connect();
+    await other.query("SELECT pg_advisory_lock(hashtextextended($1, 0))", [`chunk_backfill:${f.vault}`]);
+    expect(await runChunkBackfill(f.vault, { pauseMs: 0 })).toBe("busy");
+    await other.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [`chunk_backfill:${f.vault}`]);
+    other.release();
+
+    expect(await runChunkBackfill(f.vault, { batchSize: 3, pauseMs: 0 })).toBe("done");
+    j = await job();
+    expect(j).toMatchObject({ status: "done", processed: 7, chunked: 7, failed: 0 });
+    expect(await chunkedDocs()).toEqual(sorted);
+    for (const d of docs) expect((await chunks(d)).map((r) => r.chunk_id)).toEqual(expected.get(d));
+    expect((await chunks(docs[2], "approved")).map((r) => r.text)).toEqual(["Approved words."]);
+    const { rows: dup } = await pool.query("SELECT count(*)::int AS n FROM note_chunks GROUP BY doc_id, reading, chunk_id HAVING count(*) > 1");
+    expect(dup).toEqual([]);
+
+    // A second full run finds everything current and decodes nothing.
+    expect(await enqueueChunkBackfill([f.vault])).toEqual([f.vault]);
+    expect(await runChunkBackfill(f.vault, { batchSize: 3, pauseMs: 0 })).toBe("done");
+    expect(await job()).toMatchObject({ status: "done", processed: 7, chunked: 0 });
+    // A finished vault is idle until it is queued again.
+    expect(await runChunkBackfill(f.vault, { pauseMs: 0 })).toBe("idle");
+
+    // A new approval makes that one note stale again, and only it.
+    await recordApproval({ docId: docs[4], vaultId: f.vault, content: "Approved four.\n", approvedBy: f.owner.userId });
+    await enqueueChunkBackfill([f.vault]);
+    await runChunkBackfill(f.vault, { pauseMs: 0 });
+    expect(await job()).toMatchObject({ processed: 7, chunked: 1 });
+    expect((await chunks(docs[4], "approved")).map((r) => r.text)).toEqual(["Approved four."]);
+
+    // Boot: a note chunked by an older chunker version queues its vault again.
+    expect(await resumeChunkBackfills({ pauseMs: 0 })).toBe(0);
+    await pool.query("UPDATE note_chunk_state SET chunker_version = 0 WHERE doc_id = $1 AND reading = 'live'", [docs[5]]);
+    expect(await resumeChunkBackfills({ pauseMs: 0 })).toBe(1);
+    expect(await job()).toMatchObject({ status: "done", processed: 7, chunked: 1 });
+  });
+
+  it("decides what is stale without decoding a note", () => {
+    const base = {
+      id: "d",
+      vault_id: "v",
+      title: null,
+      rel_path: "A.md",
+      source_revision: "r1",
+      live_rev: "r1",
+      live_title: "A",
+      live_ver: 1,
+      appr_rev: null,
+      appr_path: null,
+      aps_rev: null,
+      aps_title: null,
+      aps_ver: null,
+    };
+    expect(needsChunking(base)).toBe(false);
+    expect(needsChunking({ ...base, live_rev: null })).toBe(true);
+    expect(needsChunking({ ...base, source_revision: "r2" })).toBe(true);
+    expect(needsChunking({ ...base, live_ver: 0 })).toBe(true);
+    expect(needsChunking({ ...base, rel_path: "B.md" })).toBe(true);
+    expect(needsChunking({ ...base, appr_rev: "a1", appr_path: "A.md" })).toBe(true);
+    expect(needsChunking({ ...base, appr_rev: "a1", appr_path: "A.md", aps_rev: "a1", aps_title: "A", aps_ver: 1 })).toBe(false);
+    expect(needsChunking({ ...base, aps_rev: "a1", aps_title: "A", aps_ver: 1 })).toBe(true);
+  });
+
+  it("reports progress on Settings › System to owners and admins only, and starts the backfill", async () => {
+    const f = await fixture();
+    const a = await f.note("A.md", POLICY);
+    await f.note("B.md", "# B\n\nShort.\n");
+    await http(f.owner, "POST", `/notes/${a}/approvals`, { expectedRevision: revisionOf(POLICY) });
+    await pool.query("DELETE FROM note_chunks");
+    await pool.query("DELETE FROM note_chunk_state");
+
+    expect((await http(f.member, "GET", `/orgs/${f.org}/system/passage-index`)).status).toBe(403);
+    expect((await http(f.outsider, "GET", `/orgs/${f.org}/system/passage-index`)).status).toBe(404);
+    expect((await http(null, "GET", `/orgs/${f.org}/system/passage-index`)).status).toBe(401);
+    expect((await http(f.member, "POST", `/orgs/${f.org}/system/passage-index/backfill`)).status).toBe(403);
+    expect((await http(f.outsider, "POST", `/orgs/${f.org}/system/passage-index/backfill`)).status).toBe(404);
+    expect((await pool.query("SELECT count(*)::int AS n FROM chunk_backfill")).rows[0].n).toBe(0);
+
+    const before = await http(f.owner, "GET", `/orgs/${f.org}/system/passage-index`);
+    expect(before.status).toBe(200);
+    expect(before.body).toMatchObject({ notes: 2, liveChunked: 0, approvedNotes: 1, approvedChunked: 0, pending: 3, status: "pending" });
+    expect(before.body.vaults).toEqual([expect.objectContaining({ vaultId: f.vault, backfill: null })]);
+    expect(JSON.stringify(before.body)).not.toMatch(/Leave|policy|A\.md/);
+
+    const started = await http(f.owner, "POST", `/orgs/${f.org}/system/passage-index/backfill`);
+    expect(started.status).toBe(202);
+    expect(started.body.queued).toBe(1);
+    await kickChunkBackfills();
+    const after = await http(f.owner, "GET", `/orgs/${f.org}/system/passage-index`);
+    expect(after.body).toMatchObject({ notes: 2, liveChunked: 2, approvedChunked: 1, pending: 0, status: "current", embeddedChunks: 0 });
+    expect(after.body.chunks).toBeGreaterThan(0);
+    expect(after.body.vaults[0].backfill).toMatchObject({ status: "done", total: 2, processed: 2, chunked: 2, failed: 0 });
+    const { rows: audit } = await pool.query("SELECT action FROM admin_audit WHERE org_id = $1 AND action = 'passage_index.backfill'", [f.org]);
+    expect(audit).toHaveLength(1);
+    // A finished backfill is queued again on request (and finds nothing to do).
+    expect((await http(f.owner, "POST", `/orgs/${f.org}/system/passage-index/backfill`)).body.queued).toBe(1);
+    await kickChunkBackfills();
+  });
+
+  it("keyword chunk search starts from the readable set and its readings", async () => {
+    const f = await fixture();
+    const open = await f.note("Kestrel budget.md", "# Kestrel budget\n\nThe kestrel budget is ninety thousand.\n");
+    const secret = await f.note("Kestrel reorg.md", "# Kestrel reorg\n\nThe kestrel reorg moves the falcon team.\n");
+    await seedItemPrivate(f.org, "file", secret);
+    // Private takes it from the team; the owner reads it through a share by name.
+    await seedShare(f.org, "file", secret, f.owner.userId, "view");
+    const published = await f.note("Pricing rules.md", "# Pricing rules\n\nDiscounts need approval within two days.\n");
+    await recordApproval({
+      docId: published,
+      vaultId: f.vault,
+      content: "# Pricing rules\n\nDiscounts need approval within three days.\n",
+      approvedBy: f.owner.userId,
+    });
+    await indexDoc(published);
+    const never = await f.note("Unpublished.md", "# Unpublished\n\nDiscounts kestrel draft only.\n");
+    const otherOrg = await seedOrg("Other", `other-${crypto.randomUUID()}`);
+    const otherVault = await seedVault(otherOrg);
+    const foreign = await seedNote(otherVault, null, "Foreign.md");
+    await docWriter.setContent(otherVault, foreign, "# Foreign\n\nKestrel kestrel kestrel.\n");
+
+    const docsFor = async (user: TestUser, q: string, opts: { approvedFirst?: boolean } = {}) => {
+      const readings = await chunkReadingsFor(user.userId, f.vault);
+      return docsByBestChunk(await searchChunks({ vaultId: f.vault, query: q, k: 20, ...readings, ...opts }));
+    };
+    // The member is not let into the Private note; the owner, shared by name, is.
+    expect(await docsFor(f.member, "What does the kestrel reorg move?")).not.toContain(secret);
+    expect(await docsFor(f.member, "kestrel")).toEqual(expect.arrayContaining([open]));
+    expect((await docsFor(f.owner, "What does the kestrel reorg move?"))[0]).toBe(secret);
+    // An id outside the vault, or of a deleted note, scores nothing even if passed.
+    const hits = await searchChunks({ vaultId: f.vault, query: "kestrel", k: 20, live: [open, foreign] });
+    expect(docsByBestChunk(hits)).toEqual([open]);
+    await http(f.owner, "DELETE", `/notes/${open}`);
+    expect(await searchChunks({ vaultId: f.vault, query: "kestrel", k: 20, live: [open] })).toEqual([]);
+
+    // Readings: live finds the draft's words, approved-first and approved-only the approved ones.
+    const q2 = "How many days do discounts need for approval?";
+    const live = await searchChunks({ vaultId: f.vault, query: "two days", k: 5, live: [published] });
+    expect(live.map((h) => [h.docId, h.reading])).toEqual([[published, "live"]]);
+    const first = await searchChunks({ vaultId: f.vault, query: q2, k: 5, live: [published, never], approvedFirst: true });
+    const firstPub = first.filter((h) => h.docId === published);
+    expect(firstPub.map((h) => h.reading)).toEqual(["approved"]);
+    expect(firstPub[0].text).toContain("three days");
+    expect(first.some((h) => h.docId === never && h.reading === "live")).toBe(true);
+    // Published-only: only approved chunks, and a never-approved page finds nothing.
+    const pubOnly = await searchChunks({ vaultId: f.vault, query: "discounts", k: 5, live: [], approved: [published, never] });
+    expect(pubOnly.map((h) => [h.docId, h.reading])).toEqual([[published, "approved"]]);
+    expect(pubOnly.some((h) => h.text.includes("two days"))).toBe(false);
+    expect(await searchChunks({ vaultId: f.vault, query: "draft", k: 5, live: [], approved: [never] })).toEqual([]);
+    // Every chunk searched here has no embedding yet.
+    expect((await pool.query("SELECT count(*)::int AS n FROM note_chunks WHERE embedding IS NOT NULL")).rows[0].n).toBe(0);
+    // Stopwords alone still search; nothing searchable returns nothing.
+    expect(docsByBestChunk(await searchChunks({ vaultId: f.vault, query: "the", k: 5, live: [secret] }))).toEqual([secret]);
+    expect(await searchChunks({ vaultId: f.vault, query: "?!", k: 5, live: [secret] })).toEqual([]);
+    expect(chunkMarkdown("").chunks).toEqual([]);
+  });
+});

@@ -10,9 +10,12 @@ import { testAppDeps } from "./helpers/app.js";
 import { pool, resetDb } from "./helpers/db.js";
 import { configuredEmbedder, indexWith, restoreLocalEmbedder } from "./evals/retrieval/embedder.js";
 import { GOLD, GOLD_ASKER, goldPages, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
+import { enqueueChunkBackfill, runChunkBackfill } from "../src/index/chunk-backfill.js";
+import type { ChunkSearchHit } from "../src/index/chunk-search.js";
 import {
   ask,
   askCandidates,
+  chunkSearch,
   draftLeaks,
   extractiveReader,
   leaks,
@@ -62,12 +65,13 @@ const SLOW = OPTED_IN ? 1_800_000 : 120_000;
  * Baseline floors: the numbers this suite recorded (local embedder,
  * deterministic reader, 400 distractors), less 0.05, about two questions.
  * Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.79 / 0.57; Ask 0.73 / 0.56,
- * cite support 0.59.
+ * cite support 0.59. Keyword-only chunk search (#200, no route yet): 0.93 / 0.83.
  */
 const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: number }> = {
   web: { recall10: 0.2, mrr: 0.2 },
   mcp: { recall10: 0.74, mrr: 0.52 },
   ask: { recall10: 0.68, mrr: 0.51, citeSupport: 0.54 },
+  chunks: { recall10: 0.88, mrr: 0.78 },
 };
 
 function serverWithNoLiveDocs(): Server<SyncContext> {
@@ -105,6 +109,10 @@ describe("retrieval evals", () => {
   beforeAll(async () => {
     await resetDb();
     ws = await seedEvalWorkspace({ distractors: DISTRACTORS, extraModels: REAL_ASK ? [ASK_MODEL] : [] });
+    // The passage index as an existing workspace gets it: the seed's approvals
+    // are recorded outside the HTTP route, so the backfill chunks their readings.
+    await enqueueChunkBackfill([ws.vaultId]);
+    if ((await runChunkBackfill(ws.vaultId, { pauseMs: 0 })) !== "done") throw new Error("chunk backfill did not finish");
     const real = await configuredEmbedder();
     if (real) await indexWith(real, ws.vaultId, [...GOLD.map((q) => q.question), ...PERMISSION_CASES.map((c) => c.query)]);
     docWriter = createDocWriter(serverWithNoLiveDocs());
@@ -236,6 +244,7 @@ describe("retrieval evals", () => {
           const unapprovedFor = (control: boolean) => c.kind === "managed_model" && !control;
           const runAs = (i: number, control: boolean): Promise<Run> => {
             if (entry === "web") return webSearch(app, ws.people[i].token, ws.vaultId, c.query);
+            if (entry === "chunks") return chunkSearch({ userId: ws.people[i].userId, vaultId: ws.vaultId }, c.query);
             if (entry === "mcp") {
               const bearer =
                 c.kind === "managed_model" ? (control ? ws.serviceTokens.approved : ws.serviceTokens.unapproved) : ws.mcpTokens[i];
@@ -287,8 +296,18 @@ describe("retrieval evals", () => {
         const run = await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question);
         rows.push(score(q, "ask", facts, run));
         if (q.kind === "approved") draftProblems.push(...draftLeaks(q, expectedOf(q), run));
+        const chunkRun = await chunkSearch({ userId: ws.people[lena].userId, vaultId: ws.vaultId }, q.question);
+        rows.push(score(q, "chunks", facts, chunkRun));
+        if (q.kind === "approved") {
+          // Approved-first: a gold page with an approval is matched in its approved words only.
+          for (const h of chunkRun.body as ChunkSearchHit[]) {
+            if (!expectedOf(q).includes(h.docId)) continue;
+            if (h.reading !== "approved") draftProblems.push(`${q.id}: chunk ${h.chunkId} of ${h.docId} is from the draft`);
+            for (const d of q.draftOnly ?? []) if (h.text.includes(d)) draftProblems.push(`${q.id}: chunk carries "${d}"`);
+          }
+        }
       }
-      const summaries = (["web", "mcp", "ask"] as const).map((e) =>
+      const summaries = (["web", "mcp", "ask", "chunks"] as const).map((e) =>
         summarize(
           e,
           rows.filter((r) => r.entry === e),
@@ -301,6 +320,13 @@ describe("retrieval evals", () => {
 
       // Hard: an approved-only page reaches the model as its approved text, never its draft.
       expect(draftProblems).toEqual([]);
+      // Keyword-only chunk search (#200) is no worse than today's keyword search,
+      // measured in this same run over the same questions.
+      const of = (e: EntryPoint) => summaries.find((x) => x.entry === e)!;
+      if (!OPTED_IN) {
+        expect(of("chunks").recall10, "chunk recall@10 vs web").toBeGreaterThanOrEqual(of("web").recall10);
+        expect(of("chunks").mrr, "chunk MRR vs web").toBeGreaterThanOrEqual(of("web").mrr);
+      }
       for (const s of summaries) {
         expect(s.n).toBe(GOLD.length);
         if (OPTED_IN) continue;

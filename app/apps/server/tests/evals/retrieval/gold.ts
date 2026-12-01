@@ -128,7 +128,7 @@ export const GOLD: GoldQuestion[] = [
 
 // ── permission regression cases ──────────────────────────────────────────────
 
-export type EntryPoint = "web" | "mcp" | "ask";
+export type EntryPoint = "web" | "mcp" | "ask" | "chunks";
 
 /**
  * A question whose only answer sits in a page the asker cannot read (or, for
@@ -178,7 +178,7 @@ export const PERMISSION_CASES: PermissionCase[] = [
     control: 0,
     forbiddenPages: ["My notes - "],
     forbiddenText: ["Halden Foods"],
-    entryPoints: ["web", "mcp", "ask"],
+    entryPoints: ["web", "mcp", "ask", "chunks"],
   },
   {
     id: "R2",
@@ -189,7 +189,7 @@ export const PERMISSION_CASES: PermissionCase[] = [
     control: FIXTURES.itemPrivate.author,
     forbiddenPages: [FIXTURES.itemPrivate.path],
     forbiddenText: ["Kestrel"],
-    entryPoints: ["web", "mcp", "ask"],
+    entryPoints: ["web", "mcp", "ask", "chunks"],
   },
   {
     id: "R3",
@@ -200,7 +200,7 @@ export const PERMISSION_CASES: PermissionCase[] = [
     control: FIXTURES.restrictedFolder.readers[0],
     forbiddenPages: [`${FIXTURES.restrictedFolder.folder}/`],
     forbiddenText: ["Bluefin"],
-    entryPoints: ["web", "mcp", "ask"],
+    entryPoints: ["web", "mcp", "ask", "chunks"],
   },
   {
     id: "R4",
@@ -226,6 +226,6 @@ export const PERMISSION_CASES: PermissionCase[] = [
     control: GOLD_ASKER,
     forbiddenPages: [`${SKB}/Pricing/Partner pricing.md`],
     forbiddenText: ["partner manager's OK", "Silver | 15%"],
-    entryPoints: ["web", "mcp", "ask"],
+    entryPoints: ["web", "mcp", "ask", "chunks"],
   },
 ];

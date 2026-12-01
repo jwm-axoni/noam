@@ -18,6 +18,7 @@ import { createPubSub } from "./sync/pubsub.js";
 import { VaultChannel } from "./sync/vault-channel.js";
 import { setMemberJoinedPublisher } from "./sync/member-events.js";
 import { backfillIndex } from "./index/indexer.js";
+import { resumeChunkBackfills } from "./index/chunk-backfill.js";
 import { createDocWriter, revisionOf } from "./mcp/doc-writer.js";
 import { createAgentPresence } from "./sync/agent-presence.js";
 import { createVerifiedEditWatcher, type VerifiedEditWatcher } from "./governance/verified-lock.js";
@@ -241,7 +242,12 @@ async function main() {
   // Index any pre-existing notes missing from note_index (best-effort, async).
   backfillIndex()
     .then((n) => n > 0 && console.log(`Indexer: backfilled ${n} note(s).`))
-    .catch((err) => console.error("Indexer backfill failed:", err));
+    .catch((err) => console.error("Indexer backfill failed:", err))
+    // Then the passage index: chunk what the indexer has not (resumes an
+    // interrupted run from its cursor; one instance per vault).
+    .then(() => resumeChunkBackfills())
+    .then((n) => n > 0 && console.log(`Passage index: backfilled ${n} vault(s).`))
+    .catch((err) => console.error("Passage index backfill failed:", err));
 
   // Vital signs every SYSTEM_SAMPLE_MINUTES, then the storage/crash alert check.
   startSampler({ liveConnections: () => listLiveConnections(sync).length, afterSample: checkAlerts });

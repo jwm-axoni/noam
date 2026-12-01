@@ -4,6 +4,8 @@ import { config } from "../../config.js";
 import { getSession } from "../session.js";
 import type { LiveConnection } from "../../sync/hocuspocus.js";
 import { pendingIndexCount } from "../../index/indexer.js";
+import { enqueueChunkBackfill, kickChunkBackfills, passageIndexStatus } from "../../index/chunk-backfill.js";
+import { pool } from "../../db/pool.js";
 import { systemAccess } from "../../system/access.js";
 import { buildOverview } from "../../system/overview.js";
 import { getProblem, listProblems, type ProblemLevel } from "../../system/problems.js";
@@ -37,9 +39,11 @@ import { readAlertSettings, writeAlertSettings } from "../../system/alerts.js";
  *   DELETE /orgs/:orgId/system/metrics-tokens/:id
  *   GET    /orgs/:orgId/system/alerts
  *   PUT    /orgs/:orgId/system/alerts {enabled, storagePct}
+ *   GET    /orgs/:orgId/system/passage-index           chunk coverage + backfill progress
+ *   POST   /orgs/:orgId/system/passage-index/backfill  queue / resume the backfill (202)
  *
- * The audit log is the workspace's; everything else is the server's and
- * needs `serverWide` (`system/access.ts`).
+ * The audit log and the passage index are the workspace's; everything else is
+ * the server's and needs `serverWide` (`system/access.ts`).
  */
 
 export interface SystemRouteDeps {
@@ -162,6 +166,35 @@ export function createSystemRoutes(deps: SystemRouteDeps = {}): Hono {
     c.header("content-disposition", `attachment; filename="noam-audit-log-${new Date().toISOString().slice(0, 10)}.csv"`);
     c.header("cache-control", "no-store");
     return c.body(auditCsv(rows));
+  });
+
+  // The passage index (index/chunks.ts): counts only, for this workspace's vaults.
+  app.get("/orgs/:orgId/system/passage-index", async (c) => {
+    const g = await gate(c, false);
+    if (g instanceof Response) return g;
+    return c.json(await passageIndexStatus(g.orgId));
+  });
+
+  // Queue every vault of the workspace whose backfill is done or never ran, and
+  // resume any that stopped. Idempotent: a queued or running one keeps its cursor.
+  app.post("/orgs/:orgId/system/passage-index/backfill", async (c) => {
+    const g = await gate(c, false);
+    if (g instanceof Response) return g;
+    const { rows } = await pool.query<{ id: string }>("SELECT id FROM vaults WHERE organization_id = $1", [g.orgId]);
+    const queued = await enqueueChunkBackfill(rows.map((r) => r.id));
+    if (queued.length > 0) {
+      await auditByUser(g.userId, {
+        orgId: g.orgId,
+        area: "system",
+        action: "passage_index.backfill",
+        summary: "Started indexing search passages for this workspace",
+        target: { type: "workspace", id: g.orgId },
+        details: { vaults: queued.length },
+      });
+    }
+    // In the background; `kickChunkBackfills` hands back the drain already running.
+    void kickChunkBackfills();
+    return c.json({ queued: queued.length, status: await passageIndexStatus(g.orgId) }, 202);
   });
 
   app.get("/orgs/:orgId/system/monitoring", async (c) => {
