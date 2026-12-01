@@ -1,6 +1,11 @@
 import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
-import { VaultChannel, type VaultChannelDeps } from "../src/sync/vault-channel.js";
+import {
+  SETUP_ACL_REREADS,
+  VaultChannel,
+  WS_CLOSE_RETRY,
+  type VaultChannelDeps,
+} from "../src/sync/vault-channel.js";
 import { InMemoryPubSub } from "../src/sync/pubsub.js";
 import {
   decodeWsUpdate,
@@ -20,11 +25,15 @@ class FakeWs extends EventEmitter {
   readonly OPEN = 1;
   readyState = 1;
   readonly sent: Sent[] = [];
+  /** The close code the server sent, when it closed us. */
+  closeCode: number | undefined;
   send(data: unknown, opts?: { binary?: boolean }): void {
     if (opts?.binary) this.sent.push({ kind: "binary", bytes: data as Uint8Array });
     else this.sent.push({ kind: "text", value: JSON.parse(data as string) });
   }
-  close(): void {
+  close(code?: number): void {
+    if (this.readyState === 3) return;
+    this.closeCode = code;
     this.readyState = 3;
     this.emit("close");
   }
@@ -87,6 +96,24 @@ async function waitFor(fn: () => boolean, ms = 1000): Promise<void> {
 }
 
 const pubsubs: InMemoryPubSub[] = [];
+
+/** In-memory pub/sub that counts live subscriptions and can hold a subscribe. */
+class CountingPubSub extends InMemoryPubSub {
+  live = 0;
+  beforeSubscribe: (() => Promise<void>) | null = null;
+  override async subscribe(topic: string, handler: (p: Uint8Array) => void): Promise<() => void> {
+    if (this.beforeSubscribe) await this.beforeSubscribe();
+    const off = await super.subscribe(topic, handler);
+    this.live++;
+    let done = false;
+    return () => {
+      if (done) return;
+      done = true;
+      this.live--;
+      void off();
+    };
+  }
+}
 
 /** No-op empty-doc probe. Stubbed by default because the real one queries
  *  Postgres and these are socket-free unit tests; the `ready.empty` suite below
@@ -340,47 +367,57 @@ describe("VaultChannel relay (spec 05 §3.1)", () => {
     expect(drops).toEqual([{ t: "drop", docId: "B" }]);
   });
 
-  it("releases the pubsub subscription when the socket dies inside the hello handshake", async () => {
-    // The handshake subscribes only AFTER awaiting the ACL resolve. A socket that
-    // closes inside that window has already had its `close` handler run (ws emits
-    // it once), so the connection must notice and release the subscription itself
-    // — otherwise the handler stays in the topic forever with no owner to remove
-    // it, and every later vault event re-runs the ACL query for a dead client.
-    const pubsub = new InMemoryPubSub();
-    pubsubs.push(pubsub);
-    let aclCalls = 0;
-    let releaseAcl!: () => void;
-    const aclGate = new Promise<void>((r) => {
-      releaseAcl = r;
+  for (const window of ["subscribe", "acl read", "identity lookup"] as const) {
+    it(`releases the pubsub subscription when the socket dies during the handshake's ${window}`, async () => {
+      // A socket that closes inside one of the handshake's awaits has already had
+      // its `close` handler run (ws emits it once), so the connection must notice
+      // and release the subscription itself — otherwise the handler stays in the
+      // topic forever with no owner, and every later vault event re-runs the ACL
+      // query for a dead client.
+      const pubsub = new CountingPubSub();
+      pubsubs.push(pubsub);
+      const gate = deferred();
+      let parked = false;
+      const hold = async () => {
+        parked = true;
+        await gate.promise;
+      };
+      if (window === "subscribe") pubsub.beforeSubscribe = hold;
+      let aclCalls = 0;
+      const channel = new VaultChannel({
+        pubsub,
+        verifyToken: async () => ({ userId: "u1", vaultId: "v1" }),
+        listReadableDocs: async () => {
+          aclCalls += 1;
+          if (window === "acl read") await hold();
+          return new Set(["A"]);
+        },
+        resolvePresenceIdentity: async (userId) => {
+          if (window === "identity lookup") await hold();
+          return { participantId: `p-${userId}`, name: "Ada", color: "#6366f1" };
+        },
+        loadDiff: async (docId: string) => diffFor(docId),
+        listEmpty: noEmpty,
+        backfillConcurrency: 4,
+      });
+
+      const ws = new FakeWs();
+      channel.handleConnection(ws as never);
+      ws.hello("good");
+      await waitFor(() => parked); // the handshake is parked inside the window
+
+      ws.close(); // cleanup() runs here, mid-handshake
+      gate.resolve(); // the handshake resumes
+      await new Promise((r) => setTimeout(r, 20));
+      expect(pubsub.live).toBe(0);
+
+      const callsAtClose = aclCalls;
+      await channel.publishAclChanged("v1");
+      await new Promise((r) => setTimeout(r, 20));
+      expect(aclCalls).toBe(callsAtClose);
+      expect(ws.controls().some((c) => c.t === "ready")).toBe(false);
     });
-    const channel = new VaultChannel({
-      pubsub,
-      verifyToken: async () => ({ userId: "u1", vaultId: "v1" }),
-      listReadableDocs: async () => {
-        aclCalls += 1;
-        await aclGate; // hold the handshake open inside its await window
-        return new Set(["A"]);
-      },
-      loadDiff: async (docId: string) => diffFor(docId),
-      listEmpty: noEmpty,
-      backfillConcurrency: 4,
-    });
-
-    const ws = new FakeWs();
-    channel.handleConnection(ws as never);
-    ws.hello("good");
-    await waitFor(() => aclCalls === 1); // handshake is now parked mid-await
-
-    ws.close(); // cleanup() runs here — before the subscription is ever assigned
-    releaseAcl(); // handshake resumes and reaches the subscribe
-    await new Promise((r) => setTimeout(r, 20)); // let the continuation finish
-
-    // A leaked handler would answer this by kicking off another ACL resolve.
-    await channel.publishAclChanged("v1");
-    await new Promise((r) => setTimeout(r, 20));
-    expect(aclCalls).toBe(1);
-    expect(ws.controls().some((c) => c.t === "ready")).toBe(false);
-  });
+  }
 });
 
 // ---- push-to-talk voice broadcast ----------------------------------------
@@ -956,11 +993,10 @@ describe("VaultChannel overlapping ACL refreshes apply newest-first", () => {
     await waitFor(() => calls() === 2); // refresh 1 holds its {A, B} snapshot
 
     set = new Set(["A"]);
-    await channel.publishAclChanged("v1");
-    await waitFor(() => calls() === 3);
-    await new Promise((r) => setTimeout(r, 10)); // refresh 2 applies {A}
+    await channel.publishAclChanged("v1"); // B revoked while that read is out
 
     olderRead.resolve(); // refresh 1 finally returns {A, B}
+    await waitFor(() => calls() === 3); // ...and the revocation is read after it
     await new Promise((r) => setTimeout(r, 20));
 
     expect(ws.updates().map((u) => u.docId)).toEqual(["A"]);
@@ -992,14 +1028,133 @@ describe("VaultChannel overlapping ACL refreshes apply newest-first", () => {
 
     await channel.publishAclChanged("v1");
     await waitFor(() => calls() === 2);
-    await channel.publishRegistryChanged("v1", "me");
-    await waitFor(() => calls() === 3);
-    await waitFor(() => ws.controls().some((c) => c.t === "reauth"));
+    await channel.publishRegistryChanged("v1", "me"); // during the older read
 
     olderRead.resolve();
+    await waitFor(() => calls() === 3);
+    await waitFor(() => ws.controls().some((c) => c.t === "reauth"));
     await new Promise((r) => setTimeout(r, 20));
     expect(ws.controls().filter((c) => c.t === "reauth")).toHaveLength(1);
     // The self-only structural change is not announced back to its author.
     expect(ws.controls().some((c) => c.t === "registry")).toBe(false);
+  });
+});
+
+describe("VaultChannel fails closed when it cannot settle access (#226 review)", () => {
+  it("re-reads the ACL when a revocation lands during the identity lookup", async () => {
+    let set = new Set(["A", "B"]);
+    const identityGate = deferred();
+    let looking = false;
+    const secondRead = deferred();
+    const { channel, calls } = scriptedChannel(
+      [{ set: () => set }, { set: () => set, gate: secondRead.promise }],
+      {
+        resolvePresenceIdentity: async (userId) => {
+          looking = true;
+          await identityGate.promise;
+          return { participantId: `p-${userId}`, name: "Ada", color: "#6366f1" };
+        },
+      },
+    );
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+    await waitFor(() => looking && calls() === 1); // the first read returned {A, B}
+
+    set = new Set(["A"]); // B revoked while the identity lookup is out
+    await channel.publishAclChanged("v1");
+    identityGate.resolve();
+    await waitFor(() => calls() === 2);
+    await new Promise((r) => setTimeout(r, 20)); // a backfill from {A, B} would land now
+    expect(ws.updates()).toEqual([]);
+
+    secondRead.resolve();
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+    expect(ws.updates().map((u) => u.docId)).toEqual(["A"]);
+  });
+
+  it("closes with 1013 instead of backfilling when access keeps changing past the re-read limit", async () => {
+    let channelRef!: VaultChannel;
+    let reads = 0;
+    const { channel } = scriptedChannel([
+      {
+        set: () => {
+          reads++;
+          // Every read is overtaken by another access change.
+          void channelRef.publishAclChanged("v1");
+          return new Set(["A", "B"]);
+        },
+      },
+    ]);
+    channelRef = channel;
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+
+    await waitFor(() => ws.closeCode !== undefined);
+    expect(ws.closeCode).toBe(WS_CLOSE_RETRY);
+    expect(reads).toBe(SETUP_ACL_REREADS + 1);
+    expect(ws.updates()).toEqual([]);
+    expect(ws.controls().some((c) => c.t === "ready")).toBe(false);
+  });
+
+  it("applies an older revocation and then closes when the newer refresh's read fails", async () => {
+    const olderRead = deferred();
+    let set = new Set(["A", "B"]);
+    let failNext = false;
+    const { channel, calls } = scriptedChannel([
+      { set: () => set }, // handshake
+      { set: () => set, gate: olderRead.promise }, // refresh 1: sees B revoked
+      {
+        set: () => {
+          if (failNext) throw new Error("db down");
+          return set;
+        },
+      },
+    ]);
+    const ws = await connectAndWait(channel);
+
+    set = new Set(["A"]);
+    await channel.publishAclChanged("v1");
+    await waitFor(() => calls() === 2); // refresh 1 holds its {A} snapshot
+    failNext = true;
+    await channel.publishAclChanged("v1"); // refresh 2 will fail its read
+
+    olderRead.resolve();
+    await waitFor(() => ws.closeCode !== undefined);
+    expect(ws.closeCode).toBe(WS_CLOSE_RETRY);
+    // The interrupted read still applied what it removed.
+    expect(ws.controls().filter((c) => c.t === "drop")).toEqual([{ t: "drop", docId: "B" }]);
+
+    const before = ws.sent.length;
+    await channel.publishDocUpdate("v1", "B", new Uint8Array([2]));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ws.sent.length).toBe(before);
+  });
+
+  it("keeps `emptyTruncated` when every doc the probe named was revoked before `ready`", async () => {
+    let set = new Set(["A", "B", "C"]);
+    const probe = deferred();
+    let probing = false;
+    const { channel } = channelWith(
+      () => set,
+      async () => {
+        probing = true;
+        await probe.promise;
+        return { empty: ["B"], truncated: true };
+      },
+    );
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+    await waitFor(() => probing);
+
+    set = new Set(["A", "C"]);
+    await channel.publishAclChanged("v1");
+    await waitFor(() => ws.controls().some((c) => c.t === "drop" && c.docId === "B"));
+
+    probe.resolve();
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+    expect(readyFrame(ws)).toEqual({ t: "ready", emptyTruncated: true });
   });
 });
