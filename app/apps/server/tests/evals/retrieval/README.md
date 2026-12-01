@@ -41,6 +41,7 @@ Each question goes through the real HTTP app as an ordinary member:
 | MCP | `POST /api/mcp` `search_notes`, signed in over OAuth |
 | Ask | `POST /api/orgs/:orgId/ask`; the sources are what `ask_audit` records as sent |
 | Chunks | keyword-only `searchChunks` over the passage index (#200, no route yet): the asker's readable and published-only sets, approved-first, pages ranked by their best chunk |
+| Vectors | vector-only `searchChunkVectors` over the same chunks (#201, no route yet): same sets and rules, nearest by the workspace's embedder; left out without pgvector |
 
 Reported: recall@5, recall@10 (the share of a question's facts with a page in the
 top k, so one page of a two-page answer is 0.5), MRR@10, p50 and p95 latency, and
@@ -77,6 +78,11 @@ retrieval, paste the new table into its PR and raise the floors.
 | `RETRIEVAL_EVAL_EMBEDDER=<module>` | A module whose default export or `createEmbedder()` gives a `BatchEmbedder` (`embedder.ts`) |
 | `RETRIEVAL_EVAL_ASK=anthropic` | The real Ask model (`ASK_ANTHROPIC_API_KEY`, `ASK_MODEL`) for the gold questions |
 | `RETRIEVAL_EVAL_DISTRACTORS=<n>` | How many synthetic notes surround the handbook |
+| `RETRIEVAL_EVAL_CHUNK_EMBEDDER=local` | Fill the passage index's vectors with the real built-in model (`NOAM_EMBED_CACHE_DIR`; downloads once unless `NOAM_EMBED_OFFLINE=on`); vectors must then beat keyword chunks on the paraphrase questions |
+| `RETRIEVAL_EVAL_CHUNK_EMBEDDER=openai` | The same with an OpenAI-compatible endpoint (`RETRIEVAL_EVAL_EMBEDDING_BASE_URL`, `OPENAI_API_KEY`, `RETRIEVAL_EVAL_EMBEDDING_MODEL`) |
+
+In CI the vectors come from the hashed bag-of-words stand-in (under the built-in
+model's name and size), which measures the plumbing, not meaning.
 
 With a real embedder or model the floors are not checked; the permission cases
 always are. These send the demo workspace's synthetic text to the provider.

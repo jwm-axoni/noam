@@ -1,0 +1,769 @@
+import { randomUUID } from "node:crypto";
+import type { Server } from "@hocuspocus/server";
+import { afterAll, afterEach, beforeEach, describe, expect, it } from "vitest";
+import { recordApproval } from "../src/approvals/store.js";
+import { config } from "../src/config.js";
+import { createApp } from "../src/http/app.js";
+import { chunkReadingsFor } from "../src/index/chunk-search.js";
+import { searchChunkVectors } from "../src/index/chunk-vector-search.js";
+import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
+import { EmbedderError } from "../src/index/embedders/types.js";
+import { decryptKey, updateEmbeddingSettings, type EmbedderFactory } from "../src/index/embedding-settings.js";
+import { embeddingStatus } from "../src/index/embedding-status.js";
+import { createEmbeddingWorker, type EmbeddingWorkerOptions } from "../src/index/embedding-worker.js";
+import { pgvectorAvailable, resetPgvectorCache } from "../src/index/vector-index.js";
+import { createDocWriter } from "../src/mcp/doc-writer.js";
+import { createServiceIdentity, mintServiceToken } from "../src/mcp/service-tokens.js";
+import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
+import type { SyncContext } from "../src/sync/hocuspocus.js";
+import { testAppDeps } from "./helpers/app.js";
+import { signUp, type TestUser } from "./helpers/auth.js";
+import { pool, resetDb } from "./helpers/db.js";
+import {
+  seedAgentParticipant,
+  seedFolder,
+  seedItemPrivate,
+  seedMember,
+  seedNote,
+  seedOrg,
+  seedShare,
+  seedVault,
+  seedVaultGrant,
+} from "./helpers/seed.js";
+
+/**
+ * Meaning search (issue #201): the admin settings and their routes, the
+ * embedding worker (lease, batches, backoff, egress, re-embed, purge), vector
+ * search over the passage index, and the MCP health tool. Every embedder here
+ * is the hashed stand-in, so nothing is downloaded or called. Runs with and
+ * without pgvector: the vector-search assertions follow `pgvectorAvailable()`.
+ */
+
+function serverWithNoLiveDocs(): Server<SyncContext> {
+  return { hocuspocus: { documents: new Map() } } as unknown as Server<SyncContext>;
+}
+const docWriter = createDocWriter(serverWithNoLiveDocs());
+const app = createApp(testAppDeps({ docWriter }));
+
+async function http(user: TestUser | null, method: string, path: string, body?: unknown) {
+  const headers: Record<string, string> = { "content-type": "application/json" };
+  if (user) headers.authorization = `Bearer ${user.token}`;
+  const res = await app.fetch(
+    new Request(`http://local/api${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
+  );
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    /* not json */
+  }
+  return { status: res.status, body: json, text };
+}
+
+let rpcId = 0;
+async function mcp(token: string, name: string, args: Record<string, unknown> = {}) {
+  const res = await app.fetch(
+    new Request("http://local/api/mcp", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name, arguments: args } }),
+    }),
+  );
+  const body = (await res.json()) as any;
+  return { isError: (body.result?.isError ?? false) as boolean, data: body.result?.structuredContent as any, raw: JSON.stringify(body) };
+}
+
+/** The worker's stand-in: hashed vectors under the configured embedder's own name and size. */
+const standIn: EmbedderFactory = (spec) =>
+  createHashedEmbedder({ dim: spec.dim, adapter: spec.adapter, model: spec.model, isExternal: spec.adapter === "openai" });
+
+/** A stand-in that records every text it was sent. */
+function recording(): { factory: EmbedderFactory; sent: string[] } {
+  const sent: string[] = [];
+  const factory: EmbedderFactory = (spec) => {
+    const inner = standIn(spec);
+    return { ...inner, embed: async (texts: string[]) => (sent.push(...texts), inner.embed(texts)) };
+  };
+  return { factory, sent };
+}
+
+const workers: Array<ReturnType<typeof createEmbeddingWorker>> = [];
+function worker(opts: EmbeddingWorkerOptions = {}) {
+  const w = createEmbeddingWorker({
+    workerId: `w-${randomUUID().slice(0, 8)}`,
+    factory: standIn,
+    probe: async () => 64,
+    batchSize: 8,
+    batchPauseMs: 0,
+    heartbeat: false,
+    ...opts,
+  });
+  workers.push(w);
+  return w;
+}
+
+const LOCAL_FP = "local:Xenova/all-MiniLM-L6-v2:384";
+const BGE_FP = "local:Xenova/bge-small-en-v1.5:384";
+
+const filler = (topic: string) =>
+  Array.from({ length: 5 }, (_, i) => `Line ${i} about ${topic} with enough words to read like a policy page.`).join(" ");
+const LEAVE = [
+  "# Leave policy",
+  "",
+  `Intro. ${filler("the basics")}`,
+  "",
+  "## Parental leave",
+  "",
+  `New parents get sixteen weeks. ${filler("parental leave")}`,
+  "",
+  "## Sick leave",
+  "",
+  `Sick days are unlimited. ${filler("sick days")}`,
+  "",
+].join("\n");
+const SALARY = "# Salary bands\n\nThe confidential salary bands for engineers are listed here. Band four pays the most.\n";
+
+async function fixture() {
+  const owner = await signUp(`owner-${randomUUID()}@embed.test`, undefined, "Olive Owner");
+  const admin = await signUp(`admin-${randomUUID()}@embed.test`, undefined, "Ada Admin");
+  const member = await signUp(`member-${randomUUID()}@embed.test`, undefined, "Mo Member");
+  const outsider = await signUp(`outsider-${randomUUID()}@embed.test`);
+  const org = await seedOrg("Embeddings", `embed-${randomUUID()}`);
+  await seedMember(org, owner.userId, "owner");
+  await seedMember(org, admin.userId, "admin");
+  await seedMember(org, member.userId, "member");
+  await seedVaultGrant(org, "edit");
+  const vault = await seedVault(org);
+  const note = async (relPath: string, text: string, folderId: string | null = null) => {
+    const id = await seedNote(vault, folderId, relPath, owner.userId);
+    await pool.query("UPDATE notes SET title = NULL WHERE id = $1", [id]);
+    await docWriter.setContent(vault, id, text);
+    return id;
+  };
+  return { owner, admin, member, outsider, org, vault, note };
+}
+
+interface ChunkRow {
+  doc_id: string;
+  chunk_id: string;
+  embedding_state: string;
+  embedder_id: string | null;
+  embedding: number[] | null;
+  embedding_error: string | null;
+  embedding_next_retry_at: Date | null;
+  embedding_attempts: number;
+}
+async function chunksOf(vault: string, docId?: string): Promise<ChunkRow[]> {
+  const { rows } = await pool.query<ChunkRow>(
+    `SELECT doc_id, chunk_id, embedding_state, embedder_id, embedding, embedding_error, embedding_next_retry_at, embedding_attempts
+       FROM note_chunks WHERE vault_id = $1 AND ($2::text IS NULL OR doc_id = $2) ORDER BY doc_id, reading, ordinal`,
+    [vault, docId ?? null],
+  );
+  return rows;
+}
+
+async function turnOn(org: string, patch: Record<string, unknown> = {}, by = "test") {
+  return updateEmbeddingSettings(org, { enabled: true, adapter: "local", ...patch }, by);
+}
+
+let pgv = false;
+
+describe("meaning search", () => {
+  beforeEach(async () => {
+    await resetDb();
+    resetPgvectorCache();
+    pgv = await pgvectorAvailable();
+  });
+  afterEach(async () => {
+    for (const w of workers.splice(0)) await w.stop();
+  });
+  afterAll(async () => {
+    await pool.end();
+  });
+
+  describe("admin settings", () => {
+    it("owner/admin only: anonymous 401, outsider 404, member 403", async () => {
+      const f = await fixture();
+      for (const path of [`/orgs/${f.org}/embeddings/settings`, `/orgs/${f.org}/embeddings/status`]) {
+        expect((await http(null, "GET", path)).status).toBe(401);
+        expect((await http(f.outsider, "GET", path)).status).toBe(404);
+        expect((await http(f.member, "GET", path)).status).toBe(403);
+        expect((await http(f.admin, "GET", path)).status).toBe(200);
+        expect((await http(f.owner, "GET", path)).status).toBe(200);
+      }
+      expect((await http(f.member, "PUT", `/orgs/${f.org}/embeddings/settings`, { enabled: true, adapter: "local" })).status).toBe(403);
+      expect((await http(f.outsider, "PUT", `/orgs/${f.org}/embeddings/settings`, { enabled: true, adapter: "local" })).status).toBe(404);
+      const { rows } = await pool.query("SELECT 1 FROM embedding_settings WHERE org_id = $1", [f.org]);
+      expect(rows).toEqual([]);
+    });
+
+    it("starts off with no embedder, and refuses settings that do not hold", async () => {
+      const f = await fixture();
+      const got = await http(f.admin, "GET", `/orgs/${f.org}/embeddings/settings`);
+      expect(got.body).toMatchObject({
+        enabled: false,
+        adapter: "none",
+        model: null,
+        hasApiKey: false,
+        fingerprint: null,
+        pgvectorAvailable: pgv,
+        reembedRequired: false,
+        vectorsPurgeAfter: null,
+      });
+      const put = (body: unknown) => http(f.admin, "PUT", `/orgs/${f.org}/embeddings/settings`, body);
+      expect((await put({ enabled: true })).body.error).toBe("adapter_required");
+      expect((await put({ adapter: "openai", model: "m1" })).body.error).toBe("base_url_required");
+      expect((await put({ adapter: "openai", baseUrl: "https://e.test/v1" })).body.error).toBe("model_required");
+      expect((await put({ adapter: "openai", baseUrl: "https://u:p@e.test/v1", model: "m1" })).body.error).toBe("credentials_in_url");
+      expect((await put({ adapter: "openai", baseUrl: "http://169.254.169.254/v1", model: "m1" })).body.error).toBe("link_local_address");
+      expect((await put({ adapter: "local", model: "someone/huge" })).body.error).toBe("unknown_local_model");
+      expect((await put({ adapter: "local", baseUrl: "https://e.test/v1" })).body.error).toBe("base_url_not_used");
+      expect((await put({ adapter: "openai", baseUrl: "https://e.test/v1", model: "m 1" })).body.error).toBe("invalid_model");
+      expect((await put({ adapter: "openai", baseUrl: "https://e.test/v1", model: "m1", dim: 5000 })).body.error).toBe("invalid_dim");
+      expect((await put({ adapter: "openai", baseUrl: "https://e.test/v1", model: "m1", apiKey: "short" })).body.error).toBe("invalid_api_key");
+      expect((await put({ surprise: 1 })).body.error).toBe("unknown_field");
+      expect((await put([1])).status).toBe(400);
+      const big = await http(f.admin, "PUT", `/orgs/${f.org}/embeddings/settings`, { model: "x".repeat(9000) });
+      expect(big.status).toBe(413);
+      // A platform the ONNX runtime has no build for (musl Linux) is told so up front.
+      await expect(
+        updateEmbeddingSettings(f.org, { adapter: "local" }, "t", { localRuntimeProblem: () => "local_model_unsupported" }),
+      ).rejects.toMatchObject({ code: "local_model_unsupported" });
+      expect(got.body.localModelSupported).toBe(true);
+    });
+
+    it("stores the key encrypted, never returns it, keeps it when other fields change, and audits each change", async () => {
+      const f = await fixture();
+      const KEY = "test-embed-key-0123456789SECRET";
+      const put = (body: unknown) => http(f.admin, "PUT", `/orgs/${f.org}/embeddings/settings`, body);
+      const first = await put({ adapter: "openai", baseUrl: "https://embed.example.test/v1", model: "text-embed-3", apiKey: KEY, dim: 64 });
+      expect(first.status).toBe(200);
+      expect(first.body).toMatchObject({ adapter: "openai", hasApiKey: true, isExternal: true, dim: 64, fingerprint: "openai:text-embed-3:64" });
+      expect(first.text).not.toContain(KEY);
+      const { rows } = await pool.query<{ api_key_enc: string }>("SELECT api_key_enc FROM embedding_settings WHERE org_id = $1", [f.org]);
+      expect(rows[0].api_key_enc.startsWith("v1:")).toBe(true);
+      expect(rows[0].api_key_enc).not.toContain(KEY);
+      expect(decryptKey(rows[0].api_key_enc, f.org)).toBe(KEY);
+      // Bound to this workspace: the same ciphertext does not open for another.
+      expect(decryptKey(rows[0].api_key_enc, "another-org")).toBeNull();
+
+      const second = await put({ enabled: true });
+      expect(second.body).toMatchObject({ enabled: true, hasApiKey: true });
+      const kept = await pool.query<{ api_key_enc: string }>("SELECT api_key_enc FROM embedding_settings WHERE org_id = $1", [f.org]);
+      expect(decryptKey(kept.rows[0].api_key_enc, f.org)).toBe(KEY);
+      for (const path of ["settings", "status"]) {
+        expect((await http(f.owner, "GET", `/orgs/${f.org}/embeddings/${path}`)).text).not.toContain(KEY);
+      }
+      const third = await put({ apiKey: null });
+      expect(third.body.hasApiKey).toBe(false);
+
+      const audit = await pool.query<{ action: string; summary: string; details: unknown }>(
+        "SELECT action, summary, details FROM admin_audit WHERE org_id = $1 ORDER BY id",
+        [f.org],
+      );
+      expect(audit.rows.map((r) => r.action)).toEqual(["embeddings.update", "embeddings.update", "embeddings.update"]);
+      expect(audit.rows.map((r) => r.summary)).toEqual([
+        "Changed the meaning search embedder to “text-embed-3”",
+        "Turned on meaning search with an external endpoint “text-embed-3”",
+        "Removed the meaning search API key",
+      ]);
+      expect(JSON.stringify(audit.rows)).not.toContain(KEY);
+    });
+  });
+
+  describe("the worker", () => {
+    it("embeds nothing until an admin turns it on and picks an embedder, then everything once", async () => {
+      const f = await fixture();
+      const leave = await f.note("HR/Leave policy.md", LEAVE);
+      await f.note("Eng/Salary bands.md", SALARY);
+      const rec = recording();
+      const w = worker({ factory: rec.factory });
+      expect(await w.runOnce()).toBe("idle");
+      await updateEmbeddingSettings(f.org, { adapter: "local" }, f.admin.userId);
+      expect(await w.runOnce()).toBe("idle");
+      expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending")).toBe(true);
+      expect(rec.sent).toEqual([]);
+
+      await turnOn(f.org);
+      const status0 = await embeddingStatus(f.org);
+      expect(status0).toMatchObject({ enabled: true, semanticReady: false, reembedRequired: true });
+      await w.drain();
+      const rows = await chunksOf(f.vault);
+      expect(rows.length).toBeGreaterThan(3);
+      for (const r of rows) {
+        expect(r.embedding_state).toBe("embedded");
+        expect(r.embedder_id).toBe(LOCAL_FP);
+        expect(r.embedding).toHaveLength(384);
+      }
+      // What the embedder sees: the heading path, then the chunk.
+      expect(rec.sent.some((t) => t.startsWith("Leave policy › Parental leave\n\nNew parents get sixteen weeks."))).toBe(true);
+      const status = await embeddingStatus(f.org);
+      expect(status.chunks).toMatchObject({ total: rows.length, embedded: rows.length, pending: 0, egressBlocked: 0, failed: 0 });
+      expect(status.reembedRequired).toBe(false);
+      expect(status.progress).toBe(1);
+      expect(status.semanticReady).toBe(pgv);
+      expect(status.semanticReason).toBe(pgv ? null : "pgvector_unavailable");
+      expect(status.provider).toEqual({ adapter: "local", model: "Xenova/all-MiniLM-L6-v2", dim: 384, fingerprint: LOCAL_FP, isExternal: false });
+
+      // An edit re-queues the changed chunk only; the rest keep their vectors.
+      rec.sent.length = 0;
+      await docWriter.setContent(f.vault, leave, LEAVE.replace("Sick days are unlimited.", "Sick days are capped at ten."));
+      const after = await chunksOf(f.vault, leave);
+      expect(after.filter((c) => c.embedding_state === "pending")).toHaveLength(1);
+      await w.drain();
+      expect(rec.sent).toHaveLength(1);
+      expect(rec.sent[0]).toContain("capped at ten");
+      expect((await chunksOf(f.vault)).every((c) => c.embedding_state === "embedded")).toBe(true);
+    });
+
+    it("learns an endpoint's size when the admin left it unset, before storing anything", async () => {
+      const f = await fixture();
+      await f.note("A.md", SALARY);
+      let probes = 0;
+      const w = worker({ probe: async () => (probes++, 48) });
+      await updateEmbeddingSettings(f.org, { enabled: true, adapter: "openai", baseUrl: "https://e.test/v1", model: "m-small" }, "t");
+      expect((await embeddingStatus(f.org)).semanticReason).toBe("dimension_unknown");
+      await w.drain();
+      expect(probes).toBe(1);
+      const s = await embeddingStatus(f.org);
+      expect(s.provider).toMatchObject({ dim: 48, fingerprint: "openai:m-small:48" });
+      const rows = await chunksOf(f.vault);
+      expect(rows.every((r) => r.embedder_id === "openai:m-small:48" && r.embedding!.length === 48)).toBe(true);
+    });
+
+    it("a model change clears every old vector and search stays keyword-only until the re-embed is done", async () => {
+      const f = await fixture();
+      const leave = await f.note("Leave policy.md", LEAVE);
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      await worker().drain();
+      const total = (await chunksOf(f.vault)).length;
+
+      const change = await updateEmbeddingSettings(f.org, { model: "Xenova/bge-small-en-v1.5" }, f.admin.userId);
+      expect(change.cleared).toBe(total);
+      expect(change.view).toMatchObject({ fingerprint: BGE_FP, reembedRequired: true });
+      expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedder_id === null && c.embedding_state === "pending")).toBe(true);
+      const { live } = await chunkReadingsFor(f.member.userId, f.vault);
+      const search = () => searchChunkVectors({ orgId: f.org, vaultId: f.vault, query: "parental leave weeks", k: 5, live, factory: standIn });
+      expect((await search()).off).toBe(pgv ? "reembed_in_progress" : "pgvector_unavailable");
+
+      // Half way: still keyword-only, never a mix of two models.
+      await worker({ batchSize: 2, maxBatches: 1 }).runOnce();
+      const half = await chunksOf(f.vault);
+      expect(half.some((c) => c.embedder_id === BGE_FP)).toBe(true);
+      expect(half.some((c) => c.embedding_state === "pending")).toBe(true);
+      expect((await search()).hits).toEqual([]);
+      expect((await embeddingStatus(f.org)).semanticReady).toBe(false);
+
+      await worker().drain();
+      expect((await chunksOf(f.vault)).every((c) => c.embedder_id === BGE_FP)).toBe(true);
+      expect((await embeddingStatus(f.org)).reembedRequired).toBe(false);
+      if (pgv) {
+        const { hits, off } = await search();
+        expect(off).toBeNull();
+        expect(hits[0].docId).toBe(leave);
+      }
+    });
+
+    it("at startup, a vector of another embedder is cleared and re-embedded", async () => {
+      const f = await fixture();
+      const doc = await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      await worker().drain();
+      // As if the model had changed while this server was down.
+      await pool.query("UPDATE note_chunks SET embedder_id = 'local:old-model:384' WHERE doc_id = $1", [doc]);
+      await pool.query("UPDATE embedding_settings SET reembed_required = false WHERE org_id = $1", [f.org]);
+      const w = worker();
+      await w.runOnce();
+      const rows = await chunksOf(f.vault, doc);
+      expect(rows.every((r) => r.embedder_id === LOCAL_FP && r.embedding_state === "embedded")).toBe(true);
+      expect((await embeddingStatus(f.org)).reembedRequired).toBe(false);
+    });
+
+    it("turning it off stops embedding and deletes the vectors after the grace period; on again before then keeps them", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      await worker().drain();
+      const off = await updateEmbeddingSettings(f.org, { enabled: false }, "t");
+      const purgeAt = new Date(off.view.vectorsPurgeAfter!).getTime();
+      expect(purgeAt - Date.now()).toBeGreaterThan((config.embeddingsPurgeGraceHours - 1) * 3_600_000);
+      const later = await f.note("Later.md", "# Later\n\nWritten while meaning search was off.\n");
+      const rec = recording();
+      await worker({ factory: rec.factory }).drain();
+      expect(rec.sent).toEqual([]);
+      expect((await chunksOf(f.vault, later)).every((c) => c.embedding === null)).toBe(true);
+      expect((await chunksOf(f.vault)).filter((c) => c.embedding !== null).length).toBeGreaterThan(0);
+
+      // Back on within the grace period: nothing lost, only the new page is embedded.
+      const on = await turnOn(f.org);
+      expect(on.view.vectorsPurgeAfter).toBeNull();
+      expect(on.cleared).toBe(0);
+      await worker({ factory: rec.factory }).drain();
+      expect(rec.sent).toHaveLength(1);
+      expect(rec.sent[0]).toContain("Written while meaning search was off");
+
+      // Off with no grace: the next pass deletes every vector.
+      await updateEmbeddingSettings(f.org, { enabled: false }, "t", { purgeGraceHours: 0 });
+      await worker().runOnce();
+      expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedder_id === null)).toBe(true);
+      expect((await embeddingStatus(f.org)).vectorsPurgeAfter).toBeNull();
+    });
+
+    it("a rate limit backs the workspace off and the chunks retry; a wrong key waits for the settings", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      let mode: "rate" | "auth" | "ok" = "rate";
+      const flaky: EmbedderFactory = (spec) => {
+        const inner = standIn(spec);
+        return {
+          ...inner,
+          embed: async (texts: string[]) => {
+            if (mode === "rate") throw new EmbedderError("rate_limited", 429);
+            if (mode === "auth") throw new EmbedderError("unauthorized", 401);
+            return inner.embed(texts);
+          },
+        };
+      };
+      const w = worker({ factory: flaky });
+      expect(await w.runOnce()).toBe("backoff");
+      let rows = await chunksOf(f.vault);
+      expect(rows.every((r) => r.embedding_state === "failed" && r.embedding_attempts === 1 && r.embedding_error === "rate_limited")).toBe(true);
+      expect(rows.every((r) => r.embedding_next_retry_at!.getTime() > Date.now())).toBe(true);
+      const job = await pool.query<{ next_run_at: Date; backoff_count: number }>(
+        "SELECT next_run_at, backoff_count FROM embedding_jobs WHERE org_id = $1",
+        [f.org],
+      );
+      expect(job.rows[0].next_run_at.getTime()).toBeGreaterThan(Date.now());
+      expect(job.rows[0].backoff_count).toBe(1);
+      // Backed off: nothing is claimed until the time passes.
+      expect(await w.runOnce()).toBe("idle");
+      const st = await embeddingStatus(f.org);
+      expect(st.chunks.failed).toBe(rows.length);
+      expect(st.chunks.retrying).toBe(rows.length);
+      expect(st.lastError).toBe("rate_limited");
+
+      // Time passes; now the key is wrong: recorded once on the settings, chunks untouched.
+      await pool.query("UPDATE embedding_jobs SET next_run_at = now() WHERE org_id = $1", [f.org]);
+      await pool.query("UPDATE note_chunks SET embedding_next_retry_at = now() WHERE vault_id = $1", [f.vault]);
+      mode = "auth";
+      expect(await w.runOnce()).toBe("settings_error");
+      rows = await chunksOf(f.vault);
+      expect(rows.every((r) => r.embedding_attempts === 1)).toBe(true);
+      expect((await embeddingStatus(f.org)).lastError).toBe("unauthorized");
+
+      // A settings change starts everything over.
+      mode = "ok";
+      await updateEmbeddingSettings(f.org, { apiKey: "test-embed-key-new-123456" }, "t");
+      expect((await embeddingStatus(f.org)).lastError).toBeNull();
+      await w.drain();
+      rows = await chunksOf(f.vault);
+      expect(rows.every((r) => r.embedding_state === "embedded" && r.embedding_attempts === 0 && r.embedding_error === null)).toBe(true);
+    });
+
+    it("gives up on a chunk after its attempts, until the settings change", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      const refusing: EmbedderFactory = (spec) => ({ ...standIn(spec), embed: async () => Promise.reject(new EmbedderError("bad_request", 400)) });
+      const w = worker({ factory: refusing, maxAttempts: 2 });
+      await w.runOnce();
+      await pool.query("UPDATE note_chunks SET embedding_next_retry_at = now() WHERE vault_id = $1", [f.vault]);
+      await w.runOnce();
+      const rows = await chunksOf(f.vault);
+      expect(rows.every((r) => r.embedding_state === "failed" && r.embedding_attempts === 2 && r.embedding_next_retry_at === null)).toBe(true);
+      expect(await w.runOnce()).toBe("idle");
+      await updateEmbeddingSettings(f.org, { model: "Xenova/bge-small-en-v1.5" }, "t");
+      expect((await chunksOf(f.vault)).every((r) => r.embedding_state === "pending" && r.embedding_attempts === 0)).toBe(true);
+    });
+  });
+
+  describe("egress", () => {
+    async function managedFixture() {
+      const f = await fixture();
+      const hr = await seedFolder(f.vault, null, "HR", "HR", f.owner.userId);
+      await pool.query("INSERT INTO managed_folders (folder_id, org_id, created_by) VALUES ($1, $2, $3)", [hr, f.org, f.owner.userId]);
+      const managed = await f.note("HR/Salary bands.md", SALARY, hr);
+      const open = await f.note("Leave policy.md", LEAVE);
+      return { ...f, hr, managed, open };
+    }
+    const openAiOn = (org: string) =>
+      updateEmbeddingSettings(org, { enabled: true, adapter: "openai", baseUrl: "https://embed.example.test/v1", model: "acme-embed", dim: 64 }, "t");
+
+    it("an external embedder never receives a managed page whose space does not allow its model", async () => {
+      const f = await managedFixture();
+      await openAiOn(f.org);
+      const rec = recording();
+      const w = worker({ factory: rec.factory });
+      await w.drain();
+      expect(rec.sent.some((t) => t.includes("salary bands"))).toBe(false);
+      const managed = await chunksOf(f.vault, f.managed);
+      expect(managed.every((c) => c.embedding_state === "egress_blocked" && c.embedding === null && c.embedding_error === "model_not_approved")).toBe(true);
+      expect((await chunksOf(f.vault, f.open)).every((c) => c.embedding_state === "embedded")).toBe(true);
+      const audit = await pool.query(
+        "SELECT actor_kind, actor_id, action, destination, doc_ids, managed_folder_ids, outcome, reason FROM egress_audit WHERE org_id = $1",
+        [f.org],
+      );
+      expect(audit.rows).toEqual([
+        {
+          actor_kind: "system",
+          actor_id: "embedding_worker",
+          action: "embed",
+          destination: "model:acme-embed",
+          doc_ids: [f.managed],
+          managed_folder_ids: [f.hr],
+          outcome: "refused",
+          reason: "model_not_approved",
+        },
+      ]);
+      expect(JSON.stringify(audit.rows)).not.toContain("salary");
+      const st = await embeddingStatus(f.org);
+      expect(st.chunks.egressBlocked).toBe(managed.length);
+      expect(st.progress).toBe(1);
+      // Readiness is not held up by a page that may never go.
+      expect(st.reembedRequired).toBe(false);
+
+      // No spinning: another pass sends nothing and audits nothing new.
+      rec.sent.length = 0;
+      expect(await w.runOnce()).toBe("idle");
+      expect(rec.sent).toEqual([]);
+      expect((await pool.query("SELECT 1 FROM egress_audit WHERE org_id = $1", [f.org])).rowCount).toBe(1);
+
+      // The admin approves the model: the next pass sends the page, audited as allowed.
+      await pool.query("INSERT INTO egress_allowlist (org_id, kind, name) VALUES ($1, 'model', 'acme-embed')", [f.org]);
+      await w.drain();
+      expect((await chunksOf(f.vault, f.managed)).every((c) => c.embedding_state === "embedded")).toBe(true);
+      expect(rec.sent.some((t) => t.includes("salary bands"))).toBe(true);
+      const allowed = await pool.query("SELECT outcome FROM egress_audit WHERE org_id = $1 ORDER BY id", [f.org]);
+      expect(allowed.rows.map((r) => r.outcome)).toEqual(["refused", "allowed"]);
+
+      // A space can only narrow: its own list without the model blocks it again.
+      await pool.query("UPDATE managed_folders SET allowed_models = ARRAY['another-model'] WHERE folder_id = $1", [f.hr]);
+      await docWriter.setContent(f.vault, f.managed, SALARY.replace("Band four", "Band five"));
+      rec.sent.length = 0;
+      await w.drain();
+      expect(rec.sent.some((t) => t.includes("Band five"))).toBe(false);
+      expect((await chunksOf(f.vault, f.managed)).some((c) => c.embedding_state === "egress_blocked")).toBe(true);
+    });
+
+    it("the built-in model runs on the server: managed pages are embedded and nothing is audited", async () => {
+      const f = await managedFixture();
+      await turnOn(f.org);
+      await worker().drain();
+      expect((await chunksOf(f.vault)).every((c) => c.embedding_state === "embedded")).toBe(true);
+      expect((await pool.query("SELECT 1 FROM egress_audit WHERE org_id = $1", [f.org])).rowCount).toBe(0);
+    });
+  });
+
+  describe("the lease and its fences", () => {
+    /** An embedder whose next call waits until `release()`; `entered` resolves when it is waiting. */
+    function gated() {
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const inside = new Promise<void>((r) => (entered = r));
+      const factory: EmbedderFactory = (spec) => {
+        const inner = standIn(spec);
+        return {
+          ...inner,
+          embed: async (texts: string[]) => {
+            entered();
+            await gate;
+            return inner.embed(texts);
+          },
+        };
+      };
+      return { factory, release, inside };
+    }
+
+    it("one worker per workspace; a worker that lost its lease writes nothing; an expired lease is taken over", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      const g = gated();
+      const a = worker({ factory: g.factory });
+      const running = a.runOnce();
+      await g.inside;
+      const b = worker();
+      expect(await b.runOnce()).toBe("idle");
+      // Another instance took the workspace over (A's lease ran out while it hung).
+      await pool.query("UPDATE embedding_jobs SET lease_owner = 'another-instance' WHERE org_id = $1", [f.org]);
+      g.release();
+      expect(await running).toBe("lost_lease");
+      expect((await chunksOf(f.vault)).every((c) => c.embedding === null)).toBe(true);
+
+      // That instance died: once its lease expires, B takes the workspace over.
+      expect(await b.runOnce()).toBe("idle");
+      await pool.query("UPDATE embedding_jobs SET lease_expires_at = now() - interval '1 second' WHERE org_id = $1", [f.org]);
+      await b.drain();
+      expect((await chunksOf(f.vault)).every((c) => c.embedding_state === "embedded")).toBe(true);
+    });
+
+    it("a settings change mid-batch, or an edit of the chunk, means the stale vector is never written", async () => {
+      const f = await fixture();
+      const doc = await f.note("Leave policy.md", LEAVE);
+      await turnOn(f.org);
+      const g1 = gated();
+      const a = worker({ factory: g1.factory, batchSize: 50 });
+      const first = a.runOnce();
+      await g1.inside;
+      await updateEmbeddingSettings(f.org, { model: "Xenova/bge-small-en-v1.5" }, "t");
+      g1.release();
+      await first;
+      expect((await chunksOf(f.vault)).every((c) => c.embedding === null)).toBe(true);
+
+      const g2 = gated();
+      const b = worker({ factory: g2.factory, batchSize: 50, maxBatches: 1 });
+      const second = b.runOnce();
+      await g2.inside;
+      await docWriter.setContent(f.vault, doc, LEAVE.replace("Sick days are unlimited.", "Sick days are capped at ten."));
+      g2.release();
+      await second;
+      const rows = await chunksOf(f.vault, doc);
+      const changed = rows.filter((r) => r.embedding_state !== "embedded");
+      expect(changed).toHaveLength(1);
+      expect(changed[0].embedding).toBeNull();
+      expect(rows.filter((r) => r.embedding_state === "embedded").every((r) => r.embedder_id === BGE_FP)).toBe(true);
+    });
+  });
+
+  describe("vectors are content", () => {
+    it("never returned by a route or tool, and gone with the note and the vault", async () => {
+      const f = await fixture();
+      const doc = await f.note("Salary bands.md", SALARY);
+      await f.note("Leave policy.md", LEAVE);
+      await turnOn(f.org);
+      await worker().drain();
+      const { token } = await createMcpToken({ userId: f.owner.userId, organizationId: f.org }, "owner");
+      const bodies = [
+        (await http(f.admin, "GET", `/orgs/${f.org}/embeddings/settings`)).text,
+        (await http(f.admin, "GET", `/orgs/${f.org}/embeddings/status`)).text,
+        (await mcp(token, "get_index_health")).raw,
+      ];
+      for (const b of bodies) {
+        expect(b).not.toMatch(/\[\s*-?\d+\.\d+\s*,\s*-?\d+\.\d+/);
+        expect(b).not.toContain("salary bands");
+        expect(b).not.toContain("Salary bands");
+      }
+      expect((await http(f.owner, "DELETE", `/notes/${doc}`)).status).toBe(200);
+      expect(await chunksOf(f.vault, doc)).toEqual([]);
+      await pool.query("DELETE FROM vaults WHERE id = $1", [f.vault]);
+      expect(await chunksOf(f.vault)).toEqual([]);
+    });
+  });
+
+  describe("vector search", () => {
+    it("starts from the readable set, reads the current approval, and never compares another model's vectors", async () => {
+      const f = await fixture();
+      const open = await f.note("Leave policy.md", LEAVE);
+      const secret = await f.note("Private/Salary bands.md", SALARY);
+      await seedItemPrivate(f.org, "file", secret);
+      // Private takes it from the team; the owner reads it through a share by name.
+      await seedShare(f.org, "file", secret, f.owner.userId, "view");
+      await turnOn(f.org);
+      await worker().drain();
+      if (!pgv) {
+        const { live } = await chunkReadingsFor(f.owner.userId, f.vault);
+        const r = await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query: "salary bands", k: 5, live, factory: standIn });
+        expect(r).toEqual({ hits: [], off: "pgvector_unavailable" });
+        return;
+      }
+      const as = async (userId: string, query: string, approvedFirst = false) => {
+        const { live, approved } = await chunkReadingsFor(userId, f.vault);
+        return searchChunkVectors({ orgId: f.org, vaultId: f.vault, query, k: 10, live, approved, approvedFirst, factory: standIn });
+      };
+      const owner = await as(f.owner.userId, "confidential salary bands for engineers");
+      expect(owner.hits[0].docId).toBe(secret);
+      const member = await as(f.member.userId, "confidential salary bands for engineers");
+      expect(member.hits.map((h) => h.docId)).not.toContain(secret);
+      expect(member.hits.map((h) => h.docId)).toContain(open);
+      expect(member.hits.every((h) => !h.text.includes("salary"))).toBe(true);
+
+      // Approved first: a page with an approval is searched in its approved words.
+      await recordApproval({ docId: open, vaultId: f.vault, content: LEAVE, approvedBy: f.owner.userId });
+      const { chunkDoc } = await import("../src/index/chunks.js");
+      await chunkDoc(open);
+      await worker().drain();
+      const approvedHits = await as(f.member.userId, "parental leave sixteen weeks", true);
+      expect(approvedHits.hits.filter((h) => h.docId === open).every((h) => h.reading === "approved")).toBe(true);
+
+      // A row of another embedder is never a candidate, even with a perfect match.
+      const [q] = await standIn({ adapter: "local", model: "x", baseUrl: null, apiKey: null, dim: 384 }).embed(["zebra"]);
+      await pool.query(
+        "UPDATE note_chunks SET embedder_id = 'local:other:384', embedding = $2::jsonb WHERE doc_id = $1 AND reading = 'live'",
+        [open, JSON.stringify(q)],
+      );
+      const mixed = await as(f.member.userId, "zebra");
+      expect(mixed.hits.filter((h) => h.docId === open && h.reading === "live")).toEqual([]);
+    });
+  });
+
+  describe("without pgvector", () => {
+    const saved = config.embeddingsPgvector;
+    afterEach(() => {
+      (config as { embeddingsPgvector: boolean }).embeddingsPgvector = saved;
+      resetPgvectorCache();
+    });
+
+    it("embeds and reports progress, but semantic search stays off and says why", async () => {
+      (config as { embeddingsPgvector: boolean }).embeddingsPgvector = false;
+      resetPgvectorCache();
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      await worker().drain();
+      const st = await embeddingStatus(f.org);
+      expect(st).toMatchObject({ pgvectorAvailable: false, semanticReady: false, semanticReason: "pgvector_unavailable", progress: 1 });
+      const { live } = await chunkReadingsFor(f.owner.userId, f.vault);
+      expect(await searchChunkVectors({ orgId: f.org, vaultId: f.vault, query: "salary", k: 5, live, factory: standIn })).toEqual({
+        hits: [],
+        off: "pgvector_unavailable",
+      });
+    });
+  });
+
+  describe("MCP get_index_health", () => {
+    it("answers a workspace admin with counts only, and refuses members, scoped agents and service identities", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      await worker().drain();
+      const { token: admin } = await createMcpToken({ userId: f.admin.userId, organizationId: f.org }, "admin");
+      const ok = await mcp(admin, "get_index_health");
+      expect(ok.isError, ok.raw).toBe(false);
+      expect(ok.data.meaningSearch).toMatchObject({
+        enabled: true,
+        provider: { adapter: "local", model: "Xenova/all-MiniLM-L6-v2", dim: 384, external: false },
+        pgvectorAvailable: pgv,
+        semanticReady: pgv,
+        chunks: { egressBlocked: 0, failed: 0, pending: 0 },
+      });
+      expect(ok.data.meaningSearch.chunks.embedded).toBeGreaterThan(0);
+      expect(ok.data.passageIndex.notes).toBe(1);
+
+      const { token: member } = await createMcpToken({ userId: f.member.userId, organizationId: f.org }, "member");
+      expect((await mcp(member, "get_index_health")).isError).toBe(true);
+      const folder = await seedFolder(f.vault, null, "Eng", "Eng", f.owner.userId);
+      const agent = await seedAgentParticipant(f.org, "Scoped helper", f.owner.userId);
+      const { token: scoped } = await createAgentToken({
+        organizationId: f.org,
+        mintedBy: f.owner.userId,
+        participantId: agent,
+        name: "scoped",
+        scopes: [{ resourceType: "folder", resourceId: folder, permission: "view" }],
+      });
+      expect((await mcp(scoped, "get_index_health")).isError).toBe(true);
+      const identity = await createServiceIdentity({
+        organizationId: f.org,
+        createdBy: f.owner.userId,
+        name: "Indexer bot",
+        maxPermission: "view",
+        folderIds: [folder],
+      });
+      const { token: svc } = await mintServiceToken({ organizationId: f.org, identityId: identity.id, createdBy: f.owner.userId, model: "m" });
+      expect((await mcp(svc, "get_index_health")).isError).toBe(true);
+    });
+  });
+});

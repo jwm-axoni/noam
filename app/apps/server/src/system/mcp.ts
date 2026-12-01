@@ -7,10 +7,12 @@ import { buildOverview } from "./overview.js";
 import { listProblems, type ProblemLevel } from "./problems.js";
 import { AUDIT_AREAS, listAdminAudit, type AuditArea } from "./audit.js";
 import type { LiveConnection } from "../sync/hocuspocus.js";
+import { passageIndexStatus } from "../index/chunk-backfill.js";
+import { embeddingStatus } from "../index/embedding-status.js";
 
 /**
  * Read-only MCP tools for Settings > System: get_system_health,
- * list_system_problems, list_admin_audit. They answer what the page shows,
+ * list_system_problems, list_admin_audit, get_index_health. They answer what the page shows,
  * to the same people: the credential's person must be an owner or admin of
  * the workspace (server health also needs `serverWide`, `access.ts`). A
  * service identity and the Ask get nothing (no person behind them), and an
@@ -105,5 +107,46 @@ export async function listAdminAuditTool(ctx: McpContext, args: { days?: unknown
   return {
     entries: page.items.map((r) => ({ at: r.at, who: r.actor.name, whoKind: r.actor.kind, area: r.areaLabel, what: r.summary, action: r.action, target: r.target })),
     nextCursor: page.nextCursor,
+  };
+}
+
+/**
+ * The workspace's search index health: the passage index (chunk coverage and
+ * its backfill) and meaning search (the chosen embedder, whether pgvector is
+ * there, whether vector search is ready, how many chunks are embedded, waiting,
+ * kept keyword-only by egress rules or failing, and the last error as a code).
+ * The workspace's own, like the audit log, so no `serverWide`. Counts only:
+ * never a vector, a page's title or text, the API key or the endpoint URL.
+ */
+export async function getIndexHealthTool(ctx: McpContext) {
+  await gate(ctx, false);
+  const orgId = ctx.auth.organizationId;
+  const passages = await passageIndexStatus(orgId);
+  const e = await embeddingStatus(orgId);
+  return {
+    passageIndex: {
+      status: passages.status,
+      chunkerVersion: passages.chunkerVersion,
+      notes: passages.notes,
+      notesChunked: passages.liveChunked,
+      approvedNotes: passages.approvedNotes,
+      approvedChunked: passages.approvedChunked,
+      chunks: passages.chunks,
+      pending: passages.pending,
+    },
+    meaningSearch: {
+      enabled: e.enabled,
+      provider: { adapter: e.provider.adapter, model: e.provider.model, dim: e.provider.dim, external: e.provider.isExternal },
+      pgvectorAvailable: e.pgvectorAvailable,
+      semanticReady: e.semanticReady,
+      notReadyBecause: e.semanticReason,
+      reembedRequired: e.reembedRequired,
+      vectorsPurgeAfter: e.vectorsPurgeAfter,
+      chunks: e.chunks,
+      progress: e.progress,
+      worker: { working: e.worker.leaseHeld, lastRunAt: e.worker.lastRunAt, nextRunAt: e.worker.nextRunAt, lastError: e.worker.lastError },
+      lastError: e.lastError,
+      lastErrorAt: e.lastErrorAt,
+    },
   };
 }

@@ -19,6 +19,7 @@ import { VaultChannel } from "./sync/vault-channel.js";
 import { setMemberJoinedPublisher } from "./sync/member-events.js";
 import { backfillIndex } from "./index/indexer.js";
 import { resumeChunkBackfills } from "./index/chunk-backfill.js";
+import { createEmbeddingWorker } from "./index/embedding-worker.js";
 import { createDocWriter, revisionOf } from "./mcp/doc-writer.js";
 import { createAgentPresence } from "./sync/agent-presence.js";
 import { createVerifiedEditWatcher, type VerifiedEditWatcher } from "./governance/verified-lock.js";
@@ -207,6 +208,10 @@ async function main() {
     : null;
   factoryWorker?.start();
   if (factoryWorker) console.log(`Factory worker ${factoryWorker.id} started`);
+  // Meaning search (issue #201): embeds chunks only for workspaces whose admin
+  // turned it on and picked an embedder; idle otherwise. One lease per workspace.
+  const embeddingWorker = config.embeddingsWorker ? createEmbeddingWorker() : null;
+  embeddingWorker?.start();
 
   // Freshness sweep (FRESHNESS_SWEEP_MINUTES, 0 = off): one instance per tick
   // via a Postgres advisory lock.
@@ -260,6 +265,7 @@ async function main() {
     await stopProblemStore().catch(() => {});
     versionCapture?.stop();
     await factoryWorker?.stop();
+    await embeddingWorker?.stop();
     freshnessSweeper?.stop();
     triggerScheduler?.stop();
     sourcesScheduler?.stop();

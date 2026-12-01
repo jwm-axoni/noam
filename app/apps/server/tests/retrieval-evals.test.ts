@@ -8,7 +8,10 @@ import { listReadableDocsInVault } from "../src/permissions/vault-docs.js";
 import type { SyncContext } from "../src/sync/hocuspocus.js";
 import { testAppDeps } from "./helpers/app.js";
 import { pool, resetDb } from "./helpers/db.js";
-import { configuredEmbedder, indexWith, restoreLocalEmbedder } from "./evals/retrieval/embedder.js";
+import { chunkEmbedderChoice, configuredEmbedder, indexWith, restoreLocalEmbedder } from "./evals/retrieval/embedder.js";
+import { updateEmbeddingSettings } from "../src/index/embedding-settings.js";
+import { createEmbeddingWorker } from "../src/index/embedding-worker.js";
+import { pgvectorAvailable } from "../src/index/vector-index.js";
 import { GOLD, GOLD_ASKER, goldPages, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
 import { enqueueChunkBackfill, runChunkBackfill } from "../src/index/chunk-backfill.js";
 import type { ChunkSearchHit } from "../src/index/chunk-search.js";
@@ -25,6 +28,7 @@ import {
   report,
   score,
   summarize,
+  vectorSearch,
   webSearch,
   type Fetcher,
   type PermissionResult,
@@ -44,6 +48,7 @@ import { APPROVED_MODEL, seedEvalWorkspace, UNAPPROVED_MODEL, type EvalWorkspace
  * (no network). Opt-in switches, all off in CI:
  *
  *   RETRIEVAL_EVAL_EMBEDDER=openai | <module>   a real embedding model (embedder.ts)
+ *   RETRIEVAL_EVAL_CHUNK_EMBEDDER=local | openai the passage index's vectors from a real model (embedder.ts)
  *   RETRIEVAL_EVAL_ASK=anthropic                the real Ask model (ASK_ANTHROPIC_API_KEY, ASK_MODEL)
  *   RETRIEVAL_EVAL_DISTRACTORS=<n>              Team Journal notes around the handbook (default 400)
  *   RETRIEVAL_EVAL_REPORT=<file>                also write the report there
@@ -67,12 +72,15 @@ const SLOW = OPTED_IN ? 1_800_000 : 120_000;
  * Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.79 / 0.57; Ask 0.73 / 0.56,
  * cite support 0.59. Keyword-only chunk search (#200, no route yet): 0.93 / 0.83,
  * then 0.93 / 0.81 once BM25 counted term occurrences for length (#230).
+ * Vector-only chunk search (#201) with the hashed stand-in: 0.74 / 0.54; with a
+ * model of meaning (opt-in) it must beat keyword chunks on the paraphrase questions.
  */
 const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: number }> = {
   web: { recall10: 0.2, mrr: 0.2 },
   mcp: { recall10: 0.74, mrr: 0.52 },
   ask: { recall10: 0.68, mrr: 0.51, citeSupport: 0.54 },
   chunks: { recall10: 0.88, mrr: 0.78 },
+  vectors: { recall10: 0.69, mrr: 0.49 },
 };
 
 function serverWithNoLiveDocs(): Server<SyncContext> {
@@ -87,6 +95,9 @@ describe("retrieval evals", () => {
   let app: Fetcher;
   let unapprovedApp: Fetcher;
   let corpus = "";
+  const chunkEmbedder = chunkEmbedderChoice();
+  /** Vector search needs pgvector; without it the entry point is left out (keyword search is unaffected). */
+  let vectorsOn = false;
   const permissions: PermissionResult[] = [];
 
   const docsOf = (paths: string[]) => {
@@ -114,6 +125,17 @@ describe("retrieval evals", () => {
     // are recorded outside the HTTP route, so the backfill chunks their readings.
     await enqueueChunkBackfill([ws.vaultId]);
     if ((await runChunkBackfill(ws.vaultId, { pauseMs: 0 })) !== "done") throw new Error("chunk backfill did not finish");
+    // The passage index's vectors (#201): the workspace's admin turns meaning
+    // search on, and the worker embeds every chunk with the chosen embedder.
+    vectorsOn = await pgvectorAvailable();
+    await updateEmbeddingSettings(ws.orgId, { enabled: true, ...chunkEmbedder.patch }, "retrieval-eval");
+    await createEmbeddingWorker({
+      factory: chunkEmbedder.factory,
+      batchSize: 64,
+      batchPauseMs: 0,
+      maxBatches: 100_000,
+      heartbeat: false,
+    }).drain();
     const real = await configuredEmbedder();
     if (real) await indexWith(real, ws.vaultId, [...GOLD.map((q) => q.question), ...PERMISSION_CASES.map((c) => c.query)]);
     docWriter = createDocWriter(serverWithNoLiveDocs());
@@ -129,7 +151,8 @@ describe("retrieval evals", () => {
     unapprovedApp = make(unapprovedAsk);
     corpus =
       `${ws.noteCount} notes, ${DISTRACTORS} synthetic distractors, embedder ${real?.name ?? "local hashed bag-of-words"}, ` +
-      `Ask model ${REAL_ASK ? ASK_MODEL : "deterministic extractive reader"}`;
+      `Ask model ${REAL_ASK ? ASK_MODEL : "deterministic extractive reader"}, ` +
+      `chunk vectors ${vectorsOn ? chunkEmbedder.name : "off (no pgvector)"}`;
   }, 600_000);
 
   afterAll(async () => {
@@ -278,6 +301,14 @@ describe("retrieval evals", () => {
           }
           cells[entry] = "pass";
         }
+        // Vector search over the same chunks: never the page, by any meaning.
+        if (vectorsOn && c.entryPoints.includes("chunks")) {
+          for (const i of c.askers) {
+            const run = await vectorSearch({ userId: ws.people[i].userId, orgId: ws.orgId, vaultId: ws.vaultId }, c.query, chunkEmbedder.factory);
+            expect(leaks(run, forbidden, c.query), `${c.id} ${c.kind} via vectors as ${ws.names[i]}`).toEqual([]);
+          }
+          cells.vectors = "pass";
+        }
         permissions.push({ id: c.id, label: c.label, cells });
       }
     },
@@ -299,6 +330,20 @@ describe("retrieval evals", () => {
         if (q.kind === "approved") draftProblems.push(...draftLeaks(q, expectedOf(q), run));
         const chunkRun = await chunkSearch({ userId: ws.people[lena].userId, vaultId: ws.vaultId }, q.question);
         rows.push(score(q, "chunks", facts, chunkRun));
+        if (vectorsOn) {
+          const vectorRun = await vectorSearch(
+            { userId: ws.people[lena].userId, orgId: ws.orgId, vaultId: ws.vaultId },
+            q.question,
+            chunkEmbedder.factory,
+          );
+          rows.push(score(q, "vectors", facts, vectorRun));
+          if (q.kind === "approved") {
+            for (const h of vectorRun.body as ChunkSearchHit[]) {
+              if (!expectedOf(q).includes(h.docId)) continue;
+              if (h.reading !== "approved") draftProblems.push(`${q.id}: vector chunk ${h.chunkId} of ${h.docId} is from the draft`);
+            }
+          }
+        }
         if (q.kind === "approved") {
           // Approved-first: a gold page with an approval is matched in its approved words only.
           for (const h of chunkRun.body as ChunkSearchHit[]) {
@@ -308,7 +353,8 @@ describe("retrieval evals", () => {
           }
         }
       }
-      const summaries = (["web", "mcp", "ask", "chunks"] as const).map((e) =>
+      const entries: EntryPoint[] = vectorsOn ? ["web", "mcp", "ask", "chunks", "vectors"] : ["web", "mcp", "ask", "chunks"];
+      const summaries = entries.map((e) =>
         summarize(
           e,
           rows.filter((r) => r.entry === e),
@@ -328,9 +374,20 @@ describe("retrieval evals", () => {
         expect(of("chunks").recall10, "chunk recall@10 vs web").toBeGreaterThanOrEqual(of("web").recall10);
         expect(of("chunks").mrr, "chunk MRR vs web").toBeGreaterThanOrEqual(of("web").mrr);
       }
+      // Meaning search's reason to exist: with a model of meaning, the
+      // paraphrase questions (the page says it in other words) are found
+      // more often by the vectors than by keywords over the same chunks.
+      const paraphraseRecall = (e: EntryPoint) => {
+        const rs = rows.filter((r) => r.entry === e && r.question.kind === "paraphrase");
+        return rs.reduce((a, r) => a + r.r10, 0) / rs.length;
+      };
+      if (vectorsOn && chunkEmbedder.semantic) {
+        expect(paraphraseRecall("vectors"), "vectors beat keyword chunks on paraphrases").toBeGreaterThan(paraphraseRecall("chunks"));
+      }
       for (const s of summaries) {
         expect(s.n).toBe(GOLD.length);
-        if (OPTED_IN) continue;
+        if (s.entry === "vectors" && chunkEmbedder.semantic) continue;
+        if (OPTED_IN && s.entry !== "vectors") continue;
         const floor = FLOORS[s.entry];
         expect(s.recall10, `${s.entry} recall@10 fell below its baseline floor`).toBeGreaterThanOrEqual(floor.recall10);
         expect(s.mrr, `${s.entry} MRR fell below its baseline floor`).toBeGreaterThanOrEqual(floor.mrr);

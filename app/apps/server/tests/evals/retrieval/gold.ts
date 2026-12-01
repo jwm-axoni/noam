@@ -128,7 +128,7 @@ export const GOLD: GoldQuestion[] = [
 
 // ── permission regression cases ──────────────────────────────────────────────
 
-export type EntryPoint = "web" | "mcp" | "ask" | "chunks";
+export type EntryPoint = "web" | "mcp" | "ask" | "chunks" | "vectors";
 
 /**
  * A question whose only answer sits in a page the asker cannot read (or, for

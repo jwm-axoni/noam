@@ -18,8 +18,9 @@ import { extractDocText } from "./indexer.js";
  * A re-chunk is a DIFF per (doc_id, reading): a chunk whose id and content
  * hash are unchanged keeps its row, and so its `embedding`; a new or changed
  * chunk is written with `embedding = NULL`; a chunk that is gone is deleted.
- * Nothing here embeds (#201 does). Chunks never decide who reads what: every
- * search over them starts from a readable set (`chunk-search.ts`).
+ * Nothing here embeds (`embedding-worker.ts` does, from `embedding_state`).
+ * Chunks never decide who reads what: every search over them starts from a
+ * readable set (`chunk-search.ts`, `chunk-vector-search.ts`).
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -119,9 +120,10 @@ async function writeChunks(
        )
        INSERT INTO note_chunks
          (doc_id, reading, chunk_id, vault_id, revision, ordinal, heading_path, block_id, text,
-          content_hash, start_offset, end_offset, note_type, tags, embedding, embedder_id)
+          content_hash, start_offset, end_offset, note_type, tags, embedding, embedder_id, embedding_state)
        SELECT $1, $2, u.chunk_id, $3, $4, u.ordinal, u.heading_path, u.block_id, u.text,
-              u.content_hash, u.start_offset, u.end_offset, $5, $6::text[], carry.embedding, carry.embedder_id
+              u.content_hash, u.start_offset, u.end_offset, $5, $6::text[], carry.embedding, carry.embedder_id,
+              CASE WHEN carry.embedding IS NULL THEN 'pending' ELSE 'embedded' END
          FROM unnest($7::text[], $8::int[], $9::text[], $10::text[], $11::text[], $12::text[], $13::int[], $14::int[])
            AS u(chunk_id, ordinal, heading_path, block_id, text, content_hash, start_offset, end_offset)
          LEFT JOIN carry ON carry.content_hash = u.content_hash
@@ -144,6 +146,21 @@ async function writeChunks(
            embedder_id = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
                                    AND note_chunks.embedding IS NOT NULL
                               THEN note_chunks.embedder_id ELSE EXCLUDED.embedder_id END,
+           -- The embedding worker's state (migration 064) follows the same rule:
+           -- same text keeps it (or becomes embedded by the carried vector), new
+           -- text starts over as pending (or embedded, when one was carried).
+           embedding_state = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
+                                  THEN CASE WHEN note_chunks.embedding IS NULL AND EXCLUDED.embedding IS NOT NULL
+                                            THEN 'embedded' ELSE note_chunks.embedding_state END
+                                  ELSE EXCLUDED.embedding_state END,
+           embedding_attempts = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
+                                     THEN note_chunks.embedding_attempts ELSE 0 END,
+           embedding_next_retry_at = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
+                                          THEN note_chunks.embedding_next_retry_at END,
+           embedding_error = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
+                                  THEN note_chunks.embedding_error END,
+           embedding_policy_key = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
+                                       THEN note_chunks.embedding_policy_key END,
            content_hash = EXCLUDED.content_hash,
            updated_at = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
                              THEN note_chunks.updated_at ELSE now() END`,

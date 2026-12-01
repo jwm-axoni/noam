@@ -1639,7 +1639,7 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   Proofs: `tests/agent-participants.test.ts`.
 - `tokens/sync-token.ts` — HS256 per-doc JWT (`jose`), TTL `SYNC_TOKEN_TTL_SECONDS` (default 600).
 - `mcp/` — JSON-RPC 2.0 over Streamable HTTP at `POST /api/mcp` (no SSE; GET/DELETE → 405). Tools:
-  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_space_admins/add_space_admin/remove_space_admin/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/list_my_connections/get_page_activity/get_usage_report/rate_page/get_system_health/list_system_problems/list_admin_audit/get_ai_settings/set_ai_policy/get_rename_review/set_rename_review` (68; pinned by `tests/mcp-tool-inventory.test.ts`).
+  `list_vaults/list_folders/create_folder/move_folder/delete_folder/list_notes/read_note/read_approved_note/list_blocks/search_notes/query_knowledge/create_note/update_note/append_note/edit_note/edit_block/anchor_block/move_note/duplicate_note/set_page_icon/set_page_property/list_relationships/add_relationship/remove_relationship/create_database/update_database/delete_note/list_factories/submit_factory_request/get_factory_request/list_comments/add_comment/reply_comment/resolve_comment/list_knowledge_base/submit_for_review/get_knowledge_base_settings/update_knowledge_base_settings/list_teams/set_team_placement/list_space_admins/add_space_admin/remove_space_admin/list_filters/save_filter/delete_filter/list_types/save_type/delete_type/read_home/feature_page/unfeature_page/post_news/edit_news/remove_news/list_inbox/file_page/list_my_connections/get_page_activity/get_usage_report/rate_page/get_system_health/list_system_problems/list_admin_audit/get_index_health/get_ai_settings/set_ai_policy/get_rename_review/set_rename_review` (69; pinned by `tests/mcp-tool-inventory.test.ts`).
   `read_note` returns a `revision` (sha256 of the body); `update_note`/`append_note`/`edit_note` take an
   optional `expectedRevision` and refuse a stale write (the check runs under the doc writer's per-doc
   lock, so check + apply are atomic). `edit_note` applies exact-anchor replace/insert/delete ops (an
@@ -2499,7 +2499,7 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   page types, knowledge base settings, team placement and billing changes are not audited yet. Proofs:
   `tests/system-health.test.ts`, `tests/system-units.test.ts`.
 - `index/` — `embedder.ts` is a dependency-free 256-dim hashed bag-of-words (works air-gapped;
-  `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
+  `OPENAI_API_KEY` swap noted but not wired), still what `note_index` and `search_notes` use. `indexer.ts` derives search + wikilink graph from Yjs state.
   **Passage index** (migration 062, #200): `@noam/contracts/chunks` is the pure chunker (heading
   sections, ≤ 500 estimated tokens with a ~50-token overlap, tables/code/math/HTML/blockquotes/`%%`
   never split, including a fence/math/table/quote nested in a list item (one that opens on the list
@@ -2534,6 +2534,50 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `approvedFirst`; an approved chunk counts only while its revision is the newest `note_approvals`
   row's, so a superseded or removed approval is never searched); `chunkReadingsFor` builds the two sets from the resolver's readable-set duals.
   Not wired to web/MCP/Ask yet (#202); the retrieval eval measures it as its fourth entry point.
+  **Meaning search** (migration 064, #201; server only, the admin setup screen waits on picked mockups).
+  `index/embedders/` is the async, batched contract (`AsyncEmbedder`: `id` = fingerprint
+  `<adapter>:<model>:<dim>`, `dim`, `isExternal`, `embed(texts[])` → unit vectors, errors an
+  `EmbedderError` with a fixed code, never upstream text; one shared suite, `tests/embedder-contract.test.ts`)
+  with three: `hashed.ts` (the bag-of-words as the offline test double, any size), `local.ts` (the built-in
+  model, `@huggingface/transformers` on CPU inside the process, `Xenova/all-MiniLM-L6-v2` or
+  `Xenova/bge-small-en-v1.5`, 384 dims, weights in `NOAM_EMBED_CACHE_DIR`, `NOAM_EMBED_OFFLINE=on` never
+  downloads and reports `model_not_cached`; on-server, so no egress; refused with `local_model_unsupported`
+  where the ONNX runtime has no build, i.e. musl/Alpine) and `openai.ts` (any OpenAI-compatible
+  `/embeddings`: https in production unless loopback or `ALLOW_INSECURE_HTTP`, no URL credentials, no
+  link-local address, no redirect followed, count/size/index checked; 429/5xx retryable, 401/403/4xx not).
+  `index/embedding-settings.ts` is `embedding_settings` (per org: `enabled`, `adapter` none | local | openai,
+  model, base URL, the key AES-256-GCM with the org id as AAD and never returned (`hasApiKey`), `dim`,
+  `fingerprint`, `generation`, `reembed_required`, `vectors_purge_after`, `last_error` as a code): nothing
+  embeds until an admin turns it on AND picks an adapter; a fingerprint change or a switch-on clears every
+  vector of another embedder and queues its chunk; switching off keeps the vectors
+  `EMBEDDINGS_PURGE_GRACE_HOURS` (168) and on again before then keeps them. `index/embedding-worker.ts` is
+  the worker (`EMBEDDINGS_WORKER`): a per-workspace lease in `embedding_jobs` (`FOR UPDATE SKIP LOCKED`,
+  heartbeat, takeover after expiry), batches of `EMBEDDINGS_BATCH_SIZE` with a pause between, chunk state
+  in `note_chunks.embedding_state` (pending | embedded | egress_blocked | failed, attempts, next retry,
+  error code); each vector write is fenced on the lease, the settings' generation and fingerprint, and the
+  chunk's `content_hash`. A rate limit or outage backs the workspace off and the chunks retry with backoff up
+  to `EMBEDDINGS_MAX_ATTEMPTS`; a wrong key, a model not cached or a refused endpoint is recorded once on the
+  settings and leaves the chunks pending. An EXTERNAL embedder is a `model:<name>` egress (`egressCheck`
+  with the `system` principal, action `embed`, migration 064 widens `egress_audit`'s checks): a managed
+  page whose spaces do not allow the model is never sent, its chunks are `egress_blocked` (keyword-only)
+  with one refused audit row per group, and are looked at again only when the egress rules or the model
+  change (`embedding_policy_key`) or after 6 h. Vectors live ONCE, as JSONB in `note_chunks.embedding`;
+  with pgvector (`index/vector-index.ts`, installed by migration 064 when it can be, else swallowed) each
+  fingerprint gets a partial HNSW index on `(embedding::text)::halfvec(<dim>)` built CONCURRENTLY.
+  `index/chunk-vector-search.ts searchChunkVectors` is readable-set-first like `searchChunks`, compares
+  only chunks of the active fingerprint, and answers `off: <reason>` until the workspace is ready
+  (`embedding-status.ts semanticBlocker`: disabled, no embedder, dimension unknown,
+  `pgvector_unavailable`, `reembed_in_progress`), so a query never mixes models and keyword search runs alone
+  meanwhile. Routes (`http/routes/embeddings.ts`, owner/admin; anonymous 401, outsider 404, member 403):
+  `GET/PUT /api/orgs/:orgId/embeddings/settings` (PUT audited, area System) and `GET …/embeddings/status`
+  (counts and codes, never a vector, title, text or key); MCP `get_index_health` (`system/mcp.ts`, same
+  gate as `list_admin_audit`). Vectors are deleted with the note (`purgeNoteIndex`) and the vault (FK).
+  The retrieval eval's fifth entry point is vectors only over the chunks: the hashed stand-in in CI, and
+  `RETRIEVAL_EVAL_CHUNK_EMBEDDER=local|openai` must beat keyword chunks on the paraphrase questions.
+  Known gaps: the default server image is Alpine, where the built-in model cannot run (refused up front);
+  vector search is not wired to web/MCP/Ask (#202) and does not use the HNSW index under a readable-set
+  filter yet (an exact scan of the candidates); an old fingerprint's index is not dropped. Proofs:
+  `tests/embeddings.test.ts`, `tests/embedder-contract.test.ts`.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
 
 **Postgres tables** — Better Auth (`user`, `session`, `account`, `organization`, `member`, `invitation`;
@@ -2549,7 +2593,7 @@ approval), `groups` / `group_members` / `group_stewards` (migration 030; `shares
 `factory/` above; `factory_triggers` + `factory_requests.trigger_id`, migration 036), `governance_policies` / `governance_folder_rules` / `note_freshness` /
 `note_reviews` (migration 035; `note_reviews` is append-only), `governance_type_rules` / `page_verification` / `note_lifecycle` (migration 043), and `feature_presets` / `feature_settings` / `feature_group_presets` /
 `feature_audiences` / `feature_user_overrides` / `feature_opt_in_policy` / `feature_user_choices` /
-`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). `page_view_days` / `page_feedback` (migration 055; page views per person per day and helpful votes, see `analytics/` above). `system_runs` / `system_samples` / `system_problems` / `system_problem_days` / `system_tokens` / `system_settings` / `admin_audit` (migration 056; System health and the append-only admin audit log, see `system/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger. `org_ai_settings` (migration 058; whose AI people can use and the Ask key, see **Workspace AI settings** above). `space_admins` (migration 060; the admins a team space's admins added, see `spaces/admins*.ts` above). `space_rename_review` (migration 059; whether a space sends renames of verified pages to review, plus `note_lifecycle.renamed_from` / `renamed_by` / `renamed_at`, see **Rename review** above). `knowledge_base_section_reviewers` (migration 061; reviewers per knowledge base section, plus `knowledge_base_settings.also_notify` and `note_freshness.watchers`, see **Reviewers by section** above). `note_chunks` / `note_chunk_state` / `chunk_backfill` (migration 062; the passage index, see `index/` above; migration 063 adds `note_chunks.term_count`).
+`sidebar_prefs` / `personal_spaces` (migration 037), `ask_audit` (migration 038, append-only), and `org_home` (migration 039; one row per org, the Home page's banner, links, Featured pages and News posts since 049), and `sources` / `source_items` / `source_runs` (migration 040; connected sources, see `sources/` above; the token is encrypted in `sources.secret_enc`). `comment_threads` / `comments` (migration 044; inline comments, see `comments/` above). `note_reads` / `note_read_texts` (migration 045; per-person last read of a note and the texts those reads saw, see the Ask's "What changed since I last read it" above). `knowledge_base_settings` / `knowledge_base_type_rules` (migration 047; a knowledge base's settings, see `knowledge/base-settings*.ts` above). `knowledge_bases` (migration 046; one marked folder per space, see `knowledge/` above). Migration 048 adds `scim_users.manager_ref` and `groups.parent_group_id` / `parent_override` / `lead_user_id` / `lead_override` (the team tree). `user_helper_prefs` (migration 050; one row per user, how their Ask mascot looks and talks, see the Ask's Your helper above; it also adds `ask_audit.style`). `saved_filters` (migration 052; a person's own saved filters per vault, see **Saved filters** above). `page_types` (migration 053; the types a workspace set up, each with its properties, see **Page types** above). `inbox_dismissals` (migration 054; a person's "leave it without a type" per page, see **The Inbox's To sort** above). `page_view_days` / `page_feedback` (migration 055; page views per person per day and helpful votes, see `analytics/` above). `system_runs` / `system_samples` / `system_problems` / `system_problem_days` / `system_tokens` / `system_settings` / `admin_audit` (migration 056; System health and the append-only admin audit log, see `system/` above). Migration 041 adds no table: `shares.principal_type` gains `agent`, plus `notes.created_participant`, `factories.run_as_participant_id`, `factory_drafts.run_as_participant_id` and the agent-deactivation trigger. `org_ai_settings` (migration 058; whose AI people can use and the Ask key, see **Workspace AI settings** above). `space_admins` (migration 060; the admins a team space's admins added, see `spaces/admins*.ts` above). `space_rename_review` (migration 059; whether a space sends renames of verified pages to review, plus `note_lifecycle.renamed_from` / `renamed_by` / `renamed_at`, see **Rename review** above). `knowledge_base_section_reviewers` (migration 061; reviewers per knowledge base section, plus `knowledge_base_settings.also_notify` and `note_freshness.watchers`, see **Reviewers by section** above). `note_chunks` / `note_chunk_state` / `chunk_backfill` (migration 062; the passage index, see `index/` above; migration 063 adds `note_chunks.term_count`). `embedding_settings` / `embedding_jobs` (migration 064; meaning search's per-workspace embedder choice and the worker's lease, plus `note_chunks.embedding_state` and its retry columns, see **Meaning search** above).
 
 ## Server env vars (`app/apps/server/.env`)
 `DATABASE_URL` (Docker host port **5439**→5432) · `JWT_SECRET` (Better Auth crypto **and** sync JWTs —
@@ -2576,7 +2620,10 @@ agent presence UI is picked) ·
 `SOURCES_EXPORT_MAX_ENTRIES` (20000) · `LOG_FORMAT` (`json` | `pretty`) · `LOG_LEVEL` (info) ·
 `METRICS_TOKEN` (optional) · `SYSTEM_ADMIN_EMAILS` (optional) · `STORAGE_LIMIT_GB` (optional) ·
 `SYSTEM_SAMPLE_MINUTES` (5) · `SYSTEM_SAMPLE_RETENTION_DAYS` (90) · `SYSTEM_PROBLEM_RETENTION_DAYS` (90) ·
-`ADMIN_AUDIT_RETENTION_DAYS` (365).
+`ADMIN_AUDIT_RETENTION_DAYS` (365) · `EMBEDDINGS_WORKER` (on) · `EMBEDDINGS_POLL_MS` (5000) ·
+`EMBEDDINGS_BATCH_SIZE` (32) · `EMBEDDINGS_BATCH_PAUSE_MS` (250) · `EMBEDDINGS_LEASE_SECONDS` (120) ·
+`EMBEDDINGS_MAX_ATTEMPTS` (5) · `EMBEDDINGS_PURGE_GRACE_HOURS` (168) · `EMBEDDINGS_PGVECTOR` (on) ·
+`NOAM_EMBED_CACHE_DIR` (optional) · `NOAM_EMBED_OFFLINE` (off).
 
 ## Conventions & gotchas
 

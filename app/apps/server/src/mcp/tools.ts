@@ -60,7 +60,7 @@ import { addSpaceAdminTool, listSpaceAdminsTool, removeSpaceAdminTool } from "..
 import { deleteFilterTool, listFiltersTool, saveFilterTool } from "../filters/mcp.js";
 import { deleteTypeTool, listTypesTool, saveTypeTool } from "../pagetypes/mcp.js";
 import { filePageTool, listInboxTool } from "../inbox/mcp.js";
-import { getSystemHealthTool, listAdminAuditTool, listSystemProblemsTool } from "../system/mcp.js";
+import { getIndexHealthTool, getSystemHealthTool, listAdminAuditTool, listSystemProblemsTool } from "../system/mcp.js";
 import { getPageActivityTool, getUsageReportTool, ratePageTool } from "../analytics/mcp.js";
 import { listMyConnectionsTool, getAiSettingsTool, setAiPolicyTool } from "../connections/mcp.js";
 
@@ -1212,6 +1212,14 @@ const BASE_TOOLS: McpTool[] = [
     },
     annotations: { readOnlyHint: true },
     handler: (ctx, a) => listAdminAuditTool(ctx, a),
+  },
+  {
+    name: "get_index_health",
+    description:
+      "Read the workspace's search index health: the passage index (how many pages are cut into passages, how many are waiting, the backfill's state) and meaning search (whether it is on, which embedder the admin chose and whether it sends text outside the server, whether pgvector is installed, whether vector search is ready or why not, how many passages are embedded, waiting, kept keyword-only by a managed space's AI rules, or failing, and the last error as a code). Counts and codes only: never a vector, a page's title or text, an API key or an endpoint address. For a workspace owner or admin (their own token, or an agent token one of them made for the whole workspace).",
+    inputSchema: { type: "object", properties: {}, additionalProperties: false },
+    annotations: { readOnlyHint: true },
+    handler: (ctx) => getIndexHealthTool(ctx),
   },
   // ── page and usage analytics (src/analytics/) ── views, helpful votes, the workspace report.
   {
