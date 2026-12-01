@@ -114,6 +114,13 @@ export const BEHIND_CAP = 2000;
  */
 export const REVOKED_CAP = 2000;
 
+/** Extra initial ACL reads the handshake makes when an access or structure
+ *  event lands during one, before it falls back to an ordinary refresh. */
+export const SETUP_ACL_REREADS = 3;
+
+type ReauthMode = "always" | "if-changed" | "never";
+const REAUTH_RANK: Record<ReauthMode, number> = { never: 0, "if-changed": 1, always: 2 };
+
 export class VaultChannel {
   private readonly pubsub: PubSub;
   private readonly listReadableDocs: typeof listReadableDocsInVault;
@@ -379,6 +386,23 @@ class VaultConnection {
     return this.caps.has(CAP_PRESENCE_ONLY);
   }
   private readable = new Set<string>();
+  /**
+   * Non-null from construction until the handshake's initial ACL read settles.
+   * While set, `onPubsub` forwards nothing: an access or structure event only
+   * marks the read `dirty` (re-read it) and records what to tell the client
+   * once it settles (`acl`: re-mint; `registry`: re-pull).
+   */
+  private setup: { dirty: boolean; acl: boolean; registry: boolean } | null = {
+    dirty: false,
+    acl: false,
+    registry: false,
+  };
+  /** Bumped by every `refreshAcl`; only the newest one may apply its read, so
+   *  an older read finishing late can never restore a doc a newer one revoked. */
+  private aclGeneration = 0;
+  /** The strongest `reauth` asked for by refreshes not yet applied. A newer
+   *  refresh supersedes older ones, so it must also carry what they owed. */
+  private pendingReauth: ReauthMode = "never";
   private unsubscribe: (() => void) | null = null;
   private helloSeen = false;
   // Set once by cleanup(). `close` fires exactly once, so anything that outlives
@@ -516,30 +540,55 @@ class VaultConnection {
       console.error("Vault channel presence identity lookup failed:", err);
       return null;
     });
-    try {
-      this.readable = await this.deps.listReadableDocs(this.userId, this.vaultId);
-    } catch (err) {
-      console.error("Vault channel ACL resolve failed:", err);
-      return this.fail("acl resolve failed");
-    }
-    this.identity = await identity;
 
-    // Subscribe BEFORE backfill so no live update is missed during the drain;
-    // Yjs updates are idempotent/commutative, so overlap with the snapshot is
-    // harmless (both apply, the client converges).
+    // Subscribe BEFORE the ACL read, so an `acl-changed` published while that
+    // read runs cannot fall between it and the subscribe and be lost (the first
+    // backfill would then run on a readable set that is already stale). Until
+    // the read settles, `onPubsub` forwards nothing and only notes the access
+    // and structure events it saw (`setup`); they are honoured below. Live
+    // updates it skips are covered by the backfill, which reads Postgres after.
     //
-    // Capture into a local, then re-check liveness: the awaits above (token
-    // verify + ACL resolve) are real I/O, so the socket may have closed while we
-    // were in them. `close` fires exactly once, so cleanup() has already run and
-    // seen `unsubscribe === null` — if we stored the handler now nothing would
-    // ever remove it from the PubSub topic, leaking this whole connection (and
-    // its readable set) plus an ACL query per future vault event.
+    // Capture into a local, then re-check liveness: the token verify and the
+    // subscribe are real I/O, so the socket may have closed while we were in
+    // them. `close` fires exactly once, so cleanup() has already run and seen
+    // `unsubscribe === null` — if we stored the handler now nothing would ever
+    // remove it from the PubSub topic, leaking this whole connection (and its
+    // readable set) plus an ACL query per future vault event.
     const off = await this.pubsub.subscribe(vaultTopic(this.vaultId), (p) => this.onPubsub(p));
     if (this.closed || this.ws.readyState !== this.ws.OPEN) {
       off();
       return;
     }
     this.unsubscribe = off;
+
+    const setup = this.setup!;
+    try {
+      // Re-read while an access or structure event landed during the read, so
+      // the first backfill and `ready` start from the newest readable set. The
+      // bound keeps a vault under constant churn from holding `ready` back;
+      // past it, the ordinary refresh path below takes over.
+      for (let read = 0; ; read++) {
+        setup.dirty = false;
+        this.readable = await this.deps.listReadableDocs(this.userId, this.vaultId);
+        if (this.closed) return;
+        if (!setup.dirty || read >= SETUP_ACL_REREADS) break;
+      }
+    } catch (err) {
+      console.error("Vault channel ACL resolve failed:", err);
+      return this.fail("acl resolve failed");
+    }
+    this.identity = await identity;
+    if (this.closed) return;
+    this.setup = null;
+    // What the deferred events would have told the client, now that its readable
+    // set is current. A structural change asks it to re-pull; an access change
+    // re-mints the open note's token and re-resolves the registry identity.
+    if (setup.registry) this.send({ t: "registry" });
+    if (setup.acl) {
+      this.send({ t: "reauth" });
+      void this.refreshIdentity();
+    }
+    if (setup.dirty) void this.refreshAcl({ reauth: "never" });
 
     // Replay the announce that raced the auth I/O — BEFORE the backfill, so the
     // rest of the vault sees this user (and this user gets the re-announce
@@ -575,9 +624,13 @@ class VaultConnection {
         console.error("Vault channel empty-doc probe failed:", err);
       }
     }
+    // Both hint lists were gathered across awaits (the probe, each doc's read)
+    // during which an ACL refresh may have dropped a doc and sent `drop`. Name
+    // only docs still readable now, so `ready` never contradicts that `drop`.
+    empty = empty.filter((d) => this.readable.has(d));
     // Docs the backfill found this client AHEAD on — it holds ops the server has
     // never received. Named so the client pushes them; the feed itself cannot.
-    const behind = this.behind;
+    const behind = this.behind.filter((d) => this.readable.has(d));
     const behindTruncated = this.behindTruncated;
     // …and the mirror image: docs this client says it HOLDS that it may no
     // longer read. Pure set arithmetic over two things already in hand (the
@@ -828,9 +881,25 @@ class VaultConnection {
     this.sendBinary(encodeWsUpdate(docId, diff.update));
   }
 
+  /** Every origin folded into this structural change is this client's own. */
+  private isSelfOnly(origins: string[]): boolean {
+    return this.clientId !== null && origins.length > 0 && origins.every((o) => o === this.clientId);
+  }
+
   private onPubsub(payload: Uint8Array): void {
     const msg = decodePubsub(payload);
     if (!msg) return;
+    if (this.setup) {
+      // The handshake's initial ACL read is still running (see onText).
+      if (msg.type === "acl-changed") {
+        this.setup.dirty = true;
+        this.setup.acl = true;
+      } else if (msg.type === "registry-changed") {
+        this.setup.dirty = true;
+        if (!this.isSelfOnly(msg.origins)) this.setup.registry = true;
+      }
+      return;
+    }
     if (msg.type === "update") {
       if (this.readable.has(msg.docId)) this.forwardLive(msg.docId, msg.update);
       return;
@@ -857,10 +926,7 @@ class VaultConnection {
       // do that never settled: the badge blinked Syncing/Synced indefinitely (#93).
       // Skipped only when EVERY origin folded into this window is ours; a window
       // that also carried someone else's change — or an unattributed one — lands.
-      const selfOnly =
-        this.clientId !== null &&
-        msg.origins.length > 0 &&
-        msg.origins.every((o) => o === this.clientId);
+      const selfOnly = this.isSelfOnly(msg.origins);
       // The readable set is recomputed either way — it must never go stale — but a
       // client is not told that its OWN writes changed what it can read. It made
       // those rows and already holds them, so the announcement bought nothing and
@@ -986,10 +1052,14 @@ class VaultConnection {
     }
   }
 
-  private async refreshAcl(
-    opts: { reauth?: "always" | "if-changed" | "never" } = {},
-  ): Promise<void> {
+  private async refreshAcl(opts: { reauth?: ReauthMode } = {}): Promise<void> {
     if (!this.userId || !this.vaultId) return;
+    const requested = opts.reauth ?? "always";
+    if (REAUTH_RANK[requested] > REAUTH_RANK[this.pendingReauth]) this.pendingReauth = requested;
+    // Overlapping refreshes resolve in any order. Only the newest may apply: an
+    // older read is older evidence, and applying it after a newer revocation
+    // would put the revoked doc back in `readable` and backfill it.
+    const generation = ++this.aclGeneration;
     let next: Set<string>;
     try {
       next = await this.deps.listReadableDocs(this.userId, this.vaultId);
@@ -997,6 +1067,9 @@ class VaultConnection {
       console.error("Vault channel ACL refresh failed:", err);
       return;
     }
+    if (this.closed || generation !== this.aclGeneration) return;
+    const mode = this.pendingReauth;
+    this.pendingReauth = "never";
     const prev = this.readable;
     this.readable = next;
     let lost = 0;
@@ -1020,7 +1093,6 @@ class VaultConnection {
     // `never` is for a change this very client authored: the drops above still go
     // out (losing access is news however it happened), but there is nothing to
     // re-mint for writes it made itself.
-    const mode = opts.reauth ?? "always";
     if (mode !== "never" && (mode === "always" || added.length > 0 || lost > 0)) {
       this.send({ t: "reauth" });
     }

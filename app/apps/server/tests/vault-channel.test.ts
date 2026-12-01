@@ -784,3 +784,222 @@ describe("VaultChannel backfill re-checks access after the read", () => {
     expect(ws.updates().some((u) => u.docId === "B")).toBe(false);
   });
 });
+
+// ---- ACL ordering races around `ready` and overlapping refreshes (#225) ----
+
+/** A promise whose resolution the test controls. */
+function deferred<T = void>() {
+  let resolve!: (v: T) => void;
+  const promise = new Promise<T>((r) => {
+    resolve = r;
+  });
+  return { promise, resolve };
+}
+
+/**
+ * A channel whose ACL reads are scripted per call: `reads[i]` answers the i-th
+ * `listReadableDocs` call (the last entry answers every call past the end).
+ * Each read takes its snapshot of the set when it STARTS, like a database
+ * query, and may then be held on a gate before it returns it.
+ */
+function scriptedChannel(
+  reads: Array<{ set: () => Set<string>; gate?: Promise<void> }>,
+  extra: Partial<VaultChannelDeps> = {},
+) {
+  const pubsub = new InMemoryPubSub();
+  pubsubs.push(pubsub);
+  let calls = 0;
+  const channel = new VaultChannel({
+    pubsub,
+    verifyToken: async () => ({ userId: "u1", vaultId: "v1" }),
+    listReadableDocs: async () => {
+      const step = reads[Math.min(calls, reads.length - 1)];
+      calls++;
+      const snapshot = step.set();
+      if (step.gate) await step.gate;
+      return new Set(snapshot);
+    },
+    loadDiff: (async (docId: string) => diffFor(docId)) as VaultChannelDeps["loadDiff"],
+    listEmpty: noEmpty,
+    resolvePresenceIdentity: registryRow,
+    backfillConcurrency: 4,
+    registryCoalesceMs: 0,
+    ...extra,
+  });
+  return { channel, calls: () => calls };
+}
+
+describe("VaultChannel ready names only docs still readable", () => {
+  it("leaves a doc revoked during the empty-doc probe out of `ready.empty`", async () => {
+    let set = new Set(["A", "B"]);
+    const probe = deferred();
+    let probing = false;
+    const { channel } = channelWith(
+      () => set,
+      async (docIds) => {
+        probing = true;
+        await probe.promise;
+        return { empty: [...docIds], truncated: false };
+      },
+    );
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+    await waitFor(() => probing);
+
+    set = new Set(["A"]); // B revoked while the probe runs
+    await channel.publishAclChanged("v1");
+    await waitFor(() => ws.controls().some((c) => c.t === "drop" && c.docId === "B"));
+
+    probe.resolve();
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+    expect(readyFrame(ws)).toEqual({ t: "ready", empty: ["A"] });
+  });
+
+  it("leaves a doc revoked after its read finished out of `ready.behind`", async () => {
+    let set = new Set(["A", "B"]);
+    const probe = deferred();
+    let probing = false;
+    const { channel } = channelWith(
+      () => set,
+      async () => {
+        // Every doc's read is done by now; hold `ready` here.
+        probing = true;
+        await probe.promise;
+        return { empty: [], truncated: false };
+      },
+      async (docId) => (docId === "B" ? aheadDiff() : diffFor(docId)),
+    );
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+    await waitFor(() => probing);
+
+    set = new Set(["A"]); // B revoked after its read named it ahead
+    await channel.publishAclChanged("v1");
+    await waitFor(() => ws.controls().some((c) => c.t === "drop" && c.docId === "B"));
+
+    probe.resolve();
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+    expect(readyFrame(ws)).toEqual({ t: "ready" });
+  });
+});
+
+describe("VaultChannel handshake does not miss an ACL change during its first read", () => {
+  it("re-reads the ACL when a revocation lands during the initial read, so the first backfill never sends it", async () => {
+    let set = new Set(["A", "B"]);
+    const firstRead = deferred();
+    const { channel, calls } = scriptedChannel([
+      { set: () => set, gate: firstRead.promise },
+      { set: () => set },
+    ]);
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good", { A: "", B: "" });
+    await waitFor(() => calls() === 1); // the first read took its snapshot {A, B}
+
+    set = new Set(["A"]); // B revoked before that read returns
+    await channel.publishAclChanged("v1");
+    firstRead.resolve();
+
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+    expect(calls()).toBe(2);
+    expect(ws.updates().map((u) => u.docId)).toEqual(["A"]);
+    // The client is told B is gone, and to re-mint the open note's token.
+    expect(readyFrame(ws)).toEqual({ t: "ready", revoked: ["B"] });
+    expect(ws.controls().some((c) => c.t === "reauth")).toBe(true);
+
+    // B is not in the live readable set either.
+    const before = ws.updates().length;
+    await channel.publishDocUpdate("v1", "B", new Uint8Array([2]));
+    await channel.publishDocUpdate("v1", "A", new Uint8Array([1]));
+    await waitFor(() => ws.updates().length > before);
+    expect(ws.updates().slice(before).map((u) => u.docId)).toEqual(["A"]);
+  });
+
+  it("forwards nothing to a client whose initial ACL read is still running", async () => {
+    const firstRead = deferred();
+    const { channel, calls } = scriptedChannel([
+      { set: () => new Set(["A"]), gate: firstRead.promise },
+    ]);
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+    await waitFor(() => calls() === 1);
+
+    await channel.publishDocUpdate("v1", "A", new Uint8Array([1]));
+    await channel.publishMemberJoined("v1", "Grace");
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ws.sent).toEqual([]);
+
+    firstRead.resolve();
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+  });
+});
+
+describe("VaultChannel overlapping ACL refreshes apply newest-first", () => {
+  it("never lets an older grant that resolves late restore a doc a newer refresh revoked", async () => {
+    const olderRead = deferred();
+    let set = new Set(["A"]);
+    const { channel, calls } = scriptedChannel([
+      { set: () => set }, // handshake
+      { set: () => set, gate: olderRead.promise }, // refresh 1: sees the grant of B
+      { set: () => set }, // refresh 2: sees B revoked again
+    ]);
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+
+    set = new Set(["A", "B"]);
+    await channel.publishAclChanged("v1");
+    await waitFor(() => calls() === 2); // refresh 1 holds its {A, B} snapshot
+
+    set = new Set(["A"]);
+    await channel.publishAclChanged("v1");
+    await waitFor(() => calls() === 3);
+    await new Promise((r) => setTimeout(r, 10)); // refresh 2 applies {A}
+
+    olderRead.resolve(); // refresh 1 finally returns {A, B}
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(ws.updates().map((u) => u.docId)).toEqual(["A"]);
+    const before = ws.updates().length;
+    await channel.publishDocUpdate("v1", "B", new Uint8Array([2]));
+    await channel.publishDocUpdate("v1", "A", new Uint8Array([1]));
+    await waitFor(() => ws.updates().length > before);
+    expect(ws.updates().slice(before).map((u) => u.docId)).toEqual(["A"]);
+  });
+
+  it("keeps the re-mint an older, superseded refresh owed the client", async () => {
+    // An `acl-changed` (always re-mint) is overtaken by a structural change this
+    // client made itself (never re-mint). Only the newer read applies, but the
+    // permission change behind the older one must still reach the open note.
+    const olderRead = deferred();
+    const { channel, calls } = scriptedChannel([
+      { set: () => new Set(["A"]) },
+      { set: () => new Set(["A"]), gate: olderRead.promise },
+      { set: () => new Set(["A"]) },
+    ]);
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.emit(
+      "message",
+      Buffer.from(JSON.stringify({ t: "hello", token: "good", manifest: {}, origin: "me" })),
+      false,
+    );
+    await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+
+    await channel.publishAclChanged("v1");
+    await waitFor(() => calls() === 2);
+    await channel.publishRegistryChanged("v1", "me");
+    await waitFor(() => calls() === 3);
+    await waitFor(() => ws.controls().some((c) => c.t === "reauth"));
+
+    olderRead.resolve();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ws.controls().filter((c) => c.t === "reauth")).toHaveLength(1);
+    // The self-only structural change is not announced back to its author.
+    expect(ws.controls().some((c) => c.t === "registry")).toBe(false);
+  });
+});
