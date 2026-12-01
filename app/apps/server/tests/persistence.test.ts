@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as Y from "yjs";
 import {
   appendUpdate,
@@ -211,6 +211,19 @@ function countingDb(): { db: Queryable; sql: string[] } {
   return { db: db as unknown as Queryable, sql };
 }
 
+/** A db whose state-vector cache write runs `before` first (to delay or fail it). */
+function cacheWriteDb(before: () => Promise<unknown>): Queryable {
+  const db = {
+    query: async (text: unknown, params?: unknown) => {
+      if (String(text).includes("INSERT INTO doc_state_vectors")) await before();
+      return (pool.query as (t: unknown, p?: unknown) => Promise<unknown>)(text, params);
+    },
+  };
+  return db as unknown as Queryable;
+}
+
+const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 const SNAPSHOT_READ = "SELECT snapshot FROM doc_snapshots";
 
 /** Seed DOC from a fresh single-client history; returns the authoritative doc. */
@@ -345,6 +358,46 @@ describe("loadDocDiff (vault-channel backfill)", () => {
     expect(sql.some((q) => q.includes(SNAPSHOT_READ))).toBe(false);
     expect(sql.some((q) => q.includes("SELECT id, update FROM doc_updates"))).toBe(false);
     expect(sql).toHaveLength(1);
+  });
+
+  it("the slow path has stored the state vector by the time it returns", async () => {
+    // A slow cache write must not let the next connect race it: once a read
+    // returns, the following read of the same unchanged doc is the one-query
+    // fast path, however long the write took.
+    const doc = await seedDoc("slow cache write");
+    const sv = Y.encodeStateVector(doc);
+
+    const cold = await loadDocDiff(DOC, sv, cacheWriteDb(() => delay(50)));
+    expect(cold!.upToDate).toBe(true);
+
+    const { db, sql } = countingDb();
+    const warm = await loadDocDiff(DOC, sv, db);
+    expect(warm!.upToDate).toBe(true);
+    expect(sql).toHaveLength(1);
+  });
+
+  it("a failed state-vector cache write still returns the same diff", async () => {
+    const doc = await seedDoc("cache write fails");
+    const behind = Y.encodeStateVector(new Y.Doc());
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const failed = await loadDocDiff(
+        DOC,
+        behind,
+        cacheWriteDb(() => Promise.reject(new Error("cache write refused"))),
+      );
+      // The write was attempted on this read and failed.
+      expect(warn).toHaveBeenCalled();
+
+      const ok = await loadDocDiff(DOC, behind);
+      expect(failed).toEqual(ok);
+      expect(failed!.upToDate).toBe(false);
+      const client = new Y.Doc();
+      Y.applyUpdate(client, failed!.update);
+      expect(client.getText("content").toString()).toBe(doc.getText("content").toString());
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it("a new update invalidates the cached vector instead of being missed by it", async () => {

@@ -290,7 +290,9 @@ export async function loadDocDiff(
   // Seed the cache from the work we just did, so a doc that predates migration
   // 025 pays this once rather than on every connect. `updates.rows` is the log we
   // actually read, so its last id is exactly what this vector accounts for.
-  void rememberStateVector(
+  // Awaited so the next connect finds it; it swallows its own errors, so a failed
+  // write still never fails this read.
+  await rememberStateVector(
     docId,
     serverStateVector,
     updates.rows.length > 0 ? (updates.rows[updates.rows.length - 1]?.id ?? null) : null,

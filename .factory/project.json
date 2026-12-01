@@ -44,10 +44,5 @@
       }
     }
   ],
-  "known_failures": [
-    {
-      "test": "tests/persistence.test.ts > loadDocDiff (vault-channel backfill) > caches a doc's state vector so an unchanged doc costs one query and no merge",
-      "reason": "Fails on main before this change (server suite, state-vector cache query count)."
-    }
-  ]
+  "known_failures": []
 }
