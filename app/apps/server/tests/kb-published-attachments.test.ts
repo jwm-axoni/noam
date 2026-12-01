@@ -342,3 +342,90 @@ describe("a scoped reader of an ordinary approved note, no knowledge base", () =
     expect((await get(reader, `/api/blobs/${superseded}`)).status).toBe(403);
   });
 });
+
+/** The folder the fixture's published page lives in (the knowledge base). */
+async function kbFolderOf(page: string): Promise<string> {
+  return (await pool.query("SELECT folder_id FROM notes WHERE id = $1", [page])).rows[0].folder_id;
+}
+
+describe.each<Mode>(["vault-wide", "scoped"])("where a named path starts and climbs (%s)", (mode) => {
+  it("a published path that only ENDS with a draft-only path grants nothing for it", async () => {
+    const f = await fixture(mode);
+    const short = "attachments/cover.png";
+    await seedApproval(
+      f.vault, f.page,
+      "![](/archive/attachments/cover.png)\n\n![](old/attachments/cover.png)\n\n![](my-attachments/cover.png)\n",
+      f.owner.userId,
+    );
+    await seedIndex(f.vault, f.page, `---\nnoam_cover: ${short}\n---\n`);
+    const id = await seedBlob(f.vault, f.org, short);
+    expect(await listed(f.reader, f.vault)).not.toContain(short);
+    expect((await get(f.reader, `/api/blobs/${id}`)).status).toBe(403);
+  });
+
+  it("every ordinary way of naming a full path still grants it", async () => {
+    const f = await fixture(mode);
+    const forms = {
+      "attachments/icon.png": 'noam_icon: "asset:attachments/icon.png"',
+      "attachments/rooted.png": "![](/attachments/rooted.png)",
+      "attachments/climb.png": "![](../attachments/climb.png)",
+      "attachments/cover-yaml.png": "noam_cover: attachments/cover-yaml.png",
+      "attachments/plain.png": "![](attachments/plain.png)",
+    };
+    await seedApproval(
+      f.vault, f.page,
+      `---\n${forms["attachments/icon.png"]}\n${forms["attachments/cover-yaml.png"]}\n---\n${Object.values(forms).slice(1).filter((l) => l.startsWith("!")).join("\n\n")}\n`,
+      f.owner.userId,
+    );
+    for (const p of Object.keys(forms)) await seedBlob(f.vault, f.org, p);
+    expect(await listed(f.reader, f.vault)).toEqual(expect.arrayContaining(Object.keys(forms)));
+  });
+
+  it("../ from a subfolder names the parent folder's file, never a sibling folder's", async () => {
+    const f = await fixture(mode);
+    const office = await seedFolder(f.vault, await kbFolderOf(f.page), "Office", "Knowledge base/Office");
+    const guide = await seedNote(f.vault, office, "Knowledge base/Office/Guide.md", f.editor.userId);
+    await seedApproval(f.vault, guide, "![](../diagram.png)\n", f.owner.userId);
+    await seedIndex(f.vault, guide, "![](../diagram.png)\n\n![](../draft-diagram.png)\n");
+    const published = await seedBlob(f.vault, f.org, "Knowledge base/diagram.png");
+    const draftOnly = await seedBlob(f.vault, f.org, "Knowledge base/draft-diagram.png");
+    await seedBlob(f.vault, f.org, "Other/diagram.png");
+
+    const got = await listed(f.reader, f.vault);
+    expect(got).toContain("Knowledge base/diagram.png");
+    expect((await get(f.reader, `/api/blobs/${published}`)).status).toBe(200);
+    // Vault-wide: the hidden draft's ../ reference withholds it, it is no orphan.
+    expect(got).not.toContain("Knowledge base/draft-diagram.png");
+    expect((await get(f.reader, `/api/blobs/${draftOnly}`)).status).toBe(403);
+    expect(await canReadAttachment(f.editor.userId, f.vault, "Knowledge base/draft-diagram.png")).toBe(true);
+    // A sibling folder's file of the same name: no text names it (an orphan,
+    // which only a vault-wide reader sees, as before).
+    expect(await canReadAttachment(f.reader.userId, f.vault, "Other/diagram.png")).toBe(mode === "vault-wide");
+  });
+});
+
+describe("isEmbeddedInVault and adopting a path", () => {
+  it("counts a published page-relative image, so a re-upload never moves it", async () => {
+    const f = await fixture("scoped");
+    const office = await seedFolder(f.vault, await kbFolderOf(f.page), "Office", "Knowledge base/Office");
+    const guide = await seedNote(f.vault, office, "Knowledge base/Office/Guide.md", f.editor.userId);
+    await seedApproval(f.vault, guide, "![](./plan.png)\n\n![](../diagram.png)\n", f.owner.userId);
+    await seedIndex(f.vault, guide, "the draft dropped both\n");
+    const plan = "Knowledge base/Office/plan.png";
+    const planId = await seedBlob(f.vault, f.org, plan);
+    await seedBlob(f.vault, f.org, "Knowledge base/diagram.png");
+    expect(await isEmbeddedInVault(f.vault, plan)).toBe(true);
+    expect(await isEmbeddedInVault(f.vault, "Knowledge base/diagram.png")).toBe(true);
+    expect(await isEmbeddedInVault(f.vault, "Other/diagram.png")).toBe(false);
+
+    // The same bytes uploaded under attachments/ must not take the row's path.
+    const res = await app.fetch(new Request(`http://local/api/vaults/${f.vault}/blobs`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${f.owner.token}`, "content-type": "image/png", "x-rel-path": "attachments/plan.png" },
+      body: Buffer.from(`bytes of ${plan}`),
+    }));
+    expect(res.status).toBeLessThan(300);
+    expect((await pool.query("SELECT rel_path FROM blobs WHERE id = $1", [planId])).rows[0].rel_path).toBe(plan);
+    expect(await listed(f.reader, f.vault)).toContain(plan);
+  });
+});

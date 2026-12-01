@@ -2329,10 +2329,12 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   set and the CURRENT approval (newest `note_approvals` row) of `listPublishedReadableDocsInVault` grant a
   blob; a published-only page's draft, superseded approvals and a page the reader cannot read at all grant
   nothing and, for a vault-wide reader, withhold what only they embed (`isEmbeddedInVault` counts current
-  approvals too). A grant needs the WHOLE path (`referencedPaths`, `PATH_END`: `cover.png.webp` never grants
-  `cover.png`) or a path relative to the note's own folder (`./plan.png`, as the editor resolves it); a `../`
-  that climbs out of the folder without naming the full path, and a raw spelling followed by a space, are
-  known gaps. Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`,
+  approvals too). Every side (grant, withhold, `isEmbeddedInVault`) goes through `referencedPaths`: a text
+  names a path by its full vault path from the start of a destination (`PATH_START`, optionally `/`, `./` or
+  `../`; `/archive/attachments/x.png` never names `attachments/x.png`) or by the path relative to the note's
+  own folder, `../` included (`relativeTo`, as the editor resolves it); the grant side also needs the whole
+  path (`PATH_END`: `cover.png.webp` never grants `cover.png`). Known gap: a raw spelling followed by a space
+  (`a.png (1).png`) still names `a.png`. Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`,
   `tests/kb-published-attachments.test.ts`.
 - `spaces/admins*.ts` + `http/routes/space-admins.ts` — **space admins** (migration 060, `space_admins`; the picked option A's shared Admins tab, parity notes in
   `docs/design/space-admins/` once the web tab lands). A team's space is run by its BUILT-IN admins, the team's lead (`groups/tree.ts`, directory or an admin's

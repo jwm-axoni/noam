@@ -95,25 +95,26 @@ const unnestNeedles = needleCols.map((c) => `p.${c}`);
 const singleNeedles = (first: number) => Array.from({ length: NEEDLES }, (_, k) => `$${first + k}`);
 
 /**
- * The texts an attachment reference is looked for in, as one `t(content, dir)`
- * row set: the indexed LIVE text of the `liveIds` docs and the CURRENT approval
- * (the newest `note_approvals` row, as `approvals/store.ts currentApproval`
- * reads it) of the `approvedIds` docs. Superseded approvals never count. `dir`
- * is the note's live folder path ('' at the root), which a page-relative embed
- * is resolved against, as the editor resolves it (`assetResolver.ts
- * resolveVaultReference`). Used on both sides: on the grant side it is "the
- * text this person reads", on the withhold side "the text hidden from them".
+ * The texts an attachment reference is looked for in, as one
+ * `t(doc_id, src, content, dir)` row set: the indexed LIVE text (`src = 'live'`)
+ * of the `liveIds` docs and the CURRENT approval (`src = 'approved'`, the newest
+ * `note_approvals` row, as `approvals/store.ts currentApproval` reads it) of the
+ * `approvedIds` docs. Superseded approvals never count. `dir` is the note's live
+ * folder path ('' at the root), which a page-relative embed is resolved against,
+ * as the editor resolves it (`assetResolver.ts resolveVaultReference`). Used on
+ * both sides: on the grant side it is "the text this person reads", on the
+ * withhold side "the text hidden from them".
  */
 function textsSql(vaultParam: string, liveIds: string, approvedIds: string): string {
   const dir = `CASE WHEN strpos(n.rel_path, '/') > 0
                THEN left(n.rel_path, length(n.rel_path) - strpos(reverse(n.rel_path), '/'))
                ELSE '' END`;
   return `(
-      SELECT ni.content, ${dir} AS dir FROM note_index ni
+      SELECT ni.doc_id, 'live' AS src, ni.content, ${dir} AS dir FROM note_index ni
         LEFT JOIN notes n ON n.id = ni.doc_id
        WHERE ni.vault_id = ${vaultParam} AND ni.doc_id = ANY(${liveIds}::text[])
       UNION ALL
-      SELECT cur.content, ${dir} AS dir FROM (
+      SELECT cur.doc_id, 'approved' AS src, cur.content, ${dir} AS dir FROM (
         SELECT DISTINCT ON (a.doc_id) a.doc_id, a.content FROM note_approvals a
          WHERE a.doc_id = ANY(${approvedIds}::text[])
          ORDER BY a.doc_id, a.id DESC
@@ -127,36 +128,73 @@ function regexEscape(s: string): string {
   return s.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&");
 }
 
+/** One alternation of every spelling of `path`, escaped. */
+function spellingsRegex(path: string): string {
+  return `(?:${[...new Set(spellings(path))].map(regexEscape).join("|")})`;
+}
+
+/**
+ * Where a path a text names may start: the start of the text or of a link
+ * destination or value (`(`, `[`, `<`, a quote, whitespace, `|`, `:` as in
+ * `asset:attachments/…`, `=`, `,`, a backtick). Without it a published
+ * `/archive/attachments/cover.png` also named a draft-only
+ * `attachments/cover.png`.
+ */
+const PATH_START = "(?:^|[[:space:]([<\"'`|:=,])";
 /**
  * What may follow a path for it to be the WHOLE path a text names: the end of
  * the text or a character that cannot continue a file name. Without it a
- * published `attachments/cover.png.webp` (or `cover.png-v2`) also matched the
+ * published `attachments/cover.png.webp` (or `cover.png-v2`) also named the
  * draft-only `attachments/cover.png`. A space still ends a path, because
  * `![](a.png "title")` needs it; a raw-spelled `a.png (1).png` embedded with
  * spaces therefore still names `a.png` too (known gap).
  */
 const PATH_END = "(?=$|[^[:alnum:]._~%+=@!$&/-])";
-/** What may come before a page-relative path: the start of a destination. */
-const REL_START = `(?:^|[[:space:]([<"'|:=,])(?:\\./)?`;
 
-/** One regex for every spelling of `path`, anchored at its end. */
-function wholePathRegex(path: string, start = ""): string {
-  return `${start}(?:${[...new Set(spellings(path))].map(regexEscape).join("|")})${PATH_END}`;
+/**
+ * `path` written relative to folder `dir` ('' = the root), as the editor would
+ * resolve it back: `KB/diagram.png` from `KB/Office` is `../diagram.png`. Null
+ * from the root, where the relative spelling IS the full path.
+ */
+function relativeTo(dir: string, path: string, caseless: boolean): string | null {
+  if (!dir) return null;
+  const from = dir.split("/");
+  const to = path.split("/");
+  const same = (a: string, b: string) => (caseless ? a.toLowerCase() === b.toLowerCase() : a === b);
+  let common = 0;
+  while (common < from.length && common < to.length - 1 && same(from[common], to[common])) common++;
+  return "../".repeat(from.length - common) + to.slice(common).join("/");
 }
 
 /**
- * Which of `paths` some text names, grant or withhold side (see
- * {@link embedsSql} for why the two differ in case). A text names a path
+ * The regex a text in folder `dir` must match to name `path`:
+ *  - the full vault path, from the start of a destination, optionally rooted
+ *    (`/`), dotted (`./`) or climbing (`../`), as `noam_cover: attachments/…`,
+ *    `asset:attachments/…`, `![](/attachments/…)` and `![](../attachments/…)` all
+ *    name it; or
+ *  - the path relative to the note's own folder (`./plan.png`, `maps/site.png`,
+ *    `../diagram.png`), as the editor resolves it.
+ * The grant side wants the whole path at both ends. The withhold side lets the
+ * full path match anywhere (withholding more is the safe way) and bounds only
+ * the relative one, which as a bare file name would match far too much.
+ */
+function referenceRegex(path: string, dir: string, side: "grant" | "withhold"): string {
+  const rel = relativeTo(dir, path, side === "withhold");
+  const relAlt = rel ? `|${PATH_START}(?:\\./)?${spellingsRegex(rel)}${PATH_END}` : "";
+  const full = side === "grant"
+    ? `${PATH_START}(?:/|\\./|(?:\\.\\./)+)?${spellingsRegex(path)}${PATH_END}`
+    : spellingsRegex(path);
+  return `(?:${full}${relAlt})`;
+}
+
+/**
+ * Which of `paths` some text names (see {@link referenceRegex}), on the grant
+ * or the withhold side ({@link embedsSql} explains why the two differ in case).
  *
- *  - by its full vault-relative path (any spelling; `/attachments/x.png` and
- *    `../attachments/x.png` contain it), and on the grant side only as a WHOLE
- *    path ({@link PATH_END}); the withhold side stays a plain substring, since
- *    withholding more is the safe way; or
- *  - relative to the note's OWN folder (`./diagram.png`, `diagram.png`,
- *    `![[sub/diagram.png]]` in a note at `KB/Office/…` name
- *    `KB/Office/diagram.png`), as the editor resolves it. A `../` that climbs
- *    out of the note's folder and so does not contain the full path is not
- *    matched (known gap).
+ * Two queries, so no text is ever read into this process: the first finds the
+ * texts that contain a path's FILE NAME at all (a plain LIKE, which every way
+ * of naming the file needs), with their folder; the second checks each of
+ * those (text, path) pairs against the regex built for that text's folder.
  */
 async function referencedPaths(
   db: Queryable,
@@ -169,31 +207,31 @@ async function referencedPaths(
   const live = [...liveIds];
   const approved = [...approvedIds];
   if (paths.length === 0 || (live.length === 0 && approved.length === 0)) return new Set();
-  const op = side === "grant" ? "~" : "~*";
-  const rel: { path: string; dir: string; rx: string }[] = [];
-  for (const path of paths) {
-    const parts = path.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      const dir = parts.slice(0, i).join("/");
-      rel.push({ path, dir, rx: wholePathRegex(parts.slice(i).join("/"), REL_START) });
-    }
-  }
+  const names = paths.map((path) => path.slice(path.lastIndexOf("/") + 1));
+  const { rows: hits } = await db.query<{ rel_path: string; doc_id: string; src: string; dir: string }>(
+    `WITH t AS NOT MATERIALIZED (SELECT * FROM ${textsSql("$1", "$2", "$3")})
+     SELECT DISTINCT p.rel_path, t.doc_id, t.src, t.dir
+       FROM unnest($4::text[], ${needleParams(5)}) AS p(rel_path, ${needleCols.join(", ")})
+       JOIN t ON ${embedsSql("t", unnestNeedles, side)}`,
+    [vaultId, live, approved, paths, ...referenceNeedles(names)],
+  );
+  if (hits.length === 0) return new Set();
   const { rows } = await db.query<{ rel_path: string }>(
     `WITH t AS NOT MATERIALIZED (SELECT * FROM ${textsSql("$1", "$2", "$3")})
-     SELECT p.rel_path
-       FROM unnest($4::text[], $5::text[], ${needleParams(6)}) AS p(rel_path, rx, ${needleCols.join(", ")})
+     SELECT DISTINCT c.rel_path
+       FROM unnest($4::text[], $5::text[], $6::text[], $7::text[]) AS c(doc_id, src, rel_path, rx)
       WHERE EXISTS (
-        SELECT 1 FROM t WHERE ${embedsSql("t", unnestNeedles, side)}
-          ${side === "grant" ? "AND t.content ~ p.rx" : ""}
-      )
-     UNION
-     SELECT r.rel_path
-       FROM unnest($9::text[], $10::text[], $11::text[]) AS r(rel_path, dir, rx)
-      WHERE EXISTS (SELECT 1 FROM t WHERE t.dir = r.dir AND t.content ${op} r.rx)`,
+        SELECT 1 FROM t WHERE t.doc_id = c.doc_id AND t.src = c.src
+           AND t.content ${side === "grant" ? "~" : "~*"} c.rx
+      )`,
     [
-      vaultId, live, approved,
-      paths, paths.map((path) => wholePathRegex(path)), ...referenceNeedles(paths),
-      rel.map((r) => r.path), rel.map((r) => r.dir), rel.map((r) => r.rx),
+      vaultId,
+      hits.filter((h) => h.src === "live").map((h) => h.doc_id),
+      hits.filter((h) => h.src === "approved").map((h) => h.doc_id),
+      hits.map((h) => h.doc_id),
+      hits.map((h) => h.src),
+      hits.map((h) => h.rel_path),
+      hits.map((h) => referenceRegex(h.rel_path, h.dir ?? "", side)),
     ],
   );
   return new Set(rows.map((r) => r.rel_path));
@@ -340,23 +378,22 @@ export async function isEmbeddedInVault(
   relPath: string,
   db: Queryable = defaultPool,
 ): Promise<boolean> {
-  // A live note's current approval counts too: a published knowledge base page
-  // still shows an image its draft dropped, so that path must not move.
-  const { rows } = await db.query(
-    `SELECT 1 FROM (
-        SELECT ni.content FROM note_index ni WHERE ni.vault_id = $1
-        UNION ALL
-        SELECT cur.content FROM (
-          SELECT DISTINCT ON (a.doc_id) a.content FROM note_approvals a
-            JOIN notes n ON n.id = a.doc_id AND n.vault_id = $1 AND n.deleted_at IS NULL
-           ORDER BY a.doc_id, a.id DESC
-        ) cur
-      ) t
-      WHERE ${embedsSql("t", singleNeedles(2), "withhold")}
-      LIMIT 1`,
-    [vaultId, ...referenceNeedles([relPath]).map((n) => n[0])],
+  // Every indexed text of the vault and every live note's current approval
+  // count, matched the way the read gates match (page-relative paths too): a
+  // published knowledge base page still shows an image its draft dropped, so
+  // that path must not move.
+  const { rows: indexed } = await db.query<{ doc_id: string }>(
+    "SELECT doc_id FROM note_index WHERE vault_id = $1",
+    [vaultId],
   );
-  return rows.length > 0;
+  const { rows: notes } = await db.query<{ id: string }>(
+    "SELECT id FROM notes WHERE vault_id = $1 AND deleted_at IS NULL",
+    [vaultId],
+  );
+  const found = await referencedPaths(
+    db, vaultId, indexed.map((r) => r.doc_id), notes.map((r) => r.id), [relPath], "withhold",
+  );
+  return found.has(relPath);
 }
 
 /**
