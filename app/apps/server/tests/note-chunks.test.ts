@@ -315,8 +315,10 @@ describe("passage index", () => {
       aps_rev: null,
       aps_title: null,
       aps_ver: null,
+      orphan: false,
     };
     expect(needsChunking(base)).toBe(false);
+    expect(needsChunking({ ...base, orphan: true })).toBe(true);
     expect(needsChunking({ ...base, live_rev: null })).toBe(true);
     expect(needsChunking({ ...base, source_revision: "r2" })).toBe(true);
     expect(needsChunking({ ...base, live_ver: 0 })).toBe(true);
@@ -519,5 +521,81 @@ describe("passage index", () => {
     expect(await status(f.vault)).toBe("done");
     const { rows } = await pool.query("SELECT vault_id, processed, total FROM chunk_backfill ORDER BY vault_id");
     for (const r of rows) expect(r.processed).toBe(r.total);
+  });
+
+  it("takes the copy's embedding when the surviving duplicate's own row had none", async () => {
+    const f = await fixture();
+    const twin = `# Twins\n\n## Same\n\nRepeated words about the office.\n\n## Same\n\nRepeated words about the office.\n`;
+    const doc = await f.note("Twins.md", twin);
+    const same = (await chunks(doc)).filter((r) => r.heading_path.endsWith("Same"));
+    // Only the second copy (~2) has an embedding.
+    await pool.query("UPDATE note_chunks SET embedding = '[2]'::jsonb, embedder_id = 'e2' WHERE doc_id = $1 AND chunk_id = $2", [doc, same[1].chunk_id]);
+    await docWriter.setContent(f.vault, doc, twin.replace("Repeated words about the office.", "Edited words about the office."));
+    const untouched = (await chunks(doc)).find((r) => r.text === "Repeated words about the office.")!;
+    expect(untouched.chunk_id).toBe(same[0].chunk_id);
+    expect(untouched.embedding).toEqual([2]);
+    expect(untouched.embedder_id).toBe("e2");
+  });
+
+  it("boot repairs a note gone stale behind a stopped backfill's cursor", async () => {
+    const f = await fixture();
+    const docs: string[] = [];
+    for (let i = 0; i < 5; i++) docs.push(await f.note(`S${i}.md`, `# S${i}\n\nText ${i}.\n`));
+    await pool.query("DELETE FROM note_chunk_state");
+    await pool.query("DELETE FROM note_chunks");
+    await enqueueChunkBackfill([f.vault]);
+    expect(await runChunkBackfill(f.vault, { batchSize: 2, maxBatches: 1, pauseMs: 0 })).toBe("stopped");
+    const [behind] = [...docs].sort();
+    const { rows: before } = await pool.query("SELECT cursor FROM chunk_backfill WHERE vault_id = $1", [f.vault]);
+    expect(before[0].cursor > behind).toBe(true);
+    // The process stops; meanwhile a note the walk already passed gets an approval.
+    await recordApproval({ docId: behind, vaultId: f.vault, content: "# S\n\nApproved behind the cursor.\n", approvedBy: f.owner.userId });
+    await resumeChunkBackfills({ pauseMs: 0 });
+    expect((await chunks(behind, "approved")).map((r) => r.text)).toEqual(["Approved behind the cursor."]);
+    const { rows } = await pool.query("SELECT status, processed, total FROM chunk_backfill WHERE vault_id = $1", [f.vault]);
+    expect(rows[0]).toEqual({ status: "done", processed: 5, total: 5 });
+    for (const d of docs) expect((await chunks(d)).length).toBeGreaterThan(0);
+  });
+
+  it("boot clears approved chunks left with no state row and no approval", async () => {
+    const f = await fixture();
+    const doc = await f.note("Orphan.md", "# Orphan\n\nApproved once.\n");
+    expect((await http(f.owner, "POST", `/notes/${doc}/approvals`, { expectedRevision: revisionOf(await docWriter.readContent(f.vault, doc)) })).status).toBe(201);
+    expect((await chunks(doc, "approved")).length).toBeGreaterThan(0);
+    await enqueueChunkBackfill([f.vault]);
+    await runChunkBackfill(f.vault, { pauseMs: 0 });
+    // A partial state: the approval and its state row are gone, its chunks are not.
+    await pool.query("DELETE FROM note_approvals WHERE doc_id = $1", [doc]);
+    await pool.query("DELETE FROM note_chunk_state WHERE doc_id = $1 AND reading = 'approved'", [doc]);
+    expect((await chunks(doc, "approved")).length).toBeGreaterThan(0);
+    await resumeChunkBackfills({ pauseMs: 0 });
+    expect(await chunks(doc, "approved")).toEqual([]);
+    expect((await chunks(doc)).length).toBeGreaterThan(0);
+  });
+
+  it("never loses a kick that lands just as a drain is finishing", async () => {
+    // Fake drains, so a kick can be placed at every microtask after the
+    // first pass returns: each must lead to a second pass, from the same
+    // drain or a new one.
+    for (let depth = 0; depth < 12; depth++) {
+      let calls = 0;
+      let late: Promise<number> | null = null;
+      const drain = async () => {
+        calls++;
+        if (calls === 1) {
+          let p: Promise<unknown> = Promise.resolve();
+          for (let i = 0; i < depth; i++) p = p.then(() => undefined);
+          void p.then(() => {
+            late = kickChunkBackfills({}, drain);
+          });
+        }
+        return 0;
+      };
+      await kickChunkBackfills({}, drain);
+      for (let i = 0; i < 20 && !late; i++) await Promise.resolve();
+      expect(late, `depth ${depth}: the late kick ran`).not.toBeNull();
+      await late;
+      expect(calls, `depth ${depth}: a second pass ran`).toBe(2);
+    }
   });
 });

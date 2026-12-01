@@ -136,9 +136,13 @@ async function writeChunks(
            end_offset = EXCLUDED.end_offset,
            note_type = EXCLUDED.note_type,
            tags = EXCLUDED.tags,
+           -- Same text: keep this row's embedding, or take the one carried by
+           -- hash when this row has none (a duplicate whose ~2 copy held it).
            embedding = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
-                            THEN note_chunks.embedding ELSE EXCLUDED.embedding END,
+                            THEN COALESCE(note_chunks.embedding, EXCLUDED.embedding)
+                            ELSE EXCLUDED.embedding END,
            embedder_id = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
+                                   AND note_chunks.embedding IS NOT NULL
                               THEN note_chunks.embedder_id ELSE EXCLUDED.embedder_id END,
            content_hash = EXCLUDED.content_hash,
            updated_at = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash

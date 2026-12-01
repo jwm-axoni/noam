@@ -151,15 +151,60 @@ export function frontmatterMetadata(frontmatterText) {
 
 /** Kinds whose text is literal: a line-end `^x` there is content (`a ^mask`), not an anchor. */
 const LITERAL_KINDS = new Set(["code", "math", "html", "comment"]);
-const FENCE_LINE_RE = /^[ \t]*(`{3,}|~{3,})/;
-const MATH_LINE_RE = /^[ \t]*\$\$/;
 const BARE_ANCHOR_LINE_RE = /^ {0,3}\^[A-Za-z0-9-]+[ \t]*$/;
+/** Leading container markers of a line nested in a list item or quote: indentation, `>`, `- `, `1. `. */
+const CONTAINER_PREFIX_RE = /^[ \t]*(?:(?:>|(?:[-*+]|\d{1,9}[.)])(?=[ \t]))[ \t]*)*/;
+const FENCE_RE = /^(`{3,}|~{3,})/;
+/** A table's delimiter row, with or without outer pipes (`--- | ---`, `| :-- |`). */
+const DELIM_ROW_RE = /^\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+const QUOTE_LINE_RE = /^[ \t]*(?:(?:[-*+]|\d{1,9}[.)])[ \t]+)*>/;
+
+/** A line with its list-marker and quote prefixes removed. */
+function innerLine(line) {
+  return line.slice(CONTAINER_PREFIX_RE.exec(line)[0].length);
+}
+
+/**
+ * Follows fences and `$$` blocks line by line, seeing through the list marker
+ * or `>` a nested one starts after (`- ```js`, `> ~~~`, `- $$`). `step(line)`
+ * says whether that line is part of one (opener and closer included);
+ * `inside()` whether one is open before the next line.
+ */
+function literalTracker() {
+  let fence = null;
+  let math = false;
+  return {
+    inside: () => fence !== null || math,
+    step(line) {
+      const inner = innerLine(line);
+      if (fence) {
+        const f = FENCE_RE.exec(inner);
+        if (f && f[1][0] === fence[0] && f[1].length >= fence.length && inner.slice(f[1].length).trim() === "") fence = null;
+        return true;
+      }
+      if (math) {
+        if (inner.includes("$$")) math = false;
+        return true;
+      }
+      const f = FENCE_RE.exec(inner);
+      if (f) {
+        fence = f[1];
+        return true;
+      }
+      if (inner.startsWith("$$")) {
+        if (!inner.slice(2).includes("$$")) math = true;
+        return true;
+      }
+      return false;
+    },
+  };
+}
 
 /**
  * Remove Markdown block anchors from a unit's text. Literal blocks keep every
  * line but a trailing standalone `^id` line (the parser joins a block's own id
- * line to it); elsewhere line-end anchors go, except inside a fence or `$$`
- * nested in a list item or quote.
+ * line to it); elsewhere line-end anchors go, except on the lines of a fence
+ * or `$$` nested in a list item or quote.
  */
 function stripAnchors(text, kind = "paragraph") {
   const lines = text.split("\n");
@@ -168,28 +213,8 @@ function stripAnchors(text, kind = "paragraph") {
     while (lines.length > 1 && lines.at(-1).trim() === "") lines.pop();
     return lines.join("\n").trim();
   }
-  let fence = null;
-  let math = false;
-  const out = lines.map((line) => {
-    const f = FENCE_LINE_RE.exec(line);
-    if (fence) {
-      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      return line;
-    }
-    if (math) {
-      if (line.includes("$$")) math = false;
-      return line;
-    }
-    if (f) {
-      fence = f[1];
-      return line;
-    }
-    if (MATH_LINE_RE.test(line) && !line.replace(MATH_LINE_RE, "").includes("$$")) {
-      math = true;
-      return line;
-    }
-    return line.replace(LINE_END_ID_RE, "");
-  });
+  const literal = literalTracker();
+  const out = lines.map((line) => (literal.step(line) ? line : line.replace(LINE_END_ID_RE, "")));
   return out.join("\n").replace(/\n{2,}$/g, "\n").trim();
 }
 
@@ -204,7 +229,16 @@ function headingText(block) {
 
 /** Does this list item hold a fence, `$$` math, a table or a quote (which must stay whole)? */
 function holdsAtomic(item) {
-  return /^[ \t]*(?:`{3,}|~{3,}|\$\$|>|\|)/m.test(item);
+  return item.split("\n").some((line) => {
+    const inner = innerLine(line);
+    return (
+      FENCE_RE.test(inner) ||
+      inner.startsWith("$$") ||
+      QUOTE_LINE_RE.test(line) ||
+      inner.startsWith("|") ||
+      (inner.includes("|") && inner.includes("-") && DELIM_ROW_RE.test(inner))
+    );
+  });
 }
 
 /**
@@ -219,26 +253,16 @@ function atomSpans(text, kind, maxChars) {
     // fence or `$$` block never starts an item, and an item holding one of
     // those (or a table or quote) is never cut inside.
     let itemStart = 0;
-    let fence = null;
-    let math = false;
+    const literal = literalTracker();
     let pos = 0;
     while (pos <= text.length) {
       const nl = text.indexOf("\n", pos);
-      const end = nl === -1 ? text.length : nl;
-      const line = text.slice(pos, end);
-      const f = FENCE_LINE_RE.exec(line);
-      if (fence) {
-        if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
-      } else if (math) {
-        if (line.includes("$$")) math = false;
-      } else {
-        if (pos > 0 && TOP_ITEM_RE.test(line)) {
-          spans.push([itemStart, pos - 1]);
-          itemStart = pos;
-        }
-        if (f) fence = f[1];
-        else if (MATH_LINE_RE.test(line) && !line.replace(MATH_LINE_RE, "").includes("$$")) math = true;
+      const line = text.slice(pos, nl === -1 ? text.length : nl);
+      if (!literal.inside() && pos > 0 && TOP_ITEM_RE.test(line)) {
+        spans.push([itemStart, pos - 1]);
+        itemStart = pos;
       }
+      literal.step(line);
       if (nl === -1) break;
       pos = nl + 1;
     }

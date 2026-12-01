@@ -49,10 +49,13 @@ interface CandidateRow {
   aps_rev: string | null;
   aps_title: string | null;
   aps_ver: number | null;
+  /** Chunks of this note with no state row for their reading (a partial or cleared state). */
+  orphan: boolean;
 }
 
 /** Does this note need a re-chunk? Pure, over what the batch query read. */
 export function needsChunking(r: CandidateRow): boolean {
+  if (r.orphan) return true;
   const liveCurrent =
     r.live_rev !== null &&
     r.live_ver === CHUNKER_VERSION &&
@@ -64,12 +67,36 @@ export function needsChunking(r: CandidateRow): boolean {
   return !(r.aps_rev === r.appr_rev && r.aps_ver === CHUNKER_VERSION && r.aps_title === approvedTitleOf(r, r.appr_path));
 }
 
+/** Some chunk of note `n` has no state row for its reading. */
+const ORPHAN_SQL = `EXISTS (
+  SELECT 1 FROM note_chunks c
+   WHERE c.doc_id = n.id
+     AND NOT EXISTS (SELECT 1 FROM note_chunk_state cs WHERE cs.doc_id = c.doc_id AND cs.reading = c.reading))`;
+
+/**
+ * Note `n` (a live note) has a reading that is not current: no live state at
+ * this chunker version, chunks with no state row, or an approved state that
+ * is not of its current approval (none when it has no approval). Checked
+ * without decoding anything. `version` is the SQL for CHUNKER_VERSION.
+ */
+function staleNoteSql(version: string): string {
+  return `(
+    NOT EXISTS (SELECT 1 FROM note_chunk_state s
+                 WHERE s.doc_id = n.id AND s.reading = 'live' AND s.chunker_version = ${version})
+    OR ${ORPHAN_SQL}
+    OR (SELECT a.revision FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1)
+       IS DISTINCT FROM (SELECT s.revision FROM note_chunk_state s
+                          WHERE s.doc_id = n.id AND s.reading = 'approved' AND s.chunker_version = ${version})
+  )`;
+}
+
 const BATCH_SQL = `
   SELECT n.id, n.vault_id, n.title, n.rel_path,
          ks.source_revision,
          ls.revision AS live_rev, ls.title AS live_title, ls.chunker_version AS live_ver,
          a.revision AS appr_rev, a.rel_path AS appr_path,
-         aps.revision AS aps_rev, aps.title AS aps_title, aps.chunker_version AS aps_ver
+         aps.revision AS aps_rev, aps.title AS aps_title, aps.chunker_version AS aps_ver,
+         ${ORPHAN_SQL} AS orphan
     FROM notes n
     LEFT JOIN note_knowledge_state ks ON ks.doc_id = n.id
     LEFT JOIN note_chunk_state ls ON ls.doc_id = n.id AND ls.reading = 'live'
@@ -148,6 +175,24 @@ export async function runChunkBackfill(
       );
       const job = rows[0];
       if (!job || job.status === "done" || job.status === "failed") return "idle";
+      // A resume only walks forward from its cursor. If a note it already
+      // passed has gone stale since (a new approval, a crash before its
+      // chunks), start over: the walk skips current notes without decoding
+      // them, so this costs a scan, not a re-chunk. Under the vault lock, so
+      // no other process is moving the cursor.
+      if (job.cursor !== "") {
+        const { rows: behind } = await db.query<{ stale: boolean }>(
+          `SELECT EXISTS (
+             SELECT 1 FROM notes n
+              WHERE n.vault_id = $1 AND n.deleted_at IS NULL AND n.id <= $2 AND ${staleNoteSql("$3")}
+           ) AS stale`,
+          [vaultId, job.cursor, CHUNKER_VERSION],
+        );
+        if (behind[0]?.stale) {
+          await db.query("UPDATE chunk_backfill SET cursor = '' WHERE vault_id = $1", [vaultId]);
+          job.cursor = "";
+        }
+      }
       await db.query(
         `UPDATE chunk_backfill
             SET status = 'running', started_at = coalesce(started_at, now()), last_error = NULL, updated_at = now(),
@@ -224,10 +269,11 @@ async function recordFailure(db: Queryable, vaultId: string, err: unknown): Prom
 
 /**
  * Boot: queue every vault that has never been backfilled, and every vault
- * with a live note whose chunks are not current: a live reading missing or at
- * an older chunker version, or an approved reading that is not the note's
- * current approval (a crash between an approval and its chunks, an approval
- * row gone, a version bump). Then drain. Best-effort.
+ * with a live note whose chunks are not current (`staleNoteSql`: a live
+ * reading missing or at an older chunker version, chunks with no state row,
+ * or an approved reading that is not the note's current approval). A queued
+ * vault that stopped mid-run resumes from its cursor, and `runChunkBackfill`
+ * starts it over when a stale note sits behind that cursor. Then drain.
  */
 export async function resumeChunkBackfills(opts: BackfillOptions = {}): Promise<number> {
   const db = opts.db ?? defaultPool;
@@ -238,16 +284,7 @@ export async function resumeChunkBackfills(opts: BackfillOptions = {}): Promise<
      ON CONFLICT (vault_id) DO NOTHING`,
   );
   const { rows } = await db.query<{ vault_id: string }>(
-    `SELECT DISTINCT n.vault_id FROM notes n
-       LEFT JOIN note_chunk_state s ON s.doc_id = n.id AND s.reading = 'live'
-       LEFT JOIN note_chunk_state aps ON aps.doc_id = n.id AND aps.reading = 'approved'
-       LEFT JOIN LATERAL (
-         SELECT revision FROM note_approvals WHERE doc_id = n.id ORDER BY id DESC LIMIT 1
-       ) a ON true
-      WHERE n.deleted_at IS NULL
-        AND (s.doc_id IS NULL OR s.chunker_version <> $1
-             OR (a.revision IS NULL) <> (aps.doc_id IS NULL)
-             OR aps.revision <> a.revision OR aps.chunker_version <> $1)`,
+    `SELECT DISTINCT n.vault_id FROM notes n WHERE n.deleted_at IS NULL AND ${staleNoteSql("$1")}`,
     [CHUNKER_VERSION],
   );
   await enqueueChunkBackfill(rows.map((r) => r.vault_id), db);
@@ -287,27 +324,38 @@ let kickedAgain = false;
  * Start a drain unless one is already running here; never throws. A kick
  * while one runs (a vault requeued after the drain already ran it) makes it
  * drain once more before it settles, and the promise it returns covers that.
+ * The drain clears `draining` in the same synchronous step as its last check
+ * of `kickedAgain`, so a kick can never land between the two and be lost.
+ * `drain` is injectable for tests.
  */
-export function kickChunkBackfills(opts: BackfillOptions = {}): Promise<number> {
+export function kickChunkBackfills(
+  opts: BackfillOptions = {},
+  drain: (opts: BackfillOptions) => Promise<number> = drainChunkBackfills,
+): Promise<number> {
   if (draining) {
     kickedAgain = true;
     return draining;
   }
-  draining = (async () => {
+  kickedAgain = false;
+  // Read only after the drain's first await, by which time it is assigned.
+  let run!: Promise<number>;
+  run = (async () => {
     let done = 0;
-    do {
+    for (;;) {
       kickedAgain = false;
       try {
-        done += await drainChunkBackfills(opts);
+        done += await drain(opts);
       } catch (err) {
         console.error("[chunks] backfill drain failed:", err);
       }
-    } while (kickedAgain);
-    return done;
-  })().finally(() => {
-    draining = null;
-  });
-  return draining;
+      if (!kickedAgain) {
+        if (draining === run) draining = null;
+        return done;
+      }
+    }
+  })();
+  draining = run;
+  return run;
 }
 
 // ── status (Settings › System) ──────────────────────────────────────────────

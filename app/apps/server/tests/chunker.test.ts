@@ -168,6 +168,35 @@ describe("chunkMarkdown", () => {
     for (const c of chunks) expect((c.text.match(/```/g) ?? []).length % 2, c.text.slice(0, 40)).toBe(0);
   });
 
+  it("never splits a fence, math block or bare-pipe table that opens on or under a list marker", () => {
+    const lines = (f: (i: number) => string) => Array.from({ length: 220 }, (_, i) => f(i)).join("\n");
+    const fence = `- First ${sentence(1)}\n- \`\`\`js\n${lines((i) => `  const v${i} = compute(${i}); // padding`)}\n  \`\`\`\n- Last ${sentence(2)}\n`;
+    const math = `- First ${sentence(1)}\n- $$\n${lines((i) => `  x_{${i}} = y^{${i}} + z_{${i}} \\\\`)}\n  $$\n- Last ${sentence(2)}\n`;
+    const table = `- First ${sentence(1)}\n- Table:\n\n  col1 | col2\n  --- | ---\n${lines((i) => `  row ${i} | value ${i}`)}\n- Last ${sentence(2)}\n`;
+    for (const [md, first, last] of [
+      [fence, "const v0 =", "const v219 ="],
+      [math, "x_{0}", "x_{219}"],
+      [table, "row 0 |", "row 219 |"],
+    ] as const) {
+      const { chunks } = chunkMarkdown(md);
+      const holding = chunks.filter((c) => c.text.includes(first) || c.text.includes(last));
+      expect(holding, first).toHaveLength(1);
+      expect(holding[0].text).toContain(first);
+      expect(holding[0].text).toContain(last);
+      for (const c of chunks) expect((c.text.match(/```/g) ?? []).length % 2).toBe(0);
+      for (const c of chunks) expect((c.text.match(/\$\$/g) ?? []).length % 2).toBe(0);
+    }
+  });
+
+  it("keeps a literal ^word in fences and math that open on a list marker or under a quote", () => {
+    const md = "- ```js\n  result = a ^mask\n  ```\n- $$\n  x ^power\n  $$\n- plain item ^t-9\n\n> ```\n> b ^bits\n> ```\n";
+    const text = chunkMarkdown(md).chunks.map((c) => c.text).join("\n\n");
+    expect(text).toContain("result = a ^mask");
+    expect(text).toContain("x ^power");
+    expect(text).toContain("> b ^bits");
+    expect(text).not.toContain("^t-9");
+  });
+
   it("keeps a literal ^word inside code and math, and strips only real anchors", () => {
     const md = "```js\nresult = a ^mask\n```\n\n^code1\n\n$$\nx ^power\n$$\n\n- item ^t-1\n  ```\n  y = b ^bits\n  ```\n\nProse. ^p1\n";
     const { chunks } = chunkMarkdown(md);
