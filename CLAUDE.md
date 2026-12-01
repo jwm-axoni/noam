@@ -2502,19 +2502,25 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   `OPENAI_API_KEY` swap noted but not wired). `indexer.ts` derives search + wikilink graph from Yjs state.
   **Passage index** (migration 062, #200): `@noam/contracts/chunks` is the pure chunker (heading
   sections, ≤ 500 estimated tokens with a ~50-token overlap, tables/code/math/HTML/blockquotes/`%%`
-  never split, frontmatter → `type`/`tags` metadata, ids `b:<^id>` else `h:<hash>` of the in-page
+  never split, including a fence/math/table/quote nested in a list item, which also gets no overlap;
+  literal `^x` inside code/math stays; packing counts the `\n\n` separators and the overlap;
+  frontmatter → `type`/`tags` metadata, ids `b:<^id>` else `h:<hash>` of the in-page
   heading path + own text, so an edit elsewhere and a rename keep them). `index/chunks.ts` writes
   `note_chunks` per (doc_id, reading): `live` inside `indexDocOnce`'s transaction, `approved` from
   the newest `note_approvals` row (on every index and after the approvals POST; its title is the
   approved file name). A re-chunk is a diff: an unchanged `content_hash` keeps `embedding` /
-  `embedder_id`, anything else NULLs them (nothing embeds yet, #201; no pgvector needed).
+  `embedder_id` (a new id whose hash another row of the reading had takes that row's), anything
+  else NULLs them (nothing embeds yet, #201; no pgvector needed).
   `purgeNoteIndex` drops them, the FKs cascade. `index/chunk-backfill.ts` is the resumable backfill
   (`chunk_backfill` cursor per vault, batches of 50, a session advisory lock per vault, skips a note
-  whose `note_chunk_state` is current without decoding it; boot runs `resumeChunkBackfills`), with
+  whose `note_chunk_state` is current without decoding it; `processed`/`total` are recounted from the
+  live notes; boot runs `resumeChunkBackfills`, which also queues vaults whose approved reading is not
+  the current approval; a kick during a drain makes it drain again), with
   `GET /api/orgs/:orgId/system/passage-index` (counts only) and `POST …/passage-index/backfill`
   (202, audited) for owners/admins. `index/chunk-search.ts searchChunks` is BM25 keyword search
   over the caller's candidate chunks only (`live` ids, `approved` = published-only ids,
-  `approvedFirst`); `chunkReadingsFor` builds the two sets from the resolver's readable-set duals.
+  `approvedFirst`; an approved chunk counts only while its revision is the newest `note_approvals`
+  row's, so a superseded or removed approval is never searched); `chunkReadingsFor` builds the two sets from the resolver's readable-set duals.
   Not wired to web/MCP/Ask yet (#202); the retrieval eval measures it as its fourth entry point.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
 

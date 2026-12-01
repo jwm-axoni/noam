@@ -156,6 +156,48 @@ describe("chunkMarkdown", () => {
     expect(lc.some((c) => c.text.includes("- Item 199") && c.text.includes("continued detail 199"))).toBe(true);
   });
 
+  it("never splits a fenced block inside a list item, and keeps every item's fence closed", () => {
+    const code = Array.from({ length: 220 }, (_, i) => `    const v${i} = compute(${i}); // padding text`).join("\n");
+    const md = `- First item ${sentence(1)}\n- Item with code:\n\n    \`\`\`ts\n${code}\n- not an item, still code\n    \`\`\`\n- Last item ${sentence(2)}\n`;
+    const { chunks } = chunkMarkdown(md);
+    const withCode = chunks.filter((c) => c.text.includes("const v"));
+    expect(withCode).toHaveLength(1);
+    expect(withCode[0].text).toContain("const v0 =");
+    expect(withCode[0].text).toContain("const v219 =");
+    expect(withCode[0].text).toContain("- not an item, still code");
+    for (const c of chunks) expect((c.text.match(/```/g) ?? []).length % 2, c.text.slice(0, 40)).toBe(0);
+  });
+
+  it("keeps a literal ^word inside code and math, and strips only real anchors", () => {
+    const md = "```js\nresult = a ^mask\n```\n\n^code1\n\n$$\nx ^power\n$$\n\n- item ^t-1\n  ```\n  y = b ^bits\n  ```\n\nProse. ^p1\n";
+    const { chunks } = chunkMarkdown(md);
+    const text = chunks.map((c) => c.text).join("\n\n");
+    expect(text).toContain("result = a ^mask");
+    expect(text).toContain("x ^power");
+    expect(text).toContain("y = b ^bits");
+    expect(text).not.toMatch(/\^code1|\^t-1|\^p1/);
+    expect(chunks[0].blockIds).toEqual(expect.arrayContaining(["code1", "p1"]));
+  });
+
+  it("counts the separators between paragraphs, so 450 short ones stay under the limit", () => {
+    const { chunks } = chunkMarkdown(Array(450).fill("abc").join("\n\n"));
+    expect(chunks.length).toBeGreaterThan(1);
+    for (const c of chunks) expect(c.tokens).toBeLessThanOrEqual(CHUNK_MAX_TOKENS);
+    const wide = chunkMarkdown(`## S\n\n${Array(300).fill(sentence(7)).join("\n\n")}`).chunks;
+    for (const c of wide) expect(estimateTokens(c.text)).toBeLessThanOrEqual(CHUNK_MAX_TOKENS);
+  });
+
+  it("editing one of two identical sections leaves the other's content hash for its embedding", () => {
+    const md = "## Same\n\nRepeated words.\n\n## Same\n\nRepeated words.\n";
+    const a = chunkMarkdown(md).chunks;
+    const b = chunkMarkdown(md.replace("Repeated words.", "Edited words.")).chunks;
+    expect(a.map((c) => c.id)).toEqual([a[0].id, `${a[0].id}~2`]);
+    // The untouched second section keeps its content hash (its embedding is
+    // carried by hash in the store, even though its id lost the ~2).
+    expect(b[1].contentHash).toBe(a[1].contentHash);
+    expect(b[1].id).toBe(a[0].id);
+  });
+
   it("is deterministic and records offsets of its own blocks", () => {
     const md = "## A\n\nAlpha text.\n\n## B\n\nBeta text.\n";
     const one = chunkMarkdown(md);

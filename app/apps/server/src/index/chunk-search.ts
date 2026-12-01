@@ -12,8 +12,11 @@ import type { ChunkReading } from "./chunks.js";
  *   approved  notes the caller may read ONLY as published (a knowledge base
  *             page for a published-only reader): only their approved chunks
  *             are searched, so a never-approved one finds nothing;
- *   approvedFirst  a note in `live` that has an approved reading is searched
- *             in that reading instead, as the Ask answers from approved text.
+ *   approvedFirst  a note in `live` that has an approval is searched in its
+ *             approved reading instead, as the Ask answers from approved text.
+ *
+ * "Approved" is always the CURRENT approval: an approved chunk counts only
+ * while its revision is the note's newest note_approvals row's.
  *
  * Only chunks of those notes, in that reading, of live notes in this vault are
  * ever scored, so a chunk the caller may not read is never matched, counted
@@ -98,27 +101,40 @@ export async function searchChunks(opts: {
     revision: string;
     score: number;
   }>(
-    `WITH cand AS (
-       SELECT d.id AS doc_id,
-              CASE WHEN d.approved_only THEN 'approved'
-                   WHEN $5 AND EXISTS (
-                     SELECT 1 FROM note_chunk_state s WHERE s.doc_id = d.id AND s.reading = 'approved'
-                   ) THEN 'approved'
-                   ELSE 'live' END AS reading
+    `WITH docs AS (
+       SELECT d.id AS doc_id, d.approved_only,
+              (SELECT a.revision FROM note_approvals a WHERE a.doc_id = d.id ORDER BY a.id DESC LIMIT 1)
+                AS approved_rev
          FROM (SELECT id, false AS approved_only FROM unnest($2::text[]) AS l(id)
                UNION ALL
                SELECT id, true FROM unnest($3::text[]) AS a(id)) d
          JOIN notes n ON n.id = d.id AND n.vault_id = $1 AND n.deleted_at IS NULL
      ),
+     -- The approved reading is the CURRENT approval (newest note_approvals
+     -- row) and nothing else: chunks of a superseded or removed approval are
+     -- never candidates, even before the indexer or backfill redoes them. A
+     -- published-only page with no approval has no candidate at all; an
+     -- approved-first page with one is searched in its approved words only.
+     cand AS (
+       SELECT doc_id,
+              CASE WHEN approved_only OR ($5 AND approved_rev IS NOT NULL) THEN 'approved' ELSE 'live' END
+                AS reading,
+              approved_rev
+         FROM docs
+        WHERE NOT approved_only OR approved_rev IS NOT NULL
+     ),
      stats AS (
        SELECT count(*)::float8 AS n, coalesce(avg(length(c.search_tsv)), 1)::float8 AS avgdl
          FROM note_chunks c JOIN cand USING (doc_id, reading)
-        WHERE c.vault_id = $1
+        WHERE c.vault_id = $1 AND (c.reading = 'live' OR c.revision = cand.approved_rev)
      ),
+     -- The same predicate again rather than a shared CTE, so the match can use
+     -- the GIN index instead of scanning a materialized candidate set.
      matched AS (
        SELECT c.doc_id, c.reading, c.chunk_id, c.search_tsv
          FROM note_chunks c JOIN cand USING (doc_id, reading)
-        WHERE c.vault_id = $1 AND c.search_tsv @@ $4::tsquery
+        WHERE c.vault_id = $1 AND (c.reading = 'live' OR c.revision = cand.approved_rev)
+          AND c.search_tsv @@ $4::tsquery
      ),
      tf AS (
        SELECT m.doc_id, m.reading, m.chunk_id, u.lexeme,

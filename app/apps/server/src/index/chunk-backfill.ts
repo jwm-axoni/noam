@@ -81,6 +81,18 @@ const BATCH_SQL = `
    ORDER BY n.id
    LIMIT $3`;
 
+/**
+ * `total` and `processed` are both counted from the vault's live notes NOW
+ * (processed = those at or before the cursor), so a note deleted or added
+ * mid-run never leaves `processed > total`. `cursor` is the SQL for the
+ * cursor this update leaves behind (inside an UPDATE the column itself is
+ * still the old value).
+ */
+function progressSql(cursor: string): string {
+  return `total = (SELECT count(*) FROM notes WHERE vault_id = $1 AND deleted_at IS NULL),
+          processed = (SELECT count(*) FROM notes WHERE vault_id = $1 AND deleted_at IS NULL AND id <= ${cursor})`;
+}
+
 function lockKey(vaultId: string): string {
   return `chunk_backfill:${vaultId}`;
 }
@@ -139,7 +151,7 @@ export async function runChunkBackfill(
       await db.query(
         `UPDATE chunk_backfill
             SET status = 'running', started_at = coalesce(started_at, now()), last_error = NULL, updated_at = now(),
-                total = (SELECT count(*) FROM notes WHERE vault_id = $1 AND deleted_at IS NULL)
+                ${progressSql("chunk_backfill.cursor")}
           WHERE vault_id = $1`,
         [vaultId],
       );
@@ -171,16 +183,18 @@ export async function runChunkBackfill(
         cursor = candidates[candidates.length - 1].id;
         await db.query(
           `UPDATE chunk_backfill
-              SET cursor = $2, processed = processed + $3, chunked = chunked + $4, failed = failed + $5,
-                  last_error = coalesce($6, last_error), updated_at = now()
+              SET cursor = $2, chunked = chunked + $3, failed = failed + $4,
+                  last_error = coalesce($5, last_error), updated_at = now(), ${progressSql("$2")}
             WHERE vault_id = $1`,
-          [vaultId, cursor, candidates.length, chunked, failed, lastError],
+          [vaultId, cursor, chunked, failed, lastError],
         );
         if (candidates.length < batchSize) break;
         if (pauseMs > 0) await sleep(pauseMs);
       }
       await db.query(
-        "UPDATE chunk_backfill SET status = 'done', finished_at = now(), updated_at = now() WHERE vault_id = $1",
+        `UPDATE chunk_backfill
+            SET status = 'done', finished_at = now(), updated_at = now(), ${progressSql("chunk_backfill.cursor")}
+          WHERE vault_id = $1`,
         [vaultId],
       );
       return "done";
@@ -210,8 +224,10 @@ async function recordFailure(db: Queryable, vaultId: string, err: unknown): Prom
 
 /**
  * Boot: queue every vault that has never been backfilled, and every vault
- * with a live note not chunked at this chunker version (a version bump redoes
- * them), then run each pending or interrupted one in turn. Best-effort.
+ * with a live note whose chunks are not current: a live reading missing or at
+ * an older chunker version, or an approved reading that is not the note's
+ * current approval (a crash between an approval and its chunks, an approval
+ * row gone, a version bump). Then drain. Best-effort.
  */
 export async function resumeChunkBackfills(opts: BackfillOptions = {}): Promise<number> {
   const db = opts.db ?? defaultPool;
@@ -224,43 +240,73 @@ export async function resumeChunkBackfills(opts: BackfillOptions = {}): Promise<
   const { rows } = await db.query<{ vault_id: string }>(
     `SELECT DISTINCT n.vault_id FROM notes n
        LEFT JOIN note_chunk_state s ON s.doc_id = n.id AND s.reading = 'live'
-      WHERE n.deleted_at IS NULL AND (s.doc_id IS NULL OR s.chunker_version <> $1)`,
+       LEFT JOIN note_chunk_state aps ON aps.doc_id = n.id AND aps.reading = 'approved'
+       LEFT JOIN LATERAL (
+         SELECT revision FROM note_approvals WHERE doc_id = n.id ORDER BY id DESC LIMIT 1
+       ) a ON true
+      WHERE n.deleted_at IS NULL
+        AND (s.doc_id IS NULL OR s.chunker_version <> $1
+             OR (a.revision IS NULL) <> (aps.doc_id IS NULL)
+             OR aps.revision <> a.revision OR aps.chunker_version <> $1)`,
     [CHUNKER_VERSION],
   );
   await enqueueChunkBackfill(rows.map((r) => r.vault_id), db);
-  return drainChunkBackfills(opts);
+  return kickChunkBackfills(opts);
 }
 
-/** Run every pending or running vault backfill on this process, one at a time. */
+/**
+ * Run every pending or running vault backfill on this process, one at a time,
+ * re-reading the queue until a pass finds nothing it has not tried, so a vault
+ * queued while another runs is picked up in the same drain.
+ */
 export async function drainChunkBackfills(opts: BackfillOptions = {}): Promise<number> {
   const db = opts.db ?? defaultPool;
-  const { rows } = await db.query<{ vault_id: string }>(
-    "SELECT vault_id FROM chunk_backfill WHERE status IN ('pending', 'running') ORDER BY updated_at, vault_id",
-  );
+  const tried = new Set<string>();
   let done = 0;
-  for (const { vault_id } of rows) {
-    try {
-      if ((await runChunkBackfill(vault_id, opts)) === "done") done++;
-    } catch (err) {
-      await recordFailure(db, vault_id, err);
+  for (;;) {
+    const { rows } = await db.query<{ vault_id: string }>(
+      "SELECT vault_id FROM chunk_backfill WHERE status IN ('pending', 'running') ORDER BY updated_at, vault_id",
+    );
+    const next = rows.map((r) => r.vault_id).filter((id) => !tried.has(id));
+    if (next.length === 0) return done;
+    for (const vaultId of next) {
+      tried.add(vaultId);
+      try {
+        if ((await runChunkBackfill(vaultId, opts)) === "done") done++;
+      } catch (err) {
+        await recordFailure(db, vaultId, err);
+      }
     }
   }
-  return done;
 }
 
 let draining: Promise<number> | null = null;
+let kickedAgain = false;
 
-/** Start a drain unless one is already running here; never throws. */
+/**
+ * Start a drain unless one is already running here; never throws. A kick
+ * while one runs (a vault requeued after the drain already ran it) makes it
+ * drain once more before it settles, and the promise it returns covers that.
+ */
 export function kickChunkBackfills(opts: BackfillOptions = {}): Promise<number> {
-  if (draining) return draining;
-  draining = drainChunkBackfills(opts)
-    .catch((err) => {
-      console.error("[chunks] backfill drain failed:", err);
-      return 0;
-    })
-    .finally(() => {
-      draining = null;
-    });
+  if (draining) {
+    kickedAgain = true;
+    return draining;
+  }
+  draining = (async () => {
+    let done = 0;
+    do {
+      kickedAgain = false;
+      try {
+        done += await drainChunkBackfills(opts);
+      } catch (err) {
+        console.error("[chunks] backfill drain failed:", err);
+      }
+    } while (kickedAgain);
+    return done;
+  })().finally(() => {
+    draining = null;
+  });
   return draining;
 }
 

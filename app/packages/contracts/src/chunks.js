@@ -149,8 +149,48 @@ export function frontmatterMetadata(frontmatterText) {
 
 // ── units ───────────────────────────────────────────────────────────────────
 
-function stripAnchors(text) {
-  return text.replace(LINE_END_ID_RE, "").replace(/\n{2,}$/g, "\n").trim();
+/** Kinds whose text is literal: a line-end `^x` there is content (`a ^mask`), not an anchor. */
+const LITERAL_KINDS = new Set(["code", "math", "html", "comment"]);
+const FENCE_LINE_RE = /^[ \t]*(`{3,}|~{3,})/;
+const MATH_LINE_RE = /^[ \t]*\$\$/;
+const BARE_ANCHOR_LINE_RE = /^ {0,3}\^[A-Za-z0-9-]+[ \t]*$/;
+
+/**
+ * Remove Markdown block anchors from a unit's text. Literal blocks keep every
+ * line but a trailing standalone `^id` line (the parser joins a block's own id
+ * line to it); elsewhere line-end anchors go, except inside a fence or `$$`
+ * nested in a list item or quote.
+ */
+function stripAnchors(text, kind = "paragraph") {
+  const lines = text.split("\n");
+  if (LITERAL_KINDS.has(kind)) {
+    while (lines.length > 1 && BARE_ANCHOR_LINE_RE.test(lines.at(-1))) lines.pop();
+    while (lines.length > 1 && lines.at(-1).trim() === "") lines.pop();
+    return lines.join("\n").trim();
+  }
+  let fence = null;
+  let math = false;
+  const out = lines.map((line) => {
+    const f = FENCE_LINE_RE.exec(line);
+    if (fence) {
+      if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      return line;
+    }
+    if (math) {
+      if (line.includes("$$")) math = false;
+      return line;
+    }
+    if (f) {
+      fence = f[1];
+      return line;
+    }
+    if (MATH_LINE_RE.test(line) && !line.replace(MATH_LINE_RE, "").includes("$$")) {
+      math = true;
+      return line;
+    }
+    return line.replace(LINE_END_ID_RE, "");
+  });
+  return out.join("\n").replace(/\n{2,}$/g, "\n").trim();
 }
 
 function headingText(block) {
@@ -162,20 +202,50 @@ function headingText(block) {
   return stripAnchors(lines.slice(0, -1).join(" "));
 }
 
-/** [start, end) spans of `text` (relative), at most `maxChars` each where possible. */
+/** Does this list item hold a fence, `$$` math, a table or a quote (which must stay whole)? */
+function holdsAtomic(item) {
+  return /^[ \t]*(?:`{3,}|~{3,}|\$\$|>|\|)/m.test(item);
+}
+
+/**
+ * [start, end) spans of `text` (relative), at most `maxChars` each where
+ * possible, plus a `whole` flag on spans that may not be cut further.
+ */
 function atomSpans(text, kind, maxChars) {
   let spans = [];
+  const whole = new Set();
   if (kind === "list") {
-    // One span per top-level item, its nested lines included.
+    // One span per top-level item, its nested lines included. A line inside a
+    // fence or `$$` block never starts an item, and an item holding one of
+    // those (or a table or quote) is never cut inside.
     let itemStart = 0;
-    for (let nl = text.indexOf("\n"); nl !== -1; nl = text.indexOf("\n", nl + 1)) {
-      const lineEnd = text.indexOf("\n", nl + 1);
-      if (TOP_ITEM_RE.test(text.slice(nl + 1, lineEnd === -1 ? text.length : lineEnd))) {
-        spans.push([itemStart, nl]);
-        itemStart = nl + 1;
+    let fence = null;
+    let math = false;
+    let pos = 0;
+    while (pos <= text.length) {
+      const nl = text.indexOf("\n", pos);
+      const end = nl === -1 ? text.length : nl;
+      const line = text.slice(pos, end);
+      const f = FENCE_LINE_RE.exec(line);
+      if (fence) {
+        if (f && f[1][0] === fence[0] && f[1].length >= fence.length) fence = null;
+      } else if (math) {
+        if (line.includes("$$")) math = false;
+      } else {
+        if (pos > 0 && TOP_ITEM_RE.test(line)) {
+          spans.push([itemStart, pos - 1]);
+          itemStart = pos;
+        }
+        if (f) fence = f[1];
+        else if (MATH_LINE_RE.test(line) && !line.replace(MATH_LINE_RE, "").includes("$$")) math = true;
       }
+      if (nl === -1) break;
+      pos = nl + 1;
     }
     spans.push([itemStart, text.length]);
+    spans.forEach(([s, e], i) => {
+      if (holdsAtomic(text.slice(s, e))) whole.add(i);
+    });
   } else {
     let start = 0;
     SENTENCE_END_RE.lastIndex = 0;
@@ -188,8 +258,8 @@ function atomSpans(text, kind, maxChars) {
   }
   // Anything still too big: words, then hard cuts that never halve a surrogate pair.
   const out = [];
-  for (const [s, e] of spans) {
-    if (e - s <= maxChars) {
+  for (const [i, [s, e]] of spans.entries()) {
+    if (e - s <= maxChars || whole.has(i)) {
       out.push([s, e]);
       continue;
     }
@@ -221,13 +291,11 @@ function atomSpans(text, kind, maxChars) {
   return spans;
 }
 
-/** A section's body as packable units (`atomic` ones never split). */
-function unitsOf(block, source, maxTokens) {
-  const tokens = estimateTokens(block.text);
-  if (ATOMIC_KINDS.has(block.kind) || tokens <= maxTokens) {
-    return [{ start: block.startOffset, end: block.endOffset, id: block.id, atomic: ATOMIC_KINDS.has(block.kind), tokens }];
-  }
-  const maxChars = maxTokens * CHARS_PER_TOKEN;
+/** A section's body as packable units (`atomic` ones never split), sized in characters. */
+function unitsOf(block, maxChars) {
+  const atomic = ATOMIC_KINDS.has(block.kind);
+  const unit = (start, end, id) => ({ start, end, id, atomic, kind: block.kind, chars: end - start });
+  if (atomic || block.text.length <= maxChars) return [unit(block.startOffset, block.endOffset, block.id)];
   const atoms = atomSpans(block.text, block.kind, maxChars);
   // Pack atoms into pieces of at most maxChars, cut from the original text.
   const pieces = [];
@@ -240,13 +308,7 @@ function unitsOf(block, source, maxTokens) {
     cur = cur ? [cur[0], e] : [s, e];
   }
   if (cur) pieces.push(cur);
-  return pieces.map(([s, e], i) => ({
-    start: block.startOffset + s,
-    end: block.startOffset + e,
-    id: i === 0 ? block.id : null,
-    atomic: false,
-    tokens: estimateTokens(source.slice(block.startOffset + s, block.startOffset + e)),
-  }));
+  return pieces.map(([s, e], i) => unit(block.startOffset + s, block.startOffset + e, i === 0 ? block.id : null));
 }
 
 /** The last ~`overlapTokens` of `text`, starting on a word. */
@@ -316,28 +378,31 @@ export function chunkMarkdown(text, opts = {}) {
     return id;
   };
 
-  // Room for the overlap, so no chunk of splittable text passes maxTokens.
-  const capacity = maxTokens - overlapTokens;
+  // Packing is in characters of the text as it is written out: each unit, the
+  // "\n\n" between units, and room for the overlap and its separator, so no
+  // chunk of splittable text passes maxTokens.
+  const SEP = 2;
+  const capacity = maxTokens * CHARS_PER_TOKEN - (overlapTokens > 0 ? overlapTokens * CHARS_PER_TOKEN + SEP : 0);
   for (const s of sections) {
-    let units = s.body.flatMap((b) => unitsOf(b, text, capacity));
+    let units = s.body.flatMap((b) => unitsOf(b, capacity));
     if (units.length === 0) {
       // A heading with nothing under it and no subsection: keep its words findable.
       if (!s.heading || s.hasChild || !s.headingLabel) continue;
-      units = [{ start: s.heading.startOffset, end: s.heading.endOffset, id: null, atomic: true, tokens: estimateTokens(s.headingLabel), headingOnly: true }];
+      units = [{ start: s.heading.startOffset, end: s.heading.endOffset, id: null, atomic: true, kind: "heading", chars: s.headingLabel.length, headingOnly: true }];
     }
-    const total = units.reduce((a, u) => a + u.tokens, 0);
+    const total = units.reduce((a, u) => a + u.chars, 0) + SEP * (units.length - 1);
     const perChunk = total / Math.max(1, Math.ceil(total / capacity));
     const groups = [];
     let group = [];
-    let groupTokens = 0;
+    let groupChars = 0;
     for (const u of units) {
-      if (group.length && (groupTokens + u.tokens > capacity || groupTokens >= perChunk)) {
+      if (group.length && (groupChars + SEP + u.chars > capacity || groupChars >= perChunk)) {
         groups.push(group);
         group = [];
-        groupTokens = 0;
+        groupChars = 0;
       }
+      groupChars += (group.length ? SEP : 0) + u.chars;
       group.push(u);
-      groupTokens += u.tokens;
     }
     if (group.length) groups.push(group);
 
@@ -345,14 +410,16 @@ export function chunkMarkdown(text, opts = {}) {
     const fullPath = title && !(dropTitle && inPagePath[0]?.toLowerCase() === title.toLowerCase()) ? [title, ...inPagePath] : [...inPagePath];
     groups.forEach((g, gi) => {
       const own = g
-        .map((u) => (u.headingOnly ? s.headingLabel : stripAnchors(text.slice(u.start, u.end))))
+        .map((u) => (u.headingOnly ? s.headingLabel : stripAnchors(text.slice(u.start, u.end), u.kind)))
         .filter(Boolean)
         .join("\n\n");
       if (!own) return;
       let overlap = "";
       if (gi > 0 && overlapTokens > 0) {
         const prev = groups[gi - 1].at(-1);
-        if (!prev.atomic) overlap = tailOf(stripAnchors(text.slice(prev.start, prev.end)), overlapTokens);
+        const prevText = text.slice(prev.start, prev.end);
+        // Never a tail cut out of a fence, math, table or quote nested in a list item.
+        if (!prev.atomic && !holdsAtomic(prevText)) overlap = tailOf(stripAnchors(prevText, prev.kind), overlapTokens);
       }
       const body = overlap ? `${overlap}\n\n${own}` : own;
       const blockIds = [...(gi === 0 && s.headingId ? [s.headingId] : []), ...g.map((u) => u.id).filter(Boolean)];

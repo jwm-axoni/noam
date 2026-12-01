@@ -418,4 +418,106 @@ describe("passage index", () => {
     expect(await searchChunks({ vaultId: f.vault, query: "?!", k: 5, live: [secret] })).toEqual([]);
     expect(chunkMarkdown("").chunks).toEqual([]);
   });
+
+  it("keeps an untouched duplicate section's embedding when the other copy is edited", async () => {
+    const f = await fixture();
+    const twin = `# Twins\n\n## Same\n\nRepeated words about the office.\n\n## Same\n\nRepeated words about the office.\n`;
+    const doc = await f.note("Twins.md", twin);
+    const before = await chunks(doc);
+    const same = before.filter((r) => r.heading_path.endsWith("Same"));
+    expect(same.map((r) => r.chunk_id)).toEqual([same[0].chunk_id, `${same[0].chunk_id}~2`]);
+    await pool.query("UPDATE note_chunks SET embedding = '[1]'::jsonb, embedder_id = 'e1' WHERE doc_id = $1 AND chunk_id = $2", [doc, same[0].chunk_id]);
+    await pool.query("UPDATE note_chunks SET embedding = '[2]'::jsonb, embedder_id = 'e2' WHERE doc_id = $1 AND chunk_id = $2", [doc, same[1].chunk_id]);
+
+    await docWriter.setContent(f.vault, doc, twin.replace("Repeated words about the office.", "Edited words about the office."));
+    const after = (await chunks(doc)).filter((r) => r.heading_path.endsWith("Same"));
+    const untouched = after.find((r) => r.text === "Repeated words about the office.")!;
+    const edited = after.find((r) => r.text === "Edited words about the office.")!;
+    // The untouched section's id lost its ~2, but its embedding came with it.
+    expect(untouched.chunk_id).toBe(same[0].chunk_id);
+    expect(untouched.embedding).not.toBeNull();
+    expect(untouched.embedder_id).toMatch(/^e[12]$/);
+    expect(edited.embedding).toBeNull();
+    expect(edited.embedder_id).toBeNull();
+  });
+
+  it("never searches a superseded or removed approval, and boot recovery redoes it", async () => {
+    const f = await fixture();
+    const a = await f.note("Pricing.md", "# Pricing\n\nDiscounts need approval within two days.\n");
+    const b = await f.note("Travel.md", "# Travel\n\nBook trains with the travel desk.\n");
+    for (const d of [a, b]) {
+      const text = await docWriter.readContent(f.vault, d);
+      expect((await http(f.owner, "POST", `/notes/${d}/approvals`, { expectedRevision: revisionOf(text) })).status).toBe(201);
+    }
+    const pub = (q: string, docs: string[]) => searchChunks({ vaultId: f.vault, query: q, k: 10, live: [], approved: docs });
+    const first = (q: string, docs: string[]) => searchChunks({ vaultId: f.vault, query: q, k: 10, live: docs, approvedFirst: true });
+    expect(docsByBestChunk(await pub("two days", [a]))).toEqual([a]);
+
+    // (a) Approval B lands but the process dies before its chunks are written.
+    await recordApproval({ docId: a, vaultId: f.vault, content: "# Pricing\n\nDiscounts need approval within five days.\n", approvedBy: f.owner.userId });
+    expect((await chunks(a, "approved"))[0].text).toContain("two days"); // the stale rows are still there
+    expect(await pub("two days", [a])).toEqual([]);
+    expect(await first("two days", [a])).toEqual([]);
+    // (b) The approval row is gone while its chunks remain.
+    await pool.query("DELETE FROM note_approvals WHERE doc_id = $1", [b]);
+    expect((await chunks(b, "approved")).length).toBeGreaterThan(0);
+    expect(await pub("travel desk", [b])).toEqual([]);
+    // Approved-first falls back to the live words once there is no approval.
+    expect((await first("travel desk", [b])).map((h) => h.reading)).toEqual(["live"]);
+
+    // Boot finds both vaults' readings stale and redoes them.
+    await pool.query("UPDATE chunk_backfill SET status = 'done'");
+    await resumeChunkBackfills({ pauseMs: 0 });
+    expect((await chunks(a, "approved")).map((r) => r.text)).toEqual(["Discounts need approval within five days."]);
+    expect(docsByBestChunk(await pub("five days", [a]))).toEqual([a]);
+    expect(await chunks(b, "approved")).toEqual([]);
+    expect((await pool.query("SELECT 1 FROM note_chunk_state WHERE doc_id = $1 AND reading = 'approved'", [b])).rowCount).toBe(0);
+  });
+
+  it("never reports more processed notes than the vault holds after a delete mid-run", async () => {
+    const f = await fixture();
+    const docs: string[] = [];
+    for (let i = 0; i < 3; i++) docs.push(await f.note(`N${i}.md`, `# N${i}\n\nText ${i}.\n`));
+    await pool.query("DELETE FROM note_chunk_state");
+    await enqueueChunkBackfill([f.vault]);
+    expect(await runChunkBackfill(f.vault, { batchSize: 2, maxBatches: 1, pauseMs: 0 })).toBe("stopped");
+    const job = async () => (await pool.query("SELECT status, total, processed FROM chunk_backfill WHERE vault_id = $1", [f.vault])).rows[0];
+    expect(await job()).toMatchObject({ total: 3, processed: 2 });
+    const [firstDone] = [...docs].sort();
+    expect((await http(f.owner, "DELETE", `/notes/${firstDone}`)).status).toBeLessThan(300);
+    expect(await runChunkBackfill(f.vault, { batchSize: 2, pauseMs: 0 })).toBe("done");
+    expect(await job()).toEqual({ status: "done", total: 2, processed: 2 });
+  });
+
+  it("runs a vault queued while another vault's backfill is in flight, and one queued again", async () => {
+    const f = await fixture();
+    const vaultB = await seedVault(f.org, "Second");
+    for (let i = 0; i < 4; i++) {
+      await f.note(`A${i}.md`, `# A${i}\n\nAlpha ${i}.\n`);
+      const id = await seedNote(vaultB, null, `B${i}.md`, f.owner.userId);
+      await docWriter.setContent(vaultB, id, `# B${i}\n\nBeta ${i}.\n`);
+    }
+    await pool.query("DELETE FROM note_chunk_state");
+    const status = async (v: string) => (await pool.query("SELECT status FROM chunk_backfill WHERE vault_id = $1", [v])).rows[0]?.status;
+    const until = async (ok: () => Promise<boolean>) => {
+      for (let i = 0; i < 400 && !(await ok()); i++) await new Promise((r) => setTimeout(r, 10));
+    };
+    const opts = { batchSize: 1, pauseMs: 40 };
+    await enqueueChunkBackfill([f.vault]);
+    const drain = kickChunkBackfills(opts);
+    await until(async () => (await status(f.vault)) === "running");
+    // B is queued while A runs (the drain snapshot did not hold it).
+    expect(await enqueueChunkBackfill([vaultB])).toEqual([vaultB]);
+    expect(kickChunkBackfills(opts)).toBe(drain);
+    await until(async () => (await status(vaultB)) === "running");
+    // A, already done in this drain, is queued again while B runs.
+    expect(await status(f.vault)).toBe("done");
+    expect(await enqueueChunkBackfill([f.vault])).toEqual([f.vault]);
+    expect(kickChunkBackfills(opts)).toBe(drain);
+    await drain;
+    expect(await status(vaultB)).toBe("done");
+    expect(await status(f.vault)).toBe("done");
+    const { rows } = await pool.query("SELECT vault_id, processed, total FROM chunk_backfill ORDER BY vault_id");
+    for (const r of rows) expect(r.processed).toBe(r.total);
+  });
 });

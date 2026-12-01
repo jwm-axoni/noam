@@ -104,23 +104,28 @@ async function writeChunks(
   tags: string[],
 ): Promise<void> {
   const ids = chunks.map((c) => c.id);
-  await db.query("DELETE FROM note_chunks WHERE doc_id = $1 AND reading = $2 AND NOT (chunk_id = ANY($3::text[]))", [
-    input.docId,
-    input.reading,
-    ids,
-  ]);
-  if (chunks.length === 0) return;
-  // One statement for the whole note. An unchanged content hash keeps the
-  // embedding; anything else clears it for the embedder to redo.
-  await db.query(
-    `INSERT INTO note_chunks
-       (doc_id, reading, chunk_id, vault_id, revision, ordinal, heading_path, block_id, text,
-        content_hash, start_offset, end_offset, note_type, tags)
-     SELECT $1, $2, u.chunk_id, $3, $4, u.ordinal, u.heading_path, u.block_id, u.text,
-            u.content_hash, u.start_offset, u.end_offset, $5, $6::text[]
-       FROM unnest($7::text[], $8::int[], $9::text[], $10::text[], $11::text[], $12::text[], $13::int[], $14::int[])
-         AS u(chunk_id, ordinal, heading_path, block_id, text, content_hash, start_offset, end_offset)
-     ON CONFLICT (doc_id, reading, chunk_id) DO UPDATE
+  if (chunks.length > 0) {
+    // One statement for the whole note, BEFORE the stale rows go, so their
+    // embeddings can still be carried. An unchanged (id, content hash) keeps
+    // its embedding; a new or renamed id whose content hash some existing row
+    // of this reading has takes that row's embedding (a duplicate section
+    // losing its `~2`, a moved block); anything else is NULL for the embedder.
+    await db.query(
+      `WITH carry AS (
+         SELECT DISTINCT ON (content_hash) content_hash, embedding, embedder_id
+           FROM note_chunks
+          WHERE doc_id = $1 AND reading = $2 AND embedding IS NOT NULL
+          ORDER BY content_hash, chunk_id
+       )
+       INSERT INTO note_chunks
+         (doc_id, reading, chunk_id, vault_id, revision, ordinal, heading_path, block_id, text,
+          content_hash, start_offset, end_offset, note_type, tags, embedding, embedder_id)
+       SELECT $1, $2, u.chunk_id, $3, $4, u.ordinal, u.heading_path, u.block_id, u.text,
+              u.content_hash, u.start_offset, u.end_offset, $5, $6::text[], carry.embedding, carry.embedder_id
+         FROM unnest($7::text[], $8::int[], $9::text[], $10::text[], $11::text[], $12::text[], $13::int[], $14::int[])
+           AS u(chunk_id, ordinal, heading_path, block_id, text, content_hash, start_offset, end_offset)
+         LEFT JOIN carry ON carry.content_hash = u.content_hash
+       ON CONFLICT (doc_id, reading, chunk_id) DO UPDATE
        SET vault_id = EXCLUDED.vault_id,
            revision = EXCLUDED.revision,
            ordinal = EXCLUDED.ordinal,
@@ -131,28 +136,36 @@ async function writeChunks(
            end_offset = EXCLUDED.end_offset,
            note_type = EXCLUDED.note_type,
            tags = EXCLUDED.tags,
-           embedding = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash THEN note_chunks.embedding END,
-           embedder_id = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash THEN note_chunks.embedder_id END,
+           embedding = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
+                            THEN note_chunks.embedding ELSE EXCLUDED.embedding END,
+           embedder_id = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
+                              THEN note_chunks.embedder_id ELSE EXCLUDED.embedder_id END,
            content_hash = EXCLUDED.content_hash,
            updated_at = CASE WHEN note_chunks.content_hash = EXCLUDED.content_hash
                              THEN note_chunks.updated_at ELSE now() END`,
-    [
-      input.docId,
-      input.reading,
-      input.vaultId,
-      revision,
-      noteType === null ? null : pgText(noteType),
-      tags.map(pgText),
-      ids,
-      chunks.map((c) => c.ordinal),
-      chunks.map((c) => pgText(c.heading)),
-      chunks.map((c) => c.blockId),
-      chunks.map((c) => pgText(c.text)),
-      chunks.map((c) => c.contentHash),
-      chunks.map((c) => c.startOffset),
-      chunks.map((c) => c.endOffset),
-    ],
-  );
+      [
+        input.docId,
+        input.reading,
+        input.vaultId,
+        revision,
+        noteType === null ? null : pgText(noteType),
+        tags.map(pgText),
+        ids,
+        chunks.map((c) => c.ordinal),
+        chunks.map((c) => pgText(c.heading)),
+        chunks.map((c) => c.blockId),
+        chunks.map((c) => pgText(c.text)),
+        chunks.map((c) => c.contentHash),
+        chunks.map((c) => c.startOffset),
+        chunks.map((c) => c.endOffset),
+      ],
+    );
+  }
+  await db.query("DELETE FROM note_chunks WHERE doc_id = $1 AND reading = $2 AND NOT (chunk_id = ANY($3::text[]))", [
+    input.docId,
+    input.reading,
+    ids,
+  ]);
 }
 
 export async function dropReading(db: Queryable, docId: string, reading: ChunkReading): Promise<void> {
