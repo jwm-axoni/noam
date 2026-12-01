@@ -816,6 +816,10 @@ class VaultConnection {
       console.error(`Vault channel backfill failed for ${docId}:`, err);
       return;
     }
+    // The read is real I/O: an ACL refresh may have dropped the doc (and sent
+    // `drop`) or the socket may have closed while it ran. Re-check before the
+    // doc's content leaves or it is named on `ready.behind`.
+    if (this.ws.readyState !== this.ws.OPEN || this.presenceOnly || !this.readable.has(docId)) return;
     if (diff?.clientAhead) {
       if (this.behind.length < BEHIND_CAP) this.behind.push(docId);
       else this.behindTruncated = true;

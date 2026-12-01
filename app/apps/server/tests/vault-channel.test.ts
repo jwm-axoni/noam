@@ -692,3 +692,95 @@ describe("VaultChannel presence-only clients (the browser build)", () => {
     expect(web.updates()).toEqual([]);
   });
 });
+
+// ---- revocation while a backfill read is in flight (#223) -----------------
+//
+// `sendDocBackfill` checks `readable` before it reads Postgres, but `loadDiff`
+// is real I/O. An ACL refresh that lands inside it drops the doc and sends
+// `drop`; the read that resolves afterwards must not then ship the doc's
+// content or name it on `ready.behind`.
+
+/** A `loadDiff` that parks every read of `held` until `release` is called. */
+function gatedLoadDiff(held: string, answer: () => DocDiff) {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => {
+    release = r;
+  });
+  let parked = false;
+  const loadDiff = async (docId: string): Promise<DocDiff | null> => {
+    if (docId !== held) return diffFor(docId);
+    parked = true;
+    await gate;
+    return answer();
+  };
+  return { loadDiff, release, isParked: () => parked };
+}
+
+const aheadDiff = (): DocDiff => ({
+  update: new Uint8Array(0),
+  serverStateVector: new Uint8Array(),
+  upToDate: true,
+  clientAhead: true,
+});
+
+describe("VaultChannel backfill re-checks access after the read", () => {
+  for (const [label, answer] of [
+    ["an update to send", () => diffFor("B")],
+    ["clientAhead", aheadDiff],
+  ] as const) {
+    it(`sends nothing for a doc revoked while its read was in flight (${label})`, async () => {
+      let set = new Set(["A", "B"]);
+      const gated = gatedLoadDiff("B", answer);
+      const { channel } = channelWith(() => set, noEmpty, gated.loadDiff);
+      const ws = new FakeWs();
+      channel.handleConnection(ws as never);
+      ws.hello("good");
+      await waitFor(gated.isParked);
+
+      set = new Set(["A"]); // B revoked mid-read
+      await channel.publishAclChanged("v1");
+      await waitFor(() => ws.controls().some((c) => c.t === "drop" && c.docId === "B"));
+
+      gated.release();
+      await waitFor(() => ws.controls().some((c) => c.t === "ready"));
+
+      expect(ws.updates().map((u) => u.docId)).toEqual(["A"]);
+      expect(readyFrame(ws)).toEqual({ t: "ready" });
+    });
+  }
+
+  it("sends nothing for a doc revoked while its ACL-added re-backfill read was in flight", async () => {
+    let set = new Set(["A"]);
+    const gated = gatedLoadDiff("B", () => diffFor("B"));
+    const { channel } = channelWith(() => set, noEmpty, gated.loadDiff);
+    const ws = await connectAndWait(channel);
+
+    set = new Set(["A", "B"]); // B granted: refreshAcl backfills it
+    await channel.publishAclChanged("v1");
+    await waitFor(gated.isParked);
+
+    set = new Set(["A"]); // ...and revoked again before the read resolves
+    await channel.publishAclChanged("v1");
+    await waitFor(() => ws.controls().some((c) => c.t === "drop" && c.docId === "B"));
+
+    gated.release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ws.updates().map((u) => u.docId)).toEqual(["A"]);
+  });
+
+  it("sends nothing when the socket closes while the read is in flight", async () => {
+    const gated = gatedLoadDiff("B", () => diffFor("B"));
+    const { channel } = channelWith(() => new Set(["A", "B"]), noEmpty, gated.loadDiff);
+    const ws = new FakeWs();
+    channel.handleConnection(ws as never);
+    ws.hello("good");
+    await waitFor(gated.isParked);
+
+    ws.close();
+    const sentAtClose = ws.sent.length;
+    gated.release();
+    await new Promise((r) => setTimeout(r, 20));
+    expect(ws.sent.length).toBe(sentAtClose);
+    expect(ws.updates().some((u) => u.docId === "B")).toBe(false);
+  });
+});
