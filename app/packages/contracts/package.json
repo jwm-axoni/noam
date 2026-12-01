@@ -13,6 +13,10 @@
       "types": "./src/blocks.d.ts",
       "default": "./src/blocks.js"
     },
+    "./chunks": {
+      "types": "./src/chunks.d.ts",
+      "default": "./src/chunks.js"
+    },
     "./covers": {
       "types": "./src/covers.d.ts",
       "default": "./src/covers.js"

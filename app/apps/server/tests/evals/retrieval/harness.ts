@@ -3,6 +3,8 @@ import type { AskModelRequest, AskProvider } from "../../../src/ask/provider.js"
 import { defaultAskLimits, runAsk } from "../../../src/ask/service.js";
 import type { DocWriter } from "../../../src/mcp/doc-writer.js";
 import { searchNotes } from "../../../src/mcp/service.js";
+import { chunkReadingsFor, docsByBestChunk, searchChunks } from "../../../src/index/chunk-search.js";
+import { hiddenNotesAmong } from "../../../src/registry/note-kinds.js";
 import type { EntryPoint, GoldKind, GoldQuestion } from "./gold.js";
 
 /**
@@ -13,6 +15,10 @@ import type { EntryPoint, GoldKind, GoldQuestion } from "./gold.js";
  *   web   `GET /api/vaults/:id/search?q=&limit=10`   (Postgres full-text)
  *   mcp   `POST /api/mcp` tools/call `search_notes`  (hashed-vector + keyword boost)
  *   ask   `POST /api/orgs/:orgId/ask`                (search_notes k=6, then read_note)
+ *   chunks  keyword search over the passage index (#200, no HTTP route yet):
+ *           the asker's readable set and published-only set, hidden kinds
+ *           dropped as the web search drops them, approved-first, ranked by
+ *           each page's best chunk
  *
  * The Ask's model is an {@link AskProvider}. In CI it is the deterministic
  * {@link extractiveReader}; the provider only ever sees what the server sent
@@ -52,6 +58,23 @@ export async function webSearch(app: Fetcher, sessionToken: string, vaultId: str
   });
   if (value.status !== 200) throw new Error(`web search ${value.status}: ${JSON.stringify(value.body)}`);
   return { ranked: (value.body.items ?? []).map((i) => i.docId), ms, body: value.body };
+}
+
+export async function chunkSearch(user: { userId: string; vaultId: string }, q: string): Promise<Run> {
+  const { value, ms } = await timed(async () => {
+    const { live, approved } = await chunkReadingsFor(user.userId, user.vaultId);
+    const hidden = await hiddenNotesAmong([...live, ...approved], user.vaultId);
+    const keep = (ids: Set<string>) => [...ids].filter((id) => !hidden.has(id));
+    return searchChunks({
+      vaultId: user.vaultId,
+      query: q.slice(0, 200),
+      k: DEPTH * 5,
+      live: keep(live),
+      approved: keep(approved),
+      approvedFirst: true,
+    });
+  });
+  return { ranked: docsByBestChunk(value).slice(0, DEPTH), ms, body: value };
 }
 
 let rpcId = 0;
@@ -374,6 +397,7 @@ const ENTRY_LABEL: Record<EntryPoint, string> = {
   web: "Web `/api/vaults/:id/search`",
   mcp: "MCP `search_notes`",
   ask: "Ask retrieval",
+  chunks: "Chunks, keyword only (#200)",
 };
 const f2 = (x: number | undefined) => (x === undefined ? "–" : x.toFixed(2));
 const ms = (x: number) => `${Math.round(x)}`;
@@ -413,11 +437,11 @@ export function report(input: {
   }
   out.push("");
   out.push("Permission regression cases (the page must never be retrieved or cited):", "");
-  out.push("| Case | Web | MCP | Ask |");
-  out.push("| --- | --- | --- | --- |");
+  out.push("| Case | Web | MCP | Ask | Chunks |");
+  out.push("| --- | --- | --- | --- | --- |");
   for (const p of input.permissions) {
     const c = (e: EntryPoint) => p.cells[e] ?? "n/a";
-    out.push(`| ${p.id} ${p.label} | ${c("web")} | ${c("mcp")} | ${c("ask")} |`);
+    out.push(`| ${p.id} ${p.label} | ${c("web")} | ${c("mcp")} | ${c("ask")} | ${c("chunks")} |`);
   }
   out.push("");
   out.push(

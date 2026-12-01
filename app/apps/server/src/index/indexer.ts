@@ -5,6 +5,7 @@ import type pg from "pg";
 import { pool as defaultPool } from "../db/pool.js";
 import { loadDocState } from "../yjs/persistence.js";
 import { cosineSimilarity, embed, tokenize } from "./embedder.js";
+import { purgeNoteChunks, syncApprovedReading, syncReading } from "./chunks.js";
 import {
   parseKnowledgeCatalog,
   parseKnowledgeMarkdown,
@@ -277,6 +278,10 @@ async function indexDocOnce(
         );
       }
       await replaceKnowledgeRows(tx, docId, note.vault_id, projection);
+      // The passage index, both readings (chunks.ts): a diff, so an unchanged
+      // chunk keeps its row and its embedding.
+      await syncReading(tx, { docId, vaultId: note.vault_id, reading: "live", text: rawContent, title });
+      await syncApprovedReading(tx, { id: docId, ...note });
       await tx.query(
         `UPDATE note_knowledge_state
             SET source_revision = $2,
@@ -581,6 +586,7 @@ export async function purgeNoteIndex(
   await db.query("DELETE FROM note_property_values WHERE doc_id = ANY($1::text[])", [docIds]);
   await db.query("DELETE FROM note_knowledge_identities WHERE doc_id = ANY($1::text[])", [docIds]);
   await db.query("DELETE FROM note_knowledge_state WHERE doc_id = ANY($1::text[])", [docIds]);
+  await purgeNoteChunks(docIds, db);
   for (const { vault_id: vaultId } of catalogVaults) {
     const { rows } = await db.query<{ id: string }>(
       `SELECT id FROM notes
