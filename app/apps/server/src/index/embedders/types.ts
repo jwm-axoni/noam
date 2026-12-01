@@ -25,6 +25,12 @@ export interface AsyncEmbedder {
   readonly model: string;
   readonly dim: number;
   readonly isExternal: boolean;
+  /**
+   * The most texts one outbound request carries. An external adapter sets it:
+   * a caller that checks its settings before each `embed` keeps a batch at or
+   * under it, so one check covers one request and no more.
+   */
+  readonly maxBatchSize?: number;
   embed(texts: string[]): Promise<number[][]>;
 }
 

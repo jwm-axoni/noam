@@ -282,16 +282,66 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     });
   }
 
-  async function release(org: string, patch: { backoffMs?: number; error?: string | null; ok?: boolean } = {}): Promise<void> {
-    await db.query(
-      `UPDATE embedding_jobs
-          SET lease_owner = NULL, lease_expires_at = NULL, last_run_at = now(), updated_at = now(),
-              next_run_at = now() + make_interval(secs => $3::float8 / 1000),
-              backoff_count = CASE WHEN $4 THEN 0 WHEN $3 > 0 THEN backoff_count + 1 ELSE backoff_count END,
-              last_error = CASE WHEN $4 THEN NULL ELSE coalesce($5, last_error) END
-        WHERE org_id = $1 AND lease_owner = $2`,
-      [org, id, patch.backoffMs ?? 0, patch.ok === true, patch.error ?? null],
-    );
+  /**
+   * Give the workspace back. The schedule (`next_run_at`, backoff, error) is
+   * written only while this worker's lease is unexpired AND the settings are
+   * still of `generation`: a 401 from an endpoint an admin has just replaced,
+   * or a lease that ran out, only clears the lease, so the reset a settings
+   * change made to the schedule stands. The settings row is locked FOR SHARE
+   * first, the order a settings change takes its locks in (settings, then the
+   * job and the chunks), so the two serialize.
+   */
+  async function release(
+    org: string,
+    generation: number | null,
+    patch: { backoffMs?: number; error?: string | null; ok?: boolean } = {},
+  ): Promise<void> {
+    await tx(async (c) => {
+      let current = true;
+      if (generation !== null) {
+        const { rows } = await c.query(`SELECT 1 FROM embedding_settings WHERE org_id = $1 AND generation = $2 FOR SHARE`, [
+          org,
+          generation,
+        ]);
+        current = rows.length > 0;
+      }
+      await c.query(
+        `UPDATE embedding_jobs
+            SET lease_owner = NULL, lease_expires_at = NULL, updated_at = now(),
+                last_run_at = CASE WHEN $6 AND lease_expires_at > now() THEN now() ELSE last_run_at END,
+                next_run_at = CASE WHEN $6 AND lease_expires_at > now()
+                                   THEN now() + make_interval(secs => $3::float8 / 1000) ELSE next_run_at END,
+                backoff_count = CASE WHEN NOT ($6 AND lease_expires_at > now()) THEN backoff_count
+                                     WHEN $4 THEN 0 WHEN $3 > 0 THEN backoff_count + 1 ELSE backoff_count END,
+                last_error = CASE WHEN NOT ($6 AND lease_expires_at > now()) THEN last_error
+                                  WHEN $4 THEN NULL ELSE coalesce($5, last_error) END
+          WHERE org_id = $1 AND lease_owner = $2`,
+        [org, id, patch.backoffMs ?? 0, patch.ok === true, patch.error ?? null, current],
+      );
+    });
+  }
+
+  /**
+   * Run a chunk write behind the settings row locked FOR SHARE, still on, of
+   * the batch's generation and fingerprint. A settings change holds that row
+   * FOR UPDATE while it resets the chunks, so a write waits for it and then
+   * finds the new generation (and writes nothing), or runs first and the reset
+   * comes after: an old embedder's result never lands on a chunk a change
+   * started over. Each statement also carries the lease fence.
+   */
+  async function fencedWrite(
+    org: string,
+    row: EmbeddingSettingsRow,
+    write: (c: pg.PoolClient) => Promise<number>,
+  ): Promise<number> {
+    return tx(async (c) => {
+      const { rows } = await c.query(
+        `SELECT 1 FROM embedding_settings
+          WHERE org_id = $1 AND enabled AND generation = $2 AND fingerprint = $3 FOR SHARE`,
+        [org, row.generation, row.fingerprint],
+      );
+      return rows.length === 0 ? 0 : write(c);
+    });
   }
 
   async function renew(org: string): Promise<boolean> {
@@ -392,7 +442,8 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
   async function markFailed(org: string, row: EmbeddingSettingsRow, rows: BatchRow[], code: string): Promise<void> {
     if (rows.length === 0) return;
     const retryAt = rows.map((r) => (r.embedding_attempts + 1 >= maxAttempts ? null : chunkBackoffMs(r.embedding_attempts + 1)));
-    await db.query(
+    await fencedWrite(org, row, async (c) => {
+      const { rowCount } = await c.query(
       `UPDATE note_chunks c
           SET embedding_state = 'failed', embedding_attempts = c.embedding_attempts + 1, embedding_error = $6,
               embedding_next_retry_at = CASE WHEN u.wait IS NULL THEN NULL
@@ -416,7 +467,9 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         row.fingerprint,
         id,
       ],
-    );
+      );
+      return rowCount ?? 0;
+    });
   }
 
   /**
@@ -449,30 +502,38 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     }
     if (refused.size === 0) return rows;
     const blocked = rows.filter((r) => refused.has(r.doc_id));
-    await db.query(
-      `UPDATE note_chunks c
-          SET embedding_state = 'egress_blocked', embedding = NULL, embedder_id = NULL, embedding_error = 'model_not_approved',
-              embedding_policy_key = ${policyKeySql("$1")},
-              embedding_next_retry_at = now() + make_interval(secs => $5::float8 / 1000)
-         FROM unnest($2::text[], $3::text[], $4::text[]) AS u(doc, reading, chunk)
-        WHERE ${ORG_CHUNKS} AND c.doc_id = u.doc AND c.reading = u.reading AND c.chunk_id = u.chunk
-          AND ${fence("$6", "$7", "$8")}`,
-      [
-        org,
-        blocked.map((r) => r.doc_id),
-        blocked.map((r) => r.reading),
-        blocked.map((r) => r.chunk_id),
-        blockedRecheckMs,
-        row.generation,
-        row.fingerprint,
-        id,
-      ],
-    );
+    // Fenced on the chunk's text too: an edit since this batch was read (one
+    // that moved the page out of the managed space, say) is decided again.
+    await fencedWrite(org, row, async (c) => {
+      const { rowCount } = await c.query(
+        `UPDATE note_chunks c
+            SET embedding_state = 'egress_blocked', embedding = NULL, embedder_id = NULL, embedding_error = 'model_not_approved',
+                embedding_policy_key = ${policyKeySql("$1")},
+                embedding_next_retry_at = now() + make_interval(secs => $5::float8 / 1000)
+           FROM unnest($2::text[], $3::text[], $4::text[], $9::text[]) AS u(doc, reading, chunk, hash)
+          WHERE ${ORG_CHUNKS} AND c.doc_id = u.doc AND c.reading = u.reading AND c.chunk_id = u.chunk
+            AND c.content_hash = u.hash
+            AND ${fence("$6", "$7", "$8")}`,
+        [
+          org,
+          blocked.map((r) => r.doc_id),
+          blocked.map((r) => r.reading),
+          blocked.map((r) => r.chunk_id),
+          blockedRecheckMs,
+          row.generation,
+          row.fingerprint,
+          id,
+          blocked.map((r) => r.content_hash),
+        ],
+      );
+      return rowCount ?? 0;
+    });
     return rows.filter((r) => !refused.has(r.doc_id));
   }
 
   async function writeVectors(org: string, row: EmbeddingSettingsRow, rows: BatchRow[], vectors: number[][]): Promise<number> {
-    const { rowCount } = await db.query(
+    return fencedWrite(org, row, async (c) => {
+      const { rowCount } = await c.query(
       `UPDATE note_chunks c
           SET embedding = u.vec::jsonb, embedder_id = $7, embedding_state = 'embedded', embedding_attempts = 0,
               embedding_next_retry_at = NULL, embedding_error = NULL, embedding_policy_key = NULL
@@ -491,35 +552,37 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
         row.generation,
         id,
       ],
-    );
-    return rowCount ?? 0;
+      );
+      return rowCount ?? 0;
+    });
   }
 
-  async function work(org: string): Promise<EmbeddingRunOutcome> {
+  async function work(org: string, ctx: { generation: number | null }): Promise<EmbeddingRunOutcome> {
     const got = await settingsWithSize(org);
     if ("error" in got) {
       if (got.error === "disabled" || got.error === "settings_changed") {
-        await release(org);
+        await release(org, null);
         return "nothing_due";
       }
       const row = await readSettingsRow(org, db);
       if (row) await recordSettingsError(org, row.generation, got.error);
-      await release(org, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: got.error });
+      await release(org, row?.generation ?? null, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: got.error });
       return "settings_error";
     }
     const row = got;
+    ctx.generation = row.generation;
     let embedder: AsyncEmbedder;
     try {
       embedder = embedderFor(row);
     } catch (err) {
       const code = err instanceof EmbedderError || err instanceof EmbeddingSettingsError ? err.code : "settings_invalid";
       await recordSettingsError(org, row.generation, code);
-      await release(org, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: code });
+      await release(org, row.generation, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: code });
       return "settings_error";
     }
     if (embedder.id !== row.fingerprint || embedder.dim !== row.dim) {
       await recordSettingsError(org, row.generation, "dimension_mismatch");
-      await release(org, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: "dimension_mismatch" });
+      await release(org, row.generation, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: "dimension_mismatch" });
       return "settings_error";
     }
     // A vector of another embedder (a model changed while this server was
@@ -567,6 +630,9 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     }
     let embedded = 0;
     let stale = false;
+    // One settings check per outbound request: never ask for more chunks than
+    // the embedder sends in one request, so `embed` makes one call at most.
+    const limit = Math.max(1, Math.min(batchSize, embedder.maxBatchSize ?? batchSize));
     try {
       for (let batch = 0; batch < maxBatches; batch++) {
         // Stop early on a lost lease, or when the loop is being stopped.
@@ -577,7 +643,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
             WHERE ${ORG_CHUNKS} AND ${DUE}
             ORDER BY (c.embedding_state = 'pending') DESC, c.updated_at, c.doc_id, c.reading, c.chunk_id
             LIMIT $2`,
-          [org, batchSize],
+          [org, limit],
         );
         if (rows.length === 0) {
           // Everything there is has been embedded (or is keyword-only): search may use the vectors.
@@ -606,13 +672,13 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
           console.error(`[embeddings] embed failed for a workspace: ${e.code}${e.status ? ` (${e.status})` : ""}`);
           if (SETTINGS_ERRORS.has(e.code)) {
             await recordSettingsError(org, row.generation, e.code);
-            await release(org, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: e.code });
+            await release(org, row.generation, { backoffMs: settingsBackoffMs(await backoffCount(org)), error: e.code });
             return "settings_error";
           }
           await markFailed(org, row, allowed, e.code);
           if (e.retryable) {
             await recordSettingsError(org, row.generation, e.code);
-            await release(org, { backoffMs: orgBackoffMs(await backoffCount(org)), error: e.code });
+            await release(org, row.generation, { backoffMs: orgBackoffMs(await backoffCount(org)), error: e.code });
             return "backoff";
           }
           continue;
@@ -641,7 +707,7 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     }
     if (lost) return "lost_lease";
     // A settings change (or a lost lease) found before sending: the next claim starts fresh.
-    await release(org, stale ? {} : { ok: true });
+    await release(org, row.generation, stale ? {} : { ok: true });
     if (stale) return "nothing_due";
     return embedded > 0 ? "embedded" : "nothing_due";
   }
@@ -650,11 +716,12 @@ export function createEmbeddingWorker(opts: EmbeddingWorkerOptions = {}): Embedd
     await maintenance();
     const org = await claim();
     if (!org) return "idle";
+    const ctx: { generation: number | null } = { generation: null };
     try {
-      return await work(org);
+      return await work(org, ctx);
     } catch (err) {
       console.error("[embeddings] worker pass failed:", (err as Error)?.message ?? err);
-      await release(org, { backoffMs: orgBackoffMs(await backoffCount(org).catch(() => 0)), error: "worker_error" }).catch(() => {});
+      await release(org, ctx.generation, { backoffMs: orgBackoffMs(await backoffCount(org).catch(() => 0)), error: "worker_error" }).catch(() => {});
       return "backoff";
     }
   }

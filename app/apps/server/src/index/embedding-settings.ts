@@ -395,7 +395,9 @@ export async function updateEmbeddingSettings(
     }
     await client.query("COMMIT");
     return {
-      view: await readEmbeddingSettings(orgId, db),
+      // On this transaction's own connection: a second one from the pool
+      // while this one is still held stalls a pool of one.
+      view: await readEmbeddingSettings(orgId, client),
       changed: { switch: turnedOn ? "on" : turnedOff ? "off" : null, embedder: embedderChanged, key },
       cleared,
     };

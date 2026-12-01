@@ -95,7 +95,9 @@ export function endpointProblem(raw: string, rules: EndpointRules): string | nul
   }
   if (url.protocol !== "https:" && url.protocol !== "http:") return "invalid_url";
   if (url.username || url.password) return "credentials_in_url";
-  if (url.search || url.hash) return "invalid_url";
+  // `new URL("…/v1#").hash` is "", so the raw text is checked too: a bare `#`
+  // or `?` would turn the `/embeddings` appended later into a fragment or query.
+  if (url.search || url.hash || /[?#]/.test(raw)) return "invalid_url";
   const host = url.hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (isIP(host)) {
     const problem = addressProblem(host, rules);
@@ -319,6 +321,7 @@ export function createOpenAiEmbedder(opts: OpenAiEmbedderOptions): AsyncEmbedder
     model: opts.model,
     dim: opts.dim,
     isExternal: true,
+    maxBatchSize: batchSize,
     async embed(texts) {
       const out: number[][] = [];
       for (let i = 0; i < texts.length; i += batchSize) {

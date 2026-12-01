@@ -293,6 +293,33 @@ describe("the OpenAI-compatible client", () => {
     expect(endpointProblem("not a url", dev)).toBe("invalid_url");
   });
 
+  it("refuses a base URL carrying a query or fragment, even an empty one (`/embeddings` would land in it)", async () => {
+    const dev = { production: false, allowInsecureHttp: false, allowPrivateNetworks: false };
+    for (const raw of [
+      "https://api.example.com/v1#",
+      "https://api.example.com/v1?",
+      "https://api.example.com/v1#frag",
+      "https://api.example.com/v1?foo=bar",
+      "https://api.example.com/v1/?#",
+    ]) {
+      expect(endpointProblem(raw, dev), raw).toBe("invalid_url");
+    }
+    // And nothing is ever sent to one: the request re-checks the address.
+    const { fetch, calls } = fakeEndpoint();
+    await expect(openAi(fetch, { baseUrl: "https://embed.example.test/v1#" }).embed(["a"])).rejects.toMatchObject({
+      code: "invalid_endpoint",
+    });
+    expect(calls).toHaveLength(0);
+  });
+
+  it("says how many texts one request carries, and never sends more than that per request", async () => {
+    const { fetch, calls } = fakeEndpoint();
+    const e = openAi(fetch, { batchSize: 2 });
+    expect(e.maxBatchSize).toBe(2);
+    await e.embed(["a", "b", "c", "d", "e"]);
+    expect(calls.map((c) => c.body.input.length)).toEqual([2, 2, 1]);
+  });
+
   it("classifies every spelling of an address", () => {
     expect(addressClass("8.8.8.8")).toBe("public");
     expect(addressClass("2606:4700:4700::1111")).toBe("public");

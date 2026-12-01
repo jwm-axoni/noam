@@ -2565,8 +2565,13 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   in `note_chunks.embedding_state` (pending | embedded | egress_blocked | failed, attempts, next retry,
   error code); each vector write AND each failure or egress mark is fenced, in the same statement, on an
   UNEXPIRED lease, the settings' generation and fingerprint, and the chunk's `content_hash` (a failure also on
-  its attempt count), and right before every embed call the worker re-reads all of it (`stillCurrent`), so
-  switching off or to another embedder between batches sends no more page text to the old one. A rate limit or outage backs the workspace off and the chunks retry with backoff up
+  its attempt count), behind the settings row locked FOR SHARE (`fencedWrite`; a settings change holds it FOR
+  UPDATE while it resets the chunks, so the two serialize, settings row first), and right before every embed
+  call the worker re-reads all of it (`stillCurrent`), so switching off or to another embedder between batches
+  sends no more page text to the old one. A batch is never bigger than the embedder's one request
+  (`AsyncEmbedder.maxBatchSize`), so one check covers one request. Giving the workspace back (`release`) writes
+  a backoff only while the lease is unexpired and the settings are of the same generation, so a stale 401
+  never pushes back the run a settings change asked for. A base URL with any `?` or `#` is refused. A rate limit or outage backs the workspace off and the chunks retry with backoff up
   to `EMBEDDINGS_MAX_ATTEMPTS`; a wrong key, a model not cached or a refused endpoint is recorded once on the
   settings and leaves the chunks pending. An EXTERNAL embedder is a `model:<name>` egress (`egressCheck`
   with the `system` principal, action `embed`, migration 064 widens `egress_audit`'s checks): a managed
