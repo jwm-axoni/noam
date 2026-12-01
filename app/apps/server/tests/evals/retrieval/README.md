@@ -24,10 +24,14 @@ and a service identity scoped to HR.
 
 ## What it measures
 
-`gold.ts` holds 51 questions, each naming the page(s) that answer it, the answer
-text and, where there is one, the section: exact words, paraphrases, multi-page,
-answered by a linked page, and answered only by the approved version. The test
-checks each entry against the seeded workspace first.
+`gold.ts` holds 51 questions: exact words, paraphrases, multi-page, answered by a
+linked page, and answered only by the approved version. Each lists the facts a full
+answer needs, each fact with its answer text and the page(s) that state it, plus the
+section where there is one. The test checks each entry against the seeded workspace
+first: the pages exist and the asker reads them, each answer is in the text the
+entry says (approved-only answers in the approval and not in the draft, and their
+`draftOnly` text in the draft and not in the approval), and no single note in the
+workspace states every fact of a multi-page question.
 
 Each question goes through the real HTTP app as an ordinary member:
 
@@ -37,19 +41,26 @@ Each question goes through the real HTTP app as an ordinary member:
 | MCP | `POST /api/mcp` `search_notes`, signed in over OAuth |
 | Ask | `POST /api/orgs/:orgId/ask`; the sources are what `ask_audit` records as sent |
 
-Reported: recall@5, recall@10, MRR@10, p50 and p95 latency, and for the Ask,
-citation precision (cited pages that are gold pages) and citation support (a cited
-source's text holds the answer). The Ask's model is a deterministic extractive
-reader (`harness.ts`) that sees only the prompt the server built.
+Reported: recall@5, recall@10 (the share of a question's facts with a page in the
+top k, so one page of a two-page answer is 0.5), MRR@10, p50 and p95 latency, and
+for the Ask, citation precision (cited pages that are gold pages) and citation
+support (the share of facts a cited source's text states). The Ask's model is a
+deterministic extractive reader (`harness.ts`) that sees only the prompt the server
+built. Hard check: for an approved-only question, every source the Ask sends for
+its page must hold the approved answer and none of the draft's own text.
 
 ## Permission cases
 
 Questions whose only answer is in a page the asker cannot reach: another person's
 My notes, a note set to Private, a Private folder, a managed space whose model is
 not approved, and a knowledge base draft for a published-only reader. The page must
-never be retrieved or cited and its text must never reach a response or a prompt.
+never be retrieved or cited, never be among the Ask's search candidates (read
+straight off its `searchNotes` step, since `ask_audit` only lists what passed
+`read_note`), and its text must never reach a response or a prompt.
 Someone who can read the page asks the same question and must find it, so a pass
-means the guard held, not that the question missed. These are hard assertions.
+means the guard held, not that the question missed. These are hard assertions, and
+one test feeds the guards a real leak (a Private note injected into the Ask's search
+results) and a draft sent in place of the approved text, and checks both are caught.
 
 ## Floors
 

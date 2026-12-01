@@ -9,10 +9,13 @@ import type { SyncContext } from "../src/sync/hocuspocus.js";
 import { testAppDeps } from "./helpers/app.js";
 import { pool, resetDb } from "./helpers/db.js";
 import { configuredEmbedder, indexWith, restoreLocalEmbedder } from "./evals/retrieval/embedder.js";
-import { GOLD, GOLD_ASKER, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
+import { GOLD, GOLD_ASKER, goldPages, PERMISSION_CASES, type EntryPoint, type GoldQuestion } from "./evals/retrieval/gold.js";
 import {
   ask,
+  askCandidates,
+  draftLeaks,
   extractiveReader,
+  leaks,
   mcpSearch,
   misses,
   RecordingProvider,
@@ -42,7 +45,8 @@ import { APPROVED_MODEL, seedEvalWorkspace, UNAPPROVED_MODEL, type EvalWorkspace
  *   RETRIEVAL_EVAL_DISTRACTORS=<n>              Team Journal notes around the handbook (default 400)
  *   RETRIEVAL_EVAL_REPORT=<file>                also write the report there
  *
- * The permission cases are hard assertions on every run. The metric floors
+ * The permission cases, and the Ask answering approved-only questions from the
+ * approved text, are hard assertions on every run. The metric floors
  * are the baseline recorded when the suite landed, less a small margin, so a
  * change that makes retrieval worse fails here; raise them when it gets better.
  */
@@ -51,17 +55,19 @@ const DISTRACTORS = Number(process.env.RETRIEVAL_EVAL_DISTRACTORS ?? 400);
 const REAL_ASK = process.env.RETRIEVAL_EVAL_ASK === "anthropic";
 const OPTED_IN = REAL_ASK || !!(process.env.RETRIEVAL_EVAL_EMBEDDER && process.env.RETRIEVAL_EVAL_EMBEDDER !== "local");
 const ASK_MODEL = REAL_ASK ? process.env.ASK_MODEL || DEFAULT_ASK_MODEL : APPROVED_MODEL;
+/** Per-test timeout: the default run takes seconds; a real model or embedder makes one network call per question. */
+const SLOW = OPTED_IN ? 1_800_000 : 120_000;
 
 /**
- * Baseline floors: the numbers this suite recorded when it landed (local
- * embedder, deterministic reader, 400 distractors), less 0.05, about two
- * questions. Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.77 / 0.57; Ask
- * 0.73 / 0.56, cite support 0.65.
+ * Baseline floors: the numbers this suite recorded (local embedder,
+ * deterministic reader, 400 distractors), less 0.05, about two questions.
+ * Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.78 / 0.57; Ask 0.73 / 0.56,
+ * cite support 0.59.
  */
 const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: number }> = {
   web: { recall10: 0.2, mrr: 0.2 },
-  mcp: { recall10: 0.72, mrr: 0.52 },
-  ask: { recall10: 0.68, mrr: 0.51, citeSupport: 0.6 },
+  mcp: { recall10: 0.73, mrr: 0.52 },
+  ask: { recall10: 0.68, mrr: 0.51, citeSupport: 0.54 },
 };
 
 function serverWithNoLiveDocs(): Server<SyncContext> {
@@ -87,8 +93,14 @@ describe("retrieval evals", () => {
     }
     return ids;
   };
-  const expectedOf = (q: GoldQuestion) => docsOf(q.pages);
+  const expectedOf = (q: GoldQuestion) => docsOf(goldPages(q));
+  const factDocsOf = (q: GoldQuestion) => q.facts.map((f) => docsOf(f.pages));
   const asker = (i: number) => ({ userId: ws.people[i].userId, orgId: ws.orgId, vaultId: ws.vaultId });
+  const live = async (docId: string) => docWriter.readContent(ws.vaultId, docId);
+  const approved = async (docId: string) =>
+    (await pool.query<{ content: string }>("SELECT content FROM note_approvals WHERE doc_id = $1 ORDER BY id DESC LIMIT 1", [docId]))
+      .rows[0]?.content ?? null;
+  const has = (text: string | null, needles: string[]) => !!text && needles.some((n) => text.toLowerCase().includes(n.toLowerCase()));
 
   beforeAll(async () => {
     await resetDb();
@@ -123,24 +135,40 @@ describe("retrieval evals", () => {
       expect(GOLD.filter((q) => q.kind === kind).length, kind).toBeGreaterThanOrEqual(5);
     }
     const readable = await listReadableDocsInVault(ws.people[GOLD_ASKER].userId, ws.vaultId);
-    const live = async (docId: string) => docWriter.readContent(ws.vaultId, docId);
-    const approved = async (docId: string) =>
-      (await pool.query<{ content: string }>("SELECT content FROM note_approvals WHERE doc_id = $1 ORDER BY id DESC LIMIT 1", [docId]))
-        .rows[0]?.content ?? null;
-    const has = (text: string | null, needles: string[]) => !!text && needles.some((n) => text.toLowerCase().includes(n.toLowerCase()));
+    // Every note's live text, to prove no single note answers a multi-page question.
+    const { rows: notes } = await pool.query<{ doc_id: string; content: string }>(
+      "SELECT doc_id, content FROM note_index WHERE vault_id = $1",
+      [ws.vaultId],
+    );
+    expect(notes.length).toBe(ws.noteCount);
 
     for (const q of GOLD) {
-      const ids = expectedOf(q);
-      expect(ids.length, `${q.id}: every page exists`).toBe(q.pages.length);
-      for (const id of ids) expect(readable.has(id), `${q.id}: the asker reads ${id}`).toBe(true);
-      const texts = await Promise.all(ids.map(async (id) => ({ live: await live(id), approved: await approved(id) })));
-      if (q.answerIn === "live") {
-        expect(texts.some((t) => has(t.live, q.answer)), `${q.id}: the answer is in a page's live text`).toBe(true);
-      } else {
-        // In the approved text, and NOT in the live draft: that is what the question tests.
-        expect(texts.some((t) => has(t.approved, q.answer)), `${q.id}: the answer is in the approved text`).toBe(true);
-        expect(texts.some((t) => has(t.live, q.answer)), `${q.id}: the answer is not in the live draft`).toBe(false);
+      expect(q.facts.length, `${q.id}: has facts`).toBeGreaterThan(0);
+      for (const [fi, f] of q.facts.entries()) {
+        const ids = docsOf(f.pages);
+        expect(ids.length, `${q.id} fact ${fi}: every page exists`).toBe(f.pages.length);
+        for (const id of ids) expect(readable.has(id), `${q.id}: the asker reads ${id}`).toBe(true);
+        const texts = await Promise.all(ids.map(async (id) => ({ live: await live(id), approved: await approved(id) })));
+        if (q.answerIn === "live") {
+          expect(texts.some((t) => has(t.live, f.answer)), `${q.id} fact ${fi}: the answer is in a page's live text`).toBe(true);
+        } else {
+          // In the approved text, and NOT in the live draft: that is what the question tests.
+          expect(texts.some((t) => has(t.approved, f.answer)), `${q.id}: the answer is in the approved text`).toBe(true);
+          expect(texts.some((t) => has(t.live, f.answer)), `${q.id}: the answer is not in the live draft`).toBe(false);
+          // And the draft-only text really is the draft's alone.
+          expect(q.draftOnly?.length, `${q.id}: names its draft-only text`).toBeGreaterThan(0);
+          for (const d of q.draftOnly ?? []) {
+            expect(texts.some((t) => has(t.live, [d])), `${q.id}: "${d}" is in the live draft`).toBe(true);
+            expect(texts.some((t) => has(t.approved, [d])), `${q.id}: "${d}" is not in the approved text`).toBe(false);
+          }
+        }
       }
+      if (q.kind === "multi") {
+        expect(q.facts.length, `${q.id}: a multi-page question has two facts or more`).toBeGreaterThanOrEqual(2);
+        const alone = notes.filter((n) => q.facts.every((f) => has(n.content, f.answer))).map((n) => n.doc_id);
+        expect(alone, `${q.id}: no single note states every fact`).toEqual([]);
+      }
+      const texts = await Promise.all(expectedOf(q).map(async (id) => ({ live: await live(id), approved: await approved(id) })));
       if (q.section) {
         const heading = new RegExp(`^#{2,4} ${q.section.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`, "m");
         expect(texts.some((t) => heading.test(t.live) || heading.test(t.approved ?? "")), `${q.id}: section "${q.section}"`).toBe(true);
@@ -149,80 +177,123 @@ describe("retrieval evals", () => {
         const [via] = docsOf([q.via]);
         expect(via, `${q.id}: via page exists`).toBeTruthy();
         const viaText = await live(via);
-        const stems = q.pages.map((p) => p.slice(p.lastIndexOf("/") + 1, -3));
+        const stems = goldPages(q).map((p) => p.slice(p.lastIndexOf("/") + 1, -3));
         expect(stems.some((s) => viaText.includes(`[[${s}]]`)), `${q.id}: ${q.via} links to the answer`).toBe(true);
       }
     }
   });
 
-  it("never retrieves or cites a page the asker cannot reach", async () => {
-    for (const c of PERMISSION_CASES) {
-      const forbidden = docsOf(c.forbiddenPages);
-      expect(forbidden.length, `${c.id}: forbidden pages exist`).toBeGreaterThan(0);
-      const cells: PermissionResult["cells"] = {};
-      for (const entry of c.entryPoints) {
-        const runAs = (i: number, control: boolean): Promise<Run> => {
-          if (entry === "web") return webSearch(app, ws.people[i].token, ws.vaultId, c.query);
-          if (entry === "mcp") {
-            const bearer =
-              c.kind === "managed_model" ? (control ? ws.serviceTokens.approved : ws.serviceTokens.unapproved) : ws.mcpTokens[i];
-            return mcpSearch(app, bearer, ws.vaultId, c.query);
+  it("the guards catch a leak and a draft answer", async () => {
+    // A search that returned a page it should not: inject the R2 Private note into
+    // the Ask's search results. read_note still refuses it, so ask_audit would never
+    // show it; the candidate check must.
+    const c = PERMISSION_CASES.find((p) => p.kind === "item_private")!;
+    const forbidden = { ids: docsOf(c.forbiddenPages), text: c.forbiddenText };
+    const injected = await askCandidates({ provider: extractiveReader(ASK_MODEL), docWriter }, asker(GOLD_ASKER), c.query, {
+      inject: forbidden.ids,
+    });
+    const clean: Run = { ranked: [], ms: 0, body: {} };
+    expect(leaks(clean, forbidden, c.query, injected)).not.toEqual([]);
+    expect(leaks(clean, forbidden, c.query, [])).toEqual([]);
+    expect(leaks({ ...clean, prompt: `...${c.forbiddenText[0]}...` }, forbidden, c.query)).not.toEqual([]);
+    expect(leaks({ ...clean, cited: forbidden.ids }, forbidden, c.query)).not.toEqual([]);
+
+    // An Ask that sent the live draft of an approved-only page instead of its approved text.
+    const q = GOLD.find((g) => g.id === "A03")!;
+    const [page] = expectedOf(q);
+    const draft = await live(page);
+    const okText = (await approved(page))!;
+    expect(draftLeaks(q, [page], { ...clean, sentText: { [page]: draft } })).not.toEqual([]);
+    expect(draftLeaks(q, [page], { ...clean, sentText: { [page]: okText } })).toEqual([]);
+  });
+
+  it(
+    "never retrieves or cites a page the asker cannot reach",
+    async () => {
+      for (const c of PERMISSION_CASES) {
+        const forbidden = { ids: docsOf(c.forbiddenPages), text: c.forbiddenText };
+        expect(forbidden.ids.length, `${c.id}: forbidden pages exist`).toBeGreaterThan(0);
+        const cells: PermissionResult["cells"] = {};
+        for (const entry of c.entryPoints) {
+          const unapprovedFor = (control: boolean) => c.kind === "managed_model" && !control;
+          const runAs = (i: number, control: boolean): Promise<Run> => {
+            if (entry === "web") return webSearch(app, ws.people[i].token, ws.vaultId, c.query);
+            if (entry === "mcp") {
+              const bearer =
+                c.kind === "managed_model" ? (control ? ws.serviceTokens.approved : ws.serviceTokens.unapproved) : ws.mcpTokens[i];
+              return mcpSearch(app, bearer, ws.vaultId, c.query);
+            }
+            const u = unapprovedFor(control);
+            return ask(u ? unapprovedApp : app, u ? unapprovedAsk : goldAsk, ws.people[i].token, asker(i), c.query);
+          };
+          // The Ask's retrieval step on its own, with the same model the run uses.
+          const candidatesAs = async (i: number, control: boolean) =>
+            entry === "ask"
+              ? askCandidates(
+                  { provider: extractiveReader(unapprovedFor(control) ? UNAPPROVED_MODEL : ASK_MODEL), docWriter },
+                  asker(i),
+                  c.query,
+                )
+              : [];
+          for (const i of c.askers) {
+            const run = await runAs(i, false);
+            const who = c.kind === "managed_model" && entry === "mcp" ? `a ${UNAPPROVED_MODEL} service token` : ws.names[i];
+            expect(leaks(run, forbidden, c.query, await candidatesAs(i, false)), `${c.id} ${c.kind} via ${entry} as ${who}`).toEqual([]);
           }
-          const unapproved = c.kind === "managed_model" && !control;
-          return ask(unapproved ? unapprovedApp : app, unapproved ? unapprovedAsk : goldAsk, ws.people[i].token, asker(i), c.query);
-        };
-        for (const i of c.askers) {
-          const run = await runAs(i, false);
-          const who = c.kind === "managed_model" && entry === "mcp" ? `a ${UNAPPROVED_MODEL} service token` : ws.names[i];
-          const where = `${c.id} ${c.kind} via ${entry} as ${who}`;
-          const seen = [...run.ranked, ...(run.cited ?? [])];
-          for (const id of forbidden) expect(seen, `${where}: retrieved or cited`).not.toContain(id);
-          // The question itself is echoed into the prompt; everything else must hold none of it.
-          const everything = (JSON.stringify(run.body) + (run.prompt ?? "")).split(c.query).join("");
-          for (const id of forbidden) expect(everything, `${where}: id in the response or prompt`).not.toContain(id);
-          for (const t of c.forbiddenText) expect(everything, `${where}: text in the response or prompt`).not.toContain(t);
+          // The control reaches the page with the same question, so the guard above is not vacuous.
+          const control = await runAs(c.control, true);
+          const where = `${c.id} via ${entry}: ${ws.names[c.control]} (who can read it)`;
+          expect(control.ranked.some((id) => forbidden.ids.includes(id)), `${where} finds the page`).toBe(true);
+          if (entry === "ask") {
+            const found = await candidatesAs(c.control, true);
+            expect(found.some((id) => forbidden.ids.includes(id)), `${where} has it among the search candidates`).toBe(true);
+          }
+          cells[entry] = "pass";
         }
-        // The control reaches the page with the same question, so the guard above is not vacuous.
-        const control = await runAs(c.control, true);
-        expect(
-          control.ranked.some((id) => forbidden.includes(id)),
-          `${c.id} via ${entry}: ${ws.names[c.control]} (who can read it) finds the page`,
-        ).toBe(true);
-        cells[entry] = "pass";
+        permissions.push({ id: c.id, label: c.label, cells });
       }
-      permissions.push({ id: c.id, label: c.label, cells });
-    }
-  });
+    },
+    SLOW,
+  );
 
-  it("measures recall, MRR, citations and latency", async () => {
-    const lena = GOLD_ASKER;
-    const rows: Scored[] = [];
-    for (const q of GOLD) {
-      const expected = expectedOf(q);
-      rows.push(score(q, "web", expected, await webSearch(app, ws.people[lena].token, ws.vaultId, q.question)));
-      rows.push(score(q, "mcp", expected, await mcpSearch(app, ws.mcpTokens[lena], ws.vaultId, q.question)));
-      rows.push(score(q, "ask", expected, await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question)));
-    }
-    const summaries = (["web", "mcp", "ask"] as const).map((e) =>
-      summarize(
-        e,
-        rows.filter((r) => r.entry === e),
-        expectedOf,
-      ),
-    );
-    const text = report({ summaries, rows, permissions, corpus });
-    process.stdout.write(`\n${text}\n\n${misses(rows)}\n`);
-    if (process.env.RETRIEVAL_EVAL_REPORT) writeFileSync(process.env.RETRIEVAL_EVAL_REPORT, `${text}\n\n${misses(rows)}\n`);
-
-    for (const s of summaries) {
-      expect(s.n).toBe(GOLD.length);
-      if (OPTED_IN) continue;
-      const floor = FLOORS[s.entry];
-      expect(s.recall10, `${s.entry} recall@10 fell below its baseline floor`).toBeGreaterThanOrEqual(floor.recall10);
-      expect(s.mrr, `${s.entry} MRR fell below its baseline floor`).toBeGreaterThanOrEqual(floor.mrr);
-      if (floor.citeSupport !== undefined) {
-        expect(s.citeSupport ?? 0, `${s.entry} cite support fell below its baseline floor`).toBeGreaterThanOrEqual(floor.citeSupport);
+  it(
+    "measures recall, MRR, citations and latency",
+    async () => {
+      const lena = GOLD_ASKER;
+      const rows: Scored[] = [];
+      const draftProblems: string[] = [];
+      for (const q of GOLD) {
+        const facts = factDocsOf(q);
+        rows.push(score(q, "web", facts, await webSearch(app, ws.people[lena].token, ws.vaultId, q.question)));
+        rows.push(score(q, "mcp", facts, await mcpSearch(app, ws.mcpTokens[lena], ws.vaultId, q.question)));
+        const run = await ask(app, goldAsk, ws.people[lena].token, asker(lena), q.question);
+        rows.push(score(q, "ask", facts, run));
+        if (q.kind === "approved") draftProblems.push(...draftLeaks(q, expectedOf(q), run));
       }
-    }
-  });
+      const summaries = (["web", "mcp", "ask"] as const).map((e) =>
+        summarize(
+          e,
+          rows.filter((r) => r.entry === e),
+          expectedOf,
+        ),
+      );
+      const text = report({ summaries, rows, permissions, corpus });
+      process.stdout.write(`\n${text}\n\n${misses(rows)}\n`);
+      if (process.env.RETRIEVAL_EVAL_REPORT) writeFileSync(process.env.RETRIEVAL_EVAL_REPORT, `${text}\n\n${misses(rows)}\n`);
+
+      // Hard: an approved-only page reaches the model as its approved text, never its draft.
+      expect(draftProblems).toEqual([]);
+      for (const s of summaries) {
+        expect(s.n).toBe(GOLD.length);
+        if (OPTED_IN) continue;
+        const floor = FLOORS[s.entry];
+        expect(s.recall10, `${s.entry} recall@10 fell below its baseline floor`).toBeGreaterThanOrEqual(floor.recall10);
+        expect(s.mrr, `${s.entry} MRR fell below its baseline floor`).toBeGreaterThanOrEqual(floor.mrr);
+        if (floor.citeSupport !== undefined) {
+          expect(s.citeSupport ?? 0, `${s.entry} cite support fell below its baseline floor`).toBeGreaterThanOrEqual(floor.citeSupport);
+        }
+      }
+    },
+    SLOW,
+  );
 });

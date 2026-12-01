@@ -1,5 +1,8 @@
 import { pool } from "../../../src/db/pool.js";
 import type { AskModelRequest, AskProvider } from "../../../src/ask/provider.js";
+import { defaultAskLimits, runAsk } from "../../../src/ask/service.js";
+import type { DocWriter } from "../../../src/mcp/doc-writer.js";
+import { searchNotes } from "../../../src/mcp/service.js";
 import type { EntryPoint, GoldKind, GoldQuestion } from "./gold.js";
 
 /**
@@ -27,6 +30,8 @@ export interface Run {
   /** Ask only: cited doc ids, and the text each cited source carried. */
   cited?: string[];
   citedText?: string[];
+  /** Ask only: the text the model was given for each source sent, by doc id. */
+  sentText?: Record<string, string>;
   /** Ask only: everything the model was sent. */
   prompt?: string;
 }
@@ -177,7 +182,96 @@ export async function ask(
     }
   }
   const cited = ((value.body.citations ?? []) as Array<{ docId: string }>).map((c) => c.docId);
-  return { ranked: sent, ms, body: value.body, cited, citedText: cited.map((d) => textByDoc.get(d) ?? ""), prompt };
+  return {
+    ranked: sent,
+    ms,
+    body: value.body,
+    cited,
+    citedText: cited.map((d) => textByDoc.get(d) ?? ""),
+    sentText: Object.fromEntries(textByDoc),
+    prompt,
+  };
+}
+
+/**
+ * What the Ask's own retrieval step returned, before any note is read: the
+ * real `runAsk` with the real `searchNotes`, observed (never changed) through
+ * the `reads` seam. `ask_audit` only lists what survived `read_note`, so a hit
+ * the search should never have returned would not show there; this does.
+ */
+export async function askCandidates(
+  deps: { provider: AskProvider; docWriter: DocWriter },
+  caller: { userId: string; orgId: string; vaultId: string },
+  question: string,
+  /** Test the guard only: add these ids to what the search returned, as a broken filter would. */
+  opts: { inject?: string[] } = {},
+): Promise<string[]> {
+  const seen: string[] = [];
+  await runAsk(
+    {
+      provider: deps.provider,
+      docWriter: deps.docWriter,
+      limits: { ...defaultAskLimits(), perMinute: 100_000 },
+      reads: {
+        searchNotes: async (...args: Parameters<typeof searchNotes>) => {
+          const hits = await searchNotes(...args);
+          const leaked = (opts.inject ?? []).map((docId) => ({ docId, title: "injected", relPath: "injected.md", score: 1 }));
+          for (const h of [...hits, ...leaked]) seen.push(h.docId);
+          return [...hits, ...leaked];
+        },
+      },
+    },
+    { userId: caller.userId, orgId: caller.orgId },
+    { question, vaultId: caller.vaultId },
+  );
+  return seen;
+}
+
+// ── guards ───────────────────────────────────────────────────────────────────
+
+/**
+ * Every way a forbidden page could have got out of one run: as a ranked hit,
+ * an Ask search candidate, a citation, its id anywhere in the response or the
+ * prompt, or its text there. The question is echoed into the prompt, so it is
+ * removed before the text checks. Empty = no leak.
+ */
+export function leaks(
+  run: Run,
+  forbidden: { ids: string[]; text: string[] },
+  query: string,
+  candidates: string[] = [],
+): string[] {
+  const out: string[] = [];
+  for (const id of forbidden.ids) {
+    if (run.ranked.includes(id)) out.push(`retrieved ${id}`);
+    if (candidates.includes(id)) out.push(`search candidate ${id}`);
+    if ((run.cited ?? []).includes(id)) out.push(`cited ${id}`);
+  }
+  const everything = (JSON.stringify(run.body) + (run.prompt ?? "")).split(query).join("");
+  for (const id of forbidden.ids) if (everything.includes(id)) out.push(`id ${id} in the response or prompt`);
+  for (const t of forbidden.text) if (everything.includes(t)) out.push(`text "${t}" in the response or prompt`);
+  return out;
+}
+
+/**
+ * For an approved-only question: every source the Ask sent for one of its
+ * pages must carry the approved answer and none of the draft's own text.
+ * Empty = it answered from the approved version (or did not retrieve the page,
+ * which recall already counts).
+ */
+export function draftLeaks(question: GoldQuestion, pageIds: string[], run: Run): string[] {
+  const out: string[] = [];
+  const lower = (t: string) => t.toLowerCase();
+  for (const id of pageIds) {
+    const text = run.sentText?.[id];
+    if (text === undefined) continue;
+    const answers = question.facts.flatMap((f) => f.answer);
+    if (!answers.some((a) => lower(text).includes(lower(a)))) out.push(`${question.id}: sent ${id} without the approved answer`);
+    for (const d of question.draftOnly ?? []) {
+      if (lower(text).includes(lower(d))) out.push(`${question.id}: sent ${id} with draft-only text "${d}"`);
+    }
+  }
+  return out;
 }
 
 // ── metrics ──────────────────────────────────────────────────────────────────
@@ -191,23 +285,34 @@ export interface Scored {
   rr: number;
 }
 
-function recallAt(expected: string[], ranked: string[], k: number, match: "any" | "all"): number {
+/** Share of the question's facts with at least one of their pages in the top `k`. */
+function recallAt(factDocs: string[][], ranked: string[], k: number): number {
   const top = new Set(ranked.slice(0, k));
-  const found = expected.filter((d) => top.has(d)).length;
-  if (match === "any") return found > 0 ? 1 : 0;
-  return found / expected.length;
+  return factDocs.filter((docs) => docs.some((d) => top.has(d))).length / factDocs.length;
 }
 
-export function score(question: GoldQuestion, entry: EntryPoint, expected: string[], run: Run): Scored {
-  const first = run.ranked.slice(0, DEPTH).findIndex((d) => expected.includes(d));
+/** `factDocs[i]` = the doc ids that hold `question.facts[i]`. */
+export function score(question: GoldQuestion, entry: EntryPoint, factDocs: string[][], run: Run): Scored {
+  const all = factDocs.flat();
+  const first = run.ranked.slice(0, DEPTH).findIndex((d) => all.includes(d));
   return {
     question,
     entry,
     run,
-    r5: recallAt(expected, run.ranked, 5, question.match),
-    r10: recallAt(expected, run.ranked, DEPTH, question.match),
+    r5: recallAt(factDocs, run.ranked, 5),
+    r10: recallAt(factDocs, run.ranked, DEPTH),
     rr: first === -1 ? 0 : 1 / (first + 1),
   };
+}
+
+/**
+ * Share of a question's facts that some cited source states: citing one page
+ * of a two-page answer scores 0.5, not 1.
+ */
+export function citeSupport(question: GoldQuestion, citedText: string[]): number {
+  const texts = citedText.map((t) => t.toLowerCase());
+  const stated = question.facts.filter((f) => f.answer.some((a) => texts.some((t) => t.includes(a.toLowerCase()))));
+  return stated.length / question.facts.length;
 }
 
 const mean = (xs: number[]) => (xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : 0);
@@ -246,16 +351,13 @@ export function summarize(entry: EntryPoint, rows: Scored[], expectedOf: (q: Gol
   if (entry === "ask") {
     let cited = 0;
     let good = 0;
-    let supported = 0;
     for (const r of rows) {
       const expected = expectedOf(r.question);
       cited += r.run.cited?.length ?? 0;
       good += (r.run.cited ?? []).filter((d) => expected.includes(d)).length;
-      const answers = r.question.answer.map((a) => a.toLowerCase());
-      if ((r.run.citedText ?? []).some((t) => answers.some((a) => t.toLowerCase().includes(a)))) supported++;
     }
     s.citePrecision = cited ? good / cited : 0;
-    s.citeSupport = rows.length ? supported / rows.length : 0;
+    s.citeSupport = mean(rows.map((r) => citeSupport(r.question, r.run.citedText ?? [])));
   }
   return s;
 }
@@ -314,7 +416,8 @@ export function report(input: {
   out.push("");
   out.push(
     "Ask retrieval sends at most 6 sources, so its recall@10 is recall over every source sent. " +
-      "Cite precision = cited pages that are gold pages / all cited pages; cite support = asks where a cited source's text holds the answer. " +
+      "Recall counts facts: a two-page answer with one page found scores 0.5. " +
+      "Cite precision = cited pages that are gold pages / all cited pages; cite support = share of each answer's facts that a cited source's text states. " +
       "Latency is in-process (no network), per request.",
   );
   return out.join("\n");

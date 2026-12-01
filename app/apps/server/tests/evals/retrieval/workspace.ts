@@ -25,7 +25,7 @@ import { FIXTURES } from "./gold.js";
  * showcase (`seedShowcase`: the handbook, teams, the Sales and company
  * knowledge bases, approvals, managed HR and Legal spaces, the owner's My
  * notes), the search index and a governance sweep. It leaves out what
- * retrieval never reads: the Home page and the factory runs. The bulk import
+ * retrieval never reads: the Home page, the factory runs and the System showcase. The bulk import
  * from `DEMO_SOURCE_VAULT` is left out because it lives outside this repo.
  *
  * On top it adds the fixtures the permission cases need and the demo has no
@@ -143,6 +143,7 @@ export async function seedEvalWorkspace(opts: { distractors: number; extraModels
     ownerId,
     userIds: people.map((p) => p.userId),
     names: team.map((m) => m.name),
+    system: false,
   });
   const docIdByPath = new Map(showcase.docIdByPath);
 
