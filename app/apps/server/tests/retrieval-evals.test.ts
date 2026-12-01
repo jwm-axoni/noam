@@ -61,12 +61,12 @@ const SLOW = OPTED_IN ? 1_800_000 : 120_000;
 /**
  * Baseline floors: the numbers this suite recorded (local embedder,
  * deterministic reader, 400 distractors), less 0.05, about two questions.
- * Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.78 / 0.57; Ask 0.73 / 0.56,
+ * Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.79 / 0.57; Ask 0.73 / 0.56,
  * cite support 0.59.
  */
 const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: number }> = {
   web: { recall10: 0.2, mrr: 0.2 },
-  mcp: { recall10: 0.73, mrr: 0.52 },
+  mcp: { recall10: 0.74, mrr: 0.52 },
   ask: { recall10: 0.68, mrr: 0.51, citeSupport: 0.54 },
 };
 
@@ -141,6 +141,18 @@ describe("retrieval evals", () => {
       [ws.vaultId],
     );
     expect(notes.length).toBe(ws.noteCount);
+    // The corpus is synthetic whatever the environment holds: a developer's own
+    // DEMO_OWNER_* must reach no note, user or workspace row.
+    for (const v of [process.env.DEMO_OWNER_NAME, process.env.DEMO_OWNER_EMAIL, process.env.DEMO_ORG_NAME]) {
+      if (!v) continue;
+      expect(notes.filter((n) => n.content.includes(v)).map((n) => n.doc_id), `"${v}" in a note`).toEqual([]);
+      const { rowCount } = await pool.query(
+        `SELECT 1 FROM "user" WHERE name = $1 OR email = $1 UNION ALL SELECT 1 FROM organization WHERE name = $1
+         UNION ALL SELECT 1 FROM notes WHERE rel_path LIKE '%' || $1 || '%'`,
+        [v],
+      );
+      expect(rowCount, `"${v}" in a user, workspace or path`).toBe(0);
+    }
 
     for (const q of GOLD) {
       expect(q.facts.length, `${q.id}: has facts`).toBeGreaterThan(0);
@@ -203,8 +215,14 @@ describe("retrieval evals", () => {
     const [page] = expectedOf(q);
     const draft = await live(page);
     const okText = (await approved(page))!;
-    expect(draftLeaks(q, [page], { ...clean, sentText: { [page]: draft } })).not.toEqual([]);
-    expect(draftLeaks(q, [page], { ...clean, sentText: { [page]: okText } })).toEqual([]);
+    const sent = { ...clean, ranked: [page] };
+    expect(draftLeaks(q, [page], { ...sent, sentText: { [page]: draft } })).not.toEqual([]);
+    expect(draftLeaks(q, [page], { ...sent, sentText: { [page]: okText } })).toEqual([]);
+    // Sent (ask_audit lists it) but its block could not be read from the prompt: caught, not skipped.
+    expect(draftLeaks(q, [page], { ...sent, sentText: {} })).not.toEqual([]);
+    expect(draftLeaks(q, [page], { ...sent, sentText: undefined })).not.toEqual([]);
+    // Not sent at all is a recall miss, not a draft leak.
+    expect(draftLeaks(q, [page], { ...clean, sentText: {} })).toEqual([]);
   });
 
   it(

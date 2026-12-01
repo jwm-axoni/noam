@@ -255,16 +255,22 @@ export function leaks(
 
 /**
  * For an approved-only question: every source the Ask sent for one of its
- * pages must carry the approved answer and none of the draft's own text.
- * Empty = it answered from the approved version (or did not retrieve the page,
- * which recall already counts).
+ * pages (as `ask_audit` records it, `run.ranked`) must carry the approved
+ * answer and none of the draft's own text, and must be found in the prompt: a
+ * sent page whose block could not be read fails, never skips. Empty = it
+ * answered from the approved version (or did not retrieve the page, which
+ * recall already counts).
  */
 export function draftLeaks(question: GoldQuestion, pageIds: string[], run: Run): string[] {
   const out: string[] = [];
   const lower = (t: string) => t.toLowerCase();
   for (const id of pageIds) {
+    if (!run.ranked.includes(id)) continue;
     const text = run.sentText?.[id];
-    if (text === undefined) continue;
+    if (text === undefined) {
+      out.push(`${question.id}: sent ${id} but its source block is not in the prompt`);
+      continue;
+    }
     const answers = question.facts.flatMap((f) => f.answer);
     if (!answers.some((a) => lower(text).includes(lower(a)))) out.push(`${question.id}: sent ${id} without the approved answer`);
     for (const d of question.draftOnly ?? []) {

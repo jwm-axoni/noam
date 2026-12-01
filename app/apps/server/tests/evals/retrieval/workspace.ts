@@ -6,7 +6,7 @@ import { backfillIndex } from "../../../src/index/indexer.js";
 import { setVaultBinding } from "../../../src/mcp/oauth.js";
 import { createServiceIdentity, mintServiceToken } from "../../../src/mcp/service-tokens.js";
 import { appendUpdate } from "../../../src/yjs/persistence.js";
-import { buildTeam, demoConfig } from "../../../scripts/demo/config.js";
+import { buildTeam } from "../../../scripts/demo/config.js";
 import { buildIndexNotes, folderPathsFor, synthesizeNotes } from "../../../scripts/demo/content.js";
 import { seedShowcase } from "../../../scripts/demo/showcase.js";
 import { signUp, type TestUser } from "../../helpers/auth.js";
@@ -33,6 +33,10 @@ import { FIXTURES } from "./gold.js";
  * two people by name, and a service identity scoped to HR whose model the
  * managed spaces do not allow.
  */
+
+/** The eval's own owner and workspace name, fixed whatever the environment says. */
+const EVAL_OWNER = { name: "Demo Owner", email: "owner@retrieval-eval.test" };
+const EVAL_WORKSPACE_NAME = "Demo Workspace";
 
 /** The Ask model the managed HR and Legal spaces allow (the showcase's allowlist). */
 export const APPROVED_MODEL = "assistant-large";
@@ -120,13 +124,18 @@ async function seedOAuthSignIn(userId: string, orgId: string): Promise<string> {
 }
 
 export async function seedEvalWorkspace(opts: { distractors: number; extraModels?: string[] }): Promise<EvalWorkspace> {
-  const team = buildTeam("retrieval-eval.test");
+  // Always synthetic: the owner's name and email (and the workspace names) are
+  // pinned here, never read from DEMO_OWNER_* / DEMO_ORG_NAME / DEMO_VAULT_NAME,
+  // so a developer's own details never land in a note an opt-in provider is sent.
+  const team = buildTeam("retrieval-eval.test").map((m) =>
+    m.role === "owner" ? { ...m, name: EVAL_OWNER.name, email: EVAL_OWNER.email } : m,
+  );
   const people: TestUser[] = [];
   for (const m of team) people.push(await signUp(m.email, undefined, m.name));
   const ownerId = people[0].userId;
-  const orgId = await seedOrg(demoConfig.orgName, `retrieval-eval-${randomUUID()}`);
+  const orgId = await seedOrg(EVAL_WORKSPACE_NAME, `retrieval-eval-${randomUUID()}`);
   for (const [i, m] of team.entries()) await seedMember(orgId, people[i].userId, m.role);
-  const vaultId = await seedVault(orgId, demoConfig.vaultName);
+  const vaultId = await seedVault(orgId, EVAL_WORKSPACE_NAME);
   await seedVaultGrant(orgId, "edit");
 
   // The bulk part: synthetic activity notes and their index pages, as the seed writes them.
