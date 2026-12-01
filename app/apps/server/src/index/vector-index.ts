@@ -63,36 +63,77 @@ export function vectorExpr(dim: number, alias = "c"): string {
 
 const ensured = new Set<string>();
 
+type Pool = Queryable & Pick<pg.Pool, "connect">;
+
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
+
+async function indexValid(db: Queryable, name: string): Promise<boolean | null> {
+  const { rows } = await db.query<{ valid: boolean }>(
+    `SELECT i.indisvalid AS valid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid WHERE c.relname = $1`,
+    [name],
+  );
+  return rows[0] ? rows[0].valid : null;
+}
+
+/** How long a caller waits for another session's build of the same index. */
+const BUILD_WAIT_MS = 120_000;
+
 /**
  * Make sure the HNSW index for this embedder exists (once per process per
  * fingerprint). Built CONCURRENTLY, so writers are never blocked; a build that
  * failed half-way leaves an invalid index, which is dropped and built again.
+ *
+ * Two builders of one fingerprint (two workspaces on one model, two
+ * instances) are serialized by a session advisory lock keyed by the index
+ * name. It is TAKEN WITHOUT WAITING (`pg_try_advisory_lock`) and the loser
+ * polls for the index: a session blocked inside `pg_advisory_lock` holds a
+ * snapshot, and `CREATE INDEX CONCURRENTLY` waits for every such snapshot, so
+ * a blocking wait would deadlock against the very build it waits for.
  * Never throws: without the index a vector query is a scan, still correct.
  */
-export async function ensureVectorIndex(fingerprint: string, dim: number, db: Queryable = defaultPool): Promise<boolean> {
+export async function ensureVectorIndex(fingerprint: string, dim: number, db: Pool = defaultPool): Promise<boolean> {
   if (ensured.has(fingerprint)) return true;
   if (!Number.isInteger(dim) || dim < 1 || dim > MAX_INDEXED_DIM) return false;
   if (!(await pgvectorAvailable(db))) return false;
   const name = vectorIndexName(fingerprint);
+  const deadline = Date.now() + BUILD_WAIT_MS;
+  let client: pg.PoolClient | null = null;
   try {
-    const { rows } = await db.query<{ valid: boolean }>(
-      `SELECT i.indisvalid AS valid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid WHERE c.relname = $1`,
-      [name],
-    );
-    if (rows[0] && !rows[0].valid) await db.query(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
-    if (!rows[0]?.valid) {
-      // The table alias is not allowed in an index expression: same cast, bare column.
-      await db.query(
-        `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON note_chunks
-           USING hnsw (((embedding::text)::halfvec(${dim})) halfvec_cosine_ops)
-           WHERE embedder_id = ${literal(fingerprint)}`,
+    client = await db.connect();
+    for (;;) {
+      if ((await indexValid(client, name)) === true) break;
+      const { rows } = await client.query<{ ok: boolean }>(
+        "SELECT pg_try_advisory_lock(hashtextextended($1, 0)) AS ok",
+        [`vector_index:${name}`],
       );
+      if (rows[0]?.ok) {
+        try {
+          const valid = await indexValid(client, name);
+          if (valid === false) await client.query(`DROP INDEX CONCURRENTLY IF EXISTS ${name}`);
+          if (valid !== true) {
+            // The table alias is not allowed in an index expression: same cast, bare column.
+            await client.query(
+              `CREATE INDEX CONCURRENTLY IF NOT EXISTS ${name} ON note_chunks
+                 USING hnsw (((embedding::text)::halfvec(${dim})) halfvec_cosine_ops)
+                 WHERE embedder_id = ${literal(fingerprint)}`,
+            );
+          }
+        } finally {
+          await client.query("SELECT pg_advisory_unlock(hashtextextended($1, 0))", [`vector_index:${name}`]);
+        }
+        break;
+      }
+      // Another session is building it: wait for it, never on the lock itself.
+      if (Date.now() > deadline) return false;
+      await sleep(200);
     }
     ensured.add(fingerprint);
     return true;
   } catch (err) {
     console.error(`[embeddings] could not build the vector index for ${fingerprint}:`, (err as Error)?.message ?? err);
     return false;
+  } finally {
+    client?.release();
   }
 }
 

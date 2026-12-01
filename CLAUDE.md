@@ -2537,25 +2537,36 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   **Meaning search** (migration 064, #201; server only, the admin setup screen waits on picked mockups).
   `index/embedders/` is the async, batched contract (`AsyncEmbedder`: `id` = fingerprint
   `<adapter>:<model>:<dim>`, `dim`, `isExternal`, `embed(texts[])` → unit vectors, errors an
-  `EmbedderError` with a fixed code, never upstream text; one shared suite, `tests/embedder-contract.test.ts`)
+  `EmbedderError` with a fixed code, never upstream text; every element a finite JS number, the norm taken with
+  max-abs scaling, a zero vector refused; one shared suite, `tests/embedder-contract.test.ts`)
   with three: `hashed.ts` (the bag-of-words as the offline test double, any size), `local.ts` (the built-in
   model, `@huggingface/transformers` on CPU inside the process, `Xenova/all-MiniLM-L6-v2` or
   `Xenova/bge-small-en-v1.5`, 384 dims, weights in `NOAM_EMBED_CACHE_DIR`, `NOAM_EMBED_OFFLINE=on` never
-  downloads and reports `model_not_cached`; on-server, so no egress; refused with `local_model_unsupported`
+  downloads and reports `model_not_cached` (it sets transformers' global `env.allowRemoteModels = false` and uses
+  the cache as `env.localModelPath`, since `local_files_only` alone still asks the hub); on-server, so no egress; refused with `local_model_unsupported`
   where the ONNX runtime has no build, i.e. musl/Alpine) and `openai.ts` (any OpenAI-compatible
-  `/embeddings`: https in production unless loopback or `ALLOW_INSECURE_HTTP`, no URL credentials, no
-  link-local address, no redirect followed, count/size/index checked; 429/5xx retryable, 401/403/4xx not).
+  `/embeddings`: https in production unless `ALLOW_INSECURE_HTTP`, no URL credentials, no redirect followed,
+  count/size/index checked; 429/5xx retryable, 401/403/4xx not; WHERE it connects is decided per request from
+  every address the host resolves to (c-ares), and the socket is pinned to the checked address, so DNS
+  rebinding cannot move it: link-local/metadata, unspecified and multicast in any spelling (IPv4-mapped too)
+  always refused, loopback allowed outside production, private networks and production loopback only with
+  `EMBEDDINGS_ALLOW_PRIVATE_NETWORKS=on`, a company's own inference server).
   `index/embedding-settings.ts` is `embedding_settings` (per org: `enabled`, `adapter` none | local | openai,
   model, base URL, the key AES-256-GCM with the org id as AAD and never returned (`hasApiKey`), `dim`,
-  `fingerprint`, `generation`, `reembed_required`, `vectors_purge_after`, `last_error` as a code): nothing
-  embeds until an admin turns it on AND picks an adapter; a fingerprint change or a switch-on clears every
-  vector of another embedder and queues its chunk; switching off keeps the vectors
-  `EMBEDDINGS_PURGE_GRACE_HOURS` (168) and on again before then keeps them. `index/embedding-worker.ts` is
+  `fingerprint` (an endpoint's carries `@<hash of its normalized URL>`, since two endpoints can serve other
+  weights under one name), `generation`, `reembed_required`, `vectors_purge_after`, `last_error` as a code):
+  nothing embeds until an admin turns it on AND picks an adapter; a fingerprint change or a switch-on clears
+  every vector of another embedder and queues its chunk; a stored key never follows a change of the base
+  URL's origin or adapter (it is removed unless a new one is given); switching off keeps the vectors
+  `EMBEDDINGS_PURGE_GRACE_HOURS` (168), on again before then keeps them, and on again after the deadline
+  passed with no worker to purge deletes them and re-embeds. `index/embedding-worker.ts` is
   the worker (`EMBEDDINGS_WORKER`): a per-workspace lease in `embedding_jobs` (`FOR UPDATE SKIP LOCKED`,
   heartbeat, takeover after expiry), batches of `EMBEDDINGS_BATCH_SIZE` with a pause between, chunk state
   in `note_chunks.embedding_state` (pending | embedded | egress_blocked | failed, attempts, next retry,
-  error code); each vector write is fenced on the lease, the settings' generation and fingerprint, and the
-  chunk's `content_hash`. A rate limit or outage backs the workspace off and the chunks retry with backoff up
+  error code); each vector write AND each failure or egress mark is fenced, in the same statement, on an
+  UNEXPIRED lease, the settings' generation and fingerprint, and the chunk's `content_hash` (a failure also on
+  its attempt count), and right before every embed call the worker re-reads all of it (`stillCurrent`), so
+  switching off or to another embedder between batches sends no more page text to the old one. A rate limit or outage backs the workspace off and the chunks retry with backoff up
   to `EMBEDDINGS_MAX_ATTEMPTS`; a wrong key, a model not cached or a refused endpoint is recorded once on the
   settings and leaves the chunks pending. An EXTERNAL embedder is a `model:<name>` egress (`egressCheck`
   with the `system` principal, action `embed`, migration 064 widens `egress_audit`'s checks): a managed
@@ -2563,7 +2574,9 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   with one refused audit row per group, and are looked at again only when the egress rules or the model
   change (`embedding_policy_key`) or after 6 h. Vectors live ONCE, as JSONB in `note_chunks.embedding`;
   with pgvector (`index/vector-index.ts`, installed by migration 064 when it can be, else swallowed) each
-  fingerprint gets a partial HNSW index on `(embedding::text)::halfvec(<dim>)` built CONCURRENTLY.
+  fingerprint gets a partial HNSW index on `(embedding::text)::halfvec(<dim>)` built CONCURRENTLY, one builder
+  at a time (`pg_try_advisory_lock` per index, the others poll; a BLOCKING advisory wait would hold a snapshot
+  the concurrent build waits for).
   `index/chunk-vector-search.ts searchChunkVectors` is readable-set-first like `searchChunks`, compares
   only chunks of the active fingerprint, and answers `off: <reason>` until the workspace is ready
   (`embedding-status.ts semanticBlocker`: disabled, no embedder, dimension unknown,
@@ -2574,9 +2587,12 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   gate as `list_admin_audit`). Vectors are deleted with the note (`purgeNoteIndex`) and the vault (FK).
   The retrieval eval's fifth entry point is vectors only over the chunks: the hashed stand-in in CI, and
   `RETRIEVAL_EVAL_CHUNK_EMBEDDER=local|openai` must beat keyword chunks on the paraphrase questions.
-  Known gaps: the default server image is Alpine, where the built-in model cannot run (refused up front);
-  vector search is not wired to web/MCP/Ask (#202) and does not use the HNSW index under a readable-set
-  filter yet (an exact scan of the candidates); an old fingerprint's index is not dropped. Proofs:
+  Vector search is EXACT over the readable candidates (a MATERIALIZED CTE keeps the planner from an HNSW
+  scan, which takes its `ef_search` nearest chunks of the whole fingerprint first and filters after, so
+  readable chunks went missing at random). Known gaps: the default server image is Alpine, where the built-in
+  model cannot run (refused up front); vector search is not wired to web/MCP/Ask (#202), and the HNSW index is
+  built but not used for search yet; an old fingerprint's index is not dropped; a settings change landing in
+  the milliseconds between `stillCurrent` and the embed call still sends that one batch. Proofs:
   `tests/embeddings.test.ts`, `tests/embedder-contract.test.ts`.
 - `db/migrate.ts` — plain SQL in `migrations/*.sql`, applied in filename order, tracked in `_migrations`.
 
@@ -2623,6 +2639,7 @@ agent presence UI is picked) ·
 `ADMIN_AUDIT_RETENTION_DAYS` (365) · `EMBEDDINGS_WORKER` (on) · `EMBEDDINGS_POLL_MS` (5000) ·
 `EMBEDDINGS_BATCH_SIZE` (32) · `EMBEDDINGS_BATCH_PAUSE_MS` (250) · `EMBEDDINGS_LEASE_SECONDS` (120) ·
 `EMBEDDINGS_MAX_ATTEMPTS` (5) · `EMBEDDINGS_PURGE_GRACE_HOURS` (168) · `EMBEDDINGS_PGVECTOR` (on) ·
+`EMBEDDINGS_ALLOW_PRIVATE_NETWORKS` (off) ·
 `NOAM_EMBED_CACHE_DIR` (optional) · `NOAM_EMBED_OFFLINE` (off).
 
 ## Conventions & gotchas

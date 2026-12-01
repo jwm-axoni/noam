@@ -17,12 +17,16 @@ import { pgvectorAvailable } from "./vector-index.js";
  *   - The API key is encrypted (AES-256-GCM, HKDF of SOURCES_SECRET_KEY else
  *     JWT_SECRET, the workspace id as additional data) and never returned:
  *     only `hasApiKey`.
- *   - `fingerprint` = `<adapter>:<model>:<dim>`. A change of fingerprint (or
+ *   - `fingerprint` = `<adapter>:<model>:<dim>` (`@<endpoint hash>` for an
+ *     endpoint, which can serve other weights under one name). A change of fingerprint (or
  *     turning on) sets `reembed_required`; every vector of another embedder is
  *     cleared and its chunk queued again, so a query never mixes two models.
  *     Semantic search stays off until the worker has embedded everything.
  *   - Turning off keeps the vectors for `EMBEDDINGS_PURGE_GRACE_HOURS`
- *     (`vectors_purge_after`); turning on again before then clears the purge.
+ *     (`vectors_purge_after`); turning on again before then clears the purge,
+ *     and after it (the worker was down) deletes them and embeds again.
+ *   - A stored key belongs to one endpoint: changing the base URL's origin (or
+ *     the adapter) without a new key removes it.
  */
 
 type Queryable = Pick<pg.Pool, "query">;
@@ -256,6 +260,18 @@ export interface UpdateOptions {
   purgeGraceHours?: number;
   /** Why the built-in model cannot run here (tests stand in another platform). */
   localRuntimeProblem?: () => string | null;
+  /** `EMBEDDINGS_ALLOW_PRIVATE_NETWORKS` (tests pass it). */
+  allowPrivateNetworks?: boolean;
+}
+
+/** The scheme, host and port a key is sent to; null for none or an unparseable URL. */
+function originOf(raw: string | null): string | null {
+  if (!raw) return null;
+  try {
+    return new URL(raw).origin.toLowerCase();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -289,6 +305,11 @@ export async function updateEmbeddingSettings(
     if (patch.apiKey !== undefined) {
       keyEnc = patch.apiKey === null ? null : encryptKey(patch.apiKey, orgId);
       key = patch.apiKey === null ? (cur.api_key_enc ? "removed" : null) : "set";
+    } else if (cur.api_key_enc && (adapter !== cur.adapter || originOf(baseUrl) !== originOf(cur.base_url))) {
+      // A key was given to ONE endpoint: it never follows the settings to
+      // another origin (or adapter), where it would be sent as a bearer token.
+      keyEnc = null;
+      key = "removed";
     }
     let dim: number | null;
     if (adapter === "none") {
@@ -310,14 +331,16 @@ export async function updateEmbeddingSettings(
       const problem = endpointProblem(baseUrl, {
         production: opts.production ?? process.env.NODE_ENV === "production",
         allowInsecureHttp: opts.allowInsecureHttp ?? config.allowInsecureHttp,
+        allowPrivateNetworks: opts.allowPrivateNetworks ?? config.embeddingsAllowPrivateNetworks,
       });
       if (problem) throw new EmbeddingSettingsError(problem);
-      // The size is the admin's when given; else kept while the model is, else learned by the worker.
-      dim = patch.dim !== undefined ? patch.dim : model === cur.model && !adapterChanged ? cur.dim : null;
+      // The size is the admin's when given; else kept while the model and endpoint are, else learned by the worker.
+      dim =
+        patch.dim !== undefined ? patch.dim : model === cur.model && baseUrl === cur.base_url && !adapterChanged ? cur.dim : null;
     }
     const enabled = patch.enabled ?? cur.enabled;
     if (enabled && adapter === "none") throw new EmbeddingSettingsError("adapter_required");
-    const fingerprint = adapter !== "none" && model && dim ? fingerprintOf(adapter, model, dim) : null;
+    const fingerprint = adapter !== "none" && model && dim ? fingerprintOf(adapter, model, dim, baseUrl) : null;
     const embedderChanged =
       adapter !== cur.adapter || model !== cur.model || dim !== cur.dim || baseUrl !== cur.base_url;
     const turnedOn = enabled && !cur.enabled;
@@ -333,10 +356,22 @@ export async function updateEmbeddingSettings(
     }
     let cleared = 0;
     let reembed = cur.reembed_required;
+    if (turnedOn && cur.vectors_purge_after) {
+      // The grace period already ran out (the worker that purges was not
+      // running): those vectors were due for deletion, so they go now and
+      // everything is embedded again, rather than coming back to life.
+      const { rows: due } = await client.query<{ expired: boolean }>(`SELECT $1::timestamptz <= now() AS expired`, [
+        cur.vectors_purge_after,
+      ]);
+      if (due[0]?.expired) {
+        cleared += await purgeVectors(orgId, client);
+        reembed = true;
+      }
+    }
     if (enabled && (turnedOn || fingerprint !== cur.fingerprint || embedderChanged)) {
       // A different model (or a size not known yet): nothing stored under another id may stay.
       // With no size known yet, no stored vector can be of the new embedder: "" clears them all.
-      cleared = await clearForeignVectors(orgId, fingerprint ?? "", client);
+      cleared += await clearForeignVectors(orgId, fingerprint ?? "", client);
       reembed = true;
     }
     if (anyChange) await requeueStuck(orgId, client);
@@ -395,6 +430,7 @@ export const defaultEmbedderFactory: EmbedderFactory = (spec) => {
     apiKey: spec.apiKey,
     dim: spec.dim,
     allowInsecureHttp: config.allowInsecureHttp,
+    allowPrivateNetworks: config.embeddingsAllowPrivateNetworks,
   });
 };
 
@@ -402,7 +438,13 @@ export const defaultEmbedderFactory: EmbedderFactory = (spec) => {
 export type DimensionProbe = (spec: EmbedderSpec) => Promise<number>;
 
 export const defaultDimensionProbe: DimensionProbe = (spec) =>
-  probeDimension({ baseUrl: spec.baseUrl ?? "", model: spec.model, apiKey: spec.apiKey, allowInsecureHttp: config.allowInsecureHttp });
+  probeDimension({
+    baseUrl: spec.baseUrl ?? "",
+    model: spec.model,
+    apiKey: spec.apiKey,
+    allowInsecureHttp: config.allowInsecureHttp,
+    allowPrivateNetworks: config.embeddingsAllowPrivateNetworks,
+  });
 
 /** The decrypted spec of a workspace whose meaning search is on, or null. Throws `api_key_unreadable`. */
 export function specOf(row: EmbeddingSettingsRow): EmbedderSpec | null {

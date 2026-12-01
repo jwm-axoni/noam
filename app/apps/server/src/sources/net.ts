@@ -45,7 +45,7 @@ function v4Private(ip: string): boolean {
   );
 }
 
-function expandV6(ip: string): number[] | null {
+export function expandV6(ip: string): number[] | null {
   let s = ip.toLowerCase();
   const zone = s.indexOf("%");
   if (zone >= 0) s = s.slice(0, zone);

@@ -7,11 +7,11 @@ import { createApp } from "../src/http/app.js";
 import { chunkReadingsFor } from "../src/index/chunk-search.js";
 import { searchChunkVectors } from "../src/index/chunk-vector-search.js";
 import { createHashedEmbedder } from "../src/index/embedders/hashed.js";
-import { EmbedderError } from "../src/index/embedders/types.js";
+import { EmbedderError, fingerprintOf } from "../src/index/embedders/types.js";
 import { decryptKey, updateEmbeddingSettings, type EmbedderFactory } from "../src/index/embedding-settings.js";
 import { embeddingStatus } from "../src/index/embedding-status.js";
 import { createEmbeddingWorker, type EmbeddingWorkerOptions } from "../src/index/embedding-worker.js";
-import { pgvectorAvailable, resetPgvectorCache } from "../src/index/vector-index.js";
+import { ensureVectorIndex, pgvectorAvailable, resetPgvectorCache, vectorIndexName } from "../src/index/vector-index.js";
 import { createDocWriter } from "../src/mcp/doc-writer.js";
 import { createServiceIdentity, mintServiceToken } from "../src/mcp/service-tokens.js";
 import { createAgentToken, createMcpToken } from "../src/mcp/tokens.js";
@@ -76,7 +76,13 @@ async function mcp(token: string, name: string, args: Record<string, unknown> = 
 
 /** The worker's stand-in: hashed vectors under the configured embedder's own name and size. */
 const standIn: EmbedderFactory = (spec) =>
-  createHashedEmbedder({ dim: spec.dim, adapter: spec.adapter, model: spec.model, isExternal: spec.adapter === "openai" });
+  createHashedEmbedder({
+    dim: spec.dim,
+    adapter: spec.adapter,
+    model: spec.model,
+    baseUrl: spec.baseUrl,
+    isExternal: spec.adapter === "openai",
+  });
 
 /** A stand-in that records every text it was sent. */
 function recording(): { factory: EmbedderFactory; sent: string[] } {
@@ -249,7 +255,7 @@ describe("meaning search", () => {
       const put = (body: unknown) => http(f.admin, "PUT", `/orgs/${f.org}/embeddings/settings`, body);
       const first = await put({ adapter: "openai", baseUrl: "https://embed.example.test/v1", model: "text-embed-3", apiKey: KEY, dim: 64 });
       expect(first.status).toBe(200);
-      expect(first.body).toMatchObject({ adapter: "openai", hasApiKey: true, isExternal: true, dim: 64, fingerprint: "openai:text-embed-3:64" });
+      expect(first.body).toMatchObject({ adapter: "openai", hasApiKey: true, isExternal: true, dim: 64, fingerprint: fingerprintOf("openai", "text-embed-3", 64, "https://embed.example.test/v1") });
       expect(first.text).not.toContain(KEY);
       const { rows } = await pool.query<{ api_key_enc: string }>("SELECT api_key_enc FROM embedding_settings WHERE org_id = $1", [f.org]);
       expect(rows[0].api_key_enc.startsWith("v1:")).toBe(true);
@@ -337,9 +343,11 @@ describe("meaning search", () => {
       await w.drain();
       expect(probes).toBe(1);
       const s = await embeddingStatus(f.org);
-      expect(s.provider).toMatchObject({ dim: 48, fingerprint: "openai:m-small:48" });
+      const fp = fingerprintOf("openai", "m-small", 48, "https://e.test/v1");
+      expect(fp).toMatch(/^openai:m-small:48@[0-9a-f]{12}$/);
+      expect(s.provider).toMatchObject({ dim: 48, fingerprint: fp });
       const rows = await chunksOf(f.vault);
-      expect(rows.every((r) => r.embedder_id === "openai:m-small:48" && r.embedding!.length === 48)).toBe(true);
+      expect(rows.every((r) => r.embedder_id === fp && r.embedding!.length === 48)).toBe(true);
     });
 
     it("a model change clears every old vector and search stays keyword-only until the re-embed is done", async () => {
@@ -636,6 +644,184 @@ describe("meaning search", () => {
       expect(changed).toHaveLength(1);
       expect(changed[0].embedding).toBeNull();
       expect(rows.filter((r) => r.embedding_state === "embedded").every((r) => r.embedder_id === BGE_FP)).toBe(true);
+    });
+
+    it("an old embedder's last failure never marks the chunks a model switch started over", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      let release!: () => void;
+      let entered!: () => void;
+      const gate = new Promise<void>((r) => (release = r));
+      const inside = new Promise<void>((r) => (entered = r));
+      const failing: EmbedderFactory = (spec) => ({
+        ...standIn(spec),
+        embed: async () => {
+          entered();
+          await gate;
+          throw new EmbedderError("bad_request", 400);
+        },
+      });
+      const a = worker({ factory: failing, maxAttempts: 1 });
+      const running = a.runOnce();
+      await inside;
+      await updateEmbeddingSettings(f.org, { model: "Xenova/bge-small-en-v1.5" }, "t");
+      release();
+      await running;
+      const rows = await chunksOf(f.vault);
+      expect(rows.every((r) => r.embedding_state === "pending" && r.embedding_attempts === 0 && r.embedding_error === null)).toBe(true);
+    });
+
+    it("a worker whose lease expired writes nothing, even before another worker takes over", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      await turnOn(f.org);
+      const g = gated();
+      const a = worker({ factory: g.factory });
+      const running = a.runOnce();
+      await g.inside;
+      // Still this worker's name on the lease, but its time is up.
+      await pool.query("UPDATE embedding_jobs SET lease_expires_at = now() - interval '1 second' WHERE org_id = $1", [f.org]);
+      g.release();
+      expect(await running).toBe("lost_lease");
+      expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending")).toBe(true);
+    });
+
+    it("switching off or to another endpoint between two batches sends nothing more to the old one", async () => {
+      const f = await fixture();
+      await f.note("Leave policy.md", LEAVE);
+      const A = "https://old-embed.example.test/v1";
+      const B = "https://new-embed.example.test/v1";
+      await updateEmbeddingSettings(f.org, { enabled: true, adapter: "openai", baseUrl: A, model: "m", dim: 64 }, "t");
+      const calls: string[] = [];
+      let change: (() => Promise<unknown>) | null = null;
+      let changed: Promise<unknown> = Promise.resolve();
+      const counting: EmbedderFactory = (spec) => {
+        const inner = standIn(spec);
+        return {
+          ...inner,
+          embed: async (texts: string[]) => {
+            calls.push(spec.baseUrl!);
+            const run = change;
+            change = null;
+            // The change lands DURING the pause after this batch is written, not during the call.
+            if (run) changed = new Promise((r) => setTimeout(r, 40)).then(run);
+            return inner.embed(texts);
+          },
+        };
+      };
+      const paced = () => worker({ factory: counting, batchSize: 1, maxBatches: 10, batchPauseMs: 250 });
+      // Off during the pause: the first batch was A's last.
+      change = () => updateEmbeddingSettings(f.org, { enabled: false }, "t");
+      await paced().drain();
+      await changed;
+      expect(calls).toEqual([A]);
+      expect((await chunksOf(f.vault)).filter((c) => c.embedding_state === "embedded")).toHaveLength(1);
+
+      // On again, then switched to B during the next pause: A gets that one batch and no more.
+      await updateEmbeddingSettings(f.org, { enabled: true }, "t");
+      change = () => updateEmbeddingSettings(f.org, { baseUrl: B }, "t");
+      await paced().drain();
+      await changed;
+      expect(calls.filter((u) => u === A)).toHaveLength(2);
+      expect(calls.slice(2).every((u) => u === B)).toBe(true);
+      // B learned its size (the stand-in probe answers 64) and embedded everything.
+      const fpB = fingerprintOf("openai", "m", 64, B);
+      expect((await chunksOf(f.vault)).every((c) => c.embedder_id === fpB && c.embedding_state === "embedded")).toBe(true);
+    });
+  });
+
+  describe("endpoint identity and keys", () => {
+    it("two endpoints serving one model name and size never share vectors: a new endpoint re-embeds everything", async () => {
+      const f = await fixture();
+      await f.note("Leave policy.md", LEAVE);
+      await f.note("Salary bands.md", SALARY);
+      const A = "https://embed-a.example.test/v1";
+      const B = "https://embed-b.example.test/v1";
+      await updateEmbeddingSettings(f.org, { enabled: true, adapter: "openai", baseUrl: A, model: "same-model", dim: 64 }, "t");
+      await worker().drain();
+      const total = (await chunksOf(f.vault)).length;
+      expect(fingerprintOf("openai", "same-model", 64, A)).not.toBe(fingerprintOf("openai", "same-model", 64, B));
+
+      const change = await updateEmbeddingSettings(f.org, { baseUrl: B }, "t");
+      expect(change.cleared).toBe(total);
+      // A new endpoint's size is learned again (it may differ), so no fingerprint until the worker asks.
+      expect(change.view).toMatchObject({ fingerprint: null, reembedRequired: true, dim: null });
+      expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending")).toBe(true);
+      const rec = recording();
+      await worker({ factory: rec.factory }).drain();
+      expect(rec.sent).toHaveLength(total);
+      expect((await chunksOf(f.vault)).every((c) => c.embedder_id === fingerprintOf("openai", "same-model", 64, B))).toBe(true);
+      expect((await embeddingStatus(f.org)).reembedRequired).toBe(false);
+    });
+
+    it("a stored key never follows the settings to another origin", async () => {
+      const f = await fixture();
+      await f.note("Salary bands.md", SALARY);
+      const KEY = "test-embed-key-for-origin-a";
+      const a = await updateEmbeddingSettings(
+        f.org,
+        { enabled: true, adapter: "openai", baseUrl: "https://embed-a.example.test/v1", model: "m", dim: 64, apiKey: KEY },
+        "t",
+      );
+      expect(a.view.hasApiKey).toBe(true);
+      // Same origin, another path: the key stays with its endpoint.
+      const samePlace = await updateEmbeddingSettings(f.org, { baseUrl: "https://embed-a.example.test/v2" }, "t");
+      expect(samePlace.view.hasApiKey).toBe(true);
+      // Another origin and no new key: the old one is removed, never sent there.
+      const moved = await updateEmbeddingSettings(f.org, { baseUrl: "https://embed-b.example.test/v1" }, "t");
+      expect(moved.view.hasApiKey).toBe(false);
+      expect(moved.changed.key).toBe("removed");
+      const seen: Array<{ baseUrl: string | null; apiKey: string | null }> = [];
+      const capturing: EmbedderFactory = (spec) => (seen.push({ baseUrl: spec.baseUrl, apiKey: spec.apiKey }), standIn(spec));
+      await worker({ factory: capturing }).drain();
+      expect(seen.length).toBeGreaterThan(0);
+      expect(seen.every((s) => s.baseUrl === "https://embed-b.example.test/v1" && s.apiKey === null)).toBe(true);
+      // A new key given with the move is the one used.
+      await updateEmbeddingSettings(f.org, { baseUrl: "https://embed-c.example.test/v1", apiKey: "test-embed-key-for-origin-c" }, "t");
+      seen.length = 0;
+      await worker({ factory: capturing }).drain();
+      expect(seen.every((s) => s.apiKey === "test-embed-key-for-origin-c")).toBe(true);
+      // Leaving the endpoint adapter drops the key too.
+      const local = await updateEmbeddingSettings(f.org, { adapter: "local", baseUrl: null, model: null }, "t");
+      expect(local.view.hasApiKey).toBe(false);
+    });
+  });
+
+  describe("purge deadline", () => {
+    it("re-enabling after the grace period ran out (worker down) deletes the expired vectors and embeds again", async () => {
+      const f = await fixture();
+      await f.note("Leave policy.md", LEAVE);
+      await turnOn(f.org);
+      await worker().drain();
+      const total = (await chunksOf(f.vault)).length;
+      await updateEmbeddingSettings(f.org, { enabled: false }, "t");
+      // The deadline passed while no worker ran maintenance.
+      await pool.query("UPDATE embedding_settings SET vectors_purge_after = now() - interval '1 minute' WHERE org_id = $1", [f.org]);
+      const on = await turnOn(f.org);
+      expect(on.cleared).toBe(total);
+      expect(on.view).toMatchObject({ vectorsPurgeAfter: null, reembedRequired: true });
+      expect((await chunksOf(f.vault)).every((c) => c.embedding === null && c.embedding_state === "pending")).toBe(true);
+      const rec = recording();
+      await worker({ factory: rec.factory }).drain();
+      expect(rec.sent).toHaveLength(total);
+    });
+  });
+
+  describe("vector index", () => {
+    it("two simultaneous builds of one fingerprint's index both succeed, with no deadlock", async () => {
+      if (!pgv) return;
+      const fp = `local:concurrency-test-${randomUUID().slice(0, 8)}:8`;
+      resetPgvectorCache();
+      const results = await Promise.all([ensureVectorIndex(fp, 8), ensureVectorIndex(fp, 8), ensureVectorIndex(fp, 8)]);
+      expect(results).toEqual([true, true, true]);
+      const name = vectorIndexName(fp);
+      const { rows } = await pool.query<{ valid: boolean }>(
+        "SELECT i.indisvalid AS valid FROM pg_class c JOIN pg_index i ON i.indexrelid = c.oid WHERE c.relname = $1",
+        [name],
+      );
+      expect(rows).toEqual([{ valid: true }]);
+      await pool.query(`DROP INDEX IF EXISTS ${name}`);
     });
   });
 

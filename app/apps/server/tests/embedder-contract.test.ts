@@ -1,8 +1,17 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createHashedEmbedder, hashedEmbedder } from "../src/index/embedders/hashed.js";
-import { createLocalEmbedder, LOCAL_MODELS, type LocalModelLoader } from "../src/index/embedders/local.js";
-import { createOpenAiEmbedder, endpointProblem, probeDimension } from "../src/index/embedders/openai.js";
-import { EmbedderError, type AsyncEmbedder } from "../src/index/embedders/types.js";
+import { createLocalEmbedder, LOCAL_MODELS, transformersLoader, type LocalModelLoader } from "../src/index/embedders/local.js";
+import {
+  addressClass,
+  createOpenAiEmbedder,
+  endpointProblem,
+  probeDimension,
+  type PinnedPost,
+} from "../src/index/embedders/openai.js";
+import { checkedVectors, EmbedderError, endpointKey, type AsyncEmbedder } from "../src/index/embedders/types.js";
 
 /**
  * The embedder contract (issue #201): every adapter, and the hashed test
@@ -51,8 +60,19 @@ function fakeEndpoint(opts: { dim?: number; respond?: (call: FakeCall) => Respon
   return { fetch: fetchFn, calls };
 }
 
+/** A resolver answering one public address (documentation-free, never dialled: the transport is faked). */
+const publicLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+
 const openAi = (fetchFn: typeof fetch, extra: Partial<Parameters<typeof createOpenAiEmbedder>[0]> = {}) =>
-  createOpenAiEmbedder({ baseUrl: "https://embed.example.test/v1", model: "text-embed-test", apiKey: "test-embed-key-123456", dim: 384, fetch: fetchFn, ...extra });
+  createOpenAiEmbedder({
+    baseUrl: "https://embed.example.test/v1",
+    model: "text-embed-test",
+    apiKey: "test-embed-key-123456",
+    dim: 384,
+    fetch: fetchFn,
+    lookup: publicLookup,
+    ...extra,
+  });
 
 const ADAPTERS: Array<[string, () => AsyncEmbedder]> = [
   ["hashed test double", () => hashedEmbedder],
@@ -101,9 +121,13 @@ describe.each(ADAPTERS)("embedder contract: %s", (_name, make) => {
     expect(dot(a, b)).toBeGreaterThan(dot(a, c));
   });
 
-  it("names its fingerprint <adapter>:<model>:<dim>", () => {
+  it("names its fingerprint <adapter>:<model>:<dim>, and an endpoint's with @<endpoint>", () => {
     const e = make();
-    expect(e.id).toBe(`${e.adapter}:${e.model}:${e.dim}`);
+    expect(e.id).toBe(
+      e.adapter === "openai"
+        ? `${e.adapter}:${e.model}:${e.dim}@${endpointKey("https://embed.example.test/v1")}`
+        : `${e.adapter}:${e.model}:${e.dim}`,
+    );
     expect(e.isExternal).toBe(e.adapter === "openai");
   });
 });
@@ -130,7 +154,7 @@ describe("dimension mismatch is refused by every adapter", () => {
           { status: 200 },
         ),
     });
-    await expect(probeDimension({ baseUrl: "https://e.test/v1", model: "m", fetch })).resolves.toBe(2);
+    await expect(probeDimension({ baseUrl: "https://e.test/v1", model: "m", fetch, lookup: publicLookup })).resolves.toBe(2);
     await expect(openAi(fetch, { dim: 2 }).embed(["a", "b"])).rejects.toMatchObject({ code: "dimension_mismatch" });
   });
 });
@@ -239,27 +263,136 @@ describe("the OpenAI-compatible client", () => {
     await expect(openAi(fetch).embed(["a"])).rejects.toMatchObject({ code: "bad_response" });
   });
 
-  it("enforces https in production (loopback and ALLOW_INSECURE_HTTP aside), and never credentials or link-local", () => {
-    const prod = { production: true, allowInsecureHttp: false };
-    const dev = { production: false, allowInsecureHttp: false };
+  it("enforces https in production (ALLOW_INSECURE_HTTP aside), and never credentials, link-local or metadata", () => {
+    const prod = { production: true, allowInsecureHttp: false, allowPrivateNetworks: false };
+    const dev = { production: false, allowInsecureHttp: false, allowPrivateNetworks: false };
+    const selfHost = { production: true, allowInsecureHttp: false, allowPrivateNetworks: true };
     expect(endpointProblem("https://api.example.com/v1", prod)).toBeNull();
     expect(endpointProblem("http://api.example.com/v1", prod)).toBe("https_required");
-    expect(endpointProblem("http://api.example.com/v1", { production: true, allowInsecureHttp: true })).toBeNull();
-    expect(endpointProblem("http://localhost:8080/v1", prod)).toBeNull();
-    expect(endpointProblem("http://127.0.0.1:11434/v1", prod)).toBeNull();
+    expect(endpointProblem("http://api.example.com/v1", { ...prod, allowInsecureHttp: true })).toBeNull();
+    // Loopback: the developer's own machine outside production; in production only for a self-host that says so.
+    expect(endpointProblem("http://localhost:8080/v1", dev)).toBeNull();
+    expect(endpointProblem("http://127.0.0.1:11434/v1", dev)).toBeNull();
+    expect(endpointProblem("http://localhost:8080/v1", prod)).toBe("private_address");
+    expect(endpointProblem("http://127.0.0.1:11434/v1", prod)).toBe("private_address");
+    expect(endpointProblem("http://127.0.0.1:11434/v1", selfHost)).toBeNull();
+    // Private networks, in any spelling: only with EMBEDDINGS_ALLOW_PRIVATE_NETWORKS.
+    for (const host of ["10.1.2.3", "172.16.0.9", "172.31.255.1", "192.168.1.20", "100.64.0.1", "[fc00::1]", "[fd12:3456::1]", "[::ffff:10.0.0.1]", "[::ffff:192.168.0.1]"]) {
+      expect(endpointProblem(`https://${host}/v1`, dev), host).toBe("private_address");
+      expect(endpointProblem(`https://${host}/v1`, selfHost), host).toBeNull();
+    }
+    // Link-local and cloud metadata: refused whatever the switches say.
+    for (const host of ["169.254.169.254", "169.254.0.1", "[fe80::1]", "[::ffff:169.254.169.254]", "[::ffff:a9fe:a9fe]", "0.0.0.0", "[::]", "224.0.0.1"]) {
+      expect(endpointProblem(`http://${host}/v1`, dev), host).toBe("link_local_address");
+      expect(endpointProblem(`http://${host}/v1`, { ...selfHost, allowInsecureHttp: true }), host).toBe("link_local_address");
+    }
     expect(endpointProblem("http://embed.internal:8080/v1", dev)).toBeNull();
     expect(endpointProblem("https://user:pass@api.example.com/v1", dev)).toBe("credentials_in_url");
-    expect(endpointProblem("http://169.254.169.254/latest", dev)).toBe("link_local_address");
-    expect(endpointProblem("http://[fe80::1]/v1", dev)).toBe("link_local_address");
     expect(endpointProblem("ftp://api.example.com", dev)).toBe("invalid_url");
     expect(endpointProblem("https://api.example.com/v1?key=1", dev)).toBe("invalid_url");
     expect(endpointProblem("not a url", dev)).toBe("invalid_url");
   });
 
+  it("classifies every spelling of an address", () => {
+    expect(addressClass("8.8.8.8")).toBe("public");
+    expect(addressClass("2606:4700:4700::1111")).toBe("public");
+    expect(addressClass("127.0.0.1")).toBe("loopback");
+    expect(addressClass("::1")).toBe("loopback");
+    expect(addressClass("::ffff:127.0.0.1")).toBe("loopback");
+    expect(addressClass("10.0.0.1")).toBe("private");
+    expect(addressClass("::ffff:10.0.0.1")).toBe("private");
+    expect(addressClass("fd00::1")).toBe("private");
+    expect(addressClass("169.254.169.254")).toBe("blocked");
+    expect(addressClass("::ffff:169.254.169.254")).toBe("blocked");
+    expect(addressClass("fe80::1%en0")).toBe("blocked");
+    expect(addressClass("not an ip")).toBe("blocked");
+  });
+
+  it("checks what a NAME resolves to, every answer, and connects only to the address it checked", async () => {
+    const answers: Record<string, Array<{ address: string; family: number }>> = {
+      "metadata.example.test": [{ address: "169.254.169.254", family: 4 }],
+      "lan.example.test": [{ address: "10.0.0.7", family: 4 }],
+      "mixed.example.test": [
+        { address: "93.184.216.34", family: 4 },
+        { address: "::ffff:169.254.169.254", family: 6 },
+      ],
+      "ok.example.test": [{ address: "93.184.216.34", family: 4 }],
+    };
+    const lookup = async (host: string) => answers[host] ?? [];
+    const dialled: Array<{ host: string; address: string }> = [];
+    const post: PinnedPost = async (r) => {
+      dialled.push({ host: r.url.hostname, address: r.pinned.address });
+      const body = JSON.parse(r.body) as { input: string[] };
+      const vectors = await createHashedEmbedder({ dim: 8 }).embed(body.input);
+      return { status: 200, text: JSON.stringify({ data: vectors.map((embedding, index) => ({ index, embedding })) }) };
+    };
+    const at = (host: string, allowPrivateNetworks = false) =>
+      createOpenAiEmbedder({ baseUrl: `https://${host}/v1`, model: "m", dim: 8, lookup, post, allowPrivateNetworks, production: true });
+    // DNS rebinding toward metadata, a private answer, or one bad answer among good ones: nothing is sent.
+    await expect(at("metadata.example.test").embed(["a"])).rejects.toMatchObject({ code: "invalid_endpoint" });
+    await expect(at("metadata.example.test", true).embed(["a"])).rejects.toMatchObject({ code: "invalid_endpoint" });
+    await expect(at("lan.example.test").embed(["a"])).rejects.toMatchObject({ code: "invalid_endpoint" });
+    await expect(at("mixed.example.test").embed(["a"])).rejects.toMatchObject({ code: "invalid_endpoint" });
+    await expect(at("nowhere.example.test").embed(["a"])).rejects.toMatchObject({ code: "unavailable" });
+    expect(dialled).toEqual([]);
+    // A self-hosted server on the LAN, when the server allows it; and a public one. Each dialled at the checked address.
+    await at("lan.example.test", true).embed(["a"]);
+    await at("ok.example.test").embed(["a"]);
+    expect(dialled).toEqual([
+      { host: "lan.example.test", address: "10.0.0.7" },
+      { host: "ok.example.test", address: "93.184.216.34" },
+    ]);
+  });
+
   it("does not call an endpoint the rules refuse", async () => {
     const ep = fakeEndpoint();
-    const e = openAi(ep.fetch, { baseUrl: "http://api.example.com/v1", production: true });
+    const e = openAi(ep.fetch, { baseUrl: "http://api.example.com/v1", production: true, allowPrivateNetworks: false });
     await expect(e.embed(["a"])).rejects.toMatchObject({ code: "invalid_endpoint" });
     expect(ep.calls).toHaveLength(0);
+  });
+});
+
+describe("strict vector checks", () => {
+  it("refuses null, strings, booleans, NaN and Infinity instead of coercing them", () => {
+    for (const bad of [[null, 1, 0], ["1", 0, 0], [true, 0, 0], [NaN, 1, 0], [Infinity, 1, 0], [1, undefined, 0]]) {
+      expect(() => checkedVectors([bad], 1, 3), JSON.stringify(bad)).toThrow(EmbedderError);
+    }
+  });
+
+  it("normalizes huge and tiny values without overflow or underflow", () => {
+    const [big] = checkedVectors([[1e200, 1e200, 0]], 1, 3);
+    expect(big[0]).toBeCloseTo(Math.SQRT1_2, 12);
+    expect(big[1]).toBeCloseTo(Math.SQRT1_2, 12);
+    const [tiny] = checkedVectors([[1e-200, 0, 1e-200]], 1, 3);
+    expect(tiny[0]).toBeCloseTo(Math.SQRT1_2, 12);
+    expect(tiny[2]).toBeCloseTo(Math.SQRT1_2, 12);
+    const [max] = checkedVectors([[Number.MAX_VALUE, Number.MAX_VALUE]], 1, 2);
+    expect(max.every((x) => Number.isFinite(x) && Math.abs(x - Math.SQRT1_2) < 1e-12)).toBe(true);
+  });
+
+  it("refuses an all-zero vector", () => {
+    expect(() => checkedVectors([[0, 0, 0]], 1, 3)).toThrow(EmbedderError);
+    expect(() => checkedVectors([[-0, 0, 0]], 1, 3)).toThrow(EmbedderError);
+  });
+});
+
+describe.runIf(process.env.NOAM_EMBED_TEST_REAL === "1")("the real built-in model, offline (NOAM_EMBED_TEST_REAL=1)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("loads from a populated cache and reports an empty one as model_not_cached, with every network call refused", async () => {
+    const attempts: string[] = [];
+    vi.stubGlobal("fetch", async (u: unknown) => {
+      attempts.push(String(u));
+      throw new Error("network blocked by the test");
+    });
+    const cached = createLocalEmbedder({ cacheDir: process.env.NOAM_EMBED_CACHE_DIR ?? null, allowDownload: false, loader: transformersLoader });
+    const [v] = await cached.embed(["parental leave is sixteen weeks"]);
+    expect(v).toHaveLength(384);
+    const empty = mkdtempSync(join(tmpdir(), "noam-empty-model-cache-"));
+    const missing = createLocalEmbedder({ cacheDir: empty, allowDownload: false, loader: transformersLoader });
+    await expect(missing.embed(["x"])).rejects.toMatchObject({ code: "model_not_cached" });
+    expect(attempts).toEqual([]);
   });
 });

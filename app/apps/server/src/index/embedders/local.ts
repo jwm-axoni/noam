@@ -67,6 +67,16 @@ export const transformersLoader: LocalModelLoader = async (model, opts) => {
   } catch {
     throw new EmbedderError("model_failed");
   }
+  // transformers.js decides where to look from its global `env` BEFORE it reads
+  // `local_files_only`, so offline must be said there too, or it still asks the
+  // hub for `tokenizer_config.json`. The cache's layout (`<model>/<file>`) is
+  // the layout of a local model folder, so the cache doubles as one.
+  mod.env.allowRemoteModels = opts.allowDownload;
+  mod.env.allowLocalModels = true;
+  if (opts.cacheDir) {
+    mod.env.cacheDir = opts.cacheDir;
+    mod.env.localModelPath = opts.cacheDir.endsWith("/") ? opts.cacheDir : `${opts.cacheDir}/`;
+  }
   let extractor: Awaited<ReturnType<typeof mod.pipeline<"feature-extraction">>>;
   try {
     extractor = await mod.pipeline("feature-extraction", model, {

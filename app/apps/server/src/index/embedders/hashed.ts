@@ -13,13 +13,13 @@ import { checkedVectors, fingerprintOf, type AsyncEmbedder, type EmbedderAdapter
 export const HASHED_MODEL = "bow-256";
 
 export function createHashedEmbedder(
-  opts: { dim?: number; adapter?: EmbedderAdapter; model?: string; isExternal?: boolean } = {},
+  opts: { dim?: number; adapter?: EmbedderAdapter; model?: string; isExternal?: boolean; baseUrl?: string | null } = {},
 ): AsyncEmbedder {
   const dim = opts.dim ?? EMBED_DIM;
   const adapter = opts.adapter ?? "hashed";
   const model = opts.model ?? HASHED_MODEL;
   return {
-    id: fingerprintOf(adapter, model, dim),
+    id: fingerprintOf(adapter, model, dim, opts.baseUrl),
     adapter,
     model,
     dim,

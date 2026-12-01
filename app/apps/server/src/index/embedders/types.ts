@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 /**
  * The batched, async embedder contract behind the passage index's vectors
  * (issue #201). Every adapter keeps the same promises, pinned by
@@ -62,37 +64,70 @@ export class EmbedderError extends Error {
   }
 }
 
-/** The fingerprint a vector is stored under: `<adapter>:<model>:<dim>`. */
-export function fingerprintOf(adapter: EmbedderAdapter, model: string, dim: number): string {
-  return `${adapter}:${model}:${dim}`;
+/**
+ * The normalized identity of an endpoint: lowercased scheme and host, port,
+ * and the path without trailing slashes. Two endpoints can serve different
+ * weights under one model name, so the endpoint is part of the fingerprint.
+ */
+export function endpointKey(baseUrl: string): string {
+  let norm = baseUrl.trim();
+  try {
+    const u = new URL(norm);
+    norm = `${u.protocol}//${u.host.toLowerCase()}${u.pathname.replace(/\/+$/, "")}`;
+  } catch {
+    /* an unparseable URL is refused elsewhere; hash it as given */
+  }
+  return createHash("sha256").update(norm).digest("hex").slice(0, 12);
+}
+
+/**
+ * The fingerprint a vector is stored under: `<adapter>:<model>:<dim>`, and for
+ * an endpoint `@<endpointKey>` after it, so a vector of another endpoint never
+ * counts as this one's even when the model name and size match.
+ */
+export function fingerprintOf(adapter: EmbedderAdapter, model: string, dim: number, baseUrl?: string | null): string {
+  const base = `${adapter}:${model}:${dim}`;
+  return adapter === "openai" && baseUrl ? `${base}@${endpointKey(baseUrl)}` : base;
 }
 
 /**
  * Check one batch's answer against the contract and return it unit-normalized.
  * `dim` null takes the first vector's length (an endpoint whose size was not
- * configured); every vector must then match it.
+ * configured); every vector must then match it. Every element must be a finite
+ * JS number (never `null`, a string or a boolean, which `Number()` would
+ * coerce), and the norm is taken with max-abs scaling, so `1e200` neither
+ * overflows to Infinity nor normalizes to zero; an all-zero vector is refused.
  */
 export function checkedVectors(raw: unknown, count: number, dim: number | null): number[][] {
   if (!Array.isArray(raw) || raw.length !== count) throw new EmbedderError("bad_response");
-  const size = dim ?? (Array.isArray(raw[0]) ? raw[0].length : 0);
+  const first = raw[0] as unknown;
+  const size = dim ?? (Array.isArray(first) || first instanceof Float32Array || first instanceof Float64Array ? first.length : 0);
   if (size <= 0) throw new EmbedderError("bad_response");
   return raw.map((v) => {
     if (!Array.isArray(v) && !(v instanceof Float32Array) && !(v instanceof Float64Array)) {
       throw new EmbedderError("bad_response");
     }
     if (v.length !== size) throw new EmbedderError("dimension_mismatch");
-    let sum = 0;
     const out = new Array<number>(size);
+    let maxAbs = 0;
     for (let i = 0; i < size; i++) {
-      const x = Number(v[i]);
-      if (!Number.isFinite(x)) throw new EmbedderError("bad_response");
+      const x: unknown = v[i];
+      if (typeof x !== "number" || !Number.isFinite(x)) throw new EmbedderError("bad_response");
       out[i] = x;
-      sum += x * x;
+      const a = Math.abs(x);
+      if (a > maxAbs) maxAbs = a;
     }
-    const norm = Math.sqrt(sum);
     // A zero vector has no direction: it would match nothing and everything.
-    if (norm === 0) throw new EmbedderError("bad_response");
-    for (let i = 0; i < size; i++) out[i] /= norm;
+    if (maxAbs === 0) throw new EmbedderError("bad_response");
+    let sum = 0;
+    for (let i = 0; i < size; i++) {
+      const y = out[i] / maxAbs;
+      sum += y * y;
+    }
+    // The norm is maxAbs * sqrt(sum), but it is never formed: near MAX_VALUE that
+    // product overflows. Dividing by each factor in turn stays in range.
+    const scale = Math.sqrt(sum);
+    for (let i = 0; i < size; i++) out[i] = out[i] / maxAbs / scale;
     return out;
   });
 }

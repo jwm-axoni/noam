@@ -80,13 +80,21 @@ export async function searchChunkVectors(opts: {
               approved_rev
          FROM docs
         WHERE NOT approved_only OR approved_rev IS NOT NULL
+     ),
+     -- EXACT over the candidates, never the HNSW index: an index scan finds
+     -- its ef_search nearest chunks of the WHOLE fingerprint first and filters
+     -- after, so readable chunks past them would silently go missing.
+     -- MATERIALIZED keeps the ORDER BY … LIMIT from being pushed into it.
+     scored AS MATERIALIZED (
+       SELECT c.doc_id, c.reading, c.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, c.revision,
+              (${expr} <=> $5::halfvec(${dim}))::float8 AS dist
+         FROM note_chunks c JOIN cand USING (doc_id, reading)
+        WHERE c.vault_id = $1 AND c.embedder_id = $6 AND c.embedding_state = 'embedded' AND c.embedding IS NOT NULL
+          AND (c.reading = 'live' OR c.revision = cand.approved_rev)
      )
-     SELECT c.doc_id, c.reading, c.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, c.revision,
-            (1 - (${expr} <=> $5::halfvec(${dim})))::float8 AS score
-       FROM note_chunks c JOIN cand USING (doc_id, reading)
-      WHERE c.vault_id = $1 AND c.embedder_id = $6 AND c.embedding_state = 'embedded' AND c.embedding IS NOT NULL
-        AND (c.reading = 'live' OR c.revision = cand.approved_rev)
-      ORDER BY ${expr} <=> $5::halfvec(${dim}), c.doc_id, c.ordinal
+     SELECT doc_id, reading, chunk_id, ordinal, heading_path, block_id, text, revision, (1 - dist)::float8 AS score
+       FROM scored
+      ORDER BY dist, doc_id, ordinal
       LIMIT $7`,
     [opts.vaultId, live, approvedOnly, opts.approvedFirst === true, vectorLiteral(q), row.fingerprint, k],
   );
