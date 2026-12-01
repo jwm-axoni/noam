@@ -35,3 +35,26 @@ sh scripts/setup-cloud.sh
 ```
 
 It installs the gitleaks release pinned in the script, checks the SHA-256 first, and does nothing when gitleaks is already on `PATH`. The hooks also run it automatically when `CLAUDE_CODE_REMOTE=true` or `NOAM_SETUP_TOOLS=1`. Never skip the hooks (`--no-verify`) and never bypass the secret scan.
+
+## Running inside T3 Code
+
+This section applies only when the session runs inside [T3 Code](https://github.com/pingdotgg/t3code) and has its `delegate_task` tool. Anywhere else, skip it.
+
+**The orchestrator plans and delegates. It does not write code.** It reads the repo, splits the ask into PR-sized tasks, delegates each one, tracks them, and reports. Keeping it out of the diff keeps it clear who wrote what, which the next rule depends on.
+
+**Writer and verifier are different tools.** For each task:
+
+1. Delegate the work to a writer: a Claude Code model (Opus) by default, with `delegate_task` in its own git worktree. One task per branch and pull request.
+2. When the writer is done, delegate a fresh verifier on a different provider than the writer (Codex for Claude-written work, Claude for Codex-written work). The verifier never reuses the writer's thread, and the orchestrator is never the verifier. It checks the PR against its own claims with the review guidelines above, and proves anything visible with the `verify-noam` skill.
+3. Send the verifier's findings back to the writer. Stop after two fix rounds and report what is still open instead of starting a third.
+
+If a task is run through the factory coordinator (the project file is `.factory/project.json`), the coordinator assigns the writer and the verifier. Launch it and report its result. Do not run a second delegation chain on the same task.
+
+**Stop and ask the owner before:**
+
+- building any visible UI change that has no picked mockup;
+- merging, or pushing to `main` (never do the second; every change lands through a pull request);
+- deleting files outside the task's own worktree, or removing a worktree;
+- changing scope from what was asked.
+
+**Keep the machine light.** Run at most two writers at once, since each worktree carries its own install. Run the tests a change touches, and the full suite only when asked. Leave worktree cleanup to the owner.
