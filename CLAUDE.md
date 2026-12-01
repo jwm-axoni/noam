@@ -80,6 +80,11 @@ Build: `pnpm run build:desktop`.
   mutates the shared Postgres).
 - Server (`app/apps/server`): `pnpm test` (vitest). **Requires `db:up` + `migrate` first.** Runs serially
   against a shared Postgres (`fileParallelism: false`).
+- Retrieval evals (`app/apps/server`): `pnpm run eval:retrieval` (also part of `pnpm test`). A gold question
+  set over the demo workspace, asked through web search, MCP `search_notes` and the Ask; prints recall@5/10,
+  MRR, Ask citation accuracy and latency as a table to paste into a retrieval PR, fails below its recorded
+  floors, and asserts pages a person cannot read are never retrieved or cited. See
+  `tests/evals/retrieval/README.md`.
 - Desktop TS (`app/apps/desktop`): `pnpm test` (vitest, node env). The bridge suites (`echo`, `concurrent`,
   `rewrite`, `roundtrip`) are the crown jewels — they gate correctness of the whole product. The sync
   `integration` test is env-gated (`CONTEXT_IT=1`, needs a live server).
