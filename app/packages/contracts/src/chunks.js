@@ -30,7 +30,7 @@
 import { parseBlocks } from "./blocks.js";
 
 /** Bump when chunk boundaries, ids or text change shape, so stored chunks are redone. */
-export const CHUNKER_VERSION = 1;
+export const CHUNKER_VERSION = 2;
 export const CHUNK_MAX_TOKENS = 500;
 export const CHUNK_OVERLAP_TOKENS = 50;
 export const HEADING_SEPARATOR = " › ";
@@ -165,6 +165,15 @@ function innerLine(line) {
 }
 
 /**
+ * A line with only its continuation prefix removed: indentation and `>`. Inside
+ * an open fence a `- ` is the fence's text, never a new list item, so a literal
+ * `- ```` line does not close it.
+ */
+function continuationInner(line) {
+  return line.replace(/^[ \t]*(?:>[ \t]*)*/, "");
+}
+
+/**
  * Follows fences and `$$` blocks line by line, seeing through the list marker
  * or `>` a nested one starts after (`- ```js`, `> ~~~`, `- $$`). `step(line)`
  * says whether that line is part of one (opener and closer included);
@@ -176,12 +185,13 @@ function literalTracker() {
   return {
     inside: () => fence !== null || math,
     step(line) {
-      const inner = innerLine(line);
       if (fence) {
+        const inner = continuationInner(line);
         const f = FENCE_RE.exec(inner);
         if (f && f[1][0] === fence[0] && f[1].length >= fence.length && inner.slice(f[1].length).trim() === "") fence = null;
         return true;
       }
+      const inner = innerLine(line);
       if (math) {
         if (inner.includes("$$")) math = false;
         return true;
@@ -227,6 +237,12 @@ function headingText(block) {
   return stripAnchors(lines.slice(0, -1).join(" "));
 }
 
+/** A table's delimiter row, seen through a list marker's indentation (`  --- | ---`). */
+function isBareDelimRow(line) {
+  const inner = innerLine(line);
+  return inner.includes("|") && inner.includes("-") && DELIM_ROW_RE.test(inner);
+}
+
 /** Does this list item hold a fence, `$$` math, a table or a quote (which must stay whole)? */
 function holdsAtomic(item) {
   return item.split("\n").some((line) => {
@@ -236,7 +252,7 @@ function holdsAtomic(item) {
       inner.startsWith("$$") ||
       QUOTE_LINE_RE.test(line) ||
       inner.startsWith("|") ||
-      (inner.includes("|") && inner.includes("-") && DELIM_ROW_RE.test(inner))
+      isBareDelimRow(line)
     );
   });
 }
@@ -250,18 +266,25 @@ function atomSpans(text, kind, maxChars) {
   const whole = new Set();
   if (kind === "list") {
     // One span per top-level item, its nested lines included. A line inside a
-    // fence or `$$` block never starts an item, and an item holding one of
-    // those (or a table or quote) is never cut inside.
+    // fence or `$$` block, or a row of a table (a `2. cell | x` row is a cell,
+    // not an item), never starts an item, and an item holding one of those (or
+    // a quote) is never cut inside.
     let itemStart = 0;
     const literal = literalTracker();
+    let table = false;
+    let prevHasPipe = false;
     let pos = 0;
     while (pos <= text.length) {
       const nl = text.indexOf("\n", pos);
       const line = text.slice(pos, nl === -1 ? text.length : nl);
-      if (!literal.inside() && pos > 0 && TOP_ITEM_RE.test(line)) {
+      const literalLine = literal.inside();
+      if (table && (literalLine || !line.includes("|") || line.trim() === "")) table = false;
+      if (!literalLine && !table && pos > 0 && TOP_ITEM_RE.test(line)) {
         spans.push([itemStart, pos - 1]);
         itemStart = pos;
       }
+      if (!literalLine && !table && prevHasPipe && isBareDelimRow(line)) table = true;
+      prevHasPipe = !literalLine && line.includes("|");
       literal.step(line);
       if (nl === -1) break;
       pos = nl + 1;

@@ -42,8 +42,11 @@ import { readAlertSettings, writeAlertSettings } from "../../system/alerts.js";
  *   GET    /orgs/:orgId/system/passage-index           chunk coverage + backfill progress
  *   POST   /orgs/:orgId/system/passage-index/backfill  queue / resume the backfill (202)
  *
- * The audit log and the passage index are the workspace's; everything else is
- * the server's and needs `serverWide` (`system/access.ts`).
+ * The audit log is the workspace's; everything else is the server's and needs
+ * `serverWide` (`system/access.ts`). That includes the passage index: its note
+ * counts cover every note, My notes and item-Private ones included, so a
+ * workspace admin who is not a server admin could count pages they may not
+ * read (like the overview's search backlog, it is index health).
  */
 
 export interface SystemRouteDeps {
@@ -168,9 +171,10 @@ export function createSystemRoutes(deps: SystemRouteDeps = {}): Hono {
     return c.body(auditCsv(rows));
   });
 
-  // The passage index (index/chunks.ts): counts only, for this workspace's vaults.
+  // The passage index (index/chunks.ts): counts only, for this workspace's
+  // vaults, to server admins (the counts include notes nobody else may read).
   app.get("/orgs/:orgId/system/passage-index", async (c) => {
-    const g = await gate(c, false);
+    const g = await gate(c, true);
     if (g instanceof Response) return g;
     return c.json(await passageIndexStatus(g.orgId));
   });
@@ -178,7 +182,7 @@ export function createSystemRoutes(deps: SystemRouteDeps = {}): Hono {
   // Queue every vault of the workspace whose backfill is done or never ran, and
   // resume any that stopped. Idempotent: a queued or running one keeps its cursor.
   app.post("/orgs/:orgId/system/passage-index/backfill", async (c) => {
-    const g = await gate(c, false);
+    const g = await gate(c, true);
     if (g instanceof Response) return g;
     const { rows } = await pool.query<{ id: string }>("SELECT id FROM vaults WHERE organization_id = $1", [g.orgId]);
     const queued = await enqueueChunkBackfill(rows.map((r) => r.id));

@@ -1,9 +1,12 @@
 import type { Server } from "@hocuspocus/server";
+import pg from "pg";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { chunkMarkdown } from "@noam/contracts/chunks";
+import { CHUNKER_VERSION, chunkMarkdown } from "@noam/contracts/chunks";
 import { recordApproval } from "../src/approvals/store.js";
+import { config } from "../src/config.js";
 import { createApp } from "../src/http/app.js";
 import {
+  drainChunkBackfills,
   enqueueChunkBackfill,
   kickChunkBackfills,
   needsChunking,
@@ -309,7 +312,7 @@ describe("passage index", () => {
       source_revision: "r1",
       live_rev: "r1",
       live_title: "A",
-      live_ver: 1,
+      live_ver: CHUNKER_VERSION,
       appr_rev: null,
       appr_path: null,
       aps_rev: null,
@@ -321,14 +324,14 @@ describe("passage index", () => {
     expect(needsChunking({ ...base, orphan: true })).toBe(true);
     expect(needsChunking({ ...base, live_rev: null })).toBe(true);
     expect(needsChunking({ ...base, source_revision: "r2" })).toBe(true);
-    expect(needsChunking({ ...base, live_ver: 0 })).toBe(true);
+    expect(needsChunking({ ...base, live_ver: CHUNKER_VERSION - 1 })).toBe(true);
     expect(needsChunking({ ...base, rel_path: "B.md" })).toBe(true);
     expect(needsChunking({ ...base, appr_rev: "a1", appr_path: "A.md" })).toBe(true);
-    expect(needsChunking({ ...base, appr_rev: "a1", appr_path: "A.md", aps_rev: "a1", aps_title: "A", aps_ver: 1 })).toBe(false);
-    expect(needsChunking({ ...base, aps_rev: "a1", aps_title: "A", aps_ver: 1 })).toBe(true);
+    expect(needsChunking({ ...base, appr_rev: "a1", appr_path: "A.md", aps_rev: "a1", aps_title: "A", aps_ver: CHUNKER_VERSION })).toBe(false);
+    expect(needsChunking({ ...base, aps_rev: "a1", aps_title: "A", aps_ver: CHUNKER_VERSION })).toBe(true);
   });
 
-  it("reports progress on Settings › System to owners and admins only, and starts the backfill", async () => {
+  it("reports progress on Settings › System to server admins only, and starts the backfill", async () => {
     const f = await fixture();
     const a = await f.note("A.md", POLICY);
     await f.note("B.md", "# B\n\nShort.\n");
@@ -571,6 +574,113 @@ describe("passage index", () => {
     await resumeChunkBackfills({ pauseMs: 0 });
     expect(await chunks(doc, "approved")).toEqual([]);
     expect((await chunks(doc)).length).toBeGreaterThan(0);
+  });
+
+  it("ranks a padded chunk below a concise one: BM25 length counts every term, not distinct ones (#230)", async () => {
+    const f = await fixture();
+    const padded = await f.note("Padded.md", `target target ${Array(200).fill("filler").join(" ")}\n`);
+    const concise = await f.note("Concise.md", "target filler\n");
+    const hits = await searchChunks({ vaultId: f.vault, query: "target", k: 10, live: [padded, concise] });
+    expect(docsByBestChunk(hits)).toEqual([concise, padded]);
+    const score = (d: string) => hits.find((h) => h.docId === d)!.score;
+    expect(score(concise)).toBeGreaterThan(score(padded));
+  });
+
+  it("runs a vault requeued while another instance still holds its lock after marking it done (#230)", async () => {
+    const f = await fixture();
+    const docs: string[] = [];
+    for (let i = 0; i < 3; i++) docs.push(await f.note(`R${i}.md`, `# R${i}\n\nText ${i}.\n`));
+    await pool.query("DELETE FROM note_chunk_state");
+    await enqueueChunkBackfill([f.vault]);
+    // Instance B: its own pool, so its advisory lock attempt is another session.
+    const poolB = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 2 });
+    let bResult: number | null = null;
+    let statusSeenByB: string | null = null;
+    let fired = false;
+    // Instance A: right after its "done" write, while it still holds the lock,
+    // a note goes stale and B requeues the vault, finds it busy and gives up.
+    const dbA = {
+      connect: () => pool.connect(),
+      query: (async (...args: unknown[]) => {
+        const r = await (pool.query as (...a: unknown[]) => Promise<unknown>)(...args);
+        const sql = String(args[0]);
+        if (!fired && /SET status = 'done'/.test(sql)) {
+          fired = true;
+          await poolB.query("DELETE FROM note_chunk_state WHERE doc_id = $1", [docs[0]]);
+          await poolB.query("DELETE FROM note_chunks WHERE doc_id = $1", [docs[0]]);
+          expect(await enqueueChunkBackfill([f.vault], poolB)).toEqual([f.vault]);
+          bResult = await drainChunkBackfills({ db: poolB, pauseMs: 0 });
+          statusSeenByB = (await poolB.query("SELECT status FROM chunk_backfill WHERE vault_id = $1", [f.vault])).rows[0].status;
+        }
+        return r;
+      }) as pg.Pool["query"],
+    };
+    try {
+      await drainChunkBackfills({ db: dbA, pauseMs: 0 });
+    } finally {
+      await poolB.end();
+    }
+    expect(fired).toBe(true);
+    expect(bResult).toBe(0);
+    expect(statusSeenByB).toBe("pending");
+    const { rows } = await pool.query("SELECT status, processed, total FROM chunk_backfill WHERE vault_id = $1", [f.vault]);
+    expect(rows[0]).toEqual({ status: "done", processed: 3, total: 3 });
+    expect((await chunks(docs[0])).length).toBeGreaterThan(0);
+    expect((await pool.query("SELECT 1 FROM note_chunk_state WHERE doc_id = $1 AND reading = 'live'", [docs[0]])).rowCount).toBe(1);
+  });
+
+  it("boot recovery renames the approved heading of a page re-approved unchanged behind the cursor (#230)", async () => {
+    const f = await fixture();
+    const docs: string[] = [];
+    for (let i = 0; i < 5; i++) docs.push(await f.note(`P${i}.md`, `Words of page ${i}.\n`));
+    const [behind] = [...docs].sort();
+    await pool.query("UPDATE notes SET rel_path = 'Original.md' WHERE id = $1", [behind]);
+    const text = await docWriter.readContent(f.vault, behind);
+    expect((await http(f.owner, "POST", `/notes/${behind}/approvals`, { expectedRevision: revisionOf(text) })).status).toBe(201);
+    expect((await chunks(behind, "approved")).map((r) => r.heading_path)).toEqual(["Original"]);
+    // A backfill stops mid-way with its cursor past the page.
+    await pool.query("DELETE FROM note_chunk_state WHERE reading = 'live'");
+    await enqueueChunkBackfill([f.vault]);
+    expect(await runChunkBackfill(f.vault, { batchSize: 2, maxBatches: 1, pauseMs: 0 })).toBe("stopped");
+    const { rows: before } = await pool.query("SELECT cursor FROM chunk_backfill WHERE vault_id = $1", [f.vault]);
+    expect(before[0].cursor > behind).toBe(true);
+    // The process stops; the page is renamed and re-approved with the same text,
+    // and nothing re-chunks its approved reading.
+    await pool.query("UPDATE notes SET rel_path = 'Renamed.md' WHERE id = $1", [behind]);
+    await recordApproval({ docId: behind, vaultId: f.vault, content: text, approvedBy: f.owner.userId });
+    await resumeChunkBackfills({ pauseMs: 0 });
+    expect((await chunks(behind, "approved")).map((r) => r.heading_path)).toEqual(["Renamed"]);
+    const { rows } = await pool.query("SELECT status FROM chunk_backfill WHERE vault_id = $1", [f.vault]);
+    expect(rows[0].status).toBe("done");
+  });
+
+  it("shows passage index counts only to server admins, so an owner cannot count a member's My notes (#230)", async () => {
+    const f = await fixture();
+    const saved = config.systemAdminEmails;
+    (config as any).systemAdminEmails = undefined;
+    try {
+      // Another workspace on the server: its owners are not the server's admins.
+      await seedOrg("Other", `chunks-other-${crypto.randomUUID()}`);
+      const space = await http(f.member, "POST", `/vaults/${f.vault}/personal-space`);
+      expect(space.status).toBeLessThan(300);
+      const before = await http(f.owner, "GET", `/orgs/${f.org}/system/passage-index`);
+      expect(before.status).toBe(403);
+      expect(before.body).toEqual({ error: "system_admin_required", reason: expect.any(String) });
+      const id = await seedNote(f.vault, space.body.folderId, `${space.body.path}/Private.md`, f.member.userId);
+      await docWriter.setContent(f.vault, id, "# Private\n\nOnly mine.\n");
+      const after = await http(f.owner, "GET", `/orgs/${f.org}/system/passage-index`);
+      expect(after.status).toBe(403);
+      expect(JSON.stringify(after.body)).not.toMatch(/"notes"/);
+      const started = await http(f.owner, "POST", `/orgs/${f.org}/system/passage-index/backfill`);
+      expect(started.status).toBe(403);
+      expect((await pool.query("SELECT count(*)::int AS n FROM chunk_backfill")).rows[0].n).toBe(0);
+      // A listed server admin still sees them.
+      (config as any).systemAdminEmails = [f.owner.email.toLowerCase()];
+      await pool.query(`UPDATE "user" SET "emailVerified" = true WHERE id = $1`, [f.owner.userId]);
+      expect((await http(f.owner, "GET", `/orgs/${f.org}/system/passage-index`)).status).toBe(200);
+    } finally {
+      (config as any).systemAdminEmails = saved;
+    }
   });
 
   it("never loses a kick that lands just as a drain is finishing", async () => {

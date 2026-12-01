@@ -65,7 +65,8 @@ const SLOW = OPTED_IN ? 1_800_000 : 120_000;
  * Baseline floors: the numbers this suite recorded (local embedder,
  * deterministic reader, 400 distractors), less 0.05, about two questions.
  * Baseline: web recall@10 0.25 / MRR 0.25; MCP 0.79 / 0.57; Ask 0.73 / 0.56,
- * cite support 0.59. Keyword-only chunk search (#200, no route yet): 0.93 / 0.83.
+ * cite support 0.59. Keyword-only chunk search (#200, no route yet): 0.93 / 0.83,
+ * then 0.93 / 0.81 once BM25 counted term occurrences for length (#230).
  */
 const FLOORS: Record<EntryPoint, { recall10: number; mrr: number; citeSupport?: number }> = {
   web: { recall10: 0.2, mrr: 0.2 },
