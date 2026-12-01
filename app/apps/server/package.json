@@ -19,7 +19,8 @@
     "demo:activity": "tsx scripts/demo/simulate-activity.ts",
     "demo": "tsx scripts/demo/seed-demo-org.ts --reset && tsx scripts/demo/simulate-activity.ts",
     "set-password": "tsx src/scripts/set-password.ts",
-    "test": "vitest run"
+    "test": "vitest run",
+    "eval:retrieval": "vitest run tests/retrieval-evals.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "1.8.0",

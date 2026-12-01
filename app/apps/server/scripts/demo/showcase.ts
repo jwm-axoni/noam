@@ -55,6 +55,12 @@ export interface ShowcaseInput {
   userIds: string[];
   /** Display names in the same order as `userIds`. */
   names: string[];
+  /**
+   * Seed Settings › System's samples, problems and admin changes (default true).
+   * The retrieval eval turns it off: it reads none of it, and its storage probe
+   * (`pg_database_size`) can outlast the statement timeout on a loaded host.
+   */
+  system?: boolean;
 }
 
 export interface ShowcaseResult {
@@ -1267,7 +1273,7 @@ export async function seedShowcase(input: ShowcaseInput): Promise<ShowcaseResult
   await seedAnalyticsShowcase({ vaultId, userIds: [ownerId, ...userIds], docIdByPath });
 
   // Server health, problems and admin changes for Settings › System.
-  await seedSystemShowcase({ orgId, ownerId, userIds, names });
+  if (input.system !== false) await seedSystemShowcase({ orgId, ownerId, userIds, names });
 
   return { docIdByPath };
 }
