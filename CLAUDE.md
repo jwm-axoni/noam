@@ -2324,9 +2324,25 @@ note elsewhere cannot capture them; attachments/images are NOT imported yet — 
   demoting an admin; the share panel still lists grants, not the published-only reading; draft writers are
   decided at the knowledge base's own folder, so someone with edit only on a subfolder reads published text
   (their own new page included); subfolder names still reach readers through the folder listings; marking an
-  existing folder removes its pages from readers' desktop apps (no published-only path there); an attachment
-  embedded only by a published page a reader reads as published is refused to them (`canReadAttachment` reads
-  the live readable set and the live index). Proofs: `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`.
+  existing folder removes its pages from readers' desktop apps (no published-only path there). Attachments
+  follow the same two readings (`permissions/http-gates.ts readingSets`): the live index of the live readable
+  set and the CURRENT approval (newest `note_approvals` row) of `listPublishedReadableDocsInVault` grant a
+  blob; a published-only page's draft, superseded approvals and a page the reader cannot read at all grant
+  nothing and, for a vault-wide reader, withhold what only they embed (`isEmbeddedInVault` counts current
+  approvals too). Every side (grant, withhold, `isEmbeddedInVault`) goes through `referencedPaths`: Postgres
+  keeps ONE row per text holding a path's file name in any spelling, any `%XX` escape or any backslash, and
+  each such text is read once and parsed by the pure `permissions/attachment-refs.ts referencedVaultPaths`,
+  which pulls out whole destinations (Markdown links, `<…>` and titles, reference definitions,
+  `[[wikilinks]]`, HTML `src`/`href`, frontmatter values read with the renderer's `presentation.ts scalar`
+  so quotes and ` # comments` go, `asset:` too), undoes backslash escapes, decodes them and normalises
+  `.`/`..` from the note's folder as the editor does, in one forward pass per form (linear on any input); the
+  gates compare exactly (`cover.png(1).png` never names `cover.png`, a `../` names only what it resolves to,
+  `chart%20final.png` names `chart final.png` only, the literal spelling counting only when decoding fails).
+  `/x` is from the root, `./` and `../` from the note's folder only, and a bare `attachments/x.png` both ways.
+  The withhold side ignores case and also withholds on any plain mention of the full path. Known gaps: HTML
+  entities in a destination are not decoded; texts holding any `%XX` or backslash are always read. Proofs:
+  `tests/attachment-refs.test.ts`, `tests/knowledge-base.test.ts`, `tests/knowledge-changes.test.ts`,
+  `tests/kb-published-attachments.test.ts`.
 - `spaces/admins*.ts` + `http/routes/space-admins.ts` — **space admins** (migration 060, `space_admins`; the picked option A's shared Admins tab, parity notes in
   `docs/design/space-admins/` once the web tab lands). A team's space is run by its BUILT-IN admins, the team's lead (`groups/tree.ts`, directory or an admin's
   fix) and its stewards, plus the people a space admin ADDED (one row each, `added_by`, at most `MAX_SPACE_ADMINS`
