@@ -1253,3 +1253,53 @@ describe("VaultChannel survives an unsubscribe that rejects", () => {
     });
   }
 });
+
+describe("VaultChannel survives a PubSub that closes during the handshake", () => {
+  it("closes the socket with 1013 instead of letting the rejected subscribe escape", async () => {
+    // RedisPubSub rejects a pending subscribe with "PubSub closed" on shutdown;
+    // an unhandled rejection exits the server (`index.ts`).
+    class ClosingPubSub extends InMemoryPubSub {
+      subscribing = false;
+      readonly gate = deferred();
+      override async subscribe(): Promise<() => void> {
+        this.subscribing = true;
+        await this.gate.promise;
+        throw new Error("PubSub closed");
+      }
+    }
+    const pubsub = new ClosingPubSub();
+    pubsubs.push(pubsub);
+    const unhandled: unknown[] = [];
+    const onUnhandled = (err: unknown) => unhandled.push(err);
+    process.on("unhandledRejection", onUnhandled);
+    try {
+      let read = false;
+      const channel = new VaultChannel({
+        pubsub,
+        verifyToken: async () => ({ userId: "u1", vaultId: "v1" }),
+        listReadableDocs: async () => {
+          read = true;
+          return new Set(["A"]);
+        },
+        loadDiff: async (docId: string) => diffFor(docId),
+        listEmpty: noEmpty,
+        resolvePresenceIdentity: registryRow,
+        backfillConcurrency: 4,
+      });
+      const ws = new FakeWs();
+      channel.handleConnection(ws as never);
+      ws.hello("good");
+      await waitFor(() => pubsub.subscribing);
+
+      pubsub.gate.resolve();
+      await waitFor(() => ws.readyState === 3);
+      await new Promise((r) => setTimeout(r, 30));
+      expect(ws.closeCode).toBe(WS_CLOSE_RETRY);
+      expect(read).toBe(false); // never served from an unsubscribed channel
+      expect(ws.controls().some((c) => c.t === "ready")).toBe(false);
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off("unhandledRejection", onUnhandled);
+    }
+  });
+});

@@ -94,17 +94,14 @@ interface TopicState {
 export class RedisPubSub implements PubSub {
   private readonly topics = new Map<string, TopicState>();
   private closed = false;
-  private readonly closedSignal: Promise<never>;
-  private signalClosed!: (err: Error) => void;
+  /** One entry per Redis command in flight, removed when it settles, so a
+   *  long-lived process holds nothing per finished transition. */
+  private readonly closeWaiters = new Set<() => void>();
 
   constructor(
     private readonly pub: Redis,
     private readonly sub: Redis,
   ) {
-    this.closedSignal = new Promise<never>((_, reject) => {
-      this.signalClosed = reject;
-    });
-    this.closedSignal.catch(() => {});
     // Route every inbound binary message to the topic's local handlers.
     this.sub.on("messageBuffer", (channel: Buffer, message: Buffer) => {
       const st = this.topics.get(channel.toString());
@@ -151,13 +148,20 @@ export class RedisPubSub implements PubSub {
       throw err;
     }
     const state = st;
-    return () => this.release(topic, state, handler);
+    let done = false;
+    return () => {
+      // A second call must not remove a later registration of the same handler.
+      if (done) return Promise.resolve();
+      done = true;
+      return this.release(topic, state, handler);
+    };
   }
 
   async close(): Promise<void> {
     this.closed = true;
     this.topics.clear();
-    this.signalClosed(closedError());
+    for (const settle of this.closeWaiters) settle();
+    this.closeWaiters.clear();
     this.pub.disconnect();
     this.sub.disconnect();
   }
@@ -180,12 +184,19 @@ export class RedisPubSub implements PubSub {
       .then(async () => {
         if (st.handlers.size > 0 && !st.subscribed) {
           if (this.closed) throw closedError();
-          await Promise.race([this.sub.subscribe(topic), this.closedSignal]);
+          await this.command(this.sub.subscribe(topic), "reject");
           st.subscribed = true;
         } else if (st.handlers.size === 0 && st.subscribed && !this.closed) {
-          // A close mid-UNSUBSCRIBE ends the connection anyway: settle quietly.
-          await Promise.race([this.sub.unsubscribe(topic), this.closedSignal.catch(() => {})]);
-          st.subscribed = false;
+          try {
+            // A close mid-UNSUBSCRIBE ends the connection anyway: settle quietly.
+            await this.command(this.sub.unsubscribe(topic), "resolve");
+          } finally {
+            // Even when it failed: Redis may have dropped the channel (a
+            // disconnect does), and believing it still holds it would let the
+            // next subscriber resolve with nothing subscribed. A SUBSCRIBE to a
+            // channel Redis still holds is harmless; a missing one is not.
+            st.subscribed = false;
+          }
         }
       })
       .finally(() => {
@@ -195,6 +206,24 @@ export class RedisPubSub implements PubSub {
       });
     st.tail = run.catch(() => {});
     return run;
+  }
+
+  /** Await one Redis command, or settle early (`onClose`) once close() runs. */
+  private command(cmd: Promise<unknown>, onClose: "reject" | "resolve"): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      const waiter = () => (onClose === "reject" ? reject(closedError()) : resolve());
+      this.closeWaiters.add(waiter);
+      cmd.then(
+        () => {
+          this.closeWaiters.delete(waiter);
+          resolve();
+        },
+        (err: unknown) => {
+          this.closeWaiters.delete(waiter);
+          reject(err);
+        },
+      );
+    });
   }
 }
 
