@@ -1,0 +1,246 @@
+import { createHash, randomUUID } from "node:crypto";
+import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { createApp } from "../src/http/app.js";
+import { canReadAttachment, filterReadableBlobs, isEmbeddedInVault } from "../src/permissions/http-gates.js";
+import { listPublishedReadableDocsInVault, listReadableDocsInVault } from "../src/permissions/vault-docs.js";
+import { testAppDeps } from "./helpers/app.js";
+import { signUp, type TestUser } from "./helpers/auth.js";
+import { pool, resetDb } from "./helpers/db.js";
+import {
+  seedDeny,
+  seedFolder,
+  seedMember,
+  seedNote,
+  seedOrg,
+  seedShare,
+  seedVault,
+  seedVaultGrant,
+} from "./helpers/seed.js";
+
+/**
+ * Attachments of knowledge base pages for PUBLISHED-ONLY readers. Such a page
+ * is capped out of the reader's live readable set (`knowledge/base.ts`), so the
+ * attachment gates (`permissions/http-gates.ts`) used to treat it as hidden:
+ * a vault-wide reader had every image its DRAFT embeds withheld, and a scoped
+ * reader had no readable note granting any of them. Now the page's CURRENT
+ * approval (the newest `note_approvals` row) grants what it embeds, and
+ * nothing else: the draft, superseded approvals and pages the reader cannot
+ * read at all grant nothing.
+ *
+ * Both postures are run: "vault-wide" is a Read-only workspace (org-wide
+ * `view`), "scoped" a never-shared one where the reader holds `view` on the
+ * knowledge base folder by name. In both the editor writes drafts there.
+ */
+
+const app = createApp(testAppDeps());
+
+async function get(user: TestUser, path: string) {
+  return app.fetch(new Request(`http://local${path}`, { headers: { authorization: `Bearer ${user.token}` } }));
+}
+
+async function seedIndex(vaultId: string, docId: string, content: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO note_index (doc_id, vault_id, title, content) VALUES ($1, $2, $1, $3)
+     ON CONFLICT (doc_id) DO UPDATE SET content = EXCLUDED.content`,
+    [docId, vaultId, content],
+  );
+}
+
+async function seedApproval(vaultId: string, docId: string, content: string, by: string): Promise<void> {
+  await pool.query(
+    `INSERT INTO note_approvals (doc_id, vault_id, revision, content, approved_by)
+     VALUES ($1, $2, $3, $4, $5)`,
+    [docId, vaultId, createHash("sha256").update(content).digest("hex"), content, by],
+  );
+}
+
+/** A stored attachment; returns its id. */
+async function seedBlob(vaultId: string, orgId: string, relPath: string): Promise<string> {
+  const id = randomUUID();
+  const bytes = Buffer.from(`bytes of ${relPath}`);
+  await pool.query(
+    `INSERT INTO blobs (id, vault_id, org_id, sha256, size, mime, data, rel_path, filename)
+     VALUES ($1, $2, $3, $4, $5, 'image/png', $6, $7, $8)`,
+    [id, vaultId, orgId, createHash("sha256").update(bytes).digest("hex"), bytes.byteLength, bytes, relPath, relPath.split("/").pop()],
+  );
+  return id;
+}
+
+const P = {
+  pubCover: "attachments/cover-published.png",
+  pubInline: "attachments/Q3 chart.png", // embedded URL-encoded
+  pubWiki: "attachments/diagram.png", // embedded as ![[…]]
+  keptByPublished: "attachments/dropped-from-draft.png",
+  draftCover: "attachments/cover-draft.png",
+  draftInline: "attachments/draft-only.png",
+  superseded: "attachments/old-version.png",
+  unapproved: "attachments/unapproved.png",
+  denied: "attachments/denied-published.png",
+} as const;
+
+const OLD_APPROVAL = `---\nnoam_presentation_version: 1\nnoam_cover: ${P.pubCover}\n---\n# Rules\n\n![](${P.superseded})\n`;
+const PUBLISHED = [
+  "---",
+  "noam_presentation_version: 1",
+  `noam_cover: ${P.pubCover}`,
+  "---",
+  "# Rules",
+  "",
+  "![](attachments/Q3%20chart.png)",
+  "",
+  `![[${P.pubWiki}]]`,
+  "",
+  `![](${P.keptByPublished})`,
+  "",
+].join("\n");
+// The draft moved on: a new cover, a new image, the old-version image back in,
+// and one published image dropped.
+const DRAFT = [
+  "---",
+  "noam_presentation_version: 1",
+  `noam_cover: ${P.draftCover}`,
+  "---",
+  "# Rules",
+  "",
+  "![](attachments/Q3%20chart.png)",
+  "",
+  `![[${P.pubWiki}]]`,
+  "",
+  `![](${P.draftInline}) ![](${P.superseded})`,
+  "",
+].join("\n");
+
+type Mode = "vault-wide" | "scoped";
+
+async function fixture(mode: Mode) {
+  const owner = await signUp(`owner-${randomUUID()}@kbatt.test`);
+  const editor = await signUp(`editor-${randomUUID()}@kbatt.test`);
+  const reader = await signUp(`reader-${randomUUID()}@kbatt.test`);
+  const org = await seedOrg("KB Att Co", `kbatt-${randomUUID()}`);
+  await seedMember(org, owner.userId, "owner");
+  await seedMember(org, editor.userId, "member");
+  await seedMember(org, reader.userId, "member");
+  if (mode === "vault-wide") await seedVaultGrant(org, "view");
+  const vault = await seedVault(org);
+  const kb = await seedFolder(vault, null, "Knowledge base", "Knowledge base");
+  await pool.query(
+    "INSERT INTO knowledge_bases (folder_id, org_id, vault_id, created_by) VALUES ($1, $2, $3, $4)",
+    [kb, org, vault, owner.userId],
+  );
+  await seedShare(org, "folder", kb, editor.userId, "edit");
+  if (mode === "scoped") await seedShare(org, "folder", kb, reader.userId, "view");
+
+  // The published page: two approvals (the older one superseded), a newer draft.
+  const page = await seedNote(vault, kb, "Knowledge base/Rules.md", editor.userId);
+  await seedApproval(vault, page, OLD_APPROVAL, owner.userId);
+  await seedApproval(vault, page, PUBLISHED, owner.userId);
+  await seedIndex(vault, page, DRAFT);
+  // A page never approved.
+  const draftPage = await seedNote(vault, kb, "Knowledge base/Draft.md", editor.userId);
+  await seedIndex(vault, draftPage, `---\nnoam_cover: ${P.unapproved}\n---\n![](${P.unapproved})\n`);
+  // A published page hidden from the reader: its approval still shows an image
+  // its draft dropped.
+  const deniedPage = await seedNote(vault, kb, "Knowledge base/Secret.md", editor.userId);
+  await seedApproval(vault, deniedPage, `![](${P.denied})\n`, owner.userId);
+  await seedIndex(vault, deniedPage, "image removed\n");
+  await seedDeny(org, "file", deniedPage, reader.userId);
+
+  const blobs: Record<string, string> = {};
+  for (const p of Object.values(P)) blobs[p] = await seedBlob(vault, org, p);
+  return { owner, editor, reader, org, vault, page, draftPage, deniedPage, blobs };
+}
+
+const READER_SEES = [P.pubCover, P.pubInline, P.pubWiki, P.keptByPublished];
+const READER_NEVER = [P.draftCover, P.draftInline, P.superseded, P.unapproved, P.denied];
+
+beforeEach(async () => {
+  await resetDb();
+});
+afterAll(async () => {
+  await pool.end();
+});
+
+describe.each<Mode>(["vault-wide", "scoped"])("published-only knowledge base reader (%s)", (mode) => {
+  it("the fixture really makes the reader published-only on the page, and denied the secret one", async () => {
+    const f = await fixture(mode);
+    const live = await listReadableDocsInVault(f.reader.userId, f.vault);
+    const published = await listPublishedReadableDocsInVault(f.reader.userId, f.vault);
+    expect(live.has(f.page)).toBe(false);
+    expect(published.has(f.page)).toBe(true);
+    expect(published.has(f.draftPage)).toBe(true);
+    expect(published.has(f.deniedPage)).toBe(false);
+    expect((await listReadableDocsInVault(f.editor.userId, f.vault)).has(f.page)).toBe(true);
+  });
+
+  it("lists and serves exactly the current approval's cover and inline images", async () => {
+    const f = await fixture(mode);
+    const list = await get(f.reader, `/api/vaults/${f.vault}/blobs`);
+    expect(list.status).toBe(200);
+    const listed = ((await list.json()) as { blobs: { relPath?: string; rel_path?: string }[] }).blobs
+      .map((b) => b.relPath ?? b.rel_path)
+      .sort();
+    expect(listed).toEqual([...READER_SEES].sort());
+
+    for (const p of READER_SEES) {
+      const res = await get(f.reader, `/api/blobs/${f.blobs[p]}`);
+      expect(res.status, p).toBe(200);
+      expect(Buffer.from(await res.arrayBuffer()).toString()).toBe(`bytes of ${p}`);
+      expect(await canReadAttachment(f.reader.userId, f.vault, p), p).toBe(true);
+    }
+    for (const p of READER_NEVER) {
+      expect((await get(f.reader, `/api/blobs/${f.blobs[p]}`)).status, p).toBe(403);
+      expect(await canReadAttachment(f.reader.userId, f.vault, p), p).toBe(false);
+    }
+  });
+
+  it("a newer approval moves the reader's images with it", async () => {
+    const f = await fixture(mode);
+    // Publish the draft: its images become the reader's, the old cover goes.
+    await seedApproval(f.vault, f.page, DRAFT, f.owner.userId);
+    const out = await filterReadableBlobs(f.reader.userId, f.vault, Object.values(P).map((rel_path) => ({ rel_path })));
+    // The old cover and the dropped image are now embedded by no text at all:
+    // orphans, which only a vault-wide reader sees (as before this change).
+    const orphans = mode === "vault-wide" ? [P.pubCover, P.keptByPublished] : [];
+    expect(out.map((b) => b.rel_path).sort()).toEqual(
+      [P.draftCover, P.draftInline, P.pubInline, P.pubWiki, P.superseded, ...orphans].sort(),
+    );
+    expect(await canReadAttachment(f.reader.userId, f.vault, P.pubCover)).toBe(mode === "vault-wide");
+    // Still hidden: the never-approved page's draft and the denied page.
+    expect(await canReadAttachment(f.reader.userId, f.vault, P.unapproved)).toBe(false);
+    expect(await canReadAttachment(f.reader.userId, f.vault, P.denied)).toBe(false);
+  });
+
+  it("a superseded approval grants nothing, even when nothing else embeds the image", async () => {
+    const f = await fixture(mode);
+    await seedIndex(f.vault, f.page, PUBLISHED); // the draft no longer names old-version.png
+    // Scoped: nothing grants it. Vault-wide: an image no text embeds is an
+    // orphan, which vault-wide readers have always seen (attachment sync).
+    expect(await canReadAttachment(f.reader.userId, f.vault, P.superseded)).toBe(mode === "vault-wide");
+  });
+
+  it("writers still see the draft's images", async () => {
+    const f = await fixture(mode);
+    for (const p of [P.draftCover, P.draftInline, P.pubCover, P.unapproved]) {
+      expect(await canReadAttachment(f.editor.userId, f.vault, p), p).toBe(true);
+    }
+    const listed = await filterReadableBlobs(f.editor.userId, f.vault, Object.values(P).map((rel_path) => ({ rel_path })));
+    expect(listed.map((b) => b.rel_path)).toEqual(expect.arrayContaining([P.draftCover, P.draftInline, P.unapproved]));
+    if (mode === "vault-wide") {
+      // An owner reads every draft in a Read-only workspace.
+      for (const p of [P.draftCover, P.draftInline, P.unapproved, P.denied]) {
+        expect(await canReadAttachment(f.owner.userId, f.vault, p), p).toBe(true);
+      }
+    }
+  });
+});
+
+describe("isEmbeddedInVault", () => {
+  it("counts a live page's current approval, so adopting a new path never breaks a published image", async () => {
+    const f = await fixture("vault-wide");
+    expect(await isEmbeddedInVault(f.vault, P.keptByPublished)).toBe(true); // only in the approval
+    expect(await isEmbeddedInVault(f.vault, P.denied)).toBe(true); // a hidden page's approval still counts
+    expect(await isEmbeddedInVault(f.vault, "attachments/nowhere.png")).toBe(false);
+    await pool.query("UPDATE notes SET deleted_at = now() WHERE id = $1", [f.page]);
+    expect(await isEmbeddedInVault(f.vault, P.keptByPublished)).toBe(false);
+  });
+});

@@ -10,7 +10,7 @@ import {
   resolveAccessForUser,
   vaultBaseline,
 } from "./resolver.js";
-import { listReadableDocsInVault, vaultAccess } from "./vault-docs.js";
+import { listPublishedReadableDocsInVault, listReadableDocsInVault, vaultAccess } from "./vault-docs.js";
 import { userGroupIdsSql } from "./groups.js";
 import { kbDraftWriteAllowed } from "./kb-drafts.js";
 
@@ -93,6 +93,47 @@ const needleParams = (first: number) =>
 const needleCols = Array.from({ length: NEEDLES }, (_, k) => `n${k}`);
 const unnestNeedles = needleCols.map((c) => `p.${c}`);
 const singleNeedles = (first: number) => Array.from({ length: NEEDLES }, (_, k) => `$${first + k}`);
+
+/**
+ * The texts an attachment reference is looked for in, as one `t(content)` row
+ * set: the indexed LIVE text of the `liveIds` docs and the CURRENT approval
+ * (the newest `note_approvals` row, as `approvals/store.ts currentApproval`
+ * reads it) of the `approvedIds` docs. Superseded approvals never count. Used
+ * on both sides: on the grant side it is "the text this person reads", on the
+ * withhold side "the text hidden from them".
+ */
+function textsSql(vaultParam: string, liveIds: string, approvedIds: string): string {
+  return `(
+      SELECT ni.content FROM note_index ni
+       WHERE ni.vault_id = ${vaultParam} AND ni.doc_id = ANY(${liveIds}::text[])
+      UNION ALL
+      SELECT cur.content FROM (
+        SELECT DISTINCT ON (a.doc_id) a.content FROM note_approvals a
+         WHERE a.doc_id = ANY(${approvedIds}::text[])
+         ORDER BY a.doc_id, a.id DESC
+      ) cur
+    ) t`;
+}
+
+/**
+ * The two texts `userId` may read in `vaultId`: `live` is the live readable set
+ * (whose indexed text grants attachments); `published` the docs whose CURRENT
+ * approval they may read (whose approved text grants them too). The two differ
+ * only inside a knowledge base (`knowledge/base.ts`), where a published-only
+ * reader is in `published` but not in `live`, so the draft never grants them
+ * anything. `published` ⊇ `live`, and without a knowledge base in the vault the
+ * second listing is skipped because it would equal the first.
+ */
+async function readingSets(
+  userId: string,
+  vaultId: string,
+  db: Queryable,
+): Promise<{ live: Set<string>; published: Set<string> }> {
+  const live = await listReadableDocsInVault(userId, vaultId, db);
+  const { rows } = await db.query("SELECT 1 FROM knowledge_bases WHERE vault_id = $1 LIMIT 1", [vaultId]);
+  if (rows.length === 0) return { live, published: live };
+  return { live, published: await listPublishedReadableDocsInVault(userId, vaultId, db) };
+}
 
 /**
  * Does any of `docIds` (live note-index rows in `vaultId`) embed `relPath`?
@@ -215,9 +256,19 @@ export async function isEmbeddedInVault(
   relPath: string,
   db: Queryable = defaultPool,
 ): Promise<boolean> {
+  // A live note's current approval counts too: a published knowledge base page
+  // still shows an image its draft dropped, so that path must not move.
   const { rows } = await db.query(
-    `SELECT 1 FROM note_index ni
-      WHERE ni.vault_id = $1 AND ${embedsSql("ni", singleNeedles(2), "withhold")}
+    `SELECT 1 FROM (
+        SELECT ni.content FROM note_index ni WHERE ni.vault_id = $1
+        UNION ALL
+        SELECT cur.content FROM (
+          SELECT DISTINCT ON (a.doc_id) a.content FROM note_approvals a
+            JOIN notes n ON n.id = a.doc_id AND n.vault_id = $1 AND n.deleted_at IS NULL
+           ORDER BY a.doc_id, a.id DESC
+        ) cur
+      ) t
+      WHERE ${embedsSql("t", singleNeedles(2), "withhold")}
       LIMIT 1`,
     [vaultId, ...referenceNeedles([relPath]).map((n) => n[0])],
   );
@@ -260,14 +311,13 @@ export async function canReadAttachment(
   }
   if (!relPath) return false; // legacy blob w/o a path — no readable note to tie it to
 
-  const readable = await listReadableDocsInVault(userId, vaultId, db);
-  if (readable.size === 0) return false;
+  const { live, published } = await readingSets(userId, vaultId, db);
+  if (published.size === 0) return false;
   const { rows } = await db.query<{ ok: number }>(
-    `SELECT 1 AS ok FROM note_index ni
-      WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-        AND ${embedsSql("ni", singleNeedles(3), "grant")}
+    `SELECT 1 AS ok FROM ${textsSql("$1", "$2", "$3")}
+      WHERE ${embedsSql("t", singleNeedles(4), "grant")}
       LIMIT 1`,
-    [vaultId, [...readable], ...referenceNeedles([relPath]).map((n) => n[0])],
+    [vaultId, [...live], [...published], ...referenceNeedles([relPath]).map((n) => n[0])],
   );
   return rows.length > 0;
 }
@@ -292,31 +342,34 @@ async function withheldFromVaultWide(
   db: Queryable,
 ): Promise<Set<string>> {
   if (paths.length === 0) return new Set();
-  const readable = await listReadableDocsInVault(userId, vaultId, db);
+  const { live: readable, published } = await readingSets(userId, vaultId, db);
   const { rows: live } = await db.query<{ id: string }>(
     `SELECT id FROM notes WHERE vault_id = $1 AND deleted_at IS NULL
      UNION
      SELECT id FROM files WHERE vault_id = $1`,
     [vaultId],
   );
-  const hidden = live.map((r) => r.id).filter((id) => !readable.has(id));
-  if (hidden.length === 0) return new Set();
+  // Hidden text is the DRAFT of every doc not live-readable (a published-only
+  // page's draft included) and the PUBLISHED text of every doc not readable at
+  // all, so an image only a hidden page's approval still shows stays hidden.
+  const draftHidden = live.map((r) => r.id).filter((id) => !readable.has(id));
+  if (draftHidden.length === 0) return new Set();
+  const fullyHidden = draftHidden.filter((id) => !published.has(id));
   const { rows } = await db.query<{ rel_path: string }>(
     `SELECT p.rel_path
-       FROM unnest($4::text[], ${needleParams(5)}) AS p(rel_path, ${needleCols.join(", ")})
+       FROM unnest($6::text[], ${needleParams(7)}) AS p(rel_path, ${needleCols.join(", ")})
       WHERE EXISTS (
-        SELECT 1 FROM note_index ni
-         WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-           AND ${embedsSql("ni", unnestNeedles, "withhold")}
+        SELECT 1 FROM ${textsSql("$1", "$2", "$3")}
+         WHERE ${embedsSql("t", unnestNeedles, "withhold")}
       )
         AND NOT EXISTS (
-        -- The rescue ("a note they CAN read embeds it too") is a grant, so it
-        -- matches case-sensitively, like the scoped read gates.
-        SELECT 1 FROM note_index ni
-         WHERE ni.vault_id = $1 AND ni.doc_id = ANY($3::text[])
-           AND ${embedsSql("ni", unnestNeedles, "grant")}
+        -- The rescue ("a text they CAN read embeds it too": a live note's index,
+        -- or the current approval of a page they may read published) is a
+        -- grant, so it matches case-sensitively, like the scoped read gates.
+        SELECT 1 FROM ${textsSql("$1", "$4", "$5")}
+         WHERE ${embedsSql("t", unnestNeedles, "grant")}
       )`,
-    [vaultId, hidden, [...readable], paths, ...referenceNeedles(paths)],
+    [vaultId, draftHidden, fullyHidden, [...readable], [...published], paths, ...referenceNeedles(paths)],
   );
   return new Set(rows.map((r) => r.rel_path));
 }
@@ -347,8 +400,8 @@ export async function filterReadableBlobs<T extends { rel_path: string | null }>
     return withheld.size === 0 ? blobs : blobs.filter((b) => !b.rel_path || !withheld.has(b.rel_path));
   }
 
-  const readable = await listReadableDocsInVault(userId, vaultId, db);
-  if (readable.size === 0) return [];
+  const { live, published } = await readingSets(userId, vaultId, db);
+  if (published.size === 0) return [];
   // A falsy rel_path can never match (it has no needle to search for), so it is
   // dropped here exactly as the old `!!b.rel_path` guard dropped it.
   const paths = [...new Set(blobs.map((b) => b.rel_path).filter((p): p is string => !!p))];
@@ -358,13 +411,12 @@ export async function filterReadableBlobs<T extends { rel_path: string | null }>
   // raw path is what maps the answer back onto the blob rows.
   const { rows } = await db.query<{ rel_path: string }>(
     `SELECT p.rel_path
-       FROM unnest($3::text[], ${needleParams(4)}) AS p(rel_path, ${needleCols.join(", ")})
+       FROM unnest($4::text[], ${needleParams(5)}) AS p(rel_path, ${needleCols.join(", ")})
       WHERE EXISTS (
-        SELECT 1 FROM note_index ni
-         WHERE ni.vault_id = $1 AND ni.doc_id = ANY($2::text[])
-           AND ${embedsSql("ni", unnestNeedles, "grant")}
+        SELECT 1 FROM ${textsSql("$1", "$2", "$3")}
+         WHERE ${embedsSql("t", unnestNeedles, "grant")}
       )`,
-    [vaultId, [...readable], paths, ...referenceNeedles(paths)],
+    [vaultId, [...live], [...published], paths, ...referenceNeedles(paths)],
   );
   const referenced = new Set(rows.map((r) => r.rel_path));
   return blobs.filter((b) => !!b.rel_path && referenced.has(b.rel_path));
