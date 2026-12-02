@@ -400,7 +400,8 @@ describe("published-only readers: legacy route and draft metadata", () => {
       seen.push(...res.body.items);
       cursor = res.body.nextCursor;
       if (!cursor) break;
-      const c = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
+      // A signed cursor: its JSON body, then "." and the MAC.
+      const c = JSON.parse(Buffer.from(cursor.split(".")[0]!, "base64url").toString("utf8"));
       expect(c.t, `cursor after ${c.d}`).toBe(await approvedUs(c.d));
     }
     const byId = new Map(seen.map((i) => [i.docId, i]));

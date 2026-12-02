@@ -1355,9 +1355,78 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   per page), the vector list 100 distinct pages whatever `passagesPerPage` (`searchChunkVectors` `maxPages`, in SQL, so each
   keeps its best `passagesPerPage` chunks; after an index scan picks the pages, an exact pass over those pages
   only refills their passages), and an index scan short of `k` always falls back to the exact scan. A `?k=` call with no `limit`/`cursor` reaches the legacy `{ results }`
-  search in `graph.ts`, on the same ranking and sets (published-only pages, no hidden kinds). `GET /api/vaults/:vaultId/personal-space`
+  search in `graph.ts`, over the same sets (published-only pages, no hidden kinds) and the same fused ranking, but
+  with neither graph expansion nor ranking signals (see Graph-aware retrieval below). `GET /api/vaults/:vaultId/personal-space`
   returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
   `tests/search-api.test.ts`, `tests/hybrid-search.test.ts`; latency `pnpm run bench:hybrid` (opt-in).
+  **Graph-aware retrieval** (#203): web search, MCP `search_notes` and the Ask (`hybridSearch` `graph` +
+  `signals`) follow ONE hop from the top `GRAPH.seeds` (3) direct hits along `[[wikilinks]]` (`note_links`, which
+  holds link-valued properties too) and typed relationships (`note_relationships`), at most `perSeed` (3) per seed
+  and `max` (6) per search, the query's own matches first (`index/graph-expansion.ts`). A neighbor is resolved
+  ONLY among the pages the search runs over (after every gate, hidden kind and web operator), so an unreadable
+  target is never reached; of two pages with the linked name, the one nearest the linking page. A seed's links
+  come from the text the caller is SERVED of it: a seed searched in its approved reading (published-only, or
+  approved-first for MCP and the Ask) follows its current approval's links only, never `note_links` /
+  `note_relationships` (the draft's), read from that approval's first `LINK_SCAN_CHARS` only (one
+  `note_approvals_doc_idx` probe per seed, `ORDER BY id DESC LIMIT 1`, never its history). A published-only
+  neighbor is reached by a WIKILINK only, looked up and matched by its approved name and needing an approval, so an
+  unpublished rename moves nothing for that reader; a legacy approval with no stored name is found under the name
+  `publishedFace` gives it, "Untitled" included. A typed relationship resolves only among pages the caller reads
+  LIVE, by their indexed identity (`note_knowledge_identities`), exactly one holder or nothing: `query_knowledge`
+  traversal's rule, whose readable set is live only. So a published-only page is never a relationship target and
+  its approved ids are not counted (no approval is read to resolve one, and no draft can move one); known gap: a
+  relationship from a page the caller reads to an id that only a published-only page holds is not followed, and
+  one whose id a page read live AND a published-only page both hold resolves to the live one. A note deleted after
+  the readable set was taken is no relationship target (the identity lookup joins live notes) and no web result
+  (the web's time and detail queries skip it). The rows read are bounded: one 20 000-character head per seed
+  (`LINK_SCAN_CHARS`), its first `MAX_EDGES_PER_SEED` (50) links each checked by one `note_links` primary-key
+  probe on `(from_doc, to_title)` alone, and its first 50 relationships through a per-seed `LIMIT`, so at most
+  seeds × 50 rows of each kind. Resolving link names hands back at most `LINK_CANDIDATES_PER_NAME` (16) pages per
+  name (one more is read to know it is crowded; path, then file name, then title order): a name more pages answer
+  to is CROWDED and resolves only by its full path, never by guessing a copy, so 10 000 `README`s cost 17 rows. A
+  published-only candidate is matched by its approved name, which is on its current approval, so whenever a seed
+  has a link the lookup reads ONE current approval (an index probe, `left(content, 8000)` only for a legacy one
+  with no stored name) for every page of the caller's published-only set before the name filter; a fresh
+  neighbor's approval is checked with one `EXISTS` probe, never its history. The neighbors are one more fused RRF list,
+  each capped at `belowSeed` (0.98) of the LOWEST seed's score, so the top direct hits keep their places. A neighbor
+  the query matched none of the words of is `graph.linkedOnly` (`search_notes` marks it `linkedFrom` + `via`); a
+  direct match a link raised is still a direct hit. The Ask (`hybridSearch` `neighborsBeyondK`, `topK`) gives its
+  six DIRECT slots to the six pages with the best relevance of their own (`directScore`, no graph lift), so a link
+  never pushes out a direct hit, then takes up to `ASK_LINKED_BEYOND_K` (3) more pages the graph lifted (linked-only,
+  or a direct match a link raised from further down) that rank before the sixth direct one (any rank when there are
+  fewer than six). Each of the six carries `primaryRank` (its place by its own relevance; `search_notes` passes it
+  only for the Ask's internal `linkedBeyondK`), and the Ask reads and budgets those six FIRST, in that order, then
+  the pages the graph lifted (direct ones, then linked-only), so a lifted or linked page only gets what the six
+  leave (a primary hit is still cut to `maxDocChars` and to whatever budget is left when it is read).
+  `search_notes` drops a linked-only result whose seed it did not return (deleted since the search), so
+  `linkedFrom` always names a returned row.
+  Then the ranking signals (`index/ranking-signals.ts`): helpful votes, views (180 days, decayed over 90) and recency
+  for time questions only (a published-only page by its approval's time) are on; `verified` (approved text served), `stale` and `structure` (inbound links from pages the caller reads live) are
+  implemented and tested but weighted 0, because the ablation found each cost a kind of question
+  (`DEFAULT_SIGNAL_WEIGHTS`). Workspace-wide aggregates over pages already retrieved, a multiplier within
+  ±`SIGNAL_CAP` (0.5%), so they only break near-ties; page ranks are competition ranks, so a true tie stays one.
+  Signals are judged at one moment per search (`hybridSearch` `now`, which usage and recency read instead of SQL
+  `now()`; usage reads the 180 days ENDING at that moment, never more): the web search cursor carries it (`n`) and
+  a hash of the ORDER of the ranked rows (`r`, `rankHashOf`: their ids in order, never their scores), and is signed with the `query_knowledge`
+  cursor's HMAC (`knowledge/query.ts sealCursor` / `openCursor`, which also bind the person and the vault into the
+  MAC, `cursorBind`, and compare it with `timingSafeEqual`), so an edited cursor or one replayed by someone else is
+  400 `invalid_cursor` and the client cannot pick the moment. A later page whose ORDER differs from page one's
+  (an edit, a delete, a vote or view that swaps two rows) is 400 `invalid_cursor` too, never a repeated or skipped
+  row; one whose scores moved but whose order did not (a first view of the top hit) is served, starting by position
+  right after the cursor's row. The web app reads page one only. The next cursor starts after the last row SHOWN (a row
+  deleted between the time and detail queries is not named in it, and the hash leaves it out). MCP
+  `query_knowledge` takes `near` (≤ 1000 chars): its candidates are what `search_notes` would rank for that text
+  inside the tool's readable set, i.e. pages read LIVE only (a published-only knowledge base page is not in it, as
+  for every `query_knowledge` filter, since its property filters and evidence read the live text; the tool
+  description says so), with the same search set, `mcpQueryEmbedCheck` with tool `query_knowledge`, graph and
+  signals (`QUERY_KNOWLEDGE_NEAR_K` 200); then `where` / `traverse` / `text` narrow them and results come in rank
+  order. A `near` cursor carries a hash of the ranking (its mode and order) and the moment it was judged at
+  (`rankHash`, `rankAt`): another ranking (a run tainted by page one now searching keyword-only, a vote that broke
+  a tie) is `cursor_expired`, never a skipped or repeated row. `parseKnowledgeArgs` refuses `near` for every other
+  caller (the HTTP `knowledge/query` route, factory selectors). Ablation: `RETRIEVAL_EVAL_ABLATION=1 pnpm run
+  eval:retrieval` (its `#202 baseline` row also turns competition ranks off, `setRetrievalTuning` `tieRanks`), and
+  the eval holds a separate floor for the linked questions (`LINKED_FLOORS`).
+  Proofs: `tests/graph-retrieval.test.ts`.
   **Saved filters** (migration 052; `filters/`, `http/routes/filters.ts`; the web's Filters group and window
   are its UI). `saved_filters` holds a person's own filters per (vault, user): a name (1–60, unique per person
   case-insensitively) and 1–8 rules `{ field, op, value }`, all of which a page must meet. Fields `type`, `team`,

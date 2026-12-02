@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import type pg from "pg";
 import { config } from "../config.js";
 import { pgText } from "../db/text.js";
@@ -29,6 +29,12 @@ export interface PropertyPredicate {
 
 export interface KnowledgeQuery {
   text?: string;
+  /**
+   * A semantic entry point (MCP `query_knowledge` only, #203): the candidates
+   * are the pages `deps.near` ranks for this text, in that order, and every
+   * filter and traversal below narrows them.
+   */
+  near?: string;
   where?: PropertyPredicate[];
   traverse?: {
     fromDocId: string;
@@ -64,6 +70,15 @@ interface CursorPayload {
   readableHash: string;
   indexHash: string;
   lastDocId: string;
+  /**
+   * `near` only: the ranking the first page was cut from (its mode and its
+   * order). A cursor is a position in THAT order; another ranking (the
+   * embedder refused for a run that is now tainted, a vote that broke a tie)
+   * expires it rather than skip or repeat a row.
+   */
+  rankHash?: string;
+  /** `near` only: the moment the ranking was judged at (epoch ms), so later pages are ranked at the same moment. */
+  rankAt?: number;
 }
 
 interface IndexedState {
@@ -96,25 +111,53 @@ function stable(value: unknown): string {
   return JSON.stringify(value);
 }
 
-function encodeCursor(payload: CursorPayload): string {
+/**
+ * A cursor the server signed: `<base64url JSON>.<HMAC-SHA256 of it>`. Used by
+ * `query_knowledge` and the web search (`http/routes/search.ts`), so no
+ * caller can choose a cursor's fields (a position, the moment a ranking was
+ * judged at) by editing one. The MAC also covers `bind`, the person and
+ * workspace it was handed to, so a cursor opens only for them.
+ */
+export function sealCursor(payload: unknown, bind: string): string {
   const body = Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-  return `${body}.${cursorSignature(body)}`;
+  return `${body}.${cursorSignature(body, bind)}`;
 }
 
-function cursorSignature(body: string): string {
-  return createHmac("sha256", config.jwtSecret).update(body, "utf8").digest("base64url");
-}
-
-function decodeCursor(value: string): CursorPayload {
-  if (value.length > 8_192) {
-    throw new KnowledgeQueryError("cursor_expired", "The query cursor is invalid");
-  }
+/** The payload of a cursor {@link sealCursor} made for `bind`, or null for anything else (forged, edited, someone else's, too long). */
+export function openCursor(value: string, bind: string, maxLength = 8_192): unknown {
+  if (value.length > maxLength) return null;
   const [body, checksum, extra] = value.split(".");
-  if (!body || !checksum || extra || cursorSignature(body) !== checksum) {
+  if (!body || !checksum || extra !== undefined) return null;
+  const want = Buffer.from(cursorSignature(body, bind), "utf8");
+  const got = Buffer.from(checksum, "utf8");
+  if (got.length !== want.length || !timingSafeEqual(got, want)) return null;
+  try {
+    return JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as unknown;
+  } catch {
+    return null;
+  }
+}
+
+/** What a cursor is bound to: the person (or credential actor) and the workspace collection. */
+export function cursorBind(actorId: string, vaultId: string): string {
+  return `${actorId}\u0000${vaultId}`;
+}
+
+function encodeCursor(payload: CursorPayload): string {
+  return sealCursor(payload, cursorBind(payload.actorId, payload.vaultId));
+}
+
+function cursorSignature(body: string, bind: string): string {
+  return createHmac("sha256", config.jwtSecret).update(`${bind}\u0000${body}`, "utf8").digest("base64url");
+}
+
+function decodeCursor(value: string, bind: string): CursorPayload {
+  const opened = openCursor(value, bind);
+  if (opened === null) {
     throw new KnowledgeQueryError("cursor_expired", "The query cursor is invalid");
   }
   try {
-    const payload = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Partial<CursorPayload>;
+    const payload = opened as Partial<CursorPayload>;
     if (
       !payload ||
       typeof payload.actorId !== "string" ||
@@ -122,7 +165,9 @@ function decodeCursor(value: string): CursorPayload {
       typeof payload.queryHash !== "string" ||
       typeof payload.readableHash !== "string" ||
       typeof payload.indexHash !== "string" ||
-      typeof payload.lastDocId !== "string"
+      typeof payload.lastDocId !== "string" ||
+      (payload.rankHash !== undefined && typeof payload.rankHash !== "string") ||
+      (payload.rankAt !== undefined && !Number.isSafeInteger(payload.rankAt))
     ) {
       throw new Error("invalid cursor payload");
     }
@@ -244,7 +289,15 @@ function predicateSql(
 
 export function createKnowledgeQuery(
   scope: { actorId: string; vaultId: string },
-  deps: { db?: Queryable; readableDocs?: typeof listReadableDocsInVault } = {},
+  deps: {
+    db?: Queryable;
+    readableDocs?: typeof listReadableDocsInVault;
+    /**
+     * Ranks `near` over `readable` (the set computed below), best first. It
+     * must return only ids of `readable`; anything else is dropped anyway.
+     */
+    near?: (text: string, readable: ReadonlySet<string>, at: number) => Promise<{ ids: string[]; mode: string }>;
+  } = {},
 ) {
   const db = deps.db ?? defaultPool;
   const readableDocs = deps.readableDocs ?? listReadableDocsInVault;
@@ -305,8 +358,12 @@ export function createKnowledgeQuery(
     );
 
     let after = "";
+    let cursorRankHash: string | undefined;
+    let rankAt = Date.now();
     if (query.page?.cursor) {
-      const cursor = decodeCursor(query.page.cursor);
+      const cursor = decodeCursor(query.page.cursor, cursorBind(scope.actorId, scope.vaultId));
+      cursorRankHash = cursor.rankHash;
+      if (cursor.rankAt !== undefined) rankAt = cursor.rankAt;
       if (
         cursor.actorId !== scope.actorId ||
         cursor.vaultId !== scope.vaultId ||
@@ -322,6 +379,23 @@ export function createKnowledgeQuery(
     let candidates = noteIds;
     if (query.traverse) {
       candidates = await traversalCandidates(db, scope.vaultId, noteIds, query.traverse);
+    }
+    // `near`: the ranked seeds, narrowed to what the steps above left, in rank order.
+    let ranked: string[] | null = null;
+    let rankHash: string | undefined;
+    if (query.near !== undefined) {
+      if (!deps.near) throw new Error("query_knowledge: near needs a ranking (the MCP tool's)");
+      const allowed = new Set(candidates);
+      const seeded = await deps.near(query.near, new Set(noteIds), rankAt);
+      ranked = [...new Set(seeded.ids)].filter((id) => allowed.has(id));
+      candidates = ranked;
+      rankHash = hash(`${seeded.mode}\0${ranked.join("\0")}`);
+      if (query.page?.cursor && cursorRankHash !== rankHash) {
+        throw new KnowledgeQueryError(
+          "cursor_expired",
+          "The ranking changed since this page was read: run the query again without a cursor",
+        );
+      }
     }
     if (candidates.length === 0) return { items: [], count: 0, nextCursor: null };
 
@@ -342,7 +416,18 @@ export function createKnowledgeQuery(
     );
     const count = Number(countRows[0]?.count ?? 0);
 
-    params.push(after, limit + 1);
+    let order = "n.id";
+    let afterSql: string;
+    if (ranked) {
+      params.push(ranked, after);
+      const rank = `array_position($${params.length - 1}::text[], n.id)`;
+      order = `${rank}, n.id`;
+      afterSql = `${rank} > coalesce(array_position($${params.length - 1}::text[], $${params.length}::text), 0)`;
+    } else {
+      params.push(after);
+      afterSql = `n.id > $${params.length}`;
+    }
+    params.push(limit + 1);
     const { rows } = await db.query<{
       doc_id: string;
       document_id: string | null;
@@ -352,8 +437,8 @@ export function createKnowledgeQuery(
       `SELECT n.id AS doc_id, ki.document_id, ni.title, n.rel_path
          FROM notes n JOIN note_index ni ON ni.doc_id = n.id
          LEFT JOIN note_knowledge_identities ki ON ki.doc_id = n.id
-        WHERE ${where} AND n.id > $${params.length - 1}
-        ORDER BY n.id LIMIT $${params.length}`,
+        WHERE ${where} AND ${afterSql}
+        ORDER BY ${order} LIMIT $${params.length}`,
       params,
     );
     const hasMore = rows.length > limit;
@@ -386,7 +471,7 @@ export function createKnowledgeQuery(
     );
     const lastDocId = pageRows.at(-1)?.doc_id;
     const nextCursor = hasMore && lastDocId
-      ? encodeCursor({ ...scope, queryHash, readableHash, indexHash, lastDocId })
+      ? encodeCursor({ ...scope, queryHash, readableHash, indexHash, lastDocId, ...(rankHash ? { rankHash, rankAt } : {}) })
       : null;
     return { items, count, nextCursor };
   };

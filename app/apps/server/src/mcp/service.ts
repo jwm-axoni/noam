@@ -2456,7 +2456,11 @@ export async function searchNotes(
    * Pages whose text the query may carry: the Ask's open note, whose selection
    * and name its chips put in the question (see {@link mayEmbedQueryFor}).
    */
-  opts: { contextDocIds?: string[] } = {},
+  opts: {
+    contextDocIds?: string[];
+    /** Linked pages that may come on top of `k` (the Ask: its few sources stay direct hits). */
+    linkedBeyondK?: number;
+  } = {},
 ) {
   await requireVaultInScope(ctx.auth, vaultId);
   const limit = Number.isFinite(k) && k > 0 ? Math.min(Math.trunc(k), 50) : 10;
@@ -2472,6 +2476,10 @@ export async function searchNotes(
     mayEmbedQuery: mayEmbedQueryFor(ctx.auth, opts.contextDocIds ?? []),
     // Pages whose passages are not written yet still match on the note index.
     pageLists: [await noteTextRanks({ vaultId, query, docIds: live, k: 50 })],
+    // One hop along links and relationships, then the capped ranking signals (#203).
+    graph: true,
+    neighborsBeyondK: opts.linkedBeyondK,
+    signals: true,
   });
   const pages = result.pages;
   await mcpRecordReturned(ctx.auth, pages.map((p) => p.docId), "search_notes");
@@ -2495,6 +2503,10 @@ export async function searchNotes(
       headingPath: best?.headingPath ?? null,
       blockId: best?.blockId ?? null,
       revision: best?.revision ?? null,
+      // Found through a link or relationship from another result, not by its own words.
+      ...(p.graph?.linkedOnly ? { linkedFrom: p.graph.fromDocId, via: p.graph.via } : {}),
+      // Internal (the Ask's `linkedBeyondK` only): one of its primary hits, and its own-relevance place.
+      ...(opts.linkedBeyondK && p.primaryRank !== undefined ? { primaryRank: p.primaryRank } : {}),
       passages: p.passages.map((x) => ({
         headingPath: x.headingPath,
         blockId: x.blockId,
@@ -2506,8 +2518,14 @@ export async function searchNotes(
       ...(gov && p.access === "live" ? { freshness: gov.freshness(p.docId) } : {}),
     });
   }
-  return out;
+  // A page here only through a link is shown only beside the page that led to
+  // it: when that seed went (deleted since the search), the link goes with it.
+  const returned = new Set(out.map((r) => r.docId));
+  return out.filter((r) => !("linkedFrom" in r) || returned.has(r.linkedFrom as string));
 }
+
+/** Pages a `near` query seeds from: the filters then narrow them (a result page holds at most 50). */
+export const QUERY_KNOWLEDGE_NEAR_K = 200;
 
 /**
  * Run the structured knowledge query through the same actor/vault scope as the
@@ -2538,6 +2556,32 @@ export async function queryKnowledgeTool(
           );
           for (const id of await hiddenStaleDocs(ctx.auth.organizationId, vid, db)) readable.delete(id);
           return readable;
+        },
+        // `near` (#203): the candidates are what search_notes would rank for
+        // the text, inside this query's readable set. The same search set
+        // (`mcpSearchReadings`: hidden kinds, and stale-hidden and obsolete pages
+        // via `hiddenStaleDocs`, left out), the same query-embedding gate (an external embedder never
+        // gets a query a tainted run could have built from managed text), graph
+        // expansion and signals. Published-only pages are not in this tool's
+        // readable set, so only live-readable pages are ever seeds.
+        near: async (text, readable, at) => {
+          const { live } = await mcpSearchReadings(ctx.auth, vaultId, "query_knowledge");
+          const pool = new Set([...live].filter((id) => readable.has(id)));
+          const result = await hybridSearch({
+            orgId: ctx.auth.organizationId,
+            vaultId,
+            query: text,
+            k: QUERY_KNOWLEDGE_NEAR_K,
+            live: pool,
+            approvedFirst: true,
+            mayEmbedQuery: (embedder) => mcpQueryEmbedCheck(ctx.auth, [], embedder.model, undefined, "query_knowledge"),
+            pageLists: [await noteTextRanks({ vaultId, query: text, docIds: pool, k: 50 })],
+            graph: true,
+            signals: true,
+            now: at,
+          });
+          // The mode is part of the ranking a cursor is bound to (keyword-only once a tainted run's embed is refused).
+          return { ids: result.pages.map((p) => p.docId), mode: `${result.vector}:${result.strategy ?? ""}` };
         },
       },
     )(query);

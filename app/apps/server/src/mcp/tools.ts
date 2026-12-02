@@ -164,11 +164,28 @@ function boundedString(value: unknown, label: string, max: number): string {
   return value;
 }
 
-/** Convert the public flat MCP arguments into the internal bounded query. */
-export function parseKnowledgeArgs(args: Args): { vaultId: string; query: KnowledgeQuery } {
+/** Longest `near` text: a question, not a document. */
+export const KNOWLEDGE_NEAR_MAX = 1_000;
+
+/**
+ * Convert the public flat MCP arguments into the internal bounded query.
+ * `near` (a semantic entry point, #203) is the MCP tool's alone: it needs the
+ * credential's search gates (`queryKnowledgeTool`), so every other caller of
+ * this parser refuses it rather than silently ignoring it.
+ */
+export function parseKnowledgeArgs(
+  args: Args,
+  opts: { near?: boolean } = {},
+): { vaultId: string; query: KnowledgeQuery } {
   const vaultId = boundedString(args.vaultId, "vaultId", 256);
   const query: KnowledgeQuery = {};
   if (args.text !== undefined) query.text = boundedString(args.text, "text", 4_096);
+  if (args.near !== undefined) {
+    if (!opts.near) throw new McpToolError("near is only available on the MCP query_knowledge tool");
+    const near = boundedString(args.near, "near", KNOWLEDGE_NEAR_MAX);
+    if (near.trim() === "") throw new McpToolError("near must contain some text");
+    query.near = near;
+  }
   if (args.consistency !== undefined) {
     if (args.consistency !== "current-only" && args.consistency !== "allow-stale") {
       throw new McpToolError("consistency must be current-only or allow-stale");
@@ -385,12 +402,18 @@ const BASE_TOOLS: McpTool[] = [
   {
     name: "query_knowledge",
     description:
-      "Query the properties and named relationships of notes you can access. Supports typed property predicates, bounded incoming/outgoing traversal, current-index checks, and paginated source evidence.",
+      "Query the properties and named relationships of notes you can access. Supports typed property predicates, bounded incoming/outgoing traversal, current-index checks, and paginated source evidence. With `near`, the candidates are the notes you read live that search_notes ranks for that text (keyword and meaning search, one hop along links), best first, and the filters and traversal then narrow them; without it, results are in docId order. Like every query_knowledge filter, `near` covers only notes you can read live: a knowledge base page you may read only as published is not included (find it with search_notes and read it with read_approved_note). A cursor from a `near` query expires when the ranking changes between pages.",
     inputSchema: {
       type: "object",
       properties: {
         vaultId: S("Vault id from list_vaults"),
         text: S("Optional text to find in readable notes"),
+        near: {
+          type: "string",
+          maxLength: KNOWLEDGE_NEAR_MAX,
+          description:
+            "Optional question or description: start from the notes search_notes would rank for it (same scope and egress rules), best first, then apply where/traverse/text. Only notes you read live: published-only knowledge base pages are left out (use search_notes for those)",
+        },
         where: {
           type: "array",
           maxItems: 16,
@@ -429,7 +452,7 @@ const BASE_TOOLS: McpTool[] = [
     },
     annotations: { readOnlyHint: true },
     handler: (ctx, args) => {
-      const { vaultId, query } = parseKnowledgeArgs(args);
+      const { vaultId, query } = parseKnowledgeArgs(args, { near: true });
       return queryKnowledgeTool(ctx, vaultId, query);
     },
   },

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { Hono } from "hono";
 import { pool } from "../../db/pool.js";
 import { HYBRID_MAX_PAGES, hybridSearch, publishedFace } from "../../index/hybrid-search.js";
+import { cursorBind, openCursor, sealCursor } from "../../knowledge/query.js";
 import { listPublishedReadableDocsInVault } from "../../permissions/vault-docs.js";
 import { revisionOf, type DocWriter } from "../../mcp/doc-writer.js";
 import { EXCERPT_CONCURRENCY, excerptOf, mapLimit } from "../../portal/excerpt.js";
@@ -82,18 +83,48 @@ interface SearchCursor {
   /** Last edit, epoch microseconds. */
   t: string;
   d: string;
+  /**
+   * The moment the first page's ranking signals were judged at (epoch ms):
+   * every later page is scored at the same moment, so recency's decay between
+   * requests cannot drop a row below its own cursor and show it twice.
+   */
+  n?: string;
+  /**
+   * A hash of every ranked row (id, score bucket, time) as page one cut them:
+   * a later page whose ranking differs (a vote, a view, an edit, a delete) is
+   * refused, never shown with a row repeated or skipped.
+   */
+  r?: string;
 }
 
 const PG_BIGINT_MAX = 9223372036854775807n;
 const CURSOR_D_UNITS = 1024;
 const CURSOR_RAW_CHARS = Math.ceil((CURSOR_D_UNITS * 6 + 256) / 3) * 4;
+/** The "." and the base64url HMAC-SHA256 a sealed cursor ends with. */
+const CURSOR_MAC_CHARS = 1 + 43;
 
 export function queryFingerprint(q: string): string {
   return createHash("sha256").update(q, "utf8").digest("hex").slice(0, 16);
 }
 
-export function encodeSearchCursor(c: SearchCursor): string {
-  return Buffer.from(JSON.stringify(c), "utf8").toString("base64url");
+/**
+ * Signed (`sealCursor`, the `query_knowledge` scheme) for this person and
+ * vault, so a client cannot pick its position or its judged-at time, nor
+ * replay it as someone else.
+ */
+export function encodeSearchCursor(c: SearchCursor, userId: string, vaultId: string): string {
+  return sealCursor(c, cursorBind(userId, vaultId));
+}
+
+/**
+ * The ranking a cursor holds still: the ORDER of the ranked rows (their ids,
+ * in order), never their scores, so a view or vote that moves a score but no
+ * row keeps the cursor good.
+ */
+export function rankHashOf(rows: ReadonlyArray<{ d: string }>): string {
+  const h = createHash("sha256");
+  for (const r of rows) h.update(`${r.d}\n`, "utf8");
+  return h.digest("base64url").slice(0, 32);
 }
 
 function isBigint(v: unknown): v is string {
@@ -101,10 +132,10 @@ function isBigint(v: unknown): v is string {
 }
 
 /** Validated like `/notes-list`'s cursor: a bad one (or one from another query) is a 400, never a 500. */
-export function decodeSearchCursor(raw: string, q: string): SearchCursor {
-  if (raw.length <= CURSOR_RAW_CHARS) {
+export function decodeSearchCursor(raw: string, q: string, userId: string, vaultId: string): SearchCursor {
+  if (raw.length <= CURSOR_RAW_CHARS + CURSOR_MAC_CHARS) {
     try {
-      const c = JSON.parse(Buffer.from(raw, "base64url").toString("utf8")) as Partial<SearchCursor> | null;
+      const c = openCursor(raw, cursorBind(userId, vaultId), CURSOR_RAW_CHARS + CURSOR_MAC_CHARS) as Partial<SearchCursor> | null;
       if (
         c &&
         typeof c === "object" &&
@@ -114,9 +145,11 @@ export function decodeSearchCursor(raw: string, q: string): SearchCursor {
         typeof c.d === "string" &&
         c.d.length > 0 &&
         c.d.length <= CURSOR_D_UNITS &&
-        !c.d.includes("\u0000")
+        !c.d.includes("\u0000") &&
+        (c.n === undefined || (typeof c.n === "string" && /^\d{1,15}$/.test(c.n))) &&
+        (c.r === undefined || (typeof c.r === "string" && /^[A-Za-z0-9_-]{32}$/.test(c.r)))
       ) {
-        return { h: c.h, s: c.s, t: c.t, d: c.d };
+        return { h: c.h, s: c.s, t: c.t, d: c.d, ...(c.n !== undefined ? { n: c.n } : {}), ...(c.r !== undefined ? { r: c.r } : {}) };
       }
     } catch {
       // fall through
@@ -281,12 +314,15 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
     let cursor: SearchCursor | null = null;
     if (cursorRaw) {
       try {
-        cursor = decodeSearchCursor(cursorRaw, q);
+        cursor = decodeSearchCursor(cursorRaw, q, g.userId, g.vaultId);
       } catch (err) {
         if (err instanceof SearchCursorError) return c.json({ error: err.message, code: "invalid_cursor" }, 400);
         throw err;
       }
     }
+
+    // Every page of one search is ranked as of its first page.
+    const now = cursor?.n !== undefined ? Number(cursor.n) : Date.now();
 
     let ids = g.readable;
     const liveSet = new Set(ids);
@@ -348,6 +384,9 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
       passagesPerPage: 1,
       // A person typed this: `-word` and `"a phrase"` hold for passages too.
       operators: true,
+      graph: true,
+      signals: true,
+      now,
       boost: new Map(matched.filter((m) => Number(m.name) > 0).map((m) => [m.id, Number(m.name)])),
     });
     const ranked = result.pages;
@@ -364,7 +403,7 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
                  CASE WHEN n.id = ANY($2::text[])
                       THEN (SELECT a.approved_at FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1)
                       ELSE COALESCE(n.last_edited_at, n.updated_at) END) * 1000000))::bigint::text AS at_us
-         FROM notes n WHERE n.id = ANY($1::text[])`,
+         FROM notes n WHERE n.id = ANY($1::text[]) AND n.deleted_at IS NULL`,
       [ranked.map((p) => p.docId), publishedIds],
     );
     const atOf = new Map(times.map((t) => [t.id, t.at_us]));
@@ -372,7 +411,17 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
       .filter((p) => atOf.has(p.docId))
       .map((p) => ({ page: p, s: BigInt(Math.round(p.score * 1e9)), t: BigInt(atOf.get(p.docId)!), d: p.docId }))
       .sort((x, y) => (x.s !== y.s ? (x.s > y.s ? -1 : 1) : x.t !== y.t ? (x.t > y.t ? -1 : 1) : x.d > y.d ? -1 : x.d < y.d ? 1 : 0));
-    const after = cursor
+    // A later page must see the order page one cut, row for row.
+    if (cursor && cursor.r !== rankHashOf(keyed)) {
+      return c.json({ error: "The results changed since the first page; search again", code: "invalid_cursor" }, 400);
+    }
+    // Same order, so the next page starts right after the cursor's row by
+    // POSITION: its score may have moved (a view), its place has not. The
+    // keyset below is only for a cursor that names no row of this list.
+    const cursorAt = cursor ? keyed.findIndex((r) => r.d === cursor.d) : -1;
+    const after = cursorAt >= 0
+      ? keyed.slice(cursorAt + 1)
+      : cursor
       ? keyed.filter((r) => {
           const cs = BigInt(cursor.s);
           const ct = BigInt(cursor.t);
@@ -400,7 +449,7 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
          LEFT JOIN LATERAL (
            SELECT a.revision, a.content, a.rel_path FROM note_approvals a WHERE a.doc_id = n.id ORDER BY a.id DESC LIMIT 1
          ) ap ON true
-        WHERE n.id = ANY($1::text[])`,
+        WHERE n.id = ANY($1::text[]) AND n.deleted_at IS NULL`,
       [pageIds],
     );
     const detail = new Map(details.map((r) => [r.id, r]));
@@ -445,10 +494,25 @@ export function createSearchRoutes(deps: SearchDeps): Hono {
         },
       ];
     });
-    const last = page.at(-1)!;
+    // The next page starts after the last row SHOWN: a row that went between
+    // the time and detail queries is not named, and the ranking the next
+    // page must match is the one without it.
+    const shown = new Set(items.map((i) => i.docId));
+    const dropped = new Set(page.filter((r) => !shown.has(r.d)).map((r) => r.d));
+    const last = [...page].reverse().find((r) => shown.has(r.d));
+    const at = last
+      ? { s: last.s.toString(), t: last.t.toString(), d: last.d }
+      : cursor
+        ? { s: cursor.s, t: cursor.t, d: cursor.d }
+        : // Nothing shown on a first page: start before every row.
+          { s: PG_BIGINT_MAX.toString(), t: "0", d: "~" };
     const nextCursor =
       after.length > limit
-        ? encodeSearchCursor({ h: queryFingerprint(q), s: last.s.toString(), t: last.t.toString(), d: last.d })
+        ? encodeSearchCursor(
+            { h: queryFingerprint(q), ...at, n: String(now), r: rankHashOf(keyed.filter((r) => !dropped.has(r.d))) },
+            g.userId,
+            g.vaultId,
+          )
         : null;
     return c.json({ items, nextCursor, total });
   });

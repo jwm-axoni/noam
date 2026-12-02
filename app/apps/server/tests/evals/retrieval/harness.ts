@@ -467,6 +467,14 @@ export function report(input: {
     out.push(`| ${ENTRY_LABEL[s.entry]} | ${cells.join(" | ")} |`);
   }
   out.push("");
+  out.push("MRR@10 by kind of question:", "");
+  out.push(`| Entry point | ${kinds.join(" | ")} |`);
+  out.push(`| --- | ${kinds.map(() => "---:").join(" | ")} |`);
+  for (const s of input.summaries) {
+    const cells = kinds.map((k) => f2(mean(input.rows.filter((r) => r.entry === s.entry && r.question.kind === k).map((r) => r.rr))));
+    out.push(`| ${ENTRY_LABEL[s.entry]} | ${cells.join(" | ")} |`);
+  }
+  out.push("");
   out.push("Permission regression cases (the page must never be retrieved or cited):", "");
   out.push("| Case | Web | MCP | Ask | Chunks | Vectors |");
   out.push("| --- | --- | --- | --- | --- | --- |");
@@ -476,7 +484,7 @@ export function report(input: {
   }
   out.push("");
   out.push(
-    "Ask retrieval sends at most 6 sources, so its recall@10 is recall over every source sent. " +
+    "Ask retrieval sends at most 6 sources plus up to 3 pages they link to, so its recall@10 is recall over every source sent. " +
       "Recall counts facts: a two-page answer with one page found scores 0.5. " +
       "Cite precision = cited pages that are gold pages / all cited pages; cite support = share of each answer's facts that a cited source's text states. " +
       "Latency is in-process (no network), per request.",

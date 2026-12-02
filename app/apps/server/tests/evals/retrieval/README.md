@@ -43,9 +43,11 @@ Each question goes through the real HTTP app as an ordinary member:
 | Chunks | keyword-only `searchChunks` over the passage index (#200): one half of the hybrid ranking, on its own |
 | Vectors | vector-only `searchChunkVectors` over the same chunks (#201): the other half, on its own; left out without pgvector |
 
-Web, MCP and the Ask all rank through `src/index/hybrid-search.ts`; every entry
-point embeds its query with the same embedder the chunks were filled with
-(`setQueryEmbedderFactory`).
+Web, MCP and the Ask all rank through `src/index/hybrid-search.ts`, with one hop
+along links and relationships from the top hits and the capped ranking signals
+since #203; every entry point embeds its query with the same embedder the chunks
+were filled with (`setQueryEmbedderFactory`). The report adds MRR@10 by kind of
+question, since recall on the linked questions is near its ceiling.
 
 Reported: recall@5, recall@10 (the share of a question's facts with a page in the
 top k, so one page of a two-page answer is 0.5), MRR@10, p50 and p95 latency, and
@@ -71,7 +73,8 @@ results) and a draft sent in place of the approved text, and checks both are cau
 ## Floors
 
 `FLOORS` in `tests/retrieval-evals.test.ts` is the recorded baseline less 0.05. A
-change that lowers retrieval below it fails the test. When a change improves
+change that lowers retrieval below it fails the test. The linked questions also have
+their own floor (`LINKED_FLOORS`), so a regression there cannot hide behind a gain in another kind. When a change improves
 retrieval, paste the new table into its PR and raise the floors.
 
 ## Opt-in
@@ -82,6 +85,9 @@ retrieval, paste the new table into its PR and raise the floors.
 | `RETRIEVAL_EVAL_EMBEDDER=<module>` | A module whose default export or `createEmbedder()` gives a `BatchEmbedder` (`embedder.ts`) |
 | `RETRIEVAL_EVAL_ASK=anthropic` | The real Ask model (`ASK_ANTHROPIC_API_KEY`, `ASK_MODEL`) for the gold questions |
 | `RETRIEVAL_EVAL_DISTRACTORS=<n>` | How many synthetic notes surround the handbook |
+| `RETRIEVAL_EVAL_ABLATION=1` | Also measure graph expansion and each ranking signal on and off, every config on THIS seeded workspace (written to `<report>.ablation.md`). Separate runs are not comparable at this grain: each seed draws new ids and times, which moves MRR by about 0.02 |
+| `RETRIEVAL_EVAL_GRAPH=off`, `RETRIEVAL_EVAL_SIGNALS=none` or `=usage,verified` | The whole run without graph expansion, or with no or only these signals |
+| `RETRIEVAL_EVAL_RANKS=<file>` | Each question's reciprocal rank and top ten as JSON (per config too, with the ablation), to see what a change moved |
 | `RETRIEVAL_EVAL_CHUNK_EMBEDDER=local` | Fill the passage index's vectors with the real built-in model (`NOAM_EMBED_CACHE_DIR`; downloads once unless `NOAM_EMBED_OFFLINE=on`); vectors must then beat keyword chunks on the paraphrase questions |
 | `RETRIEVAL_EVAL_CHUNK_EMBEDDER=openai` | The same with an OpenAI-compatible endpoint (`RETRIEVAL_EVAL_EMBEDDING_BASE_URL`, `OPENAI_API_KEY`, `RETRIEVAL_EVAL_EMBEDDING_MODEL`) |
 
