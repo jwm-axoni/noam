@@ -144,6 +144,8 @@ try {
   check("…as 'Home · Company space'", crumbText === "Home · Company space", crumbText);
   const greeting = await page.locator(".web-home-greet").innerText();
   check("the welcome card greets the reader by the time of day and first name", /^Good (morning|afternoon|evening), Sample\.$/.test(greeting), greeting);
+  // The greeting is drawn before Home's settings arrive: wait for the button they decide.
+  await page.locator(".web-topbar .web-home-edit-btn").waitFor({ timeout: 15000 });
   check(
     "an admin's Home nobody set up says Set up Home in the top bar, not in the card",
     (await page.locator(".web-topbar .web-home-edit-btn", { hasText: "Set up Home" }).count()) === 1 &&

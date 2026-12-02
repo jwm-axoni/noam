@@ -196,9 +196,7 @@ export function NewsList({
         return (
           <li key={row.key} className={`web-home-item${row.open ? " is-link" : ""}`}>
             {grouped && (
-              <span className="web-home-news-date" aria-hidden="true">
-                {row.date}
-              </span>
+              <span className="web-home-news-date">{row.date}</span>
             )}
             <span className="web-home-item-icon" style={grouped ? undefined : { background: tint.bg, color: tint.fg }}>
               {MEGAPHONE}

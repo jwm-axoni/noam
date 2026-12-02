@@ -246,6 +246,8 @@ Option A (desktop):
 | The sidebar | Unchanged (PR 1). |
 | (Not in the mockup) the Recent changes line | Kept under News, as before. |
 
+With the page list open beside Home, a Home narrower than 520 px tightens its gutters and the Ask button is its arrow alone, and under 900 px wide Edit home is its pencil. Between 701 and about 800 px wide with the list open, Home is a sliver about 125 px wide, as it was before this PR: nothing leaves the screen, but it is not usable there (follow-up, with the note top bar's narrow-width overflow).
+
 Option B (below 700 px):
 
 | Element of the mockup | State |
@@ -255,10 +257,12 @@ Option B (below 700 px):
 | "Northstar Studio · Monday, December 1" | Built: "<workspace> · <weekday, month day>". |
 | "34 of 35 verified" | **Not built** (same reason as the desktop pill). |
 | Ask as one line with a small arrow button | Built. The arrow is 40 px in a 52 px bar, and the box's text is 16 px. |
-| The answer as plain text with a left accent rule, then the source | Built. Sources by name as above, with no number and no revision id. |
+| The answer as plain text with a left accent rule, then the source | Built. Sources by name as above, with no number and no revision id; a source's approval pill sits under its name and place, as drawn. |
+| A hairline under the Featured, News and Find your way headings | Built. |
 | Featured as a list: thumbnail, title, excerpt, "HR · Priya Nair", Verified pill | Built. The excerpt is clamped to two lines. |
 | News by date: "Nov 29", title, body, team | Built. There's no megaphone and no chevron here; the whole row is still the link when the post opens something. |
 | Find your way as link lists with small icons in two columns | Built. Groups flow into two columns, rows are 44 px. |
+| The Ask button, off | Built differently: a quiet grey fill with readable text instead of a faded accent, so it still reads (4.5:1). Under the other colour themes the button is ink on paper; Serenity fills it with its accent. |
 | Touch targets | Rows (Featured, News, links, sources) are at least 44 px tall, checked in the browser run. Inputs are 16 px. |
 
 ### Contrast

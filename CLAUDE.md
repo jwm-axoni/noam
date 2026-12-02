@@ -398,7 +398,7 @@ small "<helper name> · from N approved pages" line (`answerByline`, the helper'
 the text, where `[[wikilinks]]` open notes and carry NO source number (the owner's pick), then the sources **by
 name** as quiet rows (filename stem + folders, never a number badge or a revision id) with their Approved, Not
 approved, or "Approved text used" pill (when the note's own `GET /api/notes/:id/approval` says `draft`, at most 8
-look-ups per answer); "Ask a follow-up…" closes the card and sends `history`. Every decision is in the pure
+look-ups per answer); "Ask a follow-up…" keeps the earlier turns in the card and sends them as `history`. A date on a phone News row is read out too. With the page list open beside it, a Home under 520 px wide tightens its gutters and the Ask button is its arrow alone. Every decision is in the pure
 `homeAskModel.ts`. Browser proof: `scripts/web-e2e-home-ask.mjs` (review seed; the browser answers the two Ask
 routes itself, then the real server's "not set up").
 A Home nobody has set up still greets everyone with the default welcome (and "Set up Home" in the top bar for owners/admins), and the

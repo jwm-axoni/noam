@@ -79,7 +79,6 @@ export function bannerChrome(conversationOpen: boolean): { body: boolean; foot: 
 
 /** One source row under the answer, by name. */
 export interface SourceCard {
-  n: number;
   docId: string;
   title: string;
   /** The folders it sits in ("HR · Policies"), or null at the root or when unknown. */
@@ -141,7 +140,6 @@ export function sourceCards(
     const path = notes.find((n) => n.docId === c.docId)?.path ?? (typeof c.relPath === "string" ? c.relPath : "");
     const folders = path.split("/").slice(0, -1).filter((s) => s !== "");
     out.push({
-      n: out.length + 1,
       docId: c.docId,
       title: noteLabel(path) || "A note",
       place: folders.length ? folders.join(" · ") : null,

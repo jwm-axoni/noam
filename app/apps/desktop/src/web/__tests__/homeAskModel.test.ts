@@ -94,10 +94,10 @@ describe("source cards", () => {
       ]).citations,
       notes,
     );
-    expect(cards.map((c) => [c.n, c.title, c.place, c.badge.label])).toEqual([
-      [1, "Remote work", "HR · Policies", "Approved"],
-      [2, "Expenses", "Finance", "Approved"],
-      [3, "Welcome", null, "Not approved"],
+    expect(cards.map((c) => [c.title, c.place, c.badge.label])).toEqual([
+      ["Remote work", "HR · Policies", "Approved"],
+      ["Expenses", "Finance", "Approved"],
+      ["Welcome", null, "Not approved"],
     ]);
     expect(cards[0].badge.tone).toBe("approved");
     expect(cards[2].badge.tone).toBe("live");
@@ -112,9 +112,9 @@ describe("source cards", () => {
       notes,
     );
     expect(cards).toHaveLength(2);
-    expect(cards[0]).toMatchObject({ n: 1, title: "On call", place: "Ops" });
+    expect(cards[0]).toMatchObject({ title: "On call", place: "Ops" });
     // An older server sends no path: a neutral name, still not its title.
-    expect(cards[1]).toMatchObject({ n: 2, title: "A note", place: null });
+    expect(cards[1]).toMatchObject({ title: "A note", place: null });
     // In the tree, the tree's path wins over the citation's.
     const inTree = sourceCards(reply([{ docId: "d-exp", title: "Server title", relPath: "Old/Name.md", approved: true }]).citations, notes);
     expect(inTree[0]).toMatchObject({ title: "Expenses", place: "Finance" });

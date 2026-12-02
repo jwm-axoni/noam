@@ -2665,8 +2665,12 @@ a.web-home-tile:focus-visible,
   height: 32px;
   border-radius: 9px;
 }
+.web-home-news.is-grouped .web-home-item-body {
+  min-width: 0;
+}
 .web-home-news.is-grouped .web-home-item-title {
   font-size: 14px;
+  overflow-wrap: anywhere;
 }
 .web-home-news.is-grouped .web-home-item-excerpt {
   margin-top: 2px;
@@ -2700,7 +2704,7 @@ a.web-home-tile:focus-visible,
 .web-home-news-chevron {
   display: inline-flex;
   flex: none;
-  color: var(--text-tertiary);
+  color: var(--text-secondary);
 }
 .web-home-news-chevron svg {
   width: 16px;
@@ -2785,6 +2789,69 @@ a.web-home-tile:focus-visible,
   margin-right: 4px;
 }
 
+/* Home squeezed by the page list beside it (never the phone layout, which
+   has its own gutters): tighter gutters, and the Ask button is its arrow
+   alone, so nothing is pushed past the edge. Each rule names .web-home so
+   it outranks the base rule further down. */
+@media (min-width: 701px) {
+  @container web-home (max-width: 520px) {
+    .web-home > * {
+      margin-left: -24px;
+      margin-right: -24px;
+    }
+    .web-home .web-home-welcome {
+      padding: 20px 16px 18px;
+    }
+    .web-home .web-home-ask-box {
+      padding: 0 6px 0 10px;
+    }
+    .web-home .web-home-ask-send {
+      width: 40px;
+      padding: 0;
+    }
+    .web-home .web-home-ask-send-word {
+      display: none;
+    }
+  }
+  @container web-home (max-width: 360px) {
+    .web-home .web-home-ask-spark {
+      display: none;
+    }
+  }
+  @container web-home (max-width: 120px) {
+    .web-home > * {
+      margin-left: -36px;
+      margin-right: -36px;
+    }
+    .web-home .web-home-welcome {
+      padding: 14px 8px;
+    }
+    .web-home .web-home-ask-box {
+      gap: 4px;
+      padding: 0 4px;
+    }
+  }
+}
+/* With the list open the top bar is as narrow as Home: Edit home is its
+   pencil, as on a phone. */
+@media (min-width: 701px) and (max-width: 900px) {
+  .web-workspace.has-list .web-home-edit-btn.web-home-edit-top {
+    width: 32px;
+    height: 32px;
+    padding: 0;
+    justify-content: center;
+    border-radius: 50%;
+  }
+  .web-workspace.has-list .web-home-edit-top .web-home-edit-word {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
 /* ---- The Ask bar in the welcome card (option A) ---- */
 .web-home-ask {
   margin-top: 20px;
@@ -2866,18 +2933,29 @@ a.web-home-tile:focus-visible,
   padding: 0 16px;
   border: 0;
   border-radius: 999px;
-  background: var(--accent);
-  color: var(--text-on-accent);
+  /* Ink on paper reads under every palette; Serenity, whose accent carries
+     white text at 4.5:1, fills it with the accent below. */
+  background: var(--text-primary);
+  color: var(--bg-surface);
   font: inherit;
   font-size: 14px;
   font-weight: 600;
   cursor: pointer;
 }
 .web-home-ask-send:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--text-primary) 88%, var(--bg-surface));
+}
+:root[data-theme-preset="serenity"] .web-home-ask-send:not(:disabled) {
+  background: var(--accent);
+  color: var(--text-on-accent);
+}
+:root[data-theme-preset="serenity"] .web-home-ask-send:hover:not(:disabled) {
   background: var(--accent-hover, var(--accent));
 }
+/* Off, but still readable: a quiet fill, never a faded one. */
 .web-home-ask-send:disabled {
-  opacity: 0.45;
+  background: var(--pill-bg);
+  color: var(--text-secondary);
   cursor: not-allowed;
 }
 .web-home-ask-send svg {
@@ -3206,10 +3284,14 @@ a.web-home-tile:focus-visible,
     height: 40px;
     padding: 0;
     border-radius: 10px;
+  }
+  .web-home-ask-send:not(:disabled),
+  :root[data-theme-preset="serenity"] .web-home-ask-send:not(:disabled) {
     background: var(--bg-hover);
     color: var(--text-primary);
   }
-  .web-home-ask-send:hover:not(:disabled) {
+  .web-home-ask-send:hover:not(:disabled),
+  :root[data-theme-preset="serenity"] .web-home-ask-send:hover:not(:disabled) {
     background: var(--bg-active);
   }
   .web-home-ask-send-word {
@@ -3242,7 +3324,17 @@ a.web-home-tile:focus-visible,
     font-size: 16px;
   }
   .web-home-ask-card {
+    flex-wrap: wrap;
+    gap: 6px 10px;
     min-height: 48px;
+  }
+  .web-home-ask-card-body {
+    flex-basis: 100%;
+  }
+  /* A hairline under each section heading, as drawn. */
+  .web-home-head {
+    padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
   }
   /* Featured as a list: thumbnail, title, excerpt, "team · owner", Verified. */
   .web-home-cards:not(.is-grid),
