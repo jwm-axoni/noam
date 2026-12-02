@@ -9092,10 +9092,13 @@ button.web-rel-open {
   text-overflow: ellipsis;
 }
 /* In the note's top bar the button gives way before the buttons after it
-   are pushed under the rail: its words shorten to "…" down to the lock. */
-.web-topbar .web-share-btn {
-  flex: 0 1 auto;
-  min-width: 40px;
+   are pushed under the rail: its words shorten, never to less than a letter
+   and "…". Not at phone width, where the button is its icon alone. */
+@media (min-width: 701px) {
+  .web-topbar .web-share-btn {
+    flex: 0 1 auto;
+    min-width: 72px;
+  }
 }
 .web-share-btn svg {
   flex: none;

@@ -188,7 +188,7 @@ Shown as rendered options on the real Home screen before any code, and picked: "
 | Only Types, Filters and Folders under the top rows | Not built in this PR. Automations, Agents and Sources leaving the web sidebar is its own PR, since it changes what the sidebar does under every theme. Starred stays, hidden when empty. |
 | A floating, rounded sidebar panel and a card around the workspace name | Not built. |
 
-Inter is wider than Radio Canada Big, so the Share button in a note's top bar now gives way (its words shorten) before the buttons after it are pushed under the rail. With the page list open the bar fits down to about 1160 px wide; narrower than that it still overflows, as it did before this PR (follow-up).
+Inter is wider than Radio Canada Big, so the Share button in a note's top bar now gives way (its words shorten) before the buttons after it are pushed under the rail. With the page list open the bar fits down to about 1200 px wide; narrower than that it still overflows, as it did before this PR (follow-up).
 
 Known gap: an agent's row in the Agents group keeps its own colour under Plain (it is set inline); that group is leaving the sidebar.
 
