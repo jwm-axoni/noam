@@ -351,34 +351,57 @@ opened page (a knowledge base page's own buttons are in its top bar). Browser pr
 agents, and sends two policies for approval) and `scripts/web-e2e-review.mjs` with server
 `scripts/web-e2e-review-seed.ts` (pages only due a check; the script starts the server with
 `FRESHNESS_SWEEP_MINUTES=0` so the seeded states hold).
-**Home** (`/v/:vault`, picked option B "Portal", then homepage option A "Featured + News", mockups +
-parity list in `docs/design/home-featured/`; also where sign-in and `/` land when there is no last note)
-reads `GET /api/orgs/:orgId/home`: the banner, the "Find your way" link tiles, admin-picked **Featured**
-cards (cover picture, title, excerpt, owner, team = top-level folder, Verified) and the newest three
-**News** posts. Nothing lands on Home by itself: the old What's new stream is the **Recent changes** page
-(`/v/:vault/recent`, Everything / Verified / My teams over `GET …/whats-new`), reached by one quiet line;
-`/v/:vault/featured` and `/v/:vault/news` list everything (`routes.ts HOME_SUB_PAGES`, `homeHref`, a
-`Home ›` trail in the top bar). Every decision (cards, news rows, feed rows, which tiles show, https-only
-web links) is in the pure `homeModel.ts`; the sections are `HomeSections.tsx`. A card or link the reader
-cannot open comes back `restricted` and is not drawn; image covers resolve through the vault's blob list.
-Owners/admins (`canEdit`) edit it in the **Edit home** side panel (`HomeEditor.tsx`, picked option A:
+**Home** (`/v/:vault`; its look is the Serenity refresh's PR 2: option A "Morning Briefing" on the desktop,
+option B "Reading Room" below 700 px, mockups + parity list in `docs/design/serenity-refresh/README.md`; the
+content model came from option B "Portal" and homepage option A "Featured + News", `docs/design/home-featured/`;
+also where sign-in and `/` land when there is no last note) reads `GET /api/orgs/:orgId/home`. A **welcome
+card** greets the reader by their own clock ("Good morning, Elena." / afternoon / evening, `homeGreeting`, no
+name part when the name is missing or an email), then ONE line: the admin's banner message, else the default
+welcome (`welcomeLine`; an admin on a Home nobody saved is told what to put there). The banner's **title is not
+drawn on Home** (it stays in the Edit home panel and the API); the "Shown to everyone · edited by" footnote sits
+quietly at the card's foot. Under the card, Featured then News on the left and **Find your way** in a 320 px
+right column (grouped tiles, two per row), which drops under them when Home itself is under 900 px (a container
+query on `.web-home`, so the page list beside Home counts too). **Featured** are up to three elevated cards
+(cover, title, two-line excerpt, team bottom left, a blue Verified pill bottom right only when `verified`; no
+"Featured" chip, no owner avatar), **News** one grouped card of rows ("team · date", a chevron and a whole-row
+link only on a post that opens something; the All news page keeps its tinted megaphones). The top bar reads
+"Home · Company space" (`homeTrailSub`, a team's or My notes' own name otherwise; the words after "Home" hide
+below 700 px), and **Edit home** (or "Set up Home") sits on its right for owners/admins: `HomePage` portals it
+into a slot `WebApp` passes as the page's `action`. Below 700 px there is no card: a plain greeting, then
+"<workspace> · <weekday, month day>" (`homeDateLine`), the admin's message (never the default line), Featured as
+a list (thumbnail, title, excerpt, "team · owner" `featuredMeta`, Verified pill), News by date (a short date
+column, title, body, team) and Find your way as two columns of link lists; rows are at least 44 px tall. The
+layout holds under every colour theme; only the wash and the cards' elevation are Serenity's (`--home-wash`,
+`--home-card-bg`, `--home-answer-bg` in `theme-presets.css`; the amber "Approved text used" pill is
+`--home-approved-text-*` in `tokens.css`). Nothing lands on Home by itself: the old What's new stream is the
+**Recent changes** page (`/v/:vault/recent`, Everything / Verified / My teams over `GET …/whats-new`), reached by
+one quiet line; `/v/:vault/featured` and `/v/:vault/news` list everything (`routes.ts HOME_SUB_PAGES`,
+`homeHref`, a `Home ›` trail in the top bar). Every decision (greeting, lines, cards, news rows, feed rows, which
+tiles show, https-only web links) is in the pure `homeModel.ts`; the sections are `HomeSections.tsx`. A card or
+link the reader cannot open comes back `restricted` and is not drawn; image covers resolve through the vault's
+blob list. Owners/admins (`canEdit`) edit it in the **Edit home** side panel (`HomeEditor.tsx`, picked option A:
 Banner / Links / Featured / News tabs, one full `PUT /home` carrying `ifUpdatedAt`, so a save over an
 agent's change is a 409 put in plain words); the draft ↔ PUT rules live in the pure `homeEditModel.ts`.
 A link's or post's "Opens" field takes a note name from the open vault or an https URL, and a loaded note
 link is sent back verbatim while its text is untouched, so a link to another vault or to a note this admin
 cannot open survives a save. The panel is portalled to `<body>` (the page column clips fixed children).
-Browser proof: `scripts/web-e2e-home.mjs` (review seed).
-The banner carries the **Ask box** (picked option B, `HomeAsk.tsx`, mockups + parity list in
-`docs/design/home-ask/`): the same `GET …/ask/status` and `POST …/ask` as the rail's Ask, with NO `docId`
-(Home has no open note). Not set up or a refused model is a plain notice under a disabled box, with no
-suggestions; the suggested questions are a short generic static list (vault-specific ones would need an
-admin-set list on the server). The answer opens in place under the box (the banner's message, footnote and
-edit button step aside), `[[wikilinks]]` open notes and carry their source card's number, follow-ups send
-`history`, and the sources are numbered cards (filename stem + folders) badged Approved, Not approved, or
-"Approved text used" when the note's own `GET /api/notes/:id/approval` says `draft` (at most 8 look-ups per
-answer). Every decision is in the pure `homeAskModel.ts`. Browser proof: `scripts/web-e2e-home-ask.mjs`
-(review seed; the browser answers the two Ask routes itself, then the real server's "not set up").
-A Home nobody has set up still shows a welcome banner (with "Set up Home" for owners/admins), and the
+Browser proof: `scripts/web-e2e-home.mjs` (review seed) and `scripts/web-e2e-home-serenity.mjs` (demo seed:
+the columns at 1280 / 768, the phone's lists, 4.5:1 text in Serenity and Graphite, the proof screenshots).
+The welcome card carries the **Ask bar** (`HomeAsk.tsx`; first picked as option B in `docs/design/home-ask/`,
+restyled by the Serenity option A): a pill box with the sparkle and a filled accent "Ask →" button (a small
+arrow below 700 px), the same `GET …/ask/status` and `POST …/ask` as the rail's Ask, with NO `docId` (Home has no
+open note). Not set up or a refused model is a plain notice under a disabled box, with no suggestions; the
+suggested questions are a short generic static list (vault-specific ones would need an admin-set list on the
+server). The answer opens in a soft card under the bar (plain text with a left accent rule below 700 px); the
+greeting's line and Edit home stay, only the footnote steps aside (`bannerChrome`). Over the newest answer a
+small "<helper name> · from N approved pages" line (`answerByline`, the helper's name from Your helper), then
+the text, where `[[wikilinks]]` open notes and carry NO source number (the owner's pick), then the sources **by
+name** as quiet rows (filename stem + folders, never a number badge or a revision id) with their Approved, Not
+approved, or "Approved text used" pill (when the note's own `GET /api/notes/:id/approval` says `draft`, at most 8
+look-ups per answer); "Ask a follow-up…" closes the card and sends `history`. Every decision is in the pure
+`homeAskModel.ts`. Browser proof: `scripts/web-e2e-home-ask.mjs` (review seed; the browser answers the two Ask
+routes itself, then the real server's "not set up").
+A Home nobody has set up still greets everyone with the default welcome (and "Set up Home" in the top bar for owners/admins), and the
 demo seed (`scripts/demo/seed-demo-org.ts`) writes a full Home (three Featured pages, three News posts)
 through `writeHomeSettings`. The demo
 seed also runs `scripts/demo/showcase.ts`: a small generic handbook of typed notes in team folders,

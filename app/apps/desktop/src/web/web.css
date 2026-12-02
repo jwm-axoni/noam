@@ -3135,8 +3135,9 @@ a.web-home-tile:focus-visible,
     display: none;
   }
   /* The Edit home button is its pencil alone; the word stays for readers. */
-  .web-home-edit-top {
+  .web-home-edit-btn.web-home-edit-top {
     width: 32px;
+    height: 32px;
     padding: 0;
     justify-content: center;
     border-radius: 50%;
