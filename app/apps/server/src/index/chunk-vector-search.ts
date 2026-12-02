@@ -185,6 +185,8 @@ export async function searchChunkVectors(opts: {
   const wantAnn =
     opts.strategy === "ann" ||
     ((opts.strategy ?? "auto") === "auto" && candidates > (opts.exactScanMaxDocs ?? EXACT_SCAN_MAX_DOCS));
+  const exact = (o: { live: string[]; approvedOnly: string[] }) =>
+    exactSearch(db, { ...o, vaultId: opts.vaultId, approvedFirst: opts.approvedFirst === true, qv, dim, fingerprint, k, perPage, maxPages });
   if (wantAnn && db.connect && (await iterativeScanSupported(db)) && (await vectorIndexReady(fingerprint, db))) {
     const ann = await annSearch(db as Queryable & Pick<pg.Pool, "connect">, {
       vaultId: opts.vaultId,
@@ -200,19 +202,50 @@ export async function searchChunkVectors(opts: {
       candidates,
       maxFetch: opts.annMaxFetch ?? ANN_MAX_FETCH,
     });
-    if (ann) return { off: null, strategy: "ann", hits: keep(ann) };
+    if (ann) {
+      if (perPage <= 1) return { off: null, strategy: "ann", hits: keep(ann) };
+      // The scan chose the pages; their best perPage passages come from an
+      // exact pass over those pages only (≤ maxPages of them): nearer chunks of
+      // other pages can fill the bounded scan before a chosen page's second and
+      // third passages are reached.
+      const chosen = new Set(ann.map((r) => r.docId));
+      const refill = await exact({
+        live: live.filter((id) => chosen.has(id)),
+        approvedOnly: approvedOnly.filter((id) => chosen.has(id)),
+      });
+      return { off: null, strategy: "ann", hits: keep(refill) };
+    }
   }
+  return { off: null, strategy: "exact", hits: keep(await exact({ live, approvedOnly })) };
+}
 
-  const expr = vectorExpr(dim, "c");
+/**
+ * EXACT over the candidates, never the HNSW index: an index scan without an
+ * iterative filter finds its ef_search nearest chunks of the WHOLE fingerprint
+ * first and filters after, so readable chunks past them would silently go
+ * missing. MATERIALIZED keeps the ORDER BY … LIMIT out of it.
+ */
+async function exactSearch(
+  db: Queryable,
+  o: {
+    vaultId: string;
+    live: string[];
+    approvedOnly: string[];
+    approvedFirst: boolean;
+    qv: string;
+    dim: number;
+    fingerprint: string;
+    k: number;
+    perPage: number;
+    maxPages: number;
+  },
+): Promise<ChunkSearchHit[]> {
+  const expr = vectorExpr(o.dim, "c");
   const { rows } = await db.query<Row>(
     `WITH ${CAND.replace("%RESTRICT%", "")},
-     -- EXACT over the candidates, never the HNSW index: an index scan without
-     -- an iterative filter finds its ef_search nearest chunks of the WHOLE
-     -- fingerprint first and filters after, so readable chunks past them would
-     -- silently go missing. MATERIALIZED keeps the ORDER BY … LIMIT out of it.
      scored AS MATERIALIZED (
        SELECT c.doc_id, c.reading, c.chunk_id, c.ordinal, c.heading_path, c.block_id, c.text, c.revision,
-              (${expr} <=> $5::halfvec(${dim}))::float8 AS dist
+              (${expr} <=> $5::halfvec(${o.dim}))::float8 AS dist
          FROM note_chunks c JOIN cand USING (doc_id, reading)
         WHERE c.vault_id = $1 AND c.embedder_id = $6 AND c.embedding_state = 'embedded' AND c.embedding IS NOT NULL
           AND (c.reading = 'live' OR c.revision = cand.approved_rev)
@@ -229,9 +262,9 @@ export async function searchChunkVectors(opts: {
       WHERE pr <= $9
       ORDER BY dist, doc_id, ordinal
       LIMIT $7`,
-    [opts.vaultId, live, approvedOnly, opts.approvedFirst === true, qv, fingerprint, k, perPage, maxPages],
+    [o.vaultId, o.live, o.approvedOnly, o.approvedFirst, o.qv, o.fingerprint, o.k, o.perPage, o.maxPages],
   );
-  return { off: null, strategy: "exact", hits: keep(rows.map(toHit)) };
+  return rows.map(toHit);
 }
 
 /**

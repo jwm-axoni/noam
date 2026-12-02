@@ -271,6 +271,8 @@ async function request(
   const post = opts.post ?? (opts.fetch ? fetchPost(opts.fetch) : pinnedPost);
   const headers: Record<string, string> = { "content-type": "application/json", accept: "application/json" };
   if (opts.apiKey) headers.authorization = `Bearer ${opts.apiKey}`;
+  // Past the URL and DNS/address checks, right before the transport connects:
+  // a throw here (the audit failed) sends nothing.
   await beforeSend?.();
   let res: PostResponse;
   try {

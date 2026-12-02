@@ -1334,15 +1334,17 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   OAuth run's taint is keyed by person, so a space of ANOTHER workspace is judged by that workspace's allowlist
   and its own list and audited there with its folder ids; the caller's workspace logs only
   `managed_taint_other_workspace`. A refusal is audited at once, every `allowed` row only by the grant's
-  `beforeSend`, which the embedder calls right before the request leaves (`AsyncEmbedder.embed` `EmbedOptions`:
-  after the endpoint and address checks, never for a request refused locally). `approved` reads the org list, each space's list and whether its folder still
+  `beforeSend` (`AsyncEmbedder.embed` `EmbedOptions`), which the embedder calls after the URL and DNS/address
+  checks pass and immediately before the transport connects: never on a URL or DNS refusal, an audit error aborts
+  the dispatch, and a later connect or TLS failure can still leave the row (a dispatch, not a delivery). `approved` reads the org list, each space's list and whether its folder still
   exists in ONE statement, so a delete racing the check is refused, never read as "no rule" (#239). On the web
   search (`hybridSearch` `operators: true`; the Ask and MCP send questions, whose quotes are not filters), explicit
   operators (`-word`, `-"phrase"`, `"phrase"`, `or` between alternatives; `chunk-search.ts queryOperators`, quote
   first, so a `-` inside quotes is part of the phrase) narrow the pages EVERY list is computed over
   (`pagesMeetingOperators`: every phrase of at least one alternative inside one passage of the page's reading, an
   alternative with no phrase asking for nothing; no passage with an excluded word; an unchunked live page by its
-  note index; a published-only page only while the rankers would search it, the approved-title guard included);
+  note index; an approved reading whose current approval has no passages yet by that approval's text; a
+  published-only page only while the rankers would search it, the approved-title guard included);
   the rest of the query still ORs its words, and a query of only exclusions adds the published-only pages left as
   their own list. A
   published-only row's cursor time is its approval's `approved_at`, its hidden kind is read off the approved
@@ -1351,7 +1353,8 @@ flow through the same sync server via `createDocWriter` so AI edits persist/broa
   whose chunk title does not match that rule yet (cut before it) is no candidate for a published-only reader
   until the backfill re-cuts it. The keyword list reaches up to 1000 DISTINCT pages (the web takes one passage
   per page), the vector list 100 distinct pages whatever `passagesPerPage` (`searchChunkVectors` `maxPages`, in SQL, so each
-  keeps its best `passagesPerPage` chunks), and an index scan short of `k` always falls back to the exact scan. A `?k=` call with no `limit`/`cursor` reaches the legacy `{ results }`
+  keeps its best `passagesPerPage` chunks; after an index scan picks the pages, an exact pass over those pages
+  only refills their passages), and an index scan short of `k` always falls back to the exact scan. A `?k=` call with no `limit`/`cursor` reaches the legacy `{ results }`
   search in `graph.ts`, on the same ranking and sets (published-only pages, no hidden kinds). `GET /api/vaults/:vaultId/personal-space`
   returns `{ folderId, path }` or 404 `no_personal_space` and never creates (`findPersonalSpace`). Proofs:
   `tests/search-api.test.ts`, `tests/hybrid-search.test.ts`; latency `pnpm run bench:hybrid` (opt-in).

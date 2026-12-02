@@ -1003,9 +1003,11 @@ async function touchListedTaint(auth: McpAuth, roots: string[], db: Queryable): 
  * own can be checked, and what the run took from it may still be in the
  * query (refused `managed_space_gone`, audited). Null = search by keyword.
  * A refusal is audited at once; a yes is audited by the grant's `beforeSend`,
- * which the embedder calls right before the query leaves the server, so a
- * request that never went (the endpoint refused locally) writes no `allowed`
- * row anywhere.
+ * which the embedder calls after the URL and DNS/address checks pass and
+ * immediately before the transport connects: a request those checks refuse
+ * writes no `allowed` row anywhere, an audit error aborts the dispatch, and a
+ * later connect or TLS failure can still leave the row (a dispatch, not a
+ * delivery).
  *
  * An OAuth run is keyed by PERSON (`user:<id>`), so its taint can come from
  * another workspace the person belongs to. Each tainted space is judged by

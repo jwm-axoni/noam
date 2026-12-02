@@ -14,7 +14,7 @@ import { indexDoc } from "../src/index/indexer.js";
 import { updateEmbeddingSettings, type EmbedderFactory } from "../src/index/embedding-settings.js";
 import { createEmbeddingWorker } from "../src/index/embedding-worker.js";
 import { HYBRID_MAX_PAGES, hybridSearch, setQueryEmbedderFactory } from "../src/index/hybrid-search.js";
-import { pgvectorAvailable, resetPgvectorCache, vectorIndexReady } from "../src/index/vector-index.js";
+import { ensureVectorIndex, pgvectorAvailable, resetPgvectorCache, vectorIndexReady } from "../src/index/vector-index.js";
 import { createDocWriter, revisionOf } from "../src/mcp/doc-writer.js";
 import { createMcpToken, type McpAuth } from "../src/mcp/tokens.js";
 import { egressCheck, mcpQueryEmbedCheck, mcpRecordReturned } from "../src/egress/policy.js";
@@ -277,6 +277,24 @@ describe("published-only knowledge base readers", () => {
     expect(marmalade.raw).not.toContain("15%");
     // The approved text says silver.
     expect((await ids("-silver")).ids).not.toContain(f.page);
+  });
+
+  it("an exclusion reads a reapproval the indexer has not cut yet from its approved text (#239 round 2)", async () => {
+    const f = await kb();
+    // Approved again under the same name, adding beta; nothing has re-cut the approved passages yet.
+    await recordApproval({ docId: f.page, vaultId: f.vault, content: `${PUBLISHED}\nA beta clause was added.\n`, approvedBy: f.owner.userId });
+    expect((await pool.query("SELECT 1 FROM note_chunks WHERE doc_id = $1 AND reading = 'approved' AND revision = $2", [f.page, revisionOf(`${PUBLISHED}\nA beta clause was added.\n`)])).rowCount).toBe(0);
+    const ids = async (q: string) => {
+      const r = await http(f.member, "GET", `/vaults/${f.vault}/search?q=${encodeURIComponent(q)}&limit=50`);
+      expect(r.status, JSON.stringify(r.body)).toBe(200);
+      return (r.body.items as any[]).map((i) => i.docId);
+    };
+    expect(await ids("-beta")).not.toContain(f.page);
+    expect(await ids("-marmalade")).toContain(f.page);
+    // Once it is cut, the same answers from its passages.
+    await chunkDoc(f.page);
+    expect(await ids("-beta")).not.toContain(f.page);
+    expect(await ids("-marmalade")).toContain(f.page);
   });
 
   it("MCP search_notes returns it as published, with approved passages only", async () => {
@@ -980,13 +998,28 @@ describe("the vector list (#239)", () => {
     await chunks(filler, 0, mix(0.5));
     await pool.query("ANALYZE notes");
     await pool.query("ANALYZE note_chunks");
+    expect(await ensureVectorIndex(fp.fingerprint, fp.dim, pool)).toBe(true);
     const { live } = await chunkReadingsFor(f.member.userId, f.vault);
-    const r = await hybridSearch({ orgId: f.org, vaultId: f.vault, query, k: 200, live, passagesPerPage: 3 });
-    expect(r.vector).toBe("on");
-    const vec = r.pages.filter((p) => p.vectorRank !== null);
-    expect(new Set(vec.map((p) => p.docId))).toEqual(new Set(top));
-    expect(vec.every((p) => p.passages.length === 3)).toBe(true);
-    expect(r.total).toBe(100);
+    // The exact scan, and the index scan with a budget (150 chunks) the 100
+    // first passages and 50 one-passage pages fill before any second passage.
+    for (const strategy of ["exact", "ann"] as const) {
+      const r = await hybridSearch({
+        orgId: f.org,
+        vaultId: f.vault,
+        query,
+        k: 200,
+        live,
+        passagesPerPage: 3,
+        strategy,
+        annMaxFetch: 150,
+      });
+      expect(r.vector).toBe("on");
+      expect(r.strategy).toBe(strategy);
+      const vec = r.pages.filter((p) => p.vectorRank !== null);
+      expect(new Set(vec.map((p) => p.docId))).toEqual(new Set(top));
+      expect(vec.every((p) => p.passages.length === 3), strategy).toBe(true);
+      expect(r.total).toBe(100);
+    }
   });
 });
 

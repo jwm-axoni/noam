@@ -155,7 +155,8 @@ export function queryOperators(query: string): QueryOperators {
  * ({@link queryOperators}): some passage of the page's reading holds each
  * phrase of at least one alternative, and none holds an excluded word or
  * phrase. A live page with no passages yet is judged on its note-index text
- * instead. A phrase is matched within one passage (heading path + text), never
+ * instead, and an approved reading whose current approval has no passages yet
+ * on that approval's text. A phrase is matched within one passage (heading path + text), never
  * across two. A published-only page counts only while the rankers would search
  * it (an approval, and approved chunks cut under the approved name), so a
  * legacy chunk carrying the draft's title can never decide it. Every list a
@@ -173,8 +174,16 @@ export async function pagesMeetingOperators(opts: {
 }): Promise<Set<string>> {
   const db = opts.db ?? defaultPool;
   if (opts.live.length + opts.approved.length === 0) return new Set();
+  // A page is judged on its passages; a live page with none yet on its note
+  // index, and an approved reading whose CURRENT approval has none yet (a
+  // reapproval the indexer has not cut) on that approval's own text, under its
+  // approved name, never on an older approval's passages.
   const match = (q: string) => `CASE WHEN r.by_index
       THEN EXISTS (SELECT 1 FROM note_index ni WHERE ni.doc_id = r.id AND ni.search_tsv @@ ${q})
+      WHEN r.by_approval
+      THEN EXISTS (SELECT 1 FROM (SELECT ${approvedTitleSql("a")} AS title, a.content FROM note_approvals a
+                                    WHERE a.doc_id = r.id ORDER BY a.id DESC LIMIT 1) ap
+                    WHERE to_tsvector('simple'::regconfig, left(coalesce(ap.title, ''), 1000) || ' ' || left(ap.content, 100000)) @@ ${q})
       ELSE EXISTS (SELECT 1 FROM note_chunks c
                     WHERE c.doc_id = r.id AND c.reading = r.reading AND c.vault_id = $1
                       AND (c.reading = 'live' OR c.revision = r.approved_rev) AND c.search_tsv @@ ${q}) END`;
@@ -203,7 +212,10 @@ export async function pagesMeetingOperators(opts: {
        SELECT d.id, d.approved_rev,
               CASE WHEN d.approved_only OR d.approved_rev IS NOT NULL THEN 'approved' ELSE 'live' END AS reading,
               (NOT d.approved_only AND d.approved_rev IS NULL AND NOT EXISTS (
-                 SELECT 1 FROM note_chunk_state s WHERE s.doc_id = d.id AND s.reading = 'live')) AS by_index
+                 SELECT 1 FROM note_chunk_state s WHERE s.doc_id = d.id AND s.reading = 'live')) AS by_index,
+              (d.approved_rev IS NOT NULL AND NOT EXISTS (
+                 SELECT 1 FROM note_chunks c WHERE c.doc_id = d.id AND c.reading = 'approved'
+                    AND c.revision = d.approved_rev)) AS by_approval
          FROM d
         WHERE NOT d.approved_only OR (d.approved_rev IS NOT NULL AND d.title_ok)
      ),
