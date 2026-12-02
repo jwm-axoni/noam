@@ -192,6 +192,9 @@ describe("note approvals", () => {
       revision: revA,
       approvedAt: approved.body.approvedAt,
       approvedBy: { id: f.reviewer.userId, name: "Rita Reviewer" },
+      // The name that goes with the approved text (#204 review round 2).
+      approvedTitle: "Opportunity Management SOP",
+      approvedRelPath: "Opportunity Management SOP.md",
       liveRevision: revisionOf(TEXT_B),
       liveChanged: true,
     });

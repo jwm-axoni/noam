@@ -1817,7 +1817,9 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `GET /api/notes/:id/approval` (session; any reader, 403 on `none`) returns `{ status, approvedRevision,
   approvedAt, approvedBy, liveRevision, canApprove }` and the approved `content` only with `?content=1`. MCP `read_approved_note` (same gate, audit and read
   budget as `read_note`) returns that text, or `status: "none"` with no content, never the live text; it
-  reads `note_approvals` and the doc writer, never `note_index`. `read_note` adds
+  reads `note_approvals` and the doc writer, never `note_index`, and adds `approvedTitle` / `approvedRelPath`, the
+  name that goes with the approved text (`publishedFace`; the same as `title`/`relPath` for a published-only
+  reader); `read_note` serving an `approved_text_flag` snapshot adds them too. `read_note` adds
   `approval: { status: approved | draft | none, approvedRevision }` for the live text it returns, from
   the revision-only `currentApprovalRevision`. Desktop: the **Approval card** at the top of the
   Properties dock panel (`components/properties/ApprovalCard.tsx`; chip/meta/button decisions in the pure
@@ -2199,19 +2201,27 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   from the search index's passage text: the index only says which sections ranked (matched by text
   prefix and block id), and they go first, then the page's other sections by the words they share with
   the question while they fit `ASK_PAGE_CHARS` (4000) a page (its title, heading paths, block ids and
-  properties counted in), inside `ASK_MAX_CONTEXT_CHARS`. The open
-  note is still sent whole. A citation adds the cited passage's `headingPath` and `blockId` (null for a
-  page sent whole) and `passages` (every cited passage of that page); one citation per page, as before.
+  properties counted in), inside `ASK_MAX_CONTEXT_CHARS`; two sections that open with the same text are
+  told apart by the heading path search named. The open note is still sent whole, its title cut to what
+  the budget allows. A page served from its approval (the approved text of a draft, or an
+  `approved_text_flag` snapshot) goes by its APPROVED name in the prompt, its heading paths and its
+  citation (`read_approved_note` / `read_note` `approvedTitle` + `approvedRelPath`, `publishedFace`), never
+  by a rename since; on `main` before #204 the Ask sent the live title with approved text. A citation adds
+  `headingPath`, `blockId` and `passages` for the passage ids the model cited; a page cited by its source id
+  (a fact from its properties, or a page sent whole) carries `headingPath: null`, `blockId: null`,
+  `passages: []`. One citation per page, as before.
   **Follow-ups** (`retrievalQuery`): a question that opens like a continuation, points back with a
   pronoun or has three words or fewer is SEARCHED with the words of the person's own previous `history`
   question added (never an answer turn); no model is asked, the model still gets the question as asked,
   and the vector side embeds the question alone (`searchNotes`/`hybridSearch` `embedText`), so no text
-  goes anywhere it did not before. A retrieved page also sends its frontmatter as a
+  goes anywhere it did not before; the vector side is gated on the text it embeds, so a follow-up with no
+  searchable word ("??") is never embedded, as on `main`. A retrieved page also sends its frontmatter as a
   `<properties-<suffix>>` element of its own (also for a page with no passage), from the same read:
   passages hold the body only. Keys and values are read by `knowledge/markdown.ts
   frontmatterEntriesStrict` (quoted keys unquoted, so `"noam_cover"` is dropped like `noam_cover`),
-  `noam_*` keys left out, ≤ `ASK_PROPERTIES_CHARS` 600; a frontmatter that parser does not model (a nested
-  mapping, a block scalar, a line that is no key) sends no properties at all. The open note
+  `noam_*` keys left out, ≤ `ASK_PROPERTIES_CHARS` 600. All or nothing: a frontmatter holding anything
+  that parser cannot represent exactly (a nested or inline mapping, a nested list, a mapping list item, an
+  anchor, alias, tag or block scalar, an unclosed quote, a line that is no key) sends no properties at all. The open note
   is approved-first as well: a `draft` one answers from its approved text (`readApprovedNote`, whose
   refusal also refuses the ask) and its live text goes along ONLY as a separate `editing_draft`
   element the prompt says is not an answer source, the baseline suggestions are planned against.

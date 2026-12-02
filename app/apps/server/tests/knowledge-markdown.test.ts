@@ -192,4 +192,27 @@ describe("frontmatterEntriesStrict", () => {
     }
     expect(frontmatterEntriesStrict("No frontmatter here.\n")).toEqual([]);
   });
+
+  it("is all or nothing: one value it cannot represent exactly makes the whole block unmodelled", () => {
+    const cases = [
+      "meta: { owner: Ada }",
+      "tags: [a, [b]]",
+      "owner: &who Ada",
+      "copy: *who",
+      "kind: !custom x",
+      'title: "never closed',
+      "notes: |",
+      "list:\n  - a: b",
+      "list:\n  - - nested",
+    ];
+    for (const fm of cases) {
+      const md = `---\nstatus: Blocked\n${fm}\n---\nBody\n`;
+      expect(frontmatterEntriesStrict(md), fm).toBeNull();
+    }
+    // The lenient reading is unchanged for these.
+    expect(frontmatterEntries("---\nstatus: Blocked\nmeta: { owner: Ada }\n---\n")).toEqual([
+      { key: "status", values: ["Blocked"] },
+      { key: "meta", values: [] },
+    ]);
+  });
 });

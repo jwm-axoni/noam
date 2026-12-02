@@ -1212,7 +1212,7 @@ describe("review round 3", () => {
 
   it("4: the Ask reads its six primary hits, in their own order, before a graph-promoted seventh", async () => {
     const f = await fixture();
-    const text = (n: string, len: number) => `# ${n}\n\n${"Primary words. ".repeat(Math.floor(len / 15))} end-${n}-marker\n`;
+    const text = (n: string, len: number) => `# ${n}\n\nstart-${n}-marker ${"Primary words. ".repeat(Math.floor(len / 15))} end-${n}-marker\n`;
     const primary = await Promise.all([1, 2, 3, 4, 5, 6].map((i) => f.note(`P${i}.md`, text(`p${i}`, 7_000))));
     const promoted = await f.note("Promoted.md", text("promoted", 12_000));
     const before = provider.requests.length;
@@ -1250,7 +1250,9 @@ describe("review round 3", () => {
       const chars = m[2].length + texts.reduce((a, t) => a + t[1].length + t[2].length, 0);
       expect(chars, `S${i + 1} fills most of its page share`).toBeGreaterThan(ASK_PAGE_CHARS * 0.75);
       expect(chars, `S${i + 1} stays inside its page share`).toBeLessThanOrEqual(ASK_PAGE_CHARS);
-      for (const t of texts) expect(t[2].startsWith("Primary words."), `S${i + 1} is its own page's text`).toBe(true);
+      // Each page's own marker opens its text, and no other page's marker is in it.
+      expect(texts[0][2].startsWith(`start-p${i + 1}-marker`), `S${i + 1} is its own page's text`).toBe(true);
+      for (const j of [1, 2, 3, 4, 5, 6]) if (j !== i + 1) expect(m[3]).not.toContain(`start-p${j}-marker`);
     }
     expect(sources.slice(6).every((m) => m[2] === "Promoted")).toBe(true);
   });

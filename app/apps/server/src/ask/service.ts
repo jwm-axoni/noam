@@ -273,6 +273,8 @@ interface Source {
   key: string;
   docId: string;
   title: string;
+  /** The title as rendered, when the budget cut it (the open note's); the citation keeps `title`. */
+  shownTitle?: string;
   relPath: string;
   revision: string;
   approved: boolean;
@@ -381,14 +383,16 @@ export function retrievalQuery(question: string, history: AskHistoryTurn[] = [])
 function rankChunks(
   text: string,
   title: string,
-  hit: Array<{ text: string; blockId: string | null }>,
+  hit: Array<{ text: string; blockId: string | null; headingPath?: string | null }>,
   terms: Set<string>,
 ): Chunk[] {
   const chunks = chunkMarkdown(text, { title }).chunks.filter((c) => c.text.trim() !== "");
   const ranked: Chunk[] = [];
   for (const p of hit) {
     const prefix = p.text.endsWith("\u2026") ? p.text.slice(0, -1) : p.text;
-    const c = chunks.find((x) => !ranked.includes(x) && x.blockId === (p.blockId ?? null) && x.text.startsWith(prefix));
+    const same = chunks.filter((x) => !ranked.includes(x) && x.blockId === (p.blockId ?? null) && x.text.startsWith(prefix));
+    // Two sections can open with the same text: the one under the heading search named is the one it ranked.
+    const c = same.find((x) => x.heading === p.headingPath) ?? same[0];
     if (c) ranked.push(c);
   }
   const overlap = (c: Chunk) => [...queryTerms(`${c.heading} ${c.text}`)].filter((w) => terms.has(w)).length;
@@ -448,7 +452,7 @@ A retrieved source holds the page's properties (its frontmatter, in a properties
 
 Return JSON with:
 - answer: your answer, in Markdown.
-- cited: the ids of the passages you actually used (like "S2.1"), or of a source sent whole (like "S1"); [] if none.
+- cited: the ids of the passages you actually used (like "S2.1"); for a fact taken from a page's properties, or from a source sent whole (like "S1"), the source's id (like "S2"); [] if none.
 - suggestions: edits to the open note (the source marked open="true"). Give them ONLY when the user asks you to change, fix, rewrite, add to or remove something from that note; otherwise, or when no note is open, return []. Each suggestion is one exact edit:
   - type: replace, insert_before, insert_after or delete;
   - target: text copied exactly, character for character, from the editing draft when there is one, otherwise from the open note, that occurs exactly once in it (the text to replace or delete, or the anchor to insert next to). Keep it short but unique;
@@ -457,6 +461,13 @@ Return JSON with:
 
 function escapeAttr(s: string): string {
   return s.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+/** The longest start of `s` whose escaped form fits `room` characters. */
+function fitAttr(s: string, room: number): string {
+  let end = Math.min(s.length, Math.max(0, room));
+  while (end > 0 && escapeAttr(s.slice(0, end)).length > room) end--;
+  return s.slice(0, end);
 }
 
 /**
@@ -495,7 +506,7 @@ function renderSources(nonce: string, sources: Source[]): string {
     sources
       .map(
         (s) =>
-          `<${src} id="${s.key}" title="${escapeAttr(s.title)}" approved="${s.approved}" stale="${s.stale}"` +
+          `<${src} id="${s.key}" title="${escapeAttr(s.shownTitle ?? s.title)}" approved="${s.approved}" stale="${s.stale}"` +
           `${s.open ? ' open="true"' : ""}${s.truncated ? ' truncated="true"' : ""}>\n${body(s)}\n</${src}>`,
       )
       .join("\n") +
@@ -597,8 +608,8 @@ function parseReply(text: string): ParsedReply | null {
 
 /**
  * One citation per cited page, in the order first cited, carrying the
- * passages cited of it (a page cited by its own id stands for its best
- * passage). Only ids the model was given count.
+ * passages cited of it; a page cited by its own id carries no section
+ * (`headingPath`/`blockId` null). Only ids the model was given count.
  */
 function citationsOf(sources: Source[], cited: string[]): AskCitation[] {
   const byKey = new Map(sources.map((s) => [s.key, s]));
@@ -607,7 +618,8 @@ function citationsOf(sources: Source[], cited: string[]): AskCitation[] {
     const [key] = id.split(".");
     const s = byKey.get(key);
     if (!s) continue;
-    const p = key === id ? s.passages[0] : s.passages.find((x) => x.key === id);
+    // Only a cited passage id names a section; a source id (a fact from its properties, or a page sent whole) names none.
+    const p = key === id ? undefined : s.passages.find((x) => x.key === id);
     if (key !== id && !p) continue;
     const entry = out.get(s.key) ?? { source: s, passages: [] };
     if (p && !entry.passages.includes(p)) entry.passages.push(p);
@@ -669,7 +681,7 @@ interface SearchHit {
   access?: "live" | "published";
   linkedFrom?: string;
   primaryRank?: number;
-  passages?: Array<{ text: string; blockId: string | null }>;
+  passages?: Array<{ text: string; blockId: string | null; headingPath?: string | null }>;
 }
 
 /** A retrieved page's text as this caller may send it to this model. */
@@ -713,10 +725,11 @@ async function readPage(ctx: McpContext, reads: AskReads, docId: string, publish
     if (err instanceof McpToolError) return null; // gone, unreadable or withheld since the search
     throw err;
   }
+  // Text served as its approved snapshot (`approved_text_flag`) goes by the approved name.
   const page: ReadPage = {
     docId: read.docId,
-    title: read.title,
-    relPath: read.relPath,
+    title: ("approvedTitle" in read ? read.approvedTitle : undefined) ?? read.title,
+    relPath: ("approvedRelPath" in read ? read.approvedRelPath : undefined) ?? read.relPath,
     revision: read.revision,
     approved: read.approval.status === "approved",
     stale: staleOf(read as { freshness?: { state: string } | null }),
@@ -725,7 +738,10 @@ async function readPage(ctx: McpContext, reads: AskReads, docId: string, publish
   if (read.approval.status !== "draft") return page;
   const a = await approvedOf();
   if (!a) return null;
-  return a.status === "approved" ? { ...page, text: a.content, revision: a.revision, approved: true } : page;
+  // Served from the approval: named as it was approved, never by a draft rename.
+  return a.status === "approved"
+    ? { ...page, text: a.content, revision: a.revision, approved: true, title: a.approvedTitle, relPath: a.approvedRelPath }
+    : page;
 }
 
 /**
@@ -936,6 +952,11 @@ export async function runAsk(
       let answerText = read.content;
       let answerRevision = read.revision;
       let approved = read.approval.status === "approved";
+      // Served from an approval (a snapshot, or the approved text of a draft): named as approved.
+      let name = {
+        title: ("approvedTitle" in read ? read.approvedTitle : undefined) ?? read.title,
+        relPath: ("approvedRelPath" in read ? read.approvedRelPath : undefined) ?? read.relPath,
+      };
       if (!snapshot && read.approval.status === "draft") {
         let a: Awaited<ReturnType<typeof readApprovedNote>>;
         try {
@@ -948,18 +969,21 @@ export async function runAsk(
           answerText = a.content;
           answerRevision = a.revision;
           approved = true;
+          name = { title: a.approvedTitle, relPath: a.approvedRelPath };
         }
       }
-      // Its title is workspace text in the source element too.
-      budget -= Math.min(budget, escapeAttr(read.title).length);
+      // Its title is workspace text in the source element too: sent only as far as the budget goes.
+      const shownTitle = fitAttr(name.title, budget);
+      budget -= escapeAttr(shownTitle).length;
       const openCap = Math.floor(limits.maxContextChars / 2);
       const hasDraft = answerText !== read.content;
       const t = take(answerText, hasDraft ? Math.floor(openCap / 2) : openCap);
       sources.push({
         key: "S1",
         docId: read.docId,
-        title: read.title,
-        relPath: read.relPath,
+        title: name.title,
+        shownTitle,
+        relPath: name.relPath,
         revision: answerRevision,
         approved,
         stale: staleOf(read as { freshness?: { state: string } | null }),

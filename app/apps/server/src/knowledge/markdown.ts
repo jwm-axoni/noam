@@ -280,10 +280,25 @@ function entries(markdown: string): Entry[] {
 }
 
 /**
+ * Whether one value reads as exactly one scalar: not an inline mapping, a
+ * nested list, an anchor, alias, tag or block-scalar indicator (`scalar`
+ * refuses those), and no quote left open.
+ */
+function representable(raw: string): boolean {
+  const token = stripComment(raw).trim();
+  if (token === "") return true;
+  const open = token[0] === '"' || token[0] === "'";
+  if (open && (token.length < 2 || token.at(-1) !== token[0])) return false;
+  return scalar(token) !== null;
+}
+
+/**
  * The frontmatter's entries, and whether every line of it was read as one:
  * `modelled` is false when a line was passed over (an indented line that is no
  * block-list item, such as a nested mapping or a block scalar's body, or a line
- * that is no `key: value`). Blank and comment lines are fine.
+ * that is no `key: value`), or a value is not exactly one scalar
+ * ({@link representable}: an inline mapping, a nested list, an anchor). Blank and
+ * comment lines are fine. Only {@link frontmatterEntriesStrict} reads it.
  */
 function scanEntries(markdown: string): { entries: Entry[]; modelled: boolean } {
   const lines = frontmatterLines(markdown);
@@ -308,10 +323,12 @@ function scanEntries(markdown: string): { entries: Entry[]; modelled: boolean } 
     const tail = stripComment(match[2]!.trim());
     const flow = splitFlowList(tail);
     if (flow) {
+      if (!flow.every((v) => representable(v))) modelled = false;
       out.push({ key, values: flow, list: true });
       continue;
     }
     if (tail !== "") {
+      if (!representable(tail)) modelled = false;
       out.push({ key, values: [tail], list: false });
       continue;
     }
@@ -319,7 +336,9 @@ function scanEntries(markdown: string): { entries: Entry[]; modelled: boolean } 
     while (i + 1 < lines.length) {
       const item = blockItem(lines[i + 1]!);
       if (item === null) break;
-      block.push(stripComment(item).trim());
+      const value = stripComment(item).trim();
+      if (!representable(value) || YAML_MAPPING_ITEM.test(value) || /^-(?:\s|$)/.test(value)) modelled = false;
+      block.push(value);
       i++;
     }
     out.push(block.length > 0 ? { key, values: block, list: true } : { key, values: [""], list: false });

@@ -295,6 +295,12 @@ export async function hybridSearch(opts: {
   // A query with no searchable word ("++", "?!", "-beta") has no meaning to
   // look up: only the caller's page lists can match it.
   const words = text === "" ? [] : await queryLexemes(text, db);
+  // The vector side is gated on the text it would embed: a rewritten query's
+  // extra words never turn on an embed the question alone would not get.
+  const embedWords =
+    opts.embedText === undefined || opts.embedText === null || opts.embedText === text
+      ? words
+      : opts.embedText.trim() === "" ? [] : await queryLexemes(opts.embedText, db);
   // Each list is capped per page IN SQL before its limit, so one long page
   // holds at most `perPage` of its rows and the rest reach `pageDepth` pages.
   const perPage = Math.max(1, Math.floor(opts.passagesPerPage ?? PASSAGES_PER_PAGE));
@@ -314,7 +320,7 @@ export async function hybridSearch(opts: {
   const none = { hits: [] as ChunkSearchHit[], off: "disabled" as const, strategy: undefined };
   const [keyword, vectors] = await Promise.all([
     words.length === 0 ? { hits: [], matchedDocs: [] } : searchChunksRanked(sets),
-    words.length === 0 || opts.embedText === null ? none : searchChunkVectors({
+    embedWords.length === 0 || opts.embedText === null ? none : searchChunkVectors({
       ...sets,
       query: opts.embedText ?? text,
       k: vectorPages * perPage,
