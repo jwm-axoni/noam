@@ -109,6 +109,16 @@ describe("popoverPosition", () => {
     // Too narrow for it: the window is the limit instead.
     expect(popoverPosition({ left: 1006, right: 1150, top: 500, bottom: 522 }, "above", pop, view, { left: 1000, right: 1200 }).left).toBe(960);
   });
+  it("with room on neither side, takes the roomier one shortened to fit, never over its chip or the box below", () => {
+    const tall = { width: 312, height: 600 };
+    // A chip near the top of a 520 px window, the box you type in at 420.
+    const nearTop = popoverPosition({ left: 960, right: 1060, top: 200, bottom: 222 }, "above", tall, { width: 1280, height: 520 }, undefined, 420);
+    expect(nearTop).toEqual({ left: 960, top: 8, maxHeight: 186 });
+    const lowChip = popoverPosition({ left: 960, right: 1060, top: 60, bottom: 82 }, "above", tall, { width: 1280, height: 520 }, undefined, 420);
+    expect(lowChip).toEqual({ left: 960, top: 88, maxHeight: 326 });
+    // Below with room: kept above the box.
+    expect(popoverPosition({ left: 20, right: 90, top: 60, bottom: 82 }, "above", pop, view, undefined, 400)).toEqual({ left: 20, top: 88 });
+  });
   it("opens left of a Home card, else above it", () => {
     expect(popoverPosition({ left: 900, right: 1240, top: 300, bottom: 360 }, "left", pop, view)).toEqual({ left: 582, top: 300 });
     expect(popoverPosition({ left: 200, right: 540, top: 300, bottom: 360 }, "left", pop, view)).toEqual({ left: 200, top: 114 });

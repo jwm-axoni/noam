@@ -301,6 +301,10 @@ const sourcesTop = (chip: HTMLElement) => chip.closest(".web-ask-reply, .sel-ask
 /** The rail or the floating card a chip sits in: its popover stays inside it across. */
 const sourcesBox = (chip: HTMLElement) => chip.closest(".web-drawer, .web-page-ask-card")?.getBoundingClientRect() ?? null;
 
+/** The top of the box you type in below a chip's answer (the rail's, the card's, the selection box's). */
+const composerTop = (chip: HTMLElement) =>
+  chip.closest(".web-drawer, .web-page-ask-card, .sel-ask")?.querySelector(".web-ask-compose, .sel-ask-compose")?.getBoundingClientRect().top ?? null;
+
 /**
  * One source chip. A chip whose answer used sections shows them on hover,
  * keyboard focus or (below 700 px) a tap, and its click goes to the best one
@@ -315,6 +319,7 @@ function CitedChip({ citation: c, onOpenNote }: { citation: AskCitation; onOpenN
     side: "above",
     anchorTop: sourcesTop,
     within: sourcesBox,
+    floor: composerTop,
     label: `Sections of ${sourceName(c)} the answer used`,
     onTop: () => onOpenNote(c.docId),
     onSection: (target) => openAtSection(c.docId, target, onOpenNote),

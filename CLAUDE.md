@@ -727,27 +727,32 @@ desktop only. Every decision is in the pure `selectionAskModel.ts`. Browser proo
 `scripts/web-e2e-select-ask.mjs` (demo seed; the browser answers the two Ask routes, suggestions planned
 against the note's real live revision).
 **Ask citations' sections** (#204, picked option B "page chip, sections on hover or tap", mockups, side-by-side images
-and parity list in `docs/design/ask-citations/`): the rail's and the floating card's source chips and Home's source
-cards stay as they were; a source whose citation has `passages` shows them on hover or keyboard focus in a portalled
-popover (above every row of chips, inside the rail or card; to the left of a Home card; never taller than the window,
-its sections scrolling inside), or, on touch and below 700 px, in place under it on the first tap (a second tap opens
-the page at its top). Each section is its heading trail without the first `headingPath` segment (the server's title)
-and the passage's quoted `excerpt`; two same-named sections with different quotes stay two. A click on a section, or
-on the chip itself (its best section), calls `requestSectionJump` then opens the page. While a popover is open,
-Escape is its own (a window capture listener: it closes the popover and refocuses the chip before the card's or the
-selection box's Escape sees the key), and Tab / Shift+Tab from inside it go on from the chip's place in the page. A
-surface that closes on an outside press treats only the popover of ITS OWN source as inside (`AskSources.tsx
-inSourceSections(target, surface)`, matched by `data-sections-trigger` / `data-sections-for`).
-`lib/editor/sectionJump.ts` (on the live editor, the reading view and `KbPublishedDoc`) finds the section in THAT
-view's text with the pure `lib/editor/sectionTarget.ts locateSection`: block id first, then the heading trail over
-`@noam/contracts/blocks` with headings named by the chunker's own `headingText` (re-exported by
-`@noam/contracts/excerpt`), of several such headings the one whose passage the excerpt quotes, else nothing and the
-page stays at its top. It scrolls the section to the top of the body, keeps it there for `SETTLE_MS` until the reader
-moves the page, and lights the passage only while the WHOLE excerpt is still its text (`plainLine` of its blocks, cut
-to `EXCERPT_SCAN_CHARS`), as a line decoration that fades; never the selection, the text or Yjs. Jumping within the
-OPEN page is not built (the server sends it whole, so it never has sections). Every decision is in the pure
-`askCitationsModel.ts`. No MCP tool: agents already get `headingPath`/`blockId`. Browser proof:
-`scripts/web-e2e-ask-citations.mjs` (demo seed).
+(`scripts/ask-citations-side-by-side.mjs`) and parity list in `docs/design/ask-citations/`): the rail's and the floating
+card's source chips and Home's source cards stay as they were; a source whose citation has `passages` shows them on
+hover or keyboard focus in a portalled popover, or, on touch and below 700 px, in place under it on the first tap (a
+second tap opens the page at its top). The popover opens above every row of chips, inside the rail or card (to the left
+of a Home card), else below them but above the box you type in, else on the roomier side shortened to fit
+(`askCitationsModel.ts popoverPosition`), so it never covers its own chip; about five sections show and the rest scroll
+inside it. Each section is its heading trail without the first `headingPath` segment (the server's title) and the
+passage's quoted `excerpt`; two same-named sections with different quotes stay two. A click on a section, or on the chip
+itself (its best section), calls `requestSectionJump` then opens the page. Keys (`AskSources.tsx`): Escape belongs to a
+popover only while focus is on its chip or inside it (it closes the popover and refocuses the chip before the card's or
+the selection box's Escape sees the key); a popover opened by hover takes no key and closes as soon as focus moves
+anywhere; Tab / Shift+Tab from inside it go on from the chip's place in the page; arrows, Home and End keep the focused
+section in view (inside the popover's list, or the sheet for the in-place list). A surface that closes on an outside
+press treats only the popover of ITS OWN source as inside (`inSourceSections(target, surface)`, matched by
+`data-sections-trigger` / `data-sections-for`). `lib/editor/sectionJump.ts` (on the live editor, the reading view and
+`KbPublishedDoc`) finds the section in THAT view's text with the pure `lib/editor/sectionTarget.ts locateSection`: block
+id first, then the heading trail over `@noam/contracts/blocks` with headings named by the chunker's own `headingText`
+(re-exported by `@noam/contracts/excerpt`), of several such headings the one whose passage the excerpt quotes, else
+nothing and the page stays at its top. It lights the passage only while the whole excerpt (its ellipsis aside) is in
+the section's plain text (`plainLine` of each block, over the whole section) as whole tokens: an uncut excerpt must end
+at a word's end, a cut one start at a word's start (`quoteAt`); inside one long block only the lines it covers are lit.
+It scrolls to the heading, or to the passage when it is more than `SCROLL_TO_PASSAGE_LINES` (12) lines below it, keeps
+it there for `SETTLE_MS` until the reader moves the page, and draws the light as a line decoration that fades; never the
+selection, the text or Yjs. Jumping within the OPEN page is not built (the server sends it whole, so it never has
+sections). Every decision is in the pure `askCitationsModel.ts` and `sectionTarget.ts`. No MCP tool: agents already get
+`headingPath`/`blockId`. Browser proof: `scripts/web-e2e-ask-citations.mjs` (demo seed).
 **Share + star** (picked option B, mockups + parity list in `docs/design/share-star/`) sit on the note top
 bar (`NoteTopBar` `star` / `share` slots). The star right after the path is a sidebar pin `{kind:"note", id}`
 in the caller's own `sidebar-prefs`: each toggle re-reads prefs and applies only its one add/remove
@@ -2238,8 +2243,8 @@ Managed spaces, Service identities and Egress allowlist pages are its UI).
   `passages: []`. One citation per page, as before. Each passage also carries `excerpt` (#204 UI): its first
   words as one plain line, ≤ 160 characters, cut by `@noam/contracts/excerpt passageExcerpt` from the text of
   that passage AS SENT (so approved-first, the approved text for a published-only reader), for the asker only;
-  nothing new reaches the model. The excerpt's cleanup is linear in its input and reads at most
-  `EXCERPT_SCAN_CHARS` (8000) of a passage. Proofs: `tests/ask.test.ts` (passages), `tests/hybrid-search.test.ts`
+  nothing new reaches the model. Its cleanup (`plainLine`) is hand-written left-to-right passes, linear in its input,
+  reading at most `PLAIN_LINE_MAX_CHARS` (200,000) characters. Proofs: `tests/ask.test.ts` (passages), `tests/hybrid-search.test.ts`
   (published-only).
   **Follow-ups** (`retrievalQuery`): a question that opens like a continuation, points back with a
   pronoun or has three words or fewer is SEARCHED with the words of the person's own previous `history`

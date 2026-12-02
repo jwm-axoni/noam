@@ -20,7 +20,10 @@ Where each decision lives:
   over the shared block parser `@noam/contracts/blocks`. A heading is named by the server chunker's own
   `headingText` (re-exported beside the excerpt in `@noam/contracts/excerpt`), so `## Equipment ##` reads
   `Equipment` on both sides. Of several headings with the same trail, the one whose passage the excerpt quotes
-  wins. The passage is lit only while the WHOLE excerpt (its ellipsis aside) is still its text.
+  wins. The passage is lit only while the whole excerpt (its ellipsis aside) is still the section's text as
+  whole tokens: an excerpt that was not cut must end at a word's end (`$60` never lights `$600`), and one the
+  server cut must start at a word's start. The whole section is searched, so a passage deep in a long list
+  lights too, and the page scrolls to it when it is more than 12 lines below its heading.
 - The scroll and the light: `lib/editor/sectionJump.ts`, decorations and a scroll only. It is on the live editor,
   the reading view and a knowledge base page's Published side.
 - The drawing: `src/web/AskSources.tsx`, used by `AskShared.tsx` (rail and card chips) and `HomeAsk.tsx` (cards).
@@ -49,7 +52,7 @@ check (`app/apps/desktop/scripts/web-e2e-layout.mjs`).
 | Rail panel, sections of "Working from home" | [built-rail-1280.png](built-rail-1280.png), dark [built-rail-popover-dark-1280.png](built-rail-popover-dark-1280.png) | [built-rail-390.png](built-rail-390.png) |
 | Floating page card | [built-card-1280.png](built-card-1280.png) | [built-card-390.png](built-card-390.png) |
 | Home's source cards | [built-home-1280.png](built-home-1280.png) | [built-home-390.png](built-home-390.png) |
-| A source of eight sections in a 520 px window (the list scrolls inside) | [built-rail-tall-1280.png](built-rail-tall-1280.png) | |
+| A source of eight sections: about five show, the rest scroll, a soft shade at the bottom edge | [built-rail-tall-1280.png](built-rail-tall-1280.png) | [built-card-long-390.png](built-card-long-390.png) (End on the in-place list) |
 | The destination, passage lit (a knowledge base page's Published side) | [built-destination-1280.png](built-destination-1280.png), dark [built-destination-dark-1280.png](built-destination-dark-1280.png) | [built-destination-390.png](built-destination-390.png) |
 
 Browser proof: `app/apps/desktop/scripts/web-e2e-ask-citations.mjs`. It covers hover, Tab/Enter/arrows/Esc, a
@@ -62,6 +65,16 @@ taps. Since review round 1 it also covers:
 - A press in the rail's popover still counts as outside the selection box.
 - Tab and Shift+Tab from inside a popover go on from the chip's place in the page.
 - An eight-section popover in a 520 px window.
+
+Since review round 2 it also covers:
+
+- Search (Ctrl/⌘ K) opened over a popover opened by hover closes it, and Escape then closes Search.
+- About five sections show in a full window, and the popover covers neither its chip nor the box you type in,
+  even in a 520 px window.
+- End on the phone's eight-section list brings the last section into view inside the sheet.
+
+The side-by-side images are made by `app/apps/desktop/scripts/ask-citations-side-by-side.mjs` from the built
+screens, so they can be made again after a run.
 
 ### Side by side
 
@@ -83,19 +96,20 @@ Each image is a frame of the picked mockup on the left, beside the whole built s
 | # | Mockup element | Status |
 |---|---|---|
 | 1 | Chips and cards as today, one per page, nothing new at rest | Built. No new colour, badge or banner |
-| 2 | Hovering a chip shows a popover over the answer, never over the other chips | Built. It opens above the first row of chips, inside the rail or the card (`popoverPosition` bounds), and below only when there is no room above |
+| 2 | Hovering a chip shows a popover over the answer, never over the other chips | Built. It opens above the first row of chips, inside the rail or the card (`popoverPosition` bounds). It opens below only when there is no room above, and then stays above the box you type in. With room on neither side it takes the roomier one, shortened to fit, so it never covers its own chip |
 | 3 | Popover head: page name, approved shield, folders ("HR · Policies") | Built. The name is the filename stem and the folders come from the citation's `relPath` |
 | 4 | Each section: "#", its heading trail without the page title, a two-line quote | Built. The first `headingPath` segment (the server's title) is dropped. Long names are cut with an ellipsis |
 | 5 | Foot "Approved version · click a section to jump there" | Built. A page read as live text says "Click a section to jump there" |
 | 6 | A click on the chip itself goes to the best section | Built (the server's first passage) |
 | 7 | A click on a section goes to that section | Built |
 | 8 | A page cited whole has no popover; a click opens it at the top | Built |
-| 9 | Keyboard: focusing a chip shows the popover; arrows walk it | Built. Tab focuses the chip and shows it. Enter, Space or Down moves into the list (`role="menu"`). Up and Down wrap, and Home and End jump, scrolling a tall list just enough. While a popover is open, Escape is its own: it closes the popover and gives focus back to the chip before the card or the selection box sees the key. Tab and Shift+Tab from inside it close it and go on from the chip's place in the page |
-| 10 | Floating card: the popover opens upward near the card's foot | Built, inside the card. A popover is never taller than the window less 16 px: its sections scroll inside it, and its head and foot stay |
-| 11 | Phone: the first tap opens the sections in place under the chip, with a ⌃ on the chip; a tap on a section jumps | Built. **Differs:** the list takes its own line right after the tapped chip, so the chips after it in the same row move below the list. The mockup keeps that row's other chips above it. A second tap on the chip opens the page at its top, as the brief asked. The sheet steps aside when the jump is within the open page |
+| 9 | Keyboard: focusing a chip shows the popover; arrows walk it | Built. Tab focuses the chip and shows it. Enter, Space or Down moves into the list (`role="menu"`). Up and Down wrap, and Home and End jump, scrolling a tall list just enough. While focus is on a chip or inside its popover, Escape is the popover's: it closes the popover and gives focus back to the chip before the card or the selection box sees the key. A popover opened by hover takes no key and closes as soon as focus moves anywhere, Search or another dialog included. Tab and Shift+Tab from inside it close it and go on from the chip's place in the page |
+| 10 | Floating card: the popover opens upward near the card's foot | Built, inside the card. About five sections show, and the rest scroll inside the popover with a soft shade along the bottom edge that goes once the last section is in view. The head and foot stay put |
+| 11 | Phone: the first tap opens the sections in place under the chip, with a ⌃ on the chip; a tap on a section jumps | Built. **Differs:** the list takes its own line right after the tapped chip, so the chips after it in the same row move below the list. The mockup keeps that row's other chips above it. A second tap on the chip opens the page at its top, as the brief asked. A tap on a section opens that page, and the sheet closes with the note change, as it always has. On the in-place list, the arrow keys, Home and End scroll the focused section into the sheet's view |
 | 12 | Home: hovering a card shows "Sections used" with the page beside it, to the left of the card | Built. Below 700 px the list opens under the card |
 | 13 | Dark | Built (theme tokens; checked with the system's dark mode) |
 | 13a | Phone card header: Start over · Close | **Differs:** the built sheet shows Start over · Open in panel ↗. That header is today's product, and this change leaves it alone; the mockup's Close is not part of option B's change |
+| 13b | Phone card header: the mascot's controls on one line | **Differs, already on `main`:** the Personalize chip's middle sits 6 px below the middle of Start over and Open in panel. A clean `origin/main` build measures the same (chip middle 620 px, links 614 px), so this change does not touch it. Follow-up: centre the card header's two groups on one line |
 
 ### After a click (`destination.png`)
 
@@ -120,8 +134,10 @@ Each image is a frame of the picked mockup on the left, beside the whole built s
 - **Ask on a selection** uses the same chips, so its "Used" chips get the sections too. The selection box and the
   floating card treat a press in the popover of one of THEIR OWN sources as inside (`inSourceSections`), so a click
   there is not an outside click. Another surface's popover (the rail's, for the selection box) is still outside.
-- **The excerpt is cut in linear time.** Every cleanup step scans its input once (no pattern rescans a line from
-  each unmatched bracket), and both sides read at most `EXCERPT_SCAN_CHARS` (8000) of a passage or block.
+- **The excerpt is cut in linear time.** `plainLine` is hand-written left-to-right passes, one per step the
+  regular expressions took before, and it gives their output byte for byte (a pinned table, and 200,000 random
+  Markdown strings checked against the old version). It reads at most `PLAIN_LINE_MAX_CHARS` (200,000) of its
+  input, so the web can clean a whole section to match the quote.
 - **The jump never moves the caret or the selection**, so a teammate sees nothing. It keeps scrolling to the
   section for up to 1.2 s while images and tables take their height, and stops as soon as the reader scrolls,
   types or touches the page.

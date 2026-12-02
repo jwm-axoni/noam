@@ -156,8 +156,10 @@ interface Rect {
  * over the answer and never over the other chips (below only when there is
  * no room above); Home's cards open it to their LEFT, over the answer
  * (above, then below, when the window is too narrow for that). Always inside
- * the window by 8 px, and across inside `bounds` (the rail or the card the
- * chip is in) when it fits there.
+ * the window by 8 px, across inside `bounds` (the rail or the card the chip is
+ * in) when it fits there, and above `floor` (the box you type in) when it opens
+ * below. With room on neither side it takes the roomier one with a
+ * `maxHeight`, so it never covers its own chip.
  */
 export function popoverPosition(
   anchor: Rect,
@@ -165,7 +167,8 @@ export function popoverPosition(
   pop: { width: number; height: number },
   view: { width: number; height: number },
   bounds: { left: number; right: number } = { left: 0, right: view.width },
-): { left: number; top: number } {
+  floor: number = view.height,
+): { left: number; top: number; maxHeight?: number } {
   const m = 8;
   const gap = 6;
   const inside = bounds.right - bounds.left - 2 * m >= pop.width ? bounds : { left: 0, right: view.width };
@@ -176,7 +179,14 @@ export function popoverPosition(
   if (side === "left" && anchor.left - gap - pop.width >= m) {
     return { left: Math.round(anchor.left - gap - pop.width), top: clampY(anchor.top) };
   }
-  const above = anchor.top - gap - pop.height;
-  if (above >= m) return { left: clampX(anchor.left), top: Math.round(above) };
-  return { left: clampX(anchor.left), top: clampY(anchor.bottom + gap) };
+  const left = clampX(anchor.left);
+  // Above the chips, else below them but above the box you type in (`floor`); with room for neither,
+  // the side with more room, the popover shortened to fit (its sections scroll), never over its chip.
+  const roomAbove = anchor.top - gap - m;
+  const below = anchor.bottom + gap;
+  const roomBelow = Math.min(floor - gap, view.height - m) - below;
+  if (pop.height <= roomAbove) return { left, top: Math.round(anchor.top - gap - pop.height) };
+  if (pop.height <= roomBelow) return { left, top: Math.round(below) };
+  if (roomAbove >= roomBelow) return { left, top: m, maxHeight: Math.max(0, Math.floor(roomAbove)) };
+  return { left, top: Math.round(below), maxHeight: Math.max(0, Math.floor(roomBelow)) };
 }

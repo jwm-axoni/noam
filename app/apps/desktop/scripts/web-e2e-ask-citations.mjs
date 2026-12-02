@@ -170,7 +170,6 @@ try {
   }
   // The published text of the knowledge base page (what its readers see) and the live text of the open page.
   const published = (await one(`SELECT content FROM note_approvals WHERE doc_id = $1 ORDER BY id DESC LIMIT 1`, [ids.home])).content;
-  const remoteText = (await one(`SELECT content FROM note_index WHERE doc_id = $1`, [ids.remote])).content;
   const equipment = sectionText(published, "Equipment");
   const abroad = sectionText(published, "Working from another country");
   const sec = (title, trail, blockId, text) => ({ headingPath: [title, ...trail].join(" › "), blockId, excerpt: passageExcerpt(text) });
@@ -576,6 +575,14 @@ try {
       return { top: p.top, bottom: p.bottom, vh: innerHeight, scrolls: l.scrollHeight > l.clientHeight + 1, items: l.querySelectorAll(".web-ask-sec").length };
     });
     check("tall: eight sections, inside a 520 px window, scrolling inside the popover", tallGeo.items === 8 && tallGeo.top >= 8 && tallGeo.bottom <= tallGeo.vh - 8 && tallGeo.scrolls, JSON.stringify(tallGeo));
+    const covers = await sp.evaluate(() => {
+      const p = document.querySelector(".web-ask-secs.is-pop").getBoundingClientRect();
+      const over = (r) => r.top < p.bottom && p.top < r.bottom && r.left < p.right && p.left < r.right;
+      const chip = [...document.querySelectorAll('.web-drawer[data-tab="ask"] .web-ask-chip')].find((c) => c.textContent.includes("Working from home")).getBoundingClientRect();
+      const box = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-compose').getBoundingClientRect();
+      return { chip: over(chip), composer: over(box), pop: [Math.round(p.top), Math.round(p.bottom)] };
+    });
+    check("tall: in a short window the popover covers neither its chip nor the box you type in", !covers.chip && !covers.composer, JSON.stringify(covers));
     await sp.keyboard.press("End");
     await sp.waitForTimeout(100);
     const shown = await sp.evaluate(() => {
@@ -587,8 +594,43 @@ try {
     await sp.keyboard.press("Home");
     await sp.waitForTimeout(100);
     check("tall: Home scrolls back to the first", await sp.evaluate(() => document.querySelector(".web-ask-secs.is-pop .web-ask-secs-list").scrollTop === 0));
-    await sp.screenshot({ path: join(SHOTS, "built-rail-tall-1280.png") });
     await short.close();
+    // A full-height window: the list holds about five sections and scrolls beyond; the chips and the box stay clear.
+    const full = await browser.newContext({ viewport: { width: 1280, height: 860 }, deviceScaleFactor: 2, storageState: await context.storageState() });
+    const fp = watch(await full.newPage(), "full");
+    await answerAskRoutes(fp, []);
+    await fp.goto(noteUrl(ids.remote), { waitUntil: "load" });
+    await fp.locator(".cm-content").waitFor({ timeout: 20000 });
+    await fp.locator('[data-drawer-toggle="ask"]').click();
+    const fPanel = fp.locator('.web-drawer[data-tab="ask"]');
+    await fPanel.getByRole("textbox", { name: "Ask about this page" }).fill("Tell me every section");
+    await fPanel.getByRole("textbox", { name: "Ask about this page" }).press("Enter");
+    const fChip = fPanel.locator(".web-ask-chip", { hasText: "Working from home" });
+    await fChip.waitFor({ timeout: 15000 });
+    await fChip.hover();
+    await fp.locator(".web-ask-secs.is-pop").waitFor({ timeout: 3000 });
+    await fp.waitForTimeout(150);
+    const fGeo = await fp.evaluate(() => {
+      const p = document.querySelector(".web-ask-secs.is-pop").getBoundingClientRect();
+      const l = document.querySelector(".web-ask-secs.is-pop .web-ask-secs-list");
+      const over = (r) => r.top < p.bottom && p.top < r.bottom && r.left < p.right && p.left < r.right;
+      const chips = [...document.querySelectorAll('.web-drawer[data-tab="ask"] .web-ask-chip')].map((c) => c.getBoundingClientRect());
+      const box = document.querySelector('.web-drawer[data-tab="ask"] .web-ask-compose').getBoundingClientRect();
+      const row = l.querySelector(".web-ask-sec").getBoundingClientRect().height;
+      return { listHeight: l.clientHeight, rows: l.clientHeight / row, scrolls: l.scrollHeight > l.clientHeight + 1, chips: chips.some(over), composer: over(box) };
+    });
+    check("tall: about five sections show, the rest scroll, over neither the chips nor the box", fGeo.rows >= 4 && fGeo.rows <= 5.6 && fGeo.scrolls && !fGeo.chips && !fGeo.composer, JSON.stringify(fGeo));
+    await fp.screenshot({ path: join(SHOTS, "built-rail-tall-1280.png") });
+    // Review round 2: a popover opened by hover takes no key. Search opens over it (it closes), and Escape is Search's.
+    await fp.keyboard.press("ControlOrMeta+k");
+    const search = fp.locator(".web-quick");
+    await search.waitFor({ timeout: 5000 });
+    await fp.waitForTimeout(150);
+    check("escape: opening Search over a hovered source closes the source's popover", (await fp.locator(".web-ask-secs.is-pop").count()) === 0);
+    await fp.keyboard.press("Escape");
+    await fp.waitForTimeout(150);
+    check("escape: Escape closes Search, not something else", (await search.count()) === 0);
+    await full.close();
   }
   });
 
@@ -677,6 +719,40 @@ try {
   const phoneLand = await landed(p2, "Equipment", "The company pays once");
   check("phone: a tap on a section opens the page there, the sheet out of the way", underBar(phoneLand) && phoneLand.lit && (await p2.locator(".web-page-ask-card").count()) === 0, JSON.stringify(phoneLand));
   await p2.screenshot({ path: join(SHOTS, "built-destination-390.png") });
+
+  // Review round 2: the in-place list on a phone, eight sections long; End brings the last one into the sheet's view.
+  await step("phone long list", async () => {
+    await p2.goto(noteUrl(ids.remote), { waitUntil: "load" });
+    await p2.locator(".cm-content").waitFor({ timeout: 20000 });
+    await p2.locator(".web-page-ask-pill").tap();
+    const tallSheet = p2.locator(".web-page-ask-card");
+    await tallSheet.waitFor({ timeout: 5000 });
+    await tallSheet.locator("textarea").fill("Tell me every section");
+    await tallSheet.locator("textarea").press("Enter");
+    const tChip = tallSheet.locator(".web-ask-chip", { hasText: "Working from home" });
+    await tChip.waitFor({ timeout: 15000 });
+    await tChip.focus();
+    await p2.keyboard.press("Enter");
+    await p2.waitForFunction(() => document.activeElement?.getAttribute("role") === "menuitem", null, { timeout: 3000 });
+    check("phone long list: the sections open in place, eight of them", (await tallSheet.locator(".web-ask-secs.is-inline .web-ask-sec").count()) === 8);
+    await p2.keyboard.press("End");
+    await p2.waitForTimeout(250);
+    const seen = await p2.evaluate(() => {
+      const a = document.activeElement.getBoundingClientRect();
+      let box = { top: 0, bottom: innerHeight };
+      for (let el = document.activeElement.parentElement; el; el = el.parentElement) {
+        if (/(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight) {
+          const r = el.getBoundingClientRect();
+          box = { top: Math.max(0, r.top), bottom: Math.min(innerHeight, r.bottom) };
+          break;
+        }
+      }
+      return { visible: a.top >= box.top - 1 && a.bottom <= box.bottom + 1, label: document.activeElement.querySelector(".web-ask-sec-label")?.textContent };
+    });
+    check("phone long list: End brings the last section into view inside the sheet", seen.visible && seen.label === "Travel to the office", JSON.stringify(seen));
+    await p2.screenshot({ path: join(SHOTS, "built-card-long-390.png") });
+    await p2.keyboard.press("Escape");
+  });
 
   // The rail at phone width (the drawer), and a second tap on the chip opening the page at its top.
   await p2.goto(noteUrl(ids.remote), { waitUntil: "load" });

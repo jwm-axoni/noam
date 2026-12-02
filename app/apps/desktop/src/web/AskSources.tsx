@@ -79,6 +79,8 @@ export interface SourceSectionsOptions {
   anchorTop?: (trigger: HTMLElement) => number;
   /** The box the popover stays inside across (the rail, the card), when there is one. */
   within?: (trigger: HTMLElement) => { left: number; right: number } | null;
+  /** The top of the box you type in under the sources, which a popover opening below must stay above. */
+  floor?: (trigger: HTMLElement) => number | null;
 }
 
 /**
@@ -89,7 +91,7 @@ export interface SourceSectionsOptions {
 export function useSourceSections(o: SourceSectionsOptions) {
   const mode = useSectionsMode();
   const [open, setOpen] = useState(false);
-  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number; maxHeight?: number } | null>(null);
   const id = useId();
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
@@ -126,16 +128,17 @@ export function useSourceSections(o: SourceSectionsOptions) {
   };
   useEffect(() => cancelClose, []);
 
-  // Placed once drawn (its size is known only then), hidden until placed.
+  // Placed once drawn (its size is known only then), hidden until placed. Measured
+  // only while unplaced: a placed popover may be shortened, so its size is no longer natural.
   useLayoutEffect(() => {
-    if (!open || mode !== "popover") return;
+    if (!open || mode !== "popover" || pos) return;
     const el = triggerRef.current;
     const r = el?.getBoundingClientRect();
     const p = popRef.current?.getBoundingClientRect();
     if (!el || !r || !p) return;
     const anchor = { left: r.left, right: r.right, top: Math.min(r.top, o.anchorTop?.(el) ?? r.top), bottom: r.bottom };
     const view = { width: window.innerWidth, height: window.innerHeight };
-    setPos(popoverPosition(anchor, o.side, { width: p.width, height: p.height }, view, o.within?.(el) ?? undefined));
+    setPos(popoverPosition(anchor, o.side, { width: p.width, height: p.height }, view, o.within?.(el) ?? undefined, o.floor?.(el) ?? undefined));
   }, [open, mode, o.side, count, pos === null]);
 
   // Focus moves in only when the keyboard asked for it, never on hover.
@@ -146,19 +149,30 @@ export function useSourceSections(o: SourceSectionsOptions) {
     setFocusAt(null);
   }, [open, pos, mode, focusAt]);
 
-  // While open, Escape is the popover's: it closes it and gives focus back to
-  // its source before any surface's own Escape (the card, the selection box)
-  // can see the key. Closed, Escape is left exactly as it was.
+  // While open, Escape belongs to the popover only when the key comes from its
+  // own chip or from inside it: it closes it and gives focus back to the chip
+  // before the card's or the selection box's own Escape can see the key. A
+  // popover opened by hover, with focus elsewhere, never takes a key, and it
+  // closes as soon as focus moves anywhere (another dialog or menu opening
+  // takes focus too). Closed, Escape is left exactly as it was.
   useEffect(() => {
     if (!open) return;
+    const ours = (n: EventTarget | null) => n instanceof Node && (!!triggerRef.current?.contains(n) || !!popRef.current?.contains(n));
     const onKey = (e: globalThis.KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.key !== "Escape" || e.defaultPrevented || !ours(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
       close(true);
     };
+    const onFocus = (e: FocusEvent | globalThis.FocusEvent) => {
+      if (!ours(e.target)) close();
+    };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    document.addEventListener("focusin", onFocus, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      document.removeEventListener("focusin", onFocus, true);
+    };
   }, [open]);
 
   // A press outside closes it; so does a scroll or a resize under a floating one (its place would be stale).
@@ -182,6 +196,11 @@ export function useSourceSections(o: SourceSectionsOptions) {
     const el = items.current[i];
     if (!el) return;
     el.focus({ preventScroll: true });
+    // A floating popover scrolls its own list; the list in place under a chip lives in its sheet, which scrolls instead.
+    if (mode === "inline") {
+      el.scrollIntoView({ block: "nearest" });
+      return;
+    }
     const list = listRef.current;
     if (list) list.scrollTop = scrollToShow({ top: el.offsetTop, bottom: el.offsetTop + el.offsetHeight }, list.scrollTop, list.clientHeight);
   };
@@ -278,7 +297,7 @@ export function useSourceSections(o: SourceSectionsOptions) {
             data-sections-for={id}
             role="menu"
             aria-label={o.label}
-            style={pos ? { left: pos.left, top: pos.top } : { left: 0, top: 0, visibility: "hidden" }}
+            style={pos ? { left: pos.left, top: pos.top, maxHeight: pos.maxHeight } : { left: 0, top: 0, visibility: "hidden" }}
             onMouseEnter={cancelClose}
             onMouseLeave={closeSoon}
             onBlur={leaves}

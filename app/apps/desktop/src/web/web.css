@@ -6018,11 +6018,18 @@ a.web-home-tile:focus-visible,
 .web-ask-secs-list {
   position: relative;
 }
+/* About five sections, then the list scrolls inside. A soft shade along the
+   bottom edge says there is more; it rides with the content's end (local), so
+   it is gone once the list is scrolled to its last section. */
 .web-ask-secs.is-pop .web-ask-secs-list {
   flex: 1 1 auto;
   min-height: 0;
+  max-height: 340px;
   overflow-y: auto;
   overscroll-behavior: contain;
+  background:
+    linear-gradient(to top, var(--bg-surface) 40%, transparent) bottom / 100% 28px no-repeat local,
+    linear-gradient(to top, color-mix(in srgb, var(--text-primary) 12%, transparent), transparent) bottom / 100% 18px no-repeat scroll;
 }
 .web-ask-secs-head {
   flex: none;

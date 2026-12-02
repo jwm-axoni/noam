@@ -134,3 +134,32 @@ describe("locateSection, review round 1", () => {
     expect(cut?.lit).toEqual({ from: text.indexOf("Everyone"), to: text.indexOf("monitor.") + "monitor.".length });
   });
 });
+
+describe("locateSection, review round 2: whole tokens and whole sections", () => {
+  const page = (body: string) => `# Expenses\n\n## Limits\n\n${body}\n`;
+  const target = (excerpt: string) => ({ headingPath: "Expenses › Limits", blockId: null, excerpt });
+
+  it("does not light a quote that now ends inside a longer number ($60 became $600)", () => {
+    const now = page("Reimbursement up to $600 a year.");
+    expect(locateSection(now, target("Reimbursement up to $60"))?.lit).toBeNull();
+  });
+
+  it("does not light a quote whose number shrank ($600 became $60)", () => {
+    const now = page("Reimbursement up to $60 a year.");
+    expect(locateSection(now, target("Reimbursement up to $600 a year."))?.lit).toBeNull();
+  });
+
+  it("a cut excerpt must start at a word: a quote of `600 a year…` does not light `$1600 a year`", () => {
+    expect(locateSection(page("Up to $1600 a year for a desk."), target("600 a year…"))?.lit).toBeNull();
+    expect(locateSection(page("Up to $600 a year for a desk."), target("600 a year…"))?.lit).not.toBeNull();
+  });
+
+  it("lights item 175 of a 180-item list, far past any prefix, and scrolls to it", () => {
+    const items = Array.from({ length: 180 }, (_, i) => `- Item ${i + 1} is the rule for case number ${i + 1} of the long list.`);
+    const text = page(items.join("\n"));
+    const line = "- Item 175 is the rule for case number 175 of the long list.";
+    const spot = locateSection(text, target("Item 175 is the rule for case number 175 of the long list."));
+    const from = text.indexOf(line);
+    expect(spot).toEqual({ scrollTo: from, lit: { from, to: from + line.length } });
+  });
+});
