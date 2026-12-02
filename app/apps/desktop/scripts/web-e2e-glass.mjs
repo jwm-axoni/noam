@@ -399,6 +399,54 @@ try {
     await phone.screenshot({ path: join(SHOTS, `glass-${name}-settings-390-${mode}.png`) });
   }
 
+  // ── The calm sidebar: Inter, no lines between groups, grey icons by choice ──
+  const side = () =>
+    page.evaluate(() => {
+      const row = document.querySelector(".web-sec-body .web-side-nav-row");
+      const icon = row.querySelector(".web-sec-icon");
+      const probe = document.createElement("span");
+      probe.style.color = "var(--text-tertiary)";
+      document.body.append(probe);
+      const tertiary = getComputedStyle(probe).color;
+      probe.remove();
+      return {
+        font: getComputedStyle(row).fontFamily,
+        loaded: document.fonts.check('12.5px "Inter Variable"'),
+        lines: [...document.querySelectorAll(".web-sidebar .web-sec")].map((el) => getComputedStyle(el).borderTopColor),
+        icon: getComputedStyle(icon).color,
+        tertiary,
+      };
+    });
+  const clear = (c) => /,\s*0\)$|\/\s*0\)$|^transparent$/.test(c);
+  for (const mode of ["light", "dark"]) {
+    await page.emulateMedia({ colorScheme: mode });
+    await page.evaluate(() => {
+      localStorage.removeItem("noam.glass");
+      localStorage.removeItem("noam.web.sidebarIcons");
+    });
+    await page.goto(`${ORIGIN}/v/demo-vault`, { waitUntil: "load" });
+    await page.locator(".web-sec-body .web-side-nav-row").first().waitFor({ timeout: 20000 });
+    await page.evaluate(() => document.fonts.ready);
+    let sb = await side();
+    check(`${mode}: the sidebar is set in Inter, bundled with the app`, /^"?Inter Variable/.test(sb.font) && sb.loaded, JSON.stringify(sb));
+    check(`${mode}: no line is drawn above a sidebar group`, sb.lines.length > 1 && sb.lines.every(clear), JSON.stringify(sb.lines));
+    check(`${mode}: a type's icon is the quiet grey by default`, sb.icon === sb.tertiary, JSON.stringify(sb));
+    await shoot(`sidebar-plain-1280-${mode}`);
+    await page.goto(settingsUrl, { waitUntil: "load" });
+    await page.getByRole("radio", { name: /^Colour/ }).click();
+    await scrollAround(page, "#me-icons", 900);
+    await page.waitForTimeout(300);
+    await shoot(`sidebar-icons-setting-1280-${mode}`);
+    await page.goto(`${ORIGIN}/v/demo-vault`, { waitUntil: "load" });
+    await page.locator(".web-sec-body .web-side-nav-row").first().waitFor({ timeout: 20000 });
+    await page.waitForTimeout(600);
+    sb = await side();
+    check(`${mode}: choosing Colour in Your settings gives the icon its type's colour`, sb.icon !== sb.tertiary, JSON.stringify(sb));
+    await shoot(`sidebar-color-1280-${mode}`);
+  }
+  await page.evaluate(() => localStorage.removeItem("noam.web.sidebarIcons"));
+  await page.emulateMedia({ colorScheme: "light" });
+
   check("no page, console or layout errors", problems.length === 0, problems.join(" | "));
 } catch (e) {
   console.error(e);

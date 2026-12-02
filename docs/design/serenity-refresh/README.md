@@ -19,7 +19,7 @@ The owner picked the **Serenity & Trustworthy Source** refresh, and picked it as
 - **Noam Violet is for Ask and links.** `#6542a2` light / `#a78bfa` dark marks Ask, Peekaboo, wikilinks and
   quiet highlights; it never floods the chrome. The active sidebar row is an elevated ink pill
   (`--bg-active` + `--shadow-pill`), not a violet fill.
-- Unchanged: the 8-colour colourblind-safe presence palette, focus rings, the bundled fonts, every shortcut,
+- Unchanged: the 8-colour colourblind-safe presence palette, focus rings, every shortcut,
   and the editor's `--editor-pad-x` on `.cm-line`.
 
 ## Mockups
@@ -173,6 +173,22 @@ Reduce transparency (emulated), another colour theme, and a whole note page at C
 ![Graphite: the row is off](./proof/glass-other-theme-settings-1280-light.png)
 
 ![A note at Clear with its menu open](./proof/glass-clear-note-1280-light.png)
+
+## Sidebar and font (owner's picks, 2026-12-02)
+
+Shown as rendered options on the real Home screen before any code, and picked: "match the mockup".
+
+| In the mockup | Built |
+|---|---|
+| An Inter-style typeface | Built. Serenity sets `--font-body` and `--font-display` to Inter (`@fontsource-variable/inter`, bundled, no network), so the whole app and the text inside notes use it under Serenity. Every other colour theme keeps Radio Canada Big. |
+| No line above a sidebar group, space instead | Built for Serenity above 700 px (`serenity-chrome.css`). This replaces the "divider bands" pick for this theme only. |
+| Smaller rows set further in, small icons | Built: 12.5 px text, 27 px rows, 14 px icons. The mockup's text is nearer 11.5 px; 12.5 px was kept for reading comfort. Rows are unchanged at phone width and on the collapsed 56 px bar. |
+| Group headings with no fold arrow | Built: the arrow shows only while a group is folded, hovered or focused, in the gutter, so the heading lines up with the icons. |
+| Icons in one grey | Built as a choice: Your settings › Appearance › Sidebar icons, Plain (default) or Colour, kept on the device (`web/sidebarIcons.ts`). Colour gives each type's icon the colour its type carries. The choice works under every colour theme, and lists, cards and page headings always keep the colour. |
+| Only Types, Filters and Folders under the top rows | Not built in this PR. Automations, Agents and Sources leaving the web sidebar is its own PR, since it changes what the sidebar does under every theme. Starred stays, hidden when empty. |
+| A floating, rounded sidebar panel and a card around the workspace name | Not built. |
+
+Known gap: an agent's row in the Agents group keeps its own colour under Plain (it is set inline); that group is leaving the sidebar.
 
 ## Picked for later PRs
 

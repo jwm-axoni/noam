@@ -23,6 +23,9 @@ import { THEME_PRESETS, getThemeMode, getThemePreset, setThemeMode, setThemePres
 import { NAME_MAX, PASSWORD_MIN, THEME_CHOICES, nameEdit, passwordEdit, passwordError } from "./mySettingsModel";
 import { ICON } from "./WebChrome";
 import { PAGE_WIDTH_CHOICES, setPageWidth, usePageWidth } from "./pageWidth";
+import { SIDEBAR_ICONS_CHOICES, setSidebarIcons, useSidebarIcons } from "./sidebarIcons";
+import { typeRowIcon } from "./iconModel";
+import { PageIcon } from "./PageIcon";
 
 export function MySettingsPage({
   api,
@@ -202,6 +205,7 @@ function AppearanceCard() {
       </div>
       <GlassChoice preset={preset} />
       <PageWidthChoice />
+      <SidebarIconsChoice />
     </section>
   );
 }
@@ -358,6 +362,39 @@ function PageWidthChoice() {
               <i />
               <i />
               <i />
+            </span>
+            <span className="web-me-width-label">{c.label}</span>
+            <span className="web-me-width-hint">{c.hint}</span>
+          </button>
+        ))}
+      </div>
+    </>
+  );
+}
+
+/** Sidebar icons (the owner's pick): one grey, or each type's own colour. */
+const ICON_PREVIEW_TYPES = ["policy", "project", "meeting"] as const;
+function SidebarIconsChoice() {
+  const icons = useSidebarIcons();
+  return (
+    <>
+      <h3 className="web-me-sub" id="me-icons">
+        Sidebar icons
+      </h3>
+      <div className="web-me-widths" role="radiogroup" aria-labelledby="me-icons">
+        {SIDEBAR_ICONS_CHOICES.map((c) => (
+          <button
+            key={c.icons}
+            type="button"
+            role="radio"
+            aria-checked={icons === c.icons}
+            className={`web-me-width${icons === c.icons ? " is-selected" : ""}`}
+            onClick={() => setSidebarIcons(c.icons)}
+          >
+            <span className="web-me-icons-preview" aria-hidden="true">
+              {ICON_PREVIEW_TYPES.map((t) => (
+                <PageIcon key={t} icon={typeRowIcon(t)} className={c.icons === "plain" ? "is-plain" : ""} />
+              ))}
             </span>
             <span className="web-me-width-label">{c.label}</span>
             <span className="web-me-width-hint">{c.hint}</span>

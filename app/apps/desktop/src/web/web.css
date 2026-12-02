@@ -10959,6 +10959,20 @@ button.web-view-th:hover {
     display: none;
   }
 }
+.web-me-icons-preview {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  color: var(--text-tertiary);
+}
+.web-me-icons-preview svg {
+  width: 15px;
+  height: 15px;
+}
+:root .web-me-icons-preview .web-page-icon.is-plain {
+  color: inherit;
+}
 .web-me-widths {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -13832,6 +13846,11 @@ div.web-helper-loadnote > .web-btn {
 :root[data-theme="dark"] .web-page-icon,
 :root[data-theme="dark"] .web-icon-tint {
   color: var(--icon-dark, currentColor);
+}
+/* Sidebar icons: one quiet grey unless the person chose Colour in Your
+   settings (web/sidebarIcons.ts). The open row's icon keeps its own rule. */
+:root .web-sidebar.is-icons-plain .web-sec-icon {
+  color: var(--text-tertiary);
 }
 .web-page-icon {
   display: inline-flex;

@@ -20,7 +20,8 @@ Source of truth for the redesign. Inspiration: Atomize PLUS 3.3 design system
 - **Typography:** Radio Canada Big for everything people read (UI chrome, note body
   and headings: `--font-body` and `--font-display`, weights 400–700 with italics, via
   `@fontsource/radio-canada-big`), JetBrains Mono for code (via
-  `@fontsource/jetbrains-mono`). All bundled offline, no runtime CDN.
+  `@fontsource/jetbrains-mono`). All bundled offline, no runtime CDN. The Serenity
+  palette alone sets both text roles in Inter (`@fontsource-variable/inter`), after its mockup.
 - **Serenity is the default.** Warm paper canvas, frosted glass on the peripheral chrome
   only (sidebar, top bar, rail, drawer, menus, dialogs), opaque writing surfaces, violet for
   Ask and links, sapphire for Verified. Its chrome lives in `styles/serenity-chrome.css`;

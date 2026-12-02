@@ -81,6 +81,48 @@
 :root[data-theme-preset="serenity"] .web-sections .web-side-nav-row.is-active svg {
   color: var(--text-primary);
 }
+/* The calm sidebar (owner's pick, 2026-12-02, after the mockup): space
+   between the groups instead of a line above each, slightly smaller rows set
+   further in, and a group's fold arrow only while it is folded, hovered or
+   focused. Not on the 56 px bar, and not at phone width, where rows stay
+   finger sized. */
+@media (min-width: 701px) {
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sections,
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec {
+    border-top-color: transparent;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec {
+    padding-top: 14px;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-side-nav-row {
+    gap: 10px;
+    height: 27px;
+    padding: 0 10px;
+    font-size: 12.5px;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-side-nav-row svg {
+    width: 14px;
+    height: 14px;
+  }
+  /* The heading lines up with the rows' icons; its arrow sits in the gutter. */
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-head {
+    position: relative;
+    padding: 0 10px;
+    font-size: 10px;
+    letter-spacing: 0.09em;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-caret {
+    position: absolute;
+    left: -3px;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-caret.is-open {
+    opacity: 0;
+  }
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-head:hover .web-sec-caret,
+  :root[data-theme-preset="serenity"] .web-sidebar:not(.is-rail) .web-sec-head:focus-visible .web-sec-caret {
+    opacity: 1;
+  }
+}
 :root[data-theme-preset="serenity"] .web-side-search {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);

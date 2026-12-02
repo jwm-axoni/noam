@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 // + tokens. Radio Canada Big is the whole UI and the note body; JetBrains Mono
 // is code. Every weight and italic the typography roles use ships as a real
 // face, so the browser never synthesizes bold or slanted chrome or prose.
+// The Serenity palette sets its text in Inter (one variable face per slant).
 import "@fontsource/radio-canada-big/400.css";
 import "@fontsource/radio-canada-big/400-italic.css";
 import "@fontsource/radio-canada-big/500.css";
@@ -13,6 +14,8 @@ import "@fontsource/radio-canada-big/600.css";
 import "@fontsource/radio-canada-big/600-italic.css";
 import "@fontsource/radio-canada-big/700.css";
 import "@fontsource/radio-canada-big/700-italic.css";
+import "@fontsource-variable/inter/wght.css";
+import "@fontsource-variable/inter/wght-italic.css";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/600.css";
 import "./styles/tokens.css";

@@ -289,6 +289,9 @@
    serenity-chrome.css mixes the setting in (src/lib/glass.ts). The
    --glass-preview-* tokens paint that setting's small preview. */
 :root[data-theme-preset="serenity"] {
+  /* The picked mockup is set in Inter; the other palettes keep Radio Canada Big. */
+  --font-body: "Inter Variable", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-display: "Inter Variable", -apple-system, BlinkMacSystemFont, sans-serif;
   --bg-app: #f5f2ec;
   --bg-surface: #fcfbf8;
   --bg-elevated: #ffffff;

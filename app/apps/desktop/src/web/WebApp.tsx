@@ -153,6 +153,7 @@ import { duplicateError, pageLink, renameError, type RowAction } from "./rowMenu
 import { parentFolder } from "./exportModel";
 import { inSpace, moveTargets } from "./mySettingsModel";
 import { setPageWidth, togglePageWidth, usePageWidth } from "./pageWidth";
+import { sidebarIconsClass, useSidebarIcons } from "./sidebarIcons";
 import {
   getSidebarRail,
   isRailShortcut,
@@ -1112,6 +1113,7 @@ function WebWorkspace({
   }, [drawer]);
   const versionPreview = useStore((s) => s.versionPreview);
   const pageWidth = usePageWidth();
+  const sidebarIcons = sidebarIconsClass(useSidebarIcons());
   const noteVersions = useStore((s) => s.noteVersions);
   const preview = versionPreview
     ? {
@@ -1888,7 +1890,7 @@ function WebWorkspace({
         className={`app web-workspace${showList || showInbox ? " has-list" : ""}${showInbox ? " has-inbox" : ""}${(showList && listUp) || showReview ? " list-up" : ""}${rail ? " is-rail" : ""}${listHidden ? " list-hidden" : ""}`}
       >
         <aside
-          className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}${rail ? " is-rail" : ""}`}
+          className={`sidebar web-sidebar${sheetOpen ? " is-sheet-open" : ""}${rail ? " is-rail" : ""}${sidebarIcons ? ` ${sidebarIcons}` : ""}`}
           aria-label="Notes"
           {...railTips.handlers}
         >

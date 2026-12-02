@@ -482,7 +482,7 @@ for the moment between opening and the verification GET answering. Every decisio
 person's name (with a settings icon) at the foot of the sidebar and by the space menu's settings item ("Settings" for
 owners/admins, which goes to General; "Your settings" for everyone else, which comes here; a non-admin on a Vault settings URL is redirected here). Profile saves the name
 through Better Auth `update-user` (email read-only; the participant colour is derived server-side and
-not settable). Appearance is the device-local `lib/theme.ts` mode (Light / Dark / Match my system).
+not settable). Appearance is the device-local `lib/theme.ts` mode (Light / Dark / Match my system). It also holds Sidebar icons (`web/sidebarIcons.ts`, `localStorage["noam.web.sidebarIcons"]`: Plain, the default, one grey; Colour, each type's own), and under the Serenity colour theme the app is set in Inter and the sidebar draws no lines between its groups (`docs/design/serenity-refresh/`).
 **Glass** (picked option 2, a slider; `docs/design/serenity-refresh/`) sets how much the Serenity chrome lets
 through, from Solid (opaque, no backdrop filter) to Clear: one device-local level 0–100 (`localStorage["noam.glass"]`,
 `lib/glass.ts`) that the pre-paint script in `index.html` writes as `--glass-filter`, `--glass-alpha-fixed` and
